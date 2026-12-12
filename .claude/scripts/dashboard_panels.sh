@@ -99,8 +99,7 @@
 #           steps each leaves out for having no price), todayEstimate, weekEstimate, perLandedEstimate (the priced steps of
 #           each priced as an estimate), unpriced (those of the 7 days, each with why), landedAfter,
 #           unpricedSteps, cards (today's, each with its usd, todayEstimate and weekEstimate; a restarted card's row with runs, its dollars every run's),
-#           picks (the rule Pick settings' cards by group and builder choice, each row with its repo), trials
-#           ({dropped, flagged}: the rule's dropped challengers and flagged trial cards, each with its repo), replays (each
+#           picks (the rule Pick settings' cards by group and builder choice, each row with its repo), replays (each
 #           record's repoUrl, last judge replay study and judge settings, of an engine that runs the study), sessions
 #           (every session on this machine: todayUsd, weekUsd, at list prices).
 #   board   the Board, of the record on host.json's main (repo null when none is), with repos (every record's repo, in
@@ -568,10 +567,6 @@ PANELS_JQ='
            # The cards of the rule Pick settings by group and builder choice, the rows of each record with its repo; null when the
            # snapshot of a record is from before it carried them.
            picks: (if any($R[]; .snap.cost.picks | type != "array") then null else [$R[] as $r | $r.snap.cost.picks[] | {repo: $r.repo} + .] end),
-           # The trials of the rule: the groups whose challenger was dropped and the trial cards flagged for a pipeline
-           # file, each with its repo; a snapshot from before it carried them gives none.
-           trials: {dropped: [$R[] as $r | ($r.snap.cost.trials.dropped // [])[] | {repo: $r.repo} + .],
-             flagged: [$R[] as $r | ($r.snap.cost.trials.flagged // [])[] | {repo: $r.repo} + .]},
            # Each record whose engine runs the judge replay study: its repoUrl, its last replay (null when none ran; each finding
            # where the two differ with its issue url, link) and its judge settings, whose models the replay can be asked on.
            replays: [$R[] as $r | select($r.snap.cost | has("replay")) | {repo: $r.repo, repoUrl: ($r.repoUrl // null), last: ($r.snap.cost.replay | if type == "object" and (.differ | type) == "array" then .differ |= map(if type == "object" then . + {url: link($r)} else . end) else . end), judge: ($r.snap.modelSettings.judge // null)}]} end),

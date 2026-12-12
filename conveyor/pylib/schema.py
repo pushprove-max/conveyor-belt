@@ -346,7 +346,7 @@ class Pick(Shape):
     choice: Choice
     group: str
     mode: Mode
-    trial: bool
+    trial: bool = ABSENT  # Older card records carry trial and promotion details.
     pipeline: Annotated[Strs, nonempty] | None = ABSENT
     promoted: Literal[True] = ABSENT
     seats: Annotated[dict[str, Seat], nonempty] = ABSENT
@@ -356,7 +356,7 @@ class Pick(Shape):
 
     @staticmethod
     def rule(d):
-        trial, on = d["trial"], d["mode"] == "on"
+        trial, on = d.get("trial", False), d["mode"] == "on"
         return ("trialEffort" not in d or trial) and (d.get("pipeline") is None or trial) \
             and ("promoted" not in d or not trial) and ("judged" not in d or (not trial and on and d["by"] == "auto")) \
             and ("seats" not in d or (not trial and on and set(d["seats"]) <= {"reviewer", "judge"}))

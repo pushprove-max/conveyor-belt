@@ -2,7 +2,7 @@
 # The control record, whole: the file's keys over CTL0's, so a record written before a key existed still reads.
 # mode is run, pause or stop; cap and guard are a number or null; held is issue numbers, order issue numbers and card ids (a card id is a string, CARDIDRE); now (`control now`) is at most NOWMAX issue numbers and card ids of cards with no GitHub issue (a string, CARDIDRE that ends in -0), and nowAsked null or how many `control now` asks it took, and nowAt null or each issue of now's nowAsked at its latest ask (adopted()); rules.never is
 # the area labels never built, rules.healsdays the days an entry of the self-heals list may go unfixed and unseen before it leaves the list (healsexpire(), lib/heals.sh; a whole number from 1 to 3650, 30 at first), rules.batchsize the most entries one batch card of the self-heals list holds (healsbatchmax(), lib/heals.sh; a whole number from 1 to 20, 10 at first),rules.followupdepth the rule Follow-up depth, the follow-up depth cap (MAX_DEPTH: fudepthcap(), lib/paths.sh; a whole number from 1 to 5, 3 at first), rules.blockrun how many cards blocked in a row pause the loop's picks (blockhold(), lib/blockrun.sh; a whole number from 0, off, to 100, 3 at first), rules.mutwhen the rule Mutation checks, off, test, build or both (mutgate() and mutsession(), lib/mutate.sh; off at first) and rules.mutmin its minimum score (a whole number from 1 to 100, 70 at first),rules.cardusd and rules.issueusd the dollars a card, and all the cards of one issue, may spend before a session does not start and the card is blocked (usdstop(), lib/records.sh; a whole number from 1 to 100000, 0 for off, 10 and 25 at first; usdraise, absent at first, maps an issue to the whole dollars from 1 to 100000 that replace both for it: usdraise() in commands/retry.sh, `retry <issue> --usd`),rules.push whether a card that lands is pushed (off: land only, owed()), rules.visible whether a visible change
-# needs the owner's yes (yesrule()), rules.lint the rule Lint check (lintgate(), lib/lint.sh), rules.failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), rules.teststeponly the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), rules.testskip the rule Skip the Test step (testskip(), lib/testrun.sh), rules.pushbatch the rule Push after a combined test run (pushbatch(), lib/push.sh), rules.pushbatchwhen when its run starts (a number of landings or a UTC time of day, batchdue()), rules.pushbatchtests which tests it runs (linked or all, pushtests(), lib/pushrun.sh), rules.flakyheld whether a flaky-test issue the engine files or reopens is held (flakypush(), lib/flaky.sh; false at first: not held), rules.docsweeps whether the loop files a docs sweep card for each area of the docs list (healssweep(), lib/heals.sh; false at first: only `conveyor.sh heals docs <area>` files one), rules.harmbatch whether the loop files a harm batch card for each area of the self-heals list with parked harm entries (healsharmbatch(), lib/healsharmbatch.sh; false at first: only `conveyor.sh heals batch <area>` files one),rules.testissues, foremanissues, followupissues, releaseissues and splitissues the Rules tab's Cards with no GitHub issue: Tests page actions, the Foreman's orders, review follow-ups, release fix cards and split parts, each On while its rule is false (testissue(), cardnew(), lib/testaction.sh; followups(), lib/followups.sh; relfixes(), lib/fulltest.sh; splitcheck(), lib/slices.sh), rules.split the rule Split large issues, off, shadow or on (splitcheck(), lib/slices.sh), rules.pick the rule Pick settings, the same (modelpick(), lib/modelpick.sh), rules.serena the rule Serena, the card sessions that start with Serena, a list of build, fix, testfix, review and judge, [] for off (serenaargs(), lib/serena.sh), picks the owner's decision on each group's trial challenger ({"<small|medium> <docs|code>": {decision: promote, keep, drop, add or next, at, challenger and promoted: {model, effort}, when the owner's next set them}}) and on the reviewer and judge seats ({"reviewer" or "judge": {decision: promote, at, choice: {model, effort}}}, `control pick`) and pickBack null or {at, reason}, the rule's own return to shadow (pickback()); nightlyAsked true once a loop's start wrote the nightly run's note, and nightlyNote null or {at, reason}, that note (nightlyask()); model, reviewer and judge (the review's judge, judgeseat()) are null or {cli: the
+# needs the owner's yes (yesrule()), rules.lint the rule Lint check (lintgate(), lib/lint.sh), rules.failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), rules.teststeponly the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), rules.testskip the rule Skip the Test step (testskip(), lib/testrun.sh), rules.pushbatch the rule Push after a combined test run (pushbatch(), lib/push.sh), rules.pushbatchwhen when its run starts (a number of landings or a UTC time of day, batchdue()), rules.pushbatchtests which tests it runs (linked or all, pushtests(), lib/pushrun.sh), rules.flakyheld whether a flaky-test issue the engine files or reopens is held (flakypush(), lib/flaky.sh; false at first: not held), rules.docsweeps whether the loop files a docs sweep card for each area of the docs list (healssweep(), lib/heals.sh; false at first: only `conveyor.sh heals docs <area>` files one), rules.harmbatch whether the loop files a harm batch card for each area of the self-heals list with parked harm entries (healsharmbatch(), lib/healsharmbatch.sh; false at first: only `conveyor.sh heals batch <area>` files one),rules.testissues, foremanissues, followupissues, releaseissues and splitissues the Rules tab's Cards with no GitHub issue: Tests page actions, the Foreman's orders, review follow-ups, release fix cards and split parts, each On while its rule is false (testissue(), cardnew(), lib/testaction.sh; followups(), lib/followups.sh; relfixes(), lib/fulltest.sh; splitcheck(), lib/slices.sh), rules.split the rule Split large issues, off, shadow or on (splitcheck(), lib/slices.sh), rules.pick the rule Pick settings, the same (modelpick(), lib/modelpick.sh), rules.serena the rule Serena, the card sessions that start with Serena, a list of build, fix, testfix, review and judge, [] for off (serenaargs(), lib/serena.sh); nightlyAsked true once a loop's start wrote the nightly run's note, and nightlyNote null or {at, reason}, that note (nightlyask()); model, reviewer and judge (the review's judge, judgeseat()) are null or {cli: the
 # CLI that runs the seat (claude, codex, opencode or antigravity), model, effort (null: the seed's)}, cli left out of one that names
 # a model of the pack's models.allowed, whose program it is (seatnow()); fix (the session that repairs review
 # findings) and testFix (the one that repairs failed changed tests) are null, the card's builder, or a builder seat of
@@ -53,7 +53,7 @@ CTL_K=()
 # beside this file, one key a line, read here into CTL0 (compact). A new key is a new line there; ctlcheck gives it to
 # every record that leaves it out. The defaults are the settings the plugin's own project runs on: nothing paused,
 # held, ordered or excluded; new issues start in the Queue; six cards at once; no new card starts at 98% of the
-# account's usage (guard); the builder and the judge on claude-opus-5-5 and the reviewer on gpt-6.1-sol, each at
+# account's usage (guard); the builder, judge and reviewer on the models in control-defaults.json, each at
 # medium effort and named by its model alone, so it runs on the CLI the pack's models.allowed lists it under (one the
 # pack does not list is the seed's, below; one whose CLI is not installed does not start, and doctor names it); the
 # judge reads the reviews (judgeOn) and always accepts no kind. A cap, seat or effort the record sets null is the
@@ -79,7 +79,10 @@ CTL_K=()
 # `control fix-session`, session1() in lib/session.sh).
 # buildPrompt is not in the defaults: a record without it reads as full (`control build-prompt full|lean`, buildlean()
 # in lib/buildprompt.sh).
+# Keep model defaults out of the control record, as pylib.control.core.defaults does.
 CTL0=$(jq -c . "$CODE/lib/control-defaults.json" 2>/dev/null) || CTL0=
+MODELDEFAULTS=$(jq -c '.defaults' <<<"$CTL0")
+CTL0=$(jq -c 'del(.defaults)' <<<"$CTL0")
 ctl() { local CTL_V; ctlread || return 1; printf '%s\n' "$CTL_V"; }
 ctlread() { # sets CTL_V to the control record, as ctl prints it
   local t a=''
@@ -104,7 +107,7 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
   # --names: in place of the record, the line notwhole() adds of the entries to fix (none: no line). An entry whose
   # removal alone makes the record whole is named; when none is, each entry that is not whole over the defaults, alone
   # or with any one other entry of the record (a pair that is whole only together, as start and startHeld, is not named).
-  local o=(-ce) main='($d * .) | .rules = ($d.rules * .rules) | select(whole)'
+  local o=(-ce) main='($d * .) | del(.picks, .pickBack) | .rules = ($d.rules * .rules) | select(whole)'
   [ "${1:-}" != --names ] || { shift; o=(-r); main='def ok: try (($d * .) | .rules = ($d.rules * .rules) | whole) catch false;
     if type != "object" then "it is not a JSON object" else . as $r
       | ([keys_unsorted[] | select(. != "rules" or ($r.rules | type) != "object") | [.]] + [$r.rules | objects | keys_unsorted[] | ["rules", .]]) as $ps
@@ -162,11 +165,6 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
       and (.signin == null or (.signin | type == "string")) and (.landAs == null or (.landAs | IN("main", "pr")))
       and (.prMerge == null or (.prMerge | IN("button", "release", "idle")))
       and (.onboarded == null or (.onboarded | type == "object" and keys == ["at", "rules"] and (.at | type == "string") and (.rules | type == "array" and all(type == "string"))))
-      and (.picks | type == "object" and all(to_entries[]; def choice: type == "object" and keys == ["effort", "model"] and all(.[]; type == "string");
-        if .key | IN("reviewer", "judge") then .value | type == "object" and keys == ["at", "choice", "decision"] and (.at | type == "string") and .decision == "promote" and (.choice | choice)
-        else (.key | test("^(small|medium) (docs|code)$")) and (.value | type == "object" and (keys - ["challenger", "promoted"]) == ["at", "decision"]
-          and (.at | type == "string") and (.decision | IN("promote", "keep", "drop", "add", "next")) and all(.challenger, .promoted | select(. != null); choice)) end))
-      and (.pickBack == null or (.pickBack | type == "object" and keys == ["at", "reason"] and all(.[]; type == "string")))
       and (.nightlyAsked == null or (.nightlyAsked | type == "boolean"))
       and (.nightlyNote == null or (.nightlyNote | type == "object" and keys == ["at", "reason"] and all(.[]; type == "string")))
       and (.suiteAtOnce | type == "number" and . >= 1 and . == floor) and (.suiteMode | IN("serial", "parallel")) and (.fixSession | IN("resume", "fresh"))
@@ -290,10 +288,11 @@ jqget() { # <json> <key> <variable> [<key> <variable>]...
       --args "${k_[@]}" <<<"$j_" 2>/dev/null) && [ "${#x_[@]}" = "${#k_[@]}" ] || return 1
   for i_ in "${!v_[@]}"; do printf -v "${v_[i_]}" '%s' "${x_[i_]}"; done
 }
-# The default model of each Self-heals step, run on claude at medium effort: read by healsmodel() (lib/healscheck.sh)
-# and given to the snapshot as its fact healsdefault (snapfacts(), lib/snapshot.sh; its selfheals.stepModels).
-# shellcheck disable=SC2034 # read by lib/healscheck.sh and lib/snapshot.sh, which are sourced beside this file
-HEALSDEFAULT='{"check.first": "claude-haiku-5-5", "check.second": "claude-sonnet-5-5", "fix.fixer": "claude-haiku-5-5", "fix.judge": "claude-haiku-5-5", "fix.second": "claude-opus-5-5"}'
+healsdefault() { # <step> [models already read]
+  local name
+  name=$(jq -er --arg k "$1" '.heals[$k] // error("no Self-heals step \($k)")' <<<"$MODELDEFAULTS") || return 1
+  defaultmodel claude "$name" "${@:2}"
+}
 # What `heals fix` takes (healsfixentries(), lib/healsfix.sh): a finding that holds one of HEALSFIXRE, case ignored; and
 # its usd an entry when the pack sets no heals.fix.estimate. Given to the snapshot as its facts healsfixre and
 # healsfixest (snapfacts(), lib/snapshot.sh; its selfheals.fixable), so the Board's button offers what a run takes.
@@ -339,7 +338,17 @@ seat() { # <builder|reviewer|judge|fix|testFix> [the control record, when the ca
 # The seats of seat(): the builder's, reviewer's, judge's, fix's and testFix's, each as JSON ("": none) and ended by a
 # NUL; nothing when they cannot be worked out.
 seatpy() { # <models.allowed> <control record> <issue or "">
-  ctlask seats a="$1" c="$2" n="$3" e="$EFFORTS" pick="${PICKSEAT:-}" picks="${PICKSEATS:-}"
+  # Setup copies the defaults into the record. Resolve only those seats, on the copy passed to the reader.
+  local c=$2 defaults key cli name model
+  defaults=$(jq -r --argjson d "$CTL0" '
+    [["model","claude"], ["reviewer","codex"], ["judge","claude-reviewer"]][] as [$k,$cli]
+    | select(.[$k] == $d[$k]) | [$k,$cli,$d[$k].model] | @tsv' <<<"$c") || return 1
+  while read -r key cli name; do
+    [ -n "$key" ] || break
+    model=$(defaultmodel "$cli" "$name" "$1")
+    [ "$model" = "$name" ] || c=$(jq -c --arg k "$key" --arg m "$model" '.[$k].model = $m' <<<"$c") || return 1
+  done <<<"$defaults"
+  ctlask seats a="$1" c="$c" n="$3" e="$EFFORTS" pick="${PICKSEAT:-}" picks="${PICKSEATS:-}"
 }
 # The model and effort the review's judge (judged()) runs on now, as {model, effort, agent}. The control record's
 # judge is the one when it names a model, on its CLI (cli, or for one named by its model alone the program the pack
@@ -400,6 +409,15 @@ modelsallowed() { # <variable> [container]
   printf -v "$1" '%s' "$m_"
 }
 allowedpy() { ctlask allowed pack="$1" report="$2" models0="$MODELS0"; } # <the pack's list> <the host's report>
+
+defaultmodel() { # <CLI list key> <default name> [models already read by seat]
+  local allowed=${3-}
+  if [ "$#" -ge 3 ] || modelsallowed allowed; then
+    jq -er --arg c "$1" --arg m "$2" -f "$CODE/jq/defaultmodel.jq" <<<"$allowed" || printf '%s\n' "$2"
+  else
+    printf '%s\n' "$2"
+  fi
+}
 
 modelallowed() { # <claude|codex> <model> <variable for the refusal>
   local allowed list
@@ -1740,7 +1758,7 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -2044,45 +2062,8 @@ control() { # [action [arguments]]
         || $x =~ ^(cardusd|issueusd|dayusd)=([1-9][0-9]{0,4}|100000|off)$ || $x =~ ^pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])$ || $x =~ ^pushbatchtests=(linked|all)$ || $x =~ ^teststep=(on|solo)$ || $x =~ ^p2followups=(queue|hold|batch)$ \
         || $x =~ ^mutwhen=(off|test|build|both)$ || $x =~ ^mutmin=([1-9][0-9]?|100)$ || $x =~ ^(reviewsmax|reviewsmin)=([1-9]|[1-4][0-9]|50)$ || $x =~ ^serena=(off|($SERENAROLES)(,($SERENAROLES))*)$ ]] || { [[ $x == "$p"* ]] && [[ ${x#"$p"} =~ ^[^=[:space:]]+=(on|off)$ ]]; } || { bad; return; }; done
       f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "followupdepth", "blockrun", "pushbatchwhen", "mutmin", "reviewsmax", "reviewsmin") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd", "dayusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep", "mutwhen", "p2followups") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
-           elif $r.o == "off" then .rules.never = (.rules.never + [$r.k] | unique) else .rules.never -= [$r.k] end)
-         | if any($v[]; startswith("pick=")) then .pickBack = null else . end' ;;
-    # The owner's decision on a group's trial challenger (modelpick(), lib/modelpick.sh), asked in Needs you after ten
-    # trial cards: promote (the group builds on the challenger, 1 card in 5 on the default), keep (the trials go on,
-    # and the next ten ask again) or drop (no more trials). When it was taken: the trial cards that ended before it
-    # are not asked about again. add (a medium group only, once the owner decided on the small group of its kind after
-    # its trial result) makes the group eligible for trials. next (a promoted group only) keeps its promoted cards on
-    # that challenger and tries the next one on PICKLADDER (lib/modelpick.sh); then keep goes on with both, promote
-    # takes the next one, and drop goes back to the promoted one.
-    # A reviewer or judge seat joins the pick only by the owner's promote of a choice that a replay result names (a
-    # line of REPLAYS for that seat, model and effort, of one review or more: replay(), lib/replay.sh); drop takes it
-    # out, and the seat is the defaults again.
-    pick) if [[ ${1:-} =~ ^(reviewer|judge)$ ]]; then
-        if [ $# = 2 ] && [ "$2" = drop ]; then f='del(.picks[$v[0]])'
-        else [ $# -ge 3 ] && [ $# -le 4 ] && [ "$2" = promote ] || { bad; return; }
-          p=$(jq -rs --arg s "$1" --arg m "$3" --arg e "${4:-}" 'map(objects | select(.seat == $s and .model == $m and ($e == "" or .effort == $e) and (.reviews | numbers) > 0))
-            | last | .effort // empty' "$REPLAYS" 2>/dev/null)
-          # Only the judge has a replay to run (replay(), lib/replay.sh): a reviewer refusal names no command.
-          [ -n "$p" ] || { if [ "$1" = judge ]; then x="run conveyor.sh pick replay judge $3${4:+ $4} first"; else x="conveyor.sh has no reviewer replay to run"; fi
-            echo "conveyor: no $1 replay result on $3${4:+ at $4} effort: $x; nothing changed" >&2; return 1; }
-          f='.picks[$v[0]] = {decision: "promote", at: ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate), choice: {model: $v[2], effort: $p}}'
-        fi
-      else [ $# = 3 ] && [[ $1 =~ ^(small|medium)$ ]] && [[ $2 =~ ^(docs|code)$ ]] && [[ $3 =~ ^(promote|keep|drop|add|next)$ ]] || { bad; return; }
-        x=$(jq -r --arg g "$1 $2" '.picks[$g].decision // ""' <<<"$c")
-        if [ "$3" = add ]; then
-          [ "$1" = medium ] && [ -z "$x" ] && jq -e --arg k "small $2" '.picks[$k].decision != null' <<<"$c" >/dev/null \
-            || { echo "conveyor: add is for a medium group not yet added, after your decision on the small $2 trial result; nothing changed" >&2; return 1; }
-        elif [ "$1" = medium ] && [ -z "$x" ]; then echo "conveyor: medium $2 has no trials: add it first (conveyor.sh control pick medium $2 add); nothing changed" >&2; return 1
-        elif [ "$3" = next ]; then
-          p=$(jq -c --argjson l "$PICKLADDER" --argjson t "$PICKTRIAL" --arg g "$1 $2" '(.picks[$g].challenger // $t) as $ch
-            | ($l | index([$ch])) as $i | select($i != null and $l[$i + 1] != null) | [$ch, $l[$i + 1]]' <<<"$c")
-          [ "$x" = promote ] && [ -n "$p" ] || { echo "conveyor: next is for a promoted group whose challenger has a next one; nothing changed" >&2; return 1; }
-        fi
-        f='.picks[$v[0] + " " + $v[1]] as $r | ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate) as $t
-          | .picks[$v[0] + " " + $v[1]] = (if $v[2] == "next" then ($p | fromjson) as [$o, $nx] | {decision: "next", at: $t, promoted: $o, challenger: $nx}
-            elif $v[2] == "keep" then ($r // {}) + {decision: "keep", at: $t}
-            elif $v[2] == "drop" and $r.promoted != null then {decision: "promote", at: $t, challenger: $r.promoted}
-            else {decision: $v[2], at: $t} + ($r // {} | if .challenger != null then {challenger} else {} end) end)'
-      fi ;;
+           elif $r.o == "off" then .rules.never = (.rules.never + [$r.k] | unique) else .rules.never -= [$r.k] end)' ;;
+    pick) echo "conveyor: the trials of Pick settings were removed; nothing changed" >&2; return 1 ;;
     # The judge's on or off, the finding kinds it always accepts (no kind clears them) and the levels at which it may
     # decline a finding as a rare case (none clears them) are the record's too. The
     # Tests seat is set as the others are; default is none, and no test action starts. fix and test-fix set the fix and
@@ -2348,15 +2329,6 @@ wakeloop() {
 signinpause() { # <reason>
   local c new; c=$(ctl) || return 1
   new=$(jq -c --arg r "$1" 'if .mode == "stop" then . else .mode = "pause" | .signin //= $r end' <<<"$c") && ctlput "$c" "$new"
-}
-# Under the lock: the rule Pick settings, On, goes back to shadow by itself (modelpick(), lib/modelpick.sh), with why
-# and when in pickBack, the Needs you line; an owner's `control rules pick=...` clears it. A rule not On is left as it is.
-# It checks the record as it is now, not the card's (CARDCTL, read as the card starts): when the group's decision and
-# its at are no longer the ones the snapshot counted (`control pick` since), nothing is set and it returns 2.
-pickback() { # <group> <the decision the snapshot counted> <its at> <reason>
-  local c new; c=$(ctl) || return 1
-  jq -e --arg g "$1" --arg d "$2" --arg a "$3" '.picks[$g] | objects | .decision == $d and .at == $a' <<<"$c" >/dev/null || return 2
-  new=$(jq -c --arg r "$4" --arg t "$(clock)" 'if .rules.pick != "on" then . else .rules.pick = "shadow" | .pickBack = {at: $t, reason: $r} end' <<<"$c") && ctlput "$c" "$new"
 }
 # `control depends <issue> add|remove <issue>...` (the Board's "Depends on…"): the issue's `Depends on: #N` lines, the
 # ones pick reads (DEPS, prompts.sh), changed on GitHub through gh_write; the control record is not touched, and the

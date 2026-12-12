@@ -152,6 +152,7 @@ def defaults(path):
         raise Refused(f"conveyor: the control record's defaults, {path}, cannot be read: {e}") from e
     if not isinstance(d, dict):
         raise Refused(f"conveyor: the control record's defaults, {path}, are not a JSON object")
+    d.pop("defaults", None)  # Model defaults stay out of the control record, as in lib/control.sh.
     return d
 
 
@@ -174,6 +175,8 @@ def parse(raw, path, d, facts):
         r = load(raw.decode("utf-8"))
         if not isinstance(r, dict):
             raise Refused("it is not a JSON object")
+        r.pop("picks", None)
+        r.pop("pickBack", None)
         c = merge(d, r)
         load_control(c)
         why = unwhole(c, facts)

@@ -10,7 +10,7 @@
 # BASH_SOURCE, __file__, import.meta.url, and a variable holding one of them) or the checkout's top
 # (git rev-parse --show-toplevel). A bare path such as 'src/x.ts' is the user's repository's, not ours (a hook's test
 # input, a check's pattern), and a path in a comment, a document or a data file is for its reader; neither is
-# followed. A file a table names (TABLES, below: the command table, SNAPLIBS, FETCH) is required: a missing or
+# followed. The command table, SNAPLIBS, Foreman watchers and FETCH (TABLES below) require each file they name. A missing or
 # untracked one fails, naming the file that holds the table, the name and the path it expects. So is a file a
 # computed load's declaration names (LOAD, below), each file a command of hooks/hooks.json runs and each ./ path of
 # hooks.json and of .claude-plugin/plugin.json (PLUGIN, below); a computed load with no table and no declaration
@@ -162,10 +162,11 @@ def rewrite(text, here, py):
 # The tables that name files the code reaches by a path built at run time: the file that holds one, its name, the
 # line that names its entries (each word of the value one entry), and the path an entry stands for. The command table
 # of conveyor.sh (each line `cmd <command> <script>`), the libraries the snapshot loads (SNAPLIBS: those, not the
-# whole lib/ folder) and the fetch the /units pane runs (FETCH, from the plugin root).
+# whole lib/ folder), the Foreman watchers and the fetch the /units pane runs (FETCH, from the plugin root).
 TABLES = {
     "conveyor/conveyor.sh": ("cmd", r"^cmd \S+ (\S+)", "conveyor/commands/%s"),
     "conveyor/commands/snapshot.sh": ("SNAPLIBS", r"^SNAPLIBS=[\x27\"]([^\x27\"]*)[\x27\"]", "conveyor/lib/%s.sh"),
+    "conveyor/foreman/waiter.sh": ("watchers", r"^watchers\(\) \{\n  local names=\x27([\w -]+)\x27$", "conveyor/foreman/watch-%s.sh"),
     "hooks/units.tsx": ("FETCH", r"^const FETCH = [\x27\"]([^\x27\"]*)[\x27\"]", "%s"),
 }
 # A computed load: a source or a run (., source, bash, sh, exec, python3, node, $BASH) of a path under a known place
@@ -262,7 +263,11 @@ def refs(path):
         text = re.sub(r"^(?:CODE|FHERE)\s*=.*$", "", text, flags=re.M)
         text = re.sub(r"([\x27\"]-c[\x27\"]\s*,\s*)\x27([^\x27]*)\x27(?=\s*,\s*[\x27\"]_[\x27\"]\s*,\s*(?:common\.)?FHERE\b(?!\s*\+))",
                       lambda m: m.group(1) + "\x27" + re.sub(r"\$(?:1|\{1\})(?=/)", mk("conveyor/foreman"), m.group(2)) + "\x27", text)
-        text = re.sub(r"\b(?:common\.)?(FHERE|CODE)\b(?:\s*\+\s*[\x27\"](/[^\x27\"]*)[\x27\"]|(?=\s*,\s*[\x27\"]))",
+        # Path(root, name) and the (root, name) pair returned by files.py also name one file.
+        root = r"\b(?:common\.)?(FHERE|CODE)\b"
+        text = re.sub(r"\breturn\s+(" + root + r"\s*,\s*" + Q + r")\s*$", r"join(\1)", text, flags=re.M)
+        text = re.sub(r"\bPath\((?=" + root + r"\s*,)", "join(", text)
+        text = re.sub(root + r"(?:\s*\+\s*[\x27\"](/[^\x27\"]*)[\x27\"]|(?=\s*,\s*[\x27\"]))",
                       lambda m: mk(os.path.join({"FHERE": "conveyor/foreman", "CODE": "conveyor"}[m.group(1)], (m.group(2) or "/")[1:])), text)
     text = rewrite(text, here, ext in (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx"))
     # A test builds its fixtures by paths a variable completes: they are not loads of the release.

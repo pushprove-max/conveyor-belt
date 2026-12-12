@@ -188,13 +188,13 @@ replay() { # judge <model> [<effort>] [--last <n>] [--estimate]
     ans='[]'; [ -z "$f" ] || ans=$(jq -cRn '[inputs | gsub("^[[:space:]`*-]+|[[:space:]`*]+$"; "") | capture("^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*)$")]' "$d/wt.judge" 2>/dev/null) || ans='[]'
     jq -c --slurpfile k "$d/case" '$k[0] as $k | {card: $k.card, issue: $k.issue} + ({model, effort, sec, tokens, usage, failed} | del(.[] | nulls))' <<<"$out" >> "$w/calls"
     printf '%s\n' "$out" >> "$w/steps"; jq -c '{time} + .judge' <<<"$k" >> "$w/rec"
-    # Each finding's ruling: the one line the replay judge gave for it (accept, decline or outside), else none (unanswered).
+    # Each finding's ruling: the last line the replay judge gave for it (accept, decline or outside), else none (unanswered).
     # It agrees when it is the recorded ruling (an OUTSIDE answer agrees with an OUTSIDE ruling only). The severity is
     # the finding's [P0] to [P3] tag, else none.
     jq -c --slurpfile k "$d/case" '$k[0] as $k | . as $a | $k.findings | to_entries[] | (.key + 1) as $i | .value as $x
-      | [$a[] | select((.n | tonumber) == $i)] as $d
+      | [$a[] | select((.n | tonumber) == $i)][-1] as $d
       | {card: $k.card, issue: $k.issue, n: $x.n, finding: $x.finding, severity: ($x.finding | tostring | capture("\\[(?<p>P[0-3])\\]").p // "none"), recorded: $x.ruling,
-         replay: (if ($d | length) == 1 then $d[0].d | ascii_downcase else null end), reason: (if ($d | length) == 1 then $d[0].r else null end)}' <<<"$ans" >> "$w/rows"
+         replay: ($d.d | ascii_downcase? // null), reason: $d.r}' <<<"$ans" >> "$w/rows"
     git -C "$MAIN" worktree remove --force "$d/wt" >/dev/null 2>&1; rm -rf "$d"
   done
   out=$(jq -cs --arg m "$model" --arg e "$effort" --argjson last "$last" --argjson s "$skipped" --slurpfile c "$w/calls" \

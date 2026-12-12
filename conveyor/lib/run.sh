@@ -875,6 +875,7 @@ run() { # [max-cards] [serve]
   local sl; exec {sl}>>"$STATE.runstart" && flock -w 30 "$sl" || { echo "conveyor: another loop has been starting here for 30 seconds" >&2; exit 1; }
   if [ -n "${CONVEYOR_ADOPT:-}" ] && [ /dev/fd/8 -ef "$STATE.run" ]; then adopt=$CONVEYOR_ADOPT; held=${CONVEYOR_KIDS:-}; else exec 8>>"$STATE.run"; fi; unset CONVEYOR_ADOPT CONVEYOR_KIDS
   flock -n 8 || { [ -z "$adopt" ] && runreap; } || { echo "conveyor: a loop is already running here; a second one would pass the builder cap" >&2; exit 1; }
+  rm -f "${STATE%/*}/trial.card" || return 1
   # Said now (sayself()), for a card it adopted that begins a step before its first turn: the commit read as its files loaded (RAN), which a checkout's HEAD can move past, not the one the loop before it restarted on (turnrestart()).
   self=$(p_started $$); sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"; exec {sl}>&-
   # The cards in flight of the loop this one restarted from, as "<pid> <card> <issue> <commit>" lines: still this

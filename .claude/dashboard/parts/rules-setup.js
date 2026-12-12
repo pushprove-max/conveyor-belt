@@ -29,8 +29,6 @@
     forced: 'state: the issues let past their open dependencies',
     onboarded: 'the setup\'s own record',
     preset: 'state: the Rules preset in force, set by the preset bar; the rules it sets are asked by their own rows',
-    pickBack: 'state: why Auto-pick models by card group was turned back',
-    picks: 'state: the trial and promotion decisions of Auto-pick models by card group',
     released: 'state: when each issue was last released',
     signin: 'state: why the loop paused itself',
     startHeld: 'state: the spans in which new issues started held',
@@ -44,7 +42,8 @@
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
-    'heals-models': 'a row of no key of control-defaults.json: each step of the Self-heals tab\'s two runs starts on its default model',
+    defaults: 'Conveyor reads the model defaults from control-defaults.json outside the control record',
+    'heals-models': 'each Self-heals step starts on its default model',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);

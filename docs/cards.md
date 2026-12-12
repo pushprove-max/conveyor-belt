@@ -1240,8 +1240,8 @@ stays on the list.
 `conveyor.sh heals check` checks all the open entries of the self-heals list and of the docs list against main as it is
 now, in the background. The first reader
 reads each entry in a read-only copy of main. The second reader reads again each entry that the first reader did not
-call open, and its verdict counts: the first reader alone never drops an entry. By default the first reader is Haiku
-and the second reader is Sonnet, on Claude. `conveyor.sh control heals` sets another model for each, on Claude, Codex
+call open, and its verdict counts: the first reader alone never drops an entry. Both readers take their defaults
+from `control-defaults.json`. `conveyor.sh control heals` sets another model for each, on Claude, Codex
 or OpenCode ([Commands](commands.md)). When the second reader calls an entry fixed, and main changed the first file of
 its finding after the entry was listed, the entry leaves the list as fixed. It shows under "Dropped entries" with the
 reason of the second reader. A fixed entry whose file did not change stays on the list, marked `fixed-unchanged`, for you to read. Each other
@@ -1253,8 +1253,8 @@ four steps. A small model changes the comment and doc text. Two checks with no m
 be the same, and the project's checks must pass. A judge model then grades each change, and a larger model takes each
 entry that did not pass. The changes that passed land with no review and no Test step, and their entries leave the
 list as fixed. Each other entry stays, with the mark `fix` and its reason. The pack's `heals.fix` sets the default of the
-three models (`heals.fix.fixer` and `heals.fix.judge`, by default `claude-haiku-5-5`; `heals.fix.second`, by default
-`claude-opus-5-5`) and `heals.fix.estimate`, the dollars an entry is estimated to cost
+three models (`fixer`, `judge` and `second`) and `heals.fix.estimate`, the dollars an entry is estimated to cost.
+Steps the pack leaves unset take their defaults from `control-defaults.json`
 ([Self-heals fix](configuration.md#self-heals-fix)). `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets
 a model on Claude, Codex or OpenCode in its place, and so do the **Self-heals** rows of the Rules tab. On the Board,
 **Fix comments with <fixer>** (the fixer's model, such as Haiku) on the Self-heals tab

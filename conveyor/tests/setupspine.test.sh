@@ -30,6 +30,20 @@ spinesample() { # <n> [history]
 # setup run in the sample with SPINEARGS and <arg>..., its output in OUT and its exit in RC.
 spinesetup() { RC=0; OUT=$(cd "$S" && bash "$X" setup "${SPINEARGS[@]}" "$@" 2>&1) || RC=$?; }
 
+# A new pack used to pin a stale research model and fail when the lane was made.
+t_setupresearch() {
+  local defaults model
+  sample
+  X=$D/conveyor/conveyor.sh
+  defaults=$D/conveyor/lib/control-defaults.json
+  jq '.defaults.research = {model:"removed", effort:"high"}' "$defaults" > "$defaults.new" && mv "$defaults.new" "$defaults" || fail "research fixture"
+  spinesetup --spine no
+  [ "$RC" = 0 ] || fail "research setup exited $RC: $OUT"
+  model=$(jq -er '.lanes.research | select(.effort == "high") | .model' "$S/.conveyor/project.json") || fail "lost the research effort"
+  [[ $model != removed && $OUT == *"removed is not in force; $model is used"* ]] || fail "wrong research model $model: $OUT"
+  jq -e '.defaults.research.model == "removed"' "$defaults" >/dev/null || fail "setup overwrote the research default"
+}
+
 # Bugs caught: on yes, setup proposed no list, or one of files with no failure on record, or not the fastest first (a
 # file with no time after the ones with one), or more than 8; the list the owner confirmed did not reach the pack; it
 # did not say whether the rule Run the Test step is on. Then, with a Spine set, setup asked the question again.

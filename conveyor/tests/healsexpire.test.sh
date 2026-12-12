@@ -352,10 +352,9 @@ t_healsexpiresnap() {
   [ "$(jq -c '.selfheals | [(.entries | map(.id)), (.dropped | map([.id, .dropped.why]))]' <<<"$out")" = '[["h-live"],[["h-2","expired"],["h-1","expired"]]]' ] \
     || fail "the snapshot does not give the expired entries, the latest first, apart from the list: $(jq -c '.selfheals' <<<"$out")"
   # Bug it catches (#3087 review): the snapshot named the default model of each Self-heals step from a copy of its own,
-  # not the engine's HEALSDEFAULT that healsmodel() runs on (a pack with no heals.fix.* keys has those alone).
-  fx_in 'jq -c . <<<"$HEALSDEFAULT"'
-  [ "$RC" = 0 ] && [ "$(jq -c '.selfheals.stepModels' <<<"$out")" = "$(cat "$T/$CASE/run.out")" ] \
-    || fail "the snapshot's stepModels are not the engine's HEALSDEFAULT: $(jq -c '.selfheals.stepModels' <<<"$out") / $(cat "$T/$CASE/run.out")"
+  # instead of control-defaults.json (this pack allows all five defaults and sets no heals.fix.*).
+  jq -e --slurpfile d "$SRC/lib/control-defaults.json" '.selfheals.stepModels == $d[0].defaults.heals' <<<"$out" >/dev/null \
+    || fail "the snapshot's stepModels differ from control-defaults.json: $(jq -c '.selfheals.stepModels' <<<"$out")"
   # Bug it catches: the snapshot priced and picked the entries `heals fix` takes from a copy of HEALSFIXRE and
   # HEALSFIXEST; it is given them as facts (snapfacts()), and with none it gives null ids and a null estimate.
   fx_in 'jq -cn --argjson e "$HEALSFIXEST" "{ids: [], estimate: (\$e + 0)}"' # + 0: jq prints a number it reads, such as 0.10, as it was written

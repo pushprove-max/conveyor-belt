@@ -156,14 +156,10 @@ def pick(**kw):
                                         "mode": "on", "choice": {"model": "m2", "effort": "medium", "other": 1}, **kw}}}
 
 
-# The seats of each kind of pick: the owner's builder (with a promoted judge), a trial at its own effort and at the
-# choice's, a promoted builder, the Judge's own choice with judged unset, judged, not judged, the rule off, a choice the
-# Judge did not make, a failed pick, a promoted reviewer with the rule off; then the rows with no seats: no pick, no
-# asked, no choice, a choice with no model.
-SEATROWS = [pick(by="owner", seats={"judge": {"model": "jp", "effort": "x"}}), pick(trial=True, trialEffort="low"), pick(trial=True),
-            pick(promoted=True), pick(choice={"model": "m1", "effort": "high"}), pick(judged=True), pick(judged=False),
+# The owner's builder, the judge's choices with and without judged, and picks with no usable answer.
+SEATROWS = [pick(by="owner"), pick(choice={"model": "m1", "effort": "high"}), pick(judged=True), pick(judged=False),
             pick(mode="off"), pick(), pick(choice={"model": "m1", "effort": "high"}, asked={"builder": {"model": "m1", "effort": "high"}, "failed": "x"}),
-            pick(seats={"reviewer": {"model": "rp"}}, mode="off"), {"card": "n", "x": {}}, pick(asked=None), pick(choice=None),
+            {"card": "n", "x": {}}, pick(asked=None), pick(choice=None),
             pick(choice={"effort": "x"})]
 
 # What the jq of lib/snapshot.sh and lib/views.sh gave on the fixtures above (jq 1.8.1); T200 stands for the 200
@@ -274,25 +270,18 @@ EXPECT = {
     "waitsonnull": ('["building","shut","open, no card","waiting for a yes","waiting for a yes","blocked","open, no card","open, '
         'no card","open, no card","open, no card","open, no card","open, no card","open, no card","open, no card","op'
         'en, no card"]'),
-    "seats": ('[{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{"builder":{"model":"'
-        'm2","effort":"medium","by":"card"},"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":{"model":"jp'
-        '","effort":"x","by":"promoted"}}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode"'
-        ':"on","run":{"builder":{"model":"m2","effort":"low","by":"trial"},"reviewer":null,"judge":null}},{"builder":'
-        '{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{"builder":{"model":"m2","effort"'
-        ':"medium","by":"trial"},"reviewer":null,"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":'
-        '{"model":"r1"},"mode":"on","run":{"builder":{"model":"m2","effort":"medium","by":"promoted"},"reviewer":{"mo'
-        'del":"r1","effort":null,"by":"judge"},"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"'
-        'model":"r1"},"mode":"on","run":{"builder":{"model":"m1","effort":"high","by":"judge"},"reviewer":{"model":"r'
-        '1","effort":null,"by":"judge"},"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":'
-        '"r1"},"mode":"on","run":{"builder":{"model":"m2","effort":"medium","by":"judge"},"reviewer":{"model":"r1","e'
-        'ffort":null,"by":"judge"},"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"}'
-        ',"mode":"on","run":{"builder":null,"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":null}},{"bui'
-        'lder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"off","run":{"builder":null,"reviewer"'
-        ':null,"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{'
-        '"builder":null,"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":null}},{"builder":{"model":"m1",'
-        '"effort":"high"},"failed":"x","mode":"on","run":{"builder":null,"reviewer":null,"judge":null}},{"builder":{"'
-        'model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"off","run":{"builder":null,"reviewer":{"model'
-        '":"rp","effort":null,"by":"promoted"},"judge":null}},null,null,null,null]'),
+    "seats": ('[{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{"builder":{"model":"m2'
+        '","effort":"medium","by":"card"},"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":null}},{"builder'
+        '":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{"builder":{"model":"m1","effort"'
+        ':"high","by":"judge"},"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":null}},{"builder":{"model":'
+        '"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{"builder":{"model":"m2","effort":"medium","'
+        'by":"judge"},"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":null}},{"builder":{"model":"m1","eff'
+        'ort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{"builder":null,"reviewer":{"model":"r1","effort":nul'
+        'l,"by":"judge"},"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"off'
+        '","run":{"builder":null,"reviewer":null,"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"'
+        'model":"r1"},"mode":"on","run":{"builder":null,"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":nu'
+        'll}},{"builder":{"model":"m1","effort":"high"},"failed":"x","mode":"on","run":{"builder":null,"reviewer":null,'
+        '"judge":null}},null,null,null,null]'),
 }
 EXPECT = {k: v.replace("T200", "t" * 200) for k, v in EXPECT.items()}
 
@@ -462,13 +451,12 @@ class Cards(unittest.TestCase):
         self.assertEqual(deps(83, {"held": [83]}), [(81, 80)], "a chain that ends in a held issue")
 
     def test_seats(self):
-        """A card row's seats name each seat the rule set and who set it: card for the owner's builder, trial, promoted
-        and judge; None with no pick, asked or chosen builder; a row the jq stops on stops the builder (bug: the port
+        """A card row's seats name each seat the rule set and who set it: card for the owner's builder, judge otherwise.
+        None with no pick, asked or chosen builder; a row the jq stops on stops the builder (bug: the port
         had no seats, so the Board lost who chose a card's builder)."""
         self.assertEqual(enc([cards.seatsof(r) for r in SEATROWS]), EXPECT["seats"])
-        for r in (pick(seats="x"), {"card": "y", "x": "s"}):
-            with self.assertRaises(snap.JqError, msg=r):
-                cards.seatsof(r)
+        with self.assertRaises(snap.JqError):
+            cards.seatsof({"card": "y", "x": "s"})
 
     def test_built(self):
         """built lists only the labelled issues, by number, each with the time it got the label or null."""

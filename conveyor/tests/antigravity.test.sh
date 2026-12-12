@@ -16,26 +16,6 @@
 # shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# A stub `agy` on PATH ($STUB): `agy models` lists two models, as agy does (a slug, then its name); `agy conversations
-# clean <id>` (tidy() after a card lands, agypurge() in lib/claudelast.sh) does nothing, so it does not write over the
-# session's files that the cases read; any other call
-# keeps its arguments, one a line (agy-args), its folder (agy-dir) and what it was given on stdin (agy-in), then runs
-# $STUB/agy-cmd, its output kept in agy-out too.
-agysetup() { # <issues json>
-  setup "$1"; agystub
-}
-agystub() {
-  # stub: agy is not installed where the tests run, and a real one would call Google's API
-  cat > "$STUB/agy" <<'EOF'
-#!/usr/bin/env bash
-set -o pipefail
-[ "$1" != models ] || { printf '%s\n' 'gem-1                Gem 1' 'gem-2-high           Gem 2 (High)'; exit 0; }
-[ "$1" != conversations ] || exit 0
-printf '%s\n' "$@" > "$STUB/agy-args"; pwd > "$STUB/agy-dir"; cat > "$STUB/agy-in"
-. "$STUB/agy-cmd" | tee "$STUB/agy-out"
-EOF
-  chmod +x "$STUB/agy"
-}
 # The settings agy is given (AGYSETTINGS, lib/agy.sh), written out so a change to them fails here.
 AGYSET='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips":false,"showFeedbackSurvey":false,"historySize":0}'
 
@@ -429,6 +409,7 @@ $s	{"name": "read_file", "args": {"Path": ".agents/hooks.json"}}	{"decision":"de
 $s	{"name": "edit_file", "args": {"Path": ".agents/hooks.json", "Target": "a", "Replacement": "b"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 $s	{"name": "write_file", "args": {"Content": "x"}}	{"decision":"deny","reason":"conveyor: this write_file call names no file
 $s	{"name": "invoke_subagent", "args": {}}	{"decision":"deny","reason":"conveyor: the tool invoke_subagent is not one a card session may use
+$s	{"name": "finish", "args": {}}	{"decision":"deny","reason":"conveyor: the tool finish is not one a card session may use
 $s	{"name": "write_file", "args": {"Path": "b.txt", "Content": "x"}}	{"decision":"deny","reason":"no writes here"}
 $s	{"name": "edit_file", "args": {"Path": "a.txt", "Target": "a", "Replacement": "b", "replace_all": true}}	{"decision":"deny","reason":"no writes here"}
 $s	{"name": "write_to_file", "args": {"TargetFile": "b.txt", "CodeContent": "x"}}	{"decision":"deny","reason":"no writes here"}
@@ -436,7 +417,8 @@ EOF
   writes='{"tool_name":"Write","tool_input":{"file_path":"'"$w"'/b.txt","content":"x"}}
 {"tool_name":"Edit","tool_input":{"file_path":"'"$w"'/a.txt","old_string":"a","new_string":"b","replace_all":true}}
 {"tool_name":"Write","tool_input":{"file_path":"'"$w"'/b.txt","content":"x"}}'
-  out=$(printf '%s\n' "${rows[@]}" | awk -F'\t' -v OFS='\t' '{ print $1, "{\"toolCall\": " $2 "}" }' | PATH=$T/$CASE/bin:$PATH agydecide "$w") \
+  # Even with the form flag, finish must be refused with build settings.
+  out=$(printf '%s\n' "${rows[@]}" | awk -F'\t' -v OFS='\t' '{ print $1, "{\"toolCall\": " $2 "}" }' | CONVEYOR_AGY_FORM=1 PATH=$T/$CASE/bin:$PATH agydecide "$w") \
     || fail "decide() of guard.mjs could not be run: $out"
   [ "$(wc -l < "$T/$CASE/nodes")" = 1 ] || fail "the ${#rows[@]} guard calls started Node $(wc -l < "$T/$CASE/nodes") times, not once"
   mapfile -t ans <<<"$out"

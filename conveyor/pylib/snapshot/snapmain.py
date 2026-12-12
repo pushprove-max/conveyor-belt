@@ -8,7 +8,7 @@ from .metrics import landed, splitroot
 from .snapbelt import belt, queue
 from .snapcost import cost, metrics, week
 from .snapdefs import Snap, day
-from .snapneeds import needsyou, pickgroups
+from .snapneeds import needsyou
 from .snapopen import cols, openpart
 
 
@@ -64,10 +64,9 @@ def out(i):
     """The record ($d/out): what the snapshot shows, with cols (each open issue's column, for moved.json) and checkRun."""
     s = Snap(i)
     h, ctl = s.h, s.ctl
-    pg = pickgroups(s)
     tsk = g(g(ctl, "rules"), "testskip")
     built = i["built"]
-    r = {"time": h.get("time"), "day": i["day"], "repo": h.get("repo"), "needsYou": needsyou(s, pg), "mainTest": i["mt"],
+    r = {"time": h.get("time"), "day": i["day"], "repo": h.get("repo"), "needsYou": needsyou(s), "mainTest": i["mt"],
          "priceNotes": i["pn"].get("notes"), "priceFiled": i["pn"].get("filed"), "repeatNotes": i["pn"].get("repeats", []), "fullTest": i["ft"], "suites": i["su"], "release": release.withwarnings(i["rl"], i["su"]),
          "drift": i["dr"], "flaky": i["fl"], "belt": belt(s), "queue": queue(s), "open": openpart(s), "control": ctl, "modelSettings": i["settings"], "researchReports": i["rr"],
          "accounts": i["accts"], "limits": i["ga"],
@@ -77,7 +76,7 @@ def out(i):
          "waitWake": i["ww"], "forecast": s.forecast(), "awaitingDeploy": None if built is None else [{**e, **s.byof(e)} for e in built],
          "landed": landedpart(s), "landedCount": sum(1 for c in week(s) if day(c["x"]["endAt"]) == i["day"]), "branches": branches(s),
          "pushedCards": pushedcards(s), "health": h, "testSlots": i["ts"], "testSkip": tsk if isinstance(tsk, bool) else None,
-         "cost": cost(s, pg), "metrics": metrics(s), "cols": cols(s)}
+         "cost": cost(s), "metrics": metrics(s), "cols": cols(s)}
     r.update(alt(i["cr"], {}))
     nm = {c.get("card"): c["name"] for c in s.all0 if truth(c.get("name"))}
     return withnames(r, nm)

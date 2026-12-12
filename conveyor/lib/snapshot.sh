@@ -36,9 +36,7 @@
 #   nightlyask(), lib/control.sh, while the rule nightly is not on: title, reason, since, time; else null), and prices (the models the belt runs or offers with no
 #   price, as serve's last look found them, noprice(): models; else null), and stopped (the engine, while a stop signal
 #   has held it for over a minute, as health's engineStopped: title, reason (with the kill -CONT command that resumes
-#   it and each stopped process under it), since, pid, pids; else null), and pick (the rule Pick settings: a decision for each
-#   group whose tenth trial card ended, {group, title, reason, since, time (since again: the Foreman watcher keys it on time), trial, default}, cost.trials.groups' due; and,
-#   while the control record holds pickBack, the rule's own return to shadow, {group: null, title, reason, since, time}).
+#   it and each stopped process under it), since, pid, pids; else null).
 #   priceNotes, beside it, is each plugin problem note serve's look made for a model the built-in price table does
 #   not price, as the Foreman's plugin-bugs.md holds it now, less one filed since ([] for none): a Board on another
 #   machine than the belt adds it to the Foreman's folder there (.claude/scripts/dashboard.sh foremen()). priceFiled
@@ -276,7 +274,7 @@
 #   null when git cannot list main's files), estimate (the pack's heals.fix.estimate, HEALSFIXEST when not set, null
 #   when it is no number)}; stepModels, the model each Self-heals step runs on when the control record's heals sets
 #   none ({check.first, check.second, fix.fixer, fix.judge, fix.second}: a fix step's pack heals.fix.<step>, else
-#   HEALSDEFAULT, lib/control.sh, which the snapshot is given as its fact healsdefault; null when it is not given).
+#   the resolved defaults of control-defaults.json in the fact healsdefault; null when it is not given).
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
 #   title, step, time. Only the newest of those that share an issue and a title, so a branch landed again is one row;
@@ -365,11 +363,7 @@
 #   A card restarted is one row, of its newest run: runs (how many), its usd those of every run's steps. picks: the
 #   cards the rule Pick settings picked, on any day, one row a group and builder choice ({group, model, effort,
 #   cards, landed, usd, estimate, firstTry, reviews, open}; a card's earlier runs count with it; usd null when a step of them
-#   has no price, estimate how many of them are priced as an estimate). trials: {dropped: [{group, model, effort, cards}], flagged: [{card, issue, group, files}]}, the
-#   groups whose trial challenger two blocked trial cards dropped, and the trial cards whose change touches pipeline files;
-#   groups: each group that had trial or promoted cards, {group, model, effort (the challenger), decision and decidedAt (the
-#   owner's, `control pick`, else null), trial, default and promoted ({cards, landed, ended, usd, perLanded}), due, over, and back while over: the rule's reason to go back to shadow},
-#   as the comment above its jq says.
+#   has no price, estimate how many of them are priced as an estimate).
 #   replay: the last judge replay study (the last line of REPLAYS, replay() in lib/replay.sh) with no
 #   calls (all of its differ), else null.
 # A day is this machine's local day (day names today). Dollars are list prices from the one price table
@@ -520,7 +514,13 @@ blockwhy() {
 # The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
 # lib/views.sh), and PATH as the fact path, so the CLIs the build looks for and runs are those on this PATH.
 snapfacts() {
-  local k cb bw rv
+  local k cb bw rv a hd m
+  modelsallowed a 2>/dev/null || a='{}'
+  hd=$(jq -ce '.heals' <<<"$MODELDEFAULTS") || return 1
+  for k in $(jq -r 'keys[]' <<<"$hd"); do
+    m=$(healsdefault "$k" "$a" 2>/dev/null) || return 1
+    hd=$(jq -c --arg k "$k" --arg m "$m" '.[$k] = $m' <<<"$hd") || return 1
+  done
   cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
     | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1
   rv=$(reviewrules 2>/dev/null) || rv=$MAX_REVIEWS # the reviewsmax in force, as a review reads it (reviewsnow(), lib/control.sh)
@@ -535,7 +535,7 @@ snapfacts() {
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
     "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}"
-    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$HEALSDEFAULT" "privshut=$PRIVSHUT"
+    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$hd" "privshut=$PRIVSHUT"
     "movedout=$MOVEDOUT" "healsfixre=$HEALSFIXRE" "healsfixest=$HEALSFIXEST")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot

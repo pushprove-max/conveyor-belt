@@ -118,10 +118,9 @@
   }
   const seatText = (x) => `${S.ctx.modelName(x.model)}${x.effort ? ` at ${x.effort}` : ''}`;
   // Who set a seat the card runs on (seats.run's by, from the snapshot's seatsof()), as its row says it.
-  const SEATBY = { card: 'this card', judge: "Judge's pick", trial: 'trial', promoted: 'promoted' };
+  const SEATBY = { card: 'this card', judge: "Judge's pick" };
   // One list of the seats the card runs on: a row a seat, its name as a label, the model and effort, and who chose it
-  // (the owner's, "this card", always wins; then the seat the rule set, seats.run: the Judge's pick, a trial or a
-  // promoted seat; else the project's). Under the row, a callout holds the Judge's reason for the seat and what a limit
+  // (the owner's setting wins, then the Judge's pick, then the project's seat). A callout holds the Judge's reason and what a limit
   // clamped (seats.builder and the rest: its pick's asked), and, when the card does not run on the Judge's seat, which
   // one the Judge chose. A failed pick, or the guard, says why the card runs on the project's seats in a callout under
   // the list. P: the card's project (projectOf()), so its own and the project's seats are known; with none (a project
@@ -214,8 +213,7 @@
     const s = item.seats && typeof item.seats === 'object' ? item.seats : null, run = s && s.run && typeof s.run === 'object' ? s.run : {};
     SEATS.forEach(([k, name]) => {
       const p = projSeat(k, P);
-      // What the seat runs on with no seat of the card's own: the seat the rule set (the Judge's pick, a trial or a
-      // promoted one: seats.run), else the project's (seatRun with no own seat).
+      // With no seat of the card's own, use the Judge's pick or the project's seat.
       const { x, by } = seatRun(k, P, {}, run), whose = by ? `${SEATBY[by].charAt(0).toUpperCase()}${SEATBY[by].slice(1)}` : 'Project\'s';
       // A saved model no longer in the allowed list is marked stale (seatMenus) until the model menu changes, so Save
       // does not read it as an edit and clear the saved setting; the base keeps the saved model, so a later explicit

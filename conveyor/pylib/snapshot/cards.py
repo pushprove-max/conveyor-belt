@@ -519,22 +519,16 @@ def me(v, by):
     return {"model": v.get("model"), "effort": v.get("effort"), "by": by}
 
 
-def seat(p, a, k, on):
+def seat(a, k, on):
     """The reviewer's or the judge's seat of seatsof."""
-    if p.get("trial") is True:
-        return None
-    if isinstance(g(p, "seats", k, "model"), str):
-        return me(p["seats"][k], "promoted")
     return me(a[k], "judge") if on and isinstance(g(a, k, "model"), str) else None
 
 
 def builder(p, a, c, on):
     """The builder's seat of seatsof, of the pick's choice c."""
     b = a.get("builder")
-    if p.get("by") == "owner" or p.get("promoted") is True and p.get("trial") is not True:
-        return {**c, "by": "card" if p.get("by") == "owner" else "promoted"}
-    if p.get("trial") is True:
-        return {**c, "effort": alt(p.get("trialEffort"), c["effort"]), "by": "trial"}
+    if p.get("by") == "owner":
+        return {**c, "by": "card"}
     if on and (p.get("judged") is True or (p.get("judged") is None and {**c, "by": 0} == (me(b, 0) if isinstance(b, dict) else None))):
         return {**c, "by": "judge"}
     return None
@@ -543,14 +537,14 @@ def builder(p, a, c, on):
 def seatsof(row):
     """seatsof: the seats of a card row, the Judge's asked of its pick with the pick's mode and the seats it runs on
     that the rule set, each {model, effort, by}; None with no such pick or no builder chosen (jq's empty $c). A row
-    whose x or pick seats is no object stops it, as it stops the jq (JqError)."""
+    whose x is no object stops it, as it stops the jq (JqError)."""
     p = g(row, "x", "pick")
     a, c = (p.get("asked"), p.get("choice")) if isinstance(p, dict) else (None, None)
     if not isinstance(a, dict) or not isinstance(c, dict) or not isinstance(c.get("model"), str):
         return None
     on = p.get("mode") == "on" and not isinstance(a.get("failed"), str) and not isinstance(a.get("guard"), str)
     c = {"model": c["model"], "effort": c.get("effort")}
-    run = {"builder": builder(p, a, c, on), "reviewer": seat(p, a, "reviewer", on), "judge": seat(p, a, "judge", on)}
+    run = {"builder": builder(p, a, c, on), "reviewer": seat(a, "reviewer", on), "judge": seat(a, "judge", on)}
     return {**a, "mode": p.get("mode"), "run": run}
 
 

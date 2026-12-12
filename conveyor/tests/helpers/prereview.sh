@@ -7,7 +7,7 @@
 # $FIX in the worktree. LINTFIX set, the review gate fixes lint findings once (lintgate() returns 2).
 # shellcheck disable=SC2034 # PREREVIEW is read by the case files that source this file
 PREREVIEW='c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" from="" refix="" LINTFIX=""
-  o=$T/$CASE/order; redbrief() { :; }; trialflag() { :; }; growbeside() { :; }; bugreproof() { :; }; locked() { :; }; checkedgate() { :; }
+  o=$T/$CASE/order; redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; locked() { :; }; checkedgate() { :; }
   lintgate() { [ -n "$LINTFIX" ] || return 0; LINTFIX=""; echo lintfix >> "$o"; return 2; }; reviewseen() { :; }; reusable() { return 1; }
   session() { echo "session: $(grep -m 1 "^# " <<<"$2")" >> "$o"; (cd "$1" && eval "${FIX:-:}"); echo "{}"; }
   block() { echo "block: ${4%%;*}" >> "$o"; }; pretest() { echo review >> "$o"; exit 0; }

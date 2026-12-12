@@ -1,4 +1,15 @@
 {
+  "defaults": {
+    "heals": {
+      "check.first": "claude-haiku-5-5",
+      "check.second": "claude-sonnet-5-5",
+      "fix.fixer": "claude-haiku-5-5",
+      "fix.judge": "claude-haiku-5-5",
+      "fix.second": "claude-opus-5-5"
+    },
+    "research": {"model": "claude-fable-5-2", "effort": "medium"},
+    "foremanSubagent": "claude-sonnet-5-5"
+  },
   "mode": "run",
   "cap": 6,
   "guard": 98,
@@ -81,8 +92,6 @@
   "landAs": null,
   "prMerge": null,
   "onboarded": null,
-  "picks": {},
-  "pickBack": null,
   "testsFrom": null,
   "suiteAtOnce": 2,
   "suiteMode": "serial",

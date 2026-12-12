@@ -110,6 +110,7 @@ note <card> [--ask] <what you do> (the Foreman, by Bash, when it takes a blocked
 ask <repo> <command> [<argument>...]: one engine command of that record of this Foreman's (common.mine), run where the
   record is (common_filing.ask: over ssh when the host file names a host); the standing kinds' rules name it
   (context.context_mid)."""
+import functools
 import glob
 import io
 import json
@@ -202,13 +203,32 @@ def _compact():
     return None
 
 
+@functools.lru_cache(maxsize=1)
+def _subagent_default():
+    with open(os.path.join(common.CODE, "lib", "control-defaults.json"), encoding="utf-8") as f:
+        return json.load(f)["defaults"]["foremanSubagent"]
+
+
 def _subagent_model():
-    """foreman.subagentModel of the host file, the model of the Foreman's subagents: "claude-sonnet-5-5" with none (or
+    """foreman.subagentModel of the host file, the model of the Foreman's subagents: the checked default with none (or
     null), "" for "inherit" or a name outside the project's Claude list, else the model name; None, said, for any other
     value: one not a text, an empty text, or a text with a character outside A-Z a-z 0-9 . _ : -."""
     v = common.subagent_model()
     if v is None:
-        return "claude-sonnet-5-5"
+        try:
+            model = _subagent_default()
+            models = common.subagent_models()
+            if not models:
+                return model
+            result = subprocess.run(
+                ["jq", "-er", "--arg", "c", "claude", "--arg", "m", model,
+                 "-f", os.path.join(common.CODE, "jq", "defaultmodel.jq")],
+                input=json.dumps({"claude": models}), text=True, capture_output=True, check=True)
+            sys.stderr.write(result.stderr)
+            return result.stdout.rstrip("\n")
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as e:
+            _err(f"foreman: cannot read the subagent model from control-defaults.json: {e}")
+            return None
     if v == "inherit":
         return ""
     if isinstance(v, str) and common.MODEL_NAME.fullmatch(v):

@@ -305,7 +305,7 @@ class Same(unittest.TestCase):
             facts.parse(base)
 
     def test_healsdefault_of_another_shape_refused(self):
-        """Bug caught: a healsdefault fact not of HEALSDEFAULT's one shape (a step missing, one more, a model that is no
+        """Bug caught: a healsdefault fact not of defaults.heals' one shape (a step missing, one more, a model that is no
         text or is "") was taken, and the Board named a default model of a Self-heals step that the engine does not run
         on, where the snapshot must refuse the call and name the arg."""
         base = snapfix.snapargs("/nonexistent/main", "/nonexistent", {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1})

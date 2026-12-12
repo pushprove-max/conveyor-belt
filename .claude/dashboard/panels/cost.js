@@ -9,8 +9,7 @@
 // (the priced steps of each figure priced as an estimate: the figure, and a card row's, then has `~`; a pick row's
 // estimate the same), unpriced: [{repo, card, issue, step, time, why}],
 // picks: [the rule Pick settings' cards, one row a group and builder choice: {repo, group, model, effort, cards, landed,
-// usd (null when a step has no price), firstTry, reviews, open}] | null, trials: {dropped: [{repo, group, model, effort,
-// cards}], flagged: [{repo, card, issue, group, files}]} (none from an older host), replays: [each project whose engine
+// usd (null when a step has no price), firstTry, reviews, open}] | null, replays: [each project whose engine
 // runs the judge replay study: {repo, repoUrl (its repository's https address, else null), last: its last replay (null
 // when none ran; each of its differ with url, its issue's address, else null), judge: its judge seat's settings}]};
 // sessions is every session on this machine ({todayUsd, weekUsd}). The three figures are the priced steps' dollars,
@@ -259,28 +258,6 @@ window.DASH_APP.panel({
         const wrap = h('div', 'tests-scroll'); // one column wide: the table scrolls across
         wrap.append(t);
         out.push(h('h3', 'group-title', 'Cost by card group and builder model'), wrap);
-      }
-      // The rule's trials: each group whose challenger two blocked trial cards dropped, and each trial card whose change
-      // touches pipeline files its issue does not name.
-      const trials = c.trials || {}, dropped = Array.isArray(trials.dropped) ? trials.dropped : [], flagged = Array.isArray(trials.flagged) ? trials.flagged : [];
-      if (dropped.length || flagged.length) {
-        const ul = h('ul', 'trials');
-        dropped.forEach((x) => {
-          // Its project, its state as a chip, its group, builder and effort as measures, the blocked trial cards as a red count
-          // tile and each by its name; what follows stays a sentence.
-          const li = h('li', 'row'), facts = h('p', 'fact-row');
-          facts.append(ctx.tag(x.repo), ctx.chip('no more trials', 'warn'), ctx.text.measure('Group', x.group), ctx.text.measure('Builder', ctx.modelName(x.model)), ...(x.effort ? [ctx.text.measure('Effort', x.effort)] : []),
-            ctx.text.count(x.cards.length, 'trial cards blocked', 'bad'), ...x.cards.map((k) => ctx.text.named('card', k)));
-          li.append(facts, h('p', 'foot', 'Cards in this group build on the default builder.'));
-          li.dataset.dropped = x.group; li.dataset.key = `dropped:${x.repo}|${x.group}`;
-          ul.append(li);
-        });
-        flagged.forEach((x) => {
-          const li = h('li', 'row', `${x.repo} #${x.issue}: this trial card changes pipeline files that its issue does not name: ${x.files.join(', ')}. Its review and judge use the project's settings, unless you set them for the issue.`);
-          li.dataset.flagged = x.card; li.dataset.key = `flagged:${x.repo}|${x.card}`;
-          ul.append(li);
-        });
-        out.push(h('h3', 'group-title', 'Auto-pick models by card group: trials'), ul);
       }
       if (Array.isArray(c.replays)) c.replays.forEach((r) => { if (r && typeof r.repo === 'string') out.push(replayBox(r, ctx)); });
     } else out.push(ctx.unread(`The Board could not read the card costs, so it shows none. ${ctx.retry}`, d.cardsError), ctx.restartButton());

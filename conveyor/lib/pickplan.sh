@@ -277,7 +277,7 @@ tctake() { # <the record's cards json> <index> <kind> <lock>
 tcplanned() { # <the open issues json> [the first ready issue]
   local lock t ord prec rows rec c i k j
   [ -s "$TACARDS" ] || return 0
-  pickbackf && t=$(planget "tc${PAUSEONLY:+pause}") || return 1
+  tcbackfile && t=$(planget "tc${PAUSEONLY:+pause}") || return 1
   { read -r _; read -r ord; read -r prec; rows=$(cat); } <<<"$t"
   [ -n "$prec" ] && rows=$(tcready "$rows" "$prec" "$ord" "${2:-}") || return 0
   # With TCPROBE, one the turn took, or one the commit's check refuses (plancard(): held or shut since the plan), is no
@@ -302,7 +302,7 @@ upkey() { # <variable> <upnext()'s arguments>
 tckept() { [ -n "$1" ] && [ "${TCKEPT%%$'\n'*}" = "$1" ] && printf '%s\n' "${TCKEPT#*$'\n'}"; } # <key>: the reading of the cards with no GitHub issue pick() keeps (TCKEPT, testpick()) less its key line, when its key is <key>; else false
 # testpick()'s ask, in the pick's commit (PICKBACKF, pick()), for its give-backs after it, as it would give them back
 # (tcback()): tcfirst()'s keep written to PICKBACKF, null, or under a pause its release limit's cards. None in a look.
-pickbackf() { [ -z "${PICKBACKF:-}" ] || [ -n "${TCPROBE:-}${TCKEEP:-}" ] || { if [ -z "${PAUSEONLY:-}" ]; then echo null; else jq -ce '.cards | arrays' <<<"${RELONLY:-null}" 2>/dev/null || echo '[]'; fi; } > "$PICKBACKF"; }
+tcbackfile() { [ -z "${PICKBACKF:-}" ] || [ -n "${TCPROBE:-}${TCKEEP:-}" ] || { if [ -z "${PAUSEONLY:-}" ]; then echo null; else jq -ce '.cards | arrays' <<<"${RELONLY:-null}" 2>/dev/null || echo '[]'; fi; } > "$PICKBACKF"; }
 # testpick()'s give-backs (lib/testaction.sh), after the commit of a pick that asked it for a card (its keep, written
 # to PICKBACKF), under the card records' lock and the record's: the commit reads each card due to be given back as
 # given back, as the same-file check's look does, and may pick its entry again. Here the lines move out (retry()):

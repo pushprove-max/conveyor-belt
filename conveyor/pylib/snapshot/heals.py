@@ -322,7 +322,7 @@ def healssnap(f, cards=(), ended=None, snap=None):
 def stepmodels(f):
     """healssnap's stepModels: the model each Self-heals step runs on when the control record's heals sets none, as
     healsmodel() (lib/healscheck.sh) reads it: a fix step's pack heals.fix.<step> when it names one, else the step's
-    model of the fact healsdefault (HEALSDEFAULT, lib/control.sh); None when the snapshot is not given that fact. The
+    model of the fact healsdefault (control-defaults.json); None when the snapshot is not given that fact. The
     Board's Models page and Self-heals page name it for a step left at the default."""
     if f.healsdefault is None:
         return None

@@ -279,13 +279,6 @@ class Snap:
                 "pausesAt": None if k is None or k >= len(o) else o[k].get("issue")}
 
 
-def dollars(v):
-    if v is None:
-        return "not known"
-    c = int(jround(v * 100))
-    return f"${math.floor(c / 100)}.{str(c % 100).rjust(2, '0')}"
-
-
 def pushoff(ctl):
     """$pushOff: the rule Push when a card lands is off."""
     r = g(alt(ctl, {}), "rules")

@@ -344,12 +344,26 @@ class SubagentModel(unittest.TestCase):
             got.append(d["env"] if d else None)
         return rc, err.getvalue(), *got
 
-    def test_default_sonnet(self):
+    def test_default_model(self):
         # Bug it catches: a setup with no setting leaving the subagents on the Foreman's own top model.
-        for v in (..., None):
-            rc, _, fs, ls = self.setup(v)
+        with open(os.path.join(common.CODE, "lib", "control-defaults.json"), encoding="utf-8") as f:
+            default = json.load(f)["defaults"]["foremanSubagent"]
+        for v, reply in ((..., (1, "")), (None, (0, json.dumps(
+                {"modelSettings": {"builder": {"allowed": {"claude": ["other", default]}}}})))):
+            with mock.patch.object(common, "ask", return_value=reply):
+                rc, err, fs, ls = self.setup(v)
+            self.assertNotIn("is not in force", err)
             self.assertEqual((rc, fs.get("CLAUDE_CODE_SUBAGENT_MODEL"), ls.get("CLAUDE_CODE_SUBAGENT_MODEL")),
-                             (0, "claude-sonnet-5-5", "claude-sonnet-5-5"), f"foreman.subagentModel {v!r}")
+                             (0, default, default), f"foreman.subagentModel {v!r}")
+
+    def test_stale_default(self):
+        # A removed default used to reach both settings files and fail at launch.
+        snapshot = {"modelSettings": {"builder": {"allowed": {"claude": ["first", "second"]}}}}
+        with mock.patch.object(common, "ask", return_value=(0, json.dumps(snapshot))):
+            rc, err, fs, ls = self.setup(...)
+        self.assertIn("is not in force; first is used", err)
+        self.assertEqual((rc, fs["CLAUDE_CODE_SUBAGENT_MODEL"], ls["CLAUDE_CODE_SUBAGENT_MODEL"]),
+                         (0, "first", "first"))
 
     def test_custom_model(self):
         # Bug it catches: the host file's model ignored for the default one.

@@ -11,10 +11,8 @@
 # <script src>, each adding a button when it runs), or read no controls and no differences of the two pages. With no
 # --inert (the Foreman's command for a Board issue's stored mockup, conveyor/foreman/procedures.md, A mockup issue),
 # the mockup's inline and attribute code runs, as the page's does, so their buttons are in both lists; its local
-# <script src> is not loaded (only in page, and the note says so). A mockup's code that reaches the child's node
-# process (window.constructor.constructor) could read or write a host file, start a process or read the environment:
-# its button shows each one refused. Three CLI runs: main() reads the flags, starts the child, and gives the exit code.
-# A last run calls ran() with a 1 s wait, as the CLI's wait is 30 s.
+# <script src> is not loaded (only in page, and the note says so). The mockup must not reach node's process.
+# Two CLI runs check the flags and exit codes. ran() checks the child's permissions and timeout below.
 t_mockupdiffinert() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
   local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs out rc f mods
@@ -46,33 +44,37 @@ t_mockupdiffinert() {
     && grep -qx "only in page: button local ran" <<<"$out" && ! grep -qE '^only in .*(inline|attribute) ran' <<<"$out" \
     && grep -qxF "note: the mockup's <script src> files did not load; a control they draw is not in the mockup's list: compare it with the mockup's source" <<<"$out" \
     || fail "mockup-diff.mjs with no --inert did not run the mockup's inline and attribute code, or loaded its <script src>: $out"
-  printf '%s\n' '<body><script>const P = window.constructor.constructor("return process")(), r = [];' \
-    'const t = (n, f) => { try { f(); r.push(`${n} done`); } catch (e) { r.push(`${n} ${e.code}`); } };' \
-    "r.push(\`env \${Object.keys(P.env).length}\`); t('read', () => P.getBuiltinModule('fs').readFileSync('$d/page.html'));" \
-    "t('write', () => P.getBuiltinModule('fs').writeFileSync('$d/written', 'x'));" \
-    "t('exec', () => P.getBuiltinModule('child_process').execFileSync('true'));" \
-    "t('list', () => P.getBuiltinModule('fs').readdirSync('$mods'));" \
-    "document.body.insertAdjacentHTML('beforeend', \`<button>\${r.join(', ')}</button>\`);</script>" > "$d/escape.html"
-  rc=0; out=$(node "$md" "$d/escape.html" "$d/page.html" 2>&1) || rc=$?
-  [ "$rc" = 1 ] && grep -qx '  button env 0, read ERR_ACCESS_DENIED, write ERR_ACCESS_DENIED, exec ERR_ACCESS_DENIED, list ERR_ACCESS_DENIED' <<<"$out" \
-    && [ ! -e "$d/written" ] || fail "mockup-diff.mjs ran a mockup's code with the environment, or let it read, write, run or list node_modules (rc $rc): $out"
-  # Bug it catches (review E2): at the timeout the child got SIGTERM, which a mockup's code can catch, so the
-  # comparison waited for it with no end. ran() is called with a 1 s wait; the outer timeout ends a run that hangs.
-  # Review E4: on that bug the mockup child outlived the case, as it ignored the outer timeout's TERM. The outer
-  # timeout now sends KILL to its whole process group (the child is in it), and the loop ends itself after 60 s where
-  # a timeout does not signal the group.
-  printf '%s\n' '<script>const P = window.constructor.constructor("return process")(); P.on("SIGTERM", () => {});' \
-    'const t = Date.now(); while (Date.now() - t < 60000) {}</script>' > "$d/hang.html"
-  # The paths go in the env: the module runs main() when argv[1] is its own path.
-  rc=0; out=$(MD=$md HANG=$d/hang.html timeout -s KILL "$(loadlimit 30)" node --input-type=module -e 'const { ran } = await import(process.env.MD);
-    try { ran(process.env.HANG, 1000); } catch (e) { console.log(e.message); }' 2>&1) || rc=$?
-  [ "$rc" = 0 ] && [ "$out" = 'its scripts did not finish in 1000 ms' ] \
-    || fail "ran() did not end a mockup that catches SIGTERM at its timeout (rc $rc): $out"
+  printf '%s\n' '<body><script>let result = "exposed";' \
+    'try { window.constructor.constructor("return process")(); } catch (e) { result = e.name; }' \
+    'document.body.innerHTML = `<button>${result}</button>`;</script>' > "$d/escape.html"
+  printf '%s\n' '<script>const t = Date.now(); while (Date.now() - t < 60000) {}</script>' > "$d/hang.html"
+  # The mockup cannot install a signal handler or inspect permissions now. Preload those checks in the real
+  # child. A catchable timeout signal used to leave it running, so the outer limit kills the whole group.
+  rc=0; out=$(MD=$md DIR=$d MODS=$mods timeout -s KILL "$(loadlimit 30)" node --input-type=module -e '
+    import cp from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    const { DIR, MODS, MD } = process.env, spawn = cp.spawnSync;
+    const probe = `
+      import assert from "node:assert/strict";
+      assert.deepEqual(Object.keys(process.env), []);
+      assert.equal(process.permission.has("fs.read", ${JSON.stringify(DIR + "/page.html")}), false);
+      assert.equal(process.permission.has("fs.read", ${JSON.stringify(MODS)}), false);
+      assert.equal(process.permission.has("fs.write", ${JSON.stringify(DIR + "/written")}), false);
+      assert.equal(process.permission.has("child"), false);
+      process.on("SIGTERM", () => {});
+    `;
+    cp.spawnSync = (cmd, args, opts) => spawn(cmd, ["--import=data:text/javascript," + encodeURIComponent(probe), ...args], opts);
+    syncBuiltinESMExports();
+    const { ran } = await import(MD);
+    console.log(ran(DIR + "/escape.html")[0].text);
+    try { ran(DIR + "/hang.html", 1000); } catch (e) { console.log(e.message); }' 2>&1) || rc=$?
+  [ "$rc" = 0 ] && [ "$out" = $'EvalError\nits scripts did not finish in 1000 ms' ] \
+    || fail "ran() exposed node, gave the child host access or failed to stop it at its timeout (rc $rc): $out"
 }
 
 # Bug it catches (review F2 and F3 of issue 3222): mockup-diff.mjs --data answered every fetch of the page with a 404,
-# so the Board's Plan page never read its plan list (GET api/plans) and drew no plan: the plan's chip and its stage
-# 2 count showed `only in mockup`, and no snapshot could show the Plan page with one plan. --inert with --data gave
+# so the Board's Plan page never read its plan list (GET api/plans) and drew no plan: the plan's chip and its Decisions
+# button showed `only in mockup`, and no snapshot could show the Plan page with one plan. --inert with --data gave
 # only the usage line, with no command that works. The real Board page is read: the plan list is read by its scripts.
 # The mockup draws its controls in a script, as an approved mockup does.
 # Two CLI runs: main() reads the flags, and its exit code and output are the behaviour.
@@ -85,17 +87,17 @@ t_mockupdiffplanlist() {
     '"api": {"api/plans": [{"id": "0123456789ab", "planRev": 1, "cli": "claude", "model": "claude-opus-5-5", "effort": "high",' \
     '"state": "done", "run": 1, "created": "2026-12-08T05:00:00Z", "saved": {}}]}}' > "$d/snap.json" \
     && printf '%s' '<body><script>document.body.innerHTML = `<h2>Plan</h2><span class="chip">0123456789ab</span>' \
-      '<button>2 Decisions 0/0 decided</button><button>GitHub issue not read</button>' \
-      '<button>${1 ? "Minimize" : "Expand chat"}</button><button>Send</button>`;</script>' > "$d/mock.html" || fail "the case's files"
-  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" 2>&1) || rc=$?
+      '<button>2 Decisions</button><h2>Original brief</h2>' \
+      '<button>${1 ? "Close" : "Open chat"}</button><button>Check &amp; send</button>`;</script>' > "$d/mock.html" || fail "the case's files"
+  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --page-click 'Open →' --page-click '✓ Brief' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
   ! grep -E '^(only in mockup|order):' <<<"$out" \
     || fail "mockup-diff.mjs --data with one plan in the snapshot's api/plans did not draw that plan's chip, stage, source and chat controls: $out"
   # Bug it catches (F1 of #3222's follow-up): the mockup was read inert, so the controls its script draws were in no
   # list and a page with none of them showed no difference.
   mine=$(sed -n '1,/^page /p' <<<"$out")
-  grep -qx '  button Minimize' <<<"$mine" && ! grep -qx 'only in page: button Minimize' <<<"$out" \
-    || fail "mockup-diff.mjs did not list the Minimize button the mockup's script draws: $out"
+  grep -qx '  button Close' <<<"$mine" && ! grep -qx 'only in page: button Close' <<<"$out" \
+    || fail "mockup-diff.mjs did not list the Close button the mockup's script draws: $out"
   rc=0; out=$(node "$md" --inert "$d/mock.html" "$b" --data "$d/snap.json" 2>&1) || rc=$?
   [ "$rc" = 2 ] && grep -qF "run mockup-diff.mjs $d/mock.html $b --data $d/snap.json (with no --inert)" <<<"$out" \
     || fail "mockup-diff.mjs --inert with --data did not name the command with no --inert (rc $rc): $out"
@@ -115,22 +117,22 @@ t_mockupdiffplanmockup() {
     '"model": "claude-opus-5-5", "effort": "high", "state": "done", "run": 1, "created": "2026-12-08T05:00:00Z", "decisions": [],' \
     '"saved": {"decision": true, "mockup": true, "review": true, "filed": false},' \
     '"mockups": [{"name": "v1", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],' \
-    '"batch": [{"at": 1, "title": "Storage", "body": "## Done when\n- It is kept.", "ui": false, "mockupLines": null,' \
+    '"batch": [{"at": 1, "title": "Storage", "body": "## Done when\n- It is kept.", "ui": false, "mockupLines": null, "mockupRanges": null, "batchMockup": "v1",' \
     '"seen": "none", "section": null, "approved": false, "benefit": "ok"},' \
     '{"at": 2, "title": "Plan view", "body": "## What customers or staff will see\nA view.\n\nMockup lines: M1-1\n\n## Done when\n- It shows.",' \
-    '"ui": true, "mockupLines": "Mockup lines: M1-1", "seen": "change", "section": "A view.", "approved": false, "benefit": "ok"}]}]}}' \
+    '"ui": true, "mockupRanges": [[1, 1]], "batchMockup": "v1", "mockupLines": "Mockup lines: M1-1", "seen": "change", "section": "A view.", "approved": false, "benefit": "ok"}]}]}}' \
     > "$d/snap.json" \
     && printf '%s' '<body><button>Go</button><span class="chip">@2</span></body>' > "$d/mock.html" || fail "the case's files"
-  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --page-click '5 File held issues' 2>&1) || rc=$?
+  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --page-click 'Open →' --page-click '5 Issues' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan stage 5 did not exit 1 for its extra controls (rc $rc): $out"
   page=$(sed -n '/^page /,$p' <<<"$out")
   grep -qx '  chip @2' <<<"$page" && ! grep -qx 'only in mockup: chip @2' <<<"$out" \
     || fail "mockup-diff.mjs --data with the snapshot's plan/mockup source did not draw the control map's @2 chip: $out"
 }
 
-# Bug it catches (F1 of #3223's follow-up): the approved mockup and the Board's Plan page both open on stage 1 and draw
+# Bug it catches (F1 of #3223's follow-up): the mockup and the saved plan draw
 # the Review controls (stage 4) only on a click, and mockup-diff.mjs could not click, so no run compared them: the
-# evidence showed the Start plan stage. --mockup-click and --page-click open stage 4 in each, so its Accept, Decline
+# evidence showed the initial screen. --mockup-click and --page-click open stage 4 in each, so its Accept, Decline
 # and Defer buttons are in both lists. The real Board page is read: its stage buttons and their clicks are the page's.
 # Two CLI runs: main() reads the flags and the mockup's clicks run in ran()'s child; the second clicks a disabled control.
 t_mockupdiffclick() {
@@ -149,16 +151,16 @@ t_mockupdiffclick() {
     '"findings": [{"id": "F1", "seat": 1, "severity": "P0", "title": "Decline keeps no reason", "quotes": [], "quoteMatch": "none",' \
     '"verdict": "valid", "consensus": {"raised": 1, "of": 1}, "disposition": null}]}}]}}' > "$d/snap.json" \
     && printf '%s' '<body><script>let open = false, stage = 1; const draw = () => { document.body.innerHTML = stage === 4' \
-      ' ? `<h2>4. Review plan</h2><button>Accept into plan</button><button>Decline with reason</button><button>Defer</button>`' \
+      ' ? `<h2>Draft &amp; review</h2><button>Accept &amp; mark stale</button><button>Decline with reason</button><button>Defer</button>`' \
       ' : `<h2>1. Start plan</h2><button>Open example</button><button ${open ? "" : "disabled"}>4 Review plan</button>`; };' \
       ' document.addEventListener("click", (e) => { const t = e.target.textContent;' \
       ' if (t === "Open example") open = true; if (t === "4 Review plan") stage = 4; draw(); }); draw();</script>' > "$d/mock.html" \
     || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
-    --mockup-click '4 Review plan' --page-click '✓ Review plan' 2>&1) || rc=$?
+    --mockup-click '4 Review plan' --page-click 'Open →' --page-click '4 Review' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs with clicks of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
-  for f in 'heading 4. Review plan' 'button Accept into plan' 'button Decline with reason' 'button Defer'; do
+  for f in 'heading Draft & review' 'button Accept & mark stale' 'button Decline with reason' 'button Defer'; do
     grep -qx "  $f" <<<"$mine" && grep -qx "  $f" <<<"$page" || fail "the clicks did not open stage 4's $f in both lists: $out"
   done
   ! grep -E '^(only in mockup|order):' <<<"$out" || fail "the clicked mockup's Review controls were not matched in the page: $out"
@@ -172,8 +174,8 @@ t_mockupdiffclick() {
 # live plan listed the Decisions stage button in one list only: the mockup's button reads "2 Decisions Choose options"
 # (its caption before a plan opens) and the Board's "2 Decisions 1/2 decided" (its live count). By the owner's ruling
 # a stage button is compared by its number and name only, on both pages. The mockup here is the approved mockup's
-# stage button (its M2342-2346: number, name and caption, each in an element of its own), read with no click, as the
-# reported command did. One CLI run: the real Board page is read with the snapshot, and its stage bar is drawn by the
+# stage button (its M2342-2346: number, name and caption, each in an element of its own). The Board opens the saved
+# plan on a click. One CLI run: the real Board page is read with the snapshot, and its stage bar is drawn by the
 # page's own scripts, which a direct call of found() cannot show.
 t_mockupdiffstepline() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
@@ -189,7 +191,7 @@ t_mockupdiffstepline() {
     && printf '%s' '<body><button type="button" class="step-btn" data-stage="2"><span class="step-num">2</span>' \
       '<div><div>Decisions</div><div class="muted">Choose options</div></div></button></body>' > "$d/mock.html" \
     || fail "the case's files"
-  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan&dock=closed" --data "$d/snap.json" 2>&1) || rc=$?
+  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan&dock=closed" --data "$d/snap.json" --page-click 'Open →' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs of the Board's Plan page with a live plan did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
   grep -qx '  button 2 Decisions' <<<"$mine" && grep -qx '  button 2 Decisions' <<<"$page" \

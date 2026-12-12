@@ -6,7 +6,7 @@
 # The entries of a run (healsfixentries()): open (no batch card holds them), effect cleanup, a finding that names a file
 # git lists at main's head (fileof(), lib/areas.sh) and holds one of HEALSFIXRE, case ignored; at most HEALSFIXMAX.
 # The steps' models are healsmodel()'s (lib/healscheck.sh): `control heals fix.fixer|fix.judge|fix.second`, else the
-# pack's heals.fix.fixer, judge and second, else claude-haiku-5-5, claude-haiku-5-5 and claude-opus-5-5; each session
+# pack's heals.fix.fixer, judge and second, else the defaults of control-defaults.json; each session
 # runs on its model's CLI, claude, codex or opencode (healsrun()), the fixer and the second model in their worktree
 # with write, the judge read-only. A session that fails or gives no answer is started once more (healsfixask()).
 # Step 1, fixer: one detached worktree a file at main's head, its entries in sessions of at most HEALSFIXGROUP, one
@@ -57,7 +57,7 @@ healsfix() { # [stop [<run id>]]
 }
 # Each step's {agent, model, effort} (healsmodel(), lib/healscheck.sh) in HFSTEP[fixer], [judge] and [second], its
 # model in HFFIXER, HFJUDGE and HFSECOND, and the pack's heals.fix.estimate in HFEST (HEALSFIXEST when unset). HFATDEF
-# is 1 when each step runs on its default model (the pack's heals.fix.<step>, else HEALSDEFAULT's) at medium effort (or
+# is 1 when each step runs on its default model (the pack's heals.fix.<step>, else healsdefault's) at medium effort (or
 # none), as the Board's healsAtDefault (parts/board-seats.js): HFEST prices only such a run. Refused
 # (2), with healsmodel()'s reason, when the pack's heals.fix.<step> is a model no list of models.allowed holds for it.
 healsfixmodels() {
@@ -70,7 +70,7 @@ healsfixmodels() {
     [ "$rc" = 0 ] || { echo "conveyor: the model of the fix's $k could not be worked out; no fix started" >&2; return "$rc"; }
     HFSTEP[$k]=$s
     packget "heals.fix.$k" d 2>/dev/null || d=
-    [ -n "$d" ] || d=$(jq -r --arg k "fix.$k" '.[$k]' <<<"$HEALSDEFAULT")
+    [ -n "$d" ] || d=$(healsdefault "fix.$k" 2>/dev/null) || return 1
     jq -e --arg d "$d" '.model == $d and (.effort == "medium" or .effort == "" or .effort == null)' <<<"$s" > /dev/null || HFATDEF=0
   done
   HFFIXER=$(jq -r .model <<<"${HFSTEP[fixer]}") HFJUDGE=$(jq -r .model <<<"${HFSTEP[judge]}") HFSECOND=$(jq -r .model <<<"${HFSTEP[second]}")

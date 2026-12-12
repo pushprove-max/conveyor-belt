@@ -6,7 +6,7 @@
 // the card's step track and its timeline (ctx.track, ctx.trackDetail: the Lint command folds, the failing Test file
 // folds with Expected, Got and Timed out, and a test step's wait · run split), Reviews is a fold a review
 // (parts/belt-reviews.js) over the judge's chips, each of which opens its findings, Done when is the card's check, and Seats & Actions is its
-// seats (Judge's reason, Clamped:, Shadow, trial and guard, Pick for me and Apply) and its buttons
+// seats (Judge's reason, Clamped:, Shadow and guard, Pick for me and Apply) and its buttons
 // (DASH_APP.cardFoot, panels/board.js). The rules (columns, tabs, counts) are parts/belt-rules.js's.
 (() => {
   'use strict';

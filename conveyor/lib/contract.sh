@@ -193,7 +193,7 @@ contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>
   # it wants. Bug: the output's start was kept, and a shell error the hook printed first stood in for the refusal.
   r=$(grep 'BLOCKED:' <<<"$out" | tail -n 1)
   checkedgate "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "contract: ${r:0:300}" '. + {reason: $r}' <<<"$t")" || return 1
-  git -C "$wt" add -A 2>/dev/null; trialflag "$wt"
+  git -C "$wt" add -A 2>/dev/null
   return 2
 }
 

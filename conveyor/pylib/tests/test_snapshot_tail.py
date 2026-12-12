@@ -411,7 +411,7 @@ class Heals(unittest.TestCase):
         """Bug caught: the Board names the default fixer, judge or larger model of Fix comments as claude-haiku-5-5 or
         claude-opus-5-5 when the pack's heals.fix.<step> names another, which healsmodel() runs on; or takes a pack
         key the check does not read (heals.check.first) or one that names no model (an empty text, a number); or names
-        defaults of its own in place of the engine's (the fact healsdefault, HEALSDEFAULT of lib/control.sh)."""
+        defaults of its own in place of the engine's (the fact healsdefault, control-defaults.json)."""
         pack = {"heals.fix.fixer": "gpt-5.5-mini", "heals.fix.judge": "", "heals.fix.second": 3, "heals.check.first": "x-model"}
         hd = {"check.first": "m-1", "check.second": "m-2", "fix.fixer": "m-3", "fix.judge": "m-4", "fix.second": "m-5"}
         self.assertEqual(heals.stepmodels(F("/nonexistent", pack=pack, healsdefault=hd)), {**hd, "fix.fixer": "gpt-5.5-mini"})

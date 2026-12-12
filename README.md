@@ -413,7 +413,7 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 
 - **Multi-CLI models.** Run Builder, Reviewer, Judge, and Tests on Claude Code, Codex, OpenCode, or Antigravity (`agy`) with overrides and Pick for me.
 - **Concurrency and lanes.** Cap running cards, assign card kinds to typed lanes, control idle lending, and preview the queue.
-- **Settings by card group.** Let the judge pick models by card size and area, test challengers, and revert if costs rise.
+- **Settings by card group.** Let the judge choose a builder, reviewer and judge for each card from the models you allow.
 - **Queue and dependencies.** Filter by priority and Never build labels, pin order, and wait on `Depends on: #N`, cross-repo links, or same-file changes. Select many issues on the Queue page to start, hold, release or close them with one press.
 - **Accounts and fallback.** Mix subscriptions, local proxies, or API keys with automatic fallback, and assign separate build and review Claude accounts.
 - **Cost control.** Track spend with custom prices, pause near your weekly Claude limit, and set per-card, per-issue, daily and all-projects daily caps.

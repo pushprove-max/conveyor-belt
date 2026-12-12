@@ -19,10 +19,10 @@
 // symbolic links are followed, is {"decision": "auto_approve"}, as is a command (run_command) that is one search the
 // read-only screen knows (readcmd()): rg, grep, find, ls, cb-ast run or git diff, show, log or grep, with only
 // the flags it lists and its paths and folder in the worktree or <worktree>.rv, as is an MCP call of a tool of the
-// Serena Conveyor gave the session (./mcp.mjs). Every other call is refused, and every MCP call without --readonly.
+// Serena Conveyor gave the session (./mcp.mjs). Only a session with an answer form can submit it with finish.
 // Usage: node guard.mjs <the card's settings file | --readonly> <worktree> < <the call>
 // The same answer in-process: decide() (its tests call it, one Node for many calls).
-import { lstatSync, readFileSync, readlinkSync, statSync, writeSync } from "node:fs"
+import { lstatSync, readFileSync, readlinkSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { dirname, isAbsolute, resolve } from "node:path"
 import { abs, screen, settingsclear } from "../opencode/screen.mjs"
 import { ismcp, mcpwhy } from "./mcp.mjs"
@@ -231,6 +231,7 @@ export const decide = (settings, dir, read) => { try {
   try { call = JSON.parse(read()) } catch { no("conveyor: the call agy gave the guard hook is not JSON: refused") }
   const tc = call && typeof call.toolCall === "object" && call.toolCall ? call.toolCall : {}
   const tool = tc.name, args = tc.args && typeof tc.args === "object" ? tc.args : {}
+  if (tool === "finish" && settings === "--readonly" && process.env.CONVEYOR_AGY_FORM === "1") yes()
   // An MCP tool call: only a read-only session's call of the Serena Conveyor gave it, and of its tools (./mcp.mjs).
   if (ismcp(tool)) {
     const why = mcpwhy(tool, args, settings === "--readonly", dir)
@@ -288,9 +289,19 @@ export const decide = (settings, dir, read) => { try {
 // The hook agy runs; not when decide() is imported. A Node with no import.meta.main runs it all the same, never
 // leaving a call unanswered. Written at once (writeSync): a pipe written the other way may not be flushed before the exit.
 if (import.meta.main !== false) {
-  const [settings, dir] = process.argv.slice(2)
-  const a = decide(settings, dir, () => readFileSync(0, "utf8"))
+  const [settings, dir, refused] = process.argv.slice(2)
+  let input
+  const a = decide(settings, dir, () => (input = readFileSync(0, "utf8")))
   if (a) writeSync(1, JSON.stringify(a) + "\n")
   if (a && a.decision === "deny") writeSync(2, a.reason + "\n")
+  // agy can omit the hook's reason from its events. Keep only the first refused tool name.
+  if (refused && a?.decision === "deny") {
+    try {
+      const name = JSON.parse(input)?.toolCall?.name
+      if (typeof name === "string" && /^[\w.-]+$/.test(name)) writeFileSync(refused, name, { flag: "wx" })
+    } catch (e) {
+      if (e.code !== "EEXIST" && !(e instanceof SyntaxError)) writeSync(2, String(e) + "\n")
+    }
+  }
   process.exit(0)
 }

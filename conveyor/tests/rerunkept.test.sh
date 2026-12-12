@@ -228,25 +228,41 @@ t_rerunkilledcase() {
   [ "$(ran 2)" = "two flaky three" ] || fail "the run again did not run just the cases that had not passed: $(ran 2)"
 }
 
+# The timeout used to race b.test's start. Hold the second slot after fileeach logs b.test, before its first
+# case, so the retry must drop its old pass. Only the two live file commands can show which passes survive.
+reruntimeoutpair() {
+  mkfifo "$STUB/started" "$STUB/hold" || fail "cannot make the timeout barriers"
+  cat > "$STUB/pre" <<'EOF'
+case "$n:$CONVEYOR_TEST_FILE" in
+  3:a.test) read -r _ < "$STUB/started" ;;
+  3:b.test) echo ready > "$STUB/started"; read -r _ < "$STUB/hold" ;;
+esac
+EOF
+}
+
 # Bug: a run after a fix that timed out kept nothing of the file it was in, so its cases the fix did not select, which
 # did not run, ran again (the engine's runner: a fix of one engine file ran that file's cases, the run's time ran out,
 # and the passed cases of the card's other files ran again). a.test failed `one` and passed `two`; the fix edits x.txt,
 # which selects `one` alone, and `one` hangs: the run again runs `one`, and `two` stays kept.
 t_rerunfixtimeoutok() {
+  local -x CONVEYOR_TEST_POOL=2:$T/$CASE/slots
   rerunwt 'echo two >> a.txt' '1 fail one' '2 fail one' '3 hang one'
+  reruntimeoutpair
   ! rerunstep || fail "the first test step passed"
   rerunedit 'echo x >> x.txt'; rerunstep 2 || fail "the step after the fix did not pass on its run again: $(ran 4)"
   [ "$(grep $'^changed\t' "$STUB/rerun.3")" = $'changed\tx.txt' ] && [ "$(ran 3)" = one ] \
     || fail "the run after the fix was not of the failed case alone: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
-  [ "$(sed 1,3d "$STUB/rerun.4" | tr '\t\n' ':|')" = "pass:b.test|pass:c.test|ok:a.test:two|" ] \
+  [ "$(sed 1,3d "$STUB/rerun.4" | tr '\t\n' ':|')" = "pass:c.test|ok:a.test:two|" ] \
     || fail "the run again after the timeout was not told a.test's two still passed: $(cat "$STUB/rerun.4" 2>&1)"
-  [ "$(ran 4)" = one ] || fail "the run again after the timeout ran a case that passed and did not run: $(ran 4)"
+  [ "$(ran 4)" = "one flaky" ] || fail "the retry should run one and the interrupted b.test: $(ran 4)"
 }
 
 # The same for a file that had passed: a.test passed, the fix edits x.txt, which selects its case `one`, and `one`
-# hangs. The run again runs `one` alone, not a.test whole.
+# hangs. The retry runs only `one` from a.test, plus b.test's failed case.
 t_rerunfixtimeoutpass() {
+  local -x CONVEYOR_TEST_POOL=2:$T/$CASE/slots
   rerunwt 'echo two >> a.txt' '1 fail flaky' '2 fail flaky' '3 hang one'
+  reruntimeoutpair
   ! rerunstep || fail "the first test step passed"
   rerunedit 'echo x >> x.txt'; rerunstep 2 || fail "the step after the fix did not pass on its run again: $(ran 4)"
   [ "$(ran 3)" = one ] || fail "the run after the fix was not cut off in a.test's case one: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"

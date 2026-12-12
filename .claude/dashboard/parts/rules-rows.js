@@ -535,8 +535,7 @@
   function rulesPick(el, d, r) {
     const h = S.ctx.h;
     // Auto-pick models by card group (the pack's pick): Shadow records each card's group, the builder the rule chooses and the Judge's seats, and builds
-    // on the builder as before; On builds and reviews the card on the Judge's seats, and lets a card of an eligible
-    // group build on the group's challenger as a trial (lib/modelpick.sh); Off (the default) records none. An engine
+    // on the builder as before. On uses the Judge's seats. Off (the default) records none. An engine
     // whose record has no rules.pick is sent none of them.
     const pickAt = ['off', 'shadow', 'on'].includes(r.pick) ? r.pick : null;
     const pickTo = (v, label) => {
@@ -553,7 +552,7 @@
       seg(ROWCOPY.pick[0], pickTo('off', 'Off'), pickTo('shadow', 'Shadow'), pickTo('on', 'On')),
       pickAt === null ? newer(false) : pickAt === 'off' ? offLine(false, 'no pick is recorded')
         : h('span', 'board-from rules-off', pickAt === 'shadow' ? 'shadow: the pick is recorded, and the card builds on its builder as before'
-          : 'on: the card builds and is reviewed on the Judge\'s seats. A card of an eligible group can build on the group\'s challenger as a trial, one trial card at a time, and is reviewed on the project\'s reviewer and judge. A seat you set for a card always wins'),
+          : 'on: the card builds and is reviewed on the Judge\'s seats. A seat you set for a card always wins'),
       lists === null || pickAt === 'off' || pickAt === null ? null : pickSeats(lists, ms, effs)));
   }
   const rangeText = (g) => (g.min && g.max ? `${g.min} to ${g.max}` : g.min ? `${g.min} or higher` : g.max ? `${g.max} or lower` : 'any effort');

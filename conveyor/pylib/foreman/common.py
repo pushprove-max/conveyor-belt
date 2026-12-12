@@ -87,19 +87,24 @@ def subagent_model():
         return None
 
 
-def subagent_model_missing(model):
-    """Only a readable list from the served project can rule out a model."""
+def subagent_models():
+    """The served project's Claude list, or None when unreadable."""
     own = mine(quiet=True, own_only=True)
     if not own:
-        return False
+        return None
     rc, text = ask(*own[0], "snapshot", "--fresh", limit=10)
     if rc:
-        return False
+        return None
     try:
         models = json.loads(text)["modelSettings"]["builder"]["allowed"]["claude"]
     except (ValueError, KeyError, TypeError):
-        return False
-    return isinstance(models, list) and all(isinstance(m, str) for m in models) and model not in models
+        return None
+    return models if isinstance(models, list) and all(isinstance(m, str) for m in models) else None
+
+
+def subagent_model_missing(model):
+    models = subagent_models()
+    return models is not None and model not in models
 
 
 def host_file():

@@ -71,12 +71,6 @@ def rulesok(r):
     return next((name for name, t in tests if not t()), None)
 
 
-def picks(v):
-    """Each entry of picks under its key: the reviewer's or the judge's a seat promoted (with its choice), any other a
-    group's trial decision (with none)."""
-    return all("choice" in x if k in ("reviewer", "judge") else test("^(small|medium) (docs|code)$", k) and "choice" not in x for k, x in v.items())
-
-
 def utc(v):
     """A UTC time jq's fromdate reads: its month, day, hour, minute and second in range (a second up to 61)."""
     if not test(UTC, v):
@@ -110,7 +104,6 @@ def tests(f):
         ("tests", lambda c: c.get("tests") is None or c["tests"].get("cli") is not None),
         ("cards", lambda c: all(test(ISSUEKEY, k) and len(x) > 0 for k, x in c["cards"].items())),
         ("released", lambda c: all(test(ISSUEKEY, k) and (isinstance(x, str) or test("^[0-9a-f]{64}$", x["sum"])) for k, x in c["released"].items())),
-        ("picks", lambda c: picks(c["picks"])),
         ("suiteAtOnce", lambda c: within(c["suiteAtOnce"], 1, step=True)),
         ("testsFrom", lambda c: nullor(c.get("testsFrom"), utc)),
         ("suiteMachine", lambda c: machine(c["suiteMachine"])),
@@ -120,7 +113,7 @@ def tests(f):
 
 # The keys ctlcheck() needs, of any value: a record that leaves one out (with defaults that do not have it) fails.
 NEEDED = ("mode", "held", "now", "order", "start", "startCollaborator", "startSeen", "startHeld", "rules", "cards", "judgeOn",
-          "judgeAlways", "judgeRare", "depGuard", "forced", "released", "picks", "suiteAtOnce", "suiteMode", "suiteMachine",
+          "judgeAlways", "judgeRare", "depGuard", "forced", "released", "suiteAtOnce", "suiteMode", "suiteMachine",
           "fixSession")
 # The rules ctlcheck() needs, each of its type (a field of Rules, which may leave one out).
 RULES = ("never", "P0", "P1", "P2", "P3", "followups", "push", "visible", "lint", "failfast", "teststeponly", "testskip",

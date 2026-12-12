@@ -919,11 +919,15 @@ filed before keeps its entries. A docs sweep stays one card for its area.
 The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
 `conveyor.sh control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets a model in the control record, and
 that setting wins over the pack. The rows **Fix: fixer**, **Fix: judge** and **Fix: larger model** of **Self-heals**
-on the Rules tab set it too, and their **Default** entry names the pack's model ([Board](board.md)):
+on the Rules tab set it too. **Default** shows the model the step will use ([Board](board.md)).
 
-- `fixer`: the model that fixes the entries first. Not set: `claude-haiku-5-5`.
-- `judge`: the model that grades each fixed entry. Not set: `claude-haiku-5-5`.
-- `second`: the model that takes each entry the first steps did not pass. Not set: `claude-opus-5-5`.
+For both check readers and each fix step the pack leaves unset, Conveyor reads `defaults.heals` in
+`control-defaults.json`. If the default is absent from the Claude models in force, Conveyor names
+the first Claude model in that list and uses it for the run. This leaves your settings unchanged.
+
+- `fixer`: the model that fixes the entries first.
+- `judge`: the model that grades each fixed entry.
+- `second`: the model that takes each entry the first steps did not pass.
 - `estimate`: the dollars that one entry is estimated to cost, with the three steps on these models. Not set: 0.10.
   With a `control heals fix.*` setting, the Board gives no estimate until a run on it is done.
 
@@ -1181,20 +1185,16 @@ its own pick. Fix cards that have no issue get no pick. Code puts the card in a 
 - **pipeline**, **docs** or **code**: pipeline when the issue names a path in `pipelineFiles`. Else docs when it has
   the label `documentation`, or when each path that it names is a Markdown file or a file under `docs/`. Else code.
 
-The group is the two words, for example "small docs". The choice is the project's builder (Builder on the Rules tab),
-or the challenger on a trial (below).
+The group is the two words, for example "small docs". The choice is the builder the card uses.
 When you set the builder of a card (`conveyor.sh control card <issue> builder <model>`), the choice is your setting,
 and the pick says that you chose it. If the builder's lists in `models.allowed` (`claude`, `opencode` and
 `codex-builder`) no longer have the model of your setting, the card does not use your setting, and the pick says
 `auto`. A model that only a reviewer's list, such as `claude-reviewer`, still has counts as no longer allowed. Each step line of the card from then on, up to its end, has a `pick` field:
-`group`, `choice` (model and effort), `by` (`owner` or `auto`), `trial` and `mode`. A card that starts again for the same issue, after a retry
-or a stop, keeps the group and trial of the pick that the issue had. Its choice is the builder that it builds on
-now: the project's builder or your setting for the card, the challenger on a trial or of a promoted group, or with the rule On the judge's builder.
+`group`, `choice` (model and effort), `by` (`owner` or `auto`) and `mode`. A retry or restart keeps the group.
 
 - **Off**: Conveyor records no pick, and asks the judge nothing.
 - **Shadow**: Conveyor records the pick and the judge's choice of seats (below). The card uses the project's seats.
-- **On**: Conveyor records the pick. The card uses the judge's choice of seats. Some cards are trials, and the cards
-  of a group that you promote build on the challenger.
+- **On**: Conveyor records the pick and uses the judge's seats unless you set them for the issue.
 
 ### The judge's choice of seats
 
@@ -1242,102 +1242,15 @@ reason and the clamp for each seat the judge chose ([Settings for one card](boar
 With On, the card uses these seats, with these exceptions:
 
 - A seat that you set for the issue (`control card`) keeps your setting.
-- A trial card keeps its challenger as the builder, at the judge's effort fitted to the range of the challenger in
-  the builder's pick list. When the judge fails, the card uses the challenger's own effort fitted to that range. Its reviewer and judge are the
-  project's, unless you set them for the issue. The `choice` of its pick stays the challenger, so the trial counts for the
-  challenger. `trialEffort` shows the effort that the card builds at, when it is a different effort.
 - When a seat of the judge's choice runs on a Claude account at the weekly limit guard, the card uses the project's
   seats, and `asked` has `guard` with the reason.
-- A promoted card keeps its challenger. A reviewer or judge that you promoted from a replay result keeps your
-  choice.
 
 The judge's call has a card line of its own, step `seats`, with its tokens. The Board counts its cost in the cost of
 the card. A card that starts again for the same issue (a retry or a restart) asks the judge again, as each card does.
-Its `choice` is the builder that you set for the issue, or the challenger of a trial or promoted card, as above.
-Else its `choice` is the project's builder until the judge's new answer changes it, so a failed call does not keep
-the builder of an earlier answer.
+If the judge fails, the card uses the project's builder unless you set one for the issue.
 
-### Trials
+The Cost panel shows the picked cards in a table with one row for each group and builder.
 
-With the rule On, a trial card builds on the group's challenger. The challenger is Sonnet 5.5 (`claude-sonnet-5-5`)
-until `next` (below) puts another on trial. The card builds at the judge's effort, fitted to its effort range in the
-builder's pick list. Its pick has `trial: true`. Its review and judge use the project's settings, unless you set
-them for the issue (`control card`). A card that is not a trial uses the seats above.
-
-- **Eligible cards**: a card is eligible when its group is "small docs" or "small code", or a medium group that you
-  added (below). The issue names no path in `pipelineFiles`. The cards of a medium group that you did not add use
-  the project's settings. A card whose builder you set is not eligible. When you set the builder of a trial
-  card's issue (`control card`) while the card runs, each later step of the card that uses the builder uses yours. The
-  other steps keep their own settings.
-- **Share**: 1 eligible card in 5 is a trial: the card of an issue whose number is a multiple of 5.
-- **One at a time**: when a trial card is in progress, the next eligible card builds on the project's builder.
-- **Retry**: when a trial card is blocked, its retry builds on the project's builder. This is true for a retry by
-  `review-retry` and for a retry that you start. The rule does not retry a card itself.
-- **Drop**: when two trial cards of a group are blocked after your last decision for the group, the group has no
-  more trials. The next eligible card of
-  that group builds on the project's builder, also when its issue is in the share. The blocked lines of the two cards
-  in the card records are the record of the drop.
-- **No challenger**: there are no trials when the project's builder is the challenger, or when `models.allowed` in
-  `.conveyor/project.json` does not allow the challenger for the builder. There is also no trial when the Claude
-  account of the challenger is at the weekly limit guard, or when the builder has a pick list (`pick.builder`) that
-  does not name the challenger. Such a card uses the seats above, as a card that is not a trial.
-
-When the change of a trial card touches a path in `pipelineFiles`, the `pick` field also has `pipeline`: those paths.
-The issue of a trial card names no such path.
-
-The Cost panel on the Board shows a table of the picked cards, one row for each group and builder. Under the table,
-**Pick settings trials** shows each group that has no more trials, with the two blocked cards. It also shows each trial
-card whose change touches a path in `pipelineFiles`, with those paths.
-
-### Your decision after ten trial cards
-
-When ten trial cards of a group are done (landed, closed or blocked), **Needs you** on the Board asks you for a
-decision about the challenger of that group. The line shows the trial cards and the default cards of the group: how
-many there are, how many landed, and the spend for each landed card. The spend of a card includes all its runs, and
-its blocked runs too, but not a run on a different challenger. When a step has no price, the spend shows as not known. Conveyor does not promote the challenger
-itself. Give your decision with `conveyor.sh control pick <group> <decision>`, for example
-`conveyor.sh control pick small docs promote`:
-
-- **promote**: the cards of the group build on the challenger, with no more trials. 1 card in 5 of the group stays
-  on the project's builder: the card of an issue whose number is a multiple of 5. A card whose builder you set keeps
-  your setting.
-- **keep**: the trials continue. Needs you asks again when ten more trial cards of the group are done. Trial cards
-  that were blocked before your decision do not count for a drop.
-- **drop**: the group has no more trials. Its cards build on the project's builder.
-
-Two more decisions add trials. Conveyor does not make them itself:
-
-- **add**: `conveyor.sh control pick medium <docs|code> add` makes the cards of that medium group eligible for
-  trials. You can add a medium group after you gave a decision for the small group of the same kind.
-- **next**: `conveyor.sh control pick <group> next`, for a group that you promoted, starts trials of the next
-  challenger. The next challenger is Sonnet 5.5 at low effort, then Haiku 5.5 (`claude-haiku-5-5`) at medium effort,
-  then Haiku 5.5 at low effort. The promoted cards of the group stay on the promoted challenger. The card of an issue
-  whose number is a multiple of 5 is a trial of the next challenger. After ten trial cards, Needs you asks again:
-  promote makes the next challenger the promoted one, keep continues the trials, and drop goes back to the challenger
-  that you promoted before.
-
-### Reviewer and judge
-
-With the rule On, the reviewer and the judge of a card use the judge's choice of seats (above), until you promote a
-choice from a replay result (see Judge replay, below). Give your decision with `conveyor.sh control pick <reviewer|judge> promote <model>
-[<effort>]`. Conveyor refuses it when `replays.jsonl` has no result for that seat, model and effort. With the rule
-On, each card that is not a trial then uses that choice, and its `pick` field has `seats`. A trial card keeps the
-project's reviewer and judge. A reviewer or judge that you set for a card (`control card`) keeps your setting.
-`conveyor.sh control pick <reviewer|judge> drop` takes the choice away.
-
-### Back to Shadow
-
-With the rule On, Conveyor compares the promoted cards of a group with its default cards before it starts each card.
-It does this also for a group that you promote before it has trial cards.
-When the promoted cards cost more for each landed card, Conveyor sets the rule to Shadow. **Needs you** then shows
-a line with the two costs. The line stays until you set the rule again. Before you set it to On again, choose
-`keep` or `drop` for the group, because the same costs set the rule to Shadow again. Conveyor uses the costs that the Board
-showed last. It compares only the promoted cards of the challenger that is promoted now. A cost that is an estimate
-([Estimates and gaps](units.md#estimates-and-gaps)) is not used: a side with such a cost has no cost to compare.
-
-When the next challenger has trials, `keep` and `drop` keep the promoted challenger. The line then tells you to
-choose `promote`, which builds on the next challenger in its place, or `drop` two times, which stops the trials and
-builds on the defaults.
 
 ## Judge replay
 
@@ -1719,12 +1632,14 @@ neither file. After a compact, the start text and the rules reach the session ag
 The host file's `foreman.subagentModel` sets the model of the subagents that the Foreman starts. The Foreman's own
 model does not change. A less costly model for the subagents makes the Foreman cost less.
 
-- Not set, or `null`: the subagents use `claude-sonnet-5-5`.
+- Not set, or `null`: setup reads `defaults.foremanSubagent` in `control-defaults.json`.
+  If the project's Claude list lacks the default, setup tells you and uses the first model on the list.
+  If setup cannot read the list, it keeps the default.
 - `"inherit"`: the subagents use the Foreman's own model.
 - A model name, such as `"claude-haiku-5-5"`: setup checks the name against the project's Claude models. A name has only letters,
   digits and the characters `.`, `_`, `:` and `-`.
 
-If the list lacks the name, setup uses `"inherit"`. The Foreman warns you if it reads the list at startup and
+If the list lacks a name you set, setup uses `"inherit"`. The Foreman warns you if it reads the list at startup and
 the name is still missing. If setup cannot read the list, it keeps the name you gave.
 
 `/conveyor-belt:setup --foreman` writes the model as `CLAUDE_CODE_SUBAGENT_MODEL` in the `env` of the Foreman's
@@ -2136,7 +2051,7 @@ issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and 
 `batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
 `serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
 A preset never holds the per-card settings
-(`cards`), `filing`, `pickBack`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
+(`cards`), `filing`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
 It never holds the time a devbox last ran its setup (`setupAt`).
 
 An apply writes the preset's values to the control record in one write, with the checks of `conveyor.sh control`. An
@@ -2343,8 +2258,12 @@ gets no warning when Codex has a model of that family. Doctor also shows a `warn
 CLI reports and the pack leaves out. Doctor does not compare the lists for Codex when `models.allowed.codex` is empty
 or not set, for OpenCode when the pack lists no OpenCode model, or for a CLI that gives no model list.
 
-The pack's `models.allowed` limits nothing. Its first model for a seat is the seat's default, run by the CLI it is
-listed under:
+On the first run, Conveyor reads the default models from `control-defaults.json` in the engine's `lib` folder.
+If a list has models but omits the default, Conveyor names the change and uses the first model in that list for the run.
+The builder uses `claude`, the reviewer uses `codex` and the judge uses `claude-reviewer`. The saved names stay the same.
+
+You can set a model outside the pack's `models.allowed`. When you clear a seat, Conveyor looks for a model
+in these lists, in order, with the judge skipping the reviewer's CLI:
 
 - for the builder: `claude`, `opencode` (as `opencode:<provider>/<model>`), `codex-builder`
   (`models.allowed["codex-builder"]`) and `antigravity`,

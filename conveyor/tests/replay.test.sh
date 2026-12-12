@@ -22,8 +22,11 @@ t_replaybrief() {
     replaycases() { local f="{\"findings\":[{\"n\":1,\"finding\":\"[P2] x\",\"place\":\"inside\",\"ruling\":\"accept\"}],\"judge\":{}}"
       printf "%s\n" "{\"card\":\"c5\",\"issue\":5,\"time\":\"2026-11-01T12:00:00Z\"}" "{\"card\":\"c9\",\"issue\":9,\"time\":\"2026-11-01T12:00:00Z\"}" | jq -c ". + $f"; }
     replaywt() { mkdir -p "$2/wt"; }
-    judgecall() { printf "%s\n" "$3" > "$T/$CASE/brief.$(jq -r .issue "${1%/wt}/case")"; echo "{}"; }
+    judgecall() { printf "%s\n" "$3" > "$T/$CASE/brief.$(jq -r .issue "${1%/wt}/case")"
+      printf "%s\n" "F1 DECLINE: other: first" "F1 ACCEPT: harm: last. Cost to every card: none" > "$1.judge"; echo "{}"; }
     replay judge "$(seat judge | jq -r .model)"'
+  # A repeated finding used to count as unanswered even when its last ruling agreed.
+  tail -1 "$T/$CASE/run.out" | jq -e '.agree == 2 and .unanswered == 0' >/dev/null || fail "replay lost the last F1: $(cat "$T/$CASE/run.out")"
   b5=$(cat "$T/$CASE/brief.5" 2>/dev/null); b9=$(cat "$T/$CASE/brief.9" 2>/dev/null)
   o=$(sed -n '/^# Card record$/,/^$/p' <<<"$b5" | sed '1d;/^$/d' | jq -r .step 2>&1 | tr '\n' ' ')
   [ "$(sed -n 1p <<<"$b5")" = "# Issue #5: title 5" ] && grep -qx 'body of 5' <<<"$b5" && [ "$o" = "picked " ] \

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The cost and metrics parts of the snapshot (the comments in lib/snapshot.sh): the dollars of
-today, the 7 days and a landed card, the steps with no price, each card's dollars, the rule Pick settings' picks and
-trials; the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, blockedSpend,
+today, the 7 days and a landed card, the steps with no price, each card's dollars, the rule Pick settings' picks;
+the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, blockedSpend,
 splitOutcome, resume and warm, the rates and the projection."""
 import math
 import time
@@ -110,29 +110,8 @@ def picks(s):
     return out
 
 
-def trials(s, pg):
-    picks_ = alt(g(alt(s.ctl, {}), "picks"), {})
-    xs = []
-    for c in s.all0:
-        x = alt(c.get("x"), {})
-        if not ((c.get("step") == "blocked" or x.get("blockedAt") is not None) and g(x.get("pick"), "trial") is True):
-            continue
-        at = alt(g(g(picks_, alt(x["pick"].get("group"), "")), "at"), "")
-        if alt(alt(x.get("blockedAt"), x.get("endAt")), "") > at:
-            xs.append(c)
-    dropped = []
-    for grp in group_by(xs, lambda c: c["x"]["pick"].get("group")):
-        ks = unique([c.get("card") for c in grp])
-        if len(ks) >= 2:
-            p = grp[0]["x"]["pick"]
-            dropped.append({"group": p.get("group"), "model": g(p, "choice", "model"), "effort": g(p, "choice", "effort"), "cards": ks})
-    flagged = [{"card": c.get("card"), "issue": c.get("issue"), "group": c["x"]["pick"].get("group"), "files": c["x"]["pick"]["pipeline"]}
-               for c in s.all0 if g(g(c, "x", "pick"), "trial") is True and isinstance(g(c, "x", "pick", "pipeline"), list)]
-    return {"dropped": dropped, "flagged": flagged, "groups": pg}
-
-
-def cost(s, pg):
-    """cost: the dollars of today, the 7 days, a landed card and each card, the steps with no price, picks and trials."""
+def cost(s):
+    """The dollars of today, the 7 days, a landed card and each card, the steps with no price and picks."""
     i, st, wk = s.i, steps(s), week(s)
     ok = i["priced"]
     td = [x for x in st if day(x.get("time")) == i["day"]]
@@ -149,7 +128,7 @@ def cost(s, pg):
             "unpriced": [{"card": c.get("card"), "issue": c.get("issue"), "step": x.get("step"), "time": x.get("time"),
                           "why": alt(x.get("unpriced"), "the price table could not be run")}
                          for c in s.all0 for x in each(c.get("steps")) if day(x.get("time")) >= i["since"] and x.get("usd") is None],
-            "cards": costcards(s), "picks": picks(s), "trials": trials(s, pg)}
+            "cards": costcards(s), "picks": picks(s)}
 
 
 def ended(s, f):

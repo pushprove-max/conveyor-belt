@@ -178,15 +178,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   Claude Code's auto memory left on (`acctrun ... bare`, `lib/paths.sh`): through an API proxy, such a call with
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` came back empty too. That is safe: the call has no tool to write a memory with,
   runs one or two turns, and runs in a new scratch folder with no memory of its own. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
-  seats, but a seat that you set for the issue keeps your setting. 1 small card in 5 that names no pipeline file is
-  a trial on the group's challenger. The challenger is Sonnet 5.5 at first, then the one that `next` puts on trial.
-  The card builds at the judge's effort, fitted to its range in the builder's pick list. When the builder has a pick
-  list that does not name the group's challenger, no card of the group is a trial. After ten trial cards of a
-  group, Needs you asks for your decision: `conveyor.sh control pick <group> <promote|keep|drop>`. Only your
-  decision adds a medium group (`add`), tries the next challenger of a promoted group (`next`), or gives the cards a
-  reviewer or judge from a replay result (`control pick <reviewer|judge> promote <model>`). When the
-  promoted cards of a group cost more for each landed card than its default cards, the rule goes back to Shadow
-  ([Pick settings](../docs/configuration.md#pick-settings)).
+  seats, but a seat that you set for the issue keeps your setting ([Pick settings](../docs/configuration.md#pick-settings)).
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
 - `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list holds, a whole number
@@ -628,7 +620,10 @@ family as the reviewer. `conveyor.sh control judge default` leaves it to the fir
 reviewer's that the pack's `models.allowed` lists for the review (Claude Code or OpenCode for a Codex reviewer, and
 so on), at medium effort. The Board's Judge row offers every installed CLI, says "same family as the reviewer" when
 the judge runs on the reviewer's CLI, and shows the model the judge runs on when it is left at default. When the judge cannot run, fails
-or gives an answer that cannot be read, every finding is accepted: no card is blocked by the judge. An answer with some lines that cannot be read keeps the decisions of the lines that can: a finding with no such line, or with two decision lines, is accepted. A line that starts with the finding's number but is not a decision, such as `F1 is a real problem`, does not cancel the finding's one decision line. The `judge` field of the review's line then keeps the last 2,000 characters of the answer and the number of findings decided.
+or gives an answer that cannot be read, Conveyor accepts every finding. The judge cannot block a card.
+For each finding, Conveyor uses the last decision line it can read. If there is none, Conveyor accepts the finding.
+A summary such as `F1 is a real problem` does not cancel a decision for F1.
+The `judge` field of the review's line then keeps the last 2,000 characters of the answer and the number of findings decided.
 A review that the judge reads also leaves a line of step `judge` in the card's records, written right before the review's
 line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, `cli` (the CLI
 its seat ran it on), and `judgedAt`, the time the judge's call ended. A build, fix, rebase or review line has `cli` too, and
@@ -1040,6 +1035,10 @@ date.
 | `error` events (any one is a failed run for `jq/opencoderead.jq`), with `error.message` (2.x), for a model that does not exist | `lib/session.sh`: `NOSTARTSAID`, `APISAID`; `jq/opencoderead.jq` | 2.4.1 | 2026-12-02 |
 | `error` events with the provider's HTTP status as a number in `error.status`, with `error.type` and `error.message` (2.x), for a 429 or a 5xx of the model API, and `error.type` `provider.transport` for a lost connection | `APISAID` | 2.4.1 | 2026-12-02: read in the CLI's own code, which writes `status` from the provider's HTTP status; no rate limit or outage was met on the check machine |
 ## Research lane
+
+When setup first writes `lanes.research` in the pack, it takes the model and effort from
+`defaults.research` in `control-defaults.json`. If the project's Claude list lacks that model,
+setup names the first model on the list and writes it in the pack. Setup keeps a model you already set.
 
 `conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the host
 file's `lanes.research.worktree` (default: `<main checkout>-research`), whose `.claude/settings.local.json` sets the
