@@ -497,8 +497,8 @@
         // cost of its runs in place (of the talk for a plan record with no runUsd: PLAN_DEC.moreUsd).
         const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
         if (more) more.textContent = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
-        const send = p && p.id === id ? document.getElementById('plan-pins-send') : null;
-        if (send) send.textContent = window.PLAN_MOCKUP.sendText(view.ctx, Number(send.dataset.pins), j.messages, p);
+        const send = p && p.id === id ? document.getElementById('plan-pins-estimate') : null;
+        if (send) send.textContent = window.PLAN_MOCKUP.sendText(view.ctx, j.messages, p);
       })
       .catch((e) => {
         if (dr.talk[id] !== token) return;
@@ -662,6 +662,7 @@
     if (v) st.version = v.name;
     Object.assign(st, { viewport: pin.viewport, theme: pin.theme, active: pin.id, draft: null, reply: null });
     pick(3);
+    document.querySelector('.mock-layer .active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
   // The chat's links of plan (PLAN_MD.el's to, and draftRun and mockupRun: its last draft and mockup turns, plan-chat.js
   // savedAs()): its decisions and mockup versions, and the stages they open; none with no plan. A mockup link opens stage 3 on that
@@ -828,7 +829,11 @@
       return right;
     }
     let body;
-    if (!s.open) body = [window.PLAN_STEPPER.missing(h, s)];
+    if (!s.open) {
+      const missing = window.PLAN_STEPPER.missing(h, s);
+      if (s.n === 3) missing.append(window.PLAN_MOCKUP.choices(h, pick, () => run('mockup', false), true));
+      body = [missing];
+    }
     else if (s.n === 1) body = [window.PLAN_START.original(h, ctx, plan, dr.talk[plan.id], button, showChat, pick)];
     else if (s.n === 2) {
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, showChat, busy: dr.busy || Boolean(r.failed || r.readOnly), talk: (dr.talk[plan.id] || {}).messages,
@@ -839,7 +844,7 @@
           ctx.focusInto(document.getElementById('plan-question'));
         } })];
     } else if (s.n === 3) {
-      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
+      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy || Boolean(r.failed || r.readOnly), create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
     } else if (s.n === 4) {
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy, seat: seatFor,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),

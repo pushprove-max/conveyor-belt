@@ -342,6 +342,8 @@ test('a finding links to the Decision and the Mockup pin it names', async () => 
   assert.equal($(w, '.plan-decisions [aria-current="step"]').textContent, 'D-02 · Open', 'stage 2 on D-02, not the first decision');
   $(w, '#plan-stage-3').click();
   await settle(); await settle();
+  $(w, '#plan-mock-vp-desktop').click();
+  $(w, '#plan-mock-tool-pin').click();
   $(w, '#plan-mock-layer').dispatchEvent(new w.MouseEvent('click', { bubbles: true, clientX: 500, clientY: 250 }));
   typeIn(w, '#plan-pin-text', 'Add undo');
   $(w, '#plan-pin-save').click();

@@ -829,15 +829,17 @@ shown, for example one whose file is not JSON, and the stage tells you how many 
 
 **Mockup** is the third stage. A mockup version is one HTML page of the mockup. The planner writes it in a mockup
 turn, and the engine saves it as the plan's next version: `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
-Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)**) and the theme (**Dark** or
-**Light**). **Fit: on** makes the mockup smaller to fit the page, and is on when you first open the lab for a plan. The lab keeps your choice for that plan. **Exact px** shows the mockup at its own size. **Back to decisions**, beside the pins, opens the **Decisions** stage. With
-**Pin (Click)**, click the mockup to put a pin there. With **Box (Drag)**, drag to put a box. **Browse** lets you use
+Board. Click **Choose options** to return to Decisions. When you have saved all choices, click **Create mockup**
+and confirm the cost to ask for the first version. The lab opens at **390** in **Browse**.
+Pick the version, the width (**1280**, **390**, or **768** for a preview) and the theme (**Dark** or
+**Light**). **Fit ✓** makes the mockup smaller to fit the page, and is on when you first open the lab for a plan. The lab keeps your choice for that plan. **Exact px** shows the mockup at its own size. **Back to decisions**, beside the pins, opens the **Decisions** stage. With
+**Pin**, click the mockup to put a pin there. With **Box**, drag to put a box. **Browse** lets you use
 the mockup with no pin. You can also click the mockup, move the mark with the arrow keys (`Shift` moves it more), and
 press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. While the form holds
 a change that is not saved, a new click on the mockup, or **Edit** on a saved pin, keeps it and asks you to save or
-cancel it first. A change of tool keeps it too. In **Control it is
-on**, you can type the name of a button or a field of the mockup. The pin gets that control only if this version has
-it; if not, the stage tells you. When you put, open or save a pin, the mockup stays where you scrolled it and does
+cancel it first. A change of tool keeps it too. In **Control in this version**, choose a control or **No control**
+to clear it. Click **Show** beside a pin number to open its version, width and theme.
+When you put, open or save a pin, the mockup stays where you scrolled it and does
 not load again. A different version, width, theme or fit shows the mockup from the top. A pin shows only on the
 version, width and theme you put it on. If the planner saves
 a version again with the same name, the frame shows an error until the Board reads the plan again, and the old pins
@@ -848,10 +850,10 @@ box: click **Cancel** and put it again. If **Save** cannot read the version agai
 does not answer in time, it keeps nothing and tells you so: click **Save** again when the server answers. **Save**
 also keeps a pin or a box only if the frame you put it on showed that version, not the error. This is also true when
 the Board restarted after you put the pin. At 768px you cannot
-put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
-**Update mockup from open pins** asks you to confirm in the dialog, then sends the open pins to the planner, with the
-mockup version that you put them on. It shows the mean cost of the plan's runs up to now, for example **Update mockup
-from 2 open pin(s) (~$0.24)**, and **(no estimate)** when no run has a price. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
+put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change. A note or reply can have up to 1,000 characters.
+**Update from 2 open pins**, for example, sends the two open pins in this view after you confirm the cost.
+With no open pins in this view, the button is off. Beside it you see the mean cost of a run or **no estimate**
+when no run has a price. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
 change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
 again, also after a reload or in another browser, the lab shows them. If the build host refuses them, the stage tells
 you why, and the Board sends them again at your next change. Until then, the lab keeps your pins. When another tab
@@ -880,11 +882,12 @@ two copies of a pin. If the other tab changed a pin that you also changed, or ga
 tab's pin stays as it saved it, and your copy gets the next free number. Your new
 pins get the next free number in the same way when the other tab used their number.
 
-**Compare** opens a window with two versions: pick the version before and the version after. **Side by side** shows
-the two. **Curtain slider** shows the version before on the left of the slider and the version after on the right.
+**Compare** opens a window with two versions: pick the version before and the version after. **Pair** shows
+the two. **Curtain** shows the version before on the left of the slider and the version after on the right.
 **Control diff** lists the buttons, links and fields that one version has and the other does not. It reads the two
 versions, and makes the list again each time you pick a different pair. If it cannot read a version, it tries again
-after the Board reads the plan again.
+after the Board reads the plan again. Click **End comparison** to close the window. When you open **Compare**
+again, it keeps your pair if both versions are still available.
 
 **Review** is the fourth stage. Pick 1 to 6 reviewers, and a lens for each one. **+ Add reviewer** stops at 6,
 and **Remove** stops at 1. Each row has a CLI, model, effort and a chip that compares the model family with the planner's.
