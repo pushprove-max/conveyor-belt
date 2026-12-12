@@ -759,8 +759,8 @@ plan has the default cap of the build machine.
 of dollars from 0.0001, and a brief that is too long when the source's line is added to it. The refusal tells you how many
 characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text. The stages show no plan until the Board reads the plan
 list again, and then they show the new plan on the **Decisions** stage. **Recent saved plans** lists the project's plans, with
-the folder of the host that keeps them. Each plan shows its title (**Plan** and its id when it has none), its id and
-what it has spent ("not priced" when a run of it has no price). The stages show
+the folder of the host that keeps them. Each plan shows its title (**Plan** and its id when it has none), its id, the
+chip **Fresh plan** and what it has spent ("not priced" when a run of it has no price). The stages show
 the newest plan until you click
 **Resume plan** on another one. **Resume plan** opens that plan on the **Decisions** stage and costs nothing.
 **Previous stage** goes back to **Recent saved plans**. **Run turn again**

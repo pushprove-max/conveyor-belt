@@ -519,6 +519,10 @@ test('Recent saved plans show each plan\'s title, id chip and spend, and a new t
   assert.deepEqual(rows().map((r) => r.querySelector('strong').textContent), ['Settings layout', 'Retry list', 'Plan aaaaaaaaaaaa'], 'a record with no title shows Plan <id>');
   assert.deepEqual(rows().map((r) => chips(r)[0]), [PLAN.id, older.id, 'aaaaaaaaaaaa'], 'each row has its id chip');
   assert.ok(rows()[1].querySelector('.chip').classList.contains('chip-quiet'), 'the id chip is quiet');
+  // Bug it catches (follow-up of 3267): the row had no M1842 chip; each Board plan is not the mockup's example, so
+  // each row shows "Fresh plan" in the ok tone.
+  assert.deepEqual(rows().map((r) => chips(r)[1]), ['Fresh plan', 'Fresh plan', 'Fresh plan'], 'each row has the Fresh plan chip');
+  assert.ok(rows()[1].querySelectorAll('.chip')[1].classList.contains('chip-ok'), 'the Fresh plan chip has the ok tone');
   assert.match(rows()[1].textContent, /\$1\.25 spent/);
   assert.match(rows()[2].textContent, /not priced/, 'a spend with no price says so');
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plans.sample[0], { ...older, title: 'Retry list, renamed' }, plans.sample[2]]) });

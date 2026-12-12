@@ -841,7 +841,8 @@
     const b = got.body;
     arm({ act: 'start', id: null, rev: CT().planRevOf(list, null), words: revWords(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b });
   }
-  // The saved plans (M1836-1845), each with its title ("Plan <id>" with none), its id chip and its spend, and Resume
+  // The saved plans (M1836-1845), each with its title ("Plan <id>" with none), its id chip, the chip "Fresh plan" (M1842
+  // draws it on every plan but its simulated example, and the Board has no example plan) and its spend, and Resume
   // plan on every row, the plan in view's too (M1845), which opens it in the stepper and sends nothing (the mockup's
   // M1905-1907), and Run turn again while its last turn has no answer (none once it answered, or while it runs): that runs
   // the turn again, a paid run, with no new plan.
@@ -857,7 +858,7 @@
     if (!list.length) sec.append(h('p', 'board-from', Array.isArray(r.list) ? 'No saved plan yet.' : r.failed ? 'The Board could not read the plans.' : 'Reading the plans'));
     list.forEach((p) => {
       const row = h('div', 'plan-resume-row'), title = typeof p.title === 'string' && p.title.trim() ? p.title : `Plan ${p.id}`;
-      row.append(ctx.text.fill(h('strong'), title, '', new Set(), 'title'), ctx.chip(p.id, 'quiet'), h('span', 'board-from', Number.isFinite(p.spent) ? `${ctx.money(p.spent)} spent` : 'not priced'));
+      row.append(ctx.text.fill(h('strong'), title, '', new Set(), 'title'), ctx.chip(p.id, 'quiet'), ctx.chip('Fresh plan', 'ok'), h('span', 'board-from', Number.isFinite(p.spent) ? `${ctx.money(p.spent)} spent` : 'not priced'));
       row.append(button(h, 'Resume plan', 'btn btn-sm btn-primary', `plan-resume-${p.id}`, false, () => openPlan(p.id)));
       if (CT().planResumable(p)) row.append(button(h, 'Run turn again', 'btn', `plan-rerun-${p.id}`, dr.busy, () => armOn('resume', p, r.list, `Run the last turn of plan ${p.id} again`)));
       sec.append(row);
