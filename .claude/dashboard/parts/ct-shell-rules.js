@@ -626,6 +626,8 @@
   // more often while one does. A list of another shape, or none, runs nothing.
   const planBusy = (list) => (Array.isArray(list) ? list : []).some((p) => obj(p) && (p.state === 'running'
     || (obj(p.round) && p.round.state === 'running') || (obj(p.filing) && p.filing.state === 'filing' && p.filing.running === true)));
+  const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
+  const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (copy)';
   // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
   // assistant or note, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on
   // seat (in words), and the engine's note (a decision block not kept: plandecnote()) as an 'error' of conveyor plan.
@@ -664,6 +666,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planCheckReview, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planCheckReview, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName, planTalk, planChat,
     planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

@@ -927,9 +927,10 @@
     const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
     const api = { button, seatWords, select, pick, screen, retry: () => { r.at = 0; load(repo); } };
+    const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
-      Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p])),
-      (event) => window.PLAN_LIST.confirm(h, ctx, button, repo, dr, p, reread, event.currentTarget, act));
+      Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
+      (event) => window.PLAN_LIST.confirm(h, ctx, button, repo, dr, p, reread, event.currentTarget, act, openPlan));
     if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
     else {
       studio.append(window.PLAN_STEPPER.nav(h, api, repo, plan, dr, showChat),

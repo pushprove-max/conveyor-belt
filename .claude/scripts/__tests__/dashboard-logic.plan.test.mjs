@@ -104,6 +104,18 @@ test('planStepLine: a refused batch (issues null) says Batch refused, not a coun
   assert.equal(CT.planStepLine(s5, 5, { ...c, issues: 0 }).line, '0 issues', 'an empty batch that is known keeps its count');
 });
 
+test('Duplicate leaves room for the suffix without splitting a Unicode character', () => {
+  const prefix = 'x'.repeat(72) + '🐈';
+  assert.equal(CT.planCopyName(prefix + 'tail'), prefix + ' (copy)');
+});
+
+test('Duplicate needs an answered turn and accepts only finished filings', () => {
+  assert.equal(CT.planCopyReady({ state: 'failed', run: 2 }), false);
+  assert.equal(CT.planCopyReady({ state: 'done', filing: { state: 'filing', running: false } }), false);
+  assert.equal(CT.planCopyReady({ state: 'done', filing: { state: 'done' } }), true);
+  assert.equal(CT.planCopyReady({ state: 'done' }), true);
+});
+
 // Bug it catches: the Plan page read the list only every 30 seconds while a review round or a filing ran (they have no
 // log to follow, so the list is all that shows their seats and journal), or every 5 seconds once each had ended.
 test('planBusy: a running plan, review round or filing command makes the list busy, and nothing else does', () => {

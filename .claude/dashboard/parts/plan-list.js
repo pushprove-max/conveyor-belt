@@ -53,7 +53,8 @@
   }
   function actions(row, api, p) {
     if (p.deletedAt) row.append(api.manage(p, 'restore', 'Restore', 'btn'));
-    else row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
+    else row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
+      api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
   }
   function planRow(h, ctx, api, { p, title, stage }) {
     const row = h('article', 'plan-resume-row'), info = h('div', 'plan-list-info'), open = () => api.screen('work', p.id, stage);
@@ -113,28 +114,29 @@
     return box;
   }
   async function saveChange(ctx, repo, dr, p, act, name) {
-    const rename = act === 'rename';
+    const named = act === 'rename' || act === 'copy';
     const body = { repo, rev: p.planRev };
-    if (rename) body.name = name;
+    if (named) body.name = name;
     const res = await ctx.post(`api/plans/${encodeURIComponent(p.id)}/${act}`, body);
-    if (rename && res.status === 400) throw new Error('Use one line of 1 to 80 characters.');
+    if (named && res.status === 400) throw new Error('Use one line of 1 to 80 characters.');
     if (!res.ok) throw new Error(await res.text() || `The server answered ${res.status}.`);
-    if (!rename || p.name !== name.trim()) window.PLAN_FILE.stateOf(dr, p.id).pre = null;
-    if (!rename) {
+    if (act === 'copy') return res.text();
+    if (!named || p.name !== name.trim()) window.PLAN_FILE.stateOf(dr, p.id).pre = null;
+    if (!named) {
       Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null,
         listNotice: act === 'delete' ? 'Moved to Trash. Use Trash to restore this plan.' : 'Plan restored.' });
       if (dr.list) Object.assign(dr.list, { filter: 'All', q: '' });
     }
   }
-  function confirm(h, ctx, button, repo, dr, p, reread, from, act) {
-    const rename = act === 'rename', remove = act === 'delete';
+  function confirm(h, ctx, button, repo, dr, p, reread, from, act, openPlan) {
+    const copy = act === 'copy', named = copy || act === 'rename', remove = act === 'delete';
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
     const heading = h('h2', null, `${from.textContent} plan`), label = h('label', 'plan-name', 'Plan name · 1–80 characters');
     const field = h('input', 'field'), error = h('div'), actions = h('div', 'plan-name-actions');
     heading.id = `plan-${act}-heading`;
     dialog.setAttribute('aria-labelledby', heading.id);
     error.setAttribute('role', 'alert');
-    field.value = window.PLAN_STEPPER.nameOf(p) || p.id;
+    field.value = copy ? window.CT_SHELL.planCopyName(window.PLAN_STEPPER.titleOf(p)) : window.PLAN_STEPPER.nameOf(p) || p.id;
     label.append(field);
     function close() {
       dialog.remove();
@@ -142,18 +144,19 @@
     }
     const dismiss = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
     const cancel = button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
-    const save = button(h, rename ? 'Save name' : remove ? 'Move to Trash' : 'Restore',
-      remove ? 'btn btn-final' : 'btn btn-primary', rename ? 'plan-save-name' : 'plan-confirm-trash', false, async () => {
+    const save = button(h, copy ? 'Duplicate' : named ? 'Save name' : remove ? 'Move to Trash' : 'Restore',
+      remove ? 'btn btn-final' : 'btn btn-primary', named ? 'plan-save-name' : 'plan-confirm-trash', false, async () => {
       save.disabled = cancel.disabled = dismiss.disabled = field.disabled = true;
       try {
-        await saveChange(ctx, repo, dr, p, act, field.value);
+        const id = await saveChange(ctx, repo, dr, p, act, field.value);
         await reread(repo);
         close();
+        if (copy) openPlan(id);
       } catch (e) {
         error.replaceChildren();
         ctx.text.fill(error, e.message, '', new Set(), 'reason');
         save.disabled = cancel.disabled = dismiss.disabled = field.disabled = false;
-        ctx.focusQuiet(rename ? field : cancel);
+        ctx.focusQuiet(named ? field : cancel);
       }
     });
     dialog.addEventListener('cancel', (event) => {
@@ -164,15 +167,16 @@
     actions.append(cancel, save);
     dialog.append(head, ctx.text.fill(h('strong'), window.PLAN_STEPPER.titleOf(p), '', new Set(), 'title'),
       h('small', 'board-from', `${repo} · ${p.id} · rev ${p.planRev}`));
-    if (rename) dialog.append(label);
+    if (named) dialog.append(label);
     dialog.append(h('div', remove ? 'plan-bar plan-delete-info' : 'plan-bar plan-name-info',
-      rename ? 'Only the name changes. The brief stays as written.' : remove
+      copy ? 'Copy the conversation, picks, mockups and pins. Start at $0 with the same cap. Drafts, reviews and issues stay here.'
+        : named ? 'Only the name changes. The brief stays as written.' : remove
         ? 'Move to Trash. Restore any time. This keeps all files, costs and GitHub issues. No automatic purge.'
         : 'Return this plan to Saved plans.'), actions, error);
     document.body.append(dialog);
     if (dialog.showModal) dialog.showModal();
     else dialog.open = true;
-    ctx.focusQuiet(rename ? field : cancel);
+    ctx.focusQuiet(named ? field : cancel);
   }
   window.PLAN_LIST = { actions, confirm, renderList, lock, picker };
 })();

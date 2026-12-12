@@ -988,6 +988,9 @@ Plans:
   or control characters. After Conveyor trims spaces at both ends, the name must have 1 to 80 characters.
   If the plan is busy or the revision has changed, the command changes nothing and exits 2.
   A new name keeps the id, brief and review. Run **Preflight** again before you file.
+- `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
+  Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
+  decisions, mockups, pins, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
 - `plan delete <id> --rev <planRev>` moves a plan to Trash. Only `plan restore <id> --rev <planRev>` can
   change it there. Both commands need the current revision. Wait for runs and reviews to end and finish any filing first.
   Conveyor keeps the files, costs and issue numbers. It sets `deletedAt` to the UTC time on delete and to `null` on restore.

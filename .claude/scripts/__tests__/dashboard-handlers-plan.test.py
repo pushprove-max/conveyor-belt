@@ -40,6 +40,7 @@ case $2 in
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
   rename) cat > "F/plan-stdin" ;;
+  copy) cat > "F/plan-stdin"; echo fedcba987654 ;;
   pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
   pins) [ "$4" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: pins stored; planRev unchanged" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
@@ -158,6 +159,16 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual(calls().splitlines(), [f'CONVEYOR_MAIN={HM} plan {args}' for args in
                          ('list', 'list --all', f'delete {ID} --rev 3', f'restore {ID} --rev 3')])
         self.assertEqual(limits, [20] * 4)
+
+    def test_copy_returns_only_the_new_id_without_starting_a_run(self):
+        path = f'/api/plans/{ID}/copy'
+        body = {'repo': 'sample', 'rev': 3, 'name': 'New (copy)'}
+        self.assertEqual(dh.post(path, dict(body, name=' ' * 4096 + 'x'), self.adm).status, 413)
+        self.assertEqual(dh.post(path, dict(body, name='a' * 81), self.adm).status, 400)
+        r = dh.post(path, body, self.adm)
+        self.assertEqual((r.status, r.text), (200, 'fedcba987654'))
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} plan copy {ID} --rev 3 -')
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), body['name'])
 
     def test_rename_bounds_the_body_and_keeps_the_name_out_of_the_command(self):
         path = f'/api/plans/{ID}/rename'

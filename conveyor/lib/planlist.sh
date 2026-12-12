@@ -14,14 +14,16 @@ planvisible() {
   fi
 }
 planrestore() { planat "$1" "$2" plantrash "$1" null; }
-plantrash() {
+planidle() {
   local id=$1 filing
   filing=$(planfiling "$id") || return 1
   if ! jq -e --argjson filing "$filing" '.state != "running" and ($filing == null or $filing.state == "done")' "$PLANS/$id/plan.json" >/dev/null || [ -n "$(prvrunning "$id")" ]; then
     plandie "Wait for the run or review to end and finish any filing before you change this plan."
     return
   fi
-  plansave "$id" ".deletedAt = $2"
+}
+plantrash() {
+  planidle "$1" && plansave "$1" ".deletedAt = $2"
 }
 # List active plans by default. With --all, include plans in Trash.
 # Return one JSON array, newest first, each record with spent (planspent()), saved (plansaved()),

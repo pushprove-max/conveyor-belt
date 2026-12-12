@@ -455,6 +455,56 @@ test('Chat leaves the section and filters intact and a disappearing plan cannot 
   assert.deepEqual(w.planPosts, []);
 });
 
+test('Duplicate dismissals send nothing and duplicating a filed plan opens Decisions and sends picks only to the copy', async () => {
+  const title = 'Remember queue filters', id = OLDER.id;
+  const d2 = { id: 'D2', title: 'Where should Clear filter go?', recommended: 'A', chosen: 'A',
+    options: [{ id: 'A', name: 'Above the list', summary: 'The active filter stays visible.', cons: 'Uses one row.' },
+      { id: 'B', name: 'In a menu' }] };
+  const p = { ...PLAN, name: title, title: 'Original brief', planRev: 34, saved: { ...SAVED, filed: true, decision: true },
+    filing: { state: 'done', issues: [{ number: 42 }] }, decisions: [{ ...RUNNING.decisions[0], chosen: 'A' }, d2], decisionNames: ['d1', 'd2'] };
+  const w = await onPlan([p]), fetch = w.fetch, posts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    const body = JSON.parse(opt.body);
+    posts.push([url, body]);
+    if (url.endsWith('/copy')) {
+      w.listNow = [p, { ...OLDER, name: body.name, spent: 0, decisions: p.decisions, decisionNames: p.decisionNames }];
+    } else if (url === `api/plans/${id}/pick`) {
+      w.listNow[1] = { ...w.listNow[1], planRev: 2, decisions: [p.decisions[0], { ...d2, chosen: body.option }] };
+    }
+    return Promise.resolve({ ok: true, status: 200, text: async () => id });
+  };
+  const duplicate = () => $(w, `#plan-copy-${p.id}`).click();
+  for (const action of ['close', 'cancel']) {
+    duplicate();
+    assert.equal($(w, 'dialog strong').textContent, title);
+    assert.equal($(w, 'dialog input').value, title + ' (copy)');
+    assert.match($(w, 'dialog').textContent, /Drafts, reviews and issues stay here/);
+    $(w, `#plan-${action}`).click();
+    assert.equal(w.document.querySelector('dialog'), null);
+  }
+  assert.deepEqual(posts, []);
+  $(w, '#plan-back').click();
+  duplicate();
+  assert.equal($(w, '#plan-save-name').textContent, 'Duplicate');
+  $(w, '#plan-save-name').click();
+  await settle(); await settle();
+  assert.equal($(w, '.plan-head .plan-title').textContent, title + ' (copy)');
+  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step');
+  assert.match($(w, '#plan-dec-2').textContent, /D2 .* A$/);
+  $(w, '#plan-dec-2').click();
+  assert.match($(w, '.plan-dec-main').textContent, /Where should Clear filter go/);
+  assert.match($(w, '#plan-opt-A').textContent, /Above the list.*Recommended.*The active filter stays visible.*Uses one row/);
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-opt-A').getAttribute('aria-pressed'), 'true');
+  $(w, '#plan-opt-B').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-opt-B').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(posts.map(([url, b]) => [url, b.rev, b.name || b.decision, b.option]), [
+    [`api/plans/${p.id}/copy`, 34, title + ' (copy)', undefined], [`api/plans/${id}/pick`, 1, 'd2', 'B']]);
+});
+
 // A refused rename could lose the typed name before the user can retry.
 test('Rename dismissals send nothing, refusal keeps input and saved names reopen the original ID', async () => {
   const p = { ...PLAN, title: 'Remember queue filters' }, w = await onPlan([p, OLDER]);

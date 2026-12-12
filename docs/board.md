@@ -708,6 +708,11 @@ the first line of the brief or, if that is empty, **Plan** and the id.
 Click **Rename** here or in the open plan. Enter 1 to 80 characters on one line and click **Save name**.
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
+After the planner replies, click **Duplicate** here or in the open plan. Wait for any run, review or filing to
+finish first. Check the name and click **Duplicate** again. The copy opens on **Decisions** with the same
+conversation, picks, mockups, pins, planner and cap. It starts at $0. Drafts, reviews and issues stay with
+the original. You can change a pick in the copy without changing the original.
+
 Search by name or id. **Last changed** puts recent changes first. Choose **Newest** for creation order or
 **Name** for alphabetical order. The counts cover the whole project. **All** leaves out **Trash**.
 Choose **Needs you** for unfinished choices, **Running** for work in progress, **Ready** for plans to

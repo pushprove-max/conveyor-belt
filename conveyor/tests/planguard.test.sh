@@ -11,6 +11,62 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
+
+# A filed plan must not give its copy any approval, issues, spending or run files.
+t_plancopy() {
+  local d rev id dst
+  pf_setup
+  d=$ST/plans/$PFID
+  rev=$(jq .planRev "$d/plan.json")
+  mkdir "$d/filing" "$d/runs"
+  echo '{"state":"done","issues":[{"number":42}]}' > "$d/filing/journal.json"
+  echo '{"kind":"start"}' > "$d/events.jsonl"
+  echo '{"role":"user","text":"Brief","run":1}' > "$d/messages.jsonl"
+  printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "copied without an answer"
+  echo '{"role":"assistant","text":"Reply","run":1}' >> "$d/messages.jsonl"
+  printf 'New' | loop plan copy "$PFID" --rev 0 - && fail "copied a newer revision"
+  jq '.state = "failed"' "$d/plan.json" > "$d/failed"
+  mv "$d/plan.json" "$d/done"
+  mv "$d/failed" "$d/plan.json"
+  printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "old reply hid a failed turn"
+  mv "$d/done" "$d/plan.json"
+  ln -s "$d/plan.json" "$d/artifacts/mockup/link"
+  printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "copied a link"
+  unlink "$d/artifacts/mockup/link"
+  jq -n '[range(201) | {}]' > "$d/pins.json"
+  printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "copied excess pins"
+  echo '[{"x":1}]' > "$d/pins.json"
+  id=$(printf ' New ' | loop plan copy "$PFID" --rev "$rev" -) || fail "filed plan refused"
+  ! compgen -G "$ST/plans/.copy.*" >/dev/null || fail "copy left a private staging directory behind"
+  dst=$ST/plans/$id
+  loop plan list | jq -e --arg id "$id" 'length == 2 and (map(select(.id == $id))[0] |
+    .name == "New" and .title == "Brief" and .planRev == 1 and .spent == 0 and .state == "done"
+    and .saved.mockup and .pins == [{x:1}] and .filing == null and .round == null and .batch == null)' >/dev/null \
+    || fail "copy lost its title or context, or carried over filed work"
+  [[ ! -e $dst/events.jsonl && ! -e $dst/runs && ! -e $dst/artifacts/decision/plan && ! -e $dst/artifacts/decision/batch ]] \
+    || fail "copy kept events, runs or draft artifacts"
+  cmp "$d/artifacts/mockup/ui" "$dst/artifacts/mockup/ui" || fail "mockup changed"
+}
+
+# A pick on the copy must leave the original alone and its next reply must follow the copied talk.
+t_plancopyturn() {
+  local id=0123456789ab d copy
+  pl_setup
+  d=$ST/plans/$id
+  mkdir -p "$d/artifacts/decision"
+  jq -cn --arg id "$id" '{id:$id, planRev:4, state:"done", run:3, cli:"claude", model:"claude-sonnet-5-5", effort:"high", planusd:5}' > "$d/plan.json"
+  echo '{"run":3,"role":"assistant","text":"Earlier reply"}' > "$d/messages.jsonl"
+  echo '{"id":"D2","title":"Placement","chosen":"A","options":[{"id":"A","name":"Above"},{"id":"B","name":"Menu"}]}' > "$d/artifacts/decision/D2"
+  copy=$(printf 'Another' | loop plan copy "$id" --rev 4 -) || fail "copy refused"
+  loop plan pick "$copy" D2 B --rev 1 || fail "copy pick refused"
+  jq -e '.chosen == "A"' "$d/artifacts/decision/D2" >/dev/null || fail "source pick changed"
+  printf 'Continue' | loop plan step "$copy" - || fail "copy could not continue"
+  # Only the detached runner writes the reply and the prompt that reached the planner.
+  pl_wait "$copy" 'done'
+  grep -q 'Earlier reply' "$STUB/pl-prompt" && jq -se 'map(.run) == [3,4,4] and last.role == "assistant"' \
+    "$ST/plans/$copy/messages.jsonl" >/dev/null || fail "reply did not follow the copied talk"
+}
 
 # A review can start without changing the revision the owner saw. Trash must also keep the ledger and block steps.
 t_plantrash() {
