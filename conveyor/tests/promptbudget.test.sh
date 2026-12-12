@@ -4,30 +4,70 @@
 # The runner supplies the shared fixture when this file runs alone.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
 
 promptbytes() { # <file> <reviewed byte ceiling>
   local bytes
   bytes=$(wc -c < "$1") && [ "$bytes" -gt 0 ] && [ "$bytes" -le "$2" ] || fail "${1##*/}: expected 1 to $2 bytes, got $bytes"
 }
 
-# Catch rule growth that makes every card pay for a larger prompt, including in the shorter test mode.
+promptcount() { # <file> <count> <literal blocks...>
+  local block rest n
+  for block in "${@:3}"; do
+    rest=$(<"$1") || exit 1
+    n=0
+    while [[ -n $block && $rest == *"$block"* ]]; do
+      rest=${rest#*"$block"}
+      n=$((n + 1))
+    done
+    if [[ -z $block || $n != "$2" ]]; then
+      echo "FAIL [$CASE] ${1##*/}: expected $2 copies of ${block%%$'\n'*}, got $n" >&2
+      exit 1
+    fi
+  done
+}
+
+# Catch rule growth, duplicate instructions and rules sent to the wrong role.
 t_promptbudget() {
-  setup '[]'
+  ckpt after_nogo
   local dir=$T/$CASE core=$SRC/rules/card-core.md words
   words=$(wc -w < "$core") && [ "$words" -le 2100 ] || fail "card-core.md exceeds 2100 words: $words"
   issue 7 2026-01-01 > "$dir/issue" || fail "could not write the fixture issue"
   jq -r '"# Issue #\(.number): \(.title)\n\n\(.body)"' "$dir/issue" > "$dir/brief" || fail "could not make the brief"
-  fx_in '
+  fx_in "$(declare -f promptcount told)"'
     dir=$T/$CASE
     issue=$(<"$dir/issue") && brief=$(<"$dir/brief") || exit 1
+    # Both core and pack give test commands. Only the first paragraph gets a replacement.
+    printf "\n\n%s\n%s\n" "$TESTRUNS" "- Run the pack checks." >> "$MAIN/.conveyor/card-rules.md" || exit 1
     for step in false true; do
       CARDCTL="{\"rules\":{\"teststeponly\":$step}}"
       rules=$(cardrules "$issue") && hdr=$(header) || exit 1
       cardprompt c7 "$hdr" "$rules" "$brief" > "$dir/build-$step" || exit 1
     done
+    fixprompt "$(<"$dir/build-false")" "E1 [P2] a:1 missing check" > "$dir/fix" &&
     printf "%s" "$REVIEWT" > "$dir/review" &&
-    printf "%s" "$FIXREVIEW${REVIEWT#"$REVIEWHEAD"}" > "$dir/fix-review" &&
-    judgeprompt > "$dir/judge"'
+    judgeprompt > "$dir/judge" || exit 1
+
+    # Capture the instructions cardreview sends after a one-line fix to a two-line change.
+    c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=2 rounds=0 rv=$REVIEWT prv=""
+    fixtree=$(git -C "$wt" write-tree) && told 1 "echo three >> a.txt" && refix=1 || exit 1
+    reviewed() {
+      printf "%s" "$3" > "$T/$CASE/fix-review" || return 1
+      printf "%s\n" "EARLIER: E1 holds" "USER-VISIBLE: no" "VERDICT: GO" > "$1.review" && echo "{}"
+    }
+    cardreview || exit 1
+
+    promptcount "$dir/build-false" 2 "$TESTRUNS"
+    promptcount "$dir/build-false" 1 "Run the pack checks."
+    IFS= read -r stephead <<< "$TESTSTEP"
+    promptcount "$dir/build-false" 0 "$stephead"
+    promptcount "$dir/build-true" 1 "$stephead" "$TESTSTEP"
+    promptcount "$dir/build-true" 0 "$TESTRUNS" "Run only the cases the change adds" "Run the pack checks."
+    promptcount "$dir/review" 1 "$REVIEWHEAD" "$STE"
+    promptcount "$dir/review" 0 "$FIXREVIEW"
+    promptcount "$dir/fix-review" 1 "$FIXREVIEW" "$STE"
+    promptcount "$dir/fix-review" 0 "$REVIEWHEAD"
+    promptcount "$dir/judge" 0 "$TESTRUNS" "$stephead" "$FIX"'
   [ "$RC" = 0 ] || fail "prompt assembly failed: $(cat "$dir/run.out")"
 
   # Reviewed UTF-8 byte limits: measured sizes plus 10%, rounded up to a multiple of 512.
@@ -37,4 +77,16 @@ t_promptbudget() {
   promptbytes "$dir/review" 6656
   promptbytes "$dir/fix-review" 6656
   promptbytes "$dir/judge" 9216
+
+  # DWFIX repeats the answer format for a failed check, but must not redefine the general rules.
+  local reply='In your reply: plain English' donewhen='When the issue has a `## Done when`' file
+  promptcount "$SRC/lib/prompts.sh" 0 "$reply" "$donewhen"
+  for file in "$core" "$dir/build-false" "$dir/build-true" "$dir/fix"; do
+    promptcount "$file" 1 "$reply" "$donewhen" 'D<n> met: <evidence>' 'D<n> not met: <why>'
+  done
+  for file in "$dir/review" "$dir/fix-review"; do
+    promptcount "$file" 1 'USER-VISIBLE: no' 'USER-VISIBLE: yes:' 'VERDICT: GO' 'VERDICT: NO-GO'
+  done
+  promptcount "$dir/judge" 1 'F<n> ACCEPT:' 'F<n> DECLINE:'
+  promptcount "$dir/judge" 0 "$reply" '## Done when' 'D<n> met:' '# Rules' '# Reviewer findings'
 }
