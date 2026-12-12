@@ -476,6 +476,12 @@
     window.setTimeout(() => { if (gen === put.gen) { put.waiting = false; send(); } }, KEEP_MS);
   }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
+  // The text of Update mockup from n open pins, with the mean cost of a run of plan p (PLAN_DEC.moreUsd: its runUsd,
+  // or of messages, its saved talk, for a record with none), or "no estimate" when it has none.
+  function sendText(ctx, n, messages, p) {
+    const u = window.PLAN_DEC.moreUsd(messages, p);
+    return `Update mockup from ${n} open pin${n === 1 ? '' : 's'} (${u === null ? 'no estimate' : ctx.money(u, true)})`;
+  }
   // A dropped Undo d of st.dropped (lostSaid()) drawn: its head, then each text in a box of its own with its own Copy.
   function droppedEl(h, ctx, d) {
     const box = h('div', 'board-from mock-said mock-dropped');
@@ -537,8 +543,10 @@
       side.append(row);
     }
     const n = open.length, msg = open.map((p) => `#${p.num} ${where(p)}${p.kind === 'box' ? ` ${Math.round(p.w)}% x ${Math.round(p.h)}%` : ''}: ${p.note}${p.replies.map((r) => `\n  Reply: ${r}`).join('')}`).join('\n');
-    side.append(btn(h, `Update mockup from ${n} open pin${n === 1 ? '' : 's'}`, 'btn btn-primary', 'plan-pins-send',
-      () => api.iterate(`Update mockup ${v.name} (${vp[1]}, ${st.theme} theme) from these open pins:\n${msg}`, n), api.busy || !n));
+    const send = btn(h, sendText(ctx, n, (api.dr.talk[api.plan.id] || {}).messages, api.plan), 'btn btn-primary', 'plan-pins-send',
+      () => api.iterate(`Update mockup ${v.name} (${vp[1]}, ${st.theme} theme) from these open pins:\n${msg}`, n), api.busy || !n);
+    send.dataset.pins = String(n);  // the count the saved talk's arrival writes the text again with (plan-page.js)
+    side.append(send);
     sec.append(grid);
     return sec;
   }
@@ -892,5 +900,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, unsaved, fitStyle, saveNew, readDoc, el, swap };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, unsaved, fitStyle, saveNew, readDoc, sendText, el, swap };
 })();

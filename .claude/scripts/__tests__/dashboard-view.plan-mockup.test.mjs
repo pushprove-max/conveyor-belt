@@ -296,6 +296,25 @@ test('Update mockup from open pins, confirmed, asks for a mockup turn with the p
   assert.match(w.planPosts[0].body.message, /from these open pins:\n#1 [\s\S]*Make the header shorter/);
 });
 
+// Bug it catches: Update mockup armed a paid planner run with no cost on it, and a cost read once and kept when the
+// plan list later gave the plan a new mean run cost (runUsd).
+test('Update mockup shows the plan\'s mean run cost, arms a mockup turn, and takes a new runUsd from the plan list', async () => {
+  const w = await page(null, { ...PLAN, runUsd: 0.24 });
+  await pin(w, 350, 300, 'Make the header shorter');
+  await pin(w, 700, 400, 'Move the footer up');
+  assert.equal($(w, '#plan-pins-send').textContent, 'Update mockup from 2 open pins (~$0.24)');
+  assert.equal($(w, '#plan-pins-send').className, 'btn btn-primary');
+  $(w, '#plan-pins-send').click();
+  assert.match($(w, '#plan-bar .plan-bar-what').textContent, /update its mockup from 2 open pins/);
+  assert.ok($(w, '#plan-confirm'), 'the bar asks for a confirm');
+  $(w, '#plan-cancel').click();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, runUsd: 0.5 }]) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.equal($(w, '#plan-pins-send').textContent, 'Update mockup from 2 open pins (~$0.50)');
+});
+
 // Bug it catches: placing, editing, replying or deleting through a blocking prompt, an edit or a delete with no way
 // back, a pin put on a control the version does not have, and a pin that cannot be placed with no mouse.
 test('pins are placed from the keyboard and edited, replied to, deleted and undone inline, with no prompt', async () => {

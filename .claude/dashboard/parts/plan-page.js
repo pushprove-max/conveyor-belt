@@ -519,10 +519,12 @@
         if (dr.talk[id] !== token) return;
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
         dr.talk[id] = { at, messages: j.messages, failed: false };
-        // + More options of this plan's stage 2, drawn before the talk came, gets the cost of its runs in place (of the
-        // talk for a plan record with no runUsd: PLAN_DEC.moreUsd).
+        // + More options of this plan's stage 2, and Update mockup of its stage 3, drawn before the talk came, get the
+        // cost of its runs in place (of the talk for a plan record with no runUsd: PLAN_DEC.moreUsd).
         const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
         if (more) more.textContent = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
+        const send = p && p.id === id ? document.getElementById('plan-pins-send') : null;
+        if (send) send.textContent = window.PLAN_MOCKUP.sendText(view.ctx, Number(send.dataset.pins), j.messages, p);
       })
       .catch((e) => {
         if (dr.talk[id] !== token) return;
