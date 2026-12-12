@@ -61,7 +61,7 @@ as the commit's author. To sign off commits you made already, run `git rebase --
 - Every card is given the core card rules, `conveyor/rules/card-core.md` (with the rule `teststeponly` on, a shorter
   paragraph replaces its test-run paragraph), so each word in it costs every card, but the words of that paragraph
   cost only the cards that get it.
-  The core file stays at 2,054 words or fewer (`wc -w`). A pack's card rules are the project's to size. A new rule
+  The core file stays at 2,100 words or fewer (`wc -w`). A pack's card rules are the project's to size. A new rule
   goes in the first place that fits, in this order:
   1. A rule that a session can find by reading the code or the docs goes in none of the rule files below.
   2. A rule for every card of every project goes in `conveyor/rules/card-core.md`.
@@ -69,7 +69,8 @@ as the commit's author. To sign off commits you made already, run `git rebase --
   4. A rule for the cards of one area goes in that area's rule file (the pack's `areas` setting in
      `.conveyor/project.json` maps a path to it).
 
-  No test counts the words: the author and the reviewer check the ceiling and the place.
+  The Release Tier test `conveyor/tests/promptbudget.test.sh` counts the words and checks the byte limits for
+  the core file and the build, review and judge prompts. The author and reviewer check where each rule belongs.
 
 ## Tests
 

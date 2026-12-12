@@ -3128,7 +3128,7 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
   the privacy check refuses;
 - its `PROOF` names fewer than 2 commits of the scanned range and self-heals of the dossier (1 when `--diff` names one
   commit), or a self-heal id that the dossier does not give;
-- its pattern targets `conveyor/rules/card-core.md` (in any case) and the dossier counts 1600 words or more in that
+- its pattern targets `conveyor/rules/card-core.md` (in any case) and the dossier counts 2,100 words or more in that
   file;
 - its `FOR` names no pattern that was kept, or the block has no `END CARD`, a bad field or no text.
 

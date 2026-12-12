@@ -149,6 +149,24 @@ t_patternfence() {
     || fail "the card with RULE:, END CARD and CARD: examples after a \`\`\` line in a \`\`\`\` block was not kept whole, or a fenced PATTERN example was kept (exit $RC): $out $(jq -c .skipped "$T/$CASE/run.out" 2>&1)"
 }
 
+# A stale ceiling drops a valid rule card while the core still has room for one word.
+t_patterncorelimit() {
+  setup '[]'
+  local f=$ST/testactions/0000000000e5
+  mkdir -p "$ST/testactions" && printf '%040d\n' 1 2 > "$f.shas" || fail "could not write the scanned range"
+  printf '%s\n' 'PATTERN: rules | AREA-RULE | P2 | conveyor/rules/card-core.md | none | 1 | missing rule' \
+    'CARD: Add a rule' 'FOR: rules' "PROOF: $(paste -sd, "$f.shas")" 'Add a rule.' '## Done when' '- The rule applies.' 'END CARD' > "$f.txt"
+  fx_in '
+    f=$TESTACTS/0000000000e5
+    for words in 2099 2100; do
+      echo "{\"defenses\":{\"cardCoreWords\":$words}}" > "$f.facts" &&
+      psparse "$f.txt" "{\"id\":\"0000000000e5\",\"mode\":\"history\"}" || exit 1
+    done'
+  [ "$RC" = 0 ] && jq -se '.[0].cards[0].title == "Add a rule" and .[1].cards == [] and
+    any(.[1].skipped[]; .why | contains("2100 or more"))' "$T/$CASE/run.out" >/dev/null \
+    || fail "expected a core rule card only below 2100 words: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (issue 3256): psparse() held a CLUSTER-BATCH line's area to a fixed form with no colon, so a batch for an area of
 # the project (area:engine, the form the dossier's selfHeals.byArea gives the model) was skipped. The area is now kept
 # when it is multi or one the dossier's self-heals name; any other, area:board here or none (the name of no area), is
