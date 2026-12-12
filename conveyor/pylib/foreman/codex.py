@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Codex exec in the Foreman's private profile."""
 import json
-import subprocess
 import tempfile
 import uuid
 from pathlib import Path
@@ -67,15 +66,9 @@ class Codex:
         self.command = client.command(path)
 
     def _check(self, cwd, env):
-        try:
-            for args in (["--version"], ["login", "status"]):
-                result = subprocess.run([*self.command, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                                        capture_output=True, timeout=10, check=True)
-                if args == ["--version"] and result.stdout.removesuffix(b"\n") not in QUALIFIED:
-                    raise step.Pause("Codex Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise step.Pause("codex cannot start. Sign in to the private profile with\n"
-                             + client.login(self.cli, self.path)) from exc
+        if client.probe(self, cwd, env, "--version").removesuffix(b"\n") not in QUALIFIED:
+            raise step.Pause("Codex Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
+        client.probe(self, cwd, env, "login", "status")
 
     def exists(self, native, env):
         sid = _id(native)

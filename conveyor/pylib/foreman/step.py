@@ -163,6 +163,8 @@ def _run(driver, argv, prompt, image=None):
                 or policy.get("deny_all") is not True or policy != {
                     "authenticated": True, "deny_all": True, "tools": [], "env": env, "cwd": cwd}):
             raise Pause(f"could not verify the {driver.cli} profile and native tool policy")
+        if hasattr(type(driver), "envelope"):
+            prompt = driver.envelope(argv, prompt)
         return _child(argv, prompt, cwd, env)
 
 

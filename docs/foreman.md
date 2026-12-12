@@ -4,8 +4,8 @@ By default, the Foreman runs in Claude Code in a project's main checkout. It wat
 what needs you: blocked cards, changes that wait for your yes, stuck cards and push errors. There is one Foreman per
 project.
 
-Run `conveyor.sh foreman --cli codex` or `conveyor.sh foreman --cli opencode` to select a CLI for this
-session. Neither CLI has passed the live check yet. An unlisted version leaves the role alone.
+Run `conveyor.sh foreman --cli <name>` to select `codex`, `opencode` or `antigravity` for this
+session. None of the three has passed the live check yet. An unlisted version leaves the role alone.
 Use `conveyor.sh foreman --cli claude` to start Claude Code.
 
 For a listed version, run the sign-in command that Conveyor shows for the private profile.
@@ -16,6 +16,11 @@ Waiting for a wake costs no model turns. Each step that asks the model what to d
 OpenCode v2 uses a private server with native tools off. It ignores project settings and the card plugin.
 Before it sends a wake or an answer, Conveyor checks the session ID in the private profile.
 If the session is missing, run `conveyor.sh foreman --cli opencode --new`.
+
+Antigravity checks start with `agy` 1.5.25. Each prompt names `agy` and the saved conversation ID
+or says `new`. Conveyor blocks native tools in a private folder and leaves the project's hooks alone.
+If the ID changes, a permission prompt stalls the turn or no successful result arrives, the wake
+stays in the queue. If the conversation is missing, run `conveyor.sh foreman --cli antigravity --new`.
 
 Before a release can list an exact version of Codex, OpenCode or Antigravity, the owner must authorize
 a separate live check in a disposable project. Use one conversation, one synthetic wake, one terminal
