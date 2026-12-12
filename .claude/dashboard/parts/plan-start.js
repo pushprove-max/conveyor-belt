@@ -90,8 +90,21 @@
     });
     return row;
   }
+  // The estimate of Start plan (M1794): no plan exists before the start, so it is the mean of the runUsd of every plan
+  // record in list (the plan list; each read as + More options reads it, PLAN_DEC.moreUsd: a number of 0 or more, else
+  // none). null when no record has one, or list is not a list.
+  function startUsd(list) {
+    const u = (Array.isArray(list) ? list : []).map((p) => window.PLAN_DEC.moreUsd(null, p)).filter((v) => v !== null);
+    return u.length ? u.reduce((a, v) => a + v, 0) / u.length : null;
+  }
+  // The text of Start plan: "Start plan (est. ~$x)", or "Start plan (no estimate)".
+  function startText(ctx, list) {
+    const u = startUsd(list);
+    return `Start plan (${u === null ? 'no estimate' : `est. ${ctx.money(u, true)}`})`;
+  }
   // Stage 1 drawn from api (plan-page.js's): {dr (the draft), src (its source, a PLAN_SOURCES entry), recs (its record
-  // list, recsOf()), badges (each source's, in PLAN_SOURCES order), max (the most reviewer rows), costs (a plan record,
+  // list, recsOf()), badges (each source's, in PLAN_SOURCES order), max (the most reviewer rows), plans (the plan list's
+  // records, for Start plan's estimate: startUsd()), costs (a plan record,
   // for the host's seat costs, or null), ground (the plan in view's `ground`, undefined with none), seatEl(h, ctx, key,
   // name, at?) (a seat's menus), button, select (the page's controls), paint(), edited() (an edit of a text field: the
   // bar alone drawn again), start() (Start plan's click)}.
@@ -130,7 +143,7 @@
       api.edited();
     });
     foot.append(h('span', 'board-from', 'The Planner seat runs the plan. The reviewers and the Judge are the seats of Review plan.'),
-      capLab, cap, groundChip(ctx, api.ground), capChip(ctx, dr), api.button(h, 'Start plan', 'btn btn-primary', 'plan-start', dr.busy, api.start));
+      capLab, cap, groundChip(ctx, api.ground), capChip(ctx, dr), api.button(h, startText(ctx, api.plans), 'btn btn-primary', 'plan-start', dr.busy, api.start));
     // The cap and Start plan come right after the brief, above the seats (M1789-1795); the grounding steps last.
     card.append(lab, brief, foot, seats, groundSteps(h, ctx, api.ground));
     return card;
@@ -148,5 +161,5 @@
     const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
-  window.PLAN_START = { el, seatPriceText };
+  window.PLAN_START = { el, seatPriceText, startUsd };
 })();

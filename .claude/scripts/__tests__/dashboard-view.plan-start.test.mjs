@@ -601,3 +601,29 @@ test('the stepper shows the plan in view\'s spend of its cap on stage 1, and the
   await read(null);
   assert.equal(value(), 'not priced');
 });
+
+// Issue 3269 (D1, D7). Bug it catches: Start plan shows no cost before a paid run (M1794), counts a plan with no
+// runUsd as $0 in the mean, or keeps an old figure after the plan list gives a new `runUsd`.
+test('Start plan shows the mean runUsd of the plan list, no estimate with none, and the new mean on the next list read', async () => {
+  const plans = { sample: [{ ...PLAN, runUsd: 0.1 }, { ...PLAN, id: 'ba9876543210', runUsd: 0.3 }, { ...PLAN, id: 'abcdefabcdef', runUsd: null }] };
+  const w = await page('?tab=plan', plans);
+  const btn = () => $(w, '#plan-start');
+  assert.equal(btn().textContent, 'Start plan (est. ~$0.20)');
+  assert.equal(btn().className, 'btn btn-primary', 'the button keeps its class');
+  plans.sample = [{ ...PLAN, runUsd: 0.5 }];
+  advance(w, 30000); await settle(); await settle();  // the page's own 30 s list read, while no plan runs
+  assert.equal(btn().textContent, 'Start plan (est. ~$0.50)', 'the next list read shows the new figure');
+  plans.sample = [PLAN];
+  advance(w, 30000); await settle(); await settle();
+  assert.equal(btn().textContent, 'Start plan (no estimate)');
+});
+
+// Issue 3269 (D2). Bug it catches: the button with its estimate no longer arms the start of a new plan in the bar.
+test('a click on Start plan with its estimate shows the confirm of a new plan in the bar', async () => {
+  const w = await page('?tab=plan', { sample: [{ ...PLAN, runUsd: 0.16 }] });
+  type(w, '#plan-brief', 'Add a retry list');
+  const btn = [...w.document.querySelectorAll('button')].find((b) => b.textContent === 'Start plan (est. ~$0.16)');
+  btn.click();
+  assert.ok($(w, '#plan-confirm'), 'the bar has its confirm');
+  assert.match(barText(w), /Start a new plan on claude · claude-opus-5-5 · high/);
+});
