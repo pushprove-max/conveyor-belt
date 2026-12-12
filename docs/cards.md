@@ -501,7 +501,8 @@ engine case file also passes when its case record says so, with no pass line. A 
 line for it: `FAIL [<case>]`, or `not ok <n> - <case>` of a TAP report. It also fails when its case record says so,
 and when the run of its file goes past its time limit. A run that gives a named case none of these gives no result,
 and the card is blocked. So a test file with named cases, other than an engine case file, must print a pass line
-for each case that passes.
+for each case that passes. If the file passes but the run gives no result for a red case, the block tells you to
+put the case's original name back.
 
 A main-red fix card whose session changes no file runs its cases again on main. When they pass, the card ends as
 `closed`. When they do not all pass (a case fails, or a run gives no result) and newer main-red fix cards hold
