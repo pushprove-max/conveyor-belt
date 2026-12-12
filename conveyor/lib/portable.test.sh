@@ -123,7 +123,18 @@ t_cputree() {
   kill "$b" "$r"; wait "$r" 2>/dev/null || : # the root's status is the kill's
 }
 
-ALL="bash darwin host cputree"
+# A wall clock in place of the override makes simulated sleep count against the session.
+t_awake() {
+  local n
+  # A failed host clock would otherwise pass the integer check with wall seconds.
+  unset CONVEYOR_AWAKE_CMD EPOCHSECONDS
+  EPOCHSECONDS=wall
+  n=$(p_awake)
+  [[ $n =~ ^[0-9]+$ ]] || fail "invalid awake seconds: $n"
+  [ "$(CONVEYOR_AWAKE_CMD='echo 42' p_awake)" = 42 ] || fail "awake clock override ignored"
+}
+
+ALL="bash darwin host cputree awake"
 SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 for CASE in $SEL; do ( "t_$CASE" ) || exit 1; echo "ok $CASE"; done

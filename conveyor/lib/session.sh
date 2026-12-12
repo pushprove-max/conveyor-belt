@@ -163,9 +163,9 @@ testprogress() { # [-w <worktree>] <output file> [log...]
 # run before it in the same Test step (TEST_BEFORE: tests() runs the failed cases again at once), left out on a first.
 # A review's tokens are not in its stream before its turn ends: Codex writes the running total (`token_count`) to the session file it keeps under its home, named after the thread the stream opens with. rollout() (lib/claudelast.sh) finds that file.
 liveusage() { { if [ $# = 0 ]; then printf '%s' "${WATCHED:-}"; else cat "$1"; fi; } 2>/dev/null | jq -c '.usage | objects | select((.input | type) == "number" and (.output | type) == "number") | {input_tokens: (.input + (.read // 0)), cached_input_tokens: (.read // 0), output_tokens: .output}' 2>/dev/null; } # [live file]: the running total watch() last gave a Codex review's live record from its session file (that live file's, else WATCHED: the last record of the live file watch() just removed), as that file writes it: what a review that ended before its turn did spent, when its session file then holds none; nothing when the record holds no usage
-# A build, fix, rebase, review or judge (judgerun(), lib/judgerun.sh) that makes no progress for STUCK seconds is ended, on any CLI (an agy one too: in print mode it can stall with no output on a tool call that asks for a permission): no new output line (its live record's `last`), no file of its worktree changed and no new commit there (holds(), asked only once the output has been quiet that long, so a session's files cost nothing while it talks).
+# A build, fix, rebase, review or judge (judgerun(), lib/judgerun.sh) that makes no progress for STUCK awake seconds is ended, on any CLI (an agy one too: in print mode it can stall with no output on a tool call that asks for a permission): no new output line (its live record's `last`), no file of its worktree changed and no new commit there (holds(), asked only once the output has been quiet that long, so a session's files cost nothing while it talks).
 # Output is a whole new line, and of a Codex review's session file a new token count read from it: bytes with no newline (a spinner, a line cut short) move the file's size and are no progress.
-# The output is read first each time, so a line that came since the last look counts; and the clock runs from when the files last changed, not from when that was seen, so a change made while the session still talked gives it no second wait.
+# Read output first. A newer worktree change starts another wait when found. Keep its wall time for the record.
 # Its exit is then the ended process's, and <worktree>.stalled holds when its progress stopped; a step that begins with that file there is the one run after such a stall, and its live record says so (stalled: that time).
 # A file's change time counts beside its modification time: a write that keeps the old modification time (`cp -p`, a restore from an archive) moves neither that nor its folder's, and the change time is the one no write can set.
 holds() { # <worktree>: when it last changed, epoch seconds: the newest of its files and folders, ignored ones too, and of its HEAD
@@ -176,6 +176,8 @@ holds() { # <worktree>: when it last changed, epoch seconds: the newest of its f
 }
 watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the program that runs it: codex for a Codex build, fix or rebase, antigravity for an agy one] [the effort it runs at] [the CLI its seat runs it on: the live record's seatCli, which stopped() puts on its line as cli and the Card Inspector's running step reads]
   local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false ag=false wn wb wk=0 gk='' cpu=0 cpt=0 pin='' tp='' tt='' tk=0 me=$BASHPID
+  local awake seen_awake wall=$seen prev_wall prev_awake elapsed
+  if [ "$4" != test ]; then awake=$(p_awake); seen_awake=$awake; fi
   [ "${6:-}" != codex ] || cx=true; [ "${6:-}" != antigravity ] || ag=true; IFS=$'\t' read -r tp tt < <(stdb ask card "${wt##*/}" 2>/dev/null | jq -rs 'map(objects | select(.step == "worktree" and (.pid | type) == "number")) | last | select(.) | "\(.pid)\t\(.started // "")"' 2>/dev/null); p_alive "$tp" "$tt" || tp='' # tp: the card's own process, the pid and start of its last worktree line (as health and retry read it), while it runs; none for a live file that is not a card's (a run on main, a snapshot)
   # rm only when there is a file to remove (#532: most steps have none).
   [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }; [ ! -e "$f.wait" ] || rm -f "$f.wait" # <output file>.wait: one an earlier watch left (a stop between its wait and its read) is not this step's
@@ -219,6 +221,10 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
         wb=$(sed -n 's/^== //p' "$wt.testlog/files" 2>/dev/null | sort -u | wc -l); if [ "${wn#* }" -gt "$TEST_GIVEN" ] || { [ "$wb" -gt 0 ] && [ "${wn% *}" -gt "$wb" ]; }; then echo "${wn#* }" > "$wt.wide"; endall "$pid"; elif wn=$(wideeach "$wt" "$wk"); then endall "$pid"; else wk=$wn; fi; fi
       continue
     fi
+    prev_wall=$wall
+    prev_awake=$awake
+    wall=$EPOCHSECONDS
+    awake=$(p_awake)
     # A Codex review's, or a Codex session's: its running total, from the session file Codex keeps (a resumed try's less the total that file held before it: cxtry(), lib/claudelast.sh).
     if [ "$4" = review ] || [ $cx = true ]; then
       [ -n "$roll" ] || roll=$(rollout "$f")
@@ -228,11 +234,11 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
             | $st + {usage: (if $st.step == "review" then $u else {input: $u.input, write: 0, write1h: 0, read: $u.read, output: $u.output} end),
                      last: ([($t | todate), ($st.last // "")] | max)}' 2>/dev/null) \
           && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out" \
-          && [ "$rn" -gt "$rhave" ] && rhave=$rn && seen=$EPOCHSECONDS
+          && [ "$rn" -gt "$rhave" ] && rhave=$rn && seen=$EPOCHSECONDS && seen_awake=$awake
       fi
     fi
     if now=$(p_stat "$f") && [ "${now% *}" != "$size" ]; then
-      size=${now% *}; n=$(wc -l < "$f"); [ "$n" -le "$lines" ] || { lines=$n; seen=$EPOCHSECONDS; } # the new whole lines, read by one awk that prints no line past n (it exits on reading line n + 1, never at a pipe's close): a `tail | head` failed each look that found more after them (a line written since, or one half written), as the loop runs with SIGPIPE ignored (systemd's IgnoreSIGPIPE, kept by machineloop()): tail got EPIPE, pipefail failed the look and its lines were never read
+      size=${now% *}; n=$(wc -l < "$f"); [ "$n" -le "$lines" ] || { lines=$n; seen=$EPOCHSECONDS; seen_awake=$awake; } # the new whole lines, read by one awk that prints no line past n (it exits on reading line n + 1, never at a pipe's close): a `tail | head` failed each look that found more after them (a line written since, or one half written), as the loop runs with SIGPIPE ignored (systemd's IgnoreSIGPIPE, kept by machineloop()): tail got EPIPE, pipefail failed the look and its lines were never read
       new=$(awk -v a="$have" -v b="$n" 'NR > b {exit} NR > a' "$f" | jq -cRn --argjson st "$st" --argjson t "${now#* }" --argjson cx "$cx" --argjson ag "$ag" --arg wt "$wt" --arg pin "$pin" '
         def use: (.cache_creation.ephemeral_1h_input_tokens // 0) as $h | {input: (.input_tokens // 0), write: ((.cache_creation_input_tokens // 0) - $h),
           write1h: $h, read: (.cache_read_input_tokens // 0), output: (.output_tokens // 0)};
@@ -301,13 +307,18 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
           | .zero = (.id != null and (.usage // {} | [.[] | numbers] | add // 0) == 0)
           | if any($ls[]; test("\\S")) then .last = ([($t | todate), (.last // "")] | max) else . end | if $pin == "" then . else .action = $pin end' 2>/dev/null) && [ -n "$new" ] && st=$new && have=$n && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
     fi; [ "$4" = review ] || [ $((EPOCHSECONDS - cpt)) -lt $((SESSION_STUCK / 10)) ] || { cpt=$EPOCHSECONDS; cpu=$(p_cpurose "$pid" "$cpu") && new=$(jq -c --argjson t "$cpt" '.cpuAt = ($t | todate)' <<<"$st") && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; } # a session's CPU use, a sign of life beside its output (health): read from the first look on, each tenth of SESSION_STUCK, its last use is cpuAt, the look that read it (p_cpurose())
-    [ $((EPOCHSECONDS - seen)) -ge "$STUCK" ] || continue
+    # Give the process one more look to flush output after a suspend.
+    (( wall - prev_wall - (awake - prev_awake) <= 30 )) || continue
+    elapsed=$((awake - seen_awake))
+    (( elapsed >= 0 )) || elapsed=0
+    [ "$elapsed" -ge "$STUCK" ] || continue
     at=$(holds "$wt")
     if [ "$at" -gt "$seen" ]; then
       seen=$at
+      seen_awake=$awake
       new=$(jq -c --argjson t "$seen" '.progress = ($t | todate)' <<<"$st") && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
+      continue
     fi
-    [ $((EPOCHSECONDS - seen)) -ge "$STUCK" ] || continue
     jq -rn --argjson s "$seen" '$s | todate' > "$wt.stalled"; kill "$pid" 2>/dev/null; wait "$pid" 2> "$f.wait"; rc=$?; break
   done; WAITSAID='' WAITLOST=''; [ ! -e "$f.wait" ] || { WAITSAID=$(head -n 1 "$f.wait"); ! grep -q 'is not a child of this shell' "$f.wait" || WAITLOST=1; cat "$f.wait" >&2; rm -f "$f.wait"; } # what the shell's own wait said (<output file>.wait, read, put whole on watch()'s stderr, the card log of every step, and removed), for session1(): WAITSAID, its first line; WAITLOST=1 when it lost the step's exit status ("pid N is not a child of this shell", exit 127); neither when no wait said anything
   # A run given TEST_GIVEN files that ended between two looks (a fast runner that ran more and exited) is counted once more, whole, and file by file (wideeach()): over the count, it is a wide run all the same.

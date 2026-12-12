@@ -13,6 +13,17 @@
 # every later call, a subshell's included.
 P_OS=''
 p_darwin() { [ -n "$P_OS" ] || P_OS=$(uname -s); [ "$P_OS" = Darwin ]; }
+
+# Whole seconds awake. Darwin's CLOCK_UPTIME_RAW is 8 even on Python builds that omit its name.
+p_awake() {
+  if [ -n "${CONVEYOR_AWAKE_CMD:-}" ]; then
+    bash -c "$CONVEYOR_AWAKE_CMD"
+  else
+    python3 -S -c 'import sys, time
+clock = getattr(time, "CLOCK_UPTIME_RAW", 8) if sys.platform == "darwin" else time.CLOCK_MONOTONIC
+print(int(time.clock_gettime(clock)))' 2>/dev/null
+  fi || echo "$EPOCHSECONDS"
+}
 # The folder that p_mem and the p_host* helpers read the host's /proc and /sys under on Linux: none, the host's own. A
 # test sets a fixture's.
 P_HOSTROOT=''

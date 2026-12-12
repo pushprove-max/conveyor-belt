@@ -785,6 +785,15 @@ unpriced. The Board prices an OpenCode step at the cost OpenCode reported, never
 prices its model or names it as an alias of a known model (`prices`, docs/configuration.md). A stall is found
 as for Claude, from the output lines and the worktree.
 
+Conveyor counts only the seconds the host is awake when it checks for a stalled session. A new line of output,
+a new Codex token count or a change in the worktree starts the wait again. If wall time gains more than 30 seconds
+on awake time between checks, Conveyor waits until the next check before it can stop the session.
+Live records, stall dates, prompt cache ages and quota resets use wall time.
+
+`p_awake()` in `lib/portable.sh` reads whole seconds with `python3 -S`. It uses `CLOCK_UPTIME_RAW` on macOS and
+`CLOCK_MONOTONIC` on Linux. If the clock fails, it uses wall time (`EPOCHSECONDS`), so sleep can count toward
+the limit. Tests can set `CONVEYOR_AWAKE_CMD` to a command that prints the awake seconds.
+
 Claude accounts (`control account`) and the weekly limit apply to Claude sessions only: an OpenCode session runs on
 no Claude account, and while the builder is OpenCode the usage-limit guard does not read the builder's account (with
 a Codex reviewer it reads none, and Claude's limit holds no card back).

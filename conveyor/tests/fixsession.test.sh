@@ -12,6 +12,51 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 
+# A sleeping host used to cost the session its whole stall allowance. Only watch can show which tick kills the child.
+t_watchsuspend() {
+  (
+    export HERE=$SRC CODE=$SRC ST=$T/$CASE STATE=$T/$CASE/state
+    . "$SRC/lib/session.sh"
+    local w=$T/$CASE/wt tick=0 awake_clock=100 child rc
+    unset EPOCHSECONDS
+    export EPOCHSECONDS=1000 LIVE=0 STUCK=10 SESSION_STUCK=600
+    export awake_clock CONVEYOR_AWAKE_CMD='printenv awake_clock'
+    wait() {
+      builtin wait "$@" || return $?
+      [ "$1" = -n ] || return 0
+      case $((++tick)) in
+        1) EPOCHSECONDS=1100; awake_clock=101 ;; # suspend
+        2) EPOCHSECONDS=1101; awake_clock=102 ;; # still below the limit
+        3) EPOCHSECONDS=1200; awake_clock=110 ;; # wake at the limit
+        4) EPOCHSECONDS=1201; awake_clock=111; echo '{}' >> "$w.out" ;;
+        5) EPOCHSECONDS=1210; awake_clock=120 ;;
+        6) EPOCHSECONDS=1211; awake_clock=121 ;;
+        *) kill "$child" ;;
+      esac
+    }
+    sleep 10 > "$w.out" & child=$! # sleep: a silent child for watch to kill, bounded if the watchdog fails
+    watch "$child" "$w.out" "$w.live" build
+    rc=$?
+    [ "$rc" = 143 ] && [ "$tick" = 6 ] && [ "$(<"$w.stalled")" = "$(jq -nr '1201 | todate')" ] ||
+      fail "watch ended at tick $tick with exit $rc, expected TERM at tick 6 and the wall time of tick 4"
+  ) || fail "watch across suspend"
+}
+
+# Sleep expires the server's prompt cache even when the local session clock barely moves.
+t_fixsuspend() {
+  (
+    . "$SRC/lib/claudelast.sh"
+    local w=$T/$CASE/wt
+    unset EPOCHSECONDS
+    EPOCHSECONDS=1000
+    export CONVEYOR_AWAKE_CMD='echo 1001'
+    echo '{"id":"warm","model":"m","account":"a","end":1000,"ctx":1}' > "$w.claudelast"
+    [ "$(fixresume "$w" m a)" = warm ] || fail "fresh cache refused"
+    EPOCHSECONDS=$((1000 + FIXRESUMEAGE + 1))
+    [ -z "$(fixresume "$w" m a)" ] || fail "expired cache resumed after suspend"
+  ) || fail "cache expiry across suspend"
+}
+
 # A warm Claude session s-warm on record for the worktree $w (<worktree>.claudelast as claudelast() writes it: the
 # seat's model and account folder, ended now, a small context, and the tools cltools() gives a session now), so
 # fixresume() names it, for fx_in, @SEAT@ replaced by the seat. FSWARM: card c7's worktree with it, which sets w.
