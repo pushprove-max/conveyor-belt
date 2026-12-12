@@ -30,7 +30,8 @@ class OpenCode:
                                f"OPENCODE_CONFIG_CONTENT={_POLICY}"]
 
     def _check(self, cwd, env):
-        if client.probe(self, cwd, env, "--version").removesuffix(b"\n") not in QUALIFIED:
+        version = client.probe(self, cwd, env, "--version")
+        if not client.version_allowed(self.cli, version, QUALIFIED):
             raise step.Pause("OpenCode Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
         sources = _json(client.probe(self, cwd, env, "--standalone", "debug", "config"))
         permissions = [{"action": key, "resource": "*", "effect": "deny"} for key in ("*", "question")]

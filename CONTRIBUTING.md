@@ -166,6 +166,16 @@ A test says why the behaviour matters and fails when it breaks; an existing test
 
 Windows under WSL is not named as supported: no test runs on it.
 
+## Foreman live check
+
+Get the owner's approval and use a disposable project for the [Foreman check](docs/foreman.md#foreman).
+Run `codex --version`, `opencode --version` or
+`agy --version`. For each launch in the check, put the CLI name and the full version line in
+`CONVEYOR_FOREMAN_LIVE_CHECK`. For example, if Codex prints `codex-cli 0.177.3`, run
+`CONVEYOR_FOREMAN_LIVE_CHECK='codex:codex-cli 0.177.3' conveyor.sh foreman --cli codex`.
+Use `opencode:` for OpenCode and `antigravity:` for agy. Keep the setting local to the command.
+If Conveyor asks you to sign in, use the command it shows and repeat the launch.
+
 ## License
 
 Contributions are licensed under Apache-2.0, the project's license (LICENSE).

@@ -56,7 +56,8 @@ class Antigravity:
         return client.probe(self, cwd, env, *args)
 
     def _check(self, cwd, env):
-        if self._probe(cwd, env, "--version").removesuffix(b"\n") not in QUALIFIED:
+        version = self._probe(cwd, env, "--version")
+        if not client.version_allowed(self.cli, version, QUALIFIED):
             raise step.Pause("Antigravity Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
         self._probe(cwd, env, "usage", "--json")
         _isolated(env)

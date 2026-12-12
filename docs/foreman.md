@@ -23,7 +23,8 @@ If the ID changes, a permission prompt stalls the turn or no successful result a
 stays in the queue. If the conversation is missing, run `conveyor.sh foreman --cli antigravity --new`.
 
 Before a release can list an exact version of Codex, OpenCode or Antigravity, the owner must authorize
-a separate live check in a disposable project. Use one conversation, one synthetic wake, one terminal
+a separate [live check](../CONTRIBUTING.md#foreman-live-check) in a disposable project.
+Use one conversation, one synthetic wake, one terminal
 answer and one resume. File no real issues. Record the version and compare the conversation ID before
 and after resume. Check the ruling log for only the terminal answer. Check that no inherited tool ran
 and that a second holder could not act.

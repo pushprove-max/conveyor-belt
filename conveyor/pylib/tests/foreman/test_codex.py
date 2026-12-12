@@ -209,6 +209,7 @@ class Codex(Base):
 
     def test_unavailable(self):
         """An unqualified version must report unavailable before offering to replace a live holder."""
+        os.environ.pop("CONVEYOR_FOREMAN_LIVE_CHECK", None)
         binary = self.binary()
         with mock.patch.object(main, "_launch_ok", return_value=binary), \
                 mock.patch.object(common_claim, "terminal_claim") as claim, mock.patch("sys.stderr", io.StringIO()) as err:
@@ -225,11 +226,25 @@ class Codex(Base):
             self.assertIn("Sign in", err.getvalue())
             claim.assert_not_called()
 
+    def test_live_check(self):
+        """Empty release lists must allow only the exact live check to reach takeover."""
+        binary = self.binary()
+        self.assertEqual(common_claim.claim("live"), 0)
+        with mock.patch.object(main, "_launch_ok", return_value=binary), \
+                mock.patch.object(terminal.start, "running", return_value=True), \
+                mock.patch("builtins.input", return_value="") as prompt:
+            target = f"{self.cli}:{self.version.decode()}"
+            os.environ["CONVEYOR_FOREMAN_LIVE_CHECK"] = target + "0"
+            self.assertEqual(main.launch(["--cli", self.cli]), 1)
+            prompt.assert_not_called()
+            os.environ["CONVEYOR_FOREMAN_LIVE_CHECK"] = target
+            self.assertEqual(main.launch(["--cli", self.cli]), 0)
+            prompt.assert_called_once()
+            self.assertEqual(common.marked(), "live")
+
     def connect(self):
         Path(common.FD).mkdir(exist_ok=True)
-        gate = mock.patch.object(self.module, "QUALIFIED", (self.version,))
-        gate.start()
-        self.addCleanup(gate.stop)
+        os.environ["CONVEYOR_FOREMAN_LIVE_CHECK"] = f"{self.cli}:{self.version.decode()}"
         return terminal.DRIVERS[self.cli](self.binary())
 
     def test_lane(self):
@@ -382,11 +397,6 @@ class Chain(unittest.TestCase):
         engine = root / "conveyor"
         shutil.copytree(common.CODE, engine, symlinks=True, ignore=shutil.ignore_patterns("tests", "__pycache__"))
         cls.command = ["bash", str(engine / "conveyor.sh"), "foreman", "--cli"]
-        # Qualify only the fixture binaries in this disposable installation.
-        for case in (Codex, OpenCode, Antigravity):
-            module = engine / "pylib/foreman" / (case.cli + ".py")
-            module.write_text(module.read_text().replace("QUALIFIED: tuple[bytes, ...] = ()",
-                                                        f"QUALIFIED = ({case.version!r},)"))
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -412,6 +422,7 @@ class Chain(unittest.TestCase):
         binary.write_text(f"#!{sys.executable}\n" + case.script.replace(RESPONSES, answer + "\n"))
         binary.chmod(0o700)
         args = self.command + [case.cli]
+        self.env["CONVEYOR_FOREMAN_LIVE_CHECK"] = f"{case.cli}:{case.version.decode()}"
         with subprocess.Popen(args, cwd=self.root, env=self.env, text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
             try:

@@ -77,6 +77,14 @@ def probe(driver, cwd, env, *args):
                     + login(driver.cli, driver.path)) from exc
 
 
+def version_allowed(cli, output, qualified):
+    version = output.removesuffix(b"\n")
+    if not version or b"\n" in version or b"\r" in version:
+        return False
+    target = os.environ.get("CONVEYOR_FOREMAN_LIVE_CHECK")
+    return version in qualified or target == f"{cli}:{os.fsdecode(version)}"
+
+
 def login(cli, binary):
     bindir = _outside_checkout(os.path.dirname(binary))
     binary = _outside_checkout(binary)
