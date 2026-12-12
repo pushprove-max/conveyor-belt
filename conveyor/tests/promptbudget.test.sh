@@ -90,3 +90,17 @@ t_promptbudget() {
   promptcount "$dir/judge" 1 'F<n> ACCEPT:' 'F<n> DECLINE:'
   promptcount "$dir/judge" 0 "$reply" '## Done when' 'D<n> met:' '# Rules' '# Reviewer findings'
 }
+
+# Catch stale setting names in instructions sent to card sessions.
+t_promptrulekeys() {
+  local missing
+  missing=$(jq -Rr --slurpfile pack "$SRC/schema/pack.schema.json" \
+    --slurpfile control "$SRC/lib/control-defaults.json" '
+    scan("`((?:tunables|split|test|review|push|rules)\\.[A-Za-z0-9_.-]+)`")[0] as $key
+    | ($key | split(".")) as $path
+    | select(($pack[0] | getpath($path | map(["properties", .]) | add)) == null)
+    | select((try ($control[0] | getpath($path)) catch null) == null)
+    | "\(input_filename): unknown setting \($key)"
+  ' "$SRC"/rules/*.md) || fail "could not check rule settings"
+  [ -z "$missing" ] || fail "$missing"
+}
