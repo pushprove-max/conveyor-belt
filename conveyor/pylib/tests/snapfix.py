@@ -163,5 +163,5 @@ def inputs(cards, waits):
             "rl": None, "dr": None, "fl": [], "eng": None, "tr": None, "np": None, "built": None, "smp": SAMPLES, "pu": [], "every": 60,
             "t0d": 1794268800, "t0w": 1793750400, "t0p": 1793145600, "priced": True, "m": {}, "ow": [], "wait": 600, "nobenefit": "benefit",
             "area": "area:", "settings": None, "accts": [], "ga": None, "pla": "", "ppm": "", "pef": "{}", "efforts": [], "psp": None, "prv": None, "pst": None,
-            "m0": '{"claude":["c1"],"codex":["g1","g2"],"claude-reviewer":["c1"]}', "rr": None,
+            "rr": None,
             "ww": 10, "ts": None, "cr": {}, "soff": [], "acts": {}, "allp": {}, "shots": {}, "onm": []}
