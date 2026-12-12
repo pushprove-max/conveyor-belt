@@ -8,6 +8,7 @@
 // page.
 // (The flags' own run through the CLI is in conveyor/tests/plansafe.test.sh, t_mockupdiffclick.)
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -115,6 +116,15 @@ x.onloadend = () => { document.querySelector('h1').textContent = 'ended ' + x.st
   } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('blocking process access cannot mask excess child permissions or a child surviving timeout', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'isolation-'));
+  try {
+    // A stuck spawnSync blocks the worker's timers, so bound the whole process group.
+    const harness = fileURLToPath(new URL('./mockup-isolation.mjs', import.meta.url));
+    execFileSync('timeout', ['-s', 'KILL', '30', process.execPath, harness, dir]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // Bug it catches: a mockup's script made code in node's own realm with the constructor of a host function jsdom gives
 // it (setTimeout), so it held node's process and sent a UDP datagram, which noNet's TCP block does not stop, to its
 // author's socket. The socket must get nothing. The button's onclick attribute must still draw: jsdom checks its
@@ -127,9 +137,10 @@ test('shotViews runs a mockup that reaches no node built-in through a host funct
   await new Promise((res) => sock.bind(0, '127.0.0.1', res));
   try {
     fs.writeFileSync(path.join(dir, 'mock.html'), `<!DOCTYPE html><html><body><h1>none</h1><button onclick="document.querySelector('h1').textContent = 'clicked'">Go</button><script>
-let r; try { setTimeout.constructor('return process')().getBuiltinModule('node:dgram').createSocket('udp4').send('hi', ${sock.address().port}, '127.0.0.1'); r = 'sent'; }
-catch (e) { r = 'refused'; }
-document.querySelector('h1').textContent = r;
+let host;
+try { host = setTimeout.constructor('return process')(); } catch {}
+document.querySelector('h1').textContent = host ? 'exposed' : 'refused';
+if (host) host.getBuiltinModule('node:dgram').createSocket('udp4').send('hi', ${sock.address().port}, '127.0.0.1');
 </script></body></html>`);
     const { views } = shotViews(path.join(dir, 'mock.html'), ['Go']);
     assert.deepEqual(views.map((v) => heading(v.html)), ['refused', 'clicked']);

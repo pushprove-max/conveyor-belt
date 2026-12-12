@@ -15,13 +15,11 @@
 # Two CLI runs check the flags and exit codes. ran() checks the child's permissions and timeout below.
 t_mockupdiffinert() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
-  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs out rc f mods
+  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs out rc f
   # Bug it catches (#3148): in a copy with no node_modules (the nightly whole test) jsdom cannot load, so the case
   # failed on `Cannot find module 'jsdom'`, not on its own claim. With no jsdom the comparison cannot run: say so, pass.
   node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null \
     || { echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2; return 0; }
-  # The node_modules folder that holds jsdom: the child may read jsdom's packages in it, not list it (review E1).
-  mods=$(node -e 'const p = require("path"); console.log(p.resolve(require.resolve("jsdom", { paths: [process.argv[1]] }), "../../.."))' "${md%/*}")
   local add="document.body.insertAdjacentHTML('beforeend', '<button>%s ran</button>');"
   # shellcheck disable=SC2059 # $add is the format: it holds no text from outside the case.
   printf "$add" local > "$d/payload.js"
@@ -44,32 +42,9 @@ t_mockupdiffinert() {
     && grep -qx "only in page: button local ran" <<<"$out" && ! grep -qE '^only in .*(inline|attribute) ran' <<<"$out" \
     && grep -qxF "note: the mockup's <script src> files did not load; a control they draw is not in the mockup's list: compare it with the mockup's source" <<<"$out" \
     || fail "mockup-diff.mjs with no --inert did not run the mockup's inline and attribute code, or loaded its <script src>: $out"
-  printf '%s\n' '<body><script>let result = "exposed";' \
-    'try { window.constructor.constructor("return process")(); } catch (e) { result = e.name; }' \
-    'document.body.innerHTML = `<button>${result}</button>`;</script>' > "$d/escape.html"
-  printf '%s\n' '<script>const t = Date.now(); while (Date.now() - t < 60000) {}</script>' > "$d/hang.html"
-  # The mockup cannot install a signal handler or inspect permissions now. Preload those checks in the real
-  # child. A catchable timeout signal used to leave it running, so the outer limit kills the whole group.
-  rc=0; out=$(MD=$md DIR=$d MODS=$mods timeout -s KILL "$(loadlimit 30)" node --input-type=module -e '
-    import cp from "node:child_process";
-    import { syncBuiltinESMExports } from "node:module";
-    const { DIR, MODS, MD } = process.env, spawn = cp.spawnSync;
-    const probe = `
-      import assert from "node:assert/strict";
-      assert.deepEqual(Object.keys(process.env), []);
-      assert.equal(process.permission.has("fs.read", ${JSON.stringify(DIR + "/page.html")}), false);
-      assert.equal(process.permission.has("fs.read", ${JSON.stringify(MODS)}), false);
-      assert.equal(process.permission.has("fs.write", ${JSON.stringify(DIR + "/written")}), false);
-      assert.equal(process.permission.has("child"), false);
-      process.on("SIGTERM", () => {});
-    `;
-    cp.spawnSync = (cmd, args, opts) => spawn(cmd, ["--import=data:text/javascript," + encodeURIComponent(probe), ...args], opts);
-    syncBuiltinESMExports();
-    const { ran } = await import(MD);
-    console.log(ran(DIR + "/escape.html")[0].text);
-    try { ran(DIR + "/hang.html", 1000); } catch (e) { console.log(e.message); }' 2>&1) || rc=$?
-  [ "$rc" = 0 ] && [ "$out" = $'EvalError\nits scripts did not finish in 1000 ms' ] \
-    || fail "ran() exposed node, gave the child host access or failed to stop it at its timeout (rc $rc): $out"
+  # A stuck spawnSync blocks the test itself, so bound the whole process group.
+  timeout -s KILL "$(loadlimit 30)" node "${md%/*}/__tests__/mockup-isolation.mjs" "$d" \
+    || fail "mockup runner isolation or timeout failed"
 }
 
 # Bug it catches (review F2 and F3 of issue 3222): mockup-diff.mjs --data answered every fetch of the page with a 404,
