@@ -7,9 +7,11 @@ import selectors
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 from ..snapshot.procs import started
+from . import client
 
 SECONDS = 300
 MAX_BYTES = 4_194_304
@@ -106,10 +108,25 @@ def _exchange(child, prompt, deadline):
     return bytes(data)
 
 
-def _run(argv, prompt):
+def _run(driver, argv, prompt):
+    env = client.profile(getattr(driver, "cli", None))
+    with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
+        # Only the engine driver can inspect the effective native policy, before any prompt.
+        inspect = getattr(driver, "inspect", None)
+        if not callable(inspect):
+            raise Pause(f"{driver.cli} has no native tool policy check")
+        policy = inspect(argv, cwd, env.copy())
+        if (type(policy) is not dict or policy.get("authenticated") is not True
+                or policy.get("deny_all") is not True or policy != {
+                    "authenticated": True, "deny_all": True, "tools": [], "env": env, "cwd": cwd}):
+            raise Pause(f"could not verify the {driver.cli} profile and native tool policy")
+        return _child(argv, prompt, cwd, env)
+
+
+def _child(argv, prompt, cwd, env):
     deadline = time.monotonic() + SECONDS
     with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          start_new_session=True) as child:
+                          start_new_session=True, cwd=cwd, env=env, umask=0o077) as child:
         birth = None
         try:
             birth = started(child.pid)
@@ -126,7 +143,7 @@ def turn(driver, prompt, action_reader, expected=None):
     value before use and returns the next prompt (including repairs), or None to finish."""
     for _ in range(MAX_STEPS):
         try:
-            output = _run(driver.argv(expected), INSTRUCTION + "\n" + prompt)
+            output = _run(driver, driver.argv(expected), INSTRUCTION + "\n" + prompt)
             expected, request = read_step(driver.events(output), expected)
         except (Pause, OSError, ValueError, TypeError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"

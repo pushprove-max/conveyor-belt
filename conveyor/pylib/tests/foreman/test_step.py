@@ -2,12 +2,14 @@
 """Only a complete answer from the right Foreman conversation can reach the action reader."""
 import io
 import json
+import os
 import signal
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import step
+from pylib.foreman import common, step
 
 
 def event(text='{"act":"approve"}', **changes):
@@ -17,6 +19,14 @@ def event(text='{"act":"approve"}', **changes):
 class Turn(unittest.TestCase):
     def setUp(self):
         self.driver = mock.Mock()
+        self.driver.cli = "codex"
+        self.policy = {"authenticated": True, "deny_all": True, "tools": []}
+        self.driver.inspect.side_effect = lambda argv, cwd, env: {"cwd": cwd, "env": env, **self.policy}
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        roots = mock.patch.multiple(common, FD=tmp.name, CONVEYOR_MAIN=tmp.name + "/project")
+        roots.start()
+        self.addCleanup(roots.stop)
         self.driver.events = json.loads
         self.reader = mock.Mock(return_value=None)
         self.err = io.StringIO()
@@ -61,6 +71,44 @@ class Turn(unittest.TestCase):
             self.assertIsNone(step.turn(self.driver, "prompt", self.reader))
         self.assertEqual(run.call_count, 32)
         self.assertIn("pending", self.err.getvalue())
+
+    def test_no_prompt_without_native_policy(self):
+        """A missing guard or even one unknown tool must stop the child before it sees project text."""
+        self.driver.argv.return_value = [sys.executable, "-c", "pass"]
+        with mock.patch.object(step.subprocess, "Popen", side_effect=AssertionError("unsafe launch")) as spawn:
+            for change in ({"deny_all": False}, {"tools": ["unknown"]}, {"authenticated": False}, {"env": {}}):
+                with mock.patch.dict(self.policy, change):
+                    self.assertIsNone(step.turn(self.driver, "secret", self.reader))
+            self.driver.inspect = None
+            self.assertIsNone(step.turn(self.driver, "secret", self.reader))
+            spawn.assert_not_called()
+
+    def test_child_isolated(self):
+        """A real child catches inherited credentials, MCP settings and checkout discovery at spawn."""
+        # With default state, the profile is below .git's parent but scratch must be outside.
+        with open(os.path.join(common.FD, ".git"), "w", encoding="utf-8") as git:
+            git.write("gitdir: elsewhere")
+        code = """import os, sys
+from pathlib import Path
+assert Path(os.environ["HOME"]).parents[1] not in Path.cwd().parents
+assert os.stat(".").st_mode & 0o777 == 0o700
+assert os.umask(0o077) == 0o077
+assert not set(os.environ).intersection({"OPENAI_API_KEY", "OPENCODE_CONFIG_CONTENT", "CONVEYOR_MAIN"})
+assert sys.stdin.read().endswith("prompt")
+"""
+        self.driver.argv.return_value = [sys.executable, "-c", code + f"print({json.dumps([event()])!r})"]
+        with mock.patch.dict(os.environ, OPENAI_API_KEY="secret", OPENCODE_CONFIG_CONTENT="host", CONVEYOR_MAIN="project"):
+            for cli in ("codex", "opencode", "antigravity"):
+                self.driver.cli = cli
+                self.assertEqual(step.turn(self.driver, "prompt", self.reader), "a-1", self.err.getvalue())
+                _, cwd, env = self.driver.inspect.call_args.args
+                self.assertFalse(os.path.exists(cwd))
+                self.assertTrue(env["HOME"].endswith("/clients/" + cli))
+                if cli == "codex":
+                    self.assertTrue(env["CODEX_HOME"].startswith(env["HOME"] + "/"))
+                if cli == "opencode":
+                    for key in ("CONFIG", "DATA", "CACHE", "STATE"):
+                        self.assertTrue(env[f"XDG_{key}_HOME"].startswith(env["HOME"] + "/"))
 
     def test_failed_exit_discards_valid_answer(self):
         """A real pipe and exit prove the prompt goes to stdin and EOF alone cannot authorize an action."""

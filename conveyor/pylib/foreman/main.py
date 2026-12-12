@@ -22,8 +22,8 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   1-hour cache; the claim says when its session runs with another. Another project's Foreman is set up by the same
   command there. Both files get env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE from foreman.compactAt, or neither has it when it
   is not set.
-launch [--cli <name>] [--new] (`conveyor.sh foreman`): starts the chosen CLI in the main checkout.
-  Every CLI gets CONVEYOR_FOREMAN=1. Only the default, `claude`, uses those settings and resumes the marked
+launch [--cli <name>] [--new] (`conveyor.sh foreman`): only Claude starts in the main checkout.
+  Claude gets CONVEYOR_FOREMAN=1, uses those settings and resumes the marked
   session (`--resume <id>`) while its transcript exists. With --new, Claude starts fresh.
   With --strict-mcp-config (when the claude's --help lists it), so no user MCP server loads, unless foreman.mcpConfig
   of the host file is "inherit" (none) or a file's path (with --mcp-config <its full path>; a relative path is read
@@ -122,7 +122,17 @@ import sys
 import tempfile
 
 from ..snapshot.jqv import gsub
-from . import common, common_filing, context, filing, filing_plan, live, run, start
+from . import (
+    client,
+    common,
+    common_filing,
+    context,
+    filing,
+    filing_plan,
+    live,
+    run,
+    start,
+)
 from .common_wake import status_tail
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
@@ -342,11 +352,12 @@ def _launch_ok(binary):
         _err(f"foreman: run from the main checkout root {main} after /conveyor-belt:setup")
     elif not common.mine(require_record=True):
         _err(f"foreman: check the record for {main} in {common.HOSTF}")
-    elif not shutil.which(binary):
-        _err(f"foreman: install {binary} or add it to PATH")
     else:
-        return True
-    return False
+        path = shutil.which(binary)
+        if path:
+            return os.path.abspath(path)
+        _err(f"foreman: install {binary} or add it to PATH")
+    return None
 
 
 def launch(args):
@@ -378,18 +389,22 @@ def launch(args):
 
 def _launch_cli(cli, new, extra):
     binary = "agy" if cli == "antigravity" else cli
-    if not _launch_ok(binary):
+    path = _launch_ok(binary)
+    if not path:
         return 1
     if cli == "claude":
         return _claude(extra, new)
     if not _state(common.FD):
         return 1
-    os.environ.update(CONVEYOR_FOREMAN="1", CONVEYOR_FOREMAN_DIR=common.FD, CONVEYOR_MAIN=run.MAIN)
+    # No native driver yet verifies a deny-all policy. Never fall back to the interactive CLI.
     try:
-        os.execvp(binary, [binary])
-    except OSError as e:
-        _err(f"foreman.sh: {binary}: {e.strerror}")
-        return 127
+        login = client.login(cli, path)
+    except (OSError, ValueError) as e:
+        _err(f"foreman: {cli} profile setup failed: {e}")
+        return 1
+    _err(f"foreman: {cli} cannot start. This engine cannot verify that all native tools are off. "
+         f"Use conveyor.sh foreman --cli claude. To sign in to the private {cli} profile, run\n{login}")
+    return 1
 
 
 def _claude(args, new):
