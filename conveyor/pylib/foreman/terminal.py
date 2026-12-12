@@ -78,7 +78,7 @@ def _session(driver, reader, record):
         parts = context.terminal_text(checks)
         prompt = parts["state"] + "\n" + line
         step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
-                  rules=parts["start"] + "\n" + parts["rules"])
+                  rules=parts["start"] + "\n" + parts["rules"], owner=line)
     common.locked(common_claim.told, sid)
     print("This terminal no longer holds the Foreman role.", file=sys.stderr)
     return 1

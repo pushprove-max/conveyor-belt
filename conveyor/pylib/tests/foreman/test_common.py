@@ -8,6 +8,7 @@ import json
 import multiprocessing
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -395,6 +396,47 @@ class Terminal(Base):
     def launch(self, lines, *args):
         with mock.patch("sys.stdin", io.StringIO(lines)):
             return main.launch(["--cli", "codex", *args])
+
+    def test_write_survives_killed_terminal(self):
+        """A replacement must not resend a remote write whose result died with the holder."""
+        ctx = multiprocessing.get_context("fork")
+        writes = ctx.RawValue("i", 0)
+        request = {"act": "approve"}
+        self.driver.events.return_value = [{"id": "one", "finished": True, "error": False, "text": json.dumps(request)}]
+
+        def write(_):
+            writes.value += 1
+            if writes.value == 1:
+                os.kill(os.getpid(), signal.SIGKILL)
+
+        self.reader.side_effect = write
+        self.reader.reconcile.return_value = None
+        path = common.FD + "/turns.jsonl"
+        with mock.patch.object(step, "_run") as run_step:
+            # Only process death drops the holder lock without running the terminal's cleanup.
+            child = ctx.Process(target=self.launch, args=("go\n",))
+            child.start()
+            try:
+                child.join(10)
+                self.assertEqual(child.exitcode, -signal.SIGKILL)
+            finally:
+                if child.is_alive():
+                    child.kill()
+                    child.join()
+            before = common._read(path)
+            rows = list(map(json.loads, before.splitlines()))
+            self.assertEqual([r["kind"] for r in rows], ["owner", "request"])
+            self.assertEqual(rows[1]["data"], request)
+            self.assertEqual(self.launch("/clear\nretry\n"), 0, self.output.getvalue())
+            self.reader.reconcile.assert_called_once_with(2, request)
+            self.assertIn(json.dumps(request), self.output.getvalue())
+            self.assertEqual(common._read(path), before)
+            self.assertEqual(self.launch("/settle 2 done\n", "--new"), 0, self.output.getvalue())
+            after = list(map(json.loads, common._read(path).splitlines()))
+            self.assertEqual(after[2]["data"], {"call": 2, "status": "done"})
+            self.assertNotEqual(after[2]["mark"], rows[1]["mark"])
+            self.assertEqual(writes.value, 1)
+            run_step.assert_not_called()
 
     def test_group_start(self):
         """A new conversation must see only its group's current state, even when one snapshot fails."""

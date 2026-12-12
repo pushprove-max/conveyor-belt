@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Terminal turns. All reads, settlements and writes run under claim.lock."""
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+
+from ..tables import dirflushed, flushed
+from . import common, common_claim, filing_plan, step, stop
+
+LIMIT = 16_777_216
+FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
+SECRET = re.compile(r"(?i)bearer\s|password|credential|api[_-]?key|token|secret|gh[pousr]_|github_pat_|\bsk-|"
+                    r"://[^/ ]+@|authorization|private[_ -]key|\breasoning\b|\bthinking\b|\b(?:stdout|stderr)\b")
+
+
+def _line(row):
+    return (json.dumps(row, allow_nan=False) + "\n").encode("ascii")
+
+
+def _request(data):
+    if len(data) != 1 or next(iter(data)) not in ("act", "edit"):
+        return False
+    value = next(iter(data.values()))
+    if isinstance(value, dict):
+        if not value or not value.keys() <= {"command", "path", "repo", "issue", "action", "text", "old", "new"}:
+            return False
+        if not all(isinstance(x, str) or type(x) is int for x in value.values()):
+            return False
+    elif not isinstance(value, str) or not value.strip():
+        return False
+    return not SECRET.search(json.dumps(data))
+
+
+def _valid(kind, data):
+    if not isinstance(data, dict):
+        return False
+    if kind == "owner":
+        return not data
+    if kind == "accepted":
+        return not data or data.keys() == {"interrupted"} and data["interrupted"] is True
+    if kind == "result":
+        return (data.keys() == {"call", "status"} and type(data["call"]) is int
+                and data["status"] in ("returned", "done", "absent"))
+    if kind == "request":
+        return _request(data)
+    if kind in ("read", "wake", "pick", "reply"):
+        return data.keys() == {"text"} and isinstance(data["text"], str) and not SECRET.search(data["text"])
+    return False
+
+
+class Repair(Exception):
+    pass
+
+
+class History:
+    def __init__(self, mark):
+        self.mark = mark
+        self.path = common.FD + "/turns.jsonl"
+        self.seq = self.turn = self.size = 0
+        self.active = []
+        self.keep = {}
+        self.last = None
+        self.pending = None
+        self.sent = {}
+
+    def current(self):
+        return self.mark == common_claim.terminal_sid and common.holds(self.mark)
+
+    def _record(self, row):
+        if not isinstance(row, dict) or row.keys() != FIELDS:
+            raise ValueError
+        seq, turn, mark, kind, data = (row[k] for k in ("seq", "turn", "mark", "kind", "data"))
+        if (any(type(row[k]) is not int or row[k] < 1 for k in ("seq", "turn", "utc"))
+                or not isinstance(mark, str) or not common.terminal(mark)):
+            raise ValueError
+        # Compaction leaves outstanding evidence followed by the last accepted row.
+        if not self.active and self.last is None and isinstance(data, dict) and "outstanding" in data:
+            if not (self.seq < seq and turn <= seq and self._restore(row)):
+                raise ValueError
+            self.seq = seq
+            return
+        if not _valid(kind, data):
+            raise ValueError
+        if not self.active and kind == "accepted" and turn < seq and seq > self.seq and self.last is None:
+            self.seq = seq
+            self.last = row
+            return
+        self._advance(row)
+
+    def _advance(self, row):
+        seq, turn, mark, kind, data = (row[k] for k in ("seq", "turn", "mark", "kind", "data"))
+        if seq != self.seq + 1 or self.keep and self.last is None:
+            raise ValueError
+        if not self.active:
+            if kind not in ("owner", "wake") or turn != seq:
+                raise ValueError
+            self.turn = seq
+        elif turn != self.turn or kind in ("owner", "wake"):
+            raise ValueError
+        elif self.pending:
+            if (kind != "result" or data["call"] != self.pending["seq"]
+                    or data["status"] == "returned" and mark != self.pending["mark"]):
+                raise ValueError
+            self.pending = None
+        elif kind == "result" or (kind != "accepted" and mark != self.active[0]["mark"]):
+            raise ValueError
+        self.seq = seq
+        self.active.append(row)
+        if kind == "request":
+            self.pending = row
+        if kind == "accepted":
+            self._accepted(data)
+            self.last = row
+            self.active = []
+
+    def _accepted(self, interrupted):
+        opening = self.active[0]
+        if opening["kind"] == "wake":
+            key = ("wake", opening["data"]["text"])
+            if interrupted:
+                self._retain(opening)
+            else:
+                self.keep.pop(key, None)
+        for i, item in enumerate(self.active):
+            if item["kind"] == "read":
+                self._retain(item)
+            elif item["kind"] == "result" and item["data"]["status"] != "absent":
+                self._retain(item, self.active[i - 1]["data"])
+
+    def _restore(self, row):
+        data = row["data"].copy()
+        value = data.pop("outstanding")
+        if row["kind"] == "result":
+            return (_valid("request", value) and _valid("result", data) and row["turn"] < data["call"] == row["seq"] - 1
+                    and self._retain(dict(row, data=data), value))
+        if row["kind"] not in ("read", "wake") or data or not _valid(row["kind"], {"text": value}):
+            return False
+        return self._retain(dict(row, data={"text": value}))
+
+    def _retain(self, row, request=None):
+        value = request or row["data"]["text"]
+        text = json.dumps(request) if request else value
+        paths = text.split('"')
+        if (row["kind"] == "wake" or re.search(r"\b(plan|drop|mockup)\b", text, re.IGNORECASE)
+                or any(filing_plan.MARKDOWN.search(p) or filing_plan.HTML.search(p) for p in paths)):
+            data = row["data"].copy() if request else {}
+            data["outstanding"] = value
+            self.keep[row["kind"], text] = dict(row, data=data)
+            return True
+        return False
+
+    def _compact(self):
+        with tempfile.NamedTemporaryFile(dir=common.FD, delete=False) as f:
+            try:
+                for row in sorted(self.keep.values(), key=lambda r: r["seq"]):
+                    f.write(_line(row))
+                f.write(_line(self.last))
+                f.flush()
+                flushed(f.fileno())
+                self.size = f.tell()
+                os.replace(f.name, self.path)
+            finally:
+                if os.path.exists(f.name):
+                    os.unlink(f.name)
+        dirflushed(common.FD)
+        if self.size >= LIMIT:
+            raise step.Pause(f"{self.path} is full. Check outstanding work before starting another turn.")
+
+    def _load(self):
+        try:
+            with open(self.path, "rb") as f:
+                self._read(f)
+        except FileNotFoundError:
+            return
+
+    def _read(self, f):
+        n = 0
+        for n, line in enumerate(f, 1):
+            try:
+                if not line.endswith(b"\n"):
+                    raise ValueError
+                self._record(json.loads(line.decode(), object_pairs_hook=step._unique,
+                                        parse_constant=step._invalid_number))
+            except (ValueError, TypeError, RecursionError, step.Pause) as exc:
+                raise step.Pause(f"Check {self.path} line {n}. Invalid turn evidence.") from exc
+            self.size += len(line)
+        if not self.size:
+            raise step.Pause(f"Check {self.path} line 1. The file is empty.")
+        if self.keep and self.last is None:
+            raise step.Pause(f"Check {self.path} line {n}. Missing accepted turn.")
+
+    def _put(self, kind, data):
+        if not self.current():
+            raise step.Pause("This terminal no longer holds the role.")
+        row = {"seq": self.seq + 1, "mark": self.mark, "turn": self.turn,
+               "utc": int(time.time()), "kind": kind, "data": data}
+        try:
+            self._record(row)
+            line = _line(row)
+        except (ValueError, RecursionError) as exc:
+            raise step.Pause("Cannot save this request safely. Check its fields and remove credentials.") from exc
+        fd = os.open(self.path, os.O_APPEND | os.O_WRONLY | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "ab") as f:
+            if os.fstat(fd).st_size != self.size:
+                raise step.Pause(f"Check {self.path}. The turn changed.")
+            f.write(line)
+            f.flush()
+            flushed(fd)
+        if not self.size:
+            dirflushed(common.FD)
+        self.size += len(line)
+        return row
+
+    def _recover(self, reader, owner, call):
+        seq, request = call["seq"], call["data"]
+        reconcile = getattr(reader, "reconcile", None)
+        try:
+            outcome = reconcile(seq, request) if reconcile else None
+        except OSError:
+            outcome = None
+        if outcome is not True and outcome is not False:
+            if owner not in (f"/settle {seq} done", f"/settle {seq} absent"):
+                print(f"Check call {seq} {json.dumps(request)}. Enter /settle {seq} done if it took effect "
+                      f"or /settle {seq} absent if it did not.", file=sys.stderr)
+                return
+            outcome = owner.endswith(" done")
+        status = "done" if outcome else "absent"
+        self._put("result", {"call": seq, "status": status})
+        self._put("accepted", {"interrupted": True})
+        print(f"Call {seq} {json.dumps(request)} is {status}. Enter the next instruction.", flush=True)
+
+    def begin(self, reader, owner, wake):
+        if not self.current():
+            return 1
+        self._load()
+        if self.pending:
+            self._recover(reader, owner, self.pending)
+            return 1
+        if owner and owner.startswith("/settle"):
+            print("No matching pending call.", file=sys.stderr)
+            return 1
+        if self.active:
+            calls = [r for r in self.active if r["kind"] == "request"]
+            self._put("accepted", {"interrupted": True})
+            if calls:
+                for call in calls:
+                    print(f'Call {call["seq"]} already returned: {json.dumps(call["data"])}', file=sys.stderr)
+                print("Check the result before entering another instruction.", file=sys.stderr)
+                return 1
+        if self.size >= LIMIT:
+            self._compact()
+        self.turn = self.seq + 1
+        if wake is None:
+            self._put("owner", {})
+        else:
+            self._put("wake", {"text": wake})
+        return 0
+
+    def block(self, reason):
+        raise Repair(reason)
+
+    def dispatch(self, reader, request):
+        name, value = next(iter(request.items()))
+        if name in ("act", "edit"):
+            key = json.dumps(request, sort_keys=True)
+            if key in self.sent:
+                return self.sent[key]
+            call = self._put("request", request)
+            prompt = reader(request)
+            self._put("result", {"call": call["seq"], "status": "returned"})
+            self.sent[key] = prompt
+        else:
+            text = value if isinstance(value, str) else json.dumps(value)
+            if name == "reply":
+                opening = self.active[0]
+                wake = opening["data"].get("text", "")
+                turn = {"uuid": str(self.turn), "opening": wake, "meta": bool(wake), "owner": False,
+                        "asks": [r["data"]["text"] for r in self.active if r["kind"] == "pick"], "reply": text}
+                try:
+                    stop.check_reply(self, turn, wake)
+                except Repair as exc:
+                    return str(exc)
+            self._put("pick" if name == "ask" else name, {"text": text})
+            prompt = reader(request)
+        if prompt is None:
+            self._put("accepted", {})
+        return prompt

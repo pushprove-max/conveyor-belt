@@ -142,19 +142,24 @@ def _child(argv, prompt, cwd, env):
                 _stop(child.pid, birth)
 
 
-def _dispatch(sid, action_reader, request, confirmed, native):
+def _dispatch(history, action_reader, request, confirmed, native):
     """Under claim.lock so a takeover cannot slip between the check and the action or reply."""
-    if sid != common_claim.terminal_sid or not common.holds(sid):
+    if not history.current():
         return 1
-    if confirmed:
-        confirmed(native)
-    return action_reader(request)
+    if confirmed and confirmed(native):
+        return 1
+    return history.dispatch(action_reader, request)
 
 
-def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=""):
+def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules="", owner=None, wake=None):
     """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
     value before use and returns the next prompt (including repairs), or None to finish."""
+    from .history import History
+
     sid = common_claim.terminal_sid
+    history = History(sid)
+    if common.locked(history.begin, action_reader, owner, wake) != 0:
+        return None
     for _ in range(MAX_STEPS):
         try:
             if not common.holds(sid):
@@ -165,7 +170,7 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=
             reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"
             print(f"Foreman paused: {reason}. The work is pending.", file=sys.stderr)
             return None
-        prompt = common.locked(_dispatch, sid, action_reader, request, confirmed, expected)
+        prompt = common.locked(_dispatch, history, action_reader, request, confirmed, expected)
         confirmed = None
         if prompt == 1:
             print("Foreman paused: could not confirm the holder. The work is pending.", file=sys.stderr)

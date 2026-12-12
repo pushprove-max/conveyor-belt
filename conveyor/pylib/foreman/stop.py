@@ -558,6 +558,10 @@ def reply(hook):
     turn = read_turn(t, w)
     if turn is None or not turn["uuid"] or not turn["reply"]:
         return 0
+    return check_reply(hook, turn, w)
+
+
+def check_reply(hook, turn, w):
     notes = Notes()
     try:
         unfiled = note_lines(turn["reply"], notes)

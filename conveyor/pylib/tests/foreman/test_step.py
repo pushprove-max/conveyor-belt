@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import common, common_claim, step
+from pylib.foreman import common, common_claim, history, step
 
 
 def event(text='{"act":"approve"}', **changes):
@@ -82,6 +82,97 @@ class Turn(unittest.TestCase):
             self.assertIsNone(step.turn(self.driver, "wake", self.reader))
         run.assert_called_once()
         self.reader.assert_not_called()
+
+    def test_reply_needs_stop_checks(self):
+        """A terminal reply must repair the same unfinished work Claude's Stop hook refuses."""
+        answers = [event('{"reply":"I haven\'t filed it."}'), event('{"reply":"Done."}')]
+        with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run:
+            step.turn(self.driver, "go", self.reader)
+        self.assertIn("Unfinished work", run.call_args.args[-1])
+        self.reader.assert_called_once_with({"reply": "Done."})
+
+    def test_damaged_result_blocks_dispatch(self):
+        """A result for another call must not make a pending write look safe to repeat."""
+        path = common.FD + "/turns.jsonl"
+        with mock.patch.object(step, "_run", return_value=json.dumps([event()])) as run:
+            self.reader.side_effect = OSError("lost connection")
+            with self.assertRaises(OSError):
+                step.turn(self.driver, "go", self.reader)
+            row = json.loads(common._read(path).splitlines()[-1])
+            row.update(seq=3, kind="result", data={"call": 1, "status": "returned"})
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+            with self.assertRaisesRegex(step.Pause, "turns.jsonl line 3"):
+                step.turn(self.driver, "retry", self.reader)
+            run.assert_called_once()
+
+    def test_reconcile_before_retry(self):
+        """A confirmed remote effect settles the original call without a second driver step."""
+        with mock.patch.object(step, "_run", return_value=json.dumps([event()])) as run:
+            self.reader.side_effect = OSError("lost connection")
+            with self.assertRaises(OSError):
+                step.turn(self.driver, "go", self.reader)
+            self.reader.reconcile.return_value = True
+            self.assertIsNone(step.turn(self.driver, "retry", self.reader))
+            run.assert_called_once()
+            rows = common._read(common.FD + "/turns.jsonl").splitlines()
+            self.assertEqual(json.loads(rows[2])["data"], {"call": 2, "status": "done"})
+
+    def test_compact_before_next_turn(self):
+        """A full journal must keep the plan read and high sequence without keeping private prompts."""
+        path = common.FD + "/turns.jsonl"
+        answers = [event('{"read":"plan.md"}'), event(json.dumps({"reply": "x" * 1500})), event(), event()]
+        self.reader.side_effect = ["private tool output", None, None, None]
+        with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run:
+            with mock.patch.object(history, "LIMIT", 1024):
+                step.turn(self.driver, "private input", self.reader)
+                self.assertNotIn("private", common._read(path))
+                step.turn(self.driver, "next", self.reader)
+            rows = list(map(json.loads, common._read(path).splitlines()))
+            self.assertEqual([r["seq"] for r in rows], [2, 4, 5, 6, 7, 8])
+            self.assertIn("plan.md", str(rows[0]))
+            with mock.patch.object(history, "LIMIT", 1), self.assertRaisesRegex(step.Pause, "turns.jsonl"):
+                step.turn(self.driver, "full", self.reader)
+            step.turn(self.driver, "next", self.reader)
+            self.assertEqual(run.call_count, 4)
+            self.assertEqual(json.loads(common._read(path).splitlines()[-1])["turn"], 9)
+
+    def test_retry_after_result(self):
+        """A repeated step and a lost connection after a result must not dispatch the write again."""
+        self.reader.return_value = "receipt"
+        answer = json.dumps([event()])
+        with mock.patch.object(step, "_run", side_effect=[answer, answer, OSError("offline")]) as run:
+            step.turn(self.driver, "go", self.reader)
+            step.turn(self.driver, "retry", self.reader)
+        self.reader.assert_called_once_with({"act": "approve"})
+        self.assertEqual(run.call_count, 3)
+        self.assertIn("Call 2 already returned", self.err.getvalue())
+
+    def test_compact_interrupted_wake(self):
+        """A failed wake and the drop it started must survive compaction until the wake is acknowledged."""
+        path = common.FD + "/turns.jsonl"
+        self.reader.side_effect = ["receipt", None, None]
+        answers = [json.dumps([event('{"act":"plan-drop patch.md"}')]), OSError("offline"),
+                   json.dumps([event()]), json.dumps([event()])]
+        with mock.patch.object(step, "_run", side_effect=answers):
+            step.turn(self.driver, "wake", self.reader, wake="waiting")
+            step.turn(self.driver, "retry", self.reader)
+            with mock.patch.object(history, "LIMIT", os.path.getsize(path)):
+                step.turn(self.driver, "wake", self.reader, wake="waiting")
+                rows = list(map(json.loads, common._read(path).splitlines()))
+                self.assertIn("waiting", str(rows[0]))
+                self.assertIn("plan-drop", str(rows[1]))
+                step.turn(self.driver, "next", self.reader)
+            self.assertNotIn("waiting", common._read(path))
+            self.assertIn("plan-drop", common._read(path))
+
+    def test_unsafe_write_never_logged(self):
+        """A credential inside a proposed edit must not enter the log even on refusal."""
+        answer = json.dumps([event('{"edit":{"path":"x","new":"Bearer private-value"}}')])
+        with mock.patch.object(step, "_run", return_value=answer), self.assertRaises(step.Pause):
+            step.turn(self.driver, "go", self.reader)
+        self.reader.assert_not_called()
+        self.assertNotIn("private-value", common._read(common.FD + "/turns.jsonl"))
 
     def test_action_excludes_takeover(self):
         """A claimant must not be able to move the mark while the checked action starts."""

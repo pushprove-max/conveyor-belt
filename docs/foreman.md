@@ -14,6 +14,15 @@ It ignores progress messages. It accepts one final request after the CLI exits s
 5 minutes and 4 MiB of output. A turn has up to 32 steps, including corrections. If the driver reaches a
 limit, check the pending work before you try again. The driver does not retry the step.
 
+If the terminal closes during a write, the Foreman checks the call on your next message. If it cannot
+confirm the result, it shows the call and waits. Check the change where it should appear. Enter
+`/settle <number> done` if the change took effect or `/settle <number> absent` if it did not. Neither
+command repeats the write. Then enter your next instruction.
+
+The Foreman keeps pending calls in `turns.jsonl` in its state folder, even after `/clear` or a takeover.
+At 16 MiB it removes old turns before it starts another. If the file stays full or a line is damaged,
+the Foreman stops and names the file. Keep the file until you have checked the outstanding work.
+
 ## Start it
 
 Set it up once with `/conveyor-belt:setup --foreman`. Then type `/conveyor-belt:foreman` in a session in the main
