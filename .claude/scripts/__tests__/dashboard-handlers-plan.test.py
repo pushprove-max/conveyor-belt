@@ -215,6 +215,21 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} is filed'), f'file_rev: POST {path} with rev 9 answered {r!r}')
         self.assertIn(f'CONVEYOR_MAIN={HM} plan file {ID} --rev 9', calls().splitlines(), f'file_rev_sent: the host was asked {calls()!r}')
 
+    def test_file_never_turns_a_partial_answer_into_an_unconditional_retry(self):
+        path = f'/api/plans/{ID}/file'
+        base = {'repo': 'sample', 'rev': 3, 'journalSha': 'a' * 64, 'at': 2}
+        url = 'https://github.com/o/r/issues/202'
+        absent = dict(base, resolution='absent')
+        found = dict(base, resolution='found', url=url)
+        for bad in (base, dict(absent, url=url), dict(base, resolution='found'), dict(found, at=True),
+                    dict(found, at=41), dict(found, journalSha='A' * 64), dict(found, url=url + '?'),
+                    dict(found, url=url + '1' * 2048), dict(base, resolution='retry')):
+            self.assertEqual(dh.post(path, bad, self.adm).status, 400, bad)
+        self.assert_nothing_ran('bad_file_answer')
+        for body, flag in ((found, f'--found {url}'), (absent, '--not-filed')):
+            self.assertEqual(dh.post(path, body, self.adm).status, 200)
+            self.assertIn(f'plan file {ID} --rev 3 --journal-sha {base["journalSha"]} --at 2 {flag}', calls())
+
     def test_stop_of_a_review_round_names_the_round_to_the_host(self):
         # Bug it catches: Stop review confirmed on round 1 named no round, so a round 2 started since (same planRev) was
         # the one stopped: the host is given --round, which `plan stop` checks; a round with a run, or of another shape,

@@ -891,16 +891,20 @@ planbatch() {
     benefit: (if (.body | benefitclaims) and (.benefitmarked | type != "string" or (benefitclaims and (benefitapproves | not))) then "hold"
       elif .body | test("(^|\n)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]]") then "ok" else "missing" end)})' <<<"$x"
 }
-# <id>: the plan's filing journal as the Board's stage 5 reads it (parts/plan-file.js filingOf): {state, reason,
-# running, issues: [{at, title, state, url, number, ready, attached, ui, mockup}]}, running true while the filing
+# <id> [list]: the plan's filing journal as the Board's stage 5 reads it (parts/plan-file.js filingOf): {state, reason,
+# repo, digest, running, issues: [{at, title, state, url, number, ready, attached, ui, mockup}]}, running true while the filing
 # command its journal names runs (a filing whose command ended is stopped by the next `plan file`, pfclaim()), mockup
 # true once the UI child's mockup is stored; null with no journal.
 planfiling() {
-  local j=$PLANS/$1/filing/journal.json st pid ps r=false
+  local j=$PLANS/$1/filing/journal.json st pid ps r=false digest='' repo=''
   [ -f "$j" ] || { echo null; return 0; }
   jqget "$(<"$j")" state st pid pid pstart ps || return 1
   [ "$st" != filing ] || ! p_alive "$pid" "$ps" || r=true
-  jq -c --argjson r "$r" '{state, reason, running: $r, issues: [.issues[] | {at, title, state, url, number, ready, attached, ui, mockup: (.mockup != null)}]}' "$j"
+  if [ "${2-}" = list ]; then
+    digest=$(p_sha256 < "$j") && repo=$(pfrepo "$j" known) || return 1
+  fi
+  jq -c --argjson r "$r" --arg digest "$digest" --arg repo "$repo" '{state, reason, $repo, $digest, running: $r,
+    issues: [.issues[] | {at, title, state, url, number, ready, attached, ui, mockup: (.mockup != null)}]}' "$j"
 }
 # <id>: true when the plan's newest start event has sharedAccount (its run spends the cards' Claude account, plango()),
 # else false, as the Board's Plan page reads it after a reload. A line still being added is not JSON yet: it is
@@ -931,7 +935,7 @@ plancmd() {
     start:*) planstart "$@" ;;
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
-    edit:4 | read-draft:1 | delete:3 | restore:3 | rename:4 | copy:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
+    edit:4 | read-draft:1 | delete:3 | restore:3 | rename:4 | copy:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5] | file:[89])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -975,6 +979,6 @@ plancmd() {
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], edit <id> --rev <planRev> -, rename <id> --rev <planRev> -, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], edit <id> --rev <planRev> -, rename <id> --rev <planRev> -, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

@@ -387,7 +387,8 @@ pfnorepo() {
   pa=$(pfplanargs "$d") && t=$(jq -r --argjson a "$2" '.issues[] | select(.at == $a) | .title' "$d/journal.json") || return 1
   plandie "plan $1: its journal records no repository and no filed issue link, so $w: the same issue of another filing of this plan, in another repository, would look the same; nothing changed. Find @$2, \"$t\", on GitHub by hand in each repository this plan may have been filed in$m. If you find it, file what is left in its repository with GH_REPO=<its repository> conveyor.sh planissues ${pa//$'\n'/ } --filed <its number> and each title and body of $d/batch.json, in order. Only if @$2 is in no repository, remove $d/journal.json and run plan file $1 again"
 }
-# <id> [--found <link> | --not-filed]: the filing claimed for this command, exit 0; exit 3 when it is done already (its
+# <id> [--journal-sha <sha> --at <k>] [--found <link> | --not-filed]: the filing claimed for this command,
+# exit 0; exit 3 when it is done already (its
 # journal printed). A first filing freezes the batch and makes each check (pfready()) before its journal is written,
 # and leaves no folder when one refuses. A journal of a filing whose command no longer runs is stopped (pfstop()). A
 # stopped one with an ambiguous issue refuses (exit 2), as no issue of it may be filed twice, unless the owner says
@@ -398,6 +399,15 @@ pfnorepo() {
 pfclaim() {
   local id=$1 d=$PLANS/$1/filing j st pid ps rc=0 a fn='' u l ui
   j=$d/journal.json
+  if [ "${2-}" = --journal-sha ]; then
+    [[ ${3-} =~ ^[0-9a-f]{64}$ && ${4-} = --at && ${5-} =~ ^([1-9]|[1-3][0-9]|40)$ &&
+      ( ($# = 6 && $6 = --not-filed) || ($# = 7 && $6 = --found) ) ]] \
+      || { plandie "Use --journal-sha <sha> --at <1-40> with --found <link> or --not-filed."; return; }
+    [ -f "$j" ] && [ "$(p_sha256 < "$j")" = "$3" ] &&
+      jq -e --argjson k "$5" '.state == "stopped" and [.issues[] | select(.state == "ambiguous").at] == [$k]' "$j" > /dev/null \
+      || { plandie "The filing changed. Read the journal again and check GitHub for the issue."; return; }
+    set -- "$1" "${@:6}"
+  fi
   case ${2-}:$# in
     :1 | --not-filed:2) ;;
     # Only a link of the repository the issues are filed in (pfrepo()). The number of another repository's issue
@@ -493,7 +503,8 @@ pfcreate() {
   pfstop "$id" "planissues ended with exit ${rc:-?}: ${x% }" && pfreport "$id" >&2
   plandie "plan $id: its filing stopped; nothing is filed again, so no issue is filed twice: look on GitHub for the ambiguous issue, then run plan file $id --found <its link> if it is there, or plan file $id --not-filed if it is not, and the filing goes on from there; the journal is $d/journal.json" 1
 }
-# `plan file <id> [--rev <planRev>] [--found <issue link> | --not-filed]`: the plan's batch filed (pfclaim(), pfcreate()), then each
+# `plan file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed]`:
+# the plan's batch filed (pfclaim(), pfcreate()), then each
 # issue held with the built label off (ready), each child attached to @1 as its sub-issue (conveyor.sh parts) and
 # the frozen mockup stored as each UI child's (conveyor.sh mockup), each step recorded in the journal when it is done. A step that fails stops the filing, exit 1;
 # `plan file <id>` again goes on from it (with --found or --not-filed after a create that stopped part way). With
@@ -501,7 +512,9 @@ pfcreate() {
 # checked under the plan's lock (planat()): a batch drafted again since then is refused, not frozen.
 pffile() {
   local id=$1 d=$PLANS/$1/filing rc=0 k n p x s='' rev=''
-  if [ "${2-}" = --rev ]; then rev=$3; set -- "$1" "${@:4}"; fi
+  if [ "${2-}" = --rev ]; then rev=$3; set -- "$1" "${@:4}"
+  elif [ "${2-}" = --journal-sha ]; then plandie "Give --rev <planRev> before --journal-sha."; return
+  fi
   planlocked "$id" planat "$id" "$rev" pfclaim "$@" || rc=$?
   [ "$rc" != 3 ] || return 0
   [ "$rc" = 0 ] || return "$rc"

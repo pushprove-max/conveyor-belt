@@ -18,7 +18,7 @@
 #   POST /api/plans/<id>/stop {repo, rev, run | round}   `plan stop --rev <rev>` requires exactly one target,
 #                                                        a run number or a review round (`--round <round>`)
 #   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
-#   POST /api/plans/<id>/file {repo, rev}                `plan file --rev <rev>`
+#   POST /api/plans/<id>/file {repo, rev}                recovery adds journalSha, at, resolution and a found issue's url
 #   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
 #                                                        the judge {cli, model, effort} the --judge (plan_review_script())
 #   POST /api/plans/<id>/review {repo, reviewer, judge}  the same with one seat: the reviewer {cli, model, effort}, with
@@ -95,7 +95,8 @@ PLAN_BODY = 12 * PLAN_MESSAGE_MAX + 4096
 PLAN_PINS_BODY = 1 << 20
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, {'seat'}),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
-             'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()), 'file': ({'repo', 'rev'}, set()),
+             'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()),
+             'file': ({'repo', 'rev'}, {'journalSha', 'at', 'resolution', 'url'}),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
              'delete': ({'repo', 'rev'}, set()), 'restore': ({'repo', 'rev'}, set()),
              'rename': ({'repo', 'rev', 'name'}, set()),
@@ -159,11 +160,24 @@ def plan_edit_ok(body):
                     for s in [body['markdown'], *(v for x in issues for v in x.values())]))
 
 
+def plan_file_ok(body):
+    if len(body) == 2:  # plan_keys_ok already checked repo and rev
+        return True
+    sha, at, url = body.get('journalSha'), body.get('at'), body.get('url')
+    if not (isinstance(sha, str) and PLAN_SHA.fullmatch(sha) and type(at) is int and 1 <= at <= 40):
+        return False
+    if body.get('resolution') == 'absent':
+        return 'url' not in body
+    return (body.get('resolution') == 'found' and isinstance(url, str) and len(url) <= 2048
+            and re.fullmatch(r'https://[\w.-]+(?::[0-9]+)?/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*', url, re.ASCII) is not None)
+
+
 def plan_body_ok(act, body):
     """Whether body is the JSON object act takes (PLAN_KEYS): each key it needs, no other, each value of its shape. A
     review's count of seats is the host's to check (prvseats()): the cap is its PRVSEATS."""
     g = globals()  # REPO, SEAT_CLIS, MODEL and EFFORTS: the base part's, run in this namespace
-    if not plan_keys_ok(act, body) or (act == 'edit' and not plan_edit_ok(body)):
+    if (not plan_keys_ok(act, body) or (act == 'edit' and not plan_edit_ok(body))
+            or (act == 'file' and not plan_file_ok(body))):
         return False
     if act in ('rename', 'copy'):
         name = body['name']
@@ -194,6 +208,14 @@ def plan_body_ok(act, body):
             and effort in g['EFFORTS'] and type(usd) in (int, float) and usd > 0 and PLAN_USD.fullmatch(str(usd)) is not None)
 
 
+def plan_rev_args(act, body):
+    rev = f'--rev {int(body["rev"])}'
+    if act == 'file' and 'resolution' in body:
+        answer = f'--found {shlex.quote(body["url"])}' if body['resolution'] == 'found' else '--not-filed'
+        return f'{rev} --journal-sha {body["journalSha"]} --at {body["at"]} {answer}'
+    return rev + (' -' if act in ('edit', 'rename', 'copy') else '')
+
+
 def plan_script(act, conv, plan, body):
     """The host's command for a checked act of the plan (None for a start). conv is the record's conveyor.sh. A start,
     step, mockup, draft or resume then prints the plan's id and the number of the run it started, from the plan's record in the
@@ -205,8 +227,7 @@ def plan_script(act, conv, plan, body):
     if act == 'preflight':
         return f'{conv} plan preflight {q(plan)}'
     if act in ('file', 'edit', 'rename', 'copy', 'delete', 'restore'):  # on the planRev the owner confirmed
-        stdin = ' -' if act in ('edit', 'rename', 'copy') else ''
-        return f'{conv} plan {act} {q(plan)} --rev {int(body["rev"])}{stdin}'
+        return f'{conv} plan {act} {q(plan)} {plan_rev_args(act, body)}'
     if act == 'decide':
         # The reason file `-` only with a reason to give on stdin: a null reason of an accept or a defer has none, and
         # `plan decide` read stdin the server never gave it.

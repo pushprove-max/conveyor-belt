@@ -458,6 +458,19 @@ test('Saved plans breaks ties by ID without reordering the feed or sending a sta
   }
 });
 
+test('a confirmed absence expires on a journal change even when the same position stays ambiguous', () => {
+  const batch = [1, 2].map((at) => ({ at, title: 'Title', body: 'Body', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }));
+  const issues = batch.map(({ at, title }) => ({ at, title, state: at === 1 ? 'ambiguous' : 'unfiled',
+    url: null, number: null, ready: false, attached: at === 1 ? null : false, ui: false, mockup: false }));
+  const filing = { state: 'stopped', reason: null, running: false, issues, digest: 'a'.repeat(64), repo: 'https://github.com/o/r' };
+  const p = { batch, filing }, answer = { resolution: 'absent', at: 1, journalSha: filing.digest };
+  assert.equal(PF.gate(p, {}, answer).ok, true);
+  assert.equal(PF.gate(p, {}, { ...answer, at: 2 }).ok, false);
+  filing.digest = 'b'.repeat(64);
+  assert.equal(PF.gate(p, {}, answer).ok, false);
+});
+
 // Bug it catches: a `Visible change approved:` line carried over in the batch body when the planner changed @2's
 // visible wording armed File with no yes of yours to the new wording.
 test('plan file gate: an approval line in the batch body is no yes to the visible wording', () => {

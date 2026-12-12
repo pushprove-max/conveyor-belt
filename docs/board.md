@@ -972,13 +972,16 @@ no `Visible change approved:` line in the issue. Check the project, count and re
 If the plan is at another revision when the filing starts, for example because another session
 drafted the batch again, nothing is filed and the bar shows why. Only an admin can run a preflight or file a plan.
 
-If a filing stops part way, the box shows the filing journal: a line for each issue that tells you if it is filed,
-held, attached to `@1` and has its mockup, or is not filed. It also tells you what to do next. If GitHub may have an
-issue that the filing did not get a link for, look for it on GitHub, then run `conveyor.sh plan file <id> --found <its
-link>` if it is there, or `conveyor.sh plan file <id> --not-filed` if it is not. The filing then goes on from the
-first issue that is not filed, and files no issue twice. When no issue waits for you, **Go on with the filing** goes
-on from the first step that is not done. Before you confirm, the Board shows how many issues are left to file.
-If the filing command ended before the filing did, the box says so, and **Go on with the filing** goes on.
+If filing stops, open **Issues**. The journal stays available even if the review is stale. It shows which issues
+GitHub created, which Conveyor held, which children it attached to `@1` and which mockups it stored.
+**View #201** opens held issue 201 on GitHub. **Continue filing** asks you to confirm before it resumes.
+
+If GitHub gave no link, check the title and body in the repository shown. If you find the issue, choose
+**Found issue**, paste its link and choose **Check link**. If you checked and found no issue, choose
+**Checked · no issue**. Read the answer before you choose **Confirm action**. Conveyor checks a found issue
+on GitHub before it uses the link. If the journal changed, check the issue shown now before you answer again.
+**Close** and **Cancel** send nothing.
+
 A filed issue shows **Hold not confirmed yet** until the filing holds it and takes its built label off.
 
 Click **Chat** in a saved plan to read its conversation. **Close** returns to the section without sending.

@@ -79,7 +79,7 @@ planlist() {
       fi
       frozen=false
       [ ! -f "$PLANS/$id/filing/batch.json" ] || frozen=true
-      b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id" \
+      b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" list && planshared "$id" \
         && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id" && planpins "$id") \
         && out+=("$(jq -cs --argjson frozen "$frozen" --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
           seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} else error("not 13 values") end' <<<"$b")") \

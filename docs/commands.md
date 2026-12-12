@@ -1101,7 +1101,10 @@ Plans:
   (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After
   that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
   ambiguous issue on GitHub. Then run `plan file <id> --found <its link>` if it is there, or
-  `plan file <id> --not-filed` if it is not. The link must be an issue link of the repository of the filing: the
+  `plan file <id> --not-filed` if it is not. To answer only for the journal you read, put
+  `--rev <planRev> --journal-sha <sha> --at <k>` before either answer. Use `filing.digest` from `plan list`
+  and the position of the single ambiguous issue. If either changed, the command refuses your answer.
+  The link must be an issue link of the repository of the filing: the
   one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). `--found`
   reads the issue from GitHub, and refuses it and changes nothing when its title or body is not that of the
   ambiguous issue as `plan file` files it, or when the issue was opened with another title and renamed since. It

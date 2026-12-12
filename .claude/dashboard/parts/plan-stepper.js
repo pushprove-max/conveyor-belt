@@ -88,7 +88,7 @@
   const titleOf = (plan) => nameOf(plan) || `Plan ${plan.id}`;
   function confirmation(h, ctx, repo, plan, dr, api) {
     const a = dr.armed;
-    const file = a.act === 'file' ? window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id)) : null;
+    const file = a.act === 'file' ? window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), a.body) : null;
     const stop = a.act === 'stop', paid = !stop && a.act !== 'file';
     const titles = { start: 'Start plan', resume: 'Planner', stop: a.body.round ? 'Stop Review' : 'Stop Planner',
       step: a.chat ? 'Message' : 'More options', mockup: 'Mockup', draft: 'Draft', review: 'Review', file: file?.label };

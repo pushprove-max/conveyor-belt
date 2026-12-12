@@ -34,8 +34,8 @@ const STOPPED = { state: 'stopped', reason: 'planissues ended with exit 124: gh:
   issue(2, 'Start button', { state: 'ambiguous' }), issue(3, 'Plan batch store')] };
 // The journal a filing that ended well leaves on plan p (commands/plan-file.sh writes state done): each issue filed
 // and held.
-const filed = (p) => ({ state: 'done', reason: null, running: false, issues: p.batch.map((x) =>
-  issue(x.at, x.title, { state: 'filed', url: `https://github.com/o/r/issues/${100100 + x.at}`, number: 100100 + x.at, ready: true, attached: x.at === 1 ? null : true, mockup: x.ui })) });
+const filed = (p, base = 100100) => ({ state: 'done', reason: null, running: false, issues: p.batch.map((x) =>
+  issue(x.at, x.title, { state: 'filed', url: `https://github.com/o/r/issues/${base + x.at}`, number: base + x.at, ready: true, attached: x.at === 1 ? null : true, mockup: x.ui })) });
 // A mockup version's text with 5 lines that MOCKUPCTL counts (2, 3, 5, 6 and 7), and the bodies of a batch whose @2
 // and @3 build lines 2-3 and 5-6 of it: line 7 is in no range.
 const MOCK = '<!doctype html>\n<h1>Inbox</h1>\n<button type="button">Send <b>now</b></button>\n<p>Text</p>\n<a href="#">Help</a>\n<div role="tab">Feed</div>\n<summary>More</summary>';
@@ -72,10 +72,10 @@ async function page(plan, hold = Promise.resolve(), label) {
     }
     if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
-    const a = /\/preflight$/.test(url) ? w.preflight : /\/edit$/.test(url) ? w.editReply : { status: 200, text: 'done' };
-    if (/\/file$/.test(url)) {
+    const a = /\/preflight$/.test(url) ? w.preflight : /\/edit$/.test(url) ? w.editReply : w.fileReply || { status: 200, text: 'done' };
+    if (/\/file$/.test(url) && a.status === 200) {
       const was = w.plansReply;
-      w.plansReply = () => ({ ...was(), json: () => was().json().then((l) => l.map((p) => ({ ...p, filing: filed(p) }))) });
+      w.plansReply = () => ({ ...was(), json: () => was().json().then((l) => l.map((p) => ({ ...p, filing: filed(p, w.fileBase) }))) });
     }
     return Promise.resolve({ ok: a.status === 200, status: a.status, text: () => Promise.resolve(a.text) });
   };
@@ -371,11 +371,74 @@ test('a filing whose command ended shows what to do next, and File goes on with 
     issue(2, 'Start button', { state: 'pending' }), issue(3, 'Plan batch store', { state: 'pending' })] } });
   assert.match($(w, '.plan-file-receipt').textContent, /The filing command ended before the filing did\./);
   assert.ok(!fileOff(w), 'File goes on with the filing');
-  assert.equal($(w, '#plan-file').textContent, 'Go on with the filing');
+  assert.equal($(w, '#plan-file').textContent, 'Continue filing');
   // The confirmation used to count the filed parent again when resuming.
   $(w, '#plan-file').click();
-  assert.equal($(w, '#plan-confirm-title').textContent, 'Go on with the filing');
+  assert.equal($(w, '#plan-confirm-title').textContent, 'Continue filing');
   assert.match($(w, 'dialog.plan-confirm').textContent, /2 of 3 issues left to file\. All stay held/);
+});
+
+test('a wrong link leaves the frozen issue visible and a stale absence cannot settle the next create', async () => {
+  const filing = { ...STOPPED, repo: 'https://github.com/o/r', digest: 'a'.repeat(64) };
+  const plan = { ...PLAN, saved: { ...PLAN.saved, review: false }, batchFresh: false, filing };
+  const w = await page(plan);
+  const found = $(w, '#plan-found');
+  assert.equal(found.textContent, 'Found issue');
+  found.click();
+  const input = $(w, 'dialog input[type=url]'), check = $(w, '#plan-check-link');
+  assert.equal(check.textContent, 'Check link');
+  input.value = 'https://github.com/o/other/issues/202';
+  check.click();
+  assert.ok(!$(w, '#plan-confirm'));
+  input.value = filing.repo + '/issues/299';
+  check.click();
+  assert.match($(w, 'dialog.plan-confirm').textContent, /#299 for @2/);
+  assert.equal(w.planPosts.length, 0);
+  w.fileReply = { status: 409, text: '#299 is not @2' };
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => p.body), [{ repo: 'sample', rev: 3, journalSha: filing.digest, at: 2, resolution: 'found', url: input.value }]);
+  assert.equal($(w, '.plan-file-receipt pre').textContent, B2(WORDS));
+  assert.match($(w, '.plan-file-receipt').textContent, /github.com\/o\/r.*Start button/);
+  const absent = $(w, '#plan-absent');
+  assert.equal(absent.textContent, 'Checked · no issue');
+  absent.click();
+  assert.match($(w, 'dialog.plan-confirm').textContent, /found no @2/);
+  const later = { ...filing, digest: 'b'.repeat(64), issues: [...filed(plan).issues.slice(0, 2), issue(3, 'Plan batch store', { state: 'ambiguous' })] };
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...plan, filing: later }] });
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts.length, 1);
+  assert.equal($(w, '.plan-file-receipt pre').textContent, B3);
+  w.fileReply = null;
+  $(w, '#plan-absent').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts[1].body, { repo: 'sample', rev: 3, journalSha: later.digest, at: 3, resolution: 'absent' });
+  assert.equal(why(w), 'The batch is filed.');
+});
+
+test('Continue filing sends once after Close and Cancel and links each receipt to its held issue', async () => {
+  const parent = filed(PLAN, 200).issues[0];
+  const w = await page({ ...PLAN, filing: { ...STOPPED, issues: [parent, issue(2, 'Start button'), STOPPED.issues[2]] } });
+  w.fileBase = 200;
+  for (const action of ['close', 'cancel', 'confirm']) {
+    const button = $(w, '#plan-file');
+    assert.equal(button.textContent, 'Continue filing');
+    button.click();
+    assert.equal(w.planPosts.length, 0);
+    $(w, '#plan-' + action).click();
+    await settle(); await settle(); await settle();
+  }
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 3 } }]);
+  // t_planfile checks the GitHub creates for this --rev request. The page only sees the returned receipts.
+  const seen = [];
+  for (const link of w.document.querySelectorAll('.plan-file-issue a.btn')) {
+    link.addEventListener('click', (e) => { e.preventDefault(); seen.push([link.textContent, link.href]); });
+    link.click();
+  }
+  assert.deepEqual(seen, [201, 202, 203].map((n) => [`View #${n}`, `https://github.com/o/r/issues/${n}`]));
+  assert.equal(chip(w, 2, 'attached'), 'Attached to @1');
 });
 
 test('Issues opens Review, chat and each saved pick without keeping a superseded choice', async () => {

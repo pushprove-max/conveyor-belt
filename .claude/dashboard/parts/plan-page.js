@@ -231,7 +231,8 @@
       if (dr.armed !== a) return redraw(repo);
       if (r.failed) { dr.armed = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not read the plans again, so it sent nothing: ${r.failed}` }; return redraw(repo); }
       if (r.readOnly) { dr.armed = null; return redraw(repo); }
-      if (!CT().planArmedLive(a, r.list)) return redraw(repo);
+      if (a.act === 'file') dropStaleArm(dr, r, planOf(repo));
+      if (dr.armed !== a || !CT().planArmedLive(a, r.list)) return redraw(repo);
       dr.armed = null;
       send(repo, a);
     });
@@ -304,7 +305,7 @@
     more: { act: 'step', label: (p, d) => `Ask the planner for 2 more options of ${d.id}`, message: (p, d) => `Give 2 more options for decision ${d.id}: ${d.title}.` },
     mockup: { act: 'mockup', label: (p) => `Ask the planner of plan ${p.id} for its mockup, saved as the plan's mockup`,
       message: () => 'Write the mockup of the plan from its decisions as they are now: one HTML page, with nothing before or after it. Your answer is saved as the plan\'s mockup.' },
-    file: { act: 'file', label: (p) => `File the held issues of plan ${p.id}` },
+    file: { act: 'file', label: (p) => p.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${p.id}` },
   };
   // Line text of role (you, planner, system or error) added to project repo's chat, as a line of plan id (by default
   // the plan in view; null with none): the console shows only the lines of the plan in view (chatOf()). The line goes
@@ -838,6 +839,7 @@
         paint: () => redraw(view.repo), review: armReview, decide: decideFinding, decision: toDecision, pin: toPin })];
     } else if (s.n === 5 && s.open) {
       body = [window.PLAN_FILE.el(h, ctx, { plan, button, pick, showChat, reread, repo: view.repo, dr, busy,
+        resolve: (body, label) => armOn('file', plan, label, body),
         paint: () => redraw(view.repo), preflight, file: () => run('file', false), draft: armDraft, approve: approveVisible, decision: toDecision })];
     } else body = [];
     foot.append(button(h, 'Previous stage', 'btn', 'plan-prev', false, () => st.at <= 2 ? screen('list') : pick(st.at - 1)),
@@ -871,7 +873,7 @@
     if (dr.armed && !CT().planArmedLive(dr.armed, r.list)) drop(`The plan changed since you armed "${dr.armed.label}" (now ${revWords(r.list, dr.armed.id)}). Arm it again.`);
     // A File armed while its gate held (stage 5, parts/plan-file.js) is dropped once it does not: a preflight that
     // refused since, say.
-    const fg = dr.armed && dr.armed.act === 'file' && plan ? window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id)) : null;
+    const fg = dr.armed && dr.armed.act === 'file' && plan ? window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), dr.armed.body) : null;
     if (fg && !fg.ok) drop(`File is no longer armed: ${fg.why}`);
   }
   // The stepper drawn again from the draft and the plan list: the focus stays on the control it was on.

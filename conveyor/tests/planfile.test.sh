@@ -247,7 +247,9 @@ t_planfile() {
     && [ "$(pf_journal '[.state, [.issues[] | .ready]]')" = '["stopped",[true,true,false]]' ] && [ ! -e "$STUB/subs" ] \
     || fail "a filing with the built label still on #100103 did not stop before it attached a child: $(cat "$T/$CASE/out"; pf_journal .)"
   rm -f "$STUB/edit-fail"
-  loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "the batch was not filed: $(cat "$T/$CASE/out")"
+  # Continue filing sends --rev. A second parent would add another entry to GitHub's list of creates below.
+  jq -se '.[0].number == 100101 and .[0].title == "Plan stepper"' "$STUB/filed" > /dev/null || fail "missing parent before continuation"
+  loop plan file "$PFID" --rev "$(jq .planRev "$ST/plans/$PFID/plan.json")" > "$T/$CASE/out" 2>&1 || fail "the batch was not filed: $(cat "$T/$CASE/out")"
   # Each issue was filed with the built label (awaiting-deploy): it is off each one, and the priority label still on.
   [ "$(jq -sc 'map(.labels | map(.name) | [index("awaiting-deploy"), (index("P2") != null)])' "$STUB/filed")" = '[[null,true],[null,true],[null,true]]' ] \
     || fail "the built label is still on an issue, or another label was taken off, after the filing went on: $(cat "$STUB/filed")"
