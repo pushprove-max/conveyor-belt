@@ -140,7 +140,7 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.json()), (200, [{'id': ID, 'run': 1}]), f'member_reads_list: GET /api/plans by a member answered {r!r}')
         self.assertEqual(r.headers.get('X-Plan-Access'), 'read', 'members must see a read-only plan list')
         self.assertEqual(dh.get('/api/plans?repo=sample', self.adm).headers.get('X-Plan-Access'), 'write')
-        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3}, self.adm)
+        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 1}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: run 1 stopped'), f'admin_stops: POST stop by an admin answered {r!r}')
 
     def test_stop_and_resume_name_the_confirmed_rev_to_the_host(self):
@@ -154,12 +154,12 @@ class PlanRoutes(unittest.TestCase):
                 r = dh.post(path, body, self.adm)
                 self.assertEqual(r.status, 400, f'rev_refused: POST {path} {body} answered {r!r}')
         self.assert_nothing_ran('bad_rev_runs_nothing')
-        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 7}, self.adm)
+        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 7, 'run': 1}, self.adm)
         self.assertEqual(r.status, 200, f'stop_rev: POST stop with rev 7 answered {r!r}')
         r = dh.post(f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 8}, self.adm)
         self.assertEqual(r.status, 202, f'resume_rev: POST resume with rev 8 answered {r!r}')
         self.end_runner()
-        for want in (f'plan stop {ID} --rev 7', f'plan resume {ID} --rev 8'):
+        for want in (f'plan stop {ID} --rev 7 1', f'plan resume {ID} --rev 8'):
             self.assertIn(f'CONVEYOR_MAIN={HM} {want}\n', calls(), f'rev_sent: the host was not asked {want!r}')
 
     def test_file_names_the_confirmed_rev_to_the_host(self):
@@ -180,7 +180,8 @@ class PlanRoutes(unittest.TestCase):
         # the one stopped: the host is given --round, which `plan stop` checks; a round with a run, or of another shape,
         # runs nothing.
         path = f'/api/plans/{ID}/stop'
-        for body in ({'repo': 'sample', 'rev': 3, 'round': 1, 'run': 1}, {'repo': 'sample', 'rev': 3, 'round': 0},
+        # An untargeted stop could end a replacement run.
+        for body in ({'repo': 'sample', 'rev': 3}, {'repo': 'sample', 'rev': 3, 'round': 1, 'run': 1}, {'repo': 'sample', 'rev': 3, 'round': 0},
                      {'repo': 'sample', 'rev': 3, 'round': '1'}, {'repo': 'sample', 'rev': 3, 'round': True}):
             r = dh.post(path, body, self.adm)
             self.assertEqual(r.status, 400, f'round_refused: POST {path} {body} answered {r!r}')
@@ -450,7 +451,7 @@ class PlanRoutes(unittest.TestCase):
             ds.change_store(lambda st: ds.user_action(st, 'role', 'max', 'member'))
             return got
         with mock.patch.object(ds.Handler, 'json_body', body_then_demote):
-            r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3}, self.adm)
+            r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 1}, self.adm)
         self.assertEqual(r.status, 403, f'demoted_mid_request: POST /api/plans/{ID}/stop by max, made a member as its body came, answered {r!r}')
         self.assert_nothing_ran('demoted_runs_nothing')
 

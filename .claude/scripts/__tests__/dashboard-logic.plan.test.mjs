@@ -515,6 +515,8 @@ test('planStops: a stop for the turn that runs and one for the round that runs, 
   assert.deepEqual(JSON.parse(JSON.stringify(CT.planStops(p).map((s) => [s.word, s.id, s.what, s.body]))), [
     ['Stop run', 'plan-stop-0123456789ab', 'run 2', { run: 2 }],
     ['Stop review', 'plan-stop-review-0123456789ab', 'review round 3', { round: 3 }]]);
+  assert.equal(CT.planStops({ ...p, run: 1000000000, round: { state: 'running', round: 1000000 } }).length, 0, 'no untargeted stop');
+  assert.equal(CT.planStops({ ...p, run: 999999999, round: { state: 'running', round: 999999 } }).length, 2);
   assert.equal(CT.planStops({ ...p, state: 'done', round: { round: 3, state: 'done' } }).length, 0, 'nothing runs');
 });
 

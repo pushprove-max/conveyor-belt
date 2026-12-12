@@ -68,11 +68,7 @@ const log = (w) => $(w, '#plan-chat-log').textContent;
 test('a plan opened from Saved plans shows its own chat, not the plan in view before it', async () => {
   const w = await page();
   w.logReply = { events: [{ run: 2, kind: 'text', text: 'Keep the queue in files.' }, { run: 2, kind: 'end', state: 'done', reason: null }], cursor: 3, more: false };
-  const f = $(w, '#plan-chat-input');
-  f.value = 'Where is the queue kept?';
-  f.dispatchEvent(new w.Event('input', { bubbles: true }));
-  key(w, 'Enter', f);
-  await settle(); await settle(); await settle();
+  await chat(w, 'Where is the queue kept?');
   assert.deepEqual(w.planPosts, [`api/plans/${PLAN.id}/step`]);
   assert.match(log(w), /Where is the queue kept\?/);
   assert.match(log(w), /Keep the queue in files\./);
@@ -114,7 +110,11 @@ test('a plan resumed after a reload shows its saved talk, once', async () => {
 async function chat(w, v, send = true) {
   const f = $(w, '#plan-chat-input');
   f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true }));
-  if (send) { key(w, 'Enter', f); await settle(); await settle(); }
+  if (send) {
+    key(w, 'Enter', f);
+    if ($(w, '#plan-confirm-title')?.textContent === 'Message') $(w, '#plan-confirm').click();
+    await settle(); await settle();
+  }
 }
 
 // Bug it catches: /stop armed a stop of the run the chat followed, of whatever plan, so with plan A still answering

@@ -13,8 +13,8 @@
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
 #   POST /api/plans/<id>/draft {repo, rev}               `plan draft --rev <rev>`: the batch of issues drafted again
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
-#   POST /api/plans/<id>/stop {repo, rev[, run | round]} `plan stop --rev <rev>`, of that run only when run is given, of
-#                                                        that review round only when round is (`--round <round>`)
+#   POST /api/plans/<id>/stop {repo, rev, run | round}   `plan stop --rev <rev>` requires exactly one target,
+#                                                        a run number or a review round (`--round <round>`)
 #   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
 #   POST /api/plans/<id>/file {repo, rev}                `plan file --rev <rev>`
 #   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
@@ -127,10 +127,10 @@ def plan_review_body(act, body):
 
 
 def plan_stop_ok(body):
-    """Whether a stop's body names a run or a review round (`plan stop <id> [<run> | --round <n>]`), never both."""
+    """Whether the request names exactly one valid run or review round."""
     if 'round' in body:
         return 'run' not in body and type(body['round']) is int and 1 <= body['round'] <= PLAN_ROUND_MAX
-    return 'run' not in body or (type(body['run']) is int and 1 <= body['run'] <= PLAN_RUN_MAX)
+    return type(body.get('run')) is int and 1 <= body['run'] <= PLAN_RUN_MAX
 
 
 def plan_keys_ok(act, body):

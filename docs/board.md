@@ -788,17 +788,19 @@ in the plan list. With no priced run it shows **Start plan (no estimate)**.
 of dollars from 0.0001, and a brief that is too long when the source's line is added to it. The refusal tells you how many
 characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text. The stages show no plan until the Board reads the plan
 list again, and then they show the new plan on the **Decisions** stage. Click **Saved plans** to return to the list.
-**Previous stage** on **Decisions** also returns to the list. **Run turn again**
-shows only for a plan whose last run stopped or failed before it answered. It runs that turn again, which costs
-money, makes no new plan, and shows that plan in the stages. The bar above the stage has **Stop run**
-for each plan that runs, and **Stop review** for each plan whose review round runs. After a stop of a review, the
-round shows **stopped**. **Start plan**, **Run turn again** and **Stop run** do not run at once: the bar asks you to
-confirm, with the plan's revision. **Confirm and run** reads the plans again and then sends it. If the plan changed
-its revision, the bar sends nothing and tells you to ask again. **Run turn again** and **Stop run** also send the
-revision, and the build machine refuses them if a run started after that read. A stop names the run or the review
-round that the bar shows. If a newer run or round of the plan started since, the stop stops nothing and the bar tells
-you why. A plan can show **Stop run** and **Stop review** at the same time. Only an admin can
-start, run again or stop a plan.
+**Previous stage** on **Decisions** also returns to the list. **Brief** shows the amount spent.
+Click it to read the original brief. At the cap, **New plan** opens a blank brief with a new budget.
+After a review fails or stops, **Check reviewers** opens the review seats.
+
+**Retry last turn** runs an unanswered turn again on the same plan. You pay for the new run.
+**Stop run** stops the planner. **Stop review** stops the review round. Both can run at the same time.
+You still pay for work already done. Only an admin can start, retry or stop a run.
+
+Check the project, plan, revision, action and cost in the dialog. **Cancel** or **Close** sends nothing.
+Use **Confirm and run** for a paid run or **Confirm action** for a stop or filing. The Board reads the
+plans again before it sends the request. If the revision changed, check the plan and try again.
+The build machine checks the revision on a retry or stop. A stop also names the run or round,
+so it cannot stop a replacement. If the Board loses the reply, check the plan before you retry.
 
 While you can see the Plan page, it reads the plan list again by itself. It reads the list every 5 seconds while a
 plan, a review or a filing runs, and every 30 seconds when nothing runs. It also reads the list when a run ends, so
@@ -854,7 +856,7 @@ does not answer in time, it keeps nothing and tells you so: click **Save** again
 also keeps a pin or a box only if the frame you put it on showed that version, not the error. This is also true when
 the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
-**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner, with the
+**Update mockup from open pins** asks you to confirm in the dialog, then sends the open pins to the planner, with the
 mockup version that you put them on. It shows the mean cost of the plan's runs up to now, for example **Update mockup
 from 2 open pin(s) (~$0.24)**, and **(no estimate)** when no run has a price. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
 change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
@@ -898,7 +900,7 @@ of **Start plan**, and you can change it here. The Judge is not one of the revie
 for the Judge apart. Each seat costs about what a review seat on its CLI, model and effort cost on this host until
 now. A seat on a model that this host has not used for a review yet has no estimate. The button shows the two
 estimates added, as in **Review plan (~$0.76)**, and **Review plan (no estimate)** when a seat has none. **Review plan** asks you to
-confirm in the bar, then runs `plan review` on these seats. The reviewers on Claude, OpenCode and Antigravity run
+confirm in the dialog, then runs `plan review` on these seats. The reviewers on Claude, OpenCode and Antigravity run
 together. Then the reviewers on Codex run one at a time, so each Codex reviewer makes the review take longer. The bar shows the number of the review round that
 started. A change to the seats clears the confirmation, so press **Review plan** again.
 
@@ -959,7 +961,7 @@ line names `@k` by its issue number once `@k` is filed. **Run preflight** does e
 machine, and files nothing. If a check fails, the box shows the first refusal of the batch validator, in its own words,
 with each line it gives, for example each mockup control that no issue builds. Under the refusal, **Draft the issues
 again** asks the planner to write the plan and its issues again. Tell the planner in the chat what to change first,
-for example the wording of an issue: the draft reads the whole chat. It asks you to confirm in the bar. When the draft
+for example the wording of an issue: the draft reads the whole chat. It asks you to confirm in the dialog. When the draft
 stores a new batch, review the plan again, then run the preflight again.
 If the plan changes while the preflight runs, the Board keeps no answer, and the bar asks you to run it again.
 If this stage closes while the preflight runs, the bar shows the answer.
@@ -968,7 +970,7 @@ each visible change. An issue with a section `## What customers or staff will se
 **Approve visible wording** in its row of chips, with the wording under that row. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
 that wording. If the planner changes the wording, the yes is
 cancelled and the issue shows **Wording changed: approve it again**. The yes stays in this browser tab only, and puts
-no `Visible change approved:` line in the issue. **File** asks you to confirm in the bar, with the
+no `Visible change approved:` line in the issue. **File** asks you to confirm in the dialog, with the
 plan's revision. If the plan is at another revision when the filing starts, for example because another session
 drafted the batch again, nothing is filed and the bar shows why. Only an admin can run a preflight or file a plan.
 
@@ -982,9 +984,9 @@ on with the filing** goes on. A filed issue shows **Hold not confirmed yet** unt
 built label off.
 
 Each stage has the plan chat below it, then **Previous stage** and **Next stage**. On **Issues**, the chat is under the box and the cards, the full width of the page. Each plan has its own chat: when you open another plan, the chat shows only
-what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. While the planner still writes its answer, or with no plan in view, the question is not sent: it stays in the input, and the chat says why. When the server
+what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter. Check the message and cost, then click **Confirm and run**. While the planner still writes its answer, or with no plan in view, the question is not sent: it stays in the input, and the chat says why. When the server
 refuses the question, it goes back to the input, above any text that you typed after you sent it, and the chat shows why. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
-bar, as **Stop run** does, a stop of the run of the plan in view. Each message shows its time. A planner's answer
+dialog, as **Stop run** does, a stop of the run of the plan in view. Each message shows its time. A planner's answer
 also shows a chip with the cost of its run, for example `$0.08`. An answer that a plan saved before the Board recorded
 this cost shows no chip. **Minimize** hides the chat log and the command buttons, and **Expand chat** shows them again.
 When the input has one line, or shows a message that ArrowUp put in it, ArrowUp and ArrowDown go through the last 50 messages that you sent from this page. After
@@ -992,7 +994,7 @@ the newest message, ArrowDown gives back the text that you typed before. The cha
 see them. A command button below the chat keeps the text that you typed and did not send:
 
 - `Option A` to `Option D` picks that option of the decision on the Decisions stage, as a click on its card does.
-- `more options`, `/review`, `/mockup` and `/file` do not run at once. Each asks you to confirm in the bar, with the
+- `more options`, `/review`, `/mockup` and `/file` do not run at once. Each asks you to confirm in the dialog, with the
   plan's revision, as the button of the same action does. `more options` sends the request to the planner. `/review`
   starts the same review as **Review plan** (`conveyor.sh plan review`), with the reviewers, lenses and Judge of the
   **Review** stage. The review continues on the host after the bar shows that it started. If a seat is not

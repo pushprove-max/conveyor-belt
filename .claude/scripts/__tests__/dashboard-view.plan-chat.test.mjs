@@ -61,6 +61,7 @@ async function chat(w, v) {
   const f = $(w, '#plan-chat-input');
   f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true }));
   key(w, 'Enter', $(w, '#plan-chat-input'));
+  if ($(w, '#plan-confirm-title')?.textContent === 'Message') $(w, '#plan-confirm').click();
   await settle(); await settle();
 }
 const lastLine = (w) => Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg')).pop();
@@ -105,17 +106,33 @@ test('an unknown slash command is refused in the chat and nothing is sent', asyn
   assert.ok(!$(w, '#plan-confirm'));
 });
 
-// Bug it catches: a question that waits on a confirmation, an answer that never comes into the chat (or comes as
+// Bug it catches: a question that skips confirmation, an answer that never comes into the chat (or comes as
 // markup), no Stop while it is written, or a Stop that stops at once and not by the shared confirmation; and a chat
 // line that names a file and line (conveyor/lib/planrun.sh:29) throwing in the shared text part, so the page is not
 // drawn again.
-test('plain text is a planner turn sent at once, its answer read into the chat as text, with Stop until its end', async () => {
+test('plain text is a planner turn sent after confirmation, its answer read into the chat as text, with Stop until its end', async () => {
   const w = await page();
   const q = 'What does conveyor/lib/planrun.sh:29 do?';
   w.logReply = { events: [{ run: 1, kind: 'text', text: 'an older run' }, { run: 2, kind: 'text', text: 'Pick <b>B</b> at `conveyor/lib/planrun.sh:30`' }], cursor: 9, more: false };
-  await chat(w, q);
+  const field = $(w, '#plan-chat-input');
+  const type = (v) => { field.value = v; field.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  type('Old text');
+  key(w, 'Enter', field);
+  assert.match($(w, 'dialog.plan-confirm').textContent, /Old text/);
+  const input = $(w, '#plan-chat-input');
+  input.value = q;
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.ok(!$(w, '#plan-confirm'), 'an edit must discard the pending message');
+  key(w, 'Enter', input);
+  assert.match($(w, 'dialog.plan-confirm').textContent, /planrun.sh:29/);
+  assert.equal(w.planPosts.length, 0);
+  const confirm = $(w, '#plan-confirm');
+  assert.equal(confirm.textContent, 'Confirm and run');
+  w.plansReply = () => ({ ok: true, json: async () => w.planPosts.length ? [{ ...PLAN, state: 'running', run: 2 }] : [PLAN] });
+  confirm.click(); confirm.click();
+  await settle(); await settle();
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/step`, body: { repo: 'sample', message: q } }]);
-  assert.ok(!$(w, '#plan-confirm'), 'a turn is not armed');
+  assert.ok(!$(w, '#plan-confirm'), 'a sent turn is no longer armed');
   const you = Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg.you')).pop();
   assert.deepEqual(Array.from(you.querySelectorAll('code'), (c) => c.textContent), ['conveyor/lib/planrun.sh:29'], 'the question is drawn, its path as code');
   const ans = lastLine(w);
@@ -193,7 +210,7 @@ test('a live answer joins its text events with nothing, and shows "writing a blo
 // that arms and sends run 3, started since in another session, once the list the Board reads holds run 3 before the
 // chat reads run 2's end: the host then stops run 3. The stop names run 2, the run beside its Stop, so the host
 // refuses it (`plan stop` stops only the live run it names).
-test('Stop beside a rerun older plan\'s answer arms a stop of that plan\'s run, and sends that run', async () => {
+test('Stop beside a rerun older plan\'s answer refuses a replacement run', async () => {
   const old = { ...PLAN, id: 'aaaaaaaaaaaa', planRev: 3, state: 'stopped', created: '2026-12-07T05:00:00Z' };
   const plans = [PLAN, old];
   const w = await page(plans);
@@ -205,25 +222,23 @@ test('Stop beside a rerun older plan\'s answer arms a stop of that plan\'s run, 
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${old.id}/resume`]);
   plans[1] = { ...old, state: 'running', run: 3, planRev: 4 };  // run 2 ended and run 3 started; the log poll has not seen run 2 end
   $(w, '#plan-chat-stop').click();
-  assert.match(barText(w), /Confirm \(plan aaaaaaaaaaaa at rev 4\):Stop plan aaaaaaaaaaaa, run 2/);
-  $(w, '#plan-confirm').click();
-  await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts.pop(), { url: `api/plans/${old.id}/stop`, body: { repo: 'sample', run: 2, rev: 4 } });
+  assert.match(barText(w), /Stop plan aaaaaaaaaaaa, run 2/);
+  assert.ok(!$(w, '#plan-confirm'));
+  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${old.id}/resume`]);
 });
 
 // Bug it catches: /stop typed in the chat while it follows run 2 of the plan in view, once the list holds run 3 (started
 // since with `conveyor.sh plan step`) before the chat reads run 2's end: the bar named one run and the request sent
-// run 3, so the host stopped the replacement. The request names run 2, which the host refuses as not live.
-test('/stop names and sends the run the chat follows, not a newer run the list holds', async () => {
+// run 3, so the host stopped the replacement. The Board drops the stale stop.
+test('/stop refuses to stop a newer run than the one the chat follows', async () => {
   const plans = [{ ...PLAN }];
   const w = await page(plans);
   await chat(w, 'A question');
   plans[0] = { ...PLAN, state: 'running', run: 3, planRev: 2 };
   await chat(w, '/stop');
   assert.match(barText(w), /Stop plan 0123456789ab, run 2/);
-  $(w, '#plan-confirm').click();
-  await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts.pop(), { url: `api/plans/${PLAN.id}/stop`, body: { repo: 'sample', run: 2, rev: 2 } });
+  assert.ok(!$(w, '#plan-confirm'));
+  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/step`]);
 });
 
 // Bug it catches: a quick command that clears the question typed and not sent yet.
@@ -265,7 +280,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   await chat(w, '/file');
   assert.ok(lastLine(w).classList.contains('error'), '/file is refused while File is off');
   assert.match(lastLine(w).textContent, /Not armed: The plan has no batch the Board can read/);
-  assert.match(barText(w), /for its mockup, saved as the plan's mockup/,'the refused /file leaves the armed action as it was');
+  assert.ok(!$(w, '#plan-confirm'), 'editing the command clears the old action');
   assert.deepEqual(w.planPosts, [], 'nothing is sent before Confirm and run');
   for (const line of ['/review', '/mockup']) {
     await chat(w, line);
@@ -367,7 +382,9 @@ test('a click on the option shown as chosen is sent when the list read again hol
   await settle();
   assert.deepEqual(w.planPosts.filter((p) => /\/step$/.test(p.url)), [], 'no turn while that read is in flight');
   give(); await settle(); await settle();
+  w.plansReply = () => ({ ok: true, json: async () => listOf('B') });
   $(w, '#plan-dec-next').click();
+  $(w, '#plan-confirm').click();
   await settle();
   assert.match(w.planPosts.filter((p) => /\/step$/.test(p.url)).map((p) => p.body.message).join('\n'), /D-02 \(Layout\): Option B/);
 });
@@ -453,7 +470,7 @@ test('the saved talk is the one record of a run: the full saved answer, every tu
   const w = await page(), r1 = [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' }];
   w.logReply = { events: [{ run: 2, kind: 'text', text: 'The first, as' }, { run: 2, kind: 'end', state: 'done', reason: null }], cursor: 2, more: false };
   // The host as the Board reads it after the turn: run 2 saved whole, and run 3 sent with `conveyor.sh plan step`.
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 3, run: 3 }]) });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(w.planPosts.length ? [{ ...PLAN, planRev: 3, run: 3 }] : [PLAN]) });
   w.talkReply = () => ({ messages: [...r1, { run: 2, role: 'user', text: 'Which one?' }, { run: 2, role: 'assistant', text: 'The first, as it is plain.' },
     { run: 3, role: 'user', text: 'And the locks?' }, { run: 3, role: 'assistant', text: 'None needed.' }] });
   await chat(w, 'Which one?');
@@ -469,7 +486,7 @@ test('the saved talk is the one record of a run: the full saved answer, every tu
 test('the planner\'s answer is drawn as Markdown: a numbered list, a table, a heading, and a script tag as text', async () => {
   const w = await page(), long = `# Big\n${'x'.repeat(200000)}`;
   w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 1, more: false };
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 2 }]) });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(w.planPosts.length ? [{ ...PLAN, planRev: 2 }] : [PLAN]) });
   w.talkReply = () => ({ messages: [{ run: 2, role: 'user', text: 'Show me.' }, { run: 2, role: 'assistant', text: '1. First item\n2. Second item' },
     { run: 2, role: 'assistant', text: '## The store\n\n| Store | Locks |\n| --- | --- |\n| Files | no |\n| SQLite | yes |' },
     { run: 2, role: 'assistant', text: 'Run <script>alert(1)</script> now.' }, { run: 2, role: 'assistant', text: long }] });
@@ -502,7 +519,7 @@ test('saved decision, plan and issues blocks and a saved mockup show as links th
   const fetch = w.fetch, seen = frameSeen(w, () => 200);  // stage 3 reads its version's page, and its frame is served
   w.fetch = (url, opt) => seen(url, opt) || (!opt && /^plan\/mockup\?/.test(url) ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('<main></main>') }) : fetch(url, opt));
   w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 1, more: false };
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(w.planPosts.length ? [plan] : [PLAN]) });
   w.talkReply = () => ({ messages: [{ run: 2, role: 'user', text: 'Decide.' },
     { run: 2, role: 'assistant', text: `1. The store:\n   \`\`\`decision\n   ${json('D-01', 'Store')}\n   \`\`\`\n\n${dec('D-02', 'Not kept')}\n\n${dec('D-09', 'Gone')}` },
     { run: 2, role: 'note', text: 'decision block 2 not saved: it does not have 2 to 4 options' },
@@ -609,7 +626,7 @@ test('a kept start event of an older run says nothing of a newer run of the same
   const w = await page();
   // The host as the Board reads it after the turn: run 2 (the turn sent here) started on the cards' account, and run
   // 3 started since, with no sharedAccount.
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 3, run: 3, sharedAccount: false }]) });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(w.planPosts.length ? [{ ...PLAN, planRev: 3, run: 3, sharedAccount: false }] : [PLAN]) });
   w.logReply = { events: [{ run: 2, kind: 'start', cli: 'claude', sharedAccount: true }, { run: 2, kind: 'text', text: 'Run two answer.' }], cursor: 2, more: false };
   await chat(w, 'Second turn');
   await settle(); await settle();
@@ -626,6 +643,7 @@ test('Send choices sends the choices the plan saved as one planner turn, and no 
   const f = $(w, '#plan-dec-custom');
   f.value = 'keep two tabs'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
   $(w, '#plan-dec-next').click();
+  $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/step`]);
   assert.match(w.planPosts[0].body.message, /D-02 \(Layout\): Option B, changed: keep two tabs/);
@@ -693,6 +711,7 @@ test('ArrowUp twice after 2 lines sent with Send gives the first line, and Arrow
     const f = $(w, '#plan-chat-input');
     f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true }));
     $(w, '#plan-chat-form button[type="submit"]').click();
+    $(w, '#plan-confirm').click();
     await settle(); await settle(); await settle();
   }
   assert.equal(w.planPosts.length, 2, 'both lines are sent as turns');

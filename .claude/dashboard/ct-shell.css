@@ -352,7 +352,7 @@ button, input { font: inherit; color: inherit; }
 }
 /* Plan's Start plan (stage 1): the source cards in a row of 4 (2 on a narrow window), each its name and count badge
    on one line; the Planner and Judge beside the reviewer rows (one column on a narrow window), and the one bar of the
-   page (#plan-bar: the armed confirmation, Stop run, the last answer) as the mockup's confirm bar. */
+   page for live targets, confirmation and the last answer. */
 .plan-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .plan-sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
 .plan-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1); text-align: left; }
@@ -370,6 +370,12 @@ button, input { font: inherit; color: inherit; }
 .plan-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1.5px solid var(--warn);
   border-radius: var(--radius-sm); background: var(--warn-bg); }
 .plan-bar-what { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; }
+dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px; gap: 14px; overflow: auto; overflow-wrap: anywhere; }
+.plan-confirm h2 { margin: 0; font-size: var(--fs-lg); }
+.plan-confirm .plan-start-foot { align-items: start; }
+.plan-confirm .plan-bar { gap: 8px; padding: 12px; font-size: var(--fs-sm); border: 0; border-left: 3px solid var(--warn); border-radius: 4px; }
+.plan-confirm .plan-bar-what, .plan-confirm .plan-bar { flex: none; }
+.plan-confirm::backdrop { background: #03060bc4; }
 @media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } .plan-start-seats { grid-template-columns: minmax(0, 1fr); } }
 /* Plan's Decisions (stage 2, parts/plan-decisions.js): the decisions' checklist rail beside the one in view, its 2 to 4
    option cards in a row (one a row on a narrow window), the one picked marked as Setup's starter card is, and the

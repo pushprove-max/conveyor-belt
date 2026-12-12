@@ -585,9 +585,20 @@
     const p = (Array.isArray(list) ? list : []).find((x) => obj(x) && (id ? x.id === id : true));
     return p ? `${p.id}@${p.planRev}` : '';
   }
-  // The armed confirmation ({act, id, rev, ...}) while the plan it was armed on is at the same revision in list, else
-  // null: a planRev change (or a newer plan, for a start) ends it.
-  const planArmedLive = (armed, list) => (obj(armed) && armed.rev === planRevOf(list, armed.id) ? armed : null);
+  // A changed revision, a trashed plan or a newer plan for a start cancels confirmation. Even at the same revision,
+  // a stop needs the same live run or round and a retry needs an unanswered turn below the cap.
+  function planArmedLive(armed, list) {
+    if (!obj(armed) || armed.rev !== planRevOf(list, armed.id)) return null;
+    if (!armed.id) return armed;
+    const p = planInView(list, armed.id);
+    if (!p || p.trashedAt || !Number.isInteger(p.planRev)) return null;
+    if (armed.act === 'resume' && (!planResumable(p) || planAtCap(p))) return null;
+    if (armed.act === 'stop' && !planStops(p).some(({ body }) =>
+      body.run === armed.body?.run && body.round === armed.body?.round)) return null;
+    return armed;
+  }
+  const planAtCap = (p) => Number.isFinite(p?.planusd) && p.planusd > 0 && Number.isFinite(p.spent) && p.spent >= p.planusd;
+  const planCheckReview = (p) => ['failed', 'stopped'].includes(p?.round?.state);
   // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planrun.sh). A
   // run that ended done saved its answer (planfinish()); a running one is live. Only these states end with none.
   const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
@@ -598,15 +609,15 @@
   // The review round a stop of plan record p ends: its latest round, when that round runs, a planner turn of p live or
   // not (`plan stop <id> --round <n>` stops that round alone, planstop() in lib/planrun.sh); else null.
   const planStopRound = (p) => (obj(p) && obj(p.round) && p.round.state === 'running'
-    && Number.isInteger(p.round.round) && p.round.round > 0 ? p.round.round : null);
-  // The body of a stop of run n: {run: n} for a run of a positive whole number, else {} (no run named).
-  const planStopOf = (n) => (Number.isInteger(n) && n > 0 ? { run: n } : {});
+    && Number.isInteger(p.round.round) && p.round.round > 0 && p.round.round <= 999999 ? p.round.round : null);
+  // Only offer a stop for a run number the host accepts.
+  const planStopOf = (n) => (Number.isInteger(n) && n > 0 && n <= 999999999 ? { run: n } : {});
   // The stops the Plan page's bar offers for plan record p, one for its turn that runs and one for its review round that
   // runs (a plan can have both): {what, word, id, body} each, where body names the run or the round, so the engine stops
   // that one alone and refuses the stop when a newer one runs. A run of no number of the shape names none.
   const planStops = (p) => {
     const k = planStopRound(p), out = [];
-    if (obj(p) && p.state === 'running') out.push({ what: `run ${p.run}`, word: 'Stop run', id: `plan-stop-${p.id}`, body: planStopOf(p.run) });
+    if (obj(p) && p.state === 'running' && planStopOf(p.run).run) out.push({ what: `run ${p.run}`, word: 'Stop run', id: `plan-stop-${p.id}`, body: planStopOf(p.run) });
     if (k !== null) out.push({ what: `review round ${k}`, word: 'Stop review', id: `plan-stop-review-${p.id}`, body: { round: k } });
     return out;
   };
@@ -653,6 +664,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planCheckReview, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
     planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

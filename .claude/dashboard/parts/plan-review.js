@@ -325,7 +325,7 @@
       ? 'A seat on a CLI and model this host has not reviewed on yet has no estimate.' : 'Each seat at what a review seat on its CLI, model and effort has cost on this host.'));
     box.append(cost);
     const run = h('div', 'plan-start-foot');
-    run.append(h('span', 'board-from', cannot || 'Review plan arms the review in the bar above; Confirm and run starts it.'));
+    run.append(h('span', 'board-from', cannot || 'Review plan shows the cost. Confirm and run starts the review.'));
     box.append(run);
     return box;
   }

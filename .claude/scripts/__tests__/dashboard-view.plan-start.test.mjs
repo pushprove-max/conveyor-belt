@@ -2,7 +2,7 @@
 // Control Tower v2's Plan destination (index.html): destination 4 of the strip (parts/ct-shell-rules.js DESTS), the
 // Action Dock's fold on it (parts/ct-shell.js apply(), CT_SHELL.dockMove) and the Guided Stepper of parts/plan-page.js,
 // whose stages open only once the stage before has its saved artifact, and its stage 1, Start plan, with its seats and
-// the one confirmation bar bound to the plan's planRev. Shared setup: dashboard-view.helpers.mjs and
+// the confirmation dialog bound to the plan's planRev. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, cases, cssAt, advance, $, LIST } from './dashboard-view.helpers.mjs';
@@ -25,7 +25,7 @@ const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.reso
 // source of the Rules part's own open.issues) lists none.
 const REPORT = { path: 'reports/2026-12-06/audit.md', title: 'Webhook failure audit' };
 const NOTE = { at: '2026-12-07T10:00:00Z', card: 'c1-57', text: 'The retry loop drops a card', line: '- 2026-12-07T10:00:00Z · card c1-57 · The retry loop drops a card' };
-async function page(query, plans = {}, d = full()) {
+async function page(query, plans = {}, d = full(), talk) {
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5', 'claude-sonnet-5-5'], codex: ['gpt-6.2-sol', 'gpt-6.1-sol'] };
   d.panels.rules.data.researchReports = [REPORT];
   d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
@@ -34,6 +34,7 @@ async function page(query, plans = {}, d = full()) {
     { repo: 'other', projects: ['other'], count: 1, file: '~/fo/plugin-bugs.md', url: null, notes: [{ ...NOTE, text: 'Not this project' }] }];
   const w = v2({ query }), fetch = w.fetch;
   w.plansReply = (url) => reply(plans[new URLSearchParams(url.split('?')[1]).get('repo')] || [])();
+  if (talk) w.talkReply = () => ({ messages: talk });
   w.planPosts = [];
   w.fetch = (url, opt) => {
     if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
@@ -348,23 +349,114 @@ test('a plan that answered has no Run turn again', async () => {
   assert.ok(!$(w, `#plan-rerun-${PLAN.id}`));
 });
 
-// Bug it catches: the bar showed Stop run for the newest running plan alone, and its stop named only the plan, so a
-// stale Stop run stopped the run the plan had started since.
-test('each running plan has its own Stop run, armed on its rev, and a run started since is not stopped', async () => {
-  const other = { ...PLAN, id: 'ba9876543210', state: 'running', planRev: 4, run: 2 };
-  const w = await page('?tab=plan', { sample: [other, { ...PLAN, state: 'running', planRev: 2 }] });
-  $(w, `#plan-stop-${PLAN.id}`).click();
-  assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 2\):Stop plan 0123456789ab, run 1/);
+test('Stop run and Stop review target only the open plan and refuse replacement jobs even at the same rev', async () => {
+  const live = { ...PLAN, state: 'running', round: { state: 'running', round: 2 } };
+  const other = { ...live, id: 'ba9876543210' };
+  const w = await page('?tab=plan', { sample: [live, other] });
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${live.id}`).click();
+  assert.ok(!$(w, `#plan-stop-${other.id}`));
+  const stop = async (label, next) => {
+    const target = [...w.document.querySelectorAll('.plan-bar-run button')].find((b) => b.textContent === label);
+    target.click();
+    const confirm = $(w, '#plan-confirm');
+    assert.equal(confirm.textContent, 'Confirm action');
+    w.plansReply = () => reply([next, other])();
+    confirm.click();
+    await settle(); await settle();
+  };
+  await stop('Stop run', live);
+  assert.deepEqual(w.planPosts[0].body, { repo: 'sample', run: 1, rev: 1 });
+  const newer = { ...live, run: 3 };
+  await stop('Stop run', newer);
+  await stop('Stop review', { ...newer, round: { state: 'running', round: 4 } });
+  assert.equal(w.planPosts.length, 1);
+  assert.match(barText(w), /run 3, is running/);
+  assert.match(barText(w), /review round 4, is running/);
+});
+
+test('A changed host or read-only refresh cannot send a pending retry', async () => {
+  const d = full(), w = await page('?tab=plan', { sample: [FAILED] }, d);
+  const retry = () => $(w, `#plan-rerun-${PLAN.id}`).click();
+  retry();
+  d.panels.health.data.host = { name: 'second.example.com' };
+  next(w, d);
+  await settle();
+  assert.ok(!$(w, '#plan-confirm'), 'the old host owned the confirmation');
+  retry();
+  w.plansReply = () => ({ ...reply([FAILED])(), headers: { get: () => 'read' } });
   $(w, '#plan-confirm').click();
   await settle(); await settle();
-  // The stop names the run its bar showed and the rev it was confirmed on, which the host checks: a run started after
-  // the Board's last read is at another rev, and is not stopped (t_planrev, conveyor/tests/plan.test.sh).
-  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: 'sample', run: 1, rev: 2 } }]);
-  $(w, `#plan-stop-${other.id}`).click();
-  w.plansReply = () => reply([{ ...other, planRev: 6, run: 3 }])();  // stopped and resumed from the CLI since
+  assert.deepEqual(w.planPosts, []);
+  assert.ok($(w, `#plan-rerun-${PLAN.id}`).disabled);
+});
+
+test('A lost reply keeps retry disabled until the Board reads whether the turn started', async () => {
+  const w = await page('?tab=plan', { sample: [FAILED] });
+  const fetch = w.fetch, id = `#plan-rerun-${PLAN.id}`;
+  let finish;
+  const pending = new Promise((done) => { finish = done; });
+  w.fetch = (url, opts) => {
+    if (!url.endsWith('/resume')) return fetch(url, opts);
+    w.plansReply = () => pending;
+    return Promise.reject(new Error('timeout'));
+  };
+  $(w, id).click();
   $(w, '#plan-confirm').click();
   await settle(); await settle();
-  assert.equal(w.planPosts.length, 1, 'run 3 is not stopped by run 2\'s Stop run');
+  assert.ok($(w, id).disabled);
+  finish(reply([{ ...PLAN, planRev: 2, run: 2, state: 'running' }])());
+  await settle(); await settle();
+  assert.ok(!$(w, id));
+  assert.ok($(w, `#plan-stop-${PLAN.id}`));
+});
+
+test('Cancel and Close restore focus without buying a retry', async () => {
+  const w = await page('?tab=plan', { sample: [FAILED] });
+  for (const label of ['Cancel', 'Close']) {
+    const id = `#plan-rerun-${PLAN.id}`, retry = $(w, id);
+    assert.equal(retry.textContent, 'Retry last turn');
+    retry.focus();
+    retry.click();
+    const dialog = $(w, 'dialog[open]');
+    assert.equal(w.document.activeElement, $(w, '#plan-confirm'));
+    assert.match(dialog.textContent, /sample.*0123456789ab at rev 1.*Final cost unknown.*\$0\.12.*\$5\.00/);
+    [...dialog.querySelectorAll('button')].find((b) => b.textContent === label).click();
+    assert.equal(w.document.activeElement, $(w, id));
+    assert.ok(!$(w, 'dialog[open]'));
+  }
+  assert.deepEqual(w.planPosts, []);
+});
+
+// Bug it catches: Brief loses the original text, New plan reuses the capped brief or Check reviewers hides the seats.
+test('Brief opens the original at each spend, including zero and cap, and recovery opens the right form', async () => {
+  const plans = ['1.62', '0.00', '0.21', '0.32', '0.53', '0.74', '5.00', '0.80'].map((cost, i) => ({
+    ...PLAN, id: String(i + 1).padStart(12, '0'), spent: Number(cost), seatsMax: 6,
+    saved: { decision: true, mockup: false, review: false, filed: false },
+    round: i === 7 ? { state: 'failed', round: 1 } : null,
+  }));
+  const w = await page('?tab=plan', { sample: plans }, full(), [{ role: 'user', run: 1, text: 'Keep filters' }]);
+  for (const p of plans) {
+    $(w, '#plan-back').click();
+    $(w, `#plan-resume-${p.id}`).click();
+    step(w, 2).click();
+    const brief = step(w, 1);
+    assert.equal(brief.getAttribute('aria-label'), `Brief $${p.spent.toFixed(2)}`);
+    brief.click();
+    await settle();
+    assert.match($(w, '#plan-original').textContent, /Keep filters/);
+    if (p.spent === 5) {
+      const start = $(w, '#plan-at-cap');
+      assert.equal(start.textContent, 'New plan');
+      start.click();
+      assert.equal($(w, '#plan-brief').value, '');
+    }
+  }
+  const check = $(w, '#plan-check-reviewers');
+  assert.equal(check.textContent, 'Check reviewers');
+  check.click();
+  assert.ok($(w, '#plan-rv-lens-1'));
+  assert.deepEqual(w.planPosts, []);
 });
 
 // Bug it catches: a style attribute in Stage 1 (the mockup's inline styles copied), or a server's text drawn as HTML;

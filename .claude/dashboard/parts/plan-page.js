@@ -5,7 +5,7 @@
 // A click never marks one done. The plans are the project's, from GET api/plans?repo=
 // (`conveyor.sh plan list`, dashboard_server_plans.py). Each project keeps its own screen and draft (the stage
 // and plan in view, and stage 1's source, record, brief, seats
-// and armed action) while another is steered. It is drawn from the Rules part, as
+// and cap) while another is steered. It is drawn from the Rules part, as
 // parts/heals-page.js is from the Declined part, and is no entry of the panel list (panels/index.js), which names the
 // server's parts: this file registers it as it loads. Its tab asks for the steered project's Rules part, and waits for
 // it (app-tabs.js PART_TABS). CT_SHELL is read at each draw, as index.html loads parts/ct-shell-rules.js after
@@ -16,12 +16,9 @@
 // and the reviewer rows (the one seat state Review plan shows too: PLAN_REVIEW.seatsOf), each seat from its Rules
 // role's CLIs and efforts and the models a plan runs (CT_SHELL.planRoster, the Rules part's planModels), and the budget
 // cap, drawn by parts/plan-start.js; Start plan (POST api/plans, a new plan, then stage 2 once the list holds it).
-// Saved plans opens each active plan for free. The workspace offers Run turn again
-// (POST api/plans/<id>/resume) of each one whose last turn has no answer (CT_SHELL.planResumable). The bar above the
-// stage has Stop run (POST api/plans/<id>/stop, with the run it names) for each running plan. Each of the three that
-// send arms the bar first, bound to the plan's planRev (CT_SHELL.planArmedLive): Confirm and run reads the plan list
-// again, and sends it only while that rev holds there; a stop or a run again sends that planRev too, which the host
-// checks (`plan stop|resume --rev`), so a run started after that read is not the one acted on.
+// Saved plans opens each active plan for free. Confirmation reads the list again (CT_SHELL.planArmedLive).
+// Retry last turn needs an unanswered turn below the cap. Stop run and Stop review each need the same live target
+// on the selected plan. The host checks the revision on retry and stop, and the run or round on stop.
 // Stage 2, Decisions, is parts/plan-decisions.js's, stage 3, Mockup lab, parts/plan-mockup.js's, stage 4, Review
 // plan, parts/plan-review.js's (each reviewer's seat its own, the Judge's Start plan's): its Review plan arms `plan
 // review` (POST api/plans/<id>/review, after a draft of the batch, POST api/plans/<id>/draft, that ends done when
@@ -29,7 +26,7 @@
 // api/plans/<id>/decide), and stage 5, File held issues, parts/plan-file.js's: File, from its button or /file, is
 // armed only while its gate holds. Each stage has the chat console of parts/plan-chat.js below it:
 // its commands and the page's buttons go through one dispatcher (run()), so a command arms the same confirmation as
-// its button. Other text is a planner turn (POST api/plans/<id>/step) sent at once, whose answer is read into the
+// its button. Other text is a planner turn (POST api/plans/<id>/step) sent after confirmation, whose answer is read into the
 // chat as it is written (GET api/plans/<id>/log), with Stop. A plan's chat starts with its saved talk (GET
 // api/plans/<id>/talk). While Plan is in view, the page reads the plan list again on a timer of its own (tick()), and
 // follows a run that the list says is live (followLive()).
@@ -174,6 +171,7 @@
   // Inspecting a section does not unlock its actions.
   function pick(n) {
     const dr = draftOf(view.repo);
+    dr.armed = null;
     if (dr.open && !dr.wait) dr.sections[dr.open] = n;
     paint();
     view.ctx.focusQuiet(document.getElementById(`plan-stage-${n}`));
@@ -181,7 +179,11 @@
   function button(h, text, cls, id, off, fn) {
     const b = h('button', cls, text);
     b.type = 'button'; b.id = id; b.disabled = off;
-    b.addEventListener('click', fn);
+    b.addEventListener('click', (event) => {
+      if (!b.isConnected) return;
+      view.ctx.focusQuiet(b);
+      fn(event);
+    });
     return b;
   }
   // A menu of opts ([value, text]) with value picked.
@@ -201,47 +203,22 @@
     const on = ev && ev.run >= (Number.isInteger(plan.run) ? plan.run : 0) ? ev.on : plan.sharedAccount === true;
     return on ? [h('p', 'board-from plan-shared', 'This plan spends the same Claude usage limit as the cards.')] : [];
   };
-  // ---- the one bar of the page: the armed action's confirmation, Stop run of each running plan, and the last answer ----
+  // ---- the one bar of the page: the armed action's confirmation, the selected plan's live jobs, and the last answer ----
   const plansIn = (r) => (Array.isArray(r.list) ? r.list.filter((p) => p && typeof p === 'object' && typeof p.id === 'string') : []);
   // The plan an action is armed on, in words: a resume's or a stop's own plan, a start's newest plan.
   function revWords(list, id) {
     const p = (Array.isArray(list) ? list : []).find((x) => x && typeof x === 'object' && (id ? x.id === id : true));
     return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
   }
-  // Action act ('resume' or 'stop') of the saved plan p armed, bound to p's planRev in list. The rev goes in the body,
-  // and the host refuses the act once the plan is at another one, so a run started after Confirm and run's last read is
-  // not stopped or run again. A stop sends the run it names too (body {run}): the engine refuses it when another run of
-  // the plan lives by then; a stop of a review round names that round (body {round}), refused when a newer one runs.
-  const armOn = (act, p, list, label, body = {}) => arm({ act, id: p.id, rev: CT().planRevOf(list, p.id), words: revWords(list, p.id), label, body: { ...body, rev: p.planRev } });
-  function bar(h, ctx, dr, r) {
-    const box = h('div', 'plan-bar');
-    box.id = 'plan-bar';
-    if (dr.armed) {
-      const row = h('div', 'plan-bar-row plan-bar-confirm');
-      row.append(h('strong', null, `Confirm (${dr.armed.words}):`), h('span', 'plan-bar-what', dr.armed.label),
-        button(h, 'Confirm and run', 'btn btn-primary', 'plan-confirm', dr.busy, confirm), button(h, 'Cancel', 'btn btn-quiet', 'plan-cancel', false, disarm));
-      box.append(row);
-    }
-    const plan = planOf(view.repo);
-    if (plan && CT().planResumable(plan)) box.append(button(h, 'Run turn again', 'btn', `plan-rerun-${plan.id}`, dr.busy, () => armOn('resume', plan, r.list, `Run the last turn of plan ${plan.id} again`)));
-    plansIn(r).forEach((p) => CT().planStops(p).forEach((s) => {
-      const row = h('div', 'plan-bar-row plan-bar-run');
-      row.append(ctx.chip('running', 'info'), h('span', 'plan-bar-what', `Plan ${p.id}, ${s.what}, is running.`),
-        button(h, s.word, 'btn', s.id, dr.busy, () => armOn('stop', p, r.list, `Stop plan ${p.id}, ${s.what}`, s.body)));
-      box.append(row);
-    }));
-    if (dr.note) {
-      const row = h('div', 'plan-bar-row');
-      row.append(ctx.chip(dr.note.word, dr.note.tone), ctx.text.fill(h('span', 'plan-bar-what'), dr.note.text, '', new Set(), 'why'));
-      box.append(row);
-    }
-    box.hidden = !box.childElementCount;
-    return box;
+  // The host checks both the revision and the exact run or round after the Board's last read.
+  const armOn = (act, p, label, body = {}) => armNewest(act, { ...body, rev: p.planRev }, label);
+  function bar(h, ctx, dr) {
+    return window.PLAN_STEPPER.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, pick, screen, confirm, disarm, seatWords });
   }
   // The bar drawn again in place: an edit of the brief or a field keeps its caret.
   function rebar() {
     const old = document.getElementById('plan-bar'), { ctx, repo } = view;
-    if (old && view.el.contains(old)) old.replaceWith(bar(ctx.h, ctx, draftOf(repo), readOf(repo)));
+    if (old && view.el.contains(old)) old.replaceWith(bar(ctx.h, ctx, draftOf(repo)));
   }
   // An edit of the draft: the action armed on what it was, and the answer to the last one, go.
   function edited() {
@@ -250,15 +227,18 @@
     dr.armed = null; dr.note = null; rebar();
   }
   function disarm() {
-    draftOf(view.repo).armed = null;
+    const dr = draftOf(view.repo), from = dr.armed?.from;
+    dr.armed = null;
     paint();
-    view.ctx.focusQuiet(document.getElementById('plan-start'));
+    view.ctx.focusQuiet(document.getElementById(from) || document.getElementById('plan-start'));
   }
   function arm(a) {
     const dr = draftOf(view.repo);
+    const r = readOf(view.repo);
+    if (dr.busy || r.readOnly || r.failed) return;
+    a.from = document.activeElement.id || (a.chat ? 'plan-chat-input' : '');
     dr.armed = a; dr.note = null;
     paint();
-    view.ctx.focusQuiet(document.getElementById('plan-confirm'));
   }
   // Confirm and run: the plan list read again first (the one kept may be up to READ_MS old), then the armed action sent
   // only while the plan it was armed on keeps its rev there (paint drops it, and says why, when it does not). An action
@@ -268,12 +248,19 @@
     if (!a || dr.busy) return;
     dr.busy = true; dr.note = null;
     paint();
-    readNow(repo).then(() => {
+    reread(repo).then(() => {
       dr.busy = false;
       if (dr.armed !== a) return redraw(repo);
       if (r.failed) { dr.armed = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not read the plans again, so it sent nothing: ${r.failed}` }; return redraw(repo); }
       if (r.readOnly) { dr.armed = null; return redraw(repo); }
       if (!CT().planArmedLive(a, r.list)) return redraw(repo);
+      if (a.chat) {
+        if (a.back) {
+          dr.lines[a.back.k] = '';
+          window.PLAN_CHAT.sentLine(dr, a.back.k, a.back.line, true);
+        }
+        a.you = say(repo, 'you', a.line);
+      }
       dr.armed = null;
       send(repo, a);
     });
@@ -309,10 +296,10 @@
         if (run && a.then) (dr.then = dr.then || {})[j.plan] = { run: j.run, a: a.then };
         if (run) follow(repo, j.plan, j.run);
         if (!a.chat) dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: run ? `${SAID[a.act]} plan ${j.plan}, run ${j.run}.` : t || 'Done.' };
-      }, (e) => { unsent(dr, a); tell('not sent', 'bad', `The Board could not reach the server: ${(e && e.message) || e}`); })
-      .finally(() => {
+      }, (e) => { unsent(dr, a); tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
+      .finally(async () => {
+        await reread(repo);
         dr.busy = false;
-        reread(repo);
         redraw(repo);
       });
   }
@@ -325,7 +312,7 @@
     // Until a list read holds it (dr.wait), the stepper shows no plan, not the list's newest, an older one. The page
     // then opens stage 2, Decisions (the mockup's M1889-1895), which paint() keeps asked for while it waits.
     if (act === 'start') { Object.assign(dr, CT().planStartLeft(dr, sent)); dr.screen = 'work'; dr.open = id; dr.wait = dr.open; dr.sections[id] = 2; }
-    // Run turn again opens the plan it runs, so its answer and its Stop show in that plan's chat (chatOf()).
+    // Retry last turn opens the plan it runs, so its answer and its Stop show in that plan's chat (chatOf()).
     else if (act === 'resume' && id) dr.open = id;
   }
   // ---- the one dispatcher of the page's actions: a button and its chat command arm the same confirmation ----
@@ -350,7 +337,7 @@
     dr.chat.push(m);
     return m;
   }
-  // Action name (more, review, mockup, file or stop) of the plan in view armed in the bar, bound to its planRev; why it
+  // Action name (more, review, mockup, file or stop) of the plan in view armed in the dialog, bound to its planRev; why it
   // cannot be armed goes to the chat for a chat command (chat), else to the bar. Like every action here, a stop is of
   // the plan in view and never of another plan, whose answer the chat may still follow: its run is CT_SHELL.planStopRun's.
   // The stop names that run, or with none its review round that runs (CT_SHELL.planStopRound), so the host refuses it
@@ -361,7 +348,7 @@
     if (!p) return fail('Start or resume a plan first: there is no plan to run it on.');
     if (name === 'stop') {
       const n = CT().planStopRun(dr.live, p), k = n === null ? CT().planStopRound(p) : null;  // with no run, its round that runs
-      return n === null && k === null ? fail(`No run of plan ${p.id} is running.`) : armOn('stop', p, r.list, `Stop plan ${p.id}, ${n === null ? `review round ${k}` : `run ${n}`}`, n === null ? { round: k } : CT().planStopOf(n));
+      return n === null && k === null ? fail(`No run of plan ${p.id} is running.`) : armOn('stop', p, `Stop plan ${p.id}, ${n === null ? `review round ${k}` : `run ${n}`}`, n === null ? { round: k } : CT().planStopOf(n));
     }
     if (name === 'review') {
       const st = stagesOf(repo, 4), shut = st.at !== 4 && st.stages.find((s) => s.n < 4 && !s.done);
@@ -376,15 +363,15 @@
     const body = spec.message ? { message: spec.message(p, d) } : { rev: p.planRev };  // File's: `plan file --rev`, the rev armed
     return arm({ act: spec.act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: spec.label(p, d), body });
   }
-  // Text sent to the planner of the plan in view as a turn, at once (no confirmation): its answer comes into the chat.
-  // you: the chat's line of it, which becomes the run's prompt once the server names the run; back: {k, line}, the
+  // Text sent to the planner of the plan in view as a turn, after confirmation: its answer comes into the chat.
+  // line: the chat's prompt once confirmed. back: {k, line}, the
   // field it was typed in and its text (unsent()). The turn runs on the seat /model gave this plan (dr.reseat, chatSend()),
   // which the plan then keeps (`plan step --cli`), else on the plan's own.
-  function turn(text, you, back) {
+  function turn(text, line, back) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo), why = turnCannot(p, dr);
     if (why) { say(repo, 'error', why); return paint(); }
     const s = dr.reseat[p.id], body = s ? { message: text, seat: { cli: s.cli, model: s.model, effort: s.effort } } : { message: text };
-    send(repo, { act: 'step', id: p.id, body, chat: true, you, back, reseat: s });
+    armNewest('step', body, `Send on ${seatWords(s || p)}?`, { chat: true, line, back, reseat: s });
   }
   // A chat turn (a) the server refused, or never got, is not sent: its line leaves the chat, and its text goes back to
   // the field it was typed in, before a line of what was typed there since (bug: a turn the host refused, as one after
@@ -405,14 +392,12 @@
   function chatSend(line, typed) {
     const { repo } = view, dr = draftOf(repo), got = window.PLAN_CHAT.parse(line, roleOf('planner'), planModels());
     if (got.kind === 'none') return;
-    const no = got.kind === 'turn' ? turnCannot(planOf(repo), dr) : null;
-    if (no) { say(repo, 'error', no); paint(); view.ctx.focusQuiet(document.getElementById('plan-chat-input')); return; }
     const k = lineKey(planOf(repo));
+    if (got.kind === 'turn') return turn(got.text, line.trim(), typed ? { k, line } : null);
     if (typed) dr.lines[k] = '';
     window.PLAN_CHAT.sentLine(dr, k, line, typed);  // the input's history, and each plan's walk through it
-    const you = say(repo, 'you', line.trim());
+    say(repo, 'you', line.trim());
     if (got.kind === 'act') run(got.act, true);
-    else if (got.kind === 'turn') turn(got.text, you, typed ? { k, line } : null);
     else if (got.kind === 'option') option(got.id);
     else if (got.kind === 'decide') chatDecide(got);
     else {
@@ -426,7 +411,7 @@
       }
       paint();
     }
-    view.ctx.focusQuiet(document.getElementById('plan-chat-input'));
+    if (!dr.armed) view.ctx.focusQuiet(document.getElementById('plan-chat-input'));
   }
   // ---- a planner turn's answer, read into the chat as it is written ----
   // Run n of plan id followed: a planner line of the chat, filled from the run's text events (GET
@@ -620,10 +605,10 @@
   function sendChoices() {
     const x = decOf(null), said = x ? x.D.choices(x.st, x.list) : '';
     if (!said || x.dr.busy) return;
-    say(view.repo, 'you', `Send choices:\n${said}`); turn(`The choices made on the Board:\n${said}`);
+    turn(`The choices made on the Board:\n${said}`, `Send choices:\n${said}`);
   }
   // ---- stage 3, Mockup lab (parts/plan-mockup.js), and stage 4, Review plan (parts/plan-review.js) ----
-  // Action act with body, armed in the bar with label on the planRev of the plan in view; more: other keys of the action.
+  // Action act with body, armed in the dialog with label on the planRev of the plan in view; more: other keys of the action.
   function armNewest(act, body, label, more = {}) {
     const r = readOf(view.repo), p = planOf(view.repo);
     if (!p) return;
@@ -889,7 +874,7 @@
       body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), arm: armNewest, approve: approveVisible, decision: toDecision }, tail)];
       tail = [];
     }
-    right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr, r), ...body, ...tail);
+    right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body, ...tail);
     return right;
   }
   // The chat console of every stage, on the plan's planner seat (with no plan yet, the Planner seat of Start plan). The
@@ -901,6 +886,7 @@
     readTalk(repo, plan);
     const typed = (v) => {
       dr.lines[k] = v;
+      if (dr.armed) edited();
       const b = document.getElementById('plan-show-chat');
       if (b && view?.repo === repo && dr.open === k) b.textContent = window.PLAN_STEPPER.chatText(v);
     };
@@ -914,6 +900,7 @@
     // A drop says why before the bar's answer, never in its place: that answer (a preflight's refusal, say) may show
     // nowhere else on the page.
     const drop = (text) => { dr.note = dr.note ? { ...dr.note, text: `${text} ${dr.note.text}` } : { word: 'not armed', tone: 'warn', text }; dr.armed = null; };
+    if (r.readOnly || (r.failed && !dr.busy)) dr.armed = null;
     if (dr.armed && !CT().planArmedLive(dr.armed, r.list)) drop(`The plan changed since you armed "${dr.armed.label}" (now ${revWords(r.list, dr.armed.id)}). Arm it again.`);
     // A File armed while its gate held (stage 5, parts/plan-file.js) is dropped once it does not: a preflight that
     // refused since, say.
@@ -933,10 +920,10 @@
     const st = stagesOf(repo, 1);
     if (plan) st.at = dr.sections[plan.id] || 2;
     view.recs = recsKey(dr);
-    const was = el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : null;
+    const a = document.activeElement, was = el.contains(a) ? a.id : null;
     // A text field keeps its caret too, when it is drawn again with the same text: a list read or a log turn redraws
     // the page while the brief or a chat line is typed.
-    const a = document.activeElement, caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
+    const caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
     const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
     const api = { button, seatWords, select, pick, screen, retry: () => { r.at = 0; load(repo); } };
@@ -949,12 +936,23 @@
     const kept = window.PLAN_FILE.hold(el);  // stage 5's scroll and open Markdown bodies
     window.PLAN_MOCKUP.swap(el, studio, ctx);  // the lab's mockup box and frame kept, with its scroll
     kept();
+    if (window.PLAN_STEPPER.showConfirmation(el, ctx, was)) return;
     const log = document.getElementById('plan-chat-log');
     if (log) log.scrollTop = log.scrollHeight;
     const b = was ? document.getElementById(was) : null;
     if (!b) return;
     ctx.focusQuiet(b);
     if (caret && typeof b.selectionStart === 'number' && b.value === caret[0]) b.setSelectionRange(caret[1], caret[2], caret[3]);
+  }
+  function setView(el, data, ctx, global, choice) {
+    const local = choice || (view?.global === global && view.repo);
+    const { repos, repo, d } = CT().planProject(data, global, local);
+    const host = window.DASH_APP.partData('health')?.host;
+    const machine = host?.local ? 'local' : host?.name;
+    const same = view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d;
+    if (view && !same) draftOf(view.repo).armed = null;
+    const recs = same ? view.recs : null;
+    view = { el, ctx, repo, d, global, repos, machine, recs, choose: (name) => show(el, data, ctx, name) };
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
   // again, or of a new Health part): the plan list is read again when it is READ_MS old, and the stepper drawn
@@ -963,10 +961,8 @@
   function show(el, data, ctx, choice) {
     const global = ctx.project(data)?.repo;
     if (!CT() || !global) return;
-    const local = choice || (view?.global === global && view.repo);
-    const { repos, repo, d } = CT().planProject(data, global, local);
-    const drawn = view && view.el === el && view.repo === repo ? view.recs : null;
-    view = { el, ctx, repo, d, global, repos, recs: drawn, choose: (name) => show(el, data, ctx, name) };
+    setView(el, data, ctx, global, choice);
+    const { repo, d, recs: drawn } = view;
     if (!d) {
       const why = ctx.askRules(repo, Boolean(choice));
       el.replaceChildren(window.PLAN_LIST.picker(ctx.h, view, select),
