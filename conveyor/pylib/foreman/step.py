@@ -18,6 +18,11 @@ MAX_BYTES = 4_194_304
 MAX_STEPS = 32
 INSTRUCTION = """Return one JSON object with one key. Use read for information, edit for a change,
 act for an owner action, ask for a question or reply for the final answer. Do not run commands.
+read takes root, path, offset and length (bytes, up to 32768). Use a project name and the exact path
+the owner requested, manual for installed pages, procedures for a section title, D for Foreman notes.
+edit takes path, old and new. Replace one exact match in state.md, rules.md or owner-way.md.
+For rules and profile use the owner's exact answer followed by ruling:<id> on the same line.
+For await-<project>.txt use empty old and one signed issue number as new.
 ask takes header, question, options (2-4 objects with distinct label and description), and multiple (boolean).
 End at most one label with (Recommended). The terminal supplies free text."""
 
@@ -114,9 +119,15 @@ def _exchange(child, prompt, deadline):
     return bytes(data)
 
 
-def _run(driver, argv, prompt):
+def _run(driver, argv, prompt, image=None):
     env = client.profile(getattr(driver, "cli", None))
     with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
+        if image:
+            suffix, body = image
+            path = os.path.join(cwd, "image" + suffix)
+            with open(path, "xb") as f:
+                f.write(body)
+            argv = driver.attach(argv, path)
         # Only the engine driver can inspect the effective native policy, before any prompt.
         inspect = getattr(driver, "inspect", None)
         if not callable(inspect):
@@ -153,6 +164,16 @@ def _dispatch(history, action_reader, request, confirmed, native):
     return history.dispatch(action_reader, request)
 
 
+def _next(driver, expected, rules, prompt):
+    argv = driver.argv(expected)
+    prefix = INSTRUCTION + "\n" + rules + "\n"
+    if isinstance(prompt, tuple):
+        if callable(getattr(driver, "attach", None)):
+            return _run(driver, argv, prefix + "Inspect the attached image.", prompt)
+        prompt = "This driver cannot attach images. Tell the owner the image was not inspected."
+    return _run(driver, argv, prefix + prompt)
+
+
 def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules="", owner=None, wake=None, resume=None):
     """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
     value before use and returns the next prompt (including repairs), or None to finish."""
@@ -171,7 +192,7 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=
         try:
             if not common.holds(sid):
                 raise Pause("this terminal no longer holds the role")
-            output = _run(driver, driver.argv(expected), INSTRUCTION + "\n" + rules + "\n" + prompt)
+            output = _next(driver, expected, rules, prompt)
             expected, request = read_step(driver.events(output), expected)
         except (Pause, OSError, ValueError, TypeError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"

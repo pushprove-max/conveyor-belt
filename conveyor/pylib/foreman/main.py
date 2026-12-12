@@ -507,19 +507,25 @@ def procedures(args):
         _err(f"cat: {common.FHERE}/procedures.md: {e.strerror}")
         return 1
     if args:
-        lines = raw.decode("utf-8", "replace").splitlines(keepends=True)
-        heads = [i for i, x in enumerate(lines) if x.startswith("## ")]
-        hit = [i for i in heads if lines[i][3:].rstrip("\r\n").casefold() == args[0].casefold()]
-        if not hit:
-            _err(f'no section "{args[0]}"; sections:\n' + "".join(lines[i][3:].rstrip("\r\n") + "\n" for i in heads)
-                 .rstrip("\n"))
+        try:
+            raw = procedure_section(raw, args[0])
+        except ValueError as exc:
+            _err(str(exc))
             return 2
-        end = next((i for i in heads if i > hit[0]), len(lines))
-        raw = "".join(lines[hit[0]:end]).encode("utf-8")
     sys.stdout.flush()
     sys.stdout.buffer.write(raw)
     sys.stdout.flush()
     return 0
+
+
+def procedure_section(raw, name):
+    lines = raw.decode("utf-8", "replace").splitlines(keepends=True)
+    heads = [i for i, x in enumerate(lines) if x.startswith("## ")]
+    for i in heads:
+        if lines[i][3:].rstrip("\r\n").casefold() == name.casefold():
+            end = next((j for j in heads if j > i), len(lines))
+            return "".join(lines[i:end]).encode("utf-8")
+    raise ValueError(f'no section "{name}"; sections:\n' + "\n".join(lines[i][3:].rstrip("\r\n") for i in heads))
 
 
 def _words(raw):

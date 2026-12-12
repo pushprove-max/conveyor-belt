@@ -119,18 +119,19 @@ def state():
     return 0
 
 
-def state_text(s):
+def state_text(s, terminal=False):
     if not run.size(s):
         return ""
-    h = f"# {s} (your saved state)"
+    name = os.path.basename(s) if terminal else s
+    h = f"# {name} (your saved state)"
     for w in (run.sub(context_state_warn()), run.sub(state_old(s))):
         if w:
-            h += "\n" + w
+            h += "\n" + w.replace(s, name)
     n = run.size(s)
     h += "\n"
     if run.nb(h) + n <= run.STATE_LIMIT:
         return h + run.cat(s)
-    tail = f"[cut to fit {run.STATE_LIMIT} bytes, {n} in the file; Read the rest from {s}]\n"
+    tail = f"[cut to fit {run.STATE_LIMIT} bytes, {n} in the file; Read the rest from {name}]\n"
     return h + run.head(s, run.STATE_LIMIT - run.nb(h + tail)) + tail
 
 
@@ -159,11 +160,12 @@ def rules_text(limit, terminal=False):
         limit -= run.nb(out)
     if not run.size(r):
         return out
-    head, n = f"# {r} (this project's Foreman rules)", run.size(r)
+    name = os.path.basename(r) if terminal else r
+    head, n = f"# {name} (this project's Foreman rules)", run.size(r)
     out += f"\n{head}\n"
     if run.nb(head) + 2 + n <= limit:
         return out + run.cat(r)
-    tail = f"[cut to fit {limit} bytes, {n} in the file; Read the rest from {r}]\n"
+    tail = f"[cut to fit {limit} bytes, {n} in the file; Read the rest from {name}]\n"
     return out + run.head(r, limit - run.nb(head + tail) - 2) + tail
 
 
@@ -194,6 +196,8 @@ def context_head(terminal=False):
                 "step>, <what it did>, <what you expected>[, cause not checked: <what you think the cause is>], card "
                 "<card>, evidence <path>\"; a cause you checked goes in <what it did> with where you checked it.")
     picker = "ask" if terminal else "AskUserQuestion"
+    folder = "" if terminal else common.FD + "/"
+    state = os.path.basename(s) if terminal else s
     procedure = "use read for procedures" if terminal else f"run {q} procedures"
     out = (
         f"# Foreman mode: you are {common.NAME}, the Foreman of this project. File cards, watch Conveyor, clear blocked "
@@ -220,17 +224,17 @@ def context_head(terminal=False):
         "# Check status with conveyor.sh foreman status, not your own snapshot reads. Run a command that ends in under 2 "
         "minutes in the foreground, several checks in one command; start a background command only for a long run. "
         "Read an image (a screenshot, a GIF frame) only when the owner asks or a check needs it.\n"
-        f"# To be woken when a card's issue lands, append its number to {common.FD}/await-<project>.txt (append only; "
+        f"# To be woken when a card's issue lands, append its number to {folder}await-<project>.txt (append only; "
         "-<n> ends a wait); not for a batch, which the idle wake (\"Conveyor is idle\") awaits.\n"
-        f"# Your saved state is {s}: keep it current, its open lines under {run.CAP} bytes; begin the line of a finished "
+        f"# Your saved state is {state}: keep it current, its open lines under {run.CAP} bytes; begin the line of a finished "
         "item with \"- DONE\" to archive it at the next stop.\n")
     if terminal:
-        out += "# Use read for files and checks, edit for changes and act for commands.\n"
+        out += "# Use read for evidence. Use root D for notes and only the file name for edit.\n"
     # An empty state.md still runs archive: only archive reports a late write kept beside it.
     if os.path.exists(s):
         rc, err = _sh(["python3", "-I", common.FHERE + "/archive.py", s], merge=True)
         if rc != 0:
-            out += f"# WARNING: the DONE items of {s} were not archived: {run.sub(err).rsplit(chr(10), 1)[-1]}\n"
+            out += f"# WARNING: the DONE items of {state} were not archived: {run.sub(err).rsplit(chr(10), 1)[-1]}\n"
     return out
 
 
@@ -342,7 +346,7 @@ def _rest(mid):
 def terminal_text(checks):
     """Build start first so state reflects its archive."""
     return {"start": context(checks), "rules": rules_text(run.RULES_LIMIT, terminal=True),
-            "state": state_text(state_file())}
+            "state": state_text(state_file(), terminal=True)}
 
 
 def _start_parts(checks):

@@ -16,6 +16,18 @@ If you type a message instead, the Foreman declines the question and reads your 
 If you close the terminal, the open question comes back when you restart. An answer on the Board takes
 precedence over a later answer in the terminal.
 
+To show the terminal Foreman a tracked file, name its project and give the exact path in your message.
+Put quotes around a path with spaces. For a plan or report, say which it is. You can also name an HTML
+mockup or an image. These files must be in the project.
+The Foreman reads up to 32,768 bytes at a time. An image must fit in one read and the CLI must accept
+attachments. The Foreman can also read the installed manual, a procedure by heading and its own notes.
+It records the path, size and time of a read. It leaves the file contents out of the turn log.
+
+The terminal Foreman can change its own `state.md`, `rules.md` and `owner-way.md`. A rule or profile
+line must quote your answer and cite its ruling. To replace a line, the Foreman needs a new ruling.
+It cannot delete a rule or profile line. The Foreman can append an issue number to
+`await-<project>.txt` to wait for it or a negative number to cancel. It cannot edit the checkout.
+
 If the Foreman driver cannot confirm which conversation answered, it pauses and leaves the work pending.
 It ignores progress messages. It accepts one final request after the CLI exits successfully. Each step has
 5 minutes and 4 MiB of output. A turn has up to 32 steps, including corrections. If the driver reaches a

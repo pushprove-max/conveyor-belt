@@ -609,9 +609,10 @@ class Terminal(Base):
         for prompt in (first, second):
             self.assertLess(prompt.index("Working with the owner"), prompt.index("Project rule"))
         for text in ("standing for alpha", "standing for beta", "still open", "older than 7 days",
-                     "Read the rest from", "picker (ask)", "read for procedures", "with edit"):
+                     "Read the rest from state.md", "picker (ask)", "read for procedures", "with edit",
+                     "append its number to await-<project>.txt", "Your saved state is state.md"):
             self.assertIn(text, first)
-        for text in ("obsolete", "third", "界", "AskUserQuestion"):
+        for text in ("obsolete", "third", "界", "AskUserQuestion", "read for files and checks"):
             self.assertNotIn(text, first)
         self.assertIn("alpha - foreman (Lead)", self.output.getvalue())
         for text in (first, self.output.getvalue()):

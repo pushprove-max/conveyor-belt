@@ -4,12 +4,14 @@ import io
 import json
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from pylib.foreman import common, common_claim, history, step
+from pylib.foreman import common, common_claim, history, picker, run, step
 
 
 def event(text='{"act":"approve"}', **changes):
@@ -65,11 +67,11 @@ class Turn(unittest.TestCase):
     def test_only_final_text_reaches_reader(self):
         """Ignoring progress must still allow a real answer and bind the repair to the first ID."""
         self.reader.side_effect = ["repair", None]
-        answers = [[event(finished=False), event('{"read":"file"}')], [event('{"reply":"done"}')]]
+        answers = [[event(finished=False), event('{"act":"status"}')], [event('{"reply":"done"}')]]
         with mock.patch.object(step, "_run", side_effect=list(map(json.dumps, answers))):
             self.assertEqual(step.turn(self.driver, "prompt", self.reader), "a-1")
         self.assertEqual(self.driver.argv.call_args_list, [mock.call(None), mock.call("a-1")])
-        self.assertEqual(self.reader.call_args_list, [mock.call({"read": "file"}), mock.call({"reply": "done"})])
+        self.assertEqual(self.reader.call_args_list, [mock.call({"act": "status"}), mock.call({"reply": "done"})])
 
     def test_takeover_during_reply(self):
         """A verified answer from a displaced terminal must never reach the reader or start another wake."""
@@ -121,11 +123,15 @@ class Turn(unittest.TestCase):
     def test_compact_before_next_turn(self):
         """A full journal must keep the plan read and high sequence without keeping private prompts."""
         path = common.FD + "/turns.jsonl"
-        answers = [event('{"read":"plan.md"}'), event(json.dumps({"reply": "x" * 1500})), event(), event()]
-        self.reader.side_effect = ["private tool output", None, None, None]
+        Path(common.CONVEYOR_MAIN).mkdir()
+        Path(common.CONVEYOR_MAIN, "plan.md").write_text("private tool output")
+        answers = [event('{"read":{"root":"project","path":"plan.md","offset":0,"length":32}}'),
+                   event(json.dumps({"reply": "x" * 1500})), event(), event()]
         with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run:
             with mock.patch.object(history, "LIMIT", 1024):
-                step.turn(self.driver, "private input", self.reader)
+                with mock.patch.object(picker, "owner"):
+                    step.turn(self.driver, "private input", self.reader, owner="Read plan.md")
+                self.assertIn("private tool output", run.call_args.args[2])
                 self.assertNotIn("private", common._read(path))
                 step.turn(self.driver, "next", self.reader)
             rows = list(map(json.loads, common._read(path).splitlines()))
@@ -165,6 +171,165 @@ class Turn(unittest.TestCase):
                 step.turn(self.driver, "next", self.reader)
             self.assertNotIn("waiting", common._read(path))
             self.assertIn("plan-drop", common._read(path))
+
+    def files(self, requests, owner="Read src/file.py"):
+        answers = [json.dumps([event(json.dumps(req))]) for req in [*requests, {"reply": "done"}]]
+        with mock.patch.object(step, "_run", side_effect=answers) as paid, mock.patch.object(picker, "owner"), \
+                mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN):
+            self.assertEqual(step.turn(self.driver, owner, self.reader, owner=owner), "a-1", self.err.getvalue())
+        self.reader.assert_called_once_with({"reply": "done"})
+        return [call.args[2] for call in paid.call_args_list[1:]]
+
+    def test_evidence_swap(self):
+        """A tracked path swapped for a symlink after the index check must not expose its target."""
+        root = Path(common.CONVEYOR_MAIN)
+        src = root / "src"
+        src.mkdir(parents=True)
+        (src / "file.py").write_text("0123456789")
+        subprocess.run(["git", "init", "-q", root], check=True)
+        subprocess.run(["git", "-C", root, "add", "src/file.py"], check=True)
+        Path(common.FD, "file.py").write_text("xxleak")
+        read = {"root": "project", "path": "src/file.py", "offset": 2, "length": 4}
+        real = subprocess.run
+        checks = 0
+
+        def swap(*args, **kw):
+            nonlocal checks
+            result = real(*args, **kw)
+            if "ls-files" in args[0]:
+                checks += 1
+                if checks == 2:
+                    src.rename(root / "saved")
+                    src.symlink_to(common.FD)
+            return result
+
+        with mock.patch.object(subprocess, "run", side_effect=swap):
+            good, big, other, bad = self.files([{"read": r} for r in (
+                read, dict(read, length=32769), dict(read, root="other"), read)])
+        self.assertIn('"2345"', good)
+        self.assertIn("byte range", big)
+        self.assertIn("Cannot read", other)
+        self.assertIn("Cannot read", bad)
+        rows = list(map(json.loads, common._read(common.FD + "/turns.jsonl").splitlines()))
+        opened, = [r["data"] for r in rows if r["kind"] == "read"]
+        self.assertGreater(opened.pop("utc"), 0)
+        self.assertEqual(opened, {"root": "project", "path": "src/file.py", "size": 10})
+
+    def test_project_evidence(self):
+        """Apostrophes and source folder names must not hide tracked files or grant access outside the project."""
+        root = Path(common.CONVEYOR_MAIN)
+        paths = ["conveyor/foreman/foreman.sh", ".github/workflows/check build.yml", ".codex/config.toml"]
+        for path in paths:
+            (root / path).parent.mkdir(parents=True)
+            (root / path).write_text("tracked evidence")
+        subprocess.run(["git", "init", "-q", root], check=True)
+        subprocess.run(["git", "-C", root, "add", "--", *paths], check=True)
+        outside = Path(common.FD, "plan.md")
+        outside.write_text("outside")
+        paths.append(str(outside))
+        owner = "Read the owner's plan " + " ".join(f'"{p}"' for p in paths)
+        with mock.patch.object(step.client, "scratch_root", return_value=common.FD):
+            script, workflow, private, plan = self.files([
+                {"read": {"root": "project", "path": p, "offset": 0, "length": 100}} for p in paths], owner)
+        self.assertIn("tracked evidence", script)
+        self.assertIn("tracked evidence", workflow)
+        self.assertIn("byte range", private)
+        self.assertIn("Cannot read", plan)
+
+    def test_attachment(self):
+        """Only approved bytes reach the driver, even when the original path changes."""
+        root = Path(common.CONVEYOR_MAIN)
+        root.mkdir()
+        image = root / "screen.gif"
+        image.write_bytes(b"GIF89a")
+        request = {"read": {"root": "project", "path": image.name, "offset": 0, "length": 100}}
+        self.driver.attach = None
+        unsupported, = self.files([request], "Read screen.gif")
+        self.assertIn("not inspected", unsupported)
+        self.reader.reset_mock()
+        self.driver.argv.return_value = ["driver"]
+        answers = [json.dumps([event(json.dumps(request))]), json.dumps([event('{"reply":"done"}')])]
+
+        def attach(argv, path):
+            image.write_bytes(b"changed")
+            self.assertEqual(Path(path).read_bytes(), b"GIF89a")
+            return [*argv, path]
+
+        self.driver.attach = mock.Mock(side_effect=attach)
+        with mock.patch.object(step, "_child", side_effect=answers), mock.patch.object(picker, "owner"):
+            self.assertEqual(step.turn(self.driver, "go", self.reader, owner="Read screen.gif"), "a-1", self.err.getvalue())
+        self.driver.attach.assert_called_once()
+        self.assertFalse(Path(self.driver.attach.call_args.args[1]).exists())
+
+    def test_note_edits(self):
+        """Stale text, a checkout alias and a false citation cannot change a note or the source."""
+        root = Path(common.CONVEYOR_MAIN)
+        root.mkdir()
+        source = root / "state.md"
+        source.write_text("original")
+        folder = Path(common.FD)
+        (folder / "state.md").write_text("original")
+        (folder / "rules.md").symlink_to(source)
+        row = {"id": "example", "source": "prompt", "answer": "Ask first"}
+        (folder / "rulings.jsonl").write_text(json.dumps(row))
+        edits = [("state.md", "original", "updated note"), ("state.md", "original", "stale"),
+                 ("rules.md", "original", "Ask first ruling:example"), ("../project/state.md", "original", "bad"),
+                 ("owner-way.md", "", "Ask first ruling:missing"), ("owner-way.md", "", "Approve ruling:example"),
+                 ("owner-way.md", "", "Ask first ruling:example"), ("await-project.txt", "", "42"),
+                 ("await-project.txt", "", "-42"), ("await-project.txt", "", "1\n2")]
+        with mock.patch.object(picker, "_call", wraps=picker._call) as guards:
+            prompts = self.files([{"edit": {"path": p, "old": o, "new": n}} for p, o, n in edits])
+        self.assertEqual([c.args[0] for c in guards.call_args_list[:2]],
+                         ["hooks/dependency-addition-guard.sh", "hooks/ruling-cite-gate.sh"])
+        self.assertIn("exactly once", prompts[1])
+        self.assertIn("only the file name", prompts[3])
+        self.assertEqual((folder / "state.md").read_text(), "updated note")
+        self.assertTrue((folder / "rules.md").is_symlink())
+        self.assertEqual(source.read_text(), "original")
+        self.assertEqual((folder / "owner-way.md").read_text(), "Ask first ruling:example")
+        self.assertEqual((folder / "await-project.txt").read_text(), "42\n-42\n")
+        self.assertNotIn("updated note", (folder / "turns.jsonl").read_text())
+
+    def test_neighbor_ruling(self):
+        """A neighboring citation cannot authorize deleting a rule or replacing it with a copy."""
+        folder = Path(common.FD)
+        (folder / "rulings.jsonl").write_text("\n".join(
+            json.dumps({"id": key, "source": "prompt", "answer": key}) for key in "ABC"))
+        a, b, c = [f"{key} ruling:{key}\n" for key in "ABC"]
+        (folder / "rules.md").write_text(a + b)
+        (folder / "owner-way.md").write_text(a + b)
+        requests = [{"edit": {"path": path, "old": old, "new": new}} for path, old, new in (
+            ("rules.md", a, ""), ("owner-way.md", a, b), ("rules.md", a + b, b + b), ("rules.md", a, c))]
+        prompts = self.files(requests)
+        for prompt in prompts[:3]:
+            self.assertIn("Cannot edit", prompt)
+        self.assertEqual((folder / "rules.md").read_text(), c + b)
+        self.assertEqual((folder / "owner-way.md").read_text(), a + b)
+
+    def test_missing_answer(self):
+        """An incomplete ruling must not authorize a rule by converting a missing answer to text."""
+        folder = Path(common.FD)
+        (folder / "rulings.jsonl").write_text(json.dumps({"id": "example", "source": "ask"}))
+        self.files([{"edit": {"path": "rules.md", "old": "", "new": "- None ruling:example"}}])
+        self.assertFalse((folder / "rules.md").exists())
+
+    def test_partial_citation(self):
+        """Changing only the end of a ruling ID must not slip a fabricated citation into state."""
+        note = Path(common.FD, "state.md")
+        note.write_text("Keep ruling:example")
+        Path(common.FD, "rulings.jsonl").write_text(json.dumps({"id": "example", "source": "prompt", "answer": "Keep"}))
+        self.files([{"edit": {"path": "state.md", "old": "example", "new": "invented"}}])
+        self.assertEqual(note.read_text(), "Keep ruling:example")
+
+    def test_procedure_and_control(self):
+        """A procedure read stops at the next heading and manual paths cannot climb to controls."""
+        requests = [{"read": {"root": root, "path": path, "offset": 0, "length": 32768}} for root, path in (
+            ("procedures", "Filing an issue"), ("manual", "docs/../README.md"), ("D", "settings.json"))]
+        section, climb, control = self.files(requests)
+        self.assertIn("## Filing an issue", section)
+        self.assertNotIn("## A mockup issue", section)
+        self.assertIn("byte range", climb)
+        self.assertIn("byte range", control)
 
     def test_unsafe_write_never_logged(self):
         """A credential inside a proposed edit must not enter the log even on refusal."""

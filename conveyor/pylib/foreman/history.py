@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Terminal turns. All reads, settlements and writes run under claim.lock."""
+import hashlib
 import json
 import os
 import re
@@ -8,7 +9,7 @@ import tempfile
 import time
 
 from ..tables import dirflushed, flushed
-from . import common, common_claim, filing_plan, picker, step, stop
+from . import common, common_claim, files, filing_plan, picker, step, stop
 
 LIMIT = 16_777_216
 FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
@@ -24,6 +25,10 @@ def _request(data):
     if len(data) != 1 or next(iter(data)) not in ("act", "edit"):
         return False
     value = next(iter(data.values()))
+    if "edit" in data and isinstance(value, dict) and "sha256" in value:
+        return (value.keys() == {"path", "sha256"} and isinstance(value["path"], str)
+                and not SECRET.search(value["path"]) and isinstance(value["sha256"], str)
+                and bool(re.fullmatch("[0-9a-f]{64}", value["sha256"])))
     if isinstance(value, dict):
         if not value or not value.keys() <= {"command", "path", "repo", "issue", "action", "text", "old", "new"}:
             return False
@@ -57,6 +62,10 @@ def _valid(kind, data):
                 and data["status"] in ("returned", "done", "absent"))
     if kind == "request":
         return _request(data)
+    if kind == "read" and "root" in data:
+        return (data.keys() == {"root", "path", "size", "utc"}
+                and all(isinstance(data[k], str) and data[k] and not SECRET.search(data[k]) for k in ("root", "path"))
+                and type(data["size"]) is int and data["size"] >= 0 and type(data["utc"]) is int and data["utc"] > 0)
     if kind in ("read", "wake", "pick", "reply"):
         return data.keys() == {"text"} and isinstance(data["text"], str) and not SECRET.search(data["text"])
     return False
@@ -156,13 +165,17 @@ class History:
         if row["kind"] == "result":
             return (_valid("request", value) and _valid("result", data) and row["turn"] < data["call"] == row["seq"] - 1
                     and self._retain(dict(row, data=data), value))
+        if row["kind"] == "read" and isinstance(value, dict) and not data and _valid("read", value):
+            return self._retain(dict(row, data=value))
         if row["kind"] not in ("read", "wake") or data or not _valid(row["kind"], {"text": value}):
             return False
         return self._retain(dict(row, data={"text": value}))
 
     def _retain(self, row, request=None):
-        value = request or row["data"]["text"]
-        text = json.dumps(request) if request else value
+        value = request or row["data"].get("text", row["data"])
+        text = json.dumps(value) if isinstance(value, dict) else value
+        if row["kind"] == "read" and "root" in row["data"]:
+            text = json.dumps([value["root"], value["path"]])
         paths = text.split('"')
         if (row["kind"] == "wake" or re.search(r"\b(plan|drop|mockup)\b", text, re.IGNORECASE)
                 or any(filing_plan.MARKDOWN.search(p) or filing_plan.HTML.search(p) for p in paths)):
@@ -289,18 +302,34 @@ class History:
     def block(self, reason):
         raise Repair(reason)
 
+    def _write(self, reader, request):
+        key = json.dumps(request, sort_keys=True)
+        if key in self.sent:
+            return self.sent[key]
+        if "edit" in request:
+            value = request["edit"]
+            if SECRET.search(key):
+                raise step.Pause("Remove credentials from the edit.")
+            if not files.valid_edit(value):
+                return "Use path, old and new strings for one Foreman edit. Give only the file name in path."
+            receipt = {"path": value["path"], "sha256": hashlib.sha256(key.encode()).hexdigest()}
+            call = self._put("request", {"edit": receipt})
+            prompt = files.edit(value)
+        else:
+            call = self._put("request", request)
+            prompt = reader(request)
+        self._put("result", {"call": call["seq"], "status": "returned"})
+        self.sent[key] = prompt
+        return prompt
+
     def dispatch(self, reader, request):
         name, value = next(iter(request.items()))
         if name == "ask":
             return picker.open_question(self, value)
+        if name == "read":
+            return files.read(self, value)
         if name in ("act", "edit"):
-            key = json.dumps(request, sort_keys=True)
-            if key in self.sent:
-                return self.sent[key]
-            call = self._put("request", request)
-            prompt = reader(request)
-            self._put("result", {"call": call["seq"], "status": "returned"})
-            self.sent[key] = prompt
+            prompt = self._write(reader, request)
         else:
             text = value if isinstance(value, str) else json.dumps(value)
             if name == "reply":
