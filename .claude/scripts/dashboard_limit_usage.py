@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard_limit.py, run in its namespace (run_part()), not a module of its own: the times, the Claude
 # accounts and their usage readings, the usage history and the transcripts' request rows.
-import math  # dashboard_limit.py imports both; named here so a linter reading this file alone finds them
+import json
+import math  # dashboard_limit.py imports these; named here so a linter reading this file alone finds them
+import re
 import sys
 
 
@@ -94,6 +96,11 @@ def token(folder):
         return None
 
 
+def in_backoff(kept, now):
+    err, nxt = kept.get("error"), kept.get("next")
+    return isinstance(err, str) and err.startswith(globals()["RATE_LIMITED"]) and isinstance(nxt, (int, float)) and now < nxt
+
+
 def fetch(folder=None, cache_dir=None):
     # One read of the account for the token and the label: a switch while the request is out must not relabel it.
     # With a folder (the engine's: the account a project's cards use), that account's, never the one written last.
@@ -107,9 +114,8 @@ def fetch(folder=None, cache_dir=None):
     if cache_dir:
         now = time.time()
         cache, kept = account_cache(cache_dir, account["folder"])
-        err = kept.get("error") if isinstance(kept.get("error"), str) else ""
-        if err.startswith(RATE_LIMITED) and isinstance(kept.get("next"), (int, float)) and now < kept["next"]:
-            err = re.sub(r"; retry after [0-9]+ s$", "", err)
+        if in_backoff(kept, now):
+            err = re.sub(r"; retry after [0-9]+ s$", "", kept["error"])
             # Rounded down, never to 0 (dashboard.sh reads 0 as no wait named): cached() adds it to NOW, the whole
             # second the collect began in, so the kept retry-at is never past the deadline's own second.
             print(f"{err}; retry after {max(1, math.floor(kept['next'] - now))} s", file=sys.stderr)
@@ -336,8 +342,7 @@ def note(cache, kept, now, body, why):
         err, nxt = kept.get("error"), kept.get("next")
         limited = globals()["RATE_LIMITED"]  # dashboard_limit.py's, run in this namespace: globals() names it for a linter
         mine = isinstance(new["error"], str) and new["error"].startswith(limited)
-        if isinstance(err, str) and err.startswith(limited) and isinstance(nxt, (int, float)) and nxt > now \
-                and (nxt > new["next"] or not mine):
+        if in_backoff(kept, now) and (nxt > new["next"] or not mine):
             new.update(next=nxt, error=err)
         tmp = "%s.%d" % (cache, os.getpid())
         with open(tmp, "w") as f:
@@ -367,19 +372,39 @@ def record(history_path, at, pct, now, folder=None):
     A row carries the config folder of the account it was read for; Codex's rows carry none. Other accounts'
     rows are kept as they are. Returns this account's rows.
     """
-    rows = _history_rows(history_path)
-    mine = [r for r in rows if r[2] == folder]
-    if mine and mine[-1][0] >= at:
-        return [r[:2] for r in mine]
-    rows = sorted([r for r in rows if r[0] >= now - HISTORY_KEEP] + [(at, pct, folder)], key=lambda r: (r[0], r[1], r[2] or ""))
-    tmp = f"{history_path}.{os.getpid()}"
-    with open(tmp, "w") as f:
-        f.writelines(json.dumps({"at": iso(a), "pct": p, **({"folder": fo} if fo is not None else {})}) + "\n" for a, p, fo in rows)
-    os.replace(tmp, history_path)
+    rows = _record(history_path, at, pct, now, folder, None)
     return [r[:2] for r in rows if r[2] == folder]
 
 
-def _history_rows(path):
+def record_five_hour(history_path, at, pct, resets_at, now, folder=None):
+    """Record a five-hour sample with its reset time in epoch seconds."""
+    if resets_at is not None:
+        _record(history_path, at, pct, now, folder, resets_at)
+
+
+def _record(history_path, at, pct, now, folder, resets_at):
+    rows = _history_rows(history_path, five_hour=resets_at is not None)
+    cutoff = now - globals()["HISTORY_KEEP"]
+    kept = [r for r in rows if r[0] >= cutoff]
+    if at >= cutoff and not any(r[2] == folder and r[0] >= at for r in reversed(kept)):
+        kept.append((at, pct, folder, resets_at))
+        kept.sort(key=lambda r: r[0])
+    elif len(kept) == len(rows):
+        return rows
+    tmp = f"{history_path}.{os.getpid()}"
+    with globals()["private_open"](tmp) as f:
+        for a, p, fo, reset in kept:
+            row = {"at": iso(a), "pct": p}
+            if reset is not None:
+                row["resetsAt"] = iso(reset)
+            if fo is not None:
+                row["folder"] = fo
+            f.write(json.dumps(row) + "\n")
+    os.replace(tmp, history_path)
+    return kept
+
+
+def _history_rows(path, five_hour=False):
     rows = []
     try:
         with open(path) as f:
@@ -389,11 +414,19 @@ def _history_rows(path):
                     a, p = epoch(r["at"]), r["pct"]
                 except (ValueError, KeyError, TypeError):
                     continue
+                reset = epoch(r.get("resetsAt")) if five_hour else None
+                if five_hour and reset is None:
+                    continue
                 if a is not None and isinstance(p, (int, float)):
-                    rows.append((a, p, r.get("folder") if isinstance(r.get("folder"), str) else None))
+                    rows.append((a, p, r.get("folder") if isinstance(r.get("folder"), str) else None, reset))
     except OSError:
         pass
     return sorted(rows, key=lambda r: (r[0], r[1], r[2] or ""))
+
+
+def read_five_hour_history(path, folder=None):
+    """(time, pct, reset) rows for one folder, or untagged rows when folder is None."""
+    return [(a, p, reset) for a, p, fo, reset in _history_rows(path, five_hour=True) if fo == folder]
 
 
 def read_history(path, folder=None):

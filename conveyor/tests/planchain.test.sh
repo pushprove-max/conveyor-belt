@@ -44,7 +44,7 @@ esac
 m=${p##*$'## The owner\n\n'}
 case $m in
   'Give me the choices.'*) cat "$STUB/pl-ans-decision" ;;
-  Draw*) printf 'Here is the page.\n<html>\n<body>\n<button>Start</button>\n<p>%s</p>\n</body></html>\n' "${m%%$'\n'*}" ;;
+  Draw*) touch "$STUB/pl-read"; printf '<!-- From: a.txt -->\n<html>\n<body>\n<button>Start</button>\n<p>%s</p>\n</body></html>\n' "${m%%$'\n'*}" ;;
   'Write the plan and its issues'*) cat "$STUB/pl-ans-draft" ;;
   *) echo 'Noted.' ;;
 esac
@@ -81,8 +81,12 @@ t_planchain() {
   local l out
   pc_setup
   pc_front 1
+  # A slow draft lookup used to block launches on every plan. Try the shared index lock during the lookup.
+  printf '%s\n' "flock -n '$ST/plans/index.lock' true && touch '$STUB/free'" > "$STUB/newest-cmd"
   loop plan draft "$PCID" || fail "plan draft failed"
   pl_wait "$PCID" 'done'
+  [ -e "$STUB/free" ] || fail "draft lookup held the plans index lock"
+  rm -f "$STUB/newest-cmd"
   l=$(pc_list "$PCID")
   [ "$(jq -c '[(.decisions | map(.chosen)), .batchFresh, (.batch | length)]' <<<"$l")" = '[["B","A"],true,3]' ] \
     || fail "the draft did not save a fresh batch of 3 issues, with the picks B and A kept: $(jq -c '[.decisions, .batchFresh, .batch]' <<<"$l")"
@@ -227,7 +231,8 @@ t_planchainmockpick() {
   printf '<html><body><p>page %s</p></body></html>\n' one > "$T/$CASE/v1" && printf '<html><body><p>page %s</p></body></html>\n' two > "$T/$CASE/v2" \
     || fail "the pages could not be written"
   pc_mocks "$T/$CASE/v1" "$T/$CASE/v2"
-  printf '<html><body><p>page one, larger</p></body></html>\n' > "$STUB/pl-answer" \
+  touch "$STUB/pl-read"
+  printf '<!-- From: a.txt --><html><body><p>page one, larger</p></body></html>\n' > "$STUB/pl-answer" \
     && printf 'Update mockup v1 (Desktop, light theme) from these open pins:\n- #1 on "page one": make it larger\n' > "$T/$CASE/pins" || fail "the turn could not be written"
   loop plan mockup "$PCID" "$T/$CASE/pins" || fail "plan mockup failed"
   pl_wait "$PCID" 'done'

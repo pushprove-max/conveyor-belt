@@ -15,7 +15,7 @@
 # upnext() is that order as a list, every qualifying issue with no card: pick takes its first, the snapshot shows its
 # first ten.
 # The control record comes on top of all that. Each such issue gets hold (the record holds it) and rule (the
-# rule that excludes it: an area label never built, "follow-ups", its priority, or "the weekly limit guard" while an
+# rule that excludes it: an area label never built, "follow-ups", its priority, or the usage guard while an
 # account of the seats the record keeps for it is at the guard (cardheld()); null for none); those are left out
 # of the list unless it is asked for whole (`all`, the snapshot's). The issues of the order list come first, in its
 # order, then the order above. pick takes nothing at all unless the loop is running (state, above): it is handed the
@@ -68,7 +68,7 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
   # Board's order all leave them out, so none of them names an issue the loop will not start.
   # None held starts no jq to write the empty list (#1542). The list goes to jq as a file, not an argument: a big list
   # (bodies included) is over the argument limit, and a jq that does not start must stop the pick, not read as none held.
-  gd=$(jq -r --slurpfile i <(printf '%s' "$1") 'select(.guard != null) | .cards // {} | keys[] | select(tonumber? | IN($i[0][].number))' <<<"$c" \
+  gd=$(jq -r --slurpfile i <(printf '%s' "$1") 'select((.guard // .guard5h) != null) | .cards // {} | keys[] | select(tonumber? | IN($i[0][].number))' <<<"$c" \
     | while read -r n; do ! cardheld "$c" "$n" || echo "$n"; done) || return 1
   [ -z "$gd" ] && gd='[]' || gd=$(jq -cs . <<<"$gd") || return 1
   # Read first, one after the other: a read that fails stops the pick (a process substitution's failure is not
@@ -189,12 +189,12 @@ roomed() { # <machine settings>; under the machine lock: prints why not, else ta
 }
 # Whether the card of issue <n> is held by the guard on the seats the record keeps for that issue (`control card`):
 # an account they use (SEATCARD=<n> guardread, from its newest reading: the loop asked for it before the lock) is at
-# the guard. Only that issue's card waits (upnext()'s rule "the weekly limit guard"); the queue goes on. An issue with
+# the guard. Only that issue's card waits; the queue goes on. An issue with
 # no seats of its own is never held here:
 # the loop's guard reads the project's seats.
 cardheld() { # <control record> <issue>
-  jq -e --arg n "$2" '.guard != null and (.cards // {} | has($n))' <<<"${1:-null}" >/dev/null 2>&1 || return 1
-  [ "$(state "$(pauselift "$1")" "$(SEATCARD=$2 guardread "$1" | jq -r '.pct // empty')")" = "paused by guard" ] # a pause a red release lifts (pauselift(), lib/relfix.sh) holds its fix cards to their seats' guard
+  jq -e --arg n "$2" '(.guard // .guard5h) != null and (.cards // {} | has($n))' <<<"${1:-null}" >/dev/null 2>&1 || return 1
+  [ "$(state "$(pauselift "$1")" "$(SEATCARD=$2 guardread "$1")")" = "paused by guard" ] # a pause a red release lifts (pauselift(), lib/relfix.sh) holds its fix cards to their seats' guard
 }
 # With the cap reached and no commit from run.sh redfix(): the test files the loop's own cards that wait for main (live
 # mainWait, its cases `<file>: <name>` or a file) fail on, as a json list, when a card with no GitHub issue about one of
@@ -674,9 +674,8 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
 # an open-issues file as asked() gives it and a state folder (its card records, retried file, control record, landed
 # list, ended list, weekly limit readings and count of the cards blocked in a row; a file it lacks is read as the loop
 # starts it, empty). While that count holds the picks (blocknow(), lib/blockrun.sh), as pickrun() reads it, no issue,
-# paused or running. The guard is applied to the folder's newest
-# reading as the loop applies it (lastpct): one older than LIMIT_OLD is no reading, else the dry pick would hold an
-# issue the loop then picks; no new reading is asked for. It writes nothing, there or anywhere: no lock, no check mark, no hold of adopt() or edited() saved (the
+# paused or running. The guard applies each window's reset to the folder's newest readings as the loop does.
+# No new reading is asked for. It writes nothing, there or anywhere: no lock, no check mark, no hold of adopt() or edited() saved (the
 # record is read with them) and no card. Prints the issue number, or nothing when pick would take none. The release
 # limit (rellimit()) is applied as the pick applies it, from the project's release record, the folder's records and
 # its Tests page's cards (testactions/cards.json), with no write: while a release runs, no issue.
@@ -693,7 +692,7 @@ drypick() { # <open issues file> <state folder>
   bad=$(head -n "$w" "$READ" | reccheck) || return 1
   c=$(ctl) && c=$(adopted "$c" "$issues") && c=$(edited "$c" "$issues") && [ -n "$c" ] || return 1
   [ -z "$(blocknow "$c")" ] || return 0 # as pickrun() holds every pick, paused or running, while the count is at the rule blockrun
-  c=$(pauselift "$c") && [ "$(state "$c" "$(guardread "$c" | jq -r '.pct // empty')")" = running ] || return 0 # as pickrun() lifts a pause for a red release's fix cards
+  c=$(pauselift "$c") && [ "$(state "$c" "$(guardread "$c")")" = running ] || return 0 # as pickrun() lifts a pause for a red release's fix cards
   RELONLY=$(READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) rellimit "$issues") || return 1
   READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
 }

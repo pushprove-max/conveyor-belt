@@ -39,7 +39,8 @@
     const raw = obj(p) && Array.isArray(p.mockups) ? p.mockups : [], seen = new Set(), list = [];
     raw.forEach((v) => {
       if (!obj(v) || typeof v.name !== 'string' || !NAME.test(v.name) || typeof v.sha256 !== 'string' || !SHA.test(v.sha256) || seen.has(v.name)) return;
-      seen.add(v.name); list.push({ name: v.name, digest: v.sha256 });
+      const from = Array.isArray(v.from) ? v.from.filter((s) => typeof s === 'string' && s.trim()) : [];
+      seen.add(v.name); list.push({ name: v.name, digest: v.sha256, ...(from.length ? { from } : {}) });
     });
     return { list, bad: raw.length - list.length };
   }
@@ -138,21 +139,18 @@
     if (at >= 0) { put.known = put.known.slice(at); return; }
     put.known = [text];
     const undone = (m) => { const u = st.undid.get(m.id); return !!u && u.to === canon([m]) && (u.made <= put.kept || put.lost.has(u.made)); };
-    const pins = put.fail || mine ? merge(base, st.pins, host, st.seq, undone) : host;
+    const pins = put.fail || mine ? merge(base, st, host, undone) : host;
     Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
     if (!pins.some((p) => p.id === st.active)) st.active = '';
     sayDropped(st, old, base, host);
   }
-  // What the new pins of lab st dropped of old said: an edit or reply closed on a deleted pin (closeGone()), else the
-  // first Undo the merge gave way to (lostSaid(), droppedSaid()), in st.said; each such Undo is kept in st.dropped too, as
-  // the next message (a Save's) replaces st.said, and the lab holds no other copy of its texts.
+  // Keep dropped Undo texts in their own boxes so they do not replace a save refusal in st.said.
   function sayDropped(st, old, base, host) {
-    const said = st.said, lost = lostSaid(st, old, base, host);
+    const lost = lostSaid(st, old, base, host);
     closeGone(st, old);
     if (!lost.length) return;
     st.dropped.push(...lost);
     if (st.keep) st.keep(st.dropped);
-    if (st.said === said) st.said = droppedSaid(lost[0]);
   }
   // st.dropped through a reload of the page (the Board reloads itself on a new version when idle: app-feed.js newView):
   // st.keep, set at the lab's first draw (el()), keeps it in what a reload keeps (ctx.keep: this tab only), and that
@@ -168,9 +166,6 @@
     if (Array.isArray(was) && was.every(droppedOk)) st.dropped.unshift(...was);
     st.keep = (list) => { st.unkept = !ctx.keep('draft', name, list); ctx.holdReload(name, st.unkept); };
   }
-  // The message of a dropped Undo d of lostSaid(): its head, with its text when it has one alone. The page draws a
-  // message that is one of these as the box of st.dropped that holds it (el(), droppedEl()), so it is not shown twice.
-  const droppedSaid = (d) => (d.texts.length === 1 ? `${d.head} ${d.texts[0]}` : d.head);
   // What the merge of lab st dropped of old, its pins before, that only a lost PUT may have kept: each pin Undo put
   // back of a change sent only in a PUT whose answer was lost (put.lost, not put.kept), which the merge gave way to host
   // (another tab deleted or changed it), as { head, texts }: head says why, texts are the note and replies it holds that
@@ -215,7 +210,8 @@
   // gives way there too, and hostPins() keeps the text it held in st.dropped (lostSaid()). A pin Undo put back of a change the host refused or was never sent (also one sent offline, or
   // only in a lost PUT sent after the Undo), and a pin changed again after Undo, are changes of mine as any other. Bug:
   // with each change up to a lost PUT's number counted as taken, the merge dropped a reply the host never got.
-  function merge(base, mine, theirs, seq, undone) {
+  function merge(base, st, theirs, undone) {
+    const { pins: mine, seq } = st;
     const key = (p) => canon([p]), was = new Map(base.map((p) => [p.id, key(p)])), ours = new Map(mine.map((p) => [p.id, p]));
     const out = [], host = new Map(theirs.map((p) => [p.id, p]));
     theirs.forEach((t) => {
@@ -227,7 +223,14 @@
       const b = was.get(m.id), t = host.get(m.id);
       if (key(m) === b || (b !== undefined && undone(m))) return;  // not changed here, or Undo of a change the host took
       if (!t) out.push(m);  // added here, or changed here and deleted there
-      else if (key(t) !== b && key(t) !== key(m)) { next += 1; out.push(Object.assign({}, m, { num: next, id: `pin-${next}` })); }
+      else if (key(t) !== b && key(t) !== key(m)) {
+        next += 1;
+        const id = `pin-${next}`;
+        out.push({ ...m, num: next, id });
+        if (st.active === m.id) st.active = id;
+        if (st.draft && st.draft.editId === m.id) st.draft.editId = id;
+        if (st.reply && st.reply.id === m.id) st.reply.id = id;
+      }
     });
     return out;
   }
@@ -477,7 +480,7 @@
     window.setTimeout(() => { if (gen === put.gen) { put.waiting = false; send(); } }, KEEP_MS);
   }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
-  // The mean cost of a run beside Update, from the plan or its saved talk.
+  // The mean cost beside each mockup action, from the plan or its saved talk.
   function sendText(ctx, messages, p) {
     const u = window.PLAN_DEC.moreUsd(messages, p);
     return window.PLAN_REVIEW.estWords(ctx, u);
@@ -516,7 +519,7 @@
     }
   }
   // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
-  // its id), iterate(message, count) (a planner turn armed in the bar), pick(n) (stage n opened: Back to decisions),
+  // its id), armNewest (a planner turn armed in the bar), pick(n) (stage n opened: Back to decisions),
   // read() (the plan list read again: a promise of the read, {list, failed}, once it ends)} (plan-page.js's).
   function choices(h, pick, create, busy) {
     const row = h('div', 'plan-dec-btns');
@@ -524,20 +527,22 @@
       btn(h, 'Choose options', 'btn', 'plan-mock-back', () => pick(2)));
     return row;
   }
-  function heading(h, sec, list, bad) {
+  function heading(h, sec, list, bad, creating) {
     const top = h('div', 'mock-pins-head');
     top.append(h('h3', 'board-head', list.length ? 'Mockup' : 'Mockup · optional'));
     sec.append(top);
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
+    if (creating) sec.append(h('p', 'board-from', 'The mockup is being created. It shows here when the run ends.'));
     return top;
   }
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
     keepDropped(ctx, api, st);
-    const top = heading(h, sec, list, bad);
+    const top = heading(h, sec, list, bad, api.creating);
+    if (api.creating && !list.length) return sec;
     const review = btn(h, 'Draft & review →', 'btn btn-primary', 'plan-mock-review', () => api.pick(4));
-    const { v, vp, here, open } = inView(list, st);
+    const view = inView(list, st), { v, vp, here } = view;
     if (!v) {
       const row = choices(h, api.pick, api.create, api.busy);
       row.append(review);
@@ -549,8 +554,9 @@
     // the server's error page, not the text of v.digest.
     const doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
     sec.append(toolbar(h, ctx, api, st, list, v, vp, tool, pinnable));
+    if (v.from) sec.append(ctx.text.fill(h('p', 'board-from'), `Started from: ${v.from.join(', ')}`, '', new Set(), 'why'));
     if (st.draft) sec.append(composer(h, ctx, st, api, v, doc));
-    if (st.said && !st.dropped.some((d) => droppedSaid(d) === st.said)) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
+    if (st.said) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
     sec.append(...st.dropped.map((d) => droppedEl(h, ctx, d)));
     if (st.unkept && st.dropped.length) sec.append(h('p', 'board-from mock-said mock-unkept', 'This browser tab could not store these texts, so a reload of the page loses them. Copy each text now. The Board loads a new version only when you click Reload two times.'));
     if (vp[3] && doc.failed) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), `The Board could not read ${v.name} (${doc.failed}): it may have been saved again. No pin or box can be put on it until the Board reads the plan again.`, '', new Set(), 'why'));
@@ -560,7 +566,7 @@
     head.append(h('strong', null, `Pins on ${v.name} (${vp[1]}, ${st.theme})`), btn(h, 'Back to decisions', 'btn btn-sm btn-quiet', 'plan-mock-back', () => api.pick(2)));
     side.append(head);
     if (!vp[3]) side.append(h('p', 'board-from', '768px is a preview: pins are kept at 1280px and 390px.'));
-    else if (!here.length) side.append(h('p', 'board-from', 'No pins on this version, width and theme.'));
+    else if (!here.length) side.append(h('p', 'board-from', 'No pins on this version, width and theme. Use Pin or Box to mark a control, or Ask for a change.'));
     here.forEach((p) => side.append(pinCard(h, ctx, st, api, p)));
     otherPins(h, side, st, here, list, api);
     if (st.undo) {
@@ -570,14 +576,48 @@
       }));
       side.append(row);
     }
-    const n = open.length, msg = open.map((p) => `#${p.num} ${where(p)}${p.kind === 'box' ? ` ${Math.round(p.w)}% x ${Math.round(p.h)}%` : ''}: ${p.note}${p.replies.map((r) => `\n  Reply: ${r}`).join('')}`).join('\n');
-    const send = btn(h, `Update from ${n} open pins`, 'btn btn-primary', 'plan-pins-send',
-      () => api.iterate(`Update mockup ${v.name} (${vp[1]}, ${st.theme} theme) from these open pins:\n${msg}`, n), api.busy || !n);
-    const estimate = h('span', 'board-from', sendText(ctx, (api.dr.talk[api.plan.id] || {}).messages, api.plan));
-    estimate.id = 'plan-pins-estimate';
-    top.append(send, estimate, review);
+    actions(h, ctx, api, st, view, top, review, sec);
     sec.append(grid);
     return sec;
+  }
+  function actions(h, ctx, api, st, { v, vp, open }, top, review, sec) {
+    const n = open.length, msg = open.map((p) => `#${p.num} ${where(p)}${p.kind === 'box' ? ` ${Math.round(p.w)}% x ${Math.round(p.h)}%` : ''}: ${p.note}${p.replies.map((r) => `\n  Reply: ${r}`).join('')}`).join('\n');
+    const target = `Update mockup ${v.name} (${vp[1]}, ${st.theme} theme)`;
+    const pins = n ? ` from these open pins:\n${msg}` : '';
+    const iterate = (message, request, change) => api.armNewest('mockup', { message },
+      `Ask the planner of plan ${api.plan.id} to ${request}`, { change });
+    const price = sendText(ctx, (api.dr.talk[api.plan.id] || {}).messages, api.plan);
+    const cost = () => h('span', 'board-from mock-estimate', price);
+    if (n) {
+      const estimate = cost();
+      estimate.id = 'plan-pins-estimate';
+      top.append(btn(h, `Update from ${n} open pins`, 'btn btn-primary', 'plan-pins-send',
+        () => iterate(target + pins, `update its mockup from ${n} open pin${n === 1 ? '' : 's'}`), api.busy), estimate);
+    }
+    top.append(btn(h, 'Make it again', 'btn', 'plan-mock-again',
+      () => iterate(`Version ${v.name} was refused as a whole. Do not start from it.`, `make the mockup again without using ${v.name}`), api.busy), cost(),
+      btn(h, 'Ask for a change', 'btn', 'plan-mock-change', () => {
+        st.change ||= { text: '' };
+        api.paint();
+        quiet('plan-change-text');
+      }, api.busy), cost(), review);
+    if (st.change?.run <= api.plan.run && !api.creating) st.change = null;
+    if (st.change) {
+      const row = h('div', 'plan-dec-btns'), field = h('textarea', 'field mock-text');
+      field.id = 'plan-change-text';
+      field.placeholder = 'What should change in this mockup?';
+      field.setAttribute('aria-label', field.placeholder);
+      field.value = st.change.text;
+      field.disabled = api.busy;
+      const send = btn(h, 'Send', 'btn btn-primary', 'plan-change-send',
+        () => iterate(`${target}${pins}\n${field.value}`, `change mockup ${v.name}`, st.change), api.busy || !field.value.trim());
+      field.addEventListener('input', () => {
+        st.change = { text: field.value };
+        send.disabled = api.busy || !field.value.trim();
+      });
+      row.append(field, send);
+      sec.append(row);
+    }
   }
   // The frame canvas() draws, st.frame: {was, the frame kept from the draw before, or null; kept, that frame or a new
   // one}, by the rule above canvas().
@@ -805,13 +845,14 @@
       else if (was) keep(d.text.trim(), controls());
       else saveNew(st, d, v, served, () => frameCheck(api, v, true), () => keep(d.text.trim(), controls()), refuse, empty);
     };
+    const saveButton = btn(h, 'Save', 'btn btn-primary', 'plan-pin-save', save);
     [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+      if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveButton.click(); }
     }));
     box.append(t, lab, a);
     if (d.why) box.append(h('p', 'board-from mock-why', d.why));
     const row = h('div', 'plan-dec-btns');
-    row.append(btn(h, 'Close', 'btn btn-quiet', 'plan-pin-close', cancel), btn(h, 'Cancel', 'btn btn-quiet', 'plan-pin-cancel', cancel), btn(h, 'Save', 'btn btn-primary', 'plan-pin-save', save));
+    row.append(btn(h, 'Close', 'btn btn-quiet', 'plan-pin-close', cancel), btn(h, 'Cancel', 'btn btn-quiet', 'plan-pin-cancel', cancel), saveButton);
     box.append(row);
     return box;
   }
@@ -828,8 +869,9 @@
       st.draft = { kind: p.kind, x: p.x, y: p.y, w: p.w, h: p.h, editId: p.id, text: p.note, anchor: p.control, why: '' };
       st.reply = null; api.paint(); quiet('plan-pin-text');
     }), btn(h, 'Delete', 'btn btn-quiet', `plan-pin-del-${p.id}`, () => {
-      change(st, api, `Deleted pin #${p.num}.`, () => { st.pins = st.pins.filter((x) => x.id !== p.id); });
       if (st.draft && st.draft.editId === p.id) st.draft = null;
+      if (st.reply && st.reply.id === p.id) st.reply = null;
+      change(st, api, `Deleted pin #${p.num}.`, () => { st.pins = st.pins.filter((x) => x.id !== p.id); });
       api.paint(); quiet('plan-pin-undo');
     }), btn(h, 'Reply', 'btn btn-quiet', `plan-pin-reply-${p.id}`, () => { st.reply = { id: p.id, text: '' }; api.paint(); quiet('plan-reply-text'); }),
     btn(h, p.status === 'open' ? 'Mark addressed' : 'Reopen', 'btn btn-quiet', `plan-pin-stat-${p.id}`, () => {
@@ -852,9 +894,10 @@
       change(st, api, `Replied to pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).replies.push(text); });
       st.reply = null; api.paint(); quiet(`plan-pin-reply-${p.id}`);
     };
-    t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
+    const saveButton = btn(h, 'Save', 'btn btn-primary', 'plan-reply-save', save);
+    t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveButton.click(); } });
     const row = h('div', 'plan-dec-btns');
-    row.append(btn(h, 'Close', 'btn btn-quiet', 'plan-reply-close', cancel), btn(h, 'Cancel', 'btn btn-quiet', 'plan-reply-cancel', cancel), btn(h, 'Save', 'btn btn-primary', 'plan-reply-save', save));
+    row.append(btn(h, 'Close', 'btn btn-quiet', 'plan-reply-close', cancel), btn(h, 'Cancel', 'btn btn-quiet', 'plan-reply-cancel', cancel), saveButton);
     box.append(t, row);
     return box;
   }

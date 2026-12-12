@@ -210,7 +210,7 @@ snapask() { # <since> [nowait]
     prsync
     hostclis due >/dev/null 2>&1 || :
     local c CTL_V; if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
-    [ "$(jq -r .guard <<<"$c" 2>/dev/null)" = null ] || guardread "$c" ask > /dev/null 2>&1 || :
+    [ "$(jq -r '(.guard // .guard5h)' <<<"$c" 2>/dev/null)" = null ] || guardread "$c" ask > /dev/null 2>&1 || :
   ) 9>>"$SNAPGH.lock"
 }
 # One build (under the lock), put in place by a rename and dated when it began (KEPT.at, kept: one build at a time

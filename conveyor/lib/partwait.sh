@@ -44,8 +44,11 @@ partshut() { # <the record's cards json> <the card lines read, one a line>
   done <<<"$w"
   printf '%s' "$rec"
 }
+partfreed() { # <card>
+  echo "conveyor: card $1 no longer waits on a shut sibling and is given back" >&2
+}
 # Under the record's lock (testpick()), before partshut(), with the card records read: each part blocked waiting on a
-# sibling (partshut()) whose sibling has landed since, by its own card or by one its entry took after it (a branch
+# sibling (partshut()) now done (TADONE), by its own card or by one its entry took after it (a branch
 # landed by hand as the sibling: `land-branch`, slicetake(), lib/lane.sh), is given back (retry()), so this turn's pick
 # can take it: no retry of the sibling comes to give it back. With [look] (testpick() asked to look only, outside the
 # lock), none is given back, but each is read as given back, as the pick under the lock would read it. Prints the card
@@ -67,8 +70,8 @@ partfree() { # <the record's cards json> <the card lines read, one a line> [look
     | .waitsOn as $d | select($landed[(first($r[] | . as $e | select($d | IN($e.id, $e.card, ($e.was // [])[]))) | .card) // $d] != null) | $c') \
     || { echo "conveyor: the cards blocked on a shut sibling could not be read; they stay blocked" >&2; printf '%s' "$2"; return 0; }
   for c in $f; do
-    if [ -n "${3:-}" ] || DEPBACK=1 retry "$c" > /dev/null; then b+=("$c"); [ -n "${3:-}" ] || echo "conveyor: card $c waited on a shut sibling, which has landed since: it is given back" >&2
-    else echo "conveyor: card $c waits on a sibling that has landed, but could not be given back; retry it with \`conveyor.sh retry $c\`" >&2; fi
+    if [ -n "${3:-}" ] || DEPBACK=1 retry "$c" > /dev/null; then b+=("$c"); [ -n "${3:-}" ] || partfreed "$c"
+    else echo "conveyor: the sibling is done but card $c could not be given back. Retry it with \`conveyor.sh retry $c\`" >&2; fi
   done
   [ ${#b[@]} != 0 ] && f=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]) | not)' "${b[@]}" <<<"$2") || f=$2
   printf '%s' "$f"

@@ -170,9 +170,10 @@
   It then says why and exits 2.
 - `conveyor.sh shut <card id> --moved` drops a split part whose work you moved out of its issue, for example to a
   later card. The part must be blocked or shut. It is closed as not built and does not count as landed. The next turn
-  picks each part whose `Depends on:` line names it, and a part that waits on it blocked is given back. The comment
-  that closes the umbrella names the part as moved out and not built. Use `--done` only when main already has the
-  part's work. `--moved` refuses the same cards as `--done`, and also a part that you already dropped.
+  picks each part whose `Depends on:` line names it. The pick log says which blocked cards no longer wait on the
+  part and are given back. The comment that closes the umbrella names the part as moved out and not built.
+  Use `--done` only when main already has the part's work. `--moved` refuses the same cards as `--done`, and also
+  a part that you already dropped.
   `conveyor.sh retry` refuses a part that you dropped.
 - `conveyor.sh part <card id> amend --done-when <file>` replaces the Done-when items of a split part, for example
   when the owner picks a new way to check a part that is blocked. Put one item on each line of the file, as
@@ -258,6 +259,9 @@
   <parent> --new ...` refuses a body with no `## Done when` section before it runs the command: it names the part, ends
   with exit 2, and files no part. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
+- `conveyor.sh control guard-5h <1-100|off>` sets the five-hour Claude usage guard. For example,
+  `conveyor.sh control guard-5h 80` pauses new picks at 80% even if the weekly guard is off.
+  Use `conveyor.sh control guard-5h off` to turn it off. Set the weekly guard with `conveyor.sh control guard <1-100|off>`.
 - `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control. When an action
   succeeds, it prints one line on stdout, `conveyor: control <action> <arguments>: saved`, and exits 0: for example,
@@ -674,16 +678,13 @@ Tests:
   boundary: a builder can read the state folder, and the pilot only marks that read.
 - `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
 - `hidden drop <issue>` deletes the issue's hidden test files.
-- `shots <mockup.html> <page.html> [--data <snapshot.json>] [--mockup-click <label>]...` takes pictures of a mockup and of a page in a browser,
+- `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
   to show spacing, colour and wrapping. Run it in a card's worktree. It writes PNG files to `<worktree>.shots/`,
   beside the worktree: the mockup and the page, each 1280, 660 and 390 CSS pixels wide and the full page up to 6,000 pixels
   high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its Plan stage
   buttons or tabs opens, as `mockup-<n>-<width>.png` for the nth view. When a stage is locked until a plan opens, `shots`
   first clicks the first button that unlocks it, such as **Open interactive example**. For each of these views, a line
-  on stderr names the clicks that opened it. To choose the views yourself, give `--mockup-click` with the text of a
-  button, link or tab, once for each click, in order. The labels are as `mockup-diff.mjs --mockup-click` takes them.
-  After the nth click, the mockup gets three more pictures, `mockup-<n>-<width>.png`. When a label names no control of
-  the mockup, the run ends 1. When the plugin copy cannot load `jsdom`, `shots` with no `--mockup-click` shows the
+  on stderr names the clicks that opened it. When the plugin copy cannot load `jsdom`, `shots` shows the
   mockup's file with its scripts off and no other view, and says so on stderr. The page can have an address part (`index.html?tab=rules`). When that part has no
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
   Give `dock=open` (`index.html?dock=open`) to picture the dock. A page with no dock ignores the part. `--data` gives the
@@ -1006,7 +1007,11 @@ Plans:
   change it there. Both commands need the current revision. Wait for runs and reviews to end and finish any filing first.
   Conveyor keeps the files, costs and issue numbers. It sets `deletedAt` to the UTC time on delete and to `null` on restore.
 - `plan list` prints active plans as a JSON array, newest first, with what each one spent. Use `plan list --all`
-  to include Trash and read the revision for a restore. A plan's `runUsd` is
+  to include Trash and read the revision for a restore.
+  While a run or review is in progress, `live` gives its number (`run`), `kind` (`start`, `chat`, `mockup` or
+  `review`) and start time (`startedAt`). `alive` is false if the runner has gone. `lastOutputAt` gives the last
+  write to the output file. `usd` gives the cost so far. Each is `null` until Conveyor can read it.
+  A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
   the first line of the first message you sent to the plan, 80 characters at most. If you rename the plan,
   `plan list` also returns `name`. The Board shows `name` in place of `title`. Its `ground` is the grounding

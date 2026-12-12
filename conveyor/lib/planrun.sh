@@ -10,8 +10,8 @@
 #   <id>/lock           the plan's own lock, taken second.
 #   <id>/plan.json      its record, each write to a new file then moved over it (plansave()): {id, planRev (1 at the
 #                       start, one more at each write), cli, model, effort, planusd (its cap in dollars), state (running,
-#                       done, stopped, failed or timed out), run (the number of its last run), pid and pstart (its live
-#                       runner), created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
+#                       done, stopped, failed, refused or timed out), run (the number of its last run), pid and pstart (its live
+#                       runner), kind and startedAt of that run, created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
 #                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
 #                       mockup: the newest mockup version or null}, at the start of that turn, before its prompt is
 #                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
@@ -22,7 +22,7 @@
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
 #                       decision block of the answer not saved, plandecsave()), text, time}, and on an assistant line
 #                       usd (the run's spend, planfinish(); none on a line written before it was added) and mockup:
-#                       the version its mockup turn saved, or null (planline()).
+#                       the version its mockup turn saved, or null (planline()). A generated version keeps its sha256 and from paths here.
 #   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort}
 #                       (and sharedAccount: true when the run spends the cards' Claude account, plango()),
 #                       {run, kind: text, time, text} as the model writes, {run, kind: saved, time, artifact} and
@@ -56,7 +56,13 @@ PLANDECJQ=$(<"$CODE/jq/plandecision.jq")
 PLANDECTURN=12
 PLANDECMAX=20
 PLANDECBYTES=16384
-PLANMOCKUPS=10           # the mockup versions a plan keeps (planmocksave())
+PLANMOCKASK="Make the mockup from the plan's current decisions.
+1. Find the page or screen the plan changes in this checkout, including its markup, stylesheets and the code that draws it.
+2. Read those files.
+3. Show the page as it is today with only the plan's change. Keep its layout, class names, colours, fonts and texts. Copy the styles it needs from the project's stylesheets into the page.
+4. Start with one comment <!-- From: <file>, <file> --> naming each file you copied from, relative to the checkout.
+5. For a new screen, start from the nearest existing page of the same product. Add , nearest page at the end of that comment.
+6. Return one HTML page with nothing before or after it."
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
 # The owner's message of a draft turn (`plan draft`, plancmd() and plango()), whose answer the engine saves as the plan
 # and its batch: the form of the answer. The rules of form that the filing's checks apply (pfdraftcheck(),
@@ -255,18 +261,25 @@ plango() {
   # The run's prompt, made here under the lock with draftOf's hash (above), not by the runner: an artifact replaced
   # while the runner made its worktree, then put back, left the hash as it was. Bug: such a draft read the replacement
   # and its batch was still fresh. The runner reads this file and removes it (planrun()).
-  planprompt "$id" > "$d/runs/$n.prompt" || return 1
+  local retry=''
+  [ "${4:-}" != retry ] || retry=$(jq -r .reason <<<"$r") || return 1
+  planprompt "$id" "$mk" "$retry" > "$d/runs/$n.prompt" || return 1
   # A step's seat goes in the record before the runner starts: the runner reads its seat there (planrun()).
   [ -z "${5:-}" ] || plansave "$id" '. + {cli: $c, model: $m, effort: $e}' --arg c "$cli" --arg m "$model" --arg e "$effort" || return 1
   # The start event goes in before the runner starts. Bug: written after, a fast run's text came before its start.
-  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
+  local started kind=chat
+  started=$(clock) || return 1
+  if [ "$mk" = mockup ]; then kind=mockup
+  elif [ "$n" = 1 ] || { [ -z "$2" ] && [ "$(jq -r .kind <<<"$r")" = start ]; }; then kind=start
+  fi
+  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$started" --arg c "$cli" --arg m "$model" --arg e "$effort" \
     --arg sh "${PLANSHARED:-}" '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e} + (if $sh == "" then {} else {sharedAccount: true} end)')" || return 1
   # The runner holds no lock of this process's, and no descriptor of the caller's: it lives on after the command ends.
-  ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
+  ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" "$retry" "$mk" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
   p=$!; ps=$(p_started "$p")
-  plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, reason: null}
+  plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, kind: $kind, startedAt: $started, reason: null}
     + (if $k == "mockup" then {mockupRun: $n} elif $k == "draft" then {draftRun: $n, draftFrom: {of: $of, mockup: (if $v == "" then null else "v\($v)" end)}} else {} end)' \
-    --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" --arg of "${df:-}" --arg v "${dv:-}" || return 1
+    --arg kind "$kind" --arg started "$started" --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" --arg of "${df:-}" --arg v "${dv:-}" || return 1
 }
 # The Claude account a plan's run uses, "" for the default login, else why there is none (exit 1). Through a proxy
 # (proxyroute(), the builder's route), which spends no usage limit, the builder's account; on the subscription the
@@ -287,7 +300,7 @@ planacct() {
     [[ $g == *$'\n'"$a"$'\n'* ]] || { printf '%s\n' "$a"; return 0; }
     [ -n "$f" ] || f=$a$'\n'
   done < <(printf '\n'; acctnames | jq -r '.[]')
-  a=${f%$'\n'}; p=$(ACCT=$a lastread | jq -r '.pct // empty' 2>/dev/null)
+  a=${f%$'\n'}; p=$(ACCT=$a guardlast | jq -r '.pct // empty' 2>/dev/null)
   if [ -n "$p" ] && jq -en --argjson c "${c:-null}" --argjson p "$p" '$c.guard != null and $p >= $c.guard' > /dev/null 2>&1; then
     echo "the usage limit holds the cards back now: the plan can start when it lets them go on, or with an account for plans in the host file ($HOST)"
     return 1
@@ -316,6 +329,10 @@ plandecnames() {
 planprompt() {
   local x hd='' f s n w r h t k
   printf '%s\n\n' "$PLANASK"
+  if [ "${2:-}" = mockup ]; then
+    printf '%s\n\n' "$PLANMOCKASK"
+    [ -z "${3:-}" ] || printf 'Try again because %s.\n\n' "$3"
+  fi
   jq -r '"## \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "You" end)\n\n\(.text)\n"' "$PLANS/$1/messages.jsonl"
   while IFS= read -r x; do
     [ -n "$hd" ] || { hd=1; printf '## The decisions of the plan as they are now\n\n'; }
@@ -339,37 +356,8 @@ planprompt() {
   if [ "$s" -le "$PLANMOCKUPBYTES" ]; then printf '%s\n' "$(<"$f")"
   else printf 'It is %s bytes, over the %s a prompt gives: too large to give.\n' "$s" "$PLANMOCKUPBYTES"; fi
 }
-# <plan folder>: the numbers of its mockup versions (artifacts/mockup/v<n>), lowest first, one a line.
-planmockvs() {
-  local f
-  for f in "$1"/artifacts/mockup/v*; do
-    [[ -f $f && ${f##*/} =~ ^v[1-9][0-9]*$ ]] && printf '%s\n' "${f##*/v}"
-  done | sort -n
-}
-# <id> <run> <answer> <usd of the run, JSON>: the HTML document of a mockup turn's answer, from its first `<!doctype html` or `<html` (any
-# case) to its last `</html>`, saved (prvput(), lib/planreview.sh) as mockup/v<n>, n one more than the plan's highest
-# version, and the lowest versions removed past PLANMOCKUPS; then the talk line: the text outside the document and
-# "[mockup v<n> saved]", with that usd and mockup v<n> (planline()). An artifact of another name (`mockup`, from before the versions) is left as it is. Exit 3,
-# with nothing saved, when the answer has no such document. The caller holds the plan's lock.
-planmocksave() {
-  local d=$PLANS/$1 h=() vs v t k
-  mapfile -d '' -t h < <(printf '%s' "$3" | python3 -I -S -c 'import re, sys
-t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-s = re.search(r"<!doctype html|<html", t, re.I)
-e = s and re.search(r".*</html>", t[s.start():], re.I | re.S)
-if e:
-    a, b = s.start(), s.start() + e.end()
-    o = "\n\n".join(x for x in (t[:a].rstrip(), t[b:].lstrip()) if x)
-    sys.stdout.buffer.write((t[a:b] + "\0" + o + "\0").encode("utf-8", "surrogateescape"))') && wait "$!" || return 1
-  [ "${#h[@]}" = 2 ] || return 3
-  mapfile -t vs < <(planmockvs "$d")
-  v=1; [ "${#vs[@]}" = 0 ] || v=$((vs[${#vs[@]} - 1] + 1))
-  prvput "$1" mockup "v$v" "${h[0]}" > /dev/null || return 1
-  for ((k = 0; k < ${#vs[@]} + 1 - PLANMOCKUPS; k++)); do rm -f "$d/artifacts/mockup/v${vs[k]}" || return 1; done
-  t=${h[1]}; [ -z "$t" ] || t+=$'\n\n'
-  planline "$2" assistant "${t}[mockup v$v saved]" "{\"usd\": $4, \"mockup\": \"v$v\"}" >> "$d/messages.jsonl"
-}
-# <id> <run> <answer> <usd of the run, JSON>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
+. "$HERE/lib/planmock.sh" || exit 1
+# <id> <run> <answer> <usd of the run, JSON> <last issue number>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
 # jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup
 # version the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
 # decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
@@ -397,7 +385,7 @@ plandraftsave() {
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
   p=$(jq -r .plan <<<"$x") || return 1
-  why=$(pfdraftcheck "$1" "$p" "$b") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
+  why=$(pfdraftcheck "$1" "$p" "$b" "$5") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
     && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl"
 }
@@ -434,7 +422,7 @@ planexec() {
       cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$PLANLIMIT" claude -p --model "$2" --effort "$3" --permission-mode default \
         --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
-      cd "$4" && codexargs && exec timeout --kill-after=30 "$PLANLIMIT" codex exec --json --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$d" \
+      cd "$4" && codexargs && codexsb read-only && exec timeout --kill-after=30 "$PLANLIMIT" codex exec --json --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$d" \
         -c "model_reasoning_effort=\"$3\"" -c 'web_search="disabled"' - ;;
     opencode) REVIEW_TIMEOUT=$PLANLIMIT ocrun "$4" "$2" "$3" ;;
     antigravity) REVIEW_TIMEOUT=$PLANLIMIT agyro "$4" "$2" "$3" ;;
@@ -547,9 +535,11 @@ plandecsave() {
 }
 # Why a run whose answer could not be saved failed (planfinish()).
 PLANNOSAVE="its answer could not be saved in the plan's folder"
-# <id> <run> <state> <reason, or "">: run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
+# <id> <run> <state> <reason, or ""> [ground] [mockup sources, JSON] [previous refusal reason] [last issue number]
+# After recording a refused mockup run, start one automatic retry (plango ... retry) unless a previous reason was given.
+# Run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
 # added to the talk and its decision blocks saved as decisions (plandecsave()); for the run mockupRun names, its HTML
-# document saved as the next mockup version and the text outside it added to the talk (planmocksave()), or, with no
+# document saved as the next mockup version and the text after it added to the talk (planmocksave()), or, with no
 # document, the run failed with nothing saved and no talk line, so `plan resume` runs the mockup turn again; for the
 # run draftRun names, its plan and batch saved (plandraftsave()), or the run failed with its reason and nothing saved;
 # the end event added and then the record's state set, so a reader that sees the state sees the end event too. The
@@ -569,14 +559,15 @@ planfinish() {
   [ -n "$usd" ] || { usd=$(planspend "$(jq -cn --arg p "$id" --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
     '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e}')" "$cli" "$model" "$effort" "$o") && [ -n "$usd" ]; } || return 1
   if [ "$st" = 'done' ]; then
-    a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null)
+    if [ -n "${6:-}" ]; then a=$(planmocktext "$o")
+    else a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null); fi
     if [[ $a != *[![:space:]]* ]]; then st=failed why="the model gave no answer"
     elif jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then
-      rc=0; planmocksave "$id" "$n" "$a" "$usd" || rc=$?
+      rc=0; planmocksave "$id" "$n" "$a" "$usd" "$6" || rc=$?
       if [ "$rc" = 3 ]; then st=failed why="the answer has no HTML document"
       elif [ "$rc" != 0 ]; then st=failed why=$PLANNOSAVE; fi
     elif jq -e --argjson n "$n" '.draftRun == $n' <<<"$r" > /dev/null; then
-      rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd") || rc=$?
+      rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd" "${8:-0}") || rc=$?
       [ "$rc" = 0 ] || [ "$rc" = 3 ] || why=$PLANNOSAVE
       [ "$rc" = 0 ] || st=failed
     else planline "$n" assistant "$a" "{\"usd\": $usd}" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || st=failed why=$PLANNOSAVE; fi
@@ -584,7 +575,10 @@ planfinish() {
   gr=${5:-}
   [ -n "$gr" ] || { gr=failed; [ -z "$(plandecnames "$d")" ] || gr=complete; }
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" --argjson u "$usd" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end), usd: $u}')" || return 1
-  plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end), ground: $g}' --arg s "$st" --arg w "$why" --arg g "$gr"
+  plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end), ground: $g}' --arg s "$st" --arg w "$why" --arg g "$gr" || return 1
+  if [ "$st" = refused ] && [ -z "${7:-}" ]; then
+    plango "$id" "" "" retry
+  fi
 }
 # <id> <run> <ground>: the record's grounding state (plan.json's ground) set, only while run n is its live run, so a
 # runner late to the lock writes nothing over a stop or the next run. No planRev more: the state is the runner's, and
@@ -640,12 +634,13 @@ planclilive() {
   [ -f "$PLANS/$1/runs/$2.cli" ] && read -r p ps < "$PLANS/$1/runs/$2.cli" && p_alive "$p" "$ps" && echo "$p"
   return 0
 }
-# <id> <run> <dollars left of the cap>: one run, in the background (plango()): its worktree made, its CLI run on the
+# <id> <run> <dollars left of the cap> <retry reason or empty> <mockup, draft or empty>: one run, in the background (plango()): its worktree made, its CLI run on the
 # prompt plango() saved (runs/<n>.prompt, removed as the run ends) with its output going to runs/<n>.out and its text
 # to the events as it comes (planwatch()), the CLI's process and its start in runs/<n>.cli (planclilive()), then the worktree removed and
 # the run ended (planfinish()), so a record that says the run ended has no worktree left. A TERM (`plan stop`, which
 # ends the whole tree, or planwatch() at the cap) ends the CLI, and the run ends stopped.
 planrun() {
+  local sources='' top=0
   local id=$1 n=$2 d=$PLANS/$1 wt=$CARDS/plans/$1.$2 r cli model effort sha x tx txp tp rc=0 stopped='' st='done' why='' gr='' me=$BASHPID
   trap 'stopped=1' TERM
   r=$(<"$d/plan.json") && jqget "$r" cli cli model model effort effort || return 1
@@ -675,9 +670,15 @@ planrun() {
   if [ -e "$d/runs/$n.cap" ]; then [ "$rc" = 0 ] || { st=stopped why="the run reached the plan's cap: it had \$$3 of it left"; }
   elif [ -n "$stopped" ]; then st=stopped why="stopped by plan stop"; fi
   trap '' TERM
+  if [ "$st" = 'done' ] && [ "$5" = mockup ]; then
+    if ! sources=$(planmockcheck "$wt" "$d/runs/$n.out"); then st=failed why=$PLANNOSAVE
+    elif [[ $sources != "["* ]]; then st=refused why=$sources; fi
+  fi
   [ ! -e "$wt" ] || tadrop "$wt"
   rm -f "$d/runs/$n.prompt"
-  planlocked "$id" planfinish "$id" "$n" "$st" "$why" "$gr"
+  # GitHub can take longer than another plan's launch deadline. Keep the lookup outside index.lock.
+  if [ "$st" = 'done' ] && [ "$5" = draft ]; then top=$(pflastnumber "$id" 2> /dev/null) || top=0; fi
+  planlocked "$id" planfinish "$id" "$n" "$st" "$why" "$gr" "$sources" "$4" "$top"
 }
 # <id> [<run>] [<planRev>] [<round>]: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run
 # ended stopped (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends,
@@ -787,14 +788,16 @@ plandecticked() {
     | length > 0 and all(.chosen | type == "string" and . != "")' <<<"$dec"
 }
 # <id>: the plan's mockup artifacts as the Board's Mockup lab reads them (parts/plan-mockup.js versionsOf), a JSON
-# array of {name, sha256}, the one written last at the end (by mtime, then name); [] with none.
+# array of {name, sha256, from?}, the one written last at the end (by mtime, then name); [] with none.
 planmockups() {
-  local f s t m
+  local f s t m talk=$PLANS/$1/messages.jsonl
   m=$(for f in "$PLANS/$1"/artifacts/mockup/*; do
     [ -f "$f" ] || continue
     t=$(p_mtimens "$f") && s=$(p_sha256 < "$f") && jq -cn --arg n "${f##*/}" --arg s "$s" --arg t "$t" '{name: $n, sha256: $s, t: $t}' || exit 1
   done) || return 1
-  jq -cs 'sort_by(.t, .name) | map(del(.t))' <<<"$m"
+  [ -n "$m" ] && [ -f "$talk" ] || talk=/dev/null
+  jq -cs --slurpfile talk "$talk" 'sort_by(.t, .name) | map(del(.t) | . as $v
+    | . + (last($talk[] | select(.mockup == $v.name and .sha256 == $v.sha256) | {from}) // {}))' <<<"$m"
 }
 # <file>: a decision's text read as JSON, or null when it is not JSON or not of the form of a decision (decwhy,
 # jq/plandecision.jq), as plandecisions() lists it and planpick() picks from it.

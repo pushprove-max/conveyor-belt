@@ -452,7 +452,8 @@ class ReleasedHeld(unittest.TestCase):
         for ask in ("Hold or release #12?", "Should I release beta #12?", "Release other/acme#12?"):
             with self.subTest(ask):
                 self.assertIn(line, self.reason((ask,)))
-        for ask in ("Should I release acme #12?", "Release example/acme#12?"):
+        # Inline code around the project used to hide an otherwise exact release question.
+        for ask in ("Should I release acme #12?", "Should I release `acme` #12?", "Release example/acme#12?"):
             with self.subTest(ask):
                 self.assertEqual(self.reason((ask,)), "")
         # Released and held again by the owner after #7's release: its time in Held is the new hold's.
@@ -525,9 +526,12 @@ class ReleasedHeld(unittest.TestCase):
                  "/archive/ended.jsonl": "\n".join(json.dumps(x) for x in (
                      {"card": "c0", "step": "picked", "issue": 11, "entry": "c20261210T182707-acme-1"},
                      {"card": "c1", "step": "split", "issue": 7, "split": {"filed": [9]}},
+                     {"card": "c3", "step": "split", "issue": 8, "split": {"filed": [10]}},
                      {"card": "c0", "step": "landed", "issue": 11})) + "\nnot json\n",
                  "/cards.jsonl": "\n".join(json.dumps(x) for x in (
                      {"card": "c1", "step": "picked", "issue": 7},
+                     # A cards-only split must not revive the archived filing of #10.
+                     {"card": "c4", "step": "split", "issue": 8, "split": {"cards": ["part"]}},
                      {"card": "c2", "step": "split", "issue": 7, "split": {"filed": [11, 12]}})) + "\n"}
         for k, v in files.items():
             with open(st + k, "w", encoding="utf-8") as f:

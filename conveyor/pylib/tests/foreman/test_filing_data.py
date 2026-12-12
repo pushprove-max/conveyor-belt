@@ -119,6 +119,16 @@ class Hook(unittest.TestCase):
 
 
 class CheckIssue(unittest.TestCase):
+    def test_unreadable_target_does_not_leave_hook_prefix_on_benefit_refusal(self):
+        with tempfile.TemporaryDirectory() as m, mock.patch.dict(os.environ, {"CONVEYOR_MAIN": m, "XDG_CONFIG_HOME": m}):
+            body = m + "/body.md"
+            with open(body, "w") as f:
+                f.write(ONE.replace("Benefit:", ""))
+            with mock.patch.object(common, "records", return_value=None), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(check_issue.main([body, "-R", "example/alpha"]), 1)
+            self.assertIn("body.md: each issue you file needs", err.getvalue())
+            self.assertIn("check the project records", err.getvalue())
+
     def test_check_issue_reports_the_data_refusal(self):
         # Bug caught: `conveyor.sh foreman check-issue` passed a body that the hook refuses for its Data section, so the
         # Foreman's check said yes to an issue that could not be filed. The writer is read in CONVEYOR_MAIN.

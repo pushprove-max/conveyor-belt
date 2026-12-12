@@ -6,7 +6,7 @@
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
-import { deliver, next, settle, full, cases, cssAt, advance, newCopy } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, cssAt, advance, newCopy, tick, T0 } from './dashboard-view.helpers.mjs';
 import { v2, key, $, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -37,7 +37,7 @@ async function page(talk, plan = PLAN, session = null, open = [], annotate = tru
   // The sha256 of each version's file on the server now: a test changes it to save a version again before the plan
   // list is read again.
   w.served = Object.fromEntries(MOCKUPS.map((m) => [m.name, m.sha256]));
-  w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 with run 2 except a refused preflight
+  w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 except a refused preflight or retry
   // What the server gave each lab frame by its token, as the frame reads it once drawn (jsdom loads no frame): the
   // status of its version by w.served then (w.frameGot). GET plan/mockup-seen answers from it, 404 for a token not
   // served (frameSeen()).
@@ -47,6 +47,7 @@ async function page(talk, plan = PLAN, session = null, open = [], annotate = tru
     if (got) return got;
     if (opt && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
       w.planPosts.push({ url, body: JSON.parse(opt.body) });
+      if (url.endsWith('/resume')) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('Its CLI still runs') });
       if (url.endsWith('/preflight')) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('Batch refused') });
       return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${PLAN.id}","run":2,"runId":"${PLAN.id}.2"}`) });
     }
@@ -86,6 +87,108 @@ function select(w, selector, value) {
   field.dispatchEvent(new w.Event('change'));
 }
 
+test('a refused update must leave the saved sources visible and explain how to retry', async () => {
+  const reason = 'the mockup turn read no file of the project';
+  const w = await page(null, { ...PLAN, state: 'refused', reason, run: 3, mockupRun: 3,
+    mockups: [MOCKUPS[0], { ...MOCKUPS[1], from: ['page.html', 'style.css'] }] });
+  assert.match($(w, '.plan-mockup').textContent, /Started from: page\.html, style\.css/);
+  assert.ok($(w, '#plan-bar').textContent.includes(reason));
+  assert.equal($(w, '#plan-rerun-' + PLAN.id).textContent, 'Retry last turn');
+});
+
+test('Ctrl+Enter and Cmd+Enter must not bypass disabled pin and reply saves during a mockup run', async () => {
+  const w = await page();
+  await pin(w, 200, 150, 'Original note');
+  const running = { ...PLAN, state: 'running', run: 2, live: { run: 2, kind: 'mockup', alive: true } };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([running]) });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-pin-edit-pin-1').click();
+  typeIn(w, '#plan-pin-text', 'Changed note');
+  assert.ok($(w, '#plan-pin-save').disabled);
+  key(w, 'Enter', $(w, '#plan-pin-text'), { ctrlKey: true });
+  assert.match(cards(w)[0], /Original note/);
+  $(w, '#plan-pin-cancel').click();
+  $(w, '#plan-pin-reply-pin-1').click();
+  typeIn(w, '#plan-reply-text', 'New reply');
+  assert.ok($(w, '#plan-reply-save').disabled);
+  key(w, 'Enter', $(w, '#plan-reply-text'), { metaKey: true });
+  assert.doesNotMatch(cards(w)[0], /New reply/);
+});
+
+test('a live mockup must count up without a refresh and block conflicting actions only until it ends', async () => {
+  const idle = { ...PLAN, mockups: [], saved: { ...SAVED, mockup: false }, batchFresh: true, seatsMax: 6 };
+  const live = { run: 2, kind: 'mockup', startedAt: new Date(T0 - 62000).toISOString(),
+    alive: true, lastOutputAt: new Date(T0 - 3000).toISOString(), usd: 0.61 };
+  const w = await page(null, { ...idle, state: 'running', run: live.run, live });
+  const bar = () => $(w, '.plan-bar-run').textContent;
+  assert.ok(bar().includes('The mockup is being created · started ' + w.DASH_APP.stamp(T0 - 62000, { seconds: true })));
+  assert.match(bar(), /1m 2s · process alive, last output 3 s ago · \$0\.61 so far/);
+  tick(w, 1000);
+  assert.match(bar(), /1m 3s · process alive, last output 4 s ago/);
+  assert.equal($(w, '#plan-stage-3 .plan-step-count').textContent, 'running');
+  assert.equal($(w, '#plan-mock-create, #plan-mock-back'), null);
+  assert.ok($(w, '.plan-mockup').textContent.includes('The mockup is being created. It shows here when the run ends.'));
+  const check = (selector, locked) => {
+    const b = $(w, selector);
+    assert.equal(b.disabled, locked, selector);
+    assert.equal(b.title, locked ? 'A run of this plan is in flight' : '', selector);
+  };
+  const controls = (locked) => {
+    for (const act of ['rename', 'copy', 'delete']) check(`#plan-${act}-${PLAN.id}`, locked);
+    check('#plan-chat-form button', locked);
+    $(w, '#plan-stage-4').click();
+    check('#plan-rv-run', locked);
+    check('#plan-rv-draft', locked);
+    $(w, '#plan-back').click();
+    $(w, '#plan-new').click();
+    check('#plan-start', locked);
+  };
+  controls(true);
+  // When the planner and review share a number, only the review owns this output and cost.
+  const both = { ...idle, state: 'running', run: 2, round: { state: 'running', round: 2 },
+    live: { ...live, kind: 'review', usd: null, lastOutputAt: null } };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([both]) });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-back').click();
+  $(w, '#plan-resume-' + PLAN.id).click();
+  const stop = $(w, '#plan-stop-review-' + PLAN.id);
+  assert.equal(stop.disabled, false);
+  assert.match(stop.parentElement.textContent, /Review round 2 is running/);
+  assert.doesNotMatch(stop.parentElement.textContent, /last output|so far/);
+  assert.doesNotMatch($(w, '#plan-stop-' + PLAN.id).parentElement.textContent, /Review round/);
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([idle]) });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-stage-3').click();
+  assert.equal($(w, '.plan-bar-run'), null);
+  check('#plan-mock-create', false);
+  check('#plan-mock-back', false);
+  controls(false);
+  // A dead mockup runner used to leave only Stop run and block the retry at confirmation.
+  const dead = { ...idle, state: 'running', run: live.run, live: { ...live, alive: false } };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([dead]) });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-back').click();
+  $(w, '#plan-resume-' + PLAN.id).click();
+  assert.equal($(w, '.plan-bar-run .chip-warn').textContent, "the run's process is gone");
+  assert.doesNotMatch(bar(), /Stop run|process alive/);
+  const retry = $(w, '.plan-bar-run button');
+  assert.equal(retry.textContent, 'Retry last turn');
+  retry.click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[0].url, `api/plans/${PLAN.id}/resume`);
+  assert.equal(w.planPosts[0].body.rev, PLAN.planRev);
+  // A surviving CLI blocks resume. The refusal used to leave no way to stop it.
+  const stopRun = $(w, '.plan-bar-run button');
+  assert.equal(stopRun.textContent, 'Stop run');
+  stopRun.click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[1].url, `api/plans/${PLAN.id}/stop`);
+  assert.equal(w.planPosts[1].body.run, live.run);
+  assert.equal(w.planPosts[1].body.rev, PLAN.planRev);
+});
+
 test('Create mockup asks for cost confirmation before sending the first version', async () => {
   const w = await page(null, { ...PLAN, mockups: [], saved: { ...SAVED, mockup: false } });
   $(w, '#plan-mock-create').click();
@@ -97,7 +200,7 @@ test('Create mockup asks for cost confirmation before sending the first version'
 });
 
 // Bug it catches: Save accepts over 1000 characters or loses the selected control, 768 allows marks,
-// or Update stays enabled with no open pins in view.
+// or Update stays visible with no open pins in view.
 test('Show recovers the exact pin view and Fit and Exact px store the same point', async () => {
   const w = await page(null, PLAN, null, [], false);
   const click = (id) => $(w, '#plan-' + id).click();
@@ -138,7 +241,7 @@ test('Show recovers the exact pin view and Fit and Exact px store the same point
   assert.equal($(w, '.mock-stage').dataset.px, '1280');
   assert.equal($(w, '.mock-frame').dataset.theme, 'light');
   version('v3');
-  assert.ok($(w, '#plan-pins-send').disabled);
+  assert.ok(!$(w, '#plan-pins-send'));
   assert.equal($(w, '#plan-show-pin-1').textContent, 'Show #1 · v2 / 390 Dark');
   click('show-pin-1');
   assert.equal($(w, '#plan-mock-ver').value, 'v2');
@@ -353,7 +456,7 @@ test('a pin and a box show only on the version digest, width and theme they were
   const ver = $(w, '#plan-mock-ver');
   ver.value = 'v2'; ver.dispatchEvent(new w.Event('change'));
   assert.deepEqual(pins(w), [], 'not on another version');
-  assert.ok($(w, '#plan-pins-send').disabled, 'no open pin to send on v2');
+  assert.ok(!$(w, '#plan-pins-send'), 'no open pin to send on v2');
   ver.value = 'v3'; ver.dispatchEvent(new w.Event('change'));
   assert.deepEqual(pins(w), ['1', '2'], 'back on its own version, width and theme');
   $(w, '#plan-mock-vp-tablet').click();
@@ -369,6 +472,59 @@ test('a pin and a box show only on the version digest, width and theme they were
   assert.equal($(w, '#plan-mock-ver').value, 'v3');
   assert.deepEqual(pins(w), [], 'not on the new text of v3');
   assert.match(frames($(w, '.plan-mockup'))[0].getAttribute('src'), new RegExp(`&name=v3&sha256=${sha('d')}&frame=[0-9a-f]{32}$`), 'the frame asks for the new text by its own sha256');
+});
+
+test('without pins the owner can reject a whole version or request a change without losing the text mid-run', async () => {
+  const plan = { ...PLAN, runUsd: 0.24, mockups: MOCKUPS.slice(0, 2) };
+  const w = await page(null, plan);
+  assert.ok(!$(w, '#plan-pins-send'));
+  assert.match($(w, '.mock-pins').textContent, /No pins on this version.*Use Pin or Box to mark a control, or Ask for a change\./);
+  const again = $(w, '#plan-mock-again');
+  assert.equal(again.textContent, 'Make it again');
+  assert.equal(again.nextElementSibling.textContent, '~$0.24');
+  again.click();
+  assert.equal(w.planPosts.length, 0);
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[0].url, `api/plans/${PLAN.id}/mockup`);
+  assert.equal(w.planPosts[0].body.message, 'Version v2 was refused as a whole. Do not start from it.');
+  const change = $(w, '#plan-mock-change');
+  assert.equal(change.textContent, 'Ask for a change');
+  assert.equal(change.nextElementSibling.textContent, '~$0.24');
+  change.click();
+  assert.ok($(w, '#plan-change-send').disabled);
+  typeIn(w, '#plan-change-text', 'Move Save');
+  $(w, '#plan-change-send').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[1].url, `api/plans/${PLAN.id}/mockup`);
+  assert.match(w.planPosts[1].body.message, /v2 .*1280px.*dark theme.*\nMove Save/);
+  const running = { ...plan, run: 2, state: 'running', live: { run: 2, kind: 'mockup', alive: true } };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([running]) });
+  advance(w, 30000); await settle(); await settle();
+  assert.equal($(w, '#plan-change-text').value, 'Move Save');
+  assert.ok($(w, '#plan-change-send').disabled);
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, run: 2 }]) });
+  advance(w, 30000); await settle(); await settle();
+  assert.ok(!$(w, '#plan-change-text'));
+  const versions = (id) => Array.from($(w, id).options, (o) => o.value);
+  assert.deepEqual(versions('#plan-mock-ver'), ['v1', 'v2', 'v3']);
+  $(w, '#plan-compare').click();
+  assert.deepEqual(versions('#plan-cmp-a'), ['v1', 'v2', 'v3']);
+});
+
+test('asking for a change must include both open pins in the selected view', async () => {
+  const w = await page();
+  await pin(w, 350, 300, 'Shorter header');
+  await pin(w, 700, 400, 'Higher footer');
+  assert.equal($(w, '#plan-pins-send').textContent, 'Update from 2 open pins');
+  $(w, '#plan-mock-change').click();
+  typeIn(w, '#plan-change-text', 'Move Save');
+  $(w, '#plan-change-send').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  const post = w.planPosts.find((p) => p.url.endsWith('/mockup'));
+  assert.match(post.body.message, /v3 .*1280px.*dark theme[\s\S]*Shorter header[\s\S]*Higher footer[\s\S]*Move Save/);
 });
 
 // Bug it catches: Update mockup from open pins armed as a plain planner turn (POST …/step), so the planner's revised
@@ -428,7 +584,7 @@ test('pins are placed from the keyboard and edited, replied to, deleted and undo
   assert.match(cards(w)[0], /Bigger Save, in green/);
   assert.doesNotMatch(cards(w)[0], /button "/, 'No control clears the saved anchor');
   $(w, '#plan-pin-stat-pin-1').click();
-  assert.ok($(w, '#plan-pins-send').disabled);
+  assert.ok(!$(w, '#plan-pins-send'));
   $(w, '#plan-pin-stat-pin-1').click();
   assert.equal($(w, '#plan-pins-send').disabled, false);
   $(w, '#plan-pin-reply-pin-1').click();
@@ -502,6 +658,7 @@ test('a pin put on the 409 page is not saved when its version is restored before
   w.served.v3 = sha('e');  // v3 saved again before the frame's own read
   await settle();
   w.served.v3 = sha('c');  // v3 restored under the same name
+  const bad = $(w, '.plan-mockup iframe');
   clickAt(w, 350, 300);
   await settle();
   typeIn(w, '#plan-pin-text', 'Make the header shorter');
@@ -509,6 +666,17 @@ test('a pin put on the 409 page is not saved when its version is restored before
   await settle(); await settle();
   assert.deepEqual([pins(w), cards(w)], [[], []], 'no pin kept on the page the frame showed');
   assert.match($(w, '#plan-pin-composer').textContent, /not saved.*the frame was not served v3/, 'the composer says why');
+  // A rejected frame used to block every later pin even after the next list read.
+  $(w, '#plan-pin-cancel').click();
+  // The list read again, as the server's JSON gives it: new records of the same plan.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify([PLAN]))) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.notEqual($(w, '.plan-mockup iframe'), bad, 'a new frame, served v3, in place of the 409 page');
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  assert.equal(cards(w).length, 1, 'the pin on the new frame is saved');
 });
 
 // Bug it catches: Save asked only what the frame was served, so a pin put on a good frame of v3, with v3 saved again
@@ -528,28 +696,6 @@ test('a pin put on a good frame is not saved when its version is replaced while 
   const said = $(w, '#plan-pin-composer').textContent;
   assert.match(said, /not saved: v3 was saved again since you put it.*409/, 'the composer says why');
   assert.doesNotMatch(said, /in place of/, 'the pin was put on v3 itself, not on a page in its place');
-});
-
-// Bug it catches: Save clicked again after its read of v3 timed out kept the pin with no control, as the composer was
-// drawn again with the failed read (no controls) and kept the pin with those, not the controls the new read got.
-test('a pin saved again after a read that timed out keeps the control it is on', async () => {
-  const w = await page(), fetch = w.fetch;
-  w.fetch = (url, opt) => (w.down && /^plan\/mockup\?/.test(url) ? Promise.resolve({ ok: false, status: 504, text: () => Promise.resolve('') }) : fetch(url, opt));
-  $(w, '#plan-mock-vp-mobile').click();  // a new frame, served v3 at its sha256
-  await settle();
-  clickAt(w, 350, 300);
-  await settle();
-  typeIn(w, '#plan-pin-text', 'Bigger Save');
-  select(w, '#plan-pin-anchor', 'Save');
-  w.down = true;  // the build host times out on Save's read of v3
-  $(w, '#plan-pin-save').click();
-  await settle(); await settle();
-  assert.match($(w, '#plan-pin-composer').textContent, /could not be read again to check it \(the server answered 504\)/);
-  w.down = false;  // the host is back, before the plan list is read again
-  $(w, '#plan-pin-save').click();
-  await settle(); await settle();
-  assert.equal(cards(w).length, 1, 'the pin is kept on the second Save');
-  assert.match(cards(w)[0], /button "Save"/, 'with the control the second read of v3 found');
 });
 
 // Bug it catches: a Control diff (and a pin's control) that keeps a version's failed read after the plan list is read
@@ -757,6 +903,8 @@ test('a pin\'s open and save keep the mockup box\'s scroll and frame; a new vers
   same('the saved pin opened');
   clickAt(w, 350, 400);
   typeIn(w, '#plan-pin-text', 'Make the logo smaller');
+  // A retry used to lose the selected control when the first read timed out.
+  select(w, '#plan-pin-anchor', 'Save');
   w.down = true;  // Save's own read of v3 times out
   $(w, '#plan-pin-save').click();
   await settle(); await settle();
@@ -766,6 +914,7 @@ test('a pin\'s open and save keep the mockup box\'s scroll and frame; a new vers
   $(w, '#plan-pin-save').click();
   await settle(); await settle();
   assert.equal(cards(w).length, 2, 'the second note is saved');
+  assert.match(cards(w).find((card) => card.includes('Make the logo smaller')), /button "Save"/, 'the retry kept the control');
   same('the Save made again');
   w.down = true;  // the read of v3 for a new frame times out: v3 takes no pin until the plan list is read again
   $(w, '#plan-mock-fit').click(); await settle();
@@ -785,31 +934,6 @@ test('a pin\'s open and save keep the mockup box\'s scroll and frame; a new vers
   $(w, '#plan-mock-vp-mobile').click();
   assert.notEqual(frame(), v2, 'a new width draws a new frame');
   assert.equal(box().scrollTop, 0, 'a new width starts at the top');
-});
-
-// Bug it catches: a kept frame that got v3's 409 page while its own check read v3 was kept after the plan list was read
-// again, with its token the server never served v3, so each new pin on v3 at that width was refused until a new width
-// or version was picked. A frame the server did not serve v3 is drawn new under the next plan record.
-test('a frame the server did not serve its version is drawn new once the plan list is read again', async () => {
-  const w = await page();
-  $(w, '#plan-mock-vp-mobile').click();  // a new frame: its check reads v3 now, at the draw
-  w.served.v3 = sha('e');  // v3 saved again before the frame's own read
-  await settle();
-  w.served.v3 = sha('c');  // v3 restored under the same name
-  const bad = $(w, '.plan-mockup iframe');
-  await pin(w, 350, 300, 'Make the header shorter');
-  await settle();
-  assert.match($(w, '#plan-pin-composer').textContent, /the frame was not served v3/, 'the pin on the 409 page is refused');
-  $(w, '#plan-pin-cancel').click();
-  // The list read again, as the server's JSON gives it: new records of the same plan.
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify([PLAN]))) });
-  w.clock += 60000;
-  next(w, full());
-  await settle(); await settle();
-  assert.notEqual($(w, '.plan-mockup iframe'), bad, 'a new frame, served v3, in place of the 409 page');
-  await pin(w, 350, 300, 'Make the header shorter');
-  await settle();
-  assert.equal(cards(w).length, 1, 'the pin on the new frame is saved');
 });
 
 // Bug it catches: a plan list read while the frame still loaded asked plan/mockup-seen before the server noted the
@@ -1017,6 +1141,19 @@ test('a pin another tab deleted after a PUT with no change stays deleted at the 
   assert.equal(puts.length, 2, 'tab A sends the empty change, then its next one');
   assert.ok(!puts[1].some((x) => x.num === 200), 'the next PUT does not put back pin 200');
   assert.equal(puts[1].find((x) => x.id === 'pin-4').status, 'addressed', 'the next PUT keeps tab A\'s change');
+});
+
+test('Delete with a reply open does not blame another tab that added a pin', async () => {
+  const pinsA = [at(1, 'Host 1')];
+  const w = await page(undefined, { ...PLAN, pins: pinsA });
+  $(w, '#plan-pin-reply-pin-1').click();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: pinsA.concat(at(2, 'Tab B')) }]) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  $(w, '#plan-pin-del-pin-1').click();
+  assert.deepEqual(pins(w), ['2']);
+  assert.doesNotMatch(w.document.body.textContent, /deleted in another tab/);
 });
 
 // Tab A's replies to pin 2 and pin 2 addressed go in one PUT that never reaches the host (a dropped VPN route while

@@ -327,6 +327,7 @@
   function planStepLine(s, at, c) {
     const num = s.done && s.n !== at ? '✓' : String(s.n);
     if (!obj(c)) return { num, line: s.line };
+    if (s.n === ({ start: 1, chat: 2, mockup: 3, review: 4 })[c.kind]) return { num, count: 'running', line: 'running' };
     if (s.n === 1) return { num, count: c.spend, line: s.line };
     if (s.n === 2) {
       const count = `${c.decided}/${c.decisions}`;
@@ -588,10 +589,13 @@
   // a stop needs the same live run or round and a retry needs an unanswered turn below the cap.
   function planArmedLive(armed, list) {
     if (!obj(armed) || armed.rev !== planRevOf(list, armed.id)) return null;
-    if (!armed.id) return armed;
+    if (!armed.id) return Array.isArray(list) && list.some((p) => p?.live) ? null : armed;
     const p = planInView(list, armed.id);
     if (!p || p.deletedAt || !Number.isInteger(p.planRev)) return null;
-    if (armed.act === 'resume' && (!planResumable(p) || planAtCap(p))) return null;
+    if (armed.act === 'resume') {
+      if (planAtCap(p) || armed.retryRun !== planDeadRun(p)) return null;
+      if (!armed.retryRun && (p.live || !planResumable(p))) return null;
+    } else if (p.live && armed.act !== 'stop') return null;
     if (armed.act === 'stop' && !planStops(p).some(({ body }) =>
       body.run === armed.body?.run && body.round === armed.body?.round)) return null;
     return armed;
@@ -599,8 +603,8 @@
   const planAtCap = (p) => Number.isFinite(p?.planusd) && p.planusd > 0 && Number.isFinite(p.spent) && p.spent >= p.planusd;
   const planCheckReview = (p) => ['failed', 'stopped'].includes(p?.round?.state);
   // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planrun.sh). A
-  // run that ended done saved its answer (planfinish()); a running one is live. Only these states end with none.
-  const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
+  // run that ended done saved its answer (planfinish()). A lost runner can also leave a turn unanswered.
+  const PLAN_RESUMABLE = ['new', 'failed', 'refused', 'stopped', 'timed out'];
   const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
   // The run a stop of plan record p names: the run of p whose answer the chat follows (live, {id, run}), never one of
   // another plan; with none, the run the plan list says runs; else null (no run of p runs).
@@ -611,6 +615,12 @@
     && Number.isInteger(p.round.round) && p.round.round > 0 && p.round.round <= 999999 ? p.round.round : null);
   // Only offer a stop for a run number the host accepts.
   const planStopOf = (n) => (Number.isInteger(n) && n > 0 && n <= 999999999 ? { run: n } : {});
+  // A review round can have the same number as the planner turn. Only the planner accepts resume.
+  const planDeadRun = (p) => p?.state === 'running' && p.live?.alive === false && p.live.kind !== 'review'
+    && p.live.run === p.run ? planStopOf(p.run).run : undefined;
+  // A dead runner can leave its CLI running. A refused retry must let the user stop that run.
+  const planRetryOnly = (p, run, refused) => !!run && planDeadRun(p) === run && !planAtCap(p)
+    && !(refused?.id === p.id && refused.run === run);
   // The stops the Plan page's bar offers for plan record p, one for its turn that runs and one for its review round that
   // runs (a plan can have both): {what, word, id, body} each, where body names the run or the round, so the engine stops
   // that one alone and refuses the stop when a newer one runs. A run of no number of the shape names none.
@@ -625,6 +635,17 @@
   // more often while one does. A list of another shape, or none, runs nothing.
   const planBusy = (list) => (Array.isArray(list) ? list : []).some((p) => obj(p) && (p.state === 'running'
     || (obj(p.round) && p.round.state === 'running') || (obj(p.filing) && p.filing.state === 'filing' && p.filing.running === true)));
+  function planRunLabel({ kind, run }) {
+    if (kind === 'start') return 'The planner is working';
+    if (kind === 'chat') return 'The planner answers the chat';
+    if (kind === 'mockup') return 'The mockup is being created';
+    if (kind === 'review') return `Review round ${run} is running`;
+    return 'The plan is running';
+  }
+  function planRunTime(now, at, output = false) {
+    const sec = Math.max(0, Math.floor((now - at) / 1000));
+    return output ? `${sec} s ago` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
+  }
   const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
   const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (copy)';
   // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
@@ -666,5 +687,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planCheckReview, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName, planTalk, planChat,
-    planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
+    planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

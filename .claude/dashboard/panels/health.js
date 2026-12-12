@@ -130,6 +130,8 @@ window.DASH_APP.panel({
     };
     (d.records || []).forEach((r) => {
       const of = d.records.length > 1 ? ` (${r.repo})` : '';
+      const guard = window.DASH_APP.use('health-snap', {}).guardRow(r.guard);
+      if (guard) check(`Usage guard${of}`, ctx.chip(guard.chip, 'quiet'), guard.text);
       // A loop its control record stops is not meant to run: it is off, not a fault. One meant to run with no
       // loop process is.
       const off = !r.loop && r.state === 'stopped';

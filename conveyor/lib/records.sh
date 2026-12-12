@@ -98,7 +98,7 @@ stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args
   if [ "$1" = views ]; then "${@:4:n}" "${@:5+n}"; else "${@:4:n}" "${@:4+n}"; fi
 }
 # The state database (pylib/state.py, run as the module pylib.state, PYMOD above): the only reader and writer of the history files (the card records, the retried
-# lines, the declined list, the samples and the limit readings). Every line is appended, and every rewrite written,
+# lines, the declined list, the samples, the limit readings and guard transitions). Every line is appended, and every rewrite written,
 # through it, to its table and its file both; every reader asks it, but check() (views.sh), which checks the card
 # records file's own bytes.
 # -S: it imports the standard library alone, and the site start-up was a fifth of each call's time.
@@ -148,7 +148,18 @@ stdb() {
   printf '%s' "${ASKED_V[$q]}" 2>/dev/null
 }
 # The answers the loop's turn and the cards it starts read: kept in this shell (stdb, above).
-stdbkeeps() { { stdb ask lines cards; stdb ask lines retried; stdb ask lines declined; stdb ask tail limit 400; } >/dev/null 2>&1; return 0; }
+stdbkeeps() {
+  local a
+  {
+    stdb ask lines cards
+    stdb ask lines retried
+    stdb ask lines declined
+    if [ -s "${STATE%/*}/limit.jsonl" ]; then
+      while IFS= read -r a; do stdb ask limit "$a"; done < <(printf '\n'; acctnames | jq -r '.[]')
+    fi
+  } >/dev/null 2>&1
+  return 0
+}
 # The card records as the loop's turn kept them (stdbkeeps, run()): read once a turn and passed on to the turn's own
 # readers (run(), reopened(), approved(), overlap(), checkheld(), stuckcard() with turn; only the loop calls them), as one reading for the whole turn. The
 # loop keeps them again after each line it writes in the turn, so those readers see the loop's own lines. Asked anew
@@ -731,9 +742,30 @@ machinedaywhy() {
 # The measurements (README.md). The newest weekly limit reading's percent, from the readings file
 # only (nothing is asked here): nothing when none is younger than LIMIT_OLD. Each is the account's in use (ACCT): a
 # line names its account, and one that names none is the default login's.
-lastread() {
-  { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask tail limit 400; else tail -n 400 "$LIMIT"; fi; } 2>/dev/null | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" '[inputs | fromjson? | objects | select((.account // "") == $a)]
-    | last // empty | select((.pct | type == "number") and now - (.time | fromdate) <= $old) | {time, pct}' 2>/dev/null
+lastread() { guardlast telemetry; }
+# Only health needs to distinguish a passed reset from a missing reading.
+guardlast() { # [telemetry | health | ask]
+  { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask limit "$ACCT"; else cat "$LIMIT"; fi; } 2>/dev/null \
+    | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" --arg mode "${1:-}" '
+      def reset:
+        strings | capture("^(?<t>[0-9-]{10}T[0-9:]{8})(?<frac>[.][0-9]+)?(Z|[+]00:00)$")
+        | (.t + "Z") as $iso | ($iso | fromdate?) as $sec
+        | select(($sec | todate) == $iso) | $sec + (("0" + .frac) | tonumber);
+      last(inputs | fromjson? | objects
+        | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
+      | now as $now | ($now - (.time | fromdate) > $old) as $stale
+      | {time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")} as $r
+      | if $mode == "telemetry" then $r | select($stale | not)
+        else ({window:"seven_day", pct, resetsAt},
+              (select($mode != "" and $r.fiveHourAvailable)
+               | {window:"five_hour", pct:.fiveHourPct, resetsAt:.fiveHourResetsAt}))
+          | ((.resetsAt | reset) // null) as $end
+          | if $end != null and $now >= $end and ($stale or .window == "five_hour") then
+              select($mode == "health") | {window, state:"reset-pending"}
+            elif ($stale | not) or $end != null then
+              $r + {account:$a, window, pct, stale:$stale, resetsAt:(if $end then .resetsAt else null end)}
+            else empty end
+        end' 2>/dev/null
 }
 lastpct() { lastread | jq -r .pct; }
 # The fields a closing line (landed, closed, blocked) adds: {limit} when there is a reading, else {}.
@@ -803,7 +835,7 @@ ASKSOWNER='the session changed nothing and asks the owner: ' NEEDSOWNER="the ses
 # wait, while the loop runs or the weekly limit guard pauses it and an issue waits: {"<issue>": <cause>} for the issues
 # of the line (upnext's whole list, less those a rule other than the guard leaves out, that wait for the owner's yes
 # before their build or that are stuck) up to and with the first one the pick would take. Each issue before that one
-# waits on its own cause: "held" (the control record holds it), "guard" (the weekly limit guard holds its seats) or a
+# waits on its own cause: "held" (the control record holds it), "guard" (the usage guard holds its seats) or a
 # dependency, "overlap" when this loop's same-file check added its Depends on: line (overlap(), OVL_SEEN; after a
 # restart it reads "Depends on"), else "Depends on". The one the pick would take waits on "guard" while the guard
 # pauses the loop (state "paused by guard"), else on "machine hold" while the machine hold stands (a fault of the
@@ -825,9 +857,10 @@ sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stan
     room=$(jq -r '.issue | numbers' "$ROOMF" 2>/dev/null) || room=''
     full=false; [[ ${2:-} =~ ^[0-9]+$ && $1 =~ ^[0-9]+$ ]] && [ "$2" -gt 0 ] && [ "$1" -ge "$2" ] && full=true
     w=$(jq -c --argjson ovl "$ovl" --arg room "$room" --arg st "$3" --arg mhold "${4:-}" --argjson full "$full" '
-      def why: if .hold then "held" elif .rule == "the weekly limit guard" then "guard"
+      def guarded: .rule | IN("the weekly limit guard", "the usage guard");
+      def why: if .hold then "held" elif guarded then "guard"
         elif .waits != [] and (.forced | not) then (if .number | IN($ovl[]) then "overlap" else "Depends on" end) else null end;
-      [.[] | select((.rule == null or .rule == "the weekly limit guard") and (.stuck | not) and (.before | not))] as $l
+      [.[] | select((.rule == null or guarded) and (.stuck | not) and (.before | not))] as $l
       | ([range($l | length) | select($l[.] | why == null)] | first) as $i
       | [$l[:(if $i == null then ($l | length) else $i + 1 end)][]
         | {key: (.number | tostring), value: (why // (if $st == "paused by guard" then "guard" elif $mhold != "" then "machine hold" elif $full or (.number | tostring) == $room then "cap" else null end))}

@@ -492,11 +492,12 @@
       }
     },
     "tunables": {
-      "description": "The loop's timings, in seconds (waitLimitMin: in minutes), and its free disk floor (minFreeDiskGb: in GB).",
+      "description": "The loop's timings, in seconds (waitLimitMin: in minutes), free disk floor (minFreeDiskGb: in GB) and sleep setting.",
       "type": "object",
       "default": {},
       "additionalProperties": false,
       "properties": {
+        "preventSleep": { "type": "boolean", "default": false },
         "poll": { "description": "A loop with a free builder slot looks for an issue at least this often.", "type": "integer", "minimum": 1, "default": 30 },
         "idle": { "description": "serve with nothing in flight and nothing to pick looks again after this.", "type": "integer", "minimum": 1, "default": 60 },
         "stuck": { "description": "health lists an open card with no new line and no output for this long; a build, fix, rebase or review with no output, file change or commit for this long is ended and runs once more, and a second stall blocks the card. A card in its build, review, fix or test step with no process of that step for this long plus reviewPause is ended and blocked, naming that step.", "type": "integer", "minimum": 1, "default": 1200 },

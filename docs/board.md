@@ -154,7 +154,9 @@ the note under **Pause all projects** say what the button does, at each width.
     shows **Paused by guard**. A line under it shows the reading, the guard and when picks resume: "Picks held by the
     usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or
     turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)." A guard of 55% does not
-    resume picks at a reading of 62%. Right after you save another guard or daily dollar limit in Rules, and until the
+    resume picks at a reading of 62%. If Claude stops answering, an old reading can keep picks paused until
+    the weekly reset time that Claude gave with the reading.
+    Right after you save another guard or daily dollar limit in Rules, and until the
     Board gets new data, the state, the line and the guard's mark on the **Weekly Claude limit used** bar keep the guard and the limit that the Board's data was read with. The project's row of **Projects and Foremen** shows no reading, so it says to set
     the guard above the weekly reading, or to turn it off.
     When you click **Resume** after you change the guard or the daily limit in Rules, and until the Board gets new
@@ -208,10 +210,18 @@ the note under **Pause all projects** say what the button does, at each width.
     sum over its running hours. The tiles and the two trend charts compare with the period before: the 24 hours or the
     7 days before those. **Projection** gives four figures: when the queue is empty, the day's spend at midnight, the
     weekly limit at the reset, and the cards before the reset, with a chart of the weekly limit since the last reset.
+    The Board keeps 30 days of weekly readings in `limit-history.jsonl` and five-hour readings in
+    `limit-5h-history.jsonl` in its cache folder. Each five-hour reading includes the reset time and, when known,
+    the account folder.
     The projection is the one estimate of what is to come in the panel. A `~` before dollars shows a price that is an
     estimate. It uses the rates of the last 24 hours, in both tabs, and
     counts every hour to come as a running hour. A project whose snapshot has no rates shows the 7-day tiles and charts
     in their place.
+  - **Five-hour guard windows** shows the last 20 windows for the selected Conveyor in both **Metrics** tabs.
+    Each row gives the account, reset time and highest readings of the five-hour and weekly limits during that window.
+    A dash means no reading. **Guard wait** estimates time on hold from samples. **Holds** counts holds that began
+    in the window. **Cold cache** counts how many keep-warm pings found the cache cold.
+    The table stays hidden if the snapshot has no windows in `metrics.guardWindows`.
   - **Metrics** data also splits the cards of the 24 hours and the 7 days by origin. The card's picked line gives
     the origin: `github-issue`, `split-slice` (a split part, as a GitHub issue or a card with no issue),
     `review-followup` (a review follow-up, as a GitHub issue or a card with no issue), `main-red`, `release-fix`
@@ -714,7 +724,8 @@ conversation, picks, mockups, pins, planner and cap. It starts at $0. Drafts, re
 the original. You can change a pick in the copy without changing the original.
 
 Search by name or id. **Last changed** puts recent changes first. Choose **Newest** for creation order or
-**Name** for alphabetical order. The counts cover the whole project. **All** leaves out **Trash**.
+**Name** for alphabetical order. The counts appear when the list first loads and cover the whole project.
+**All** leaves out **Trash**.
 Choose **Needs you** for unfinished choices, **Running** for work in progress, **Ready** for plans to
 check with **Preflight**, or **Filed** for plans with filed issues. If nothing matches, **Clear filters**
 clears the search and shows all active plans.
@@ -793,6 +804,14 @@ list again, and then they show the new plan on the **Decisions** stage. Click **
 Click it to read the original brief. At the cap, **New plan** opens the project's draft.
 After a review fails or stops, **Check reviewers** opens the review seats.
 
+The running bar tells you what the run makes, when it started and how long it has run. The time
+updates each second. For a live process, the bar shows when it last wrote output and
+the cost so far if known. The stage shows **running**. You can change stages while you wait.
+During a mockup run, the Mockup stage says “The mockup is being created. It shows here when the run ends.”
+
+If the planner stops before it answers, the bar says “the run's process is gone”.
+Below the plan's spending cap, **Retry last turn** replaces **Stop run**.
+If the CLI still runs, Conveyor refuses the retry. Choose **Stop run** to stop the CLI.
 **Retry last turn** runs an unanswered turn again on the same plan. You pay for the new run.
 **Stop run** stops the planner. **Stop review** stops the review round. Both can run at the same time.
 You still pay for work already done. Only an admin can start, retry or stop a run.
@@ -804,7 +823,8 @@ The build machine checks the revision on a retry or stop. A stop also names the 
 so it cannot stop a replacement. If the Board loses the reply, check the plan before you retry.
 
 While you can see the Plan page, it reads the plan list again by itself. It reads the list every 5 seconds while a
-plan, a review or a filing runs, and every 30 seconds when nothing runs. It also reads the list when a run ends, so
+plan, a review or a filing runs, and every 30 seconds when nothing runs. When you confirm **File**, the Board
+checks every 5 seconds for the first journal entry too. It also reads the list when a run ends, so
 the state, the stage ticks and a new decision show at once. When you go back to the page, it reads the list at once.
 If you open the page while a plan in view runs, the chat shows the answer of that run as the planner writes it.
 
@@ -832,8 +852,12 @@ long, not of the correct form, or over the limit of blocks in one turn or of dec
 a note that tells you why. A decision of the plan that the Board cannot read is not
 shown, for example one whose file is not JSON, and the stage tells you how many it left out.
 
-**Mockup** is the third stage. A mockup version is one HTML page of the mockup. The planner writes it in a mockup
-turn, and the engine saves it as the plan's next version: `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
+**Mockup** is the third stage. The planner starts from the project's page and adds the change you planned.
+For a new screen it starts from the nearest page in the same product. **Started from** lists the files under
+the version picker. Conveyor refuses a turn that read no project file or named no source file. It tries once
+more. If that turn also fails, the bar shows the reason and **Retry last turn**.
+
+Conveyor saves each page as the next version, `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Click **Choose options** to return to Decisions. When you have saved all choices, click **Create mockup**
 and confirm the cost to ask for the first version. **Draft & review →** opens Review with or without a mockup.
 The lab opens at **390** in **Browse**.
@@ -859,26 +883,39 @@ the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change. A note or reply can have up to 1,000 characters.
 The update button sits beside the **Mockup** heading. For example, **Update from 2 open pins** sends the two
 open pins in this view after you confirm the cost.
-With no open pins in this view, the button is off. Beside it you see the mean cost of a run or **no estimate**
-when no run has a price. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
+With no open pins in this view, the Board hides the update button.
+Click **Make it again** to have the planner start over without using the selected version.
+To revise that version, click **Ask for a change**, type what to change and click **Send**.
+The planner gets your text, the width and theme, and the open pins in this view. Your text stays until the run ends.
+Each action shows the mean cost of a run or **no estimate** when no run has a price.
+Confirm in the bar. Conveyor saves the answer as the next version (`conveyor.sh plan mockup`).
+You can select earlier versions in the picker and in **Compare**.
+
+One second after your last
 change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
 again, also after a reload or in another browser, the lab shows them. If the build host refuses them, the stage tells
 you why, and the Board sends them again at your next change. Until then, the lab keeps your pins. When another tab
 keeps other pins on the host, the lab adds them to yours and **Undo** goes away, so your next change does not remove
-them. While a reply or a pin's text is open, or in the second before the lab sends a change, the lab shows the other
+them. If the lab gives your selected pin a new number, the highlight stays on your pin.
+When you delete a pin, the lab closes any open edit or reply on that pin.
+While a reply or a pin's text is open, or in the second before the lab sends a change, the lab shows the other
 tab's pins only when you close it, change a pin, or the lab sends your pins. Then the lab adds those pins to your
 pins and **Undo** goes away. If you click **Undo** then, the lab shows those pins and changes nothing else. But if you
 click **Undo** before the Board kept your last change, it cancels that change, adds the other tab's pins to yours and
 keeps them. If the lab sends your pins before it reads the pins that another tab kept, the build host refuses them,
 so it does not remove those pins. The stage tells you why. The lab adds those pins at its next read of the plan and
-sends your pins again at your next change. If the Board read the plans while it sent your pins, the lab reads the
+sends your pins again at your next change. If two tabs use the same number for different pins, the lab gives your
+pin a new number. An open reply or edit stays with your pin.
+
+If the Board read the plans while it sent your pins, the lab reads the
 plans again before it sends your next change or **Undo**, so it also keeps the pins that another tab kept at that
 time. If that read fails, the stage tells you why, and the Board tries again at your next change. If the other tab
 deleted or changed a pin after your change of it, **Undo** of that change keeps the other tab's pin as it is. The lab
 never brings back an older copy of a pin that the other tab deleted or changed. This is also true when the connection
 failed while the Board sent your change, because the build host can have kept it. The Board cannot tell if the host
 got that change, so the stage shows each reply or text of the pin that **Undo** does not keep in a box of its own, as
-you typed it, with a **Copy the text** button. These boxes stay on the stage after your next changes, and after the
+you typed it, with a **Copy the text** button. If the host refused the save, the stage shows the reason above the boxes.
+These boxes stay on the stage after your next changes, and after the
 Board reloads in the same browser tab, so you can add the text again. When the browser tab cannot store these texts
 (for example, its storage is full), the stage tells you to copy each text now, and the Board loads a new version
 only when you click **Reload** two times.
@@ -1026,7 +1063,8 @@ see them. A command button below the chat keeps the text that you typed and did 
 The chat refuses a command that starts with `/` and is not in this list, and sends nothing.
 
 The chat shows the answer of the planner as Markdown: headings, paragraphs, bold, italic, code, code blocks, lists
-with 1 level inside them, tables and rules. A link shows as its text and its address in brackets, and you cannot click
+with 1 level inside them, tables and rules. A rule indented under a list item stays in that item, even after a
+blank line. A link shows as its text and its address in brackets, and you cannot click
 it. HTML in an answer shows as text. A very long answer shows as plain text. Your own lines and the notes of
 `conveyor plan` show as before.
 
@@ -1380,6 +1418,12 @@ When the data does not come, they say why.
   The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
   cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
   does not run, the Next step says that Conveyor does not push it, and names the buttons to push it.
+- **Usage guard** in Health shows whether the project's weekly reading includes five-hour usage.
+  **No subscription** means no seat the guard checks uses a subscription. **Never read** means Conveyor has
+  no reading for those accounts. **Fresh** means the reading is within `tunables.limitOld` in the project pack.
+  If Claude stops answering, **Held until reset** means an older reading at or above the guard still pauses picks.
+  **Awaiting reading after reset** means the weekly reset cleared that hold. **Waiting after 429** means Claude
+  asked Conveyor to wait before it reads again and the guard does not hold picks.
 - **Weekly spend** in Health shows for a machine that pays by API. With a weekly spending cap, it shows a pace chip,
   for example **Under pace**, and the measure **Weekly cap spent**, for example "$412.50 of $1,000.00", with a bar of
   the share spent. With no cap, it shows **No cap set** and the measure **Spent this week**.
@@ -1492,7 +1536,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Release suite runs on and Nightly whole-suite test.
 5. **Landing & push**: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push
    and Batch pushes after combined tests.
-6. **Spend & limits**: Pause at the weekly Claude limit and the dollar limits.
+6. **Spend & limits**: Pause at the weekly or 5-hour Claude limit and set the dollar limits.
 7. **Automation & Foreman**: the rules of Foreman acts without asking, the switches of Skip GitHub issues for,
    Self-heals expiry, Auto-file docs sweeps, Batch card size, Auto-file harm batches and Auto-file self-heals batches.
 8. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
@@ -1859,7 +1903,13 @@ one control, and the value in force is the selected part.
    - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
 6. **Spend & limits**
    - **Usage & dollar guards**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
-     use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar. Then **Card dollar limit**, **Issue dollar limit** and
+     use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar.
+
+     **Pause at the 5-hour Claude limit** is **Off** by default. Pick a whole percent from 1 to 100 or select **Off**.
+     When an account reaches this share of its 5-hour limit, Conveyor starts no new card, even if the weekly guard is off.
+     Cards already at work continue.
+
+     **Card dollar limit**, **Issue dollar limit** and
      **Project daily dollar limit** ([Dollar
      limits](configuration.md#dollar-limits)). The card and issue limits are Off, $5, $10, $20, $50 or $100. The daily
      limit is Off, $50, $100, $200, $500 or $1000: near it, no new card starts until the next day, or until you raise
@@ -1964,7 +2014,8 @@ the input price. A price shows up to 4 decimal places.
 (Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
 price set here has **Reset to built-in**, which puts back the built-in price. When two seats have one model, a change
 shows in both tiles at once. Your price wins over the built-in price for every prompt size, in step costs and in the cost of
-the day. Fast mode then costs twice your price, until you give it a price of its own with **Edit :fast** and
+the day. For example, **Reset to built-in** restores the higher rate for GPT-6.3 Astra prompts over 272,000 tokens.
+With your own price, fast mode costs twice that price until you give it a price of its own with **Edit :fast** and
 **Save :fast**.
 **Reset :fast** takes that price off: fast mode costs twice your price again, or the built-in price when the model
 has no price of yours. The button shows that price. **Remove :fast price** also takes your fast mode price off. It

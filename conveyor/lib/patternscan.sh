@@ -20,7 +20,7 @@
 # The six tiers of a prevention, cheapest to hold first.
 PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE-AUDIT"]'
 # The most patterns and cards one scan keeps; the most known patterns of the store its prompt names (psfacts()); the word cap of the core card rules a card may not add to.
-PSMAXPATTERNS=25 PSMAXCARDS=15 PSMAXKNOWN=100 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
+PSMAXPATTERNS=25 PSMAXCARDS=15 PSMAXKNOWN=100 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=2100
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
 # signature, match, matchGlob (a LINT pattern's MATCH that its test matched, psmatches()), area, baselinePerWeek,
 # status (proposed, filed, landed, dismissed or closed), dismissReason, closedReason, closedAt (pslost()), writtenAt (the time a scan last wrote a proposed one, psstore()), filedIssue, filedIssues, filedEvidence: [{ref, signature, match, matchGlob, baselinePerWeek,
@@ -49,7 +49,7 @@ PROOF: <the SHAs of the commits of the range that show the pattern, comma-separa
 RULE: <what the card makes sessions do or not do, as one sentence>
 <the text of the issue: what to change and why, and a ## Done when section>
 END CARD
-Give at most 15 cards. Name no person, email address, link or home path in a card. Do not add to conveyor/rules/card-core.md when the dossier gives defenses.cardCoreWords of 1600 or more."
+Give at most 15 cards. Name no person, email address, link or home path in a card. Do not add to $PSCARDCORE when the dossier gives defenses.cardCoreWords of $PSCARDCOREMAX or more."
 # The id of a self-heal (h or d, then 12 hexadecimal digits); the most ids of one CLUSTER-BATCH line.
 PSHEALID='^[hd][0-9a-f]{12}$' PSMAXBATCH=25
 # What a scan of the self-heals (--source selfheals or both) is asked too, after PSASK. The triage lines are read

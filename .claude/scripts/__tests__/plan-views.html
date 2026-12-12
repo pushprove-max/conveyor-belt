@@ -1,0 +1,25 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!DOCTYPE html><html><body><main id="app"><button>Save mockup</button></main>
+<script>
+const app = document.getElementById('app');
+const save = app.innerHTML;
+const names = ['Start plan', 'Decisions', 'Mockup lab'];
+let open = false, stage = 1, dark = false;
+function draw() {
+  const controls = [open ? '<button>Resume plan</button>' : '<button>Create plan</button>',
+    '<button>Choose option</button>', save + '<span class="chip">@2</span>'];
+  app.innerHTML = names.map((s, i) => '<button data-stage="' + (i + 1) + '"' + (i && !open ? ' disabled' : '') +
+    '><span>' + (i + 1) + '</span><span>' + s + '</span><span>note</span></button>').join('') +
+    '<h1>' + names[stage - 1] + ' stage' + (dark ? ' dark' : '') + '</h1><button id="t">Theme</button><button id="ex">Open example</button>' +
+    controls[stage - 1];
+}
+draw();
+app.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.id === 't') dark = !dark;
+  else if (b.id === 'ex') { open = true; stage = 2; }
+  else if (b.dataset.stage) stage = Number(b.dataset.stage);
+  draw();
+});
+</script></body></html>

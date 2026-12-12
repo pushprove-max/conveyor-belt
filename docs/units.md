@@ -492,8 +492,9 @@ NEEDS YOU
   stopped project has `[ Resume ]` only. The last line, `every project`, has `[ Pause all projects ]`, or
   `[ Resume all projects ]` when the machine is paused.
 - **PUSH AND TESTS · bookstore**, for the session's own project: the count of landed cards not pushed, with
-  `[ Push landed ]` and `[ Push now ]` when the count is above 0. Then `[ Run full test suite ]` with the last result
-  of the full suite. Push landed and Run full test suite show only when the project has a full test suite and no
+  `[ Push landed ]` and `[ Push now ]` when the count is above 0. Then `[ Run full test suite ]` with the state of
+  the suite that started last, including a release suite. If a full test has no start time, Conveyor uses its end time.
+  Push landed and Run full test suite show only when the project has a full test suite and no
   full run is going on. Then `[ Merge the pull request ]`, only while the rule Land as `pr` has an open pull request.
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,
   its version is higher than the newest tag and its release step does not run. It does not show while the ended run

@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] [--mockup-click <label>]...`: pictures of a card's approved
+# `conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]`: pictures of a card's approved
 # mockup and of the page it changes, in a real browser, so a card can see spacing, colour and wrapping, which the text
 # compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes PNG files, the mockup (once loaded, and again
-# in each view a click opens: each stage and tab, or with --mockup-click labels after each label, clicked in order) and the page, each at
+# in each view a click opens: each stage and tab) and the page, each at
 # SHOTS_WIDTHS CSS pixels wide (660 is the Board's narrow layout, between the wide page and the phone), each the full
 # page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
 # mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added after address(). The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
 # The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Read once, its scripts
 # run only in mockup-diff.mjs's locked-down child (drawn()), which makes the clicks and gives each drawn view with no
-# script and no on... attribute left (with no jsdom to load and no label, the file as read is the one view:
+# script and no on... attribute left (with no jsdom to load, the file as read is the one view:
 # shotViews()). Those views alone are served over an ephemeral 127.0.0.1 port with a `script-src 'none'; sandbox` CSP, the tab's scripts are
 # off (DevTools) and each request to another origin fails; a browser that refuses either takes no picture (exit 1).
 # The page argument runs its scripts only when it is a file of the checkout shots runs in or a copy of a file the
@@ -30,7 +30,7 @@
 #   next ends 5. The start of each fix round (began(), lib/card.sh) removes the count.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
-# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data and no data.js beside it: 2; a mockup whose scripts fail or that has no control a label names, or a browser that took fewer pictures than that: 1) takes no picture
+# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data and no data.js beside it: 2; a mockup whose scripts fail, or a browser that took fewer pictures than that: 1) takes no picture
 # either. A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
 # alone: only `conveyor.sh shots` takes pictures.
 SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 660 390'
@@ -55,8 +55,8 @@ shotsnote() {
 # The browser step: <program> started with no window, its DevTools protocol driven by node, one tab a picture. Writes
 # mockup-<width>.png, mockup-<n>-<width>.png of the mockup's nth other view, and page-<width>.png to <out>, and the
 # mockup's view names to <out>.views; <profile> is its own profile folder. Exit 0 once all are written.
-shotsbrowse() { # <program> <out> <profile> <mockup> <page[?address]> <snapshot or ''> <1: the page may run scripts, or ''> [<mockup click label>...]
-  node --input-type=module -e "$SHOTS_JS" "$1" "$2" "$3" "$4" "$5" "$6" "$HERE/../.claude/scripts/mockup-diff.mjs" "$SHOTS_WIDTHS" "$SHOTS_HIGH" "$7" "${@:8}" < /dev/null
+shotsbrowse() { # <program> <out> <profile> <mockup> <page[?address]> <snapshot or ''> <1: the page may run scripts, or ''>
+  node --input-type=module -e "$SHOTS_JS" "$1" "$2" "$3" "$4" "$5" "$6" "$HERE/../.claude/scripts/mockup-diff.mjs" "$SHOTS_WIDTHS" "$SHOTS_HIGH" "$7" < /dev/null
 }
 read -r -d '' SHOTS_JS <<'EOF' || : # read ends 1 at the text's end, which has no NUL
 import { spawn } from 'node:child_process';
@@ -65,7 +65,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [bin, out, profile, mockup, page, data, diffjs, widths, high, trusted, ...clicks] = process.argv.slice(1);
+const [bin, out, profile, mockup, page, data, diffjs, widths, high, trusted] = process.argv.slice(1);
 const W = widths.split(' ').map(Number);
 const H = Number(high);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
@@ -174,16 +174,16 @@ async function shoot(b, url, name, width, { wait = false, inert = false } = {}) 
 // mockup given as the page, is shot as the mockup is.
 const run = trusted === '1';
 // The mockup's views as its scripts drew them (drawn(), in mockup-diff.mjs's locked-down child, as its compare runs
-// it), with no code of the mockup left in them: once loaded, then after each --mockup-click label, or with no label each
+// it), with no code of the mockup left in them: once loaded, then in each
 // view the child's walk opens (each stage and tab, a locked stage once a button unlocks it). They are mockup.html, then
 // mockup-<n>.html, each named on stderr with its clicks; their names go, one a line, to <out>.views, which shots()
 // reads to check and print the pictures. Bug: the browser shot the mockup's file with its scripts off, so a mockup its
 // scripts draw showed empty, and a stage that only a click opens, as the Plan mockup's Decisions and Mockup lab, was
-// never pictured. A plugin copy with no jsdom and no label pictures the mockup's file as read, scripts off, with a
+// never pictured. A plugin copy with no jsdom pictures the mockup's file as read, scripts off, with a
 // note (shotViews()).
 let views;
 try {
-  const got = shotViews(mockup, clicks);
+  const got = shotViews(mockup);
   views = got.views;
   if (got.note) process.stderr.write(`shots: note: ${got.note}\n`);
 } catch (e) { process.stderr.write(`shots: the mockup: ${e.message}\n`); process.exit(1); }
@@ -275,24 +275,13 @@ shotsboards() {
 }
 
 shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
-shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] [--mockup-click <label>]..." >&2; }
+shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]" >&2; }
 # The run: see the head of this file. Exit 0 with the paths printed (the mockup's, those of each other view of it in
 # order, then the page's), else 1 to 6, each with a line that says no pictures were taken.
-shots() { # <mockup> <page[?address]> [--data <snapshot>] [--mockup-click <label>]...
-  local m p data='' dg='' wt bin n f lk lfd='' cfd='' sm='' rc pg w out nb why run='' clicks=() names=()
-  [ $# -ge 2 ] || { shotsusage; return 2; }
-  m=$1 p=$2; shift 2
-  # --data once; --mockup-click any number of times, each a label of a button, link or tab as mockup-diff.mjs's
-  # --mockup-click takes it: the mockup is pictured once loaded and again after each click, in order. With none, the
-  # browser step pictures each view its walk opens.
-  while [ $# -gt 0 ]; do
-    case $1 in
-      --data) [ $# -ge 2 ] && [ -z "$dg" ] || { shotsusage; return 2; }; data=$2 dg=1 ;;
-      --mockup-click) [ $# -ge 2 ] && [ -n "$2" ] || { shotsusage; return 2; }; clicks+=("$2") ;;
-      *) shotsusage; return 2 ;;
-    esac
-    shift 2
-  done
+shots() { # <mockup> <page[?address]> [--data <snapshot>]
+  local m p data wt bin n f lk lfd='' cfd='' sm='' rc pg w out nb why run='' names=()
+  [[ $# == 2 || ( $# == 4 && $3 == --data ) ]] || { shotsusage; return 2; }
+  m=$1 p=$2 data=${4-}
   # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
   [[ $m == /* ]] || m=$CALLED/$m; [[ $p == /* ]] || p=$CALLED/$p; [ -z "$data" ] || [[ $data == /* ]] || data=$CALLED/$data
   for f in "$m" "${p%%[?#]*}" ${data:+"$data"}; do
@@ -344,7 +333,7 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>] [--mockup-click <label
   # The browser step and its time limit's watcher, each a process group of its own (set -m), so the watcher ends the
   # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
   set -m
-  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$wt.shots.profile" "$m" "$p" "$data" "$run" "${clicks[@]}" ) & pg=$!
+  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$wt.shots.profile" "$m" "$p" "$data" "$run" ) & pg=$!
   ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
     sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
   set +m

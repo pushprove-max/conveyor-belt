@@ -96,12 +96,11 @@
   }
   // The draft's Review seats: the reviewers
   // ({lens, seat: {cli, model, effort, other} or null until a drawing (rowEl, armOf with keep) fills it from the
-  // Reviewer role, on: false for a row turned off}) and whether the Judge runs (the Judge's seat is the draft's judge).
+  // Reviewer role}) and whether the Judge runs (the Judge's seat is the draft's judge).
   function seatsOf(dr) {
-    if (!obj(dr.seats)) dr.seats = { reviewers: [{ lens: LENSES[0][0], seat: null, on: true }], judge: true };
+    if (!obj(dr.seats)) dr.seats = { reviewers: [{ lens: LENSES[0][0], seat: null }], judge: true };
     return dr.seats;
   }
-  const liveOf = (sv) => sv.reviewers.filter((r) => r.on !== false);  // the rows a review runs
   // The draft's review of plan id: the round its Decline form is of (roundFor), the finding whose Decline form is open,
   // its reason typed, why it was not sent, and the filter. Its seats are the draft's (seatsOf).
   function stateOf(dr, id) {
@@ -117,7 +116,7 @@
   }
   const addSeat = (st, max) => {
     if (st.reviewers.length >= max) return false;
-    st.reviewers.push({ lens: LENSES[st.reviewers.length % LENSES.length][0], seat: null, on: true });
+    st.reviewers.push({ lens: LENSES[st.reviewers.length % LENSES.length][0], seat: null });
     return true;
   };
   const dropSeat = (st, k) => { if (st.reviewers.length <= 1 || k < 0 || k >= st.reviewers.length) return false; st.reviewers.splice(k, 1); return true; };
@@ -208,12 +207,12 @@
   function reviewUsd(est) {
     return est.reviewers === null || est.judge === null ? null : est.reviewers + est.judge;
   }
-  // The body of POST api/plans/<id>/review: each reviewer that is on (liveOf) with its seat (seats, in that order) and
+  // The body of POST api/plans/<id>/review: each reviewer with its seat (seats, in row order) and
   // lens a --seat, the Judge's seat (null: none) the --judge; an OpenCode model as opencode:<provider>/<model>
   // (CT_SHELL.sentModel(), parts/ct-shell-rules.js).
   function reviewBody(st, seats, judge) {
     const one = (s) => ({ cli: s.cli, model: window.CT_SHELL.sentModel(s.cli, s.model), effort: s.effort });
-    return Object.assign({ seats: liveOf(st).map((r, i) => Object.assign(one(seats[i]), { lens: r.lens })) }, judge ? { judge: one(judge) } : {});
+    return Object.assign({ seats: st.reviewers.map((r, i) => Object.assign(one(seats[i]), { lens: r.lens })) }, judge ? { judge: one(judge) } : {});
   }
   const btn = (h, label, cls, id, fn, off = false) => {
     const b = h('button', cls, label);
@@ -288,28 +287,27 @@
     return finish();
   }
   // Why Review plan cannot be armed on the draft's seats st (seatsOf), the cap max (capOf), the seats rvs of the
-  // reviewers that are on and the Judge's jd (each api.seat's), or ''.
+  // reviewers and the Judge's jd (each api.seat's), or ''.
   function cannotOf(st, max, rvs, jd) {
     if (!max) return 'The plan list gives no reviewer cap, so the Board cannot arm a review.';
     if (st.reviewers.length > max) return `A review takes at most ${max} reviewers: remove ${st.reviewers.length - max}.`;
-    if (!rvs.length) return 'Each reviewer is off: turn one on.';
     if (rvs.includes(null)) return 'The build machine names no models for the Reviewer role yet.';
     const k = rvs.findIndex((s) => s.cannot);
-    if (k >= 0) return `Reviewer ${st.reviewers.indexOf(liveOf(st)[k]) + 1} cannot start: ${rvs[k].cannot}`;
+    if (k >= 0) return `Reviewer ${k + 1} cannot start: ${rvs[k].cannot}`;
     return st.judge && jd && jd.cannot ? `The Judge seat cannot start: ${jd.cannot}` : '';
   }
   // The next round as Review plan arms it, from api {plan, dr, seat} (el's) and the draft's seats (seatsOf): its cap
-  // max (capOf), the seats rvs of the reviewers that are on and the Judge's jd (each api.seat's), the Judge's seat judge
+  // max (capOf), the seats rvs of the reviewers and the Judge's jd (each api.seat's), the Judge's seat judge
   // (null: none), why it cannot be armed (cannotOf, or ''), and the review's body (reviewBody; null when it cannot) and
   // label. A reviewer with no seat yet starts on its Rules role's (api.seat). Only a drawing of the seats (keep, and
   // rowEl) gives the reviewer that seat to keep: the chat's /review arms on a copy, so a /review armed (and cancelled)
   // before the seats were drawn does not fix the reviewer on a seat. The stage's Review plan and the chat's /review
   // (plan-page.js) both arm what this gives.
   function armOf(api, keep = false) {
-    const st = seatsOf(api.dr), max = capOf(api.plan), live = liveOf(st);
+    const st = seatsOf(api.dr), max = capOf(api.plan);
     const holder = (r) => (r.seat || keep ? r : { seat: null });
-    const rvs = live.map((r) => api.seat(holder(r), 'seat', 'reviewer')), jd = api.seat(api.dr, 'judge', 'judge');
-    const judge = st.judge && jd ? jd.seat : null, cannot = cannotOf(st, max, rvs, jd), n = live.length;
+    const rvs = st.reviewers.map((r) => api.seat(holder(r), 'seat', 'reviewer')), jd = api.seat(api.dr, 'judge', 'judge');
+    const judge = st.judge && jd ? jd.seat : null, cannot = cannotOf(st, max, rvs, jd), n = rvs.length;
     return { max, rvs, jd, judge, cannot, body: cannot ? null : reviewBody(st, rvs.map((s) => s.seat), judge),
       label: `Run plan review on plan ${api.plan.id} with ${n} reviewer${n === 1 ? '' : 's'}${judge ? ' and the Judge' : ''}` };
   }

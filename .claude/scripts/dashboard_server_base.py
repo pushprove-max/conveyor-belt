@@ -163,7 +163,7 @@ def setup_rules(action, args):
     its order: [] for onboarded, the setup's own record; None for an action the Setup box never sends."""
     if action == 'cap':  # a cap without keep drops the lanes past it, their kinds with them (`control cap`)
         return ['cap'] if args[1:] == ['keep'] else ['cap', 'lanes']
-    one = {'onboarded': [], 'model': ['builder'], 'suite-machine': ['suite'], 'pick-models': ['pick']}.get(action)
+    one = {'onboarded': [], 'guard-5h': ['guard5h'], 'model': ['builder'], 'suite-machine': ['suite'], 'pick-models': ['pick']}.get(action)
     if one is not None or action in SETUP_SAME:
         return [action] if one is None else one
     if action == 'start':
@@ -199,7 +199,7 @@ def setup_script(keys, script):
 # A Rules Undo of a setting also carries undoes: the steps of settings of the change it undoes, each [action, args]
 # (undoRun, panels/rules.js). Only the actions of a setting take it, as the engine checks them (UNDOACTS,
 # lib/control.sh; UNDO_CHECKED, panels/rules.js), each step one the route takes (control_ok); never with setup: true.
-UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
                           'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits',
                           'pick-models'})
 

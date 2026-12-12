@@ -13,6 +13,36 @@
 # every later call, a subshell's included.
 P_OS=''
 p_darwin() { [ -n "$P_OS" ] || P_OS=$(uname -s); [ "$P_OS" = Darwin ]; }
+
+# Keep the job in the calling shell so it can wait for it. Give systemd-inhibit and its sleep one process group.
+p_inhibit_start() { # <loop pid>
+  local -a cmd
+  if [ -n "${CONVEYOR_INHIBIT_CMD:-}" ]; then cmd=("$CONVEYOR_INHIBIT_CMD")
+  elif p_darwin; then cmd=(caffeinate -i -w "$1")
+  else cmd=(systemd-inhibit --what=idle:sleep --who=conveyor --why="Conveyor cards running" --mode=block sleep infinity)
+  fi
+  set -m
+  "${cmd[@]}" 8>&- </dev/null >/dev/null 2>&1 &
+  set +m
+  echo "$!"
+}
+
+p_inhibit_stop() { # <inhibitor pid>
+  [ -n "${1:-}" ] || return 0
+  kill -- "-$1" 2>/dev/null
+  wait "$1" 2>/dev/null || :
+}
+
+# Whole seconds awake. Darwin's CLOCK_UPTIME_RAW is 8 even on Python builds that omit its name.
+p_awake() {
+  if [ -n "${CONVEYOR_AWAKE_CMD:-}" ]; then
+    bash -c "$CONVEYOR_AWAKE_CMD"
+  else
+    python3 -S -c 'import sys, time
+clock = getattr(time, "CLOCK_UPTIME_RAW", 8) if sys.platform == "darwin" else time.CLOCK_MONOTONIC
+print(int(time.clock_gettime(clock)))' 2>/dev/null
+  fi || echo "$EPOCHSECONDS"
+}
 # The folder that p_mem and the p_host* helpers read the host's /proc and /sys under on Linux: none, the host's own. A
 # test sets a fixture's.
 P_HOSTROOT=''

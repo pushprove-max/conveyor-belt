@@ -4,6 +4,7 @@ table cannot run (priced()), the research lane's reports (reports()) and the who
 wholeruns()). Run by conveyor/unit/unit.sh when the module below changes, or from the repository's root:
 python3 -S -m unittest conveyor/pylib/tests/test_snapshot_partlists.py."""
 # unit: conveyor/pylib/snapshot/parts.py
+# unit: conveyor/pylib/snapshot/release.py
 import calendar
 import importlib
 import json
@@ -82,6 +83,18 @@ class Reports(unittest.TestCase):
 
 
 class WholeRuns(unittest.TestCase):
+    def test_finishing_an_older_full_test_does_not_rank_it_above_a_running_release(self):
+        release = importlib.import_module("pylib.snapshot.release")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "fulltest.jsonl")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write('{"kind":"run","started":"2026-12-07T10:00:00Z","time":"2026-12-07T12:00:00Z"}\n')
+            running = {"kind": "release", "since": "2026-12-07T11:00:00Z", "ended": None}
+            with mock.patch.object(release, "release", return_value=running):
+                rel, full = release.suites(mock.Mock(cards=d, path=lambda k: path))
+            self.assertLess(full["since"] or full["ended"], rel["since"])
+            self.assertGreater(full["ended"], rel["since"])
+
     def test_runs_are_the_last_ten_newest_first(self):
         """Bugs: (#3062) the snapshot gave no list of whole-suite runs, so the Board could show only one starter's last
         run; and (#3062 follow-up review E1) a release killed in its suite, recorded when release-prep ran again after a

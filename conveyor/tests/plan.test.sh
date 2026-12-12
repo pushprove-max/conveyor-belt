@@ -52,7 +52,7 @@ t_planclaude() {
     || fail "the start event of a plan on an account no card uses has sharedAccount: $(cat "$ST"/plans/*/events.jsonl)"
 }
 # Bug it catches: a Codex plan ran outside the read-only sandbox, or on another effort.
-t_plancodex() { pl_launch codex gpt-6.1-sol low ' -s read-only ' '-m gpt-6.1-sol -c model_reasoning_effort="low"'; }
+t_plancodex() { pl_launch codex gpt-6.1-sol low ' -s read-only -c approvals_reviewer="auto_review" ' '-m gpt-6.1-sol -c model_reasoning_effort="low"'; }
 # Bug it catches: an OpenCode plan lost its provider-qualified model, its effort (the model's variant) or its
 # read-only agent.
 t_planopencode() { pl_launch opencode opencode:prov/mod-1 high '--agent conveyor-readonly' '-m prov/mod-1#high'; }
@@ -174,23 +174,27 @@ t_planmockup() {
   loop plan artifact "$id" decision csp "$T/$CASE/dec" > /dev/null && loop plan artifact "$id" decision batch "$T/$CASE/batch" > /dev/null \
     || fail "the decisions could not be stored"
   doc=$'<!DOCTYPE html>\n<html><body><p>one</p></body></HTML>'
-  printf 'Here is the page.\n%s\nTell me what to change.' "$doc" > "$STUB/pl-answer"
+  touch "$STUB/pl-read"
+  printf '<!-- From: a.txt -->\n%s\nHere is the page.\n\nTell me what to change.' "$doc" > "$STUB/pl-answer"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
   pl_wait "$id" 'done'
+  loop plan list | jq -e '.[0].mockups[0].from == ["a.txt"]' >/dev/null || fail "the saved page lost its source"
+  [[ $(cat "$STUB/pl-prompt") == *'1. Find the page'*'2. Read those files'*'3. Show the page'*'4. Start with one comment <!-- From:'*'5. For a new screen, start from the nearest existing page'*'6. Return one HTML page'*'what next?'* ]] \
+    || fail "the engine did not give the six mockup instructions before the message"
   grep -qF 'Use a strict CSP: no inline script.' "$STUB/pl-prompt" && grep -qF '### decision/csp' "$STUB/pl-prompt" \
     || fail "the mockup turn was not sent the decision saved after the last turn: $(cat "$STUB/pl-prompt")"
   ! grep -qF '"issues"' "$STUB/pl-prompt" || fail "the mockup turn was sent the filing's decision batch: $(cat "$STUB/pl-prompt")"
   [ "$(cat "$ST/plans/$id/artifacts/mockup/v1" 2>/dev/null)" = "$doc" ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
     || fail "the first mockup turn did not save v1 as its HTML document alone, from the doctype to </html>: $(cat "$ST/plans/$id/artifacts/mockup/v1" 2>&1)"
   [ "$(tail -n 1 "$ST/plans/$id/messages.jsonl" | jq -r .text)" = $'Here is the page.\n\nTell me what to change.\n\n[mockup v1 saved]' ] \
-    || fail "the talk line of the mockup turn is not the text outside the page, then the saved version: $(tail -n 1 "$ST/plans/$id/messages.jsonl")"
+    || fail "the talk line of the mockup turn is not the text after the page, then the saved version: $(tail -n 1 "$ST/plans/$id/messages.jsonl")"
   # Review F2 of issue 3221. Bug it catches: the talk line did not name the version, so the Board took a talk answer
   # that ends with the same line for a mockup turn and showed its saved decisions as code. A talk line names none.
   [ "$(jq -sc 'map(.mockup)' "$ST/plans/$id/messages.jsonl")" = '[null,null,null,"v1"]' ] \
     || fail "only the mockup turn's talk line names its version v1: $(jq -sc 'map(.mockup)' "$ST/plans/$id/messages.jsonl")"
   # Bug it catches: v1 alone, with no older `mockup` beside it, did not tick Mockup lab (saved.mockup checked above).
   loop plan artifact "$id" mockup mockup "$T/$CASE/old" > /dev/null || fail "the old mockup could not be stored"
-  printf 'A second page.\n<html><p>two</p></html>\nIs it better?' > "$STUB/pl-answer"
+  printf '<!-- From: a.txt -->\n<html><p>two</p></html>\nIs it better?' > "$STUB/pl-answer"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
   pl_wait "$id" 'done'
   [[ $(cat "$STUB/pl-prompt") == *$'## The newest mockup of the plan\n\n### mockup/v1\n\n'"$doc" ]] \
@@ -207,12 +211,12 @@ t_planmockup() {
   pl_wait "$id" failed
   [ "$(pl_rec "$id" .reason)" = 'the answer has no HTML document' ] && [ "$(loop plan list | jq -c '.[0].mockups | map(.name) | sort')" = '["mockup","v1","v2"]' ] \
     || fail "a mockup answer with no HTML document did not end failed with its reason, or saved a version: $(pl_rec "$id" .reason) $(ls "$ST/plans/$id/artifacts/mockup")"
-  echo '<html>three</html>' > "$STUB/pl-answer"
+  echo '<!-- From: a.txt --><html>three</html>' > "$STUB/pl-answer"
   loop plan resume "$id" || fail "the resume of the mockup turn failed"
   pl_wait "$id" 'done'
   [ "$(cat "$ST/plans/$id/artifacts/mockup/v3" 2>/dev/null)" = '<html>three</html>' ] || fail "the resumed mockup turn's page is not v3: $(ls "$ST/plans/$id/artifacts/mockup")"
   # Bug it catches: a mockup turn's answer, a page, was read for decision blocks too and saved one as a decision.
-  { pl_dec mk 2; echo '<html>four</html>'; } > "$STUB/pl-answer" || fail "the answer could not be written"
+  { echo '<!-- From: a.txt --><html>four</html>'; pl_dec mk 2; } > "$STUB/pl-answer" || fail "the answer could not be written"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
   pl_wait "$id" 'done'
   [ ! -e "$ST/plans/$id/artifacts/decision/mk" ] || fail "a mockup turn saved the decision block of its answer"
@@ -435,10 +439,11 @@ t_planbig() {
   pl_setup
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$id" 'done'
-  { printf 'A page.<html>'; head -c 140000 /dev/zero | tr '\0' a; printf '</html>'; } > "$STUB/pl-answer" && head -c 140000 /dev/zero | tr '\0' m > "$STUB/pl-big" || fail "the large texts could not be made"
+  touch "$STUB/pl-read"
+  { printf '<!-- From: a.txt --><html>'; head -c 140000 /dev/zero | tr '\0' a; printf '</html>A page.'; } > "$STUB/pl-answer" && head -c 140000 /dev/zero | tr '\0' m > "$STUB/pl-big" || fail "the large texts could not be made"
   BASH_ENV='' loop plan mockup "$id" "$STUB/pl-big" || fail "plan mockup with a message of 140000 bytes failed"
   pl_wait "$id" 'done'
-  [ "$(cat "$ST/plans/$id/artifacts/mockup/v1" 2>/dev/null)" = "$(cut -c8- "$STUB/pl-answer")" ] || fail "the 140000-byte page was not kept as the mockup v1"
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/v1" 2>/dev/null)" = "$(sed 's/^.*-->//;s/A page\.$//' "$STUB/pl-answer")" ] || fail "the 140000-byte page was not kept as the mockup v1"
   [ "$(jq -sc 'map(.text) | .[2:] | [(.[0] | length), .[1]]' "$ST/plans/$id/messages.jsonl")" = '[140000,"A page.\n\n[mockup v1 saved]"]' ] \
     || fail "the large message and the answer outside the page are not in the talk: $(jq -sc 'map(.text | length)' "$ST/plans/$id/messages.jsonl")"
   # A newest mockup of exactly the 300,000 bytes a prompt gives whole goes in the next prompt whole: bug it catches,

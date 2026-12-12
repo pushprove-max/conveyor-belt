@@ -267,14 +267,14 @@ cardgone() { # <card> <its last step>
 # .unfixed.live, .live, .repair.live) keeps a live record while it runs, and watch() ends one that makes no progress for
 # STUCK seconds; the step then waits REVIEW_PAUSE and runs once more, writing nothing meanwhile. So a card in its build,
 # review, fix or test step with no live record, and with no new line and no write to its files for over STUCK and
-# REVIEW_PAUSE (whole-second times can read a second over the time passed), has no process of that step. Prints "<pid>
+# REVIEW_PAUSE on both wall and awake clocks, has no process of that step. Prints "<pid>
 # <step> gone" or "<pid> <step> stuck"; fails otherwise. With `turn` it reads the records the loop's turn kept
 # (turncards()), which can lack the newest line: only a reading from the store (fresh) ends a card. Outside the turn
 # (`retry`, `shut`), a process that a signal stopped (ps state T: `kill -STOP`, Ctrl-Z) does no work, so it prints
 # "<pid> <step> stopped"; the loop never leaves one stopped (freeze() kills it). With `any` (`shut`), a card whose
 # process runs prints "<pid> <step> running" too.
-stuckcard() { # <card> [turn | any] [fresh: with turn, the card's records are asked of the store]
-  local c=$1 p t s at m f
+stuckcard() { # <card> [turn | any | retry] [fresh: with turn, the card's records are asked of the store]
+  local c=$1 p t s at m f path anchor=$CARDS/$1.awake last seen now
   IFS=$'\t' read -r p t s at < <(if [ "${2:-}" = turn ] && [ -z "${3:-}" ]; then turncards; else stdb ask card "$c"; fi 2>/dev/null | jq -rs --arg c "$c" "$STEPLINE$PIDLINE"'map(select(.card == $c and .step != "push" and stepline)) as $l
     | ($l | pidline) as $w | ($l | last) as $z
     | select($w != null and all($l[]; .step | IN("landed", "closed", "blocked", "pushed") | not))
@@ -284,10 +284,26 @@ stuckcard() { # <card> [turn | any] [fresh: with turn, the card's records are as
   p_alive "$p" "$t" || { echo "$p $s gone"; return 0; }
   [ "${2:-}" = turn ] || [[ $(ps -o stat= -p "$p" 2>/dev/null) != *T* ]] || { echo "$p $s stopped"; return 0; }
   [ "${2:-}" != any ] || { echo "$p $s running"; return 0; }
-  [[ $s =~ ^(build|review|fix|test)$ ]] && [ ! -e "$CARDS/$c.live" ] && [ ! -e "$CARDS/mainrun/$c.live" ] && [ ! -e "$CARDS/mainrun/$c.unfixed.live" ] && [ ! -e "$CARDS/mainrun/$c.repair.live" ] || return 1
+  [[ $s =~ ^(build|review|fix|test)$ ]] || return 1
   m=$at
-  while read -r f _; do [[ ! $f =~ ^[0-9]+$ ]] || [ "$f" -le "$m" ] || m=$f; done < <(p_mtimes "$CARDS/$c" "$CARDS/$c".* "$CARDS/mainrun/$c".* 2>/dev/null)
-  [ $((EPOCHSECONDS - m)) -gt $((STUCK + REVIEW_PAUSE)) ] || return 1
+  while read -r f path; do
+    [[ $path != "$anchor" && $f =~ ^[0-9]+$ ]] && [ "$f" -gt "$m" ] && m=$f
+  done < <(p_mtimes "$CARDS/$c" "$CARDS/$c".* "$CARDS/mainrun/$c".* 2>/dev/null)
+  now=$(p_awake)
+  if [[ -e $CARDS/$c.live || -e $CARDS/mainrun/$c.live || -e $CARDS/mainrun/$c.unfixed.live || -e $CARDS/mainrun/$c.repair.live ]]; then
+    echo "$m $now" > "$anchor"
+    return 1
+  elif [[ ${2:-} == retry && ! -e $anchor ]]; then
+    # Only an explicit retry can count time before the first check, at most this boot's awake time.
+    seen=$((now - (EPOCHSECONDS - m)))
+    (( seen >= 0 )) || seen=0
+    echo "$m $seen" > "$anchor" || return 1
+  elif ! read -r last seen 2>/dev/null < "$anchor" || [[ ! $last =~ ^[0-9]+$ || ! $seen =~ ^[0-9]+$ ]] ||
+    (( m > last || now < seen )); then
+    echo "$m $now" > "$anchor"
+    return 1
+  fi
+  (( EPOCHSECONDS - m > STUCK + REVIEW_PAUSE && now - seen > STUCK + REVIEW_PAUSE )) || return 1
   if [ "${2:-}" = turn ] && [ -z "${3:-}" ]; then stuckcard "$c" turn fresh; else echo "$p $s stuck"; fi
 }
 # The reason a card stuck in flight is blocked with: <step> <gone | stopped | stuck>, as stuckcard() prints them.
@@ -345,7 +361,7 @@ unstick() { # <issue> [<check command...>]
   local c p s how w k='' l=''
   [ -n "${NAMED:-}" ] || names || return 1
   for c in $(stdb ask issue cards "$1" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); do
-    read -r p s how < <(stuckcard "$c") || continue
+    read -r p s how < <(stuckcard "$c" retry) || continue
     [ $# -lt 2 ] || [ "$how" != stuck ] || k+=" $(freezecard "$p")"
     l+="$c $p $s $how"$'\n'
   done
@@ -514,12 +530,19 @@ turnopen() {
   why=''; if ctlread 2>/dev/null; then ctl=$CTL_V; else ctl=''; why=$(notwhole); fi
   # A record that does not read keeps the last cap read; with none read, nothing is picked. One that names no cap
   # has the seed's.
-  IFS=, read -r cap guard <<<"$(jq -r --argjson d "$CAP0" '"\(if . == null then "" else .cap // $d end),\(.guard // "")"' <<<"${ctl:-null}" 2>/dev/null)"
+  IFS=, read -r cap guard <<<"$(jq -r --argjson d "$CAP0" '"\(if . == null then "" else .cap // $d end),\(.guard // .guard5h // "")"' <<<"${ctl:-null}" 2>/dev/null)"
   if [ -n "$cap" ]; then base=$cap; else cap=${base:-0}; fi
   [ -z "$lim" ] || [ "$cap" -le "$lim" ] || cap=$lim
   # The guard reads the account the next card will use (a record that does not read keeps the last one read).
-  pct=''; [ -z "$guard" ] || pct=$(guardread "$ctl" ask | jq -r '.pct // empty')
-  dayspend=$STATE.day; : 2>/dev/null > "$dayspend" || dayspend=''; now=$(DAYNOTE=1 DAYSPENT=$dayspend state "$ctl" "$pct"); guardtell # dayspend: the file of the turn's day's spend (dayspent(), lib/records.sh: one loop a checkout, under the run lock), emptied here, so the first read of the turn, by its state or by a pick (turnpick() gives it as DAYSPENT) after a rule dayusd set since, is its only one but each pick's commit, which prices the day again under the records' lock (pick(), lib/pickplan.sh); "" for none. DAYNOTE: the daily limit's word on unpriced steps, once a turn (daywhy(), lib/records.sh); guardtell: the guard's hold, in the loop log as it starts and ends (lib/control.sh)
+  local guardrow='' binding=''
+  pct=''
+  if [ -n "$guard" ]; then
+    guardrow=$(guardread "$ctl" ask)
+    pct=$guardrow
+    binding=$(jq -r '"\(.window) \(.account)"' <<<"$guardrow")
+  fi
+  dayspend=$STATE.day; : 2>/dev/null > "$dayspend" || dayspend=''; now=$(DAYNOTE=1 DAYSPENT=$dayspend state "$ctl" "$pct") # dayspend: the file of the turn's day's spend (dayspent(), lib/records.sh: one loop a checkout, under the run lock), emptied here, so the first read of the turn, by its state or by a pick (turnpick() gives it as DAYSPENT) after a rule dayusd set since, is its only one but each pick's commit, which prices the day again under the records' lock (pick(), lib/pickplan.sh); "" for none. DAYNOTE: the daily limit's word on unpriced steps, once a turn (daywhy(), lib/records.sh); guardtell: the guard's hold, in the loop log as it starts and ends (lib/control.sh)
+  guardtell "$binding" "$guardrow"
 }
 # The loop's own cards that ended, or stuck, since the last turn, in run()'s own variables (mine, took, kids), then the
 # other open cards whose process is gone (revive()), and with the control record at stop, the loop's own cards. A card
@@ -535,7 +558,7 @@ turnended() {
   for p in "${!mine[@]}"; do
     # One alive with no process of its step for STUCK and REVIEW_PAUSE seconds (stuckcard(), #466) is ended and blocked, naming that
     # step, so `retry` can take it.
-    if kill -0 "$p" 2>/dev/null && [ ! -e "$CARDS/${mine[$p]% *}.live" ] && read -r _ gs gone < <(stuckcard "${mine[$p]% *}" turn) && [ "$gone" = stuck ]; then
+    if kill -0 "$p" 2>/dev/null && read -r _ gs gone < <(stuckcard "${mine[$p]% *}" turn) && [ "$gone" = stuck ]; then
       read -r c n <<<"${mine[$p]}"; unset 'mine[$p]' 'took[$p]' 'ranon[$p]' 'kids[$p]'
       gone=$(stuckwhy "$gs" stuck)
       endcard "$c" "$n" "$p" "$gs" "$gone" && [ -z "$ENDELSE" ] && echo "conveyor: card $c: $gone; it is blocked, and \`retry $n\` takes issue #$n again"
@@ -666,11 +689,28 @@ turncount() {
   fi
   [ -z "$why" ] || [ -z "$old" ] || why+="; the loop $([ -n "$serve" ] && echo "restarts on the $([ -n "$FOLLOW" ] && echo "checkout's new code" || echo "project's Conveyor commit") once its push is done" || echo "ends once its cards and push are done")"; blockhold; turnsay # blockhold: the pause of the picks after cards blocked in a row (lib/blockrun.sh)
 }
+# The loop's own running count includes cards it took over and excludes other loops' cards.
+turnsleep() {
+  [ -z "${inhibitfailed:-}" ] || return 0
+  if [ -n "${inhibitor:-}" ] && ! p_jobruns "$inhibitor"; then
+    wait "$inhibitor" 2>/dev/null || :
+    inhibitor='' inhibitfailed=1
+    echo "conveyor: cannot prevent idle sleep on this host. Cards will continue." >&2
+  elif [ "${PREVENTSLEEP:-}" != true ] || [ "$running" = 0 ]; then
+    p_inhibit_stop "${inhibitor:-}"
+    inhibitor=''
+  elif [ -z "${inhibitor:-}" ]; then
+    p_inhibit_start "$BASHPID" >/dev/null
+    inhibitor=$!
+  fi
+}
+
 turnsay() { # What the loop says of itself (SAYS, loop.json), from run()'s own variables: by turncount(), after each pick that starts a card (turnpicks(), lib/pick.sh), and again after a turn's picks (turnpickstep()), so the cards they started count before the next pick and the next turn. Written only when it changed (said).
   # building: the cards counted against the cap, and waiting: those left out of the machine's count as they only wait (health()); reviewing and testing: those in their review (with the judge) or test step and not waiting (offcap());
   # running: every card of the loop in progress, waiting or not, in whatever step (the Foreman's count on the belt); cards: their card ids (cardsrun()), so the snapshot tells one landed since this turn from one landed before it.
   # others: the ids of the `land-branch` cards building counts (cardsother()), so the snapshot does not count one again (recordsnow(), commands/snapshot.sh).
   # only: the issues of a run limited by --only (ONLY), null for none: such a loop picks no fix card (pick(), lib/pick.sh), which health says.
+  turnsleep
   say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "$why" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$building" --argjson w "$idles" \
     --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" --argjson br "$blockrun" --arg bp "$bhold" --argjson o "${ONLY:-null}" \
     --arg oc "${othercards:-}" \
@@ -705,6 +745,7 @@ turnrestart() {
   local c=${new%/conveyor/conveyor.sh}
   if [ -n "$FOLLOW" ]; then sayself "$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null)" "$HERE"; else sayself "${c##*/}" ''; fi
   echo "conveyor: restarting on the new code; ${#mine[@]} cards in flight carry on on $( (for k in "${!mine[@]}"; do echo "${on[$k]}"; done; [ -n "${!mine[*]}" ] || echo "$RAN") | sort -u | paste -sd' ' - | sed 's/ /, /g')$([ -z "${!mine[*]}" ] || echo "; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them")"
+  p_inhibit_stop "${inhibitor:-}"
   # Without its copy of stderr (LOGFD): the new code makes its own, so each restart kept one more, and after some
   # hundreds every card's test runner got fd 255, bash's own.
   turnlog; CONVEYOR_KIDS=$held CONVEYOR_ADOPT=$(for k in "${!mine[@]}"; do echo "$k ${mine[$k]} ${on[$k]}"; done) exec "$BASH" "$new" serve {LOGFD}>&-
@@ -854,6 +895,7 @@ turnpick() {
   [ "$again" = true ] || left=$((left - 1)); started=$((started + 1))
 }
 run() { # [max-cards] [serve]
+  local inhibitor='' inhibitfailed=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer pusher='' owed tried='' triedat=0 ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards=''
   local dayspend='' blockrun='[]' bhold='' mhold htold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
@@ -890,7 +932,8 @@ run() { # [max-cards] [serve]
   # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
   trap 'nudged=$((${nudged:-0} + 1)); [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG
   # A stop (TERM) ends the Self-heals upkeep job with the loop (upkeepend()); the loop then ends as a TERM ends it.
-  trap 'upkeepend; trap - TERM; kill -TERM "$BASHPID"' TERM
+  trap 'p_inhibit_stop "${inhibitor:-}"' EXIT
+  trap 'p_inhibit_stop "${inhibitor:-}"; inhibitor=""; upkeepend; trap - TERM; kill -TERM "$BASHPID"' TERM
   speedretry
   [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in upnext.jq judgelines.jq ranlines.jq linkslive.jq mutants.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then [ "$left" -le 0 ] || lim=$left; left=-1; onlyreport; ONLYNAMED=$ONLY; fi

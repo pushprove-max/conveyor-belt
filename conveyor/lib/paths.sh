@@ -278,6 +278,7 @@ MOVED=${STATE%/*}/moved.json
 # origins of the 24 hours and the 7 days ({h24, d7}: byOrigin of the snapshot's rates). `conveyor.sh history` prints it.
 # shellcheck disable=SC2034 # read by lib/snapshot.sh, which conveyor.sh sources beside this file
 HISTORY=${STATE%/*}/history.json
+# In addition to the two required fields below, a row can have account, resetsAt, fiveHourPct and fiveHourResetsAt.
 LIMIT=${STATE%/*}/limit.jsonl     # the Claude weekly limit readings taken for the guard: {time, pct}
 # The reading is the account's whose folder reading() sets CLAUDE_CONFIG_DIR to (ACCT's, else the default login's). It
 # keeps and honours the account's 429 deadline in the machine's one folder the Board's reads use too: asked with none,
@@ -372,19 +373,30 @@ cardaccts() { # <control record>
   local s; ctlacct "$1"
   s=$(seat reviewer "${1:-null}") && [ "$(jq -r .agent <<<"$s")" = claude ] && jq -r '.reviewAccount // .account // ""' <<<"${1:-null}" || :
 }
-# The guard's reading for the control record, {time, pct}: the highest of the readings of the accounts a card started
-# on it uses (cardaccts), so an account at its limit holds back every card that would use it. Asked for (reading)
+# Select the highest reading per window. A weekly hold takes precedence over a five-hour hold.
+# An account at its limit holds back every card that would use it. Asked for (reading)
 # with ask (with fresh: asked whatever the age of the last asking, reading fresh), else from the readings file alone
-# (lastread). Nothing when none of them has a reading. The weekly limit is
+# (guardlast). With health, a passed reset can give a state without a percent. The weekly limit is
 # Claude's: an OpenCode or Codex builder runs on no Claude account, so its account is not read unless a fix or testFix
 # seat runs on Claude (with a Codex reviewer and no Claude repair seat, none is, and Claude's limit holds no card back). Nor is the account of a role on an API route (subroles()): it is
 # billed per token and has no usage limit, so with every role on one the loop asks for no reading before a pick.
 # With SEATCARD set to an issue, the accounts of that issue's card, on the seats the record keeps for it (seat()):
 # pick holds that card alone when one of them is at the guard (cardheld(), lib/pick.sh).
-guardread() { # <control record> [ask | fresh]
+guardread() { # <control record> [ask | fresh | health]
   local a f=''; [ "${2:-}" != fresh ] || f=fresh
-  subaccts "$1" | cut -d ' ' -f 2- | sort -u | while IFS= read -r a; do if [ -n "${2:-}" ]; then ACCT=$a reading $f; else ACCT=$a lastread; fi; done \
-    | jq -cs 'max_by(.pct) // empty'
+  subaccts "$1" | cut -d ' ' -f 2- | sort -u | while IFS= read -r a; do
+    if [ -n "${2:-}" ]; then ACCT=$a reading "$f" "$2"; else ACCT=$a guardlast stored; fi
+  done | jq -cs --argjson c "${1:-null}" '
+    def best($w): map(select(.window == $w)) | max_by(.pct);
+    best("seven_day") as $week | best("five_hour") as $five
+    | (if $c.guard5h != null and ($c.guard == null or ($week.pct < $c.guard and $five.pct >= $c.guard5h))
+       then $five else $week end) // empty
+    | . + {threshold:(if .window == "five_hour" then $c.guard5h else $c.guard end),
+           weeklyReading:$week.pct, fiveHourReading:$five.pct, fiveHourResetsAt:$five.resetsAt,
+           fiveHourAvailable:($five.pct != null or .fiveHourAvailable == true)}
+    | if .window == "seven_day" and $c.guard5h != null then
+        .fiveHour = ($five + {threshold:$c.guard5h})
+      else . end'
 }
 # The accounts of cardaccts() whose usage limit is read, each line as "<build|fix|review> <account>": the builder's (the
 # first line) when the builder runs on Claude ("build"), or else when only a fix or testFix seat does ("fix": seat(); a
@@ -415,7 +427,7 @@ guardaccts() { # <control record>
   subaccts "$1" | while read -r s a; do
     if [ -n "$a" ]; then f=$(acctdir "$a") && f=$(claudejson "$f") || f=''; else f=$HOME/.claude.json; fi
     e=''; [ -z "$f" ] || e=$(jq -r '.oauthAccount.emailAddress | strings' "$f" 2>/dev/null) || e=''
-    r=$(ACCT=$a lastread); [ -n "$r" ] || r=null
+    r=$(ACCT=$a guardlast); [ -n "$r" ] || r=null
     jq -cn --arg a "$a" --arg s "$s" --arg e "$e" --argjson r "$r" \
       '{account: (if $a == "" then null else $a end), uses: [$s], pct: $r.pct, readAt: $r.time, email: (if $e == "" then null else $e end)}'
   done | jq -cs 'group_by(.account) | map(.[0] + {uses: map(.uses[])})'

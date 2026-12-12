@@ -391,7 +391,7 @@ def cap(c, a, args, o):
 def guard(c, a, args, o):
     if len(args) != 1 or not PERCENT.fullmatch(args[0]):
         bad(a, args)
-    c["guard"] = None if args[0] == "off" else int(args[0])
+    c["guard5h" if a == "guard-5h" else "guard"] = None if args[0] == "off" else int(args[0])
 
 
 def hold(c, a, args, o):

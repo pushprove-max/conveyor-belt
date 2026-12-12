@@ -36,6 +36,8 @@
   const OTHER = '*other';  // the model menu's Other…: a name it does not list, typed in (no model starts with *)
   const SEATS = [['planner', 'Planner', 'builder'], ['reviewer', 'Reviewer', 'reviewer'], ['judge', 'Judge', 'judge']];  // [seat, name, its Rules role]
   const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the stepper shows
+  const inFlight = (plan) => Boolean(plan?.live);
+  const creatingMockup = (plan) => plan.live?.kind === 'mockup';
   const idOf = (plan) => (plan ? plan.id : null);
   // The chat lines of plan (null: those said with no plan): a plan opened shows its own talk, never another plan's:
   // its saved talk (readTalk()) and the lines this page said for it, in run order (CT_SHELL.planChat).
@@ -109,12 +111,13 @@
     timer = null;
   }
   // The timer set again: the list of the project in view read FAST_MS after the last read ended while something of it
-  // runs (a plan, a review round or a filing: CT_SHELL.planBusy), else SLOW_MS after (a project with no plan too). A
+  // runs, including a File still awaiting its reply before the list shows it, else SLOW_MS after. A
   // read in flight is not started again: its end sets the timer (load()). Out of view, the timer stops.
   function tick() {
     halt();
     if (!inView() || typeof window.fetch !== 'function') return;
-    const g = gen, { repo } = view, r = readOf(repo), every = CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
+    const g = gen, { repo } = view, r = readOf(repo);
+    const every = draftOf(repo).filingPending || CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
     ticking = true;
     timer = window.setTimeout(() => {
       if (g !== gen) return;
@@ -188,9 +191,10 @@
     return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
   }
   // The host checks both the revision and the exact run or round after the Board's last read.
-  const armOn = (act, p, label, body = {}) => armNewest(act, { ...body, rev: p.planRev }, label);
+  const armOn = (act, p, label, body = {}) => armNewest(act, { ...body, rev: p.planRev }, label,
+    act === 'resume' ? { retryRun: CT().planDeadRun(p) } : {});
   function bar(h, ctx, dr) {
-    return window.PLAN_STEPPER.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, pick, screen, confirm, disarm, seatWords });
+    return window.PLAN_STEPPER.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, pick, screen, confirm, disarm, seatWords, inFlight });
   }
   // The bar drawn again in place: an edit of the brief or a field keeps its caret.
   function rebar() {
@@ -247,14 +251,16 @@
   function send(repo, a) {
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
-    const tell = (word, tone, text) => { if (a.chat) say(repo, tone === 'bad' ? 'error' : 'system', text, a.id || null); else dr.note = { word, tone, text }; };
+    const tell = (word, tone, text, refusedRetry) => { if (a.chat) say(repo, tone === 'bad' ? 'error' : 'system', text, a.id || null); else dr.note = { word, tone, text, refusedRetry }; };
     const sent = { brief: dr.brief, record: dr.record };  // what a start sends: openTaken() clears only that
     dr.busy = true; dr.note = null;
+    if (a.act === 'file') { dr.filingPending = true; tick(); }
     redraw(repo);
     ctx.post(path, Object.assign({ repo }, a.body))
       .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
       .then(({ ok, status, t }) => {
-        if (!ok) { tell('refused', 'bad', t || `The server answered ${status}.`); return; }
+        if (!ok) return tell('refused', 'bad', t || `The server answered ${status}.`,
+          a.retryRun && { id: a.id, run: a.retryRun });
         let j;
         try { j = JSON.parse(t); } catch { j = null; }
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
@@ -268,12 +274,14 @@
         if (!a.chat) dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: run ? `${SAID[a.act]} plan ${j.plan}, run ${j.run}.` : t || 'Done.' };
       }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
       .finally(async () => {
+        dr.filingPending = false;
         await reread(repo);
         dr.busy = false;
         redraw(repo);
       });
   }
   function followTaken(repo, dr, a, j) {
+    if (a.change) a.change.run = j.run;
     if (a.chat) say(repo, 'you', a.line, a.id).run = j.run;
     if (a.chat && a.back) {
       const { k, line } = a.back;
@@ -303,7 +311,7 @@
   const ACTS = {
     more: { act: 'step', label: (p, d) => `Ask the planner for 2 more options of ${d.id}`, message: (p, d) => `Give 2 more options for decision ${d.id}: ${d.title}.` },
     mockup: { act: 'mockup', label: (p) => `Ask the planner of plan ${p.id} for its mockup, saved as the plan's mockup`,
-      message: () => 'Write the mockup of the plan from its decisions as they are now: one HTML page, with nothing before or after it. Your answer is saved as the plan\'s mockup.' },
+      message: () => 'Create mockup' },
     file: { act: 'file', label: (p) => p.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${p.id}` },
   };
   // Line text of role (you, planner, system or error) added to project repo's chat, as a line of plan id (by default
@@ -478,12 +486,13 @@
         if (dr.talk[id] !== token) return;
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
         dr.talk[id] = { at, messages: j.messages, failed: false };
-        // More options of this plan's stage 2, and Update mockup of its stage 3, drawn before the talk came, get the
+        // More options of this plan's stage 2, and the mockup actions of stage 3, drawn before the talk came, get the
         // cost of its runs in place (of the talk for a plan record with no runUsd: PLAN_DEC.moreUsd).
         const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
         if (more) more.textContent = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
-        const send = p && p.id === id ? document.getElementById('plan-pins-estimate') : null;
-        if (send) send.textContent = window.PLAN_MOCKUP.sendText(view.ctx, j.messages, p);
+        if (p && p.id === id) document.querySelectorAll('.mock-estimate').forEach((cost) => {
+          cost.textContent = window.PLAN_MOCKUP.sendText(view.ctx, j.messages, p);
+        });
       })
       .catch((e) => {
         if (dr.talk[id] !== token) return;
@@ -506,9 +515,9 @@
   // ---- stage 2, Decisions (parts/plan-decisions.js) ----
   // The decision id of the plan in view (of plan pid in the plan list, with pid), its state in the draft and the
   // decisions read: null with no plan.
-  function decOf(id, pid) {
-    const D = window.PLAN_DEC, dr = draftOf(view.repo);
-    const p = pid ? plansIn(readOf(view.repo)).find((x) => x.id === pid) || null : planOf(view.repo);
+  function decOf(id, pid, repo = view.repo) {
+    const D = window.PLAN_DEC, dr = draftOf(repo);
+    const p = pid ? plansIn(readOf(repo)).find((x) => x.id === pid) || null : planOf(repo);
     if (!p) return null;
     const list = D.decisionsOf(p).list;
     return { D, dr, p, list, st: D.stateOf(dr, p.id), d: list.find((x) => x.id === id) || null };
@@ -522,11 +531,11 @@
   // lack the pick and the workspace stays read-only until a read succeeds. When the list shows o
   // chosen already, it is read again first (fresh is then the plan's id): the engine may hold a newer pick, and o is
   // sent to that same plan if it does, never to another plan the read puts in view; a failed read sends nothing.
-  function decide(id, o, fresh) {
-    const x = decOf(id, fresh);
-    if ((!x || !x.d) && fresh) { say(view.repo, 'error', `${id}: Option ${o} was not stored: plan ${fresh} is not in the plan list now.`, fresh); paint(); }
+  function decide(id, o, fresh, { repo, ctx } = view) {
+    const x = decOf(id, fresh, repo);
+    if ((!x || !x.d) && fresh) { say(repo, 'error', `${id}: Option ${o} was not stored: plan ${fresh} is not in the plan list now.`, fresh); redraw(repo); }
     if (!x || !x.d) return;
-    const { repo, ctx } = view, { dr, p, st } = x, got = x.D.pickOf(p, id, o);
+    const { dr, p, st } = x, got = x.D.pickOf(p, id, o);
     const fail = (why) => { say(repo, 'error', `${id}: Option ${o} was not stored: ${why}`, p.id); };
     const done = () => reread(repo).then(() => {
       const bad = readOf(repo).failed;
@@ -534,16 +543,17 @@
       return bad;
     });
     st.active = id;
+    if (inFlight(p)) return;
     if (got.cannot) fail(got.cannot);
     else if (dr.busy) fail('the Board is still sending an action: wait for its answer, then pick again.');
-    if (got.cannot || dr.busy || (got.none && fresh)) return paint();
+    if (got.cannot || dr.busy || (got.none && fresh)) return redraw(repo);
     dr.busy = true; dr.note = null;
-    paint();
+    redraw(repo);
     if (got.none) {
       return void done().then((bad) => {
-        if (!bad) return decide(id, o, p.id);
+        if (!bad) return decide(id, o, p.id, { repo, ctx });
         fail(`the Board could not read the plan list again to check it: ${bad}`);
-        paint();
+        redraw(repo);
       });
     }
     ctx.post(`api/plans/${encodeURIComponent(p.id)}/pick`, Object.assign({ repo }, got.body))
@@ -590,11 +600,6 @@
     const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
     const warning = p.batch != null ? ' This replaces the existing draft.' : '';
     armOn('draft', p, `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`);
-  }
-  // Update mockup from the n open pins: a mockup turn, whose answer the engine saves as the plan's mockup.
-  function pinsTurn(message, n) {
-    const p = planOf(view.repo);
-    if (p) armNewest('mockup',{ message }, `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`);
   }
   // One disposition of a finding of Review plan, at its click: body (PLAN_REVIEW.decideOf's: {finding, how, round,
   // decided, reason?}) recorded on the plan in view with `plan decide` on that round and count (POST
@@ -817,9 +822,9 @@
       right.append(bar(h, ctx, dr));
       return right;
     }
-    const busy = dr.busy || Boolean(r.failed || r.readOnly);
+    const busy = dr.busy || inFlight(plan) || Boolean(r.failed || r.readOnly);
     let body;
-    if (!s.open && s.n !== 4) {
+    if (!s.open && s.n !== 4 && !(s.n === 3 && creatingMockup(plan))) {
       const missing = window.PLAN_STEPPER.missing(h, s);
       if (s.n === 5) missing.append(button(h, 'Draft & review', 'btn', 'plan-to-review', false, () => pick(4)));
       if (s.n === 3) missing.append(window.PLAN_MOCKUP.choices(h, pick, () => run('mockup', false), true));
@@ -835,7 +840,7 @@
           ctx.focusInto(document.getElementById('plan-question'));
         } })];
     } else if (s.n === 3) {
-      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy, create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
+      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy, creating: creatingMockup(plan), create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), armNewest, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
     } else if (s.n === 4) {
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy, seat: seatFor, pick, draft: armDraft,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
@@ -849,6 +854,7 @@
       h('span', 'board-from', `Stage ${st.at} of ${st.stages.length} · Progress comes from saved artifacts, not clicks`),
       button(h, 'Next stage', 'btn btn-primary', 'plan-next', !next || !next.open, () => pick(st.at + 1)));
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body, chatEl(h, ctx, dr, plan), foot);
+    if (inFlight(plan)) window.PLAN_LIST.lockRun(right);
     return right;
   }
   // Each plan keeps its own unsent line and position in the project's history.
@@ -863,7 +869,7 @@
     };
     const recall = (dir, line) => { const v = window.PLAN_CHAT.walkTo(dr, k, dir, line); if (v !== null) typed(v); return v; };
     return window.PLAN_CHAT.el(h, ctx, { title: window.PLAN_STEPPER.titleOf(plan), seat: plannerEl(h, ctx, dr, seat, k),
-      chat: chatOf(dr, plan), line: dr.lines[k] || '', busy: dr.busy, button, pick,
+      chat: chatOf(dr, plan), line: dr.lines[k] || '', busy: dr.busy || inFlight(plan), button, pick,
       send: (...args) => { if (view?.repo === repo && dr.open === idOf(plan)) chatSend(...args); }, stop: () => run('stop', true),
       typed, to: chatTo(plan), recall,
       close: () => { dr.chatOpen = false; paint(); ctx.focusQuiet(document.getElementById('plan-show-chat')); } });
@@ -898,7 +904,7 @@
     const caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
     const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
-    const api = { button, seatWords, select, pick, screen, retry: () => { r.at = 0; load(repo); } };
+    const api = { button, seatWords, select, pick, screen, inFlight, retry: () => { r.at = 0; load(repo); } };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -910,6 +916,7 @@
         nav.append(h('h2', 'grow', 'New plan'), window.PLAN_LIST.picker(h, view, select));
         const form = h('div', 'onboard-work');
         form.append(bar(h, ctx, dr), startEl(h, ctx, dr));
+        if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
         studio.append(nav, form);
       } else studio.append(nav, window.PLAN_STEPPER.el(h, ctx, st, plan, r, dr, api), work(h, ctx, st, plan, r));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
@@ -986,6 +993,7 @@
     isEmpty: () => false,
     empty(el) { el.replaceChildren(); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the projects', message)); },
+    tick: window.PLAN_STEPPER.tick,
     render: show,
     same: show,
   });

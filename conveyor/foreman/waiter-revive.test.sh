@@ -313,14 +313,36 @@ t_startline() {
 # A narrow ps listing hid the live replacement's script path. Both status readers logged its death.
 t_livehandoff() {
   fixture livehandoff
-  local p previous watcher state status
+  local p previous watcher state status reader observation expected view=$T/view
+  # Only the named waiter gets a narrow default listing and macOS padding, including during takeover.
+  export REAL_PS
+  REAL_PS=$(type -P ps)
+  cat > "$T/ps" <<'PS'
+#!/usr/bin/env bash
+[[ ${!#} = "${WAITER_PID:-}" ]] || exec "$REAL_PS" "$@"
+case " $* " in
+  *" args= "*)
+    [[ $OBS != unavailable ]] || exit 1
+    [[ " $* " = *" -ww "* ]] || { echo 'bash /long/version/path'; exit; }
+    exec "$REAL_PS" "$@" ;;
+  *" lstart= "*)
+    case $OBS in
+      replaced) echo "$PPID" > "$CONVEYOR_FOREMAN_DIR/waiter.pid" ;;
+      live) birth=$("$REAL_PS" "$@") || exit 1
+            printf '%s    \n' "$birth"; exit ;;
+    esac
+    echo 'Mon Jan  1 00:00:00 2001' ;;
+  *) exec "$REAL_PS" "$@" ;;
+esac
+PS
+  chmod +x "$T/ps" || fail "cannot install ps"
   # Only the real handoff publishes the replacement's pid and starts its watcher under the lock.
   take_over() {
     echo '{"session_id":"s1","stop_hook_active":false}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2>&1 & p=$!
     wait_until "grep -q ' $p started from ' $FD/waiter.log" || fail "no replacement: $(cat "$FD/waiter.log")"
   }
   # A narrow ps listing made the stop mistake the held waiter for an earlier stop.
-  COLUMNS=40 take_over
+  PATH=$T:$PATH WAITER_PID=$H OBS=live take_over
   grep -q " $p the stop takes over from the waiter $H, which listened during the turn" "$FD/waiter.log" || fail "stop did not recognize the held waiter"
   previous=$p
   take_over
@@ -329,14 +351,33 @@ t_livehandoff() {
   read -r watcher _ < "$FD/watchers.pid" || fail "missing replacement watcher"
   wait_until "grep -qx '$watcher' $T/polls.log" || fail "replacement watcher did not poll"
   status_tail() { PYTHONPATH=$ROOT/conveyor python3 -c 'from pylib.foreman import common, common_wake; common.init(); common_wake.status_tail()'; }
-  state=$(export COLUMNS=40; . "$SRC/lib.sh" && waiter_state)
-  status=$(COLUMNS=40 status_tail) || fail "status failed"
-  kill -0 "$p" && ! grep -q " $p ended:" "$FD/waiter.log" || fail "live replacement marked dead: $(cat "$FD/waiter.log")"
-  [[ $state = listening && $status = *'waiter: listening'* && $status != *'down since'* ]] || fail "$state / $status"
-  # Bug: macOS ps puts spaces after lstart. The untrimmed value never matched the trimmed one in waiter.pid, so the
-  # shell check took the live waiter for a different process and wrote its end line (watcher: down since).
-  state=$(ps() { if [[ " $* " == *" lstart= "* ]]; then printf '%s    \n' "$(command ps "$@")"; else command ps "$@"; fi; }; . "$SRC/lib.sh" && waiter_state)
-  [[ $state = listening ]] && ! grep -q " $p ended:" "$FD/waiter.log" || fail "a start time with spaces after it marked the live waiter: $state"
+  # Share the real lock, but never let one reader's end line or pid change influence the other.
+  mkdir "$view" && ln -s "$FD/waiter.lock" "$view/waiter.lock" || fail "cannot share waiter lock"
+  for observation in live reused unavailable replaced; do
+    case $observation in
+      live) expected=listening ;;
+      unavailable) expected='down: cannot verify the waiter' ;;
+      reused|replaced) expected='starting again' ;;
+    esac
+    for reader in shell python; do
+      cp "$FD/waiter.pid" "$FD/waiter.log" "$view/" || fail "cannot copy waiter record"
+      status=$(
+        export CONVEYOR_FOREMAN_DIR=$view PATH=$T:$PATH WAITER_PID=$p OBS=$observation
+        if [[ $reader = shell ]]; then . "$SRC/lib.sh" && waiter_state; else status_tail; fi
+      ) || fail "$reader $observation failed"
+      state=${status##*waiter: }
+      [[ $state = "$expected" ]] || fail "$reader $observation: $status"
+      if [[ $observation = reused ]]; then
+        grep -q " $p ended: it was killed " "$view/waiter.log" || fail "$reader missed reused pid"
+      else
+        cmp -s "$FD/waiter.log" "$view/waiter.log" || fail "$reader $observation wrote a false end"
+      fi
+      if [[ $observation = live ]]; then
+        [[ $status != *'down since'* ]] && ! grep -q " $p ended:" "$view/waiter.log" || fail "$reader marked live waiter dead"
+      fi
+    done
+  done
+  kill -0 "$p" || fail "replacement died"
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $p Claude limit available" >> "$FD/waiter.log"
   kill -KILL "$p"
   wait "$p" 2>/dev/null

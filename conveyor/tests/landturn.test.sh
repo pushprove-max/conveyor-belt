@@ -224,10 +224,12 @@ t_landturnlate() {
 t_landturnnocap() {
   # shellcheck disable=SC2016 # expanded by the check, which runs in B's worktree with the case's STUB
   turnland 'exit 0' '[ ! -e b.txt ] || { if [ -e "$PWD.nocap" ]; then echo mark; else echo none; fi; } >> "$STUB/capseen"' '.' \
-    'printf "land\n" > "$FXWT.nocap" || exit 3' 'echo "nocap after: $(cat "$FXWT.nocap" 2>&1)"'
+    'printf "land\n" > "$FXWT.nocap" || exit 3
+     wakeloop() { [ ! -e "$STUB/capseen" ] || cat "$FXWT.nocap" >> "$STUB/woke"; }' 'echo "nocap after: $(cat "$FXWT.nocap" 2>&1)"'
   grep -qx 'c7 landed: ' "$T/$CASE/run.out" || fail "B did not land in its turn: $(cat "$T/$CASE/run.out")"
   [ "$(cat "$STUB/capseen" 2>&1)" = none ] || fail "B's .nocap mark stood while its checks ran in its landing turn: $(cat "$STUB/capseen" 2>&1)"
   grep -qx 'nocap after: land' "$T/$CASE/run.out" || fail "B's .nocap mark was not put back after its checks passed: $(cat "$T/$CASE/run.out")"
+  grep -qx land "$STUB/woke" || fail "restoring B's land mark after its checks freed a slot without waking the loop"
 }
 
 # Bug it catches: releasewait() (lib/push.sh) noted no wait, as landwait() notes its turn, so the land step's start

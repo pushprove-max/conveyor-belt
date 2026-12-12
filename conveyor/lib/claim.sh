@@ -814,7 +814,7 @@ landturn() { # <the card's pid, or empty: land() alone> <land()'s arguments>
   else wait "$pid"; rc=$?; fi
   kill "$tm" 2>/dev/null; wait "$tm" 2>/dev/null
   [ "$rc" = 0 ] || { locked turnfree "$2"; if [ "$rc" = late ]; then t=$STALE; else t=$REFITNO; fi; return 1; }
-  [ -z "$nc" ] || printf 'land\n' > "$wt.nocap"
+  [ -z "$nc" ] || capmark "$2" land
   t=$(locked land "${@:2}") && return 0
   locked turnfree "$2"; return 1
 }

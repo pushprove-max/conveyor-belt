@@ -97,37 +97,35 @@ class SlowStatus(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         for name, value in (("mine", [("acme", "")]), ("blocked_now", {}), ("recmain", None),
-                            ("filing_now", 1796083200)):
+                            ("filing_now", 1796083380)):  # 00:03 UTC
             p = mock.patch.object(common, name, mock.Mock(return_value=value))
             p.start()
             self.addCleanup(p.stop)
         with open(self.t + "/last-wake.txt", "w", encoding="utf-8") as f:
             f.write(WAKE + "\n")
+        os.utime(self.t + "/last-wake.txt", (1796083260, 1796083260))  # 00:01, after the midnight block
 
     def test_a_snapshot_read_before_the_wake_but_saved_after_still_holds_the_card(self):
         # Bug caught (E3): the snapshot was judged by its file's save time, so one the host read before the card
-        # blocked (health.time 23:55, the wake at 1796083000, 2026-12-01T00:00:00Z less 200 s) let "Idle" pass.
+        # blocked (health.time 23:55) let "Idle" pass.
         with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
             f.write(json.dumps({"health": {"time": "2026-11-30T23:55:00Z", "blocked": []}}) + "\n")
-        os.utime(self.t + "/last-wake.txt", (1796083000, 1796083000))
-        os.utime(self.t + "/conveyor-snapshot-acme.json", (1796083100, 1796083100))
+        os.utime(self.t + "/conveyor-snapshot-acme.json", (1796083350, 1796083350))  # 00:02:30
         self.assertIn(LINE, unreported.unreported({"meta": True, "opening": WAKE, "asks": []}, WAKE))
 
     def test_a_records_read_after_the_wake_is_judged_by_its_own_time(self):
         # Bug caught (self-heals list): a status printed after a retry holds the fresh recordsNow (the card no longer
         # blocked) but the build's older health.time, and the value was dated by that time, so "Idle" stayed refused.
-        # An older engine's print (no recordsReadAt) with snapshotAt 00:01:40 (1796083100, after the wake at 1796083000)
-        # lets it pass. Bug caught (E3): snapshotAt 23:55 (1796082900) + snapshotAge 200 is the print time, 1796083100,
-        # which snapprint samples after the records read: the read may predate the wake and the block, yet it let
-        # "Idle" pass; it still holds the card.
-        os.utime(self.t + "/last-wake.txt", (1796083000, 1796083000))
-        for at, held in (("2026-12-01T00:01:40Z", False), ("2026-11-30T23:55:00Z", True)):
+        # An older engine has no recordsReadAt. Both prints are at 00:02 (snapshotAt + snapshotAge).
+        # Only the 00:01:40 snapshot proves the read followed the wake. Using print time let "Idle" pass
+        # even when the read could predate the block (E3).
+        for at, age, held in (("2026-12-01T00:01:40Z", 20, False), ("2026-11-30T23:55:00Z", 420, True)):
             with self.subTest(at=at):
                 with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
-                    f.write(json.dumps({"snapshotAt": at, "snapshotAge": 200, "recordsNewer": True,
+                    f.write(json.dumps({"snapshotAt": at, "snapshotAge": age, "recordsNewer": True,
                                         "recordsNow": {"blocked": [], "waiting": []},
                                         "health": {"time": "2026-11-30T23:55:00Z", "blocked": []}}) + "\n")
-                os.utime(self.t + "/conveyor-snapshot-acme.json", (1796083200, 1796083200))
+                os.utime(self.t + "/conveyor-snapshot-acme.json", (1796083350, 1796083350))  # 00:02:30
                 got = unreported.unreported({"meta": True, "opening": WAKE, "asks": []}, WAKE)
                 self.assertEqual(LINE in got, held, got)
 

@@ -83,11 +83,9 @@
     return all.length ? 'Each pattern the scan found is closed or landed: the Closed patterns fold or the Landed patterns table lists it.'
       : 'The scan found no pattern that comes back.';
   }
-  // The cards of scan l that File selected cards files: of the cards cs, each of a pattern in pats (the drawer's
-  // tiers, openOf()), so a card whose checkbox is not drawn is never filed; not dismissed (gone()), not filed, and
-  // in chosen (the cards checked).
-  function toFile(l, cs, pats, chosen) {
-    return cs.filter((c) => pats.some((p) => p.id === c.pattern) && !gone(c.pattern) && !filedOf(l, c.n) && chosen.has(c.n));
+  // File only checked cards in the drawer, excluding dismissed patterns and cards already filed.
+  function toFile(l, shown, chosen) {
+    return shown.filter((c) => !gone(c.pattern) && !filedOf(l, c.n) && chosen.has(c.n));
   }
   // The closed patterns of the store xs, of every scan, for the Closed patterns fold: each of them, newest closedAt
   // first (one with no closedAt that reads as a time last).
@@ -278,12 +276,11 @@
     if (!no) li.append(editor(c, pk, { cls: 'tests-patterns', act: 'pattern-card', max: BODY_MAX }));
     return li;
   }
-  // A pattern's state in the store, as a chip: filed (with its issue or card), landed, dismissed or closed (with the
+  // A pattern's state in the store, as a chip: filed (with its issue or card), dismissed or closed (with the
   // reason, as fill draws it: its code spans as code).
   function statusEls(p, repo) {
     const s = stored(p.id), st = s ? s.status : 'proposed';
     if (st === 'filed') return [S.ctx.chip(s.filedIssue === null || s.filedIssue === undefined ? 'Filed' : `Filed as ${typeof s.filedIssue === 'number' ? `#${s.filedIssue}` : s.filedIssue}`, 'info')];
-    if (st === 'landed') return [S.ctx.chip('Landed', 'ok')];
     if (st !== 'dismissed' && st !== 'closed') return [];
     const r = st === 'closed' ? s.closedReason : s.dismissReason;
     const why = typeof r === 'string' && r.trim() ? S.ctx.text.fill(S.ctx.h('span', 'tests-patterns-why'), r, repo, new Set(), 'notes') : null;
@@ -506,7 +503,7 @@
       xs.forEach((p) => ul.append(patternRow(l, p, cs, pk, repo)));
       d.append(ul);
     });
-    const sel = toFile(l, cs, pats, pk.cards);
+    const sel = toFile(l, shown, pk.cards);
     const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary', 'pattern-file', `File the ${sel.length} cards selected`,
       () => fileCards(l, pk, sel, 'pattern-scan-file'));
     file.disabled = !sel.length;

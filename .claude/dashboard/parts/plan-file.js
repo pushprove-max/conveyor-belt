@@ -92,7 +92,8 @@
   // A disposition or new round can change the filing gate without advancing planRev.
   const preKey = (p) => JSON.stringify([p.planRev, p.round, p.saved?.review, p.decisions, p.mockups, p.batch, p.batchFresh]);
   const CHANGED = 'The plan or review changed. Run preflight again.';
-  // A superseded pass keeps only its rev so the gate can explain why another check is needed.
+  // Per plan, pre holds the preflight result {rev, key, ok, text}, just {rev} for a superseded pass,
+  // or null. The yes map holds the approved text for each issue by index.
   function stateOf(dr, id) {
     if (!obj(dr.file)) dr.file = {};
     if (!dr.file[id]) dr.file[id] = { pre: null, yes: {} };

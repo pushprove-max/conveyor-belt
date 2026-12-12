@@ -10,6 +10,16 @@
     }
     if (r.readOnly) box.append(h('p', 'board-from', 'Read only. An admin can change plans.'));
   }
+  function lockRun(root) {
+    root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-copy-"], [id^="plan-delete-"],
+      #plan-start, #plan-rv-check, #plan-check-reviewers, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom,
+      .plan-seats select, .plan-seats input, .plan-seats button, #plan-chat select,
+      .plan-stage button:disabled, #plan-chat-form button, [data-cli-cmd],
+      #plan-pin-save, #plan-reply-save, #plan-pin-undo, [id^="plan-pin-del-"], [id^="plan-pin-stat-"]`).forEach((b) => {
+      b.disabled = true;
+      b.title = 'A run of this plan is in flight';
+    });
+  }
   function lock(studio, h, r, api) {
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
@@ -25,7 +35,7 @@
     project.addEventListener('change', () => view.choose(project.value));
     return project;
   }
-  function filters(h, api, state, counts, paint) {
+  function filters(h, api, state, counts, showCounts, paint) {
     const controls = h('div', 'plan-filters'), fields = h('div', 'plan-search'), search = h('input', 'field');
     search.id = 'plan-query';
     search.type = 'search';
@@ -42,7 +52,7 @@
     group.setAttribute('aria-label', 'Plan status');
     for (const [name, count] of Object.entries(counts)) {
       const active = state.filter === name;
-      const b = api.button(h, `${name} ${count}`, active ? 'active' : '', `plan-filter-${name.replace(' ', '-')}`, false,
+      const b = api.button(h, showCounts ? `${name} ${count}` : name, active ? 'active' : '', `plan-filter-${name.replace(' ', '-')}`, false,
         () => { state.filter = name; paint(); });
       b.setAttribute('aria-pressed', String(active));
       group.append(b);
@@ -54,6 +64,7 @@
     if (p.deletedAt) row.append(api.manage(p, 'restore', 'Restore', 'btn'));
     else row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
       api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
+    if (api.inFlight(p)) lockRun(row);
   }
   function planRow(h, ctx, api, { p, title, stage }) {
     const row = h('article', 'plan-resume-row'), info = h('div', 'plan-list-info'), open = () => api.screen('work', p.id, stage);
@@ -86,7 +97,7 @@
       status.setAttribute('role', 'status');
       box.append(status);
     }
-    box.append(head, filters(h, api, state, counts, paint));
+    box.append(head, filters(h, api, state, counts, Boolean(r.list), paint));
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
     if (r.failed || r.readOnly || !r.list) {
       const status = h('div', 'plan-list-status');
@@ -177,5 +188,5 @@
     else dialog.open = true;
     ctx.focusQuiet(named ? field : cancel);
   }
-  window.PLAN_LIST = { actions, confirm, renderList, lock, picker };
+  window.PLAN_LIST = { actions, confirm, renderList, lock, lockRun, picker };
 })();

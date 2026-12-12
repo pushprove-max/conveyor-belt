@@ -360,13 +360,14 @@ cards() {
 # <file>") and a land-branch card of a branch that names no issue ("Branch: <branch>"): the card has no issue (issue 0) to be shown by.
 # A bad line is set aside first (check()); records that still do not check give no record: the reason and exit 1.
 # It also says what the control record makes of the loop: state (running, paused, stopped, "paused by guard":
-# the weekly limit reading is at or over the guard, "paused: free disk <n> GB under the <floor> GB floor": the card
+# a usage reading is at or over the guard, "paused: free disk <n> GB under the <floor> GB floor": the card
 # folder's free space is under tunables.minFreeDiskGb (state(), lib/control.sh), "paused by daily limit": today's spend
 # is 90% or more of the rule dayusd (daywhy(), lib/records.sh), "paused by all-projects daily limit": the spend of every record of the host file is 90%
 # or more of its dayUsd (machinedaywhy()), or "control record unreadable"; a loop that is not running picks nothing, whatever `loop` says of there being one; the running loop's own "control record unreadable" stands over
 # this code's reading) and reason (why the record is unreadable, or, paused by a sign-in failure, that failure and what
 # to run: the record's signin; paused by either daily limit, what was spent of it; null otherwise), guard: at (the guard's percent, null for none), reading and
-# readAt (the reading it is held against, null when no guard is set or there is no reading) and missing (true when a
+# readAt (the reading it is held against, null when no guard is set or there is no reading), fiveHourAvailable
+# (an account reports five-hour usage) and missing (true when a
 # guard is set and there is no reading: the guard then pauses nothing), said (while the state is "paused by guard",
 # the line that says the guard holds back the picks: guardhold(), lib/control.sh; null otherwise), start (where new issues start: queue or held;
 # null when the record does not read), builderCap (the cap in force), building (the running loop's cards counted against that
@@ -606,7 +607,7 @@ health() {
   fi
   cap=$(capnow "$c") || cap=null
   # The guard's reading is that of the accounts the next card will use.
-  [ "$(jq -r .guard <<<"$c")" = null ] || r=$(guardread "$c" ask); [ -n "$r" ] || r=null
+  [ "$(jq -r '(.guard // .guard5h)' <<<"$c")" = null ] || r=$(guardread "$c" health); [ -n "$r" ] || r=null
   # The loop runs while its run lock is held and loop.json names no gone loop (saysloop(), lib/paths.sh: issue 2710).
   { ( flock -n 9 ) 9>>"$STATE.run" || { saysloop; [ $? = 1 ]; }; } && loop=false
   # The engine (the loop's own process, as loop.json names it, idle or running cards) while the loop runs, and each
@@ -648,7 +649,7 @@ health() {
   # One free space reading for the state and the Disk row (diskFreeKb), so the two never differ. The snapshot's pause
   # point health comes just before it (snaphook(), lib/snapshot.sh).
   snaphook health; free=$(diskfree) || free=''
-  st=$(state "$c" "$(jq -r '.pct // empty' <<<"$r")" "$free")
+  st=$(state "$c" "$r" "$free")
   [ -n "$free" ] || free=null
   # A loop a sign-in failure paused (signinpause()) says why, and what to run.
   [ "$st" != paused ] || why=$(jq -r '.signin // ""' <<<"$c")
@@ -658,7 +659,7 @@ health() {
   [ "$st" != running ] || why=$(ghwait 2>/dev/null) || why=''
   if [ "$loop" = true ] && said=$(jq -ce 'select(.state == "control record unreadable" and (.pid | type == "number")) | {pid, reason}' "$SAYS" 2>/dev/null) \
     && kill -0 "$(jq -r .pid <<<"$said")" 2>/dev/null; then st='control record unreadable'; why=$(jq -r '.reason // ""' <<<"$said"); fi
-  gs=$(guardhold "$st" "$(jq -r '.guard // empty' <<<"$c")" "$(jq -r '.pct // empty' <<<"$r")") # guard.said (guardhold(), lib/control.sh)
+  gs=$(guardhold "$st" "$r")
   [ "$loop" = true ] && cm=$(jq -ce '.commit | strings' "$SAYS" 2>/dev/null) || cm=null
   # The running loop is limited by --only (turnsay()'s only): it picks no fix card.
   [ "$loop" = true ] && ol=$(jq -e '.only | arrays | length > 0' "$SAYS" 2>/dev/null) || ol=false
@@ -785,7 +786,12 @@ health() {
           | {card, issue, step: "waiting", since: $v.at, waitsOn: holder($h), waitedMin: ($w / 60 | floor),
              waitedOn: [(($v.waited.behind | arrays) // [$h])[] | strings | holder(.)]}];
     {time: ($now | todate), repo: $repo, loop: $loop, room: $room, machine: $machine, cores: $cores, commit: $commit, state: $state, reason: (if $why == "" then null else $why end),
-       guard: {at: $ctl.guard, reading: $r.pct, readAt: $r.time, missing: ($ctl.guard != null and $r == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
+       guard: {at: ($r.threshold // $ctl.guard // $ctl.guard5h), reading: $r.pct, readAt: $r.time,
+         window: $r.window, account: $r.account, resetsAt: $r.resetsAt,
+         fiveHourAt: $ctl.guard5h, fiveHourReading: $r.fiveHourReading, fiveHourResetsAt: $r.fiveHourResetsAt,
+         fiveHourAvailable: ($r.fiveHourAvailable // false),
+         state: (if $r.stale == false then "fresh" elif $r.stale and $r.pct >= $r.threshold then "stale-held" else $r.state end),
+         missing: (($ctl.guard // $ctl.guard5h) != null and $r.pct == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
        # Not a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh): the engine
        # shuts it, and nothing waits for the owner there, so the Foreman has nothing to wake for (needsask() too).
        blocked: ($b | map(select(.reason | startswith($yes) or startswith($lintyes) or ($priv != "" and startswith($priv)) | not))),

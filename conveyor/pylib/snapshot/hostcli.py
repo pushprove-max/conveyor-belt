@@ -2,7 +2,7 @@
 """The host's CLIs and the seats, as the snapshot reads them (lib/control.sh, lib/paths.sh): the host's report of the
 installed CLIs and their models (hostclis(), its due read and climodels()), the models.allowed in force
 (modelsallowed()), the seats (seat(), modelsettings(), inforce(), homes()), the Claude routes (routesnow()) and the
-accounts the guard reads with their last weekly-limit readings (guardaccts(), guardread(), reading(), lastread())."""
+accounts the guard reads with their last usage readings (guardaccts(), guardread(), reading(), lastread())."""
 import json
 import os
 import re
@@ -13,7 +13,7 @@ import urllib.request
 from ..control import routes, seats
 from ..control.jq import Fails
 from ..views import enc
-from . import records
+from . import healthin, records
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, isnum, loads, todate, unique
 
@@ -334,7 +334,8 @@ def cardaccts(h):
 def subaccts(h):
     """subaccts(): [(use, account)] of each Claude seat on the subscription: build (fix when the builder is no
     Claude), review."""
-    on = routesnow(h.f)["subscription"].get("roles") or ["builder", "reviewer"]
+    r = routesnow(h.f)["subscription"].get("roles")
+    on = r if isinstance(r, list) else ["builder", "reviewer"]
     ag = [(seat(h, a) or {}).get("agent") for a in ("builder", "fix", "testFix")]
     use = "build" if ag[0] == "claude" else "fix"
     ca, out = cardaccts(h), []
@@ -346,23 +347,55 @@ def subaccts(h):
 
 
 def lastread(f, acct):
-    """lastread(): the account's last reading {time, pct}, None when it has none LIMIT_OLD new."""
-    (lines,) = records.ask(f.st, [("tail", ["limit", "400"])])
-    last = None
-    for x in lines:
-        try:
-            o = loads(x)
-        except ValueError:
-            continue
-        if isinstance(o, dict) and (o.get("account") or "") == acct:
-            last = o
-    if last is None or isinstance(last.get("pct"), bool) or not isinstance(last.get("pct"), (int, float)):
+    """lastread(): the account's last reading and five-hour availability, None when it has none LIMIT_OLD new."""
+    return guardlast(f, acct, "telemetry")
+
+
+def reset_time(reset):
+    match = isinstance(reset, str) and re.fullmatch(r"([0-9-]{10}T[0-9:]{8})([.][0-9]+)?(?:Z|[+]00:00)", reset)
+    if not match:
+        return None
+    iso = match[1] + "Z"
+    sec = fromdate_or(iso)
+    if sec is None or todate(sec) != iso:
+        return None
+    return sec + float(match[2] or 0)
+
+
+def guardlast(f, acct, mode="guard"):
+    """A stale reading can hold only until its own window resets."""
+    (lines,) = records.ask(f.st, [("limit", [acct])])
+    if not lines:
+        return None
+    try:
+        last = loads(lines[-1])
+    except ValueError:
         return None
     t = fromdate_or(last.get("time"))
     old = f.tun("limitOld")
-    if t is None or old is None or time.time() - t > old:
+    now = time.time()
+    if t is None or old is None:
         return None
-    return {"time": last["time"], "pct": last["pct"]}
+    row = {"time": last["time"], "pct": last["pct"], "fiveHourAvailable": isnum(last.get("fiveHourPct"))}
+    stale = now - t > old
+    if mode == "telemetry":
+        return None if stale else row
+
+    def window(name, pct, reset):
+        if not isnum(pct):
+            return None
+        end = reset_time(reset)
+        if stale and end is None:
+            return None
+        if end is not None and now >= end and (stale or name == "five_hour"):
+            return {"window": name, "state": "reset-pending"} if mode == "health" else None
+        return {**row, "pct": pct, "window": name, "account": acct, "stale": stale,
+                "resetsAt": reset if end is not None else None}
+
+    week = window("seven_day", last["pct"], last.get("resetsAt"))
+    if mode == "guard":
+        return week
+    return week, window("five_hour", last.get("fiveHourPct"), last.get("fiveHourResetsAt"))
 
 
 def acctdir(f, a):
@@ -378,7 +411,7 @@ def guardaccts(h):
             p = os.path.join(f.home, ".claude.json")
         e = readjson(p) if p != "/.claude.json" else None
         e = ((e or {}).get("oauthAccount") or {}).get("emailAddress") if isinstance(e, dict) else None
-        r = lastread(f, a) or {}
+        r = guardlast(f, a) or {}
         x = {"account": a or None, "uses": [s], "pct": r.get("pct"), "readAt": r.get("time"),
              "email": e if isinstance(e, str) and e else None}
         if x["account"] in by:
@@ -393,7 +426,7 @@ def reading(f, acct):
     lim = os.path.join(f.st, "limit.jsonl")
     if not f.github:
         _ask(f, acct, lim)
-    return lastread(f, acct)
+    return guardlast(f, acct, "health")
 
 
 def _ask(f, acct, lim):
@@ -418,21 +451,74 @@ def _ask(f, acct, lim):
         try:
             r = subprocess.run(["bash", "-c", f.limitcmd], capture_output=True, text=True, env=env, timeout=30,
                                stdin=subprocess.DEVNULL, check=False)
-            pct = loads(r.stdout).get("seven_day", {}).get("utilization")
+            body = loads(r.stdout)
+            seven = body.get("seven_day", {})
+            pct = seven.get("utilization")
         except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
             return
-        if isinstance(pct, bool) or not isinstance(pct, (int, float)):
+        if not isnum(pct):
             return
         o = {"time": todate(time.time()), "pct": pct, **({"account": acct} if acct else {})}
+        if isinstance(seven.get("resets_at"), str):
+            o["resetsAt"] = seven["resets_at"]
+        five = body.get("five_hour") if isinstance(body.get("five_hour"), dict) else {}
+        if isnum(five.get("utilization")):
+            o["fiveHourPct"] = five["utilization"]
+        if isinstance(five.get("resets_at"), str):
+            o["fiveHourResetsAt"] = five["resets_at"]
         records.append(f.st, "limit", enc(o))
         records.keep(f.st, "limit", 4000, 2000)
 
 
+def backoff(f, accounts):
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(f.home, ".cache")
+    folder = os.path.join(cache, "conveyor", "accounts")
+    try:
+        usage = healthin.dashboard(f)
+    except (ImportError, OSError):
+        return False
+    for a in accounts:
+        path = acctdir(f, a)
+        if path and usage.in_backoff(usage.account_cache(folder, path)[1], time.time()):
+            return True
+    return False
+
+
+def guardleaders(f, accounts, ask):
+    week, five = {}, {}
+    for a in accounts:
+        rows = reading(f, a) if ask else guardlast(f, a, "stored")
+        if rows:
+            for best, row in zip((week, five), rows):
+                if row and ("pct" not in best or ("pct" in row and row["pct"] >= best["pct"])):
+                    best.clear()
+                    best.update(row)
+    return week, five
+
+
 def guardread(h, ask=False):
-    """guardread(): the highest reading of the accounts the guard reads, None with none."""
-    best = None
-    for a in sorted({a for _, a in subaccts(h)}):
-        r = reading(h.f, a) if ask else lastread(h.f, a)
-        if r is not None and (best is None or r["pct"] >= best["pct"]):
-            best = r
-    return best
+    """Compare each window independently, preferring a weekly hold."""
+    accounts = sorted({a for _, a in subaccts(h)})
+    week, five = guardleaders(h.f, accounts, ask)
+    g, short = h.control.get("guard"), h.control.get("guard5h")
+    weekly = g is not None and "pct" in week and week["pct"] >= g
+    burst = short is not None and "pct" in five and five["pct"] >= short
+    use_five = short is not None and (g is None or (burst and not weekly))
+    rd = five if use_five else week
+    if rd:
+        rd = {**rd, "threshold": short if use_five else g, "fiveHourReading": five.get("pct"),
+              "fiveHourResetsAt": five.get("resetsAt"), "fiveHourAvailable": "pct" in five or rd.get("fiveHourAvailable", False)}
+    if not ask:
+        return rd or None
+    if not accounts:
+        return {"state": "no-subscription"}
+    held = weekly or burst
+    if not held and backoff(h.f, accounts):
+        return {**rd, "state": "backoff"}
+    if not rd:
+        return {"state": "never-read"}
+    if rd.get("stale") is False:
+        return {**rd, "state": "fresh"}
+    if rd.get("stale") and held:
+        return {**rd, "state": "stale-held"}
+    return rd

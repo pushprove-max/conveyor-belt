@@ -208,7 +208,7 @@ def suites(f):
                 dead = loads(t) if t else None
             dead = dead if isinstance(dead, dict) and dead.get("kind") == "run" else None
         fr = None if dead is None else {
-            "kind": "full test", "version": None, "step": "push" if dead.get("push") else "run", "sha": dead.get("sha"), "since": None,
+            "kind": "full test", "version": None, "step": "push" if dead.get("push") else "run", "sha": dead.get("sha"), "since": dead.get("started"),
             "ended": dead.get("time"), "state": dead.get("state"), "done": None, "failed": len(dead.get("cases") or []),
             "cases": [c.get("case") for c in dead.get("cases") or []], "moved": False, "reasons": [dead["reason"]] if dead.get("reason") else []}
     return [{k: v for k, v in x.items() if k != "main"} for x in (r, fr) if isinstance(x, dict)]

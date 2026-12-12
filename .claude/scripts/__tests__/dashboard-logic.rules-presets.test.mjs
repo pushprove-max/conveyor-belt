@@ -59,11 +59,7 @@ test('countOf: how many of the rules the test holds, of all of them', () => {
   assert.equal(presets.countOf([], (k) => on.has(k), 'in preset'), '0 of 0 in preset');
 });
 
-// Bug it catches: a project whose record names a built-in preset that a release deleted (solo) showed only "no longer
-// in the list" on the line Preset in use, not the list's "no longer a built-in preset"; or a preset of yours that you
-// deleted, or the note of another preset than the one in force, was said to be a built-in one. It takes the view, not
-// the list as shown: a save in a project with no preset in use showed that project's list, with here null, in a project
-// that uses solo until the save's answer came, and the line said "no longer in the list".
+// Bug it catches: goneSaid lost the note for a deleted built-in preset or used it for a different preset.
 test('goneSaid: the words for a preset in force that the list no longer has', () => {
   const view = (here) => ({ repo: 'o/r', presets: { presets: [], here } });
   const d = view({ id: 'solo', note: 'no longer a built-in preset' });

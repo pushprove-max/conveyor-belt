@@ -189,7 +189,10 @@ def statefirst(f, c, pct, free, spent):
         return "paused"
     if c.get("mode") == "stop":
         return "stopped"
-    if c.get("guard") is not None and pct is not None and pct >= c["guard"]:
+    threshold = c.get("guard")
+    if isinstance(pct, dict):
+        threshold, pct = pct.get("threshold"), pct.get("pct")
+    if threshold is not None and pct is not None and pct >= threshold:
         return "paused by guard"
     if free is not None and free < fl * 1048576:
         return f"paused: free disk {tostring(floor(free * 10 / 1048576) / 10)} GB under the {tostring(fl)} GB floor"
@@ -212,12 +215,16 @@ def ghwait(f):
     return f"GitHub's limit for this account is used up; picking again at {u}"
 
 
-def guardhold(st, guard, pct):
+def guardhold(st, row):
     if st != "paused by guard":
         return ""
-    g, p = tostring(guard), tostring(pct)
+    g, p = tostring(row["threshold"]), tostring(row["pct"])
+    reset = f" ({row['window']} resets at {row['resetsAt']})" if row.get("resetsAt") else ""
+    if row.get("window") == "five_hour":
+        return (f"picks held by the usage guard: {p}% of {g}%; picks resume when the five-hour reading falls under {g}% "
+                f"or you turn off the guard (conveyor.sh control guard-5h off){reset}")
     return (f"picks held by the usage guard: {p}% of {g}%; picks resume when the weekly reading falls under {g}%, or the "
-            f"guard is set above {p}% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)")
+            f"guard is set above {p}% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules){reset}")
 
 
 def blocknow(f, c):

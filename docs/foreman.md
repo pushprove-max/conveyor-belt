@@ -278,6 +278,12 @@ message from you counts as use, also when it holds a copy of the keepalive text.
 stop adds a line with the turn's usage to `keepalive.log` in the Foreman's folder. When the usage cannot be read, the
 keepalive turns go on, up to that limit.
 
+The waiter pauses keepalive turns when the Foreman's Claude subscription reaches **90%** of its weekly or
+5-hour limit. It checks the saved figures for that login once a minute, without asking Claude for a new reading.
+It writes the limit, usage and ceiling to `keepalive.log` once per idle spell. A skipped turn does not count
+toward the 10 turns. Turns resume when neither limit holds them back, after a reset or a lower reading.
+Set `foreman.keepaliveMaxPct` in the host file to change the ceiling. API and proxy sessions skip this check.
+
 When `/conveyor-belt:foreman` or your words make a session the Foreman, the Board opens in your default browser at
 `https://localhost:<port>/`. It opens at most once for each Claude Code session start. A claim in a Claude Code
 session that opened the Board already, a claim by the session that is already the Foreman, a resume, `/clear` or a
@@ -447,8 +453,11 @@ seconds again:
 - A snapshot or health read says that a set-aside card record passes the record check now: the wake is that note,
   one time. A note about a record that stays set aside because its card moved appears one time only. The wake is
   then the only place that you see it. When the watcher stops before it sends that wake, the next poll sends it.
-- A blocked card: the wake names the reason. When the snapshot fails or is slow, as when it is made anew from the
-  whole card records, the watcher reads `conveyor.sh health`. A blocked card, or a change that waits for your yes,
+- A blocked card wakes the Foreman at the first poll that starts after Conveyor records the block. The wake names
+  the reason. With the Board active, the next poll starts within 60 seconds. If a poll takes longer than that,
+  the next starts as soon as it ends. The limit applies to the start of the poll. If the snapshot predates the
+  block, the watcher reads `conveyor.sh health` once in that poll for the current list. When the snapshot fails or is slow, the watcher
+  reads `conveyor.sh health`. A blocked card, or a change that waits for your yes,
   then wakes the Foreman from health at that poll, and does not wait for the snapshot. An issue held for your yes on
   its benefit (its `Benefit:` or `Guards:` line) is the exception: only the snapshot shows that hold, so its wake
   comes with the next snapshot that works, not from health. With the standing kind
@@ -577,7 +586,7 @@ When the Foreman files an issue with `gh issue create`, it writes the body to a 
 the issue with `gh issue create ... --body-file <path>`. This does not apply to the parts of an approved split: the
 Foreman files those with `ask <project> parts <parent> --new`. It does not apply to the issues of an approved plan
 either: see [Filing a plan](#filing-a-plan). Before it files, it can check the file with
-`conveyor.sh foreman check-issue <path> [--kind fix|feat]`. This command reads the file as the checks below read a body
+`conveyor.sh foreman check-issue <path> [--kind fix|feat] [-R owner/name]`. This command reads the file as the checks below read a body
 file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
 `<!--`, `<details>`, or a tag alone on its line), or a code fence in a quote (a `>` line that opens a fence). The command and the filing hook refuse such a
@@ -716,8 +725,9 @@ Data check can still be refused here. A `plan file` that goes on after a stop do
 
 When the host file sets `ssh`, the checkout is on the build machine. Then `foreman.sh ask` checks the file and the
 function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and
-`conveyor.sh foreman check-issue`, read the file and the function in that checkout over ssh. `check-issue` reads the
-checkout of the record that a `gh issue create` in your checkout files in: the record of its GitHub repository. When the build machine does not answer, the issue
+`conveyor.sh foreman check-issue`, read the file and the function in that checkout over ssh. If you file with
+`gh issue create -R owner/name`, give `check-issue` the same `-R` or `--repo` option. It checks the writers in that
+project's checkout. Without the option, it uses your checkout's repository. When the build machine does not answer, the issue
 is refused. This is also true when the hook cannot find the record of the issue's repository because a record's
 checkout is on the build machine. File it again when the machine answers, or name the writer as `#<issue number>`.
 
@@ -1053,7 +1063,8 @@ start or a check hook takes over from it, a line names the take-over and why. Wh
 line says so: `the waiter <pid> did not stop in 10 s: killed`. When something
 else kills it, its start line is the last line. The file `conveyor-polls.log` in the same folder has a line for each poll of the Conveyor watcher: when it
 started and ended, how long it took, what it read for each project (the snapshot, health or nothing) and if it woke
-the Foreman. It keeps only its newest lines. Use it to find why a wake came late.
+the Foreman. After each project’s result it gives the snapshot time and the number of blocked cards in that snapshot.
+It says `unavailable` for each reading it lacks. It keeps only its newest lines. Use it to find why a wake came late.
 
 ## The Foreman on your own machine
 

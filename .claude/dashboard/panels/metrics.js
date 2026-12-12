@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Metrics: what Conveyor measured, each Conveyor on a tab of its own. Its part: {records: [{repo, today, week, prev,
-// days, slots, rates, projection, toReset, reviewerRates}], limitProjection, limitHistory, compare (today, week and prev each the snapshot's totals, of today, the 7 days and the 7 days before those;
+// days, slots, rates, projection, toReset, guardWindows, reviewerRates}], limitProjection, limitHistory, compare (today, week and prev each the snapshot's totals, of today, the 7 days and the 7 days before those;
 // days the 7 days oldest first; slots today's by hour; each null from a host whose snapshot has none), cards:
 // [{repo, card, issue, title, url, state, at, metrics}] | null}. A record with metrics.rates (its rates, projection and
 // toReset, with the part's limitProjection and limitHistory) shows the sections by running hour of the period picked
 // in the head, 24 hours or 7 days (7 days at first; parts/metrics-rates.js). One from an engine with no rates shows
 // headline tiles (each with its 7 days as a sparkline and the change on the 7 days before) and charts drawn as inline
-// SVG. Under either: every figure in a table one click away (All numbers), the side-by-side table, the Reviewers
+// SVG. Under either: every figure in a table one click away (All numbers), the side-by-side table, guard windows, the Reviewers
 // table (reviewerRates: what the judge did with each reviewer model's findings in 30 days), then the table of its
 // recent cards five at a time. A card's row opens (click) to its step timeline. A reading that was not taken shows as "—",
 // never as 0 and never as "missing".
@@ -456,6 +456,12 @@
         const charts = h('div', 'metric-charts');
         charts.append(perDay(rec), reasons(rec), histogram(mine || []), models(rec), slots(rec));
         out.push(tiles(rec), charts, table(rec));
+      }
+      const windows = window.DASH_METRICS_RULES.guardRows(rec?.guardWindows, ctx.stamp, sec, pct);
+      if (windows.length) {
+        const scroll = h('div', 'metrics-scroll');
+        scroll.append(rates.table(['Account', 'Reset', '5-hour peak', 'Weekly peak', 'Guard wait', 'Holds', 'Keep-warm pings', 'Cold cache'], windows, h));
+        out.push(h('h3', 'group-title', 'Five-hour guard windows'), scroll);
       }
       // Reviewers, under the figures: none from a snapshot without reviewerRates.
       if (rec && (rec.today || rec.week) && Array.isArray(rec.reviewerRates)) out.push(reviewers(rec));

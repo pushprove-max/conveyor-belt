@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""check-issue.sh <body-file> [--kind fix|feat]: `conveyor.sh foreman check-issue` (commands/foreman.sh). Checks the
+"""check-issue.sh <body-file> [--kind fix|feat] [-R owner/name]: `conveyor.sh foreman check-issue`. Checks the
 Markdown issue body in <body-file> as the Foreman's filing hook reads a body file, before the Foreman files it with
 `--body-file <path>`. The text in fenced code blocks is taken out by the hook's one fence reader (common.unfenced,
 pylib/fences.py), so a quoted example of a section does not count as that section; but a fenced "Done when" heading
@@ -8,9 +8,8 @@ before the section counts as a second heading (issueform). Its checks, each by t
 when the body has a `## What to build` section (issue_no_design), a `Benefit:` or `Guards:` line (issue_no_benefit) and
 a `## Done when` section with a bullet (issueform, lib/issueform.sh), and, in a body with a `Mockup lines:` line, an
 `## Controls` section whose actions the Done-when bullets operate (filing_actions.issue_no_actions), and, in a body with
-a `Mockup lines:` line or a `## Controls` section, a `## Data` section that names each writer, read in CONVEYOR_MAIN
-(filing_data.issue_no_data; with the host file's ssh target, in this checkout's record's main on the build host, as the
-filing hook reads it: _data_main). Each failed check prints the hook's refusal text,
+a `Mockup lines:` line or a `## Controls` section, a `## Data` section that names each writer in the target checkout
+(filing_data.issue_no_data, _data_main). Each failed check prints the hook's refusal text,
 which names the section, on stderr; exit 1 when one fails, and when the fence reader refuses the body (its text names
 the line). The file is read by the hook's body_read: a path, or a link, that ends outside $TMPDIR (/tmp when it is not
 set) and the repository (CONVEYOR_MAIN) is refused, as is a file in a folder below them that is another user's or
@@ -29,10 +28,10 @@ from . import (
     filing_target,
 )
 
-USAGE = "usage: conveyor.sh foreman check-issue <body-file> [--kind fix|feat]"
+USAGE = "usage: conveyor.sh foreman check-issue <body-file> [--kind fix|feat] [-R owner/name]"
 
 
-def check(body, kind):
+def check(body, kind, repo=""):
     """The refusal texts (each the hook's own, less its "Not run: ") of the body, as body_read read it, for the kind
     (fix, feat or ""), in order; one, the fence reader's, when it does not read the body, as the hook refuses it
     whole: its sections cannot be read."""
@@ -54,17 +53,25 @@ def check(body, kind):
     why = filing_actions.issue_no_actions(text)
     if why:
         out.append(why)
-    why = filing_data.issue_no_data(text, _data_main())
+    try:
+        target = _data_main(repo)
+    except filing_target.Unknown as e:
+        why = str(e)
+    else:
+        why = filing_data.issue_no_data(text, target) if target is not None else ""
     if why:
         out.append(why)
     return [w.removeprefix("Not run: ") for w in out]
 
 
-def _data_main():
-    """The main checkout the Data check reads: with the host file's ssh target, the main of the record that a
-    `gh issue create` run in this checkout files in, found as the filing hook finds it (filing_target.filing_checkout:
-    by this checkout's GitHub repository, so a record named apart from it is found too), read on the build host
-    (filing_data._writer); else, or when no record is found, CONVEYOR_MAIN."""
+def _data_main(repo):
+    """An explicit target outside the records has no Data check, as in filing._data."""
+    if repo:
+        records = common.records(quiet=True)
+        if not records:
+            raise filing_target.Unknown(f"check the project records in {common.HOSTF} before filing in {repo}")
+        rec = filing_target._record(repo, records)
+        return rec[1] if rec else None
     m = os.environ.get("CONVEYOR_MAIN", "")
     if not common.host_ssh():
         return m
@@ -81,11 +88,18 @@ def die(why):
 
 
 def main(argv):
-    if not (len(argv) == 1 or (len(argv) == 3 and argv[1] == "--kind")):
+    if len(argv) not in (1, 3, 5):
         return die(USAGE)
-    kind = argv[2] if len(argv) == 3 else ""
-    if len(argv) == 3 and kind not in ("fix", "feat"):
-        return die(f'the kind is fix or feat, not "{kind}"; {USAGE}')
+    kind = repo = ""
+    for flag, value in zip(argv[1::2], argv[2::2]):
+        if flag == "--kind" and not kind:
+            if value not in ("fix", "feat"):
+                return die(f'the kind is fix or feat, not "{value}"; {USAGE}')
+            kind = value
+        elif flag in ("-R", "--repo") and not repo and filing_cause.REPO.fullmatch(value):
+            repo = value
+        else:
+            return die(USAGE)
     p = argv[0]
     if not p:
         return die(f"the body file is not named; {USAGE}")
@@ -100,7 +114,7 @@ def main(argv):
     old = common.HOSTF, common.CONVEYOR_MAIN
     common.HOSTF, common.CONVEYOR_MAIN = common.host_file(), main_
     try:
-        bad = check(body, kind)
+        bad = check(body, kind, repo)
     finally:
         common.HOSTF, common.CONVEYOR_MAIN = old
     for why in bad:

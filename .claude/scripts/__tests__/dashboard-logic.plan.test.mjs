@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
+import { pin as mkPin, undoInFlight } from './dashboard-logic.plan-helpers.mjs';
 
 const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
 const ctx = { window: { DASH_BENCH_PAGES: [] } };  // the Benchmarks views come from panels/index.js, loaded before it
@@ -78,6 +79,28 @@ test('planStages: a stage past the last open is cut back to it, an invalid stage
   assert.equal(CT.planStages({}, 5).at, 1, 'nothing saved: only stage 1 is open');
   const all = Object.fromEntries(ARTS.map((a) => [a, true]));
   [0, -1, 6, 2.5, '3', 'x', null, undefined, NaN].forEach((n) => assert.equal(CT.planStages(all, n).at, 1, `stage ${String(n)}`));
+});
+
+test('a live run replaces only its own stage count and cancels conflicting confirmations even at the same revision', () => {
+  for (const [kind, n] of [['start', 1], ['chat', 2], ['mockup', 3], ['review', 4]]) {
+    const stages = CT.planStages({}, 1).stages;
+    assert.deepEqual(plain(stages.filter((s) => CT.planStepLine(s, 1, { kind }).count === 'running').map((s) => s.n)), [n]);
+  }
+  const p = { id: '0123456789ab', planRev: 1, live: { kind: 'mockup' } };
+  const rev = CT.planRevOf([p], p.id);
+  assert.equal(CT.planArmedLive({ id: p.id, rev, act: 'review' }, [p]), null);
+  assert.equal(CT.planArmedLive({ id: null, rev, act: 'start' }, [p]), null);
+  // A dead turn's retry must not buy a replacement turn at the same revision.
+  const retry = { id: p.id, rev, act: 'resume', retryRun: 2 };
+  const dead = { ...p, state: 'running', run: 2, live: { kind: 'mockup', run: 2, alive: false } };
+  assert.equal(CT.planArmedLive(retry, [dead]), retry);
+  // A refused retry must not replace another plan's or a later run's retry with Stop.
+  assert.equal(CT.planRetryOnly(dead, 2, { id: 'other', run: 2 }), true);
+  assert.equal(CT.planRetryOnly(dead, 2, { id: p.id, run: 1 }), true);
+  // At the cap there is no retry to expose Stop.
+  assert.equal(CT.planRetryOnly({ ...dead, planusd: 1, spent: 1 }, 2), false);
+  assert.equal(CT.planArmedLive(retry, [{ ...dead, run: 3, live: { ...dead.live, run: 3 } }]), null);
+  assert.equal(CT.planArmedLive(retry, [{ ...dead, live: { ...dead.live, kind: 'review' } }]), null);
 });
 
 // Bug it catches: a stage button with its fixed line in place of the plan's counts, a tick on the stage in view or on
@@ -208,20 +231,21 @@ test('plan review: each disposition names its round and count, and a recorded on
 });
 
 // Bug it catches: Review plan's reviewers on other seats than the rows Start plan shows (two seat states, where the
-// mockup draws one, M1801-1822), a row turned off still sent or named in a refusal by its place among the rows on,
+// mockup draws one, M1801-1822), a refusal naming the wrong row,
 // a Judge turned off still sent, or a reviewer with no seat put on another than its Rules role's.
-test('plan review: the review runs the rows of the draft\'s one seat state that are on', () => {
+test('plan review: the review runs all reviewer rows from the draft in order', () => {
   const rules = { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', other: false }, picked = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', other: false };
   const seat = (holder, prop) => { if (!holder[prop]) holder[prop] = { ...rules }; return { seat: holder[prop], cannot: holder[prop].cli === 'bad' ? 'no CLI' : '' }; };
-  const dr = { judge: null, seats: { reviewers: [{ lens: 'security', seat: { ...picked, cli: 'bad' }, on: false }, { lens: 'architecture', seat: picked, on: true }], judge: false } };
+  const dr = { judge: null, seats: { reviewers: [{ lens: 'security', seat: null }, { lens: 'architecture', seat: picked }], judge: false } };
   const x = RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat });
-  assert.equal(x.cannot, '', 'a row that is off does not stop the review');
-  assert.deepEqual(plain(x.body), { seats: [{ cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' }] }, 'the row on, and no Judge');
+  assert.equal(x.cannot, '');
+  assert.deepEqual(plain(x.body), { seats: [
+    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'security' },
+    { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' },
+  ] }, 'both reviewers and no Judge');
   assert.deepEqual(plain(RV.armOf({ plan: { id: 'p2', seatsMax: 6 }, dr, seat }).body), plain(x.body), 'another plan of the project: the same seats');
-  dr.seats.reviewers.push({ lens: 'ux', seat: { ...picked, cli: 'bad' }, on: true });
+  dr.seats.reviewers.push({ lens: 'ux', seat: { ...picked, cli: 'bad' } });
   assert.equal(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat }).cannot, 'Reviewer 3 cannot start: no CLI', 'the row\'s own number');
-  dr.seats.reviewers.forEach((r) => { r.on = false; });
-  assert.match(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat }).cannot, /Each reviewer is off/);
   assert.deepEqual(plain(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr: { judge: null }, seat }).body.seats[0]),
     { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'scope' }, 'a row with no seat: the Rules role\'s');
 });
@@ -590,6 +614,21 @@ test('planStopRound: the running review round of a plan, a turn of it live or no
   assert.equal(CT.planStopRound({ ...p, round: null }), null, 'no round');
 });
 
+test('the run bar must distinguish planner work, chat, mockup and the numbered review round', () => {
+  assert.equal(CT.planRunLabel({ kind: 'start' }), 'The planner is working');
+  assert.equal(CT.planRunLabel({ kind: 'chat' }), 'The planner answers the chat');
+  assert.equal(CT.planRunLabel({ kind: 'mockup' }), 'The mockup is being created');
+  assert.equal(CT.planRunLabel({ kind: 'review', run: 3 }), 'Review round 3 is running');
+  assert.equal(CT.planRunLabel({}), 'The plan is running');
+});
+
+test('elapsed seconds roll over at a minute but output age stays in seconds and never goes negative', () => {
+  assert.equal(CT.planRunTime(60999, 1000), '0m 59s');
+  assert.equal(CT.planRunTime(61000, 1000), '1m 0s');
+  assert.equal(CT.planRunTime(61000, 1000, true), '60 s ago');
+  assert.equal(CT.planRunTime(999, 1000, true), '0 s ago');
+});
+
 // Bug it catches: a plan whose planner turn and review round both run showed Stop run alone, so the round's seats could
 // not be stopped without the turn; or Stop review sent no round, so it stopped a newer round started since.
 test('planStops: a stop for the turn that runs and one for the round that runs, each naming its own', () => {
@@ -657,6 +696,24 @@ test('PLAN_MD.el: a rule inside a list item stays in the item and keeps the nest
   assert.deepEqual(kidTags(l.kids[0].kids[0]), ['text', 'hr', 'ul'], 'the rule and the nested list are in the item');
   assert.equal(mdText(l), 'Back upRestore');
   assert.deepEqual(kidTags(saved('- Back up\n- - -\n- Restore')), ['ul', 'hr', 'ul'], 'a rule at the list\'s indent still ends it');
+});
+
+for (const rule of ['***', '---']) {
+  test(`PLAN_MD.el: a blank line before an indented ${rule} must not split the list`, () => {
+    const l = saved(`- Back up\n\n  ${rule}\n  - Restore`);
+    assert.equal(l.kids.length, 1);
+    const item = l.kids[0].kids[0];
+    assert.equal(item.kids[1].tag, 'hr');
+    assert.equal(item.kids[2].tag, 'ul');
+  });
+}
+
+test('PLAN_MD.el: a rule under a nested item must not become another bullet', () => {
+  const l = saved('- Back up\n  - Copy\n    - - -\n  - Restore');
+  const nested = l.kids[0].kids[0].kids[1];
+  assert.equal(nested.kids.length, 2);
+  assert.equal(nested.kids[0].kids[1].tag, 'hr');
+  assert.equal(mdText(l), 'Back upCopyRestore');
 });
 
 // The element maker with a click hook, for the lines of saved blocks (buttons); the texts of the nodes of one tag.
@@ -810,8 +867,6 @@ test('PLAN_CHAT.remember keeps the last 50 lines sent; recall steps inside them 
 const mkWin = { addEventListener() {} };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-mockup.js', import.meta.url), 'utf8'), { window: mkWin });
 const MK = mkWin.PLAN_MOCKUP, mkApi = { plan: { id: 'p1' }, repo: 'r', paint() {} };
-const mkPin = (num) => ({ id: `pin-${num}`, num, digest: 'a'.repeat(64), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 10, y: 10,
-  w: 0, h: 0, note: `Note ${num}`, anchor: '', control: '', status: 'open', replies: [] });
 // keepPins()'s PUT of lab st, answered ok or refused: the pins it sent.
 const mkPut = async (st, ok) => {
   const timers = [], sent = [];
@@ -824,17 +879,17 @@ const mkPut = async (st, ok) => {
   return sent[0];
 };
 // Tab A's lab of host list host, after the change made by edit and the host's refusal of it, then tab B's list theirs
-// read by tab A, and a change of tab A that the host takes (pin 201 deleted): the pin 1 that PUT sent, and tab A's
-// copy of pin 1 under the next free number (202) when tab B changed pin 1 too.
+// read by tab A. Tab A deletes pins 200 and 201 so the retry fits the host's limit with both tab B's pin 1
+// and tab A's copy under the next free number (202).
 const mkRound = async (host, edit, theirs) => {
   const dr = {}, st = MK.stateOf(dr, { id: 'p1', pins: host });
   st.pins = st.pins.concat(mkPin(200), mkPin(201));
   edit(st.pins[0]);
   await mkPut(st, false);                                       // the host refuses the 201 pins
   MK.stateOf(dr, MK.listRead([{ id: 'p1', pins: theirs }], MK.mark())[0]);  // tab B's save; tab A reads it
-  st.pins = st.pins.filter((p) => p.num !== 201);
+  st.pins = st.pins.filter((p) => p.num !== 200 && p.num !== 201);
   const sent = await mkPut(st, true), copy = sent.find((p) => p.id === 'pin-202');
-  assert.equal(sent.length, copy ? 201 : 200);
+  assert.equal(sent.length, 200);
   return [sent.find((p) => p.id === 'pin-1'), copy];
 };
 const mkHost = () => Array.from({ length: 199 }, (_, i) => mkPin(i + 1));
@@ -888,39 +943,8 @@ test('mockup lab: after a refused delete, a pin another tab deleted and put back
   assert.deepEqual((await mkPut(st, true)).map((p) => p.id), ['pin-1', 'pin-2']);
 });
 
-// Tab A makes change edit(st, api) (by default it marks pin 2 of pins 1 and 2 addressed); the host stores that PUT,
-// but its answer waits. tabB(list) is tab B's save, which tab A's poll reads while the PUT is in flight; tab A clicks
-// Undo, takes step then(st), and the PUT answers. Returns the lists the host took after the first PUT, each pin as
-// [num, status, replies].
 const mkMarkTwo = (st, api) => MK.change(st, api, 'Marked addressed pin #2.', () => { st.pins[1].status = 'addressed'; });
-async function mkUndoInFlight(tabB, then = () => {}, edit = mkMarkTwo) {
-  const dr = {}, mkRead = (list) => MK.listRead([{ id: 'p1', pins: list }], MK.mark())[0];
-  const st = MK.stateOf(dr, mkRead([mkPin(1), mkPin(2)])), host = { list: [mkPin(1), mkPin(2)], timers: [], took: [] };
-  let answer;
-  const api = { ...mkApi, read: () => Promise.resolve({ list: [mkRead(host.list)] }) };
-  const fire = async () => { host.timers.splice(0).forEach((fn) => fn()); await new Promise((done) => setImmediate(done)); };
-  Object.assign(mkWin, { setTimeout: (fn) => host.timers.push(fn), fetch: (url, o) => {
-    const b = JSON.parse(o.body);
-    if (JSON.stringify(b.base) !== JSON.stringify(host.list)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('changed') });
-    host.list = b.pins;
-    if (answer === undefined) return new Promise((done) => { answer = () => done({ ok: true, status: 200 }); });
-    host.took.push(b.pins);
-    return Promise.resolve({ ok: true, status: 200 });
-  } });
-  try {
-    edit(st, api);
-    await fire();                                   // the PUT is sent and stored; no answer yet
-    host.list = tabB(host.list);
-    MK.stateOf(dr, mkRead(host.list));              // tab A's poll sees tab B's save
-    MK.undo(st, api);
-    then(st, api);
-    await fire();
-    answer();
-    await new Promise((done) => setImmediate(done));
-    await fire();
-    return host.took.map((l) => l.map((p) => [p.num, p.status, p.replies.length]));
-  } finally { delete mkWin.setTimeout; delete mkWin.fetch; }
-}
+const mkUndoInFlight = (tabB, then, edit = mkMarkTwo) => undoInFlight(mkWin, edit, tabB, then);
 
 // Bug it catches: a change after that Undo copied the pins for its own Undo, and undoing it put back a copy of the
 // open pin 2 that the merge took as a change of tab A, so the host stored the pin tab B deleted again.

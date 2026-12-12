@@ -46,7 +46,12 @@ t_turnendedretried() {
   touch -d @1000000000 "$T/$CASE/cards/$c8" # nothing written in c8's worktree for longer than stuck and reviewPause
   fx_in "eval \"real_\$(declare -f gonewt)\"
     gonewt() { real_gonewt \"\$@\" || return; ( block \"\$1\" \"\${1##*-}\" \"\$2\" 'retry ended it' ) >/dev/null 2>&1; locked retry \"\${1##*-}\" >/dev/null 2>&1; }
-    declare -A mine=([$ended]='$c7 7' [$alive]='$c8 8') took=() ranon=() kids=(); now=running; turnended"
+    declare -A mine=([$alive]='$c8 8') took=() ranon=() kids=(); now=running
+    touch -d @1000000000 \"\$CARDS/$c8.live\"
+    CONVEYOR_AWAKE_CMD='echo 100' turnended
+    rm -f \"\$CARDS/$c8.live\"
+    mine[$ended]='$c7 7'
+    CONVEYOR_AWAKE_CMD='echo 100000' turnended"
   kill $alive 2>/dev/null; wait $alive 2>/dev/null
   ! grep -q 'takes issue #' "$T/$CASE/run.out" \
     || fail "turnended() said a card retry had moved out is blocked and that retry takes its issue again: $(cat "$T/$CASE/run.out")"

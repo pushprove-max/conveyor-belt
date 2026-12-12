@@ -1,12 +1,24 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the full suite's runner (.conveyor/test-full.sh) when the temp space has no room for a test file's
+# Engine cases: the full suite's runner (.conveyor/test-full.sh) under the tracer and when there is no room for a file's
 # share: each file it does not start is `-- notrun <file>`, in its output and in the run's log, not a failed file.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Only the suite runner sets the traced child's PATH. A miss in a host folder kept the pass out of the cache.
+# The file list stands in for the tracer library. The child can check its search path without recording reads.
+t_packfulltracepath() {
+  local d=$T/$CASE out
+  setup '[]'
+  mkdir -p "$d/bin" "$d/deps" && echo a.test.sh > "$d/files" &&
+    printf '%s\n' 'echo "child=$PATH"' > "$R/a.test.sh" || fail "cannot prepare the traced file"
+  out=$(cd "$R" && PATH="$d/bin:$PATH" CONVEYOR_SUITE_FILES=$d/files CONVEYOR_DEPS_DIR=$d/deps \
+    CONVEYOR_DEPS_LIB=$d/files bash "$SRC/../.conveyor/test-full.sh" 2>&1) || fail "suite failed: $out"
+  [[ $out == *child=* && $out != *"$d/bin:"* ]] || fail "the traced file still searches the host folder: $out"
+}
 
 # Main ($R) with the suite runner, and a host file whose share of the temp space (testTmpMB) no space holds, with no
 # wait for room (testTmpWaitSec 0): no file can start. Its files, listed in $T/$CASE/files: a.test.sh, run alone

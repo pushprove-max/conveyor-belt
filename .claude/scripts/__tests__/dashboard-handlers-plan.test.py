@@ -35,6 +35,10 @@ case $2 in
     echo $! >> "F/runner-pid"
     [ "$2" != start ] || echo "$id" ;;
   review)
+    if [ -e "F/review-done" ]; then
+      r="F/state/plans/$3/reviews/1"; mkdir -p "$r"; echo '{"round":1,"state":"done","pid":null}' > "$r/round.json"
+      exit 0
+    fi
     [ ! -e "F/review-refuse" ] || { echo "conveyor: plan $3 has a live run: review it when the run ends; nothing started" >&2; exit 2; }
     r="F/state/plans/$3/reviews/1"; mkdir -p "$r"; echo "{\"round\":1,\"state\":\"running\",\"pid\":$$}" > "$r/round.json"
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
@@ -411,6 +415,11 @@ class PlanRoutes(unittest.TestCase):
                       '--judge claude,claude-opus-5-5,max', calls(), 'review_command')
         self.assert_under_handler_timeout(asked, 'review_limit')
 
+    def test_review_finished_before_pid_poll_is_not_refused(self):
+        dh.write(os.path.join(F, 'review-done'), '')
+        r = dh.post(f'/api/plans/{ID}/review', REVIEW, self.adm)
+        self.assertEqual(r.status, 202, r.text)
+
     def test_a_review_the_host_refuses_answers_its_reason(self):
         # Bug it catches: a review that prvfreeze() refused (a live run, a spent cap) told as started, or with no reason.
         dh.write(os.path.join(F, 'review-refuse'), '')
@@ -620,6 +629,8 @@ class PlanRoutes(unittest.TestCase):
         class SpyEvent(threading.Event):
             def wait(self, timeout=None):
                 if threading.current_thread() is asker:
+                    if timeout is not None:
+                        return False  # A slow transfer outlasts the read deadline while its token is still pending.
                     asked.set()  # plan/mockup-seen is blocked on the frame's event: the frame's GET may go on
                 return super().wait(timeout)
 

@@ -35,6 +35,7 @@ facts = importlib.import_module("pylib.snapshot.facts")
 timesplan = importlib.import_module("pylib.snapshot.timesplan")
 rowsio = importlib.import_module("pylib.snapshot.rowsio")
 hostcli = importlib.import_module("pylib.snapshot.hostcli")
+healthin = importlib.import_module("pylib.snapshot.healthin")
 parts = importlib.import_module("pylib.snapshot.parts")
 enc = importlib.import_module("pylib.snapshot.jqv").enc
 
@@ -602,6 +603,39 @@ class CallerPath(unittest.TestCase):
 
 
 class Routes(unittest.TestCase):
+    def test_guard_outage_does_not_hide_a_hold_or_pause_after_reset(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(hostcli.time, "time", return_value=NOW), \
+                mock.patch.dict(os.environ, XDG_CACHE_HOME=d), mock.patch.object(hostcli, "subaccts") as seats:
+            f = mock.Mock(st=d, home=d, code=CONVEYOR, github=d)
+            f.tun.return_value = 600
+            c = {"guard": 80}
+            h = hostcli.Host(f, c)
+            usage = healthin.dashboard(f)
+            folder = os.path.join(d, "conveyor", "accounts")
+            os.makedirs(folder)
+            cache, _ = usage.account_cache(folder, hostcli.acctdir(f, ""))
+            script = snapfix.shfn("state", "lib/control.sh") + """
+packget() { return 1; }
+machinedaywhy() { return 1; }
+for pct in '' '' 80 80 '' ''; do state "$1" "$pct" ''; done"""
+            rc, out, err = snapfix.bash(script, "bash", enc(c))
+            self.assertEqual(rc, 0, err)
+            states = []
+            for want, age, reset in [("never-read", None, None), ("backoff", None, None), ("fresh", 0, 60),
+                                     ("stale-held", 601, 60), ("reset-pending", 601, 0), ("no-subscription", 0, 60)]:
+                seats.return_value = [] if want == "no-subscription" else [("build", "")]
+                if age is not None and reset is not None:
+                    hostcli.records.append(d, "limit", enc({"time": hostcli.todate(NOW - age), "pct": 80,
+                        "resetsAt": hostcli.todate(NOW + reset), "fiveHourPct": 0}))
+                until = NOW + 60 if want in ("backoff", "stale-held") else NOW
+                snapfix.write(cache, enc({"error": usage.RATE_LIMITED, "next": until}))
+                rd = hostcli.guardread(h, ask=True) or {}
+                with self.subTest(state=want):
+                    self.assertEqual(rd.get("state"), want)
+                    self.assertEqual(rd.get("fiveHourAvailable", False), want in ("fresh", "stale-held"))
+                states.append(healthin.statenow(f, c, rd.get("pct"), None, lambda: None, lambda: None))
+            self.assertEqual(states, out.splitlines())
+
     def test_routesnow(self):
         # The Claude routes: with no proxy set, the subscription serves both seats; with one, each seat's role.
         with tempfile.TemporaryDirectory() as d:
@@ -615,6 +649,41 @@ class Routes(unittest.TestCase):
                     "state": "up", "baseUrl": "http://p", "roles": {"builder": "proxy", "reviewer": "fallback"}, "route": "fallback"}})
             with mock.patch.object(hostcli, "proxyset", return_value={"baseUrl": "http://p"}):
                 self.assertEqual(hostcli.routesnow(f)["subscription"], {"state": "not used", "roles": []})
+
+    def test_proxy_only_cannot_pause_on_cached_subscription_usage(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(hostcli.time, "time", return_value=NOW):
+            f = mock.Mock(st=d, home=d, host=os.path.join(d, "host.json"), github=d, efforts=["medium"])
+            f.text.return_value = enc({"baseUrl": "https://example.com"})
+            f.tun.return_value = 600
+            c = {"guard": 80}
+            h = hostcli.Host(f, c)
+            h.allowed = enc({"claude": ["claude-a"], "claude-reviewer": ["claude-a"]})
+            hostcli.records.append(d, "limit", enc({"time": hostcli.todate(NOW), "pct": 90}))
+            self.assertEqual(hostcli.lastread(f, "")["pct"], 90)
+            with self.subTest("subscription seats"):
+                self.assertEqual(hostcli.subaccts(h), [])
+            with self.subTest("Board accounts"):
+                self.assertEqual(hostcli.guardaccts(h), [])
+            guard = hostcli.guardread(h, ask=True)
+            self.assertEqual(healthin.statenow(f, c, (guard or {}).get("pct"), None, lambda: None, lambda: None), "running")
+
+    def test_guard_keeps_subscription_and_fallback_seats_but_excludes_judge_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(st=d, host=os.path.join(d, "host.json"), efforts=["medium"])
+            c = {"account": "a", "reviewAccount": "b"}
+            h = hostcli.Host(f, c)
+            h.allowed = enc({"claude": ["claude-a"], "claude-reviewer": ["claude-a"], "codex-builder": ["gpt-x"]})
+            for role, route, want in (("reviewer", "subscription", ("review", "b")), ("builder", "fallback", ("build", "a"))):
+                f.text.return_value = enc({"baseUrl": "https://example.com", "roles": {role: route}})
+                self.assertEqual(hostcli.subaccts(h), [want], route)
+
+            f.text.return_value = ""
+            other = {"model": "gpt-x", "cli": "codex"}
+            for seat in ("fix", "testFix", "judge"):
+                host = hostcli.Host(f, {**c, "model": other, "reviewer": other, seat: {"model": "claude-a"}})
+                host.allowed = h.allowed
+                self.assertEqual(hostcli.seat(host, seat)["agent"], "claude")
+                self.assertEqual(hostcli.subaccts(host), [] if seat == "judge" else [("fix", "a")], seat)
 
 
 class Presets(unittest.TestCase):

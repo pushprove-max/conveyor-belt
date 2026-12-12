@@ -17,6 +17,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/snapshot/jqv.py
 # unit: conveyor/pylib/snapshot/snapcost.py
 # unit: conveyor/pylib/snapshot/metrics.py
+# unit: conveyor/pylib/tables.py
 import contextlib
 import fcntl
 import glob
@@ -99,6 +100,49 @@ class Assemble(unittest.TestCase):
         # The card commands come from the open card's lines through assemble's acts input: given {} it shows [].
         self.assertEqual((r["selfheals"]["entries"], r["belt"][0]["acts"], r["prices"]["overrides"], bool(r["prices"]["builtIn"])),
                          ([], ["shut"], {}, True))
+
+    def test_guard_windows_do_not_split_jitter_or_charge_restart_gaps(self):
+        os.environ.pop("CONVEYOR_STDB_MEM", None)
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["metrics"]["guardWindows"], [])
+
+        # A version 2 database without guardlog used to break the next snapshot before it read the transitions.
+        with contextlib.closing(tables.connect(self.st)) as db:
+            db.execute("DROP TABLE guardlog")
+            db.execute("DELETE FROM files WHERE name = 'guardlog'")
+            db.execute("PRAGMA user_version=2")
+
+        def at(hm):
+            return f"2026-11-10T{hm}:00Z"
+
+        def history(name, rows):
+            path = os.path.join(self.st, name + ".jsonl")
+            self.addCleanup(os.unlink, path)
+            write(path, "".join(json.dumps(r) + "\n" for r in rows))
+
+        history("limit", [{"time": at("02:00"), "pct": 50, "fiveHourPct": 81, "fiveHourResetsAt": at("06:00")},
+                          {"time": at("02:10"), "pct": 66, "fiveHourResetsAt": at("06:01")},
+                          {"time": at("02:20"), "account": "other", "pct": 75, "fiveHourResetsAt": at("06:00")},
+                          *[{"time": f"2026-11-{d:02}T02:00:00Z", "pct": 1, "fiveHourResetsAt": f"2026-11-{d:02}T06:00:00Z",
+                             "account": a} for d in range(1, 8) for a in ("", "other", "third")]])
+        history("guard-transitions", [{"time": at(t), "event": e, "account": a, "window": "seven_day", "resetsAt": at("12:00")}
+                                      for t, e, a in [("02:05", "hold", ""), ("04:00", "change", "other"), ("04:05", "clear", "other")]])
+        history("samples", [{"time": at("02:06"), "slots": 0, "state": "paused by guard", "wait": {"5": "guard"}},
+                            {"time": at("03:55"), "slots": 0, "state": "paused by guard"},
+                            {"time": at("04:01"), "slots": 1, "state": "running", "wait": {"5": "guard", "6": "guard"}}])
+        path = os.path.join(self.st, "cards.jsonl")
+        self.addCleanup(write, path, "\n".join(CARDS) + "\n")
+        write(path, "\n".join([*CARDS, line(OPEN, 5, "warm", "02:10:00"),
+                               line(OPEN, 5, "warm", "07:00:00", pingedAt=at("02:15"), result="failed",
+                                    reason="the ping read none of the session's cache (cache write 12 tokens): the cache had gone cold")]) + "\n")
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        windows = json.loads(out)["metrics"]["guardWindows"]
+        self.assertEqual(len(windows), 20)
+        self.assertEqual(windows[:2], [
+            {"account": "", "resetsAt": at("06:01"), "peakFiveHourPct": 81, "peakWeeklyPct": 66, "guardSec": 120, "holds": 1, "warmPings": 2, "warmCold": 1},
+            {"account": "other", "resetsAt": at("06:00"), "peakFiveHourPct": None, "peakWeeklyPct": 75, "guardSec": 60, "holds": 0, "warmPings": 0, "warmCold": 0}])
 
     def test_all_projects_daily_limit_in_health(self):
         """Bug caught: the snapshot's health said "running" under `conveyor.sh machine daylimit 1` with $0.90 spent

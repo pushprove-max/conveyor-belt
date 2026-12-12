@@ -191,7 +191,7 @@ planissue() { # <issue> <the control record read under the lock> <the open issue
   local w='' l
   ! plantaken "$1" || return 1
   w=$(planctl "$2" "$1") && l=$(stdb ask issue cards "$1") || w='its records could not be read'
-  [ -n "$w" ] || ! cardheld "$2" "$1" || w='held by the weekly limit guard'
+  [ -n "$w" ] || ! cardheld "$2" "$1" || w='held by the usage guard'
   [ -n "$w" ] || planissueas "$1" "${3:-[]}" || w='its issue changed'
   [ -n "$w" ] || [ "$(jq -Rcn "$PLANSUM"'[inputs | fromjson? | objects] | plansum' <<<"$l")" = "$(jq -c --arg k "$1" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ] || w='picked, shut or given back'
   [ -z "$w" ] || planfail "#$1: $w"
@@ -309,7 +309,7 @@ tcbackfile() { [ -z "${PICKBACKF:-}" ] || [ -n "${TCPROBE:-}${TCKEEP:-}" ] || { 
 # first of each card an entry gave back that still has them, its last end a block (one the commit picked again: a
 # part's wait on a shut sibling, depBlocks, as partfree() gives it back); then each card blocked the first time
 # (tcfirst(), lib/partwait.sh, with <keep>; not in a run limited by --only, as testpick() gives none back there); then,
-# but under a pause (a keep that is not null), each part whose shut sibling has landed since (partfree()), and each
+# but under a pause (a keep that is not null), each part whose shut sibling is now done (partfree()), and each
 # part waiting on a sibling shut without landing is blocked (partshut()), a review follow-up by its parent issue's
 # `Depends on:` lines too, as the plan read them outside the lock (<the plan's record>: pdeps and punread, tcparents(),
 # lib/partwait.sh), by parent issue, so a follow-up filed since the plan has its parent's lines too. Bug: the follow-up
@@ -322,7 +322,7 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [the plan's record: testpi
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && l=$(stdb ask issue cards 0) && have=$l$'\n'$(endedrecs) || { exec {lock}>&-; return 1; }
   while read -r c k; do
     [ -n "$c" ] || continue
-    if [ -z "$k" ]; then tcretry "$c"; elif DEPBACK=1 retry "$c" > /dev/null 2>&1; then echo "conveyor: card $c waited on a shut sibling, which has landed since: it is given back" >&2; fi
+    if [ -z "$k" ]; then tcretry "$c"; elif DEPBACK=1 retry "$c" > /dev/null 2>&1; then partfreed "$c"; fi
   done < <(printf '%s\n%s\n' "$rec" "$l" | jq -Rrn "$CARDENDS"'input | fromjson as $r | cardends as $end
     | $r[] | (.depBlocks // []) as $d | (.was // [])[] | strings | select($end[.].step == "blocked") | if IN($d[]) then "\(.) dep" else . end')
   [ -n "${ONLY:-}" ] || for c in $(tcfirst "$rec" "$have" "$1"); do tcretry "$c"; done

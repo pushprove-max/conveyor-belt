@@ -248,6 +248,7 @@ class Record:
         self.rec, self.cur, self.hcur, self.nb = "", [], [], ""
         self.first, self.goes, self.fails = now, False, 0
         self.tried, self.outcome, self.used, self.histread = False, "ok", "snapshot", True
+        self.snapshot_at = self.blocked_count = "unavailable"
 
     def args(self, health=False):
         a = ["--argjson", "push", str(PUSH_S), "--argjson", "now", str(self.now), "--argjson", "poll", str(POLL)]
@@ -312,9 +313,22 @@ class Record:
         rc, self.rec = ask(self.repo, self.main, "snapshot", limit=limit, err=self.errf)
         if rc != 0:
             return rc
+        snap = _last(self.rec) or {}
+        records = snap.get("recordsNow")
+        blocks = records.get("blocked") if isinstance(records, dict) else None
+        at = fromdate_or(snap.get("snapshotAt"))
+        # recordsNow includes blocks written after the kept build read health, even within the same second.
+        refresh = isinstance(blocks, list) and any(
+            isinstance(b, dict) and isinstance(b.get("card"), str) and
+            (at is None or fromdate_or(b.get("since"), -1) >= at) for b in blocks
+        )
         if common_wake.has_object(self.rec):
             keepsnap(self.repo, self.rec)
-            self.rec = common_wake.recheck(self.repo, self.main, self.rec, self.errf)
+            if refresh:
+                self.rec = common_wake.recheck(self.repo, self.main, self.rec, self.errf, refresh=True)
+                snap = _last(self.rec) or {}
+            else:
+                self.rec = common_wake.recheck(self.repo, self.main, self.rec, self.errf)
         self.histread = self.history(limit)
         kept = self.kept() if self.histread else "[]"
         # The released-but-held parts are read only for a snapshot with an idle row, idle or paused: their names go in
@@ -322,6 +336,14 @@ class Record:
         held = relheld.names(self.repo) if idle.hasrow(self.rec) else []
         rc, self.cur = problems(self.rec, *self.args(), "--argjson", "await", self.awaited, "--argjson", "kept", kept,
                                 "--argjson", "owed", self.owed, "--argjson", "filed", json.dumps(common.filed_of(self.repo)), "--slurpfile", "hist", self.histf, "--slurpfile", "kinds", KINDS, err=self.errf, held=held)
+        if rc == 0:
+            # Count the refreshed list when a new block required a health read.
+            at, health = snap.get("snapshotAt"), snap.get("health")
+            blocked = health.get("blocked") if isinstance(health, dict) else None
+            if isinstance(at, str) and re.fullmatch(r"[0-9T:.Z+-]+", at):
+                self.snapshot_at = at
+            if isinstance(blocked, list):
+                self.blocked_count = str(len(blocked))
         return rc
 
     def reviewretry(self):
@@ -425,7 +447,7 @@ class Record:
                 rc = self.failed(rc)
         try:
             with open(common.FD + "/conveyor-poll.now", "a", encoding="utf-8") as fh:
-                fh.write(f"{self.repo}: {self.outcome}, read {self.used}\n")
+                fh.write(f"{self.repo}: {self.outcome}, read {self.used}, snapshot {self.snapshot_at}, blocked {self.blocked_count}\n")
         except OSError:
             pass
         return rc

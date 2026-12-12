@@ -341,7 +341,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   assert.deepEqual(review, { url: `api/plans/${PLAN.id}/review`, body: { repo: 'sample',
     seats: [{ cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium', lens: 'scope' }], judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
   assert.equal(mockup.url, `api/plans/${PLAN.id}/mockup`);
-  assert.match(mockup.body.message, /one HTML page/);
+  assert.equal(mockup.body.message, 'Create mockup');
 });
 
 // The pick POSTs sent, as [decision, option, rev].
@@ -494,6 +494,26 @@ test('a pick the host refuses leaves the card as it was and says why in the chat
   assert.match(lastLine(w).textContent, /D-01: Option C was not stored: conveyor: plan 0123456789ab is at planRev 2, not 1/);
 });
 
+test('steering during the list read cannot drop a pick or send it to the new project', async () => {
+  const d = full(), r = d.panels.rules.data;
+  d.panels.machine.data.repos = ['sample', 'b'];
+  r.repos = ['sample', 'b']; r.others = { b: { ...JSON.parse(JSON.stringify(r)), repo: 'b', repos: undefined, others: undefined } };
+  const one = { ...PLAN, decisions: [{ ...DECISIONS[1], chosen: 'A' }], decisionNames: ['d1'] };
+  const w = await page([one], undefined, d);
+  $(w, '#plan-stage-2').click();
+  let give;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => new Promise((resolve) => { give = resolve; }) });
+  $(w, '#plan-opt-A').click();
+  await settle();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([]) });
+  $(w, '[data-act="steer-project"][data-project="b"]').click();
+  await settle(); await settle();
+  assert.equal($(w, '.plan-studio').dataset.repo, 'b');
+  give([{ ...one, planRev: 2, decisions: [{ ...DECISIONS[1], chosen: 'B' }] }]);
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/pick`, body: { repo: 'sample', decision: 'd1', option: 'A', rev: 2 } }]);
+});
+
 // Bugs it catches: (1) a click on the option the page shows as chosen dropped, when the engine already holds another
 // (a `conveyor.sh plan pick` since the last read): the Board shows A and the engine keeps B. (2) Send choices let
 // through after the pick's answer but before the list read after it ends, so the turn names the option from before.
@@ -577,7 +597,7 @@ test('a change typed to a decision marks the review stale', async () => {
 // the saved answer is kept and the page's live line of that run is left out.
 test('the chat reads the saved talk again when the plan changes, with a mockup turn\'s prompt and its answer once', async () => {
   const w = await page(), first = { run: 1, role: 'user', text: 'Plan the page.' };
-  const ask = 'Write the mockup of the plan from its decisions as they are now: one HTML page, with nothing before or after it. Your answer is saved as the plan\'s mockup.';
+  const ask = 'Create mockup';
   let talk = { messages: [first] };
   w.talkReply = () => talk;
   w.logReply = { events: [{ run: 2, kind: 'text', text: '<html>mock done</html>' }, { run: 2, kind: 'end', state: 'done', reason: null }], cursor: 3, more: false };
@@ -593,7 +613,7 @@ test('the chat reads the saved talk again when the plan changes, with a mockup t
   assert.equal(w.talkAsks.length, 2, 'the talk is read again once the plan record changed');
   assert.match(log, /Plan the page\.[\s\S]*One page, two panes\./, 'the answer saved since the first read shows');
   assert.equal(log.split('Plan the page.').length, 2, 'a saved line read again shows once');
-  assert.match(log, /Write the mockup of the plan from its decisions/, 'the saved prompt of the mockup turn shows');
+  assert.ok(log.includes(ask), 'the saved prompt of the mockup turn shows');
   assert.equal(log.split('<html>mock done</html>').length, 2, 'the answer the chat followed shows once');
 });
 

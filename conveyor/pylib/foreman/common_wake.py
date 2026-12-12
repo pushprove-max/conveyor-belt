@@ -225,7 +225,7 @@ def healsdef():
 # its health's blocked and waiting cards are the ones the records hold blocked now, and of them those stopped for the
 # owner's yes, so a card blocked or stopped for the yes since the snapshot was made is named as such, and one retried
 # or landed since is not (#1101); being read now, their lines carry no "(as of <time>)" (blockedNow). The watcher's
-# polls read the snapshot's own: a card it holds blocked is later waiting or not.
+# polls refresh both lists together when the records show a new block.
 NOWBLOCKED = r'''(if ((.recordsNow | objects | [.blocked, .waiting] | all(type == "array")) // false) and (.health | type) == "object" then
     .health.blocked = [.recordsNow.blocked[] | objects | select(.card | type == "string")]
     | .health.waiting = [.recordsNow.waiting[] | objects | select(.card | type == "string")] | .blockedNow = true
@@ -234,7 +234,11 @@ NOWBLOCKED = r'''(if ((.recordsNow | objects | [.blocked, .waiting] | all(type =
 RECHECK_NEED = r'''(.recordsNewer == true and (.health.blocked | arrays | length > 0)) or (.health.stuck | arrays | length > 0)
   or (.health.longWait | arrays | length > 0)'''
 RECHECK = r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
-      | ([$h.stuck | arrays | map(objects)] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
+      | ([$h.stuck | arrays | map(objects)] | first) as $s
+      | if $refresh and $b then
+          .health.blocked = $b | .health.waiting = (if ($h.blocked | type) == "array" then $h.waiting else .recordsNow.waiting end // [])
+          | .blockedNow = true
+        elif $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
       | if (.health.stuck | type) != "array" then .
         elif $s then [.health.stuck[] | objects | {card, step}] as $k | .health.stuck = [$s[] | select({card, step} | IN($k[]))]
         else .health.stuck |= map(objects | select(.late == true and .process != "gone" and ((.process | type) == "string" or (.alive | type) == "object")
@@ -246,7 +250,7 @@ RECHECK = r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == tru
       | if (.health.longWait | type) != "array" or $w == null then . else .health.longWait |= map(objects | .card as $k | first($w[] | select(.card == $k)) // empty) end'''
 
 
-def recheck(repo, main, rec, err):
+def recheck(repo, main, rec, err, refresh=False):
     """The snapshot rec with only the blocked and stuck cards that `conveyor.sh health`, read now from the card records,
     the retried lines and the live records, still lists so: blocked ones when the records changed after the snapshot
     was made (recordsNewer; #1114: a card retried since was named blocked again), stuck ones always, as new live output
@@ -265,13 +269,13 @@ def recheck(repo, main, rec, err):
     records, only those with no line since (recordsNow's lines); rec itself when health is not needed or the snapshot
     does not read so. Health's stderr goes to err, as _limited takes it: a file its notes are added to, or a function given each line as it comes: its read marks a moved card's note said (qsay(),
     lib/views.sh; over ssh too), and only a file the next poll reads (heard()) keeps one a stop mid-read cuts."""
-    if jq(RECHECK_NEED, rec, "-e")[0] != 0:
+    if not refresh and jq(RECHECK_NEED, rec, "-e")[0] != 0:
         return rec
     rc, h = ask(repo, main, "health", limit=ask_limit(), err=err)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", errors="surrogateescape", suffix=".health") as f:
         f.write(h.rstrip("\n") if rc == 0 else "")
         f.flush()
-        rc, out = jq(RECHECK, rec, "-c", "--rawfile", "h", f.name)
+        rc, out = jq(RECHECK, rec, "-c", "--rawfile", "h", f.name, "--argjson", "refresh", "true" if refresh else "false")
     return out if rc == 0 else rec
 
 

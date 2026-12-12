@@ -467,7 +467,7 @@ redrun() { # <worktree> <cases json>
     | if .verdict == "none" and .case != "" and any($t.passed[]?; of($c)) then .filePassed = true else . end)' <<<"$2"
 }
 # A case that fails on main (verdicts()) goes to the fix card of main's commit, a card with no GitHub issue (issue 0;
-# the owner, 2026-11-15: 13 issues filed in 9 hours, three by one landing): one card per broken main commit, holding
+# the owner, 2026-11-15: 13 issues filed in 9 hours, three by one landing): one open card per broken main commit, holding
 # every case that fails there. $MAINRED keeps {reds: [{sha, cases: [{case, file, by, files, last}], card}]}: by, the
 # card that found the case; files, the case's files; last, the last commit that changed them ("%h %s"); card, the fix
 # card, null until the loop picks it (redpick(); was, the cards `retry` gave back before it, first to last, also read from the retried table's picked lines of the commit, as an entry made before was has none). One writer at a time (a lock of its own). A case found failing on a
@@ -509,6 +509,11 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
     { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null || { echo "conveyor: the main-is-red record could not be locked; $2 goes to no fix card" >&2; return 1; }
     flock "$lock" || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be locked; $2 goes to no fix card" >&2; return 1; }
     rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) || rec='[]'
+    # After redclosed() releases this lock, a fresh failure starts a new entry without the cases that passed.
+    c=$(jq -r --arg s "$4" '.[] | select(.sha == $s) | .card // empty' <<<"$rec")
+    if [ -n "$c" ] && cardall "$c" | jq -se 'any(.step == "closed")' >/dev/null && ! redshut "$c"; then
+      rec=$(jq -c --arg s "$4" 'map(select(.sha != $s))' <<<"$rec") || { exec {lock}>&-; return 1; }
+    fi
     if ! jq -e --arg s "$4" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null; then
       while read -r c; do redopen "$c" || continue; exec {lock}>&-; return 0
       done < <(jq -r --arg c "$2" --arg f "$3" --arg k "$k" "$same"'.[] | select(any(.cases[]; same($c; $f; $k))) | .card // ""' <<<"$rec")

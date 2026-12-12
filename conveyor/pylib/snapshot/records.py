@@ -596,6 +596,7 @@ class Copy:
 
     def __init__(self):
         self.cards, self.retried, self.declined, self.pushes, self.yes, self.samples = [], [], [], [], [], []
+        self.readings, self.guardlog = [], []
         self.redpush, self.ended, self.control = None, None, None
         self.archat = []
         self.link, self.lineage, self.health = None, None, None
@@ -720,9 +721,9 @@ def copy(f, issues, err):
     with locks.held(f.state + ".checked.lock"):
         e, m, _, _ = keptat(f.state + ".copy")
         with redheld(f) as k.redpush:
-            since, k.retried, pushes, ys, samples, k.declined = ask(
+            since, k.retried, pushes, ys, samples, k.declined, readings, guardlog = ask(
                 f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
-                       ("lines", ["declined"])])
+                       ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])
         arch = os.path.join(f.st, "archive")
         k.archat = []
         for n in archnames(arch):
@@ -744,6 +745,7 @@ def copy(f, issues, err):
     k.pushes = loads(pushes)
     k.yes = [tuple(l.split("\t", 1)) for l in ys if "\t" in l]
     k.samples = loads(samples)
+    k.readings, k.guardlog = loads(readings), loads(guardlog)
     return k, rc
 
 

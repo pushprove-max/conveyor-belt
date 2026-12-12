@@ -148,7 +148,7 @@ t_planreviewseats() {
 # review, ended the subshell that ran the Judge, so the review saved the round stopped with no ledger row for the
 # Judge. A Codex Judge, whose session file holds its usage before its turn ends, so its spend is there to price.
 t_planreviewstop() {
-  local rp pg
+  local rp pg listed
   pr_setup
   echo '{"findings": [{"severity": "P2", "title": "a name"}]}' > "$STUB/pr-ans-arch"
   mkfifo "$STUB/pr-hang-judge" || fail "mkfifo"
@@ -159,9 +159,13 @@ t_planreviewstop() {
   # The issue's own state: plan.json says no run is live (done), and a bare stop must find the round that runs (bug: a
   # bare stop looked for a round only while the planner ran). The Board's --round stop is t_planreviewhaltwrite's.
   [ "$(jq -r .state "$ST/plans/$PRID/plan.json")" = "done" ] || fail "the plan's state is not the issue's: $(cat "$ST/plans/$PRID/plan.json")"
+  # A finished planner hid the live review and the first seat's spend while the judge ran.
+  listed=$(loop plan list)
   loop plan stop "$PRID" > "$T/$CASE/stop" 2>&1 && grep -qx "conveyor: plan $PRID: review round 1 stopped" "$T/$CASE/stop" \
     || { kill -TERM -- "-$pg" 2> /dev/null; wait "$rp"; fail "plan stop did not stop the round: $(cat "$T/$CASE/stop")"; }
   wait "$rp"; [ $? = 143 ] || fail "the review was not stopped while the Judge ran: $(cat "$T/$CASE/out")"
+  jq -e '.[0] | .live.kind == "review" and .live.run == .round.round and .live.startedAt == .round.created
+    and .live.alive == true and (.live.usd | type) == "number"' <<<"$listed" >/dev/null || fail "missing live review: $listed"
   # Self-heals entry he00dd6ae3a46. Bug it catches: the case ended (and its folder was cleaned) while the Judge stand-in
   # still wrote. plan stop returns once each process of the review has ended (taend()), and the review is waited on.
   ! kill -0 -- "-$pg" 2> /dev/null || fail "the Judge's process group $pg runs on after plan stop"

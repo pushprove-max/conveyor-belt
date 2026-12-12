@@ -15,13 +15,11 @@
 # Two CLI runs check the flags and exit codes. ran() checks the child's permissions and timeout below.
 t_mockupdiffinert() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
-  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs out rc f mods
+  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs out rc f
   # Bug it catches (#3148): in a copy with no node_modules (the nightly whole test) jsdom cannot load, so the case
   # failed on `Cannot find module 'jsdom'`, not on its own claim. With no jsdom the comparison cannot run: say so, pass.
   node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null \
     || { echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2; return 0; }
-  # The node_modules folder that holds jsdom: the child may read jsdom's packages in it, not list it (review E1).
-  mods=$(node -e 'const p = require("path"); console.log(p.resolve(require.resolve("jsdom", { paths: [process.argv[1]] }), "../../.."))' "${md%/*}")
   local add="document.body.insertAdjacentHTML('beforeend', '<button>%s ran</button>');"
   # shellcheck disable=SC2059 # $add is the format: it holds no text from outside the case.
   printf "$add" local > "$d/payload.js"
@@ -44,32 +42,9 @@ t_mockupdiffinert() {
     && grep -qx "only in page: button local ran" <<<"$out" && ! grep -qE '^only in .*(inline|attribute) ran' <<<"$out" \
     && grep -qxF "note: the mockup's <script src> files did not load; a control they draw is not in the mockup's list: compare it with the mockup's source" <<<"$out" \
     || fail "mockup-diff.mjs with no --inert did not run the mockup's inline and attribute code, or loaded its <script src>: $out"
-  printf '%s\n' '<body><script>let result = "exposed";' \
-    'try { window.constructor.constructor("return process")(); } catch (e) { result = e.name; }' \
-    'document.body.innerHTML = `<button>${result}</button>`;</script>' > "$d/escape.html"
-  printf '%s\n' '<script>const t = Date.now(); while (Date.now() - t < 60000) {}</script>' > "$d/hang.html"
-  # The mockup cannot install a signal handler or inspect permissions now. Preload those checks in the real
-  # child. A catchable timeout signal used to leave it running, so the outer limit kills the whole group.
-  rc=0; out=$(MD=$md DIR=$d MODS=$mods timeout -s KILL "$(loadlimit 30)" node --input-type=module -e '
-    import cp from "node:child_process";
-    import { syncBuiltinESMExports } from "node:module";
-    const { DIR, MODS, MD } = process.env, spawn = cp.spawnSync;
-    const probe = `
-      import assert from "node:assert/strict";
-      assert.deepEqual(Object.keys(process.env), []);
-      assert.equal(process.permission.has("fs.read", ${JSON.stringify(DIR + "/page.html")}), false);
-      assert.equal(process.permission.has("fs.read", ${JSON.stringify(MODS)}), false);
-      assert.equal(process.permission.has("fs.write", ${JSON.stringify(DIR + "/written")}), false);
-      assert.equal(process.permission.has("child"), false);
-      process.on("SIGTERM", () => {});
-    `;
-    cp.spawnSync = (cmd, args, opts) => spawn(cmd, ["--import=data:text/javascript," + encodeURIComponent(probe), ...args], opts);
-    syncBuiltinESMExports();
-    const { ran } = await import(MD);
-    console.log(ran(DIR + "/escape.html")[0].text);
-    try { ran(DIR + "/hang.html", 1000); } catch (e) { console.log(e.message); }' 2>&1) || rc=$?
-  [ "$rc" = 0 ] && [ "$out" = $'EvalError\nits scripts did not finish in 1000 ms' ] \
-    || fail "ran() exposed node, gave the child host access or failed to stop it at its timeout (rc $rc): $out"
+  # A stuck spawnSync blocks the test itself, so bound the whole process group.
+  timeout -s KILL "$(loadlimit 30)" node "${md%/*}/__tests__/mockup-isolation.mjs" "$d" \
+    || fail "mockup runner isolation or timeout failed"
 }
 
 # Bug it catches (review F2 and F3 of issue 3222): mockup-diff.mjs --data answered every fetch of the page with a 404,
@@ -110,24 +85,31 @@ t_mockupdiffplanlist() {
 t_mockupdiffplanmockup() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
   local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$SRC/../.claude/dashboard/index.html out rc page
+  local mock=$SRC/../.claude/scripts/__tests__/plan-views.html
   node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null \
-    || { echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2; return 0; }
-  printf '%s\n' '{"panels": {"rules": {"error": null, "data": {"repo": "sample", "repos": ["sample"]}}},' \
-    '"api": {"plan/mockup": "<button>Go</button>\n", "api/plans": [{"id": "0123456789ab", "planRev": 3, "cli": "claude",' \
-    '"model": "claude-opus-5-5", "effort": "high", "state": "done", "run": 1, "created": "2026-12-08T05:00:00Z", "decisions": [],' \
-    '"saved": {"decision": true, "mockup": true, "review": true, "filed": false},' \
-    '"mockups": [{"name": "v1", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],' \
-    '"batch": [{"at": 1, "title": "Storage", "body": "## Done when\n- It is kept.", "ui": false, "mockupLines": null, "mockupRanges": null, "batchMockup": "v1",' \
-    '"seen": "none", "section": null, "approved": false, "benefit": "ok"},' \
-    '{"at": 2, "title": "Plan view", "body": "## What customers or staff will see\nA view.\n\nMockup lines: M1-1\n\n## Done when\n- It shows.",' \
-    '"ui": true, "mockupRanges": [[1, 1]], "batchMockup": "v1", "mockupLines": "Mockup lines: M1-1", "seen": "change", "section": "A view.", "approved": false, "benefit": "ok"}]}]}}' \
-    > "$d/snap.json" \
-    && printf '%s' '<body><button>Go</button><span class="chip">@2</span></body>' > "$d/mock.html" || fail "the case's files"
-  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --page-click 'Open →' --page-click '5 Issues' 2>&1) || rc=$?
+    || fail "jsdom is required to verify the Plan control map"
+  # Only the filed version has a control on M2. The newest source cannot produce its @2 chip.
+  jq -n --rawfile source "$mock" '
+    ("a" * 64) as $a | ("b" * 64) as $b |
+    {panels: {rules: {error: null, data: {repo: "sample", repos: ["sample"]}}},
+    api: {"plan/mockup": {($a): $source, ($b): "<button>New version</button>"}, "api/plans": [
+    {id: "0123456789ab", planRev: 3, cli: "claude", model: "claude-opus-5-5", effort: "high", state: "done",
+    run: 1, created: "2026-12-08T05:00:00Z", decisions: [], saved: {decision: true, mockup: true, review: true, filed: false},
+    mockups: [{name: "v1", sha256: $a}, {name: "v2", sha256: $b}],
+    batch: [{at: 1, title: "Storage", body: "## Done when\n- It is kept.", ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: "v1", batchMockupSha: $a, seen: "none", section: null, approved: false, benefit: "ok"},
+    {at: 2, title: "Plan view", body: "## What customers or staff will see\nA view.\n\nMockup lines: M2-2\n\n## Done when\n- It shows.",
+    ui: true, mockupRanges: [[2, 2]], batchMockup: "v1", batchMockupSha: $a, mockupLines: "Mockup lines: M2-2",
+    seen: "change", section: "A view.", approved: false, benefit: "ok"}]}]}}' > "$d/snap.json" || fail "the Plan snapshot"
+  rc=0; out=$(node "$md" "$mock" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
+    --mockup-click '3 Mockup lab' --page-click 'Open →' --page-click '5 Issues' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan stage 5 did not exit 1 for its extra controls (rc $rc): $out"
+  local mine
+  mine=$(sed '/^page /,$d' <<<"$out")
+  grep -qx '  button Save mockup' <<<"$mine" && grep -qx '  chip @2' <<<"$mine" || fail "clicks did not reach Mockup lab: $out"
   page=$(sed -n '/^page /,$p' <<<"$out")
   grep -qx '  chip @2' <<<"$page" && ! grep -qx 'only in mockup: chip @2' <<<"$out" \
-    || fail "mockup-diff.mjs --data with the snapshot's plan/mockup source did not draw the control map's @2 chip: $out"
+    || fail "missing control map chip @2 from the v1 plan/mockup source at M2: $out"
 }
 
 # Bug it catches (F1 of #3223's follow-up): the mockup and the saved plan draw

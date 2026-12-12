@@ -132,7 +132,7 @@
         hold: ((.number | IN($ctl.held[])) or ((heldnew($ow; $ctl) or filedheld($fu)) and (.number | IN($ctl.startSeen[]) | not))), rule: (([.labels[].name | select(IN($ctl.rules.never[]))] | sort | .[0])
         // (if .later | not then (if $ctl.rules.followups then null else "follow-ups" end) elif $ctl.rules[.p] == false then .p else null end)
         // (if $loud and (.title // "" | startswith("Test-speed survey, ")) then "the survey hour" else null end)
-        // (if .number | IN($guarded[]) then "the weekly limit guard" else null end)
+        // (if .number | IN($guarded[]) then (if $ctl.guard5h then "the usage guard" else "the weekly limit guard" end) else null end)
         # A slice of a split not yet held or placed as its parent is (splitplace()), or not yet known to wait on what it
         # depends on (splitwait).
         // splitwait

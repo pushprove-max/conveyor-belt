@@ -160,7 +160,7 @@ def names(texts, c, r, n, slug):
         return r"(?<![A-Za-z0-9._-])" + w + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])"
     pats = [re.compile(word(re.escape(c)))] if c else []
     if n:
-        pats.append(re.compile(word(r"(?<!/)" + re.escape(r) + r"(?:'s)?(?:\s+issue)?\s*#" + n)))
+        pats.append(re.compile(word(r"(?<!/)(`?)" + re.escape(r) + r"\1(?:'s)?(?:\s+issue)?\s*#" + n)))
         pats += [re.compile(r"(?:^|[^A-Za-z0-9._/-]|://[A-Za-z0-9.-]+/)" + re.escape(slug) + r"(?:#|/issues/)" + n
                             + r"(?![0-9])", re.IGNORECASE)] if slug else []
     return any(p.search(x) for x in texts if isinstance(x, str) for p in pats)

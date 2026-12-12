@@ -206,9 +206,12 @@
     it.para = false;
     return n;
   }
+  // Read a rule from the item's text column before treating "- - -" as a bullet.
+  const listRule = (line, depth, owner) => RULE.test(line)
+    || (owner && depth >= owner.col && RULE.test(line.slice(owner.col)));
   // The list at lines[i]: items of its kind (bullet or numbered) at its own indent, each with the items indented 2 or
   // more spaces under it as 1 level inside it (a list a run of one kind), and lines indented under an item as more of
-  // its text. A blank line ends it unless an item comes next; a rule at its indent ends it. A fence on a later line of an item,
+  // its text. A blank line ends it unless an item or an indented rule comes next. A fence on a later line of an item,
   // indented at least as far as the item's text, is a block in the item (blockEl()), up to its closing fence or a line
   // indented less, as the engine's fence reader reads it (pylib/fences.py); a fence on an item's first line is code
   // (markFence()); to and seen are blockEl()'s.
@@ -216,21 +219,17 @@
     const top = ITEM.exec(lines[i]), base = top[1].length, ordered = /\d/.test(top[2]), items = [];
     let j = i;
     for (; j < lines.length; j++) {
-      const line = lines[j], m = ITEM.exec(line);
-      if (!line.trim()) {
-        let k = j + 1;
-        while (k < lines.length && !lines[k].trim()) k++;
-        if (k < lines.length && ITEM.test(lines[k]) && ITEM.exec(lines[k])[1].length >= base) continue;
-        break;
-      }
-      if (RULE.test(line)) {  // "- - -" is a rule, not an item
-        // At the list's indent it ends the list; indented under an item's text it is a rule in that item: in the item
-        // inside, when it reaches that item's text, else after the list inside.
-        const ind = /^ */.exec(line)[0].length;
-        if (ind < base + 2) break;
-        under(items, ind).text.push(h('hr'));
+      const start = j;
+      while (j < lines.length && !lines[j].trim()) j++;
+      if (j === lines.length) break;
+      const line = lines[j], m = ITEM.exec(line), depth = ind(line);
+      const owner = depth >= base + 2 && under(items, depth);
+      if (listRule(line, depth, owner)) {
+        if (!owner) break;
+        owner.text.push(h('hr'));
         continue;
       }
+      if (j > start && (!m || depth < base)) break;
       if (m && m[1].length < base + 2) {
         if (/\d/.test(m[2]) !== ordered || m[1].length < base) break;
         items.push({ text: [m[3]], n: parseInt(m[2], 10), col: colOf(m), para: opensPara(m) });

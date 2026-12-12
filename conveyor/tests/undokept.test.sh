@@ -23,7 +23,10 @@ t_undokeptlock() {
     "[ \"\${1:-}\" = -rf ] && [ -d \"\${2:-}/u\" ] && [ -d \"\${2:-}/r\" ] && { echo paused > '$p'; read -r _ < '$g'; }" \
     "exec $(type -P rm) \"\$@\"" > "$b/rm" && chmod +x "$b/rm" || fail "the rm that pauses the Undo could not be made"
   printf '%s\n' '#!/usr/bin/env bash' \
-    "[ \"\$*\" = 9 ] && [ /dev/fd/9 -ef '$ST/cards.jsonl' ] && [ ! -e '$s/said' ] && : > '$s/said' && echo waits > '$w'" \
+    "if [ \"\$*\" = 9 ] && [ /dev/fd/9 -ef '$ST/cards.jsonl' ] && [ ! -e '$s/said' ]; then" \
+    "  $(type -P flock) -n 9 && exit 0" \
+    "  [ \$? = 1 ] && : > '$s/said' && echo waits > '$w'" \
+    'fi' \
     "exec $(type -P flock) \"\$@\"" > "$s/flock" && chmod +x "$s/flock" || fail "the flock that says the save waits could not be made"
   # ZYG_LOOP='': a process of its own, which takes the PATH that holds the pausing rm.
   ( ZYG_LOOP='' PATH=$b:$PATH CONVEYOR_UNDOES='[["rules",["healsdays=14"]]]' loop control rules healsdays=45 > "$T/$CASE/undo.out" 2>&1
@@ -40,6 +43,14 @@ t_undokeptlock() {
   [ "$held" = yes ] || fail "the card records' lock was free after the Undo's check, before its write"
   [ "$(cat "$T/$CASE/undo.rc")" = 0 ] && [ "$(cat "$T/$CASE/save.rc")" = 0 ] && [ "$(rul healsdays)" = 60 ] \
     || fail "the Undo or the save that came to the lock while the Undo held it failed, or the save's 60 was not kept: $(cat "$T/$CASE/undo.out" "$T/$CASE/save.out" 2>&1); healsdays $(rul healsdays)"
+}
+
+# The engine refused the Board's checked Undo of the 5-hour guard even with no intervening save.
+t_undokeptguard5h() {
+  setup '[]'
+  loop control guard-5h 80 > /dev/null || fail "could not set the 5-hour guard"
+  CONVEYOR_UNDOES='[["guard-5h",["80"]]]' loop control guard-5h off > /dev/null &&
+    loop control | jq -e 'has("guard5h") and .guard5h == null' > /dev/null || fail "Undo did not turn off the 5-hour guard"
 }
 
 # Bug it catches: a Board Undo wrote its value over a newer save from another tab. Self-heals expiry 45 to 14 days,

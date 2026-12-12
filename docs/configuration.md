@@ -144,6 +144,10 @@ Some pack settings that this site names:
 - `worktree.setup`: a command that each new worktree runs once, from its top, before the build and the tests, for
   example `npm ci`. Use it in place of `linkFromMain` when a card can change a lockfile. When it fails, the card is
   blocked with the end of its output.
+- `tunables.preventSleep`: set this to `true` in the project pack to keep the computer awake while `run` or `serve`
+  runs local cards. The default is `false`. Conveyor uses `caffeinate` on macOS and `systemd-inhibit` on Linux.
+  When the last card ends, the computer can sleep again, even if `serve` waits for work. If the tool cannot keep
+  the computer awake, the loop warns once and the cards continue.
 - `tunables.pushRetry`: the seconds between two tries of a push that failed for the network or the remote, or
   because the pre-push hook stopped its checks at its time limit.
 - `tunables.minFreeDiskGb`: the free disk floor, in GB, of the folder that holds the card worktrees. The default is
@@ -1242,7 +1246,7 @@ reason and the clamp for each seat the judge chose ([Settings for one card](boar
 With On, the card uses these seats, with these exceptions:
 
 - A seat that you set for the issue (`control card`) keeps your setting.
-- When a seat of the judge's choice runs on a Claude account at the weekly limit guard, the card uses the project's
+- When a seat of the judge's choice runs on a Claude account at either usage limit, the card uses the project's
   seats, and `asked` has `guard` with the reason.
 
 The judge's call has a card line of its own, step `seats`, with its tokens. The Board counts its cost in the cost of
@@ -1614,6 +1618,16 @@ of test slots that are left. To change the setting, edit the host file.
 macOS cannot keep a process off a core, so the setting is not available there. Doctor and the Rules tab say so, with
 the reason. On Linux, the setting needs `taskset` (util-linux).
 
+## The Foreman's keepalive ceiling
+
+Set `foreman.keepaliveMaxPct` in the host file to a whole number from 1 to 100. At that percent of either
+the weekly or the 5-hour Claude subscription limit, the waiter pauses idle keepalive turns. The default is
+90% if the setting is missing or invalid. Set it to 0 to turn off this check.
+
+The waiter uses saved readings for the Foreman's Claude login until each limit resets. Without a reset time,
+it uses a weekly reading for up to 30 minutes and ignores a 5-hour reading. It skips the check when it has
+no reading or the session uses an API key or a proxy.
+
 ## The Foreman's compact point
 
 The host file's `foreman.compactAt` sets when Claude Code makes the Foreman's session short. It is a whole number from
@@ -1885,6 +1899,30 @@ before each of these calls, because a call can take some time.
 
 The card's record and its timeline on the Board say which route each step used. The Board's Health shows each Claude
 route, the subscription login and the second route, with its state: works, expired, not set, fails, or not checked.
+
+The usage guard watches Claude subscription accounts for the builder, fix, test-fix and reviewer seats.
+It checks each account's latest reading in the saved history, even if another account has many newer readings.
+It skips an account that only the judge uses.
+
+In the control record, `guard` sets the weekly percentage. `guard5h` sets the five-hour percentage.
+The five-hour guard is off by default (`null`). Use `conveyor.sh control guard-5h 80` to pause new picks
+when any of those accounts reaches 80% in five hours. Cards in progress continue.
+Each guard works with the other one off. A missing five-hour reading cannot pause picks.
+
+`conveyor.sh health` shows the account, window, reading, threshold (`at`) and reset time (`resetsAt`) under
+`guard`. If both windows hold picks, `seven_day` comes first. Check `fiveHourAt`, `fiveHourReading` and
+`fiveHourResetsAt` for the five-hour limit, highest reading and its reset time.
+`fiveHourAvailable` is true when an account reports five-hour usage, even at 0%.
+Conveyor saves the readings and reset times in `limit.jsonl`.
+
+In the snapshot, `health.guard.state` shows `no-subscription` if none of those seats uses a subscription.
+It shows `never-read` if Conveyor has no reading for the accounts it checks. If Claude asks Conveyor to wait
+after an HTTP 429 response and the guard does not hold picks, the state is `backoff`.
+Otherwise, `fresh` means the reading is within `tunables.limitOld` in the project pack.
+If Claude stops answering, an older reading at or above the guard still pauses picks until that window resets
+(`stale-held`). At reset, picks can resume while Conveyor waits for a new reading (`reset-pending`).
+Without a valid reset time, an old reading cannot pause picks. Conveyor leaves old readings out of card results.
+
 A role on the second route is billed per token and has no usage limit. Conveyor does not read the usage limit of its
 account, and it does not wait for one before a pick. A `fallback` role's account is read, because each of its sessions
 starts on the CLI's own login. When no role runs on the subscription, the Usage limit row in Health says `API route: no

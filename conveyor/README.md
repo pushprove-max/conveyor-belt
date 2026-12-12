@@ -705,9 +705,23 @@ next card will use (its build account and, with a Claude reviewer, its review ac
 its own folder), so an account at its limit holds back only the projects that use it. An issue with its own builder or
 reviewer (`conveyor.sh control card`) that runs on Claude has the accounts of those seats read too: when one is at its
 limit, only that issue's card waits, and the next ready issue is picked. The Board shows that issue as skipped by the
-rule `the weekly limit guard` until its accounts are below the limit. It does not read the account of
+rule `the weekly limit guard` (`the usage guard` when the five-hour guard is on). It does not read the account of
 a role on an API route, which has no usage limit (see `roles` in [docs/configuration.md](../docs/configuration.md)). The Board's Health panel lists
 every account it can read, on its own machine and on the host, each with its own usage and what it is used for.
+
+In the state folder, `guard-transitions.jsonl` records when the guard stops new picks (`hold`), when another
+account or window holds them (`change`) and when the guard releases them (`clear`). A rise in usage alone adds
+no line. Each line gives the time, event, account alias (empty for the default login), window (`seven_day` or `five_hour`),
+usage and guard percentages, reading age in seconds, reading state and reset time. If you turn the guard off,
+the line names the last account and gives `null` for the threshold and reading details. Once the file has
+more than 2,000 lines, Conveyor keeps the last 1,000.
+
+The snapshot lists the 20 newest five-hour windows in `metrics.guardWindows`, newest first. For each
+`account` (empty for the default login), Conveyor groups reset times up to 120 seconds apart and shows
+the latest as `resetsAt`. The highest readings are `peakFiveHourPct` and `peakWeeklyPct`. A missing peak
+is `null`. Each `hold` record adds one to `holds`. Each sample with a guard wait adds the sample interval
+to `guardSec` once, even if several issues wait. Time between samples while the loop is off adds nothing.
+`warmPings` counts keep-warm pings and `warmCold` counts those that found the cache cold.
 
 A Claude fix session for review findings or failed tests continues the card's last Claude session (`claude --resume`) only when both
 ran on the same account and model; an OpenCode fix session continues the card's last OpenCode session
@@ -784,6 +798,20 @@ writes and reads, output (reasoning counted in it) and cost, the dollars OpenCod
 unpriced. The Board prices an OpenCode step at the cost OpenCode reported, never at a list price, unless the pack
 prices its model or names it as an alias of a known model (`prices`, docs/configuration.md). A stall is found
 as for Claude, from the output lines and the worktree.
+
+Conveyor counts only the seconds the host is awake when it checks for a stalled session. A new line of output,
+a new Codex token count or a change in the worktree starts the wait again. If wall time gains more than 30 seconds
+on awake time between checks, Conveyor waits until the next check before it can stop the session.
+
+For a missing build, review, fix or test process, Conveyor waits until both wall time and awake time exceed
+the sum of the pack's `stuck` and `reviewPause` settings. A live record, a newer card record or a write to
+the card's files starts the wait again. The loop starts counting awake seconds at its first check. If no check
+has run, `retry` counts wall time since the last activity, up to the time the host has been awake since boot.
+That estimate can include sleep. Live records, stall dates, prompt cache ages and quota resets use wall time.
+
+`p_awake()` in `lib/portable.sh` reads whole seconds with `python3 -S`. It uses `CLOCK_UPTIME_RAW` on macOS and
+`CLOCK_MONOTONIC` on Linux. If the clock fails, it uses wall time (`EPOCHSECONDS`), so sleep can count toward
+the limit. Tests can set `CONVEYOR_AWAKE_CMD` to a command that prints the awake seconds.
 
 Claude accounts (`control account`) and the weekly limit apply to Claude sessions only: an OpenCode session runs on
 no Claude account, and while the builder is OpenCode the usage-limit guard does not read the builder's account (with
@@ -1053,7 +1081,7 @@ project's lanes from there, on the machine it runs on. The record is the one who
 such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
 fails the command.
 
-The lane is read-only by its shell, `lanes/research-bash`, which Claude Code runs for every Bash call: an
+The research lane is read-only by its shell, `lanes/research-bash`, which Claude Code runs for every Bash call: an
 operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's folder and
 the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the worktree
 (a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says
@@ -3119,7 +3147,7 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
   the privacy check refuses;
 - its `PROOF` names fewer than 2 commits of the scanned range and self-heals of the dossier (1 when `--diff` names one
   commit), or a self-heal id that the dossier does not give;
-- its pattern targets `conveyor/rules/card-core.md` (in any case) and the dossier counts 1600 words or more in that
+- its pattern targets `conveyor/rules/card-core.md` (in any case) and the dossier counts 2,100 words or more in that
   file;
 - its `FOR` names no pattern that was kept, or the block has no `END CARD`, a bad field or no text.
 
@@ -3799,6 +3827,16 @@ the owner what needs them. Set it up once with `/conveyor-belt:setup --foreman`,
 `/conveyor-belt:foreman` in any session in the main checkout: that session becomes the Foreman at once, and its
 watchers start at the end of that turn. It stays the Foreman however it is continued or resumed (`claude --continue`,
 `claude --resume`, an IDE, a session manager) and after `/clear` in it; nothing needs to be set.
+
+In a marked Foreman session or a Fast lane worktree, stage files by name with `git add -- <file1> <file2>`.
+The Git hook blocks `git add` and `git stage` with `-A`, `--all`, `-u`, `--update` or `--no-ignore-removal`.
+The same rule applies to short forms such as `--upd` for `--update`.
+The hook also blocks the paths `.`, `./`, `:/`, `:(top)` and `*`, even after `--`.
+For `git commit`, it blocks `-a` and `--all`, including combinations such as `-am`.
+Card sessions outside the Fast lane keep their usual staging commands. The engine stages its own files outside the hook.
+
+The hook reads the submitted command. It does not expand aliases, run scripts or check which files a pattern matches.
+If a `cd` or `git -C` leaves the folder unknown, the hook treats it as a possible Fast lane.
 
 The Foreman's commands and hooks run `conveyor/foreman/foreman.sh`, which is Python: the script runs
 `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit status. The other Foreman scripts in

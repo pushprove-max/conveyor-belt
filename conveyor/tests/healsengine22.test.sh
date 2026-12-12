@@ -9,6 +9,21 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# Only the full runner sets runone's traced PATH. A git lookup there must not probe a missing home bin and spoil the pass.
+t_fulltracepath() {
+  local d=$T/$CASE f=conveyor/tests/lookup.test.sh
+  setup '[]'
+  . "$SRC/tests/helpers/fulltest.sh"
+  ftengine "$R" || fail "the suite could not be installed"
+  printf '%s\n' 'type -P git && echo "$PATH" > "$CONVEYOR_DEPS_OUT"' > "$R/$f"
+  git -C "$R" add -f "$f" || fail "the lookup file could not be added"
+  echo "$f" > "$d/files"
+  touch "$d/tracer.so"
+  (cd "$R" && PATH=/nonexistent-conveyor-bin:$PATH CONVEYOR_SUITE_FILES=$d/files CONVEYOR_DEPS_DIR=$d \
+    CONVEYOR_DEPS_LIB=$d/tracer.so bash .conveyor/test-full.sh) > "$d/out" 2>&1 || fail "lookup failed: $(tail "$d/out")"
+  [ -s "$d/${f//\//:}" ] && ! grep -q /nonexistent-conveyor-bin "$d/${f//\//:}" || fail "git still searches the missing PATH folder"
+}
+
 # Bug it catches: cardstore() removed the run's manifests and kept no note of which pass it stored, so sharedtests()
 # could only read every kept manifest of the file, another card's older one too. The pass it keeps is named in
 # <worktree>.deps/.stored as "<file>\t<key>-<digest>", the name of a file in the cache. The tracer is a stand-in

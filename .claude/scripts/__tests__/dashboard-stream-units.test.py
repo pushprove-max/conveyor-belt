@@ -40,8 +40,10 @@ class UnitsSnap(unittest.TestCase):
         # Bug it catches: fullTest was cut to command and running, so /units took every engine for one that writes no
         # suiteStarted (hooks/sources.ts suiteStarts), and Actions showed a release stopped before its tests started
         # in place of the older full test result.
-        snap = {"fullTest": {"command": True, "running": None, "runs": [], "other": 1}}
+        # Sending the failed files of every run bloated each update. Only an array signals support.
+        snap = {"fullTest": {"command": True, "running": None, "runs": [{"failed": ["a"]}], "other": 1}}
         self.assertEqual(ds.units_snap(snap)["fullTest"], {"command": True, "running": None, "runs": []})
+        self.assertNotIn("runs", ds.units_snap({"fullTest": {"runs": None}})["fullTest"])
 
 
 class StreamDoc(unittest.TestCase):
