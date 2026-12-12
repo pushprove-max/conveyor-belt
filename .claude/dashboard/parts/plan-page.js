@@ -493,7 +493,7 @@
         if (dr.talk[id] !== token) return;
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
         dr.talk[id] = { at, messages: j.messages, failed: false };
-        // + More options of this plan's stage 2, and Update mockup of its stage 3, drawn before the talk came, get the
+        // More options of this plan's stage 2, and Update mockup of its stage 3, drawn before the talk came, get the
         // cost of its runs in place (of the talk for a plan record with no runUsd: PLAN_DEC.moreUsd).
         const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
         if (more) more.textContent = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
@@ -530,7 +530,7 @@
   }
   // Option o of decision id picked (its card's click, Alt+n or Option X): sent to the engine at once as `plan pick` on
   // the planRev shown (POST api/plans/<id>/pick, PLAN_DEC.pickOf()), then the plan list read again. The card shows
-  // Chosen from that list alone: the page keeps no pick of its own. A refusal (the host's rev check, a decision with no
+  // Saved from that list alone: the page keeps no pick of its own. A refusal (the host's rev check, a decision with no
   // saved name) is an error line of the chat, and the card does not change. A pick the engine stored marks the review
   // stale, and an action armed on the plan as it was goes. The page stays busy (Send choices off) until a list read
   // started after the pick ends, so a turn never sends the choice from before it; when that read fails, the list may
@@ -583,13 +583,6 @@
     const x = decOf(id), was = x && x.st.stale;
     if (!x || !x.d || !x.D.custom(x.st, x.d, s)) return;
     if (!was) { x.dr.armed = null; x.dr.note = null; paint(); } else edited();
-  }
-  // Send choices: the choices the plan saved (each pick went to the engine when it was made: decide()) and the changes
-  // typed to them, sent to the planner as a turn.
-  function sendChoices() {
-    const x = decOf(null), said = x ? x.D.choices(x.st, x.list) : '';
-    if (!said || x.dr.busy) return;
-    turn(`The choices made on the Board:\n${said}`, `Send choices:\n${said}`);
   }
   // ---- stage 3, Mockup lab (parts/plan-mockup.js), and stage 4, Review plan (parts/plan-review.js) ----
   // Action act with body, armed in the dialog with label on the planRev of the plan in view; more: other keys of the action.
@@ -838,8 +831,13 @@
     if (!s.open) body = [window.PLAN_STEPPER.missing(h, s)];
     else if (s.n === 1) body = [window.PLAN_START.original(h, ctx, plan, dr.talk[plan.id], button, showChat, pick)];
     else if (s.n === 2) {
-      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, busy: dr.busy || Boolean(r.failed || r.readOnly), talk: (dr.talk[plan.id] || {}).messages, labOpen: CT().planStages(window.PLAN_MOCKUP.savedOf(plan), 3).at === 3, run: (name) => run(name, false), pick: decide,
-        custom: customize, send: sendChoices, stage: pick, go: (id) => { window.PLAN_DEC.stateOf(dr, plan.id).active = id; paint(); } })];
+      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, showChat, busy: dr.busy || Boolean(r.failed || r.readOnly), talk: (dr.talk[plan.id] || {}).messages,
+        labOpen: st.stages[2].open, reviewOpen: st.stages[3].open, run: (name) => run(name, false), pick: decide,
+        custom: customize, turn, paint, stage: pick, go: (id) => {
+          window.PLAN_DEC.stateOf(dr, plan.id).active = id;
+          paint();
+          ctx.focusInto(document.getElementById('plan-question'));
+        } })];
     } else if (s.n === 3) {
       body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
     } else if (s.n === 4) {

@@ -349,9 +349,18 @@ test('PLAN_DEC: pickOf() gives the pick route\'s body under the saved name and p
   const D = rvCtx.window.PLAN_DEC, opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
   const p = { planRev: 4, decisions: [{ id: 'D-01', title: 'Store', options: opts }, { id: 'D-02', title: 'Layout', chosen: 'A', options: opts }], decisionNames: ['store', 'layout'] };
   assert.deepEqual(plain(D.pickOf(p, 'D-01', 'B')), { body: { decision: 'store', option: 'B', rev: 4 } });
+  assert.deepEqual(plain(D.pickOf(p, 'D-02', 'none')), { body: { decision: p.decisionNames[1], option: 'none', rev: 4 } }, 'Clear pick uses the same revision');
   assert.deepEqual(plain(D.pickOf(p, 'D-02', 'A')), { none: true }, 'the option chosen already');
   assert.match(D.pickOf(p, 'D-01', 'C').cannot, /D-01 has no Option C/);
   assert.match(D.pickOf({ ...p, decisionNames: undefined }, 'D-01', 'B').cannot, /no saved name .*Pick it with `conveyor\.sh plan pick`/);
+});
+
+// A gap before the active question was unreachable from the last question.
+test('Next open decision wraps past saved picks and includes revisit', () => {
+  const D = rvCtx.window.PLAN_DEC, list = [{ id: 'a', chosen: 'A' }, { id: 'b' }, { id: 'c', chosen: 'B' }];
+  assert.equal(D.nextOpen(list, list[2], new Set()), list[1]);
+  assert.equal(D.nextOpen(list, list[2], new Set(['a'])), list[0]);
+  assert.equal(D.nextOpen(list, list[1], new Set()), undefined);
 });
 
 // Bug it catches: the chat not put in run order (a note said after run 1 shown after run 2's saved prompt), a page line

@@ -304,16 +304,101 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
 const picks = (w) => w.planPosts.filter((p) => /\/pick$/.test(p.url)).map((p) => [p.body.decision, p.body.option, p.body.rev]);
 // The plan list the host gives once it stored option o of D-01 (one more planRev).
 const chosen = (o) => () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 2, decisions: [{ ...DECISIONS[0], chosen: o }, DECISIONS[1], null] }]) });
-const chip = (w, o) => /Chosen/.test($(w, `#plan-opt-${o} .opt-head`).textContent);
+const chip = (w, o) => /Saved/.test($(w, `#plan-opt-${o}`).textContent);
+
+// Saved marks could get ahead of the reread, or a note could follow the screen position to another question.
+test('Decisions rereads each pick and clear, focuses gaps and keeps unsent notes out of paid turns', async () => {
+  const decisions = [
+    { id: 'D1', title: 'How long should a filter last?', recommended: 'A', options: [
+      { id: 'A', name: 'Only this tab', summary: 'Clears when the tab closes.', cons: 'No shared settings.' },
+      { id: 'B', name: 'This device', summary: 'Keeps the filter after a restart.', cons: 'Other users here see it.' }] },
+    { id: 'D2', title: 'Where should Clear filter go?', recommended: 'A', options: [
+      { id: 'A', name: 'Above the list', summary: 'The active filter stays visible.', cons: 'Uses one row.' },
+      { id: 'B', name: 'In a menu', summary: 'Leaves room for more cards.', cons: 'A filter can be easy to miss.' }] },
+  ];
+  const plan = { ...PLAN, decisions, decisionNames: ['one', 'two'] }, w = await page([structuredClone(plan)], [{ run: 1, role: 'user', text: 'A saved note.' }]);
+  $(w, '#plan-stage-2').click();
+  const click = (label) => {
+    const b = Array.from(w.document.querySelectorAll('.plan-decisions button, .plan-decisions summary'))
+      .find((el) => el.textContent.trim() === label);
+    assert.ok(b && !b.disabled, label);
+    b.click();
+  };
+  const focus = (label, i) => {
+    click(label);
+    assert.equal(w.document.activeElement.textContent, decisions[i].title, label);
+  };
+  let reads = 0;
+  w.plansReply = () => ({ ok: true, json: async () => {
+    reads++;
+    return [{ ...plan, planRev: 1 + picks(w).length, decisions: decisions.map((d) => ({ ...d })) }];
+  } });
+  const save = async (label, i, option) => {
+    const n = picks(w).length, before = reads, same = option === decisions[i].chosen;
+    click(label);
+    decisions[i].chosen = option;
+    await settle(); await settle();
+    assert.ok(reads > before, label);
+    assert.equal(picks(w).length, n + Number(!same));
+    if (!same) assert.deepEqual(picks(w).at(-1), [plan.decisionNames[i], option || 'none', n + 1]);
+    assert.deepEqual(pressed(w), option ? [option] : []);
+  };
+  focus('D2 · Open', 1);
+  click('Compare options');
+  const details = $(w, '.plan-decisions details');
+  assert.ok(details.open);
+  assert.match(details.textContent, /Benefit · Leaves room for more cards.*Tradeoff · A filter can be easy to miss/);
+  click('Compare options');
+  assert.ok(!details.open);
+  focus('D1 · Open', 0);
+  await save('A · Only this tab Clears when the tab closes. No shared settings. Recommended', 0, 'A');
+  assert.ok($(w, '#plan-send-choices').disabled);
+  focus('Next open decision', 1);
+  const menu = 'B · In a menu Leaves room for more cards. A filter can be easy to miss.';
+  await save(menu, 1, 'B');
+  const f = $(w, '#plan-dec-custom');
+  assert.equal(f.maxLength, 800);
+  f.value = 'Keep it visible.'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  focus('D1 · A', 0);
+  assert.equal($(w, '#plan-dec-custom').value, '');
+  await save('B · This device Keeps the filter after a restart. Other users here see it.', 0, 'B');
+  focus('D2 · B', 1);
+  assert.equal($(w, '#plan-dec-custom').value, 'Keep it visible.');
+  await save(menu + ' ✓ Saved', 1, 'B');
+  click('More options');
+  assert.match(barText(w), /Ask the planner for 2 more options of D2/);
+  assert.match(barText(w), /Final cost unknown/);
+  $(w, '#plan-cancel').click();
+  click('Send choices');
+  assert.match(barText(w), /Keep it visible/);
+  assert.match(barText(w), /Final cost unknown/);
+  $(w, '#plan-cancel').click();
+  click('Open chat');
+  assert.ok($(w, '#plan-chat').open);
+  assert.match($(w, '#plan-chat').textContent, /A saved note/);
+  $(w, '#plan-chat-toggle').click();
+  assert.equal(w.planPosts.length, picks(w).length, 'no paid request');
+  await save('Clear pick', 1, undefined);
+  await save('A · Above the list The active filter stays visible. Uses one row. Recommended', 1, 'A');
+});
+
+test('Send choices refuses a combined turn over the message limit before confirmation', async () => {
+  const one = { ...DECISIONS[0], title: 'x'.repeat(20000) };
+  const w = await page([{ ...PLAN, decisions: [one], decisionNames: ['d1'] }]);
+  $(w, '#plan-stage-2').click();
+  $(w, '#plan-send-choices').click();
+  assert.match(barText(w), /Shorten the choices/);
+  assert.ok(!$(w, '#plan-confirm'));
+});
 
 // Bug it catches: a pick kept only in the page's memory, so the engine never had it (a reload, or the CLI's next
-// `plan pick`, lost it); a card shown as Chosen before the plan list read after the pick says so; Alt+n read by e.key
+// `plan pick`, lost it); a card shown as Saved before the plan list read after the pick says so; Alt+n read by e.key
 // (a layout's own character, here ¡), a key of the 4 that sends no pick or another card's option, or one let through
 // from a field or an overlay; the comparison table's column left on the old option, or a review not marked stale by a
 // new pick (or a click on the option already chosen sent as a pick); a card with no picture of its option's layout
 // (the mockup's, between its head and its summary), or one whose picture is an empty frame, with none of its layout's
 // blocks; and a decision saved as text (null in the plan list) shown, or dropped with no word.
-test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Chosen from the list read after it', async () => {
+test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Saved from the list read after it', async () => {
   const w = await page();
   $(w, '#plan-stage-2').click();
   assert.match($(w, '.plan-decisions').textContent, /1 decision of the plan could not be read, so it is not shown\./);
@@ -331,7 +416,7 @@ test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Chosen fr
   $(w, '#plan-opt-B').click();
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/pick`, body: { repo: 'sample', decision: 'd1', option: 'B', rev: 1 } }],
     'the pick goes to the engine under the decision\'s saved name, on the planRev shown');
-  assert.deepEqual([pressed(w), chip(w, 'B')], [['A'], false], 'no Chosen until the list says so');
+  assert.deepEqual([pressed(w), chip(w, 'B')], [['A'], false], 'no Saved until the list says so');
   await settle(); await settle();
   assert.deepEqual([pressed(w), chosenCol(w), chip(w, 'B'), chip(w, 'A')], [['B'], ['B: SQLite', 'one file'], true, false], 'the list read after the pick gives B');
   assert.ok(stale(w), 'a new pick marks the review stale');
@@ -345,7 +430,7 @@ test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Chosen fr
   assert.equal(picks(w).length, 5, 'not from a field, and not with an overlay open');
 });
 
-// Bug it catches: a pick the host refused (here its rev check: the plan changed since the list read) shown as Chosen,
+// Bug it catches: a pick the host refused (here its rev check: the plan changed since the list read) shown as Saved,
 // or refused with no word, from a card's click or from the chat; and "Option C" typed in the chat kept in the page and
 // not sent to the engine.
 test('a pick the host refuses leaves the card as it was and says why in the chat', async () => {
@@ -383,12 +468,12 @@ test('a click on the option shown as chosen is sent when the list read again hol
   await settle(); await settle();
   assert.equal(picks(w).length, 2, 'B is sent, and its answer is in');
   assert.ok(give, 'the list read after the pick is in flight');
-  $(w, '#plan-dec-next').click();
+  $(w, '#plan-send-choices').click();
   await settle();
   assert.deepEqual(w.planPosts.filter((p) => /\/step$/.test(p.url)), [], 'no turn while that read is in flight');
   give(); await settle(); await settle();
   w.plansReply = () => ({ ok: true, json: async () => listOf('B') });
-  $(w, '#plan-dec-next').click();
+  $(w, '#plan-send-choices').click();
   $(w, '#plan-confirm').click();
   await settle();
   assert.match(w.planPosts.filter((p) => /\/step$/.test(p.url)).map((p) => p.body.message).join('\n'), /D-02 \(Layout\): Option B/);
@@ -403,10 +488,10 @@ test('a failed list read disables picks and Send choices until Retry list succee
   $(w, '#plan-opt-B').click();
   await settle(); await settle();
   assert.deepEqual([picks(w), pressed(w)], [[['d1', 'B', 1]], ['A']], 'B is stored, and the list kept from before shows A');
-  $(w, '#plan-dec-next').click();
+  $(w, '#plan-send-choices').click();
   await settle();
   assert.deepEqual(steps(), [], 'no turn naming the old option');
-  assert.ok($(w, '#plan-dec-next').disabled);
+  assert.ok($(w, '#plan-send-choices').disabled);
   $(w, '#plan-opt-A').click();
   await settle(); await settle();
   assert.equal(picks(w).length, 1, 'no pick on the old list');
@@ -552,7 +637,8 @@ test('saved decision, plan and issues blocks and a saved mockup show as links th
   assert.equal($(w, '#plan-mock-ver').value, 'v2', 'stage 3 at v2, not the newest v3');
   btn('Decision D-01: Store').click();
   await settle();
-  assert.match($(w, '.plan-decisions [aria-current="step"]').textContent, /D-01 · Store/, 'stage 2 with D-01 in view, not the first decision D-02');
+  assert.equal($(w, '.plan-decisions [aria-current="step"]').textContent, 'D-01 · A', 'stage 2 with D-01 in view, not the first decision D-02');
+  assert.equal($(w, '#plan-question').textContent, 'Store', 'the chat link opens the saved question');
   btn('Issues draft: 2 issues').click();
   await settle(); await settle();
   assert.ok($(w, '.plan-stage[data-stage="5"]'), 'stage 5, with no review passed');
@@ -643,11 +729,15 @@ test('a kept start event of an older run says nothing of a newer run of the same
 // `plan pick` adds a planRev for no change), or a turn that leaves out the choice the plan saved or the change typed
 // to it. With one decision saved as d1 and B chosen, Send choices sends one turn and no pick.
 test('Send choices sends the choices the plan saved as one planner turn, and no pick', async () => {
-  const one = { ...PLAN, decisions: [{ ...DECISIONS[1], chosen: 'B' }], decisionNames: ['d1'] }, w = await page([one]);
+  // The direct review link should open the review without posting a turn.
+  const one = { ...PLAN, saved: { ...NONE, decision: true }, decisions: [{ ...DECISIONS[1], chosen: 'B' }], decisionNames: ['d1'] }, w = await page([one]);
+  $(w, '#plan-stage-2').click();
+  $(w, '#plan-dec-review').click();
+  assert.ok($(w, '.plan-stage[data-stage="4"]'));
   $(w, '#plan-stage-2').click();
   const f = $(w, '#plan-dec-custom');
   f.value = 'keep two tabs'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
-  $(w, '#plan-dec-next').click();
+  $(w, '#plan-send-choices').click();
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/step`]);

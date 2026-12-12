@@ -172,9 +172,9 @@ def plan_body_ok(act, body):
                 and (why is None if how != 'decline' else plan_message_ok(why)))
     if act == 'pins':  # two arrays of objects; their count and bytes are the host's to check (planpinsput())
         return all(isinstance(body[k], list) and all(isinstance(x, dict) for x in body[k]) for k in ('pins', 'base'))
-    if act == 'pick':  # a decision's saved name, and an option of the Board's (parts/plan-decisions.js LETTERS)
+    if act == 'pick':  # a decision's saved name, and an option or the engine's clear command
         d = body['decision']
-        return isinstance(d, str) and PLAN_ARTIFACT.fullmatch(d) is not None and body['option'] in ('A', 'B', 'C', 'D')
+        return isinstance(d, str) and PLAN_ARTIFACT.fullmatch(d) is not None and body['option'] in ('A', 'B', 'C', 'D', 'none')
     if act != 'start':
         return True
     usd, cli, model, effort = body.get('usd', 1), body['cli'], body['model'], body['effort']

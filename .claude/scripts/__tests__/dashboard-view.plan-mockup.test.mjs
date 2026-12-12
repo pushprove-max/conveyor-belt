@@ -142,7 +142,7 @@ test('at 660px the stages are 2 columns, the rail a list, the options one column
   $(w, '#plan-dec-2').click(); await settle();
   assert.doesNotMatch($(w, '.plan-dec-main').textContent, /Store/, 'D-02 is in view before the click on D-01');
   $(w, '#plan-dec-1').click(); await settle();
-  assert.match($(w, '.plan-dec-main').textContent, /Store/, 'the click on "D-01 · UX" shows the card of D-01');
+  assert.match($(w, '.plan-dec-main').textContent, /Store/, 'the click on "D-01 · A" shows the card of D-01');
   assert.equal($(w, '#plan-dec-1').getAttribute('aria-current'), 'step', 'the D-01 row is the one in view');
   assert.equal($(w, '#plan-opt-A').getAttribute('aria-pressed'), 'true');
   const s = w.document.createElement('style');
@@ -160,7 +160,7 @@ test('at 660px the stages are 2 columns, the rail a list, the options one column
     assert.notEqual(off.backgroundColor, num.backgroundColor, 'a letter not chosen keeps the plain badge');
   } finally { s.remove(); }
   const row = $(w, '#plan-dec-2');
-  assert.equal(row.lastChild.textContent, 'open');
+  assert.equal(row.lastChild.textContent, 'Open');
   assert.match($(w, '#plan-stage-2').textContent, /Decisions 1\/2/);
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...plan, decisions: dec('B') }]) });
   w.clock += 60000;
@@ -504,11 +504,11 @@ test('the chat\'s Mockup v2 link closes the edit of a v3 pin, which keeps its sa
   assert.doesNotMatch(cards(w)[0], /Edited on v3/);
 });
 
-// Issue 3223, review E1 to E6. Bugs it catches: Open Mockup lab was off on a plan with a saved mockup while D-02 had
+// Issue 3223, review E1 to E6. Bugs it catches: See mockup was off on a plan with a saved mockup while D-02 had
 // no pick, so the mockup could not be opened; + More options took the talk's mean (0.50 here) in place of the ledger's runUsd; the rail's head and the stage
 // button counted D-01, in revisit, as decided; the category showed its backticks; a rail row had a second mark from the
 // CSS ring, or its status beside the label, not at the right edge.
-test('Decisions with an open decision: Open Mockup lab is live on a saved mockup, the cost is runUsd, a revisit row is not decided', async () => {
+test('Decisions with an open decision: See mockup is live on a saved mockup, the cost is runUsd, a revisit row is not decided', async () => {
   const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
   const plan = { ...PLAN, saved: { ...SAVED, decision: false }, runUsd: 0.08,
     decisions: [{ id: 'D-01', title: 'Store', category: 'Data `store`', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts }],
@@ -520,8 +520,8 @@ test('Decisions with an open decision: Open Mockup lab is live on a saved mockup
   $(w, '#plan-stage-2').click(); await settle();
   const sec = $(w, '.plan-decisions'), lab = $(w, '#plan-dec-lab'), row = $(w, '#plan-dec-1'), chip = sec.querySelector('.onboard-line .chip');
   assert.deepEqual([lab.disabled, lab.title], [false, ''], 'stage 3 is open on the saved mockup while D-02 has no pick');
-  assert.equal($(w, '#plan-more').textContent, '+ More options (~$0.08)', 'the ledger\'s mean, not the talk\'s');
-  assert.equal(sec.querySelector('.plan-dec-rail strong').textContent, 'Decisions (0/2 decided)');
+  assert.equal($(w, '#plan-more').textContent, 'More options (~$0.08)', 'the ledger\'s mean, not the talk\'s');
+  assert.equal(sec.querySelector('.plan-dec-rail strong').textContent, '0 of 2 saved');
   assert.match($(w, '#plan-stage-2').textContent, /Decisions 0\/2/);
   assert.deepEqual([chip.textContent, chip.querySelector('code').textContent], ['Data store', 'store'], 'the chip draws the code span');
   assert.deepEqual([row.firstChild.textContent, row.firstChild.querySelector('code').textContent, row.lastChild.textContent], ['! D-01 · Data store', 'store', 'revisit']);

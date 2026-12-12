@@ -382,11 +382,10 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .plan-confirm [role="alert"] { color: var(--bad); }
 .plan-confirm [role="alert"]:empty { display: none; }
 @media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-/* Plan's Decisions (stage 2, parts/plan-decisions.js): the decisions' checklist rail beside the one in view, its 2 to 4
-   option cards in a row (one a row on a narrow window), the one picked marked as Setup's starter card is, and the
-   comparison table with the picked option's column marked. */
-.plan-dec-layout { display: grid; grid-template-columns: minmax(14rem, 18rem) minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
-/* A rail row is one full-width button, its mark in its text (no ring of .onboard-steps) and its status at the right edge. */
+/* Questions above the active decision, with the comparison folded below its cards. */
+.plan-dec-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+.plan-dec-rail { display: grid; justify-items: start; gap: var(--sp-2); }
+.plan-dec-rail .onboard-steps { flex-direction: row; max-width: 100%; }
 .plan-dec-rail .onboard-steps li::before { content: none; }
 .plan-dec-rail .plan-dec-row { display: flex; justify-content: space-between; gap: var(--sp-2); width: 100%; }
 .plan-dec-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
@@ -425,7 +424,8 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .mini-w22 { width: 22%; }
 .mini-w45 { width: 45%; }
 .mini-w65 { width: 65%; }
-.opt-key { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
+.plan-dec-main details { overflow-x: auto; }
+.plan-dec-main summary { cursor: pointer; }
 .cmp-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .cmp-table th, .cmp-table td { padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); text-align: left; vertical-align: top; }
 .cmp-table .chosen-cell { background: var(--ok-bg); font-weight: 700; }
@@ -508,10 +508,8 @@ h4.plan-md-h { color: var(--muted); }
 .mock-curtain > .mock-frame { position: absolute; inset: 0; }
 .mock-diff { display: flex; flex-direction: column; gap: var(--sp-2); }
 @media (max-width: 900px) { .mock-grid, .mock-two { grid-template-columns: minmax(0, 1fr); } }
-/* At 900 px and below the rail stays a list down the page (Setup's rail turns to a row there), and the option cards
-   are one column. */
+/* At 900 px and below the rail changes from a row to a list and the option cards form one column. */
 @media (max-width: 900px) {
-  .plan-dec-layout { grid-template-columns: minmax(0, 1fr); }
   .plan-dec-rail .onboard-steps { flex-direction: column; }
   .plan-dec-main .options-grid { grid-template-columns: minmax(0, 1fr); }
 }

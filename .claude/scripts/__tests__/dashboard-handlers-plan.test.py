@@ -387,8 +387,12 @@ class PlanRoutes(unittest.TestCase):
         r = dh.post(f'/api/plans/{ID}/pick', pick, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: the decision d1 stored; planRev 4'), f'pick_200: POST pick {pick} answered {r!r}')
         self.assertIn(f'plan pick {ID} d1 B --rev 3', calls(), f'pick_command: POST pick {pick} ran {calls()!r}')
+        # Clear pick used to reject the engine's none option.
+        r = dh.post(f'/api/plans/{ID}/pick', dict(pick, option='none'), self.adm)
+        self.assertEqual(r.status, 200)
+        self.assertIn(f'plan pick {ID} d1 none --rev 3', calls())
         dh.write(os.path.join(F, 'conveyor-calls'), '')
-        for body in (dict(pick, option='none'), dict(pick, option='E'), dict(pick, decision='-x'), dict(pick, decision='a b'),
+        for body in (dict(pick, option=''), dict(pick, option='E'), dict(pick, decision='-x'), dict(pick, decision='a b'),
                      dict(pick, rev='3'), {k: v for k, v in pick.items() if k != 'rev'}):
             r = dh.post(f'/api/plans/{ID}/pick', body, self.adm)
             self.assertEqual(r.status, 400, f'bad_pick_refused: POST pick {body} answered {r!r}')

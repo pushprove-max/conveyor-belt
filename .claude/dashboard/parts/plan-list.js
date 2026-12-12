@@ -14,8 +14,7 @@
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea').forEach((b) => {
-      // Decisions disables its own Next button when it would send choices.
-      if (!b.matches(`#plan-prev, #plan-next, #plan-cancel, #plan-chat-toggle, [id^="plan-chat-stage-"], #plan-change, #plan-see, .plan-dec-row, #plan-dec-next, #plan-dec-lab,
+      if (!b.matches(`#plan-prev, #plan-next, #plan-cancel, #plan-chat-toggle, [id^="plan-chat-stage-"], #plan-change, #plan-see, .plan-dec-row, #plan-dec-next, #plan-dec-lab, #plan-dec-review, #plan-dec-chat,
         .plan-rv-link, [id^="plan-rv-filter-"], [id^="plan-file-dec-"], [data-pin], #plan-compare, #plan-mock-ver,
         #plan-mock-fit, #plan-mock-back, [id^="plan-mock-vp-"], [id^="plan-mock-theme-"]`)) b.disabled = true;
     });

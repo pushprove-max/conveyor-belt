@@ -216,6 +216,7 @@ test('the end event of a run reads the plan list again, and stage 2 shows the de
   advance(w, 2000);  // the log's next read (LOG_MS), which holds the end event; the list's own timer is not due yet
   await settle(); await settle(); await settle();
   assert.equal(reads(w) - n, 1, 'the end event makes one more read of api/plans');
+  $(w, '#plan-dec-2').click();
   assert.match($(w, '.plan-decisions').textContent, /Pager/, 'the decision the read holds is shown');
 });
 
@@ -235,9 +236,9 @@ test('a failed read after a pick blocks another pick and sending stale choices',
   open(OLDER.id); await pickB();
   assert.ok($(w, '#plan-opt-B').disabled);
   assert.deepEqual(posts, [`api/plans/${PLAN.id}/pick`], 'only the first pick used current data');
-  open(PLAN.id); $(w, '#plan-stage-2').click(); $(w, '#plan-dec-next').click(); await settle();
+  open(PLAN.id); $(w, '#plan-stage-2').click(); $(w, '#plan-send-choices').click(); await settle();
   assert.deepEqual(posts.filter((u) => /\/step$/.test(u)), [], 'no turn naming the first plan\'s old option A');
-  assert.ok($(w, '#plan-dec-next').disabled);
+  assert.ok($(w, '#plan-send-choices').disabled);
 });
 
 test('Saved plans isolates projects and opens each title, Open and both blank forms without a write', async () => {
@@ -384,6 +385,18 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
 const TALK = { messages: [{ run: 1, role: 'user', text: 'Plan it.' }, { run: 1, role: 'assistant', text: 'Two decisions.', usd: 0.06 },
   { run: 2, role: 'user', text: 'More.' }, { run: 2, role: 'assistant', text: 'Done.', usd: 0.10 }] };
 
+test('a saved pick in revisit does not block sending its change with the other picks', async () => {
+  const [first, second] = DECIDED.decisions;
+  const w = await onPlan([{ ...DECIDED, saved: { ...DECIDED.saved, decision: true }, decisions: [first, { ...second, chosen: 'B' }] }], TALK);
+  $(w, '#plan-stage-2').click();
+  assert.match($(w, '#plan-dec-1').textContent, /revisit/);
+  const note = $(w, '#plan-dec-custom');
+  note.value = 'keep a backup';
+  note.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-send-choices').click();
+  assert.match($(w, '#plan-bar').textContent, /D-01 \(Store\): Option A, changed: keep a backup\s+D-02 \(Pager\): Option B/);
+});
+
 function serveMockup(w) {
   const fetch = w.fetch;
   w.fetch = (url, opt) => (!opt && /^plan\/mockup(-seen)?\?/.test(url) ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('<main></main>') }) : fetch(url, opt));
@@ -515,7 +528,7 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
   assert.match($(w, '#plan-dec-2').textContent, /D2 .* A$/);
   $(w, '#plan-dec-2').click();
   assert.match($(w, '.plan-dec-main').textContent, /Where should Clear filter go/);
-  assert.match($(w, '#plan-opt-A').textContent, /Above the list.*Recommended.*The active filter stays visible.*Uses one row/);
+  assert.match($(w, '#plan-opt-A').textContent, /Above the list.*The active filter stays visible.*Uses one row.*Recommended/);
   $(w, '#plan-opt-A').click();
   await settle(); await settle();
   assert.equal($(w, '#plan-opt-A').getAttribute('aria-pressed'), 'true');
@@ -681,14 +694,14 @@ test('Saved plans sorts independently of feed order, preserves ID input and clea
 });
 
 // Bug it catches: stage 2 drew no category chip and a rail row of the title, marked an accepted finding's decision
-// still decided (no "!" or "revisit"), showed + More options with no cost, or had no Open Mockup lab to stage 3.
-test('stage 2 shows the category chip, revisit and open rows, the cost of + More options, and Open Mockup lab', async () => {
+// still decided (no "!" or "revisit"), showed More options with no cost, or had no See mockup to stage 3.
+test('stage 2 shows the category chip, revisit and open rows, the cost of More options, and See mockup', async () => {
   const w = await onPlan([DECIDED], TALK);
   $(w, '#plan-stage-2').click(); await settle();
   const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail li'), (li) => li.textContent);
   assert.deepEqual(Array.from(sec.querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
-  assert.deepEqual(rows, ['! D-01 · Data revisit', '○ D-02 · Layout open']);
-  assert.equal($(w, '#plan-more').textContent, '+ More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
+  assert.deepEqual(rows, ['! D-01 · Data revisit', 'D-02 · Open']);
+  assert.equal($(w, '#plan-more').textContent, 'More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
   $(w, '#plan-dec-2').click();
   assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Layout']);
   $(w, '#plan-more').click();

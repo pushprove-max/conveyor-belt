@@ -805,27 +805,22 @@ plan, a review or a filing runs, and every 30 seconds when nothing runs. It also
 the state, the stage ticks and a new decision show at once. When you go back to the page, it reads the list at once.
 If you open the page while a plan in view runs, the chat shows the answer of that run as the planner writes it.
 
-**Decisions** is the second stage. The list on the left has the plan's decisions. Each row shows a mark, the id of
-the decision and its category (or its title when it has no category). At its right, the row shows the letter of the
-option picked, **open**, or **revisit**. The mark is a tick for a decision with an option picked, a ring for an open
-decision, and **!** for a decision in revisit. A decision is in revisit when a finding of the last review that you
-accepted names it, and its text did not change after that review. A decision in revisit does not count as decided. The
-decision you are on shows its category as a chip. When the plan has a mockup, **Open Mockup lab** opens the third
-stage, even if a decision has no pick yet. The decision has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
-compares the options. On a narrow window, the list of decisions is above the cards, one row for each decision, and the
-cards are in one column. The letter of each option is in a small box, which is in the accent colour on the option picked. Click a card, or press `Alt+1` to `Alt+4`, to pick an option. The keys use the place of the
+**Decisions** is the second stage. Each question shows its ID and the saved letter or **Open**.
+A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
+It does not count as decided. **Next open decision** skips saved answers and goes back to earlier gaps.
+**See mockup** opens the third stage. **Draft & review** opens the fourth.
+Each question has 2 to 4 option cards. Open **Compare options** to see the benefits, tradeoffs and any comparison
+table. On a narrow window the cards are in one column. Click a card, or press `Alt+1` to `Alt+4`, to pick an option. The keys use the place of the
 key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
 open over the page. The Board keeps each pick on the plan at once, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
-shows **Chosen**, and the table marks its column, only when the plan has kept the pick. This also shows a choice
-that you make with `conveyor.sh plan pick`. If the plan changed after the Board read it, the pick is refused: the
-chat tells you why, and the card does not change. Type a change to the option in the field below the table. A kept
-pick or a change shows **Review stale**, because the last review did not see it. **Next decision** goes to the next
-decision. On the last decision, **Send choices** sends the choices of the plan and your changes to the planner. If
-the Board could not read the plans after a pick, it does not send them: the chat tells you to wait for the next
-read, then send them again. The
-tick of Decisions comes on when each decision has a kept pick. **+ More options** asks the planner for 2 more options, after you confirm. It shows the mean cost of the plan's runs
-up to now, for example **+ More options (~$0.08)**, and no cost when no run has a price. The planner gives each
+shows **✓ Saved** and the table marks its column when the plan has kept the pick. **Clear pick** removes it.
+If the plan changed after the Board read it, the host refuses the pick. **Open chat** shows the reason.
+A changed pick needs a fresh draft and review. Type up to 800 characters in the field below each choice.
+Picks and unsent notes cost nothing. When all decisions have a pick, **Send choices** asks you to confirm
+a paid message with the choices and notes. If the Board cannot read the plans after a pick, wait for a
+successful read before you send. **More options** asks the planner for 2 more options after you confirm.
+It shows the mean cost of the plan's runs so far when a run has a price. The planner gives each
 decision as a decision block in its answer. When the turn ends, the engine saves each block that it can read as a decision of the plan
 (`conveyor.sh plan step`), and the next read of the plans shows it here. The engine does not save a block that is too
 long, not of the correct form, or over the limit of blocks in one turn or of decisions in one plan. The chat then shows
