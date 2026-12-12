@@ -1885,6 +1885,9 @@ before each of these calls, because a call can take some time.
 
 The card's record and its timeline on the Board say which route each step used. The Board's Health shows each Claude
 route, the subscription login and the second route, with its state: works, expired, not set, fails, or not checked.
+
+The usage guard watches Claude subscription accounts for the builder, fix, test-fix and reviewer seats.
+It skips an account that only the judge uses.
 A role on the second route is billed per token and has no usage limit. Conveyor does not read the usage limit of its
 account, and it does not wait for one before a pick. A `fallback` role's account is read, because each of its sessions
 starts on the CLI's own login. When no role runs on the subscription, the Usage limit row in Health says `API route: no

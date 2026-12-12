@@ -334,7 +334,8 @@ def cardaccts(h):
 def subaccts(h):
     """subaccts(): [(use, account)] of each Claude seat on the subscription: build (fix when the builder is no
     Claude), review."""
-    on = routesnow(h.f)["subscription"].get("roles") or ["builder", "reviewer"]
+    r = routesnow(h.f)["subscription"].get("roles")
+    on = r if isinstance(r, list) else ["builder", "reviewer"]
     ag = [(seat(h, a) or {}).get("agent") for a in ("builder", "fix", "testFix")]
     use = "build" if ag[0] == "claude" else "fix"
     ca, out = cardaccts(h), []
