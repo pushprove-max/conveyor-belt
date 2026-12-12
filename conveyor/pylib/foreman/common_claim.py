@@ -349,14 +349,14 @@ def _waiter_stop(sid):
 
 
 def _waiter_birth_matches(pid, lines, written):
-    birth = common._out(["ps", "-o", "lstart=", "-p", pid])
+    birth = (common._out(["ps", "-o", "lstart=", "-p", pid]) or "").strip()
     if not birth:
         return None
     if len(lines) != 1:
         return birth == lines[1] if len(lines) == 2 and lines[1] else None
     # A legacy waiter must already have been running when it wrote its one-line record.
     try:
-        return time.mktime(time.strptime(birth.strip())) <= written
+        return time.mktime(time.strptime(birth)) <= written
     except (ValueError, OverflowError):
         return False
 
