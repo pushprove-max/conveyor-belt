@@ -135,6 +135,12 @@ export const frame = (w) => new Promise((res) => w.requestAnimationFrame(() => s
 
 // The kinds of item a click (click()) may name.
 const CLICKED = new Set(['button', 'link', 'tab']);
+// offOf(el): el is disabled, in a disabled fieldset, or under aria-disabled="true", which the Board uses for a control
+// that ignores a click.
+const offOf = (el) => el.matches(':disabled') || !!el.closest('[aria-disabled="true"]');
+// controls(document): found()'s shown buttons, links and tabs, the items a click may name, each {kind, text, shown,
+// stage, off, el}, off when offOf() says click() refuses it.
+export const controls = (doc) => found(doc).filter((x) => CLICKED.has(x.kind)).map((x) => ({ ...x, off: offOf(x.el) }));
 // click(w, labels, flag, name): clicks in window w, in order, the control (found(): a button, link or tab) whose text
 // or shown text is each label (a done Plan stage button answers to "4 Review plan" and "✓ Review plan"), and waits for the frame() after each. Throws, naming flag, the label and page name, when a label
 // names no shown control of those kinds, two or more, or a disabled one (disabled, in a disabled fieldset, or under
@@ -144,9 +150,8 @@ const CLICKED = new Set(['button', 'link', 'tab']);
 export async function click(w, labels, flag, name) {
   const noDoc = (u) => u.split('#')[0];
   for (const label of labels) {
-    const hit = found(w.document).filter((x) => CLICKED.has(x.kind) && (x.text === label || x.shown === label));
-    const off = (el) => el.matches(':disabled') || !!el.closest('[aria-disabled="true"]');
-    const why = !hit.length ? 'no shown button, link or tab' : hit.length > 1 ? `${hit.length} controls` : off(hit[0].el) ? 'only a disabled control' : '';
+    const hit = controls(w.document).filter((x) => x.text === label || x.shown === label);
+    const why = !hit.length ? 'no shown button, link or tab' : hit.length > 1 ? `${hit.length} controls` : hit[0].off ? 'only a disabled control' : '';
     if (why) {
       throw new Error(`${flag} ${JSON.stringify(label)}: ${why} of ${name} has that text once the clicks before it ran: give a button, link or tab text as the list prints it after the kind`);
     }
@@ -445,25 +450,57 @@ function pkgs(name, from, seen = new Map()) {
 // they draw is in the list. A stored mockup is untrusted HTML, so its scripts run only in a child node
 // (RUN) under the permission model: it may read RUN_READS and the folders of jsdom and its dependencies (pkgs()) alone,
 // write no file, start no process and no worker; its environment is empty, the HTML comes on stdin and it loads no
-// resource. Node's permission model does not limit the network. Throws as readCapped() does, when the child fails or
+// resource. Node's permission model does not limit the network, so the child fails each socket connect itself
+// (mockup-run.mjs's noNet). Throws as readCapped() does, when the child fails or
 // takes over wait ms (it is then killed with SIGKILL, which its code cannot catch), and when its output is not a list
 // of {kind, text} strings. A click the child refuses (its exit CLICK_EXIT) throws its message, with click set.
 export function ran(arg, wait = DATA_WAIT_MS, clicks = []) {
+  const list = runChild(arg, wait, 'items', clicks);
+  if (!Array.isArray(list) || !list.every((x) => x && typeof x.kind === 'string' && typeof x.text === 'string' && Object.keys(x).length === 2)) {
+    throw new Error('its run gave no list of controls');
+  }
+  return list;
+}
+// drawn(arg, wait, clicks): the views of mockup argument arg as its scripts drew them, run as ran() runs it, each
+// {clicks, html}: the labels clicked to open it, in order, and its HTML with no <script> element and no on...
+// attribute (mockup-run.mjs's bare()), so conveyor.sh shots can picture a view that only a click opens with no code of
+// the mockup in the browser. The first is the view once loaded (no clicks). With clicks, the others are the view after
+// each label; with none, they are the views the child's walk opens (mockup-run.mjs's walk(): each stage and tab).
+// Throws as ran() does, and when the run gave no such list (with clicks, not one view more than the clicks).
+export function drawn(arg, wait = DATA_WAIT_MS, clicks = []) {
+  const list = runChild(arg, wait, 'html', clicks);
+  const ok = Array.isArray(list) && list.length >= 1 && (!clicks.length || list.length === clicks.length + 1)
+    && list.every((x) => x && typeof x.html === 'string' && Array.isArray(x.clicks) && x.clicks.every((c) => typeof c === 'string'))
+    && list[0].clicks.length === 0;
+  if (!ok) throw new Error('its run gave no drawn page for each view');
+  return list;
+}
+// shotViews(arg, clicks): {views, note}, the views of mockup argument arg that conveyor.sh shots pictures: drawn()'s,
+// with an empty note. A plugin copy where jsdom cannot be loaded from this file's folder, given no clicks, has one view,
+// the mockup's file as read (readCapped()), which shots shows with its scripts off, and a note that says so. Bug: such
+// a copy took no picture at all, as drawn()'s child needs jsdom. With clicks, drawn() throws there as it does.
+export function shotViews(arg, clicks = []) {
+  let found = true;
+  try { createRequire(import.meta.url).resolve('jsdom'); } catch { found = false; }
+  if (found || clicks.length) return { views: drawn(arg, DATA_WAIT_MS, clicks), note: '' };
+  return {
+    views: [{ clicks: [], html: readCapped(address(arg).file) }],
+    note: 'jsdom cannot be loaded beside mockup-diff.mjs, so the mockup is pictured as its file is, with its scripts off, and no view that a click opens is pictured',
+  };
+}
+// runChild(arg, wait, mode, clicks): the parsed JSON that RUN prints in mode (items or html) for mockup argument arg,
+// run as ran() says; null when its output is not JSON.
+function runChild(arg, wait, mode, clicks) {
   const html = readCapped(address(arg).file);
   const mods = [...pkgs('jsdom', path.dirname(RUN))].flat();
   const reads = [...RUN_READS.flatMap((f) => [f, fs.realpathSync(f)]), ...mods];
-  const r = spawnSync(process.execPath, ['--permission', ...reads.map((f) => `--allow-fs-read=${f}`), RUN, ...clicks],
+  const r = spawnSync(process.execPath, ['--permission', ...reads.map((f) => `--allow-fs-read=${f}`), RUN, mode, ...clicks],
     { input: html, env: {}, timeout: wait, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' });
   if (r.error && r.error.code === 'ETIMEDOUT') throw new Error(`its scripts did not finish in ${wait} ms`);
   if (r.error) throw r.error;
   if (r.status === CLICK_EXIT) throw Object.assign(new Error((r.stderr || '').trim().split('\n').slice(-1)[0]), { click: true });
   if (r.status !== 0) throw new Error(`its scripts failed: ${(r.stderr || '').trim().split('\n').slice(-1)[0] || `exit ${r.status ?? r.signal}`}`);
-  let list;
-  try { list = JSON.parse(r.stdout); } catch { list = null; }
-  if (!Array.isArray(list) || !list.every((x) => x && typeof x.kind === 'string' && typeof x.text === 'string' && Object.keys(x).length === 2)) {
-    throw new Error('its run gave no list of controls');
-  }
-  return list;
+  try { return JSON.parse(r.stdout); } catch { return null; }
 }
 
 // noBoard(arg, html): throws, with board set on the error, when html (of page argument arg) is the Board's page

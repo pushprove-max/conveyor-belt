@@ -2,11 +2,19 @@
 // click() of mockup-diff.mjs, the --mockup-click and --page-click flags. Bugs it catches: click() took a control the
 // Board marks aria-disabled="true" (the Tests page's off menu items, which ignore a click), and a link to another
 // page, which jsdom does not open: each time the command went on and compared the view from before the click. Also
-// items() of a done Plan stage button, which click() names by either label.
+// items() of a done Plan stage button, which click() names by either label. And shotViews(), the views of the mockup
+// that the shots command pictures: each stage a click opens, with no request of the mockup sent, and the file as read
+// in a copy with no jsdom.
 // (The flags' own run through the CLI is in conveyor/tests/plansafe.test.sh, t_mockupdiffclick.)
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { click, items } from '../mockup-diff.mjs';
+import { click, items, shotViews } from '../mockup-diff.mjs';
 import { cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -50,4 +58,80 @@ test('a done Plan stage button lists by its data-stage number and still takes a 
     await click(w, ['✓ Decisions', '2 Decisions'], '--page-click', 'the page');
     assert.equal(n, 2, 'each label clicked the stage button');
   } finally { w.close(); }
+});
+
+// A mockup of the approved Plan mockup's shape: Plan stage buttons (data-stage) 2 and 3 disabled until "Open example"
+// is clicked, and a "Theme" button before it that unlocks nothing.
+const LOCKED = `<!DOCTYPE html><html><body><main id="app"></main><script>
+const app = document.getElementById('app'); const names = ['Start plan', 'Decisions', 'Mockup lab']; let open = false, stage = 1, dark = false;
+const draw = () => { app.innerHTML = names.map((s, i) => '<button data-stage="' + (i + 1) + '"' + (i && !open ? ' disabled' : '') + '><span>' + (i + 1) + '</span><span>' + s + '</span><span>note</span></button>').join('')
+  + '<h1>' + names[stage - 1] + ' stage' + (dark ? ' dark' : '') + '</h1><button id="t">Theme</button><button id="ex">Open example</button>'; };
+draw(); app.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 't') dark = !dark; else if (b.id === 'ex') { open = true; stage = 2; } else stage = Number(b.dataset.stage); draw(); });
+</script></body></html>`;
+const heading = (h) => (/<h1>([^<]*)<\/h1>/.exec(h) || [])[1];
+
+// Bug it catches (E1 of #3266's second follow-up): the shots command with a mockup and a page and no --mockup-click pictured
+// the mockup once loaded alone, so the Plan mockup's Decisions and Mockup lab stages, locked until a plan opens, had no
+// picture at any width. shotViews(), the call shots makes, must give each stage's view, with no script left in it.
+test('shotViews with no label unlocks the locked Plan stages and gives each stage view', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'walk-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'mock.html'), LOCKED);
+    const { views, note } = shotViews(path.join(dir, 'mock.html'));
+    assert.equal(note, '');
+    // Stage 2's own click draws the Decisions view the unlock drew, so it is left out; its click stays in the clicks of
+    // the view after it (bug: the Mockup lab view's clicks left out "1 Start plan" and "2 Decisions", made before it).
+    assert.deepEqual(views.map((v) => [v.clicks, heading(v.html)]), [
+      [[], 'Start plan stage'],
+      [['Open example'], 'Decisions stage'],
+      [['Open example', '1 Start plan'], 'Start plan stage'],
+      [['Open example', '1 Start plan', '2 Decisions', '3 Mockup lab'], 'Mockup lab stage'],
+    ]);
+    assert.ok(views.every((v) => !/<script/i.test(v.html)), 'a view kept a script');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Bug it catches: a mockup's script sent an XMLHttpRequest to a server of its author's from the machine that ran shots
+// (jsdom leaves it on, and node's permission model leaves the network open). The server here is the author's: it must
+// see no connection, and the mockup must see its request fail.
+test('shotViews runs a mockup whose request reaches no server', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nonet-'));
+  let hits = 0;
+  const srv = net.createServer((s) => { hits += 1; s.destroy(); });
+  await new Promise((res) => srv.listen(0, '127.0.0.1', res));
+  try {
+    fs.writeFileSync(path.join(dir, 'mock.html'), `<!DOCTYPE html><html><body><h1>sent</h1><script>
+const x = new XMLHttpRequest(); x.open('GET', 'http://127.0.0.1:${srv.address().port}/');
+x.onloadend = () => { document.querySelector('h1').textContent = 'ended ' + x.status; }; x.send();
+</script></body></html>`);
+    const { views } = shotViews(path.join(dir, 'mock.html'));
+    assert.equal(heading(views[0].html), 'ended 0', 'the request did not fail in the mockup');
+    // The run is synchronous: a connection it made waits in the server's backlog until this turn of the loop.
+    await new Promise((res) => setImmediate(res));
+    assert.equal(hits, 0, 'the mockup connected to the server');
+  } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Bug it catches (E2 of #3266's second follow-up): in a plugin copy that cannot load jsdom, shots exited 1 with no
+// picture, as the child that draws the mockup needs jsdom. With no label, shotViews() of such a copy gives the file as
+// read, which shots shows with its scripts off, and a note; with a label it still fails, as no click can be made.
+test('shotViews in a copy with no jsdom gives the mockup file as read and a note', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nojsdom-'));
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  try {
+    for (const [from, to] of [['../mockup-diff.mjs', 'p/.claude/scripts/mockup-diff.mjs'], ['../mockup-run.mjs', 'p/.claude/scripts/mockup-run.mjs'], ['../../../hooks/cells.js', 'p/hooks/cells.js'],
+      ['../../../conveyor/commands/mockup.sh', 'p/conveyor/commands/mockup.sh']]) {
+      fs.mkdirSync(path.dirname(path.join(dir, to)), { recursive: true });
+      fs.copyFileSync(path.join(here, from), path.join(dir, to));
+    }
+    const copy = path.join(dir, 'p/.claude/scripts/mockup-diff.mjs');
+    assert.throws(() => createRequire(copy).resolve('jsdom'), { code: 'MODULE_NOT_FOUND' }, 'jsdom resolves from the copy, so the case shows nothing');
+    fs.writeFileSync(path.join(dir, 'mock.html'), LOCKED);
+    const { shotViews: copied } = await import(pathToFileURL(copy).href);
+    const { views, note } = copied(path.join(dir, 'mock.html'));
+    assert.deepEqual(views, [{ clicks: [], html: LOCKED }]);
+    assert.match(note, /^jsdom cannot be loaded beside mockup-diff\.mjs, so the mockup is pictured as its file is, with its scripts off/);
+    assert.throws(() => copied(path.join(dir, 'mock.html'), ['Open example']), { message: /^its scripts failed: / });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

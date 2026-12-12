@@ -674,10 +674,17 @@ Tests:
   boundary: a builder can read the state folder, and the pilot only marks that read.
 - `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
 - `hidden drop <issue>` deletes the issue's hidden test files.
-- `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
-  to show spacing, colour and wrapping. Run it in a card's worktree. It writes six PNG files to `<worktree>.shots/`,
+- `shots <mockup.html> <page.html> [--data <snapshot.json>] [--mockup-click <label>]...` takes pictures of a mockup and of a page in a browser,
+  to show spacing, colour and wrapping. Run it in a card's worktree. It writes PNG files to `<worktree>.shots/`,
   beside the worktree: the mockup and the page, each 1280, 660 and 390 CSS pixels wide and the full page up to 6,000 pixels
-  high. Then it prints their paths. The page can have an address part (`index.html?tab=rules`). When that part has no
+  high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its Plan stage
+  buttons or tabs opens, as `mockup-<n>-<width>.png` for the nth view. When a stage is locked until a plan opens, `shots`
+  first clicks the first button that unlocks it, such as **Open interactive example**. For each of these views, a line
+  on stderr names the clicks that opened it. To choose the views yourself, give `--mockup-click` with the text of a
+  button, link or tab, once for each click, in order. The labels are as `mockup-diff.mjs --mockup-click` takes them.
+  After the nth click, the mockup gets three more pictures, `mockup-<n>-<width>.png`. When a label names no control of
+  the mockup, the run ends 1. When the plugin copy cannot load `jsdom`, `shots` with no `--mockup-click` shows the
+  mockup's file with its scripts off and no other view, and says so on stderr. The page can have an address part (`index.html?tab=rules`). When that part has no
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
   Give `dock=open` (`index.html?dock=open`) to picture the dock. A page with no dock ignores the part. `--data` gives the
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
@@ -685,8 +692,9 @@ Tests:
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
   that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. `shots` refuses that
   page with no `--data` only when no `data.js` file is in the same folder. With a `data.js` file there, as with the
-  Board in the state folder, the page reads its data from that file. `shots` never opens the mockup from disk. It serves the mockup file alone
-  from 127.0.0.1, with its scripts off, and the mockup loads nothing else. A picture, style or script file that the
+  Board in the state folder, the page reads its data from that file. `shots` never opens the mockup from disk. The mockup's scripts and clicks run only in the
+  same locked-down process that `mockup-diff.mjs` uses, and that process connects to no host. `shots` serves each view they draw alone
+  from 127.0.0.1, with no script in it and scripts off, and the mockup loads nothing else. A picture, style or script file that the
   mockup names does not show. When the browser cannot turn scripts off, the run ends 1 and the mockup is not
   shown. The page runs its own scripts only when it is a file of the worktree, or a copy of a file that the main
   checkout's last commit holds, or a copy of a Board file of the plugin that the Board's service runs, of any version.
