@@ -543,6 +543,44 @@ class Turn(unittest.TestCase):
         with self.assertRaisesRegex(step.Pause, "Cause"):
             terminal_filing.prepare(turn, proposal, dict(item, kind="testissue", parent="test.py", body="Fix"))
 
+    def test_standing_retry(self):
+        """A review retry needs its own project's live permission and a receipt even with auto off."""
+        self.group()
+        card = "c20260101T000000-beta-7"
+        block = {"card": card, "issue": 7, "reason": "the fix for [P2] wrong count did not hold after 2 rounds"}
+        act = {"project": "beta", "verb": "retry", "args": [7], "rulingId": None}
+        line = "Done without asking (review-retry): retried #7; logged as example."
+        with mock.patch.object(actions, "guard"), mock.patch.object(history.stop, "check_reply"), \
+                mock.patch.object(common, "askrun", side_effect=[
+                    (0, json.dumps({"health": {"blocked": [block]}})), (0, "- review-retry: once"),
+                    (0, '["password"]'), (0, "retried"), (0, line)]) as ask, mock.patch("sys.stdout", io.StringIO()) as out:
+            self.files([{"act": act}])
+        self.assertIn(line, out.getvalue())
+        commands = [call.args[0] for call in ask.call_args_list]
+        self.assertIn("CONVEYOR_REVIEWRETRY=" + card, commands[3])
+        self.assertIn("retry 7", commands[3])
+        self.assertIn("auto act review-retry", commands[4])
+        self.assertTrue(all(call.kwargs["host"] == "build.example.com" for call in ask.call_args_list))
+
+    def test_retry_by_card(self):
+        """A card ID must not bypass another block of the issue or a failed reservation lookup."""
+        self.group()
+        card = "c20260101T000000-project-7"
+        block = {"card": card, "issue": 7, "reason": "the fix for [P2] missing row did not hold after 1 round"}
+        act = {"project": "project", "verb": "retry", "args": [card], "rulingId": None}
+        one = json.dumps({"health": {"blocked": [block]}})
+        two = json.dumps({"health": {"blocked": [block, dict(block, reason="password")]}})
+        standing = (0, "- review-retry: once")
+        with mock.patch.object(actions, "guard"), mock.patch.object(history.stop, "check_reply"), \
+                mock.patch.object(picker, "open_question", return_value="waiting") as question, \
+                mock.patch.object(common, "askrun", side_effect=[
+                    (0, two), (0, one), standing, (1, "[]"), (0, one), standing, (0, "[]"),
+                    (0, "retried"), (1, "log unavailable")]) as ask, mock.patch("sys.stdout", io.StringIO()) as out:
+            self.files([{"act": act}] * 3)
+        self.assertEqual(question.call_count, 2)
+        self.assertIn("retry 7", ask.call_args_list[-2].args[0])
+        self.assertIn("was retried but the act was not logged", out.getvalue())
+
     def test_checked_actions(self):
         """Local guards must let status and one approved retry reach a checkout that exists only over ssh."""
         self.group()
@@ -568,10 +606,10 @@ class Turn(unittest.TestCase):
                 mock.patch.object(picker, "_input", return_value=(["Approve"], "")), \
                 mock.patch.object(history.stop, "check_reply"), \
                 mock.patch.object(picker, "_call", wraps=picker._call) as guards, \
-                mock.patch.object(common, "askrun", side_effect=[(0, ""), (0, ""), (0, "界" * 12000 + " " + link + " " + card)]) as ask:
+                mock.patch.object(common, "askrun", side_effect=[(0, ""), (0, ""), (1, ""), (0, "界" * 12000 + " " + link + " " + card)]) as ask:
             self.assertEqual(step.turn(self.driver, "go", self.reader), "a-1", self.err.getvalue())
         self.assertEqual([c.args[0].split('bash "$e" ')[1] for c in ask.call_args_list],
-                         ["foreman status project", "foreman status beta", "retry 7"])
+                         ["foreman status project", "foreman status beta", "snapshot", "retry 7"])
         self.assertIn("CONVEYOR_MAIN=" + common.FD + "/beta ", ask.call_args.args[0])
         self.assertEqual(ask.call_args.args[1], 45)
         self.assertEqual(ask.call_args.kwargs["host"], "build.example.com")

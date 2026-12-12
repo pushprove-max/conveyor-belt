@@ -10,7 +10,6 @@ import os
 import shutil
 import signal
 import subprocess
-import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -30,39 +29,8 @@ from pylib.foreman import (
     step,
     terminal,
 )
-
-GLOBALS = ("CONVEYOR_MAIN", "HOSTF", "FD", "NAME", "MARK", "PENDING")
-
-
-class Base(unittest.TestCase):
-    def setUp(self):
-        self.t = os.path.realpath(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.t, True)
-        saved = {k: getattr(common, k) for k in GLOBALS}
-        self.addCleanup(lambda: [setattr(common, k, v) for k, v in saved.items()])
-        env = mock.patch.dict(os.environ)
-        env.start()
-        self.addCleanup(env.stop)
-        for k in ("CONVEYOR_FOREMAN_ASK", "CONVEYOR_REVIEWRETRY", "CONVEYOR_FOREMAN_LOCK_WAIT", "CONVEYOR_FOREMAN_DIR", "CONVEYOR_FOREMAN_FILED"):
-            os.environ.pop(k, None)
-        common.HOSTF = self.t + "/host.json"
-        common.FD = self.t + "/fd"
-        common.MARK = common.FD + "/session"
-        common.PENDING = common.FD + "/pending"
-        common.CONVEYOR_MAIN = self.main("alpha")
-
-    def main(self, name, remote=None):
-        """A checkout <t>/<name>, a git repository with origin at remote when given."""
-        m = f"{self.t}/{name}"
-        if not os.path.isdir(m):
-            subprocess.run(["git", "init", "-q", m], check=True)
-        if remote:
-            subprocess.run(["git", "-C", m, "remote", "add", "origin", remote], check=True)
-        return m
-
-    def host(self, h):
-        with open(common.HOSTF, "w", encoding="utf-8") as f:
-            f.write(h if isinstance(h, str) else json.dumps(h))
+from pylib.tests import snapfix
+from pylib.tests.foreman.common_fixture import Base
 
 
 class GitMain(Base):
@@ -377,7 +345,7 @@ class Terminal(Base):
         self.driver.argv.side_effect = lambda native: [native]
         self.reader = mock.Mock(return_value=None)
         self.output = io.StringIO()
-        shell = context._sh
+        self.real_shell = shell = context._sh
 
         def local(argv, merge=False):
             return shell(argv, merge) if argv[0] == "python3" else (0, "")
@@ -628,6 +596,44 @@ class Terminal(Base):
         self.board.assert_called_once()
         for check in ("stale", "ast-grep.sh", "stale.sh"):
             self.assertEqual(sum(os.path.basename(c.args[0][-1]) == check for c in self.shell.call_args_list), 1)
+
+    def test_auto_modes(self):
+        """Narrow must leave new questions open and full must still hold a reserved one."""
+        root = common.CONVEYOR_MAIN
+        snapfix.write(root + "/.conveyor/project.json", json.dumps(snapfix.PACK))
+        os.environ.update(CONVEYOR_MAIN=root, CONVEYOR_RERAN="1", CONVEYOR_RULING_LOG=common.FD + "/rulings.jsonl")
+        for key, question in (("new", "Use the shorter heading?"), ("held", "Change the password?")):
+            picker._call(picker.DECIDE, "add", key, question, "Yes", "Foreman", main=root)
+        local = self.shell.side_effect
+        self.shell.side_effect = lambda argv, merge=False: (
+            self.real_shell(argv, merge) if argv[:3] == ["bash", common.ENGINE, "auto"] else local(argv, merge))
+        with mock.patch.object(step, "_run") as paid:
+            self.assertEqual(self.launch("/auto\n/auto on extra\n/auto narrow\n/auto\n/auto on\n/auto off\n/auto on\n/auto off\n"), 0)
+            paid.assert_not_called()
+        out = self.output.getvalue()
+        # Claude commands in status or refusal text would send the owner's next command to the model.
+        self.assertNotIn("/conveyor-belt:auto", out)
+        for text in ("Use /auto [", "auto is OFF. Use /auto on", "run /auto off first, then /auto on",
+                     "Auto narrow · 0 decisions\n", "auto is NARROW", "decided 0, left 2",
+                     "Auto full · 1 decision\n", "auto OFF after 1 decided, 1 waiting"):
+            self.assertIn(text, out)
+        rows = json.loads(picker._call(picker.DECIDE, "list", main=root))
+        self.assertEqual({r["id"]: r.get("answer") for r in rows}, {"new": "Yes", "held": None})
+
+    def test_away(self):
+        """Only a readable file requested by the owner can change the current turn's away rules."""
+        self.host({"foreman": {"away": "~/rules"}})
+        os.environ["HOME"] = self.t
+        self.driver.events.return_value = [{"id": "one", "finished": True, "error": False, "text": '{"reply":"/away"}'}]
+
+        def answer(driver, argv, prompt):
+            snapfix.write(self.t + "/rules", "Report only urgent questions.")
+
+        with mock.patch.object(step, "_run", side_effect=answer) as paid:
+            self.assertEqual(self.launch("/away\nfirst\nnext\n/away\nthird\n/back\nlast\n/away\n/auto off\nend\n"), 0)
+        self.assertIn("No away rules", self.output.getvalue())
+        self.assertEqual(["Report only urgent questions." in c.args[2] for c in paid.call_args_list],
+                         [False, False, True, False, False])
 
     def test_turn_refresh(self):
         """A later message and its repairs need current standing rules, even after the start overflowed."""

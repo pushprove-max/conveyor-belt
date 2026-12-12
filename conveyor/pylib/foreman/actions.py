@@ -14,6 +14,7 @@ from . import (
     common,
     common_claim,
     common_filing,
+    common_wake,
     files,
     filing_cause,
     filing_plan,
@@ -230,8 +231,8 @@ def procedures(args):
         return 2, str(exc)
 
 
-def _ask(repo, proposal, argv, body):
-    env = {"ASK_IN": "", "CONVEYOR_REVIEWRETRY": ""}
+def _ask(repo, proposal, argv, body, card=""):
+    env = {"ASK_IN": "", "CONVEYOR_REVIEWRETRY": card}
     out = io.StringIO()
     with ExitStack() as stack:
         if common.files_issue(tuple(argv)):
@@ -245,6 +246,55 @@ def _ask(repo, proposal, argv, body):
         rc, output = common_filing.ask(repo, proposal["main"], *argv, limit=45, capture=True, merge=True,
                                        envs=env, host=proposal["host"])
         return rc, out.getvalue() + output
+
+
+def _standing_retry(repo, proposal, target):
+    main, host = proposal["main"], proposal["host"]
+    rc, text = common.ask(repo, main, "snapshot", host=host, limit=10)
+    if rc:
+        return None
+    try:
+        blocked = json.loads(text, object_pairs_hook=step._unique)["health"]["blocked"]
+    except (KeyError, TypeError, ValueError, RecursionError, step.Pause):
+        return None
+    if not isinstance(blocked, list) or not all(isinstance(b, dict) for b in blocked):
+        return None
+    # The engine retries the whole issue, even when the proposal names a card.
+    number = str(target).rsplit("-", 1)[-1]
+    matches = [b for b in blocked if str(b.get("issue")) == number]
+    if len(matches) != 1:
+        return None
+    card = matches[0].get("card")
+    if not isinstance(card, str) or not note.CARD_RE.fullmatch(card) or not note.matches(card, repo):
+        return None
+    if target not in (card, matches[0]["issue"]) or not card.endswith("-" + number):
+        return None
+    rows = common_wake.retryable(json.dumps(matches), ".", repo, main, None,
+                                 common.FD + "/conveyor-reported.txt", host=host)
+    return (card, number) if rows == [f"{card}\t{number}"] else None
+
+
+def _propose(history, proposal, check, key):
+    act = proposal["act"]
+    repo = act["project"]
+    retry = _standing_retry(repo, proposal, act["args"][0]) if act["verb"] == "retry" else None
+    if not retry:
+        return picker.open_question(history, question(proposal), proposal)
+    card, number = retry
+    argv = ["retry", number]
+    log = ["auto", "act", "review-retry", f"retried #{number}: its card {card} was blocked by its review"]
+    for command in (argv, log):
+        check([common_claim.launcher_path(), "ask", repo, *command])
+    call = history._put("request", receipt(act))
+    rc, output = _ask(repo, proposal, argv, None, card)
+    if not rc:
+        rc, line = _ask(repo, proposal, log, None)
+        if rc:
+            line = f"#{number} was retried but the act was not logged. " + line
+        if not files.PRIVATE.search(line):
+            print(line.rstrip(), flush=True)
+        output += "\n" + line
+    return _result(history, call, key, rc, output)
 
 
 def dispatch(history, act):
@@ -262,16 +312,17 @@ def dispatch(history, act):
         raise step.Pause("Choose one project in this Foreman group.")
     proposal: dict = {"act": dict(act, rulingId=None), "main": main, "host": common.host_ssh(strict=True)}
     argv, body = _prepare(history, proposal, verb, args, rid)
-    if verb in WRITES and not (verb == "planissues" and filing_plan.check_only(args)):
-        if rid is None:
-            return picker.open_question(history, question(proposal), proposal)
-        if not approved(history, proposal, rid):
-            raise step.Pause("Select Approve for this exact action first.")
 
     def check(command):
         guard(main, proposal["host"], command)
         if member(repo, require_record=True) != main or common.host_ssh(strict=True) != proposal["host"]:
             raise step.Pause("The project changed. Check its record.")
+
+    if verb in WRITES and not (verb == "planissues" and filing_plan.check_only(args)):
+        if rid is None:
+            return _propose(history, proposal, check, key)
+        if not approved(history, proposal, rid):
+            raise step.Pause("Select Approve for this exact action first.")
 
     data = receipt(act, proposal.get("files"), proposal.get("target"))
     if "target" in proposal:

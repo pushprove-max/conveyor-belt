@@ -9,6 +9,15 @@ source it could not read. A fresh claim uses the Board's Open at start setting. 
 the Board alone. The Foreman reads the rules and state again for each message or wake. Each step gets
 the rules. Opening the terminal or clearing the conversation costs no model turn.
 
+The prompt shows the auto mode and the number of decisions. When auto is off, the count is from
+the last run. Type `/auto` for status. Use `/auto narrow` for answers you gave before or `/auto on`
+for all eligible decisions. Both check the open questions at once. Reserved questions stay open.
+Type `/auto off` for a summary and the log path.
+
+Type `/away` to use the rules in the file that `foreman.away` names in your host file. If the file
+cannot be read, nothing changes. These rules give the Foreman no new permissions. Use `/back`
+to stop using them. They also stop when you type `/auto off` or leave the terminal.
+
 When the Foreman asks a question, the Board shows the same choices. Press a number to select an option.
 For several choices, press each number once. Press Tab to type an answer or add a note to several choices.
 Press Enter to confirm. The terminal shows the ruling ID. Escape cancels without approval.
@@ -25,7 +34,9 @@ It records the path, size and time of a read. It leaves the file contents out of
 
 Ask for status across the group or name a project and a blocked card to check. The terminal Foreman
 can also check an issue draft, show repeated findings and check whether the pack needs a commit.
-For a retry, decision, shut, hold or release, check the project, machine and arguments in the question.
+The terminal checks each proposed retry against the project's current standing rules. For an eligible
+review block, it retries once and shows the **Done without asking** line, even when auto is off.
+For other retries, decisions, shut, hold or release, check the project, machine and arguments in the question.
 Select **Approve** to allow that action once. Typing the word does not approve it.
 You can also type `hold <project> <issue number>` as your whole message. That order can only set a hold.
 

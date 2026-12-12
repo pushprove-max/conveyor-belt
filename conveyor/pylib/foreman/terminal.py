@@ -3,6 +3,7 @@
 import json
 import select
 import sys
+from pathlib import Path
 
 from . import client, common, common_claim, context, history, picker, run, start, step
 
@@ -47,7 +48,9 @@ def _checks():
             print(json.loads(notice)["systemMessage"], flush=True)
         except (ValueError, TypeError, KeyError):
             pass
-    return context.stale() + tools
+    instructions = [common._read(f"{root}/commands/{name}.md").partition("\n## Terminal\n")[2]
+                    for name in ("auto", "away")]
+    return context.stale() + tools + "".join(instructions)
 
 
 def _session(driver, reader, record):
@@ -64,18 +67,100 @@ def _session(driver, reader, record):
     return _conversation(driver, reader, record, checks, parts, resume)
 
 
+def _auto(command):
+    rc, text = context._sh(["bash", common.ENGINE, "auto", command], merge=True)
+    return rc, text.replace("/conveyor-belt:auto", "/auto")
+
+
+def _band():
+    rc, text = _auto("band")
+    try:
+        band = json.loads(text)
+        if not rc and band["scope"] in ("off", "full", "narrow") and type(band["count"]) is int:
+            noun = "decision" if band["count"] == 1 else "decisions"
+            print(f"Auto {band['scope']} · {band['count']} {noun}", flush=True)
+            return
+    except (KeyError, TypeError, ValueError):
+        pass
+    print("Auto status unavailable.", flush=True)
+
+
+def _mode(sid, args):
+    if not common.holds(sid):
+        return 1
+    if args and args not in (["on"], ["narrow"], ["off"]):
+        print("Use /auto [on|narrow|off].")
+        return
+    command = args[0] if args else "status"
+    rc, text = _auto(command)
+    print(text.rstrip(), flush=True)
+    if not rc and command in ("on", "narrow"):
+        rc, text = _auto("rules")
+        if rc or not text.strip():
+            print("Could not read auto rules. Check /auto.")
+            return
+        rc, text = _auto("decide")
+        print(text.rstrip() or "Could not run auto decide.", flush=True)
+
+
+def _away():
+    try:
+        name = common._field(common._field(common._hostjson(), "foreman"), "away")
+        if isinstance(name, str) and name:
+            path = Path(common._home(), name[2:]) if name.startswith("~/") else Path(name)
+            if path.is_file() and (rules := path.read_text(encoding="utf-8").strip()):
+                print(f"Away rules from {path}.")
+                return rules
+    except (OSError, ValueError):
+        pass
+    print("No away rules. Set foreman.away to a readable file in host.json.")
+    return ""
+
+
+def _prompt(sid):
+    _band()
+    while sys.stdin.isatty() and not select.select([sys.stdin], [], [], 1)[0]:
+        if not common.holds(sid):
+            return ""
+    return input().strip()
+
+
+class _Modes:
+    away = False
+    rules = ""
+
+    def command(self, sid, line):
+        if line == "/away":
+            if rules := _away():
+                self.rules = rules
+                self.away = True
+        elif line == "/back":
+            self.away = False
+            print("Away mode is off.")
+        elif (words := line.split()) and words[0] == "/auto":
+            args = words[1:]
+            if args == ["off"]:
+                self.away = False
+            if common.locked(_mode, sid, args) == 1:
+                raise step.Pause("Could not confirm the Foreman role.")
+        else:
+            return False
+        return True
+
+
 def _conversation(driver, reader, record, checks, parts, resume):
     sid = record["mark"]
     message = None
+    modes = _Modes()
     while common.holds(sid):
-        if not resume and not message and sys.stdin.isatty() and not select.select([sys.stdin], [], [], 1)[0]:
-            continue
-        line = None if resume else message or input().strip()
+        line = None if resume else message or _prompt(sid)
         message = None
         if not common.holds(sid):
             break
         if line == "/foreman off":
             return start.off(sid)
+        if line and modes.command(sid, line):
+            continue
         if line == "/clear":
             if common.locked(_save, record, None):
                 return 1
@@ -87,9 +172,10 @@ def _conversation(driver, reader, record, checks, parts, resume):
         if not resume:
             parts = context.terminal_text(checks)
         prompt = parts["state"] + "\n" + (line or "")
+        mode = "Away rules for this turn:\n" + modes.rules if modes.away else "Away mode is off."
         try:
             step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
-                      rules=parts["start"] + "\n" + parts["rules"], owner=line, resume=resume)
+                      rules=parts["start"] + "\n" + parts["rules"] + "\n" + mode, owner=line, resume=resume)
         except picker.Message as exc:
             message = str(exc)
         resume = None

@@ -18,3 +18,9 @@ so and stop. The arguments given were: `$ARGUMENTS`.
 What is never decided for the owner is the pack's `auto.reserved` (by default: production deploys, deletes, new
 feature flags, security and password settings, configured product values, licence or consent questions). The band
 above the prompt shows whether it is on.
+
+## Terminal
+
+Only the owner's commands at the prompt change modes. Use the current auto rules for this turn.
+Leave reserved decisions open. Propose a retry with its project and card ID. The terminal checks
+standing approval and shows the receipt. Do not repeat a receipt the terminal already showed.

@@ -421,7 +421,7 @@ def heldin():
     return _HELDIN[0]
 
 
-def retryable(text, path, repo, main, err, seen):
+def retryable(text, path, repo, main, err, seen, *, host=None):
     """The cards of the blocked list at path (".blocked" of a health text, ".health.blocked" of a snapshot's) that the
     standing kind review-retry gives back, each "<card> TAB <issue>", and of all its review's blocks those that hold a
     word of auto.reserved or an item of the owner's profile, "<card> TAB held TAB <the words>". Given back: blocked by
@@ -440,10 +440,10 @@ def retryable(text, path, repo, main, err, seen):
     c = [(f[0], fld(f, 1), "" if f"{repo}/blocked:{f[0]}" in s else "new") for f in (x.split("\t") for x in cards.split("\n")) if f[0]]
     if not c:
         return []
-    rc, st = ask(repo, main, "auto", "standing", limit=ask_limit(), err=err)
+    rc, st = ask(repo, main, "auto", "standing", limit=ask_limit(), err=err, host=host)
     if rc != 0 or not re.search(r"(?m)^- review-retry:", st):
         return []
-    rc, res = ask(repo, main, "auto", "reserved", limit=ask_limit(), err=err)
+    rc, res = ask(repo, main, "auto", "reserved", limit=ask_limit(), err=err, host=host)
     if rc != 0 or jq("arrays", res, "-e")[0] != 0:
         return []
     rc, held = jq(heldin() + path + HELDNAMES, text, "-r", "--argjson", "r", res)
