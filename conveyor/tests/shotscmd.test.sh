@@ -141,6 +141,15 @@ shotstabs() { # <cdp.log>
       stop: [$a[] | select(.method == "Fetch.failRequest" and .session == $s) | .params.requestId]})' "$1"
 }
 
+# A nightly test copy can lack node_modules. Check independently of shots so a broken render cannot pass as a fallback.
+shotsnojsdom() {
+  local rc=0
+  node -e 'try { require.resolve("jsdom", { paths: [process.argv[1]] }); }
+    catch (e) { if (e.code === "MODULE_NOT_FOUND") process.exit(2); throw e; }' "$SRC/../.claude/scripts" || rc=$?
+  [ "$rc" = 0 ] || [ "$rc" = 2 ] || fail "cannot check for jsdom (exit $rc)"
+  [ "$rc" = 2 ]
+}
+
 # Bug it catches: the mockup, an untrusted generated page, was opened from disk (file://) with its scripts on, or with
 # requests to other hosts let through, or served with no `script-src 'none'; sandbox` CSP or with the files beside it;
 # or the Board's page lost its scripts. Each tab is read from the DevTools calls the step made in it.
@@ -148,7 +157,7 @@ shotstabs() { # <cdp.log>
 # view's layout at 660 px; each of the mockup and the page must have a 660 px picture.
 t_shotscmdmockupsafe() {
   command -v node >/dev/null || fail "node is needed for the browser step"
-  local d=$T/$CASE out rc tabs w f
+  local d=$T/$CASE out rc tabs w f body
   rc=0; out=$(shotsstubrun "$d" '') || rc=$?
   [ "$rc" = 0 ] || fail "the browser step on the stub failed (exit $rc): $out"
   for w in 1280 660 390; do for f in mockup page; do
@@ -163,8 +172,12 @@ t_shotscmdmockupsafe() {
     and all(.off == null and .fetch == null and .evals == 1)' <<<"$tabs" >/dev/null \
     || fail "the Board's page tab did not run its scripts as before: $tabs"
   ! grep -qF -e 'file://' -e "$d/mock.html" "$d/cdp.log" || fail "the mockup's file reached the browser: $(grep -F -e 'file://' -e "$d/mock.html" "$d/cdp.log")"
-  # The mockup is served as its locked-down run drew it: its <script> and its onload attribute are gone.
-  jq -se --arg body '<html><head></head><body><h1>Plan</h1></body></html>' '[.[] | select(.fetched // "" | test("/mockup\\.html$"))] as $m
+  body='<html><head></head><body><h1>Plan</h1></body></html>'
+  if shotsnojsdom; then
+    [[ $out == *"jsdom cannot be loaded"* ]] || fail "no warning about the undrawn mockup: $out"
+    body=$(<"$d/mock.html")
+  fi
+  jq -se --arg body "$body" '[.[] | select(.fetched // "" | test("/mockup\\.html$"))] as $m
     | ($m | length) == 3 and ($m | all(.status == 200 and .csp == "script-src '\''none'\''; sandbox" and .body == $body))
     and ([.[] | select(.fetched // "" | test("/other\\.html$")) | .status] | length > 0 and all(. == 404))' "$d/cdp.log" >/dev/null \
     || fail "the mockup's origin did not serve the mockup alone under its CSP: $(grep -F fetched "$d/cdp.log")"
@@ -187,6 +200,11 @@ t_shotscmdmockupclicks() {
     '</script></body></html>' > "$d/mock.html" || fail "the case's mockup"
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/other.html" \
     --mockup-click '2 Decisions' --mockup-click '3 Mockup lab' 2>&1) || rc=$?
+  if shotsnojsdom; then
+    [[ $rc == 1 && $out == *"the mockup: its scripts failed"* && ! -e $R.shots ]] \
+      || fail "shots must refuse clicks without jsdom (exit $rc): $out"
+    return 0
+  fi
   [ "$rc" = 0 ] && grep -qxF "$R.shots/mockup-1-660.png" <<<"$out" && grep -qxF "$R.shots/mockup-2-660.png" <<<"$out" \
     && [ -s "$R.shots/mockup-1-660.png" ] && [ -s "$R.shots/mockup-2-660.png" ] && [ "$(grep -c '\.png$' <<<"$out")" = 12 ] \
     || fail "shots with two --mockup-click labels did not picture each clicked stage at 660 px (exit $rc): $out"
@@ -368,6 +386,11 @@ t_shotscmdmockupwalk() {
     '</script></body></html>' > "$d/mock.html" || fail "the case's mockup"
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/other.html" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "shots with no --mockup-click failed (exit $rc): $out"
+  if shotsnojsdom; then
+    [[ $out == *"jsdom cannot be loaded"* && -s $R.shots/mockup-660.png && ! -e $R.shots/mockup-1-660.png ]] \
+      || fail "shots without jsdom must report and picture only the original mockup: $out"
+    return 0
+  fi
   # Views in walk order: Start plan once loaded, Decisions (the unlock), Start plan with the plan open, Mockup lab.
   for n in '|Start plan' '-1|Decisions' '-3|Mockup lab'; do
     grep -qxF "$R.shots/mockup${n%%|*}-660.png" <<<"$out" && [ -s "$R.shots/mockup${n%%|*}-660.png" ] \
