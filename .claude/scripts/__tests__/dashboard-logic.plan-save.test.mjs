@@ -140,14 +140,16 @@ async function fire(timers) {
 }
 
 // The PUT of lab st's pins run by keepPins(), its one-second wait ended at once (a timer called by hand) and fetch
-// answering res; it ends once keepPins() has read the answer (setImmediate runs after its promise steps), with the
+// answering res. Return the request once keepPins() has read the answer (setImmediate runs after its promise steps), with the
 // window's fetch and timer taken away again.
 const kept = async (st, res) => {
   const timers = [];
-  Object.assign(MKW, { setTimeout: (fn) => timers.push(fn), fetch: () => Promise.resolve(res) });
+  let request;
+  Object.assign(MKW, { setTimeout: (fn) => timers.push(fn), fetch: async (_, init) => { request = init; return res; } });
   try {
     MK.keepPins(st, { plan: { id: 'p1' }, repo: 'r', paint() {} });
     await fire(timers);
+    return request;
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
 };
 // A plan record as a plan list read that began at time began gives it (plan-page.js readNow() hands it to listRead()).
@@ -172,8 +174,11 @@ const refused = async () => {
   const host = pins(...Array.from({ length: 199 }, (_, i) => i + 1)), dr = {}, st = MK.stateOf(dr, rec(host));
   st.pins = host.concat(pins(200, 201));
   st.undo = { pins: host.concat(pins(200)), words: 'Pin 201 added' };
-  await kept(st, { ok: false, status: 400, text: () => Promise.resolve('over 200 pins') });
-  assert.match(st.said, /not kept on the host: over 200 pins/);
+  const why = 'conveyor: the pins file - is not one JSON array of 200 objects at most, or an object of exactly pins and base, two such arrays; nothing changed';
+  const request = await kept(st, { ok: false, status: 409, text: async () => why });
+  assert.equal(request.method, 'PUT');
+  assert.equal(JSON.parse(request.body).pins.length, 201, 'a PUT trimmed to 200 pins would succeed');
+  assert.ok(st.said.includes(`not kept on the host: ${why}`));
   return { host, dr, st };
 };
 
