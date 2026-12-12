@@ -294,27 +294,37 @@
     st.draft.why = 'Save or cancel this note before you put another.'; api.paint(); quiet('plan-pin-text');
     return true;
   }
-  // repo, plan, name and digest -> {busy, controls, failed, plan}: a version's controls as read, under plan record plan
+  // repo, plan, name and digest (and `source` for its source) -> {busy, controls, text, failed, plan}: a version's
+  // controls, or its source text, as read, under plan record plan
   const docs = new Map();
-  const docKey = (repo, id, v) => [repo, id, v.name, v.digest].join('\n');
-  // Version v of plan id read now, by its name and digest: a promise of its controls, or of the server's refusal.
-  function fetchDoc(repo, id, v) {
+  const docKey = (repo, id, v, source) => [repo, id, v.name, v.digest, ...(source ? ['source'] : [])].join('\n');
+  // Version v of plan id read now, by its name and digest: a promise of its controls (those of the page the lab's frame
+  // shows, which the server cleans), or with source of its text as stored (&source=1, text/plain only), or of the
+  // server's refusal. Stage 5's Mockup control map counts the lines of the source, as the filing does (bug: it counted
+  // the cleaned page's, which has no script, so a control a script draws was lost and later ones took another line).
+  function fetchDoc(repo, id, v, source) {
     if (typeof window.fetch !== 'function') return Promise.reject(new Error('this browser cannot read it'));
-    return window.fetch(mockUrl(repo, id, v))
-      .then((res) => (res.ok ? res.text() : Promise.reject(Object.assign(new Error(`the server answered ${res.status}`), { status: res.status }))))
-      .then((t) => controlsOf(new window.DOMParser().parseFromString(String(t), 'text/html')));
+    return window.fetch(`${mockUrl(repo, id, v)}${source ? '&source=1' : ''}`)
+      .then((res) => {
+        if (!res.ok) return Promise.reject(Object.assign(new Error(`the server answered ${res.status}`), { status: res.status }));
+        const t = String((res.headers && res.headers.get('Content-Type')) || '');
+        return !source || t.split(';')[0].trim() === 'text/plain' ? res.text()
+          : Promise.reject(new Error(`the server gave ${t || 'no type'}, not the source as text/plain: restart the Board's server`));
+      })
+      .then((t) => (source ? String(t) : controlsOf(new window.DOMParser().parseFromString(String(t), 'text/html'))));
   }
   const failure = (e) => (e && e.message) || String(e);
-  // The controls of version v of plan record plan, read once (done: called when the read ends); null until read. A
+  // The controls of version v of plan record plan, or with source its source text (stage 5's Mockup control map,
+  // parts/plan-file.js), read once (done: called when the read ends); null until read. A
   // failed read is kept only while plan is the record in view: once the plan list is read again (each read gives new
   // records), the version is read again, as it may be back at its digest.
-  function readDoc(repo, plan, v, done) {
-    const k = docKey(repo, plan.id, v), was = docs.get(k);
+  function readDoc(repo, plan, v, done, source) {
+    const k = docKey(repo, plan.id, v, source), was = docs.get(k);
     if (was && !(was.failed && was.plan !== plan)) return was;
-    const r = { busy: true, controls: null, failed: '', plan };
+    const r = { busy: true, controls: null, text: null, failed: '', plan };
     docs.set(k, r);
-    fetchDoc(repo, plan.id, v)
-      .then((c) => { r.controls = c; }, (e) => { r.failed = failure(e); })
+    fetchDoc(repo, plan.id, v, source)
+      .then((c) => { if (source) r.text = c; else r.controls = c; }, (e) => { r.failed = failure(e); })
       .finally(() => { r.busy = false; done(); });
     return r;
   }
@@ -324,7 +334,7 @@
   // serves v by its digest, or of why not (whole: of {why, status}, the server's answer, 409 for v saved again); on a
   // failure the lab is drawn again, and its layer then takes no pin or box.
   function frameCheck(api, v, whole) {
-    const k = docKey(api.repo, api.plan.id, v), keep = (controls, failed) => docs.set(k, { busy: false, controls, failed, plan: api.plan });
+    const k = docKey(api.repo, api.plan.id, v), keep = (controls, failed) => docs.set(k, { busy: false, controls, text: null, failed, plan: api.plan });
     return fetchDoc(api.repo, api.plan.id, v).then((c) => { keep(c, ''); return ''; }, (e) => {
       keep(null, failure(e)); api.paint();
       return whole ? { why: failure(e), status: e && e.status } : failure(e);
@@ -882,5 +892,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, unsaved, fitStyle, saveNew, el, swap };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, unsaved, fitStyle, saveNew, readDoc, el, swap };
 })();

@@ -486,7 +486,7 @@ test('saved decision, plan and issues blocks and a saved mockup show as links th
   const dec = (id, title) => `\`\`\`decision\n${json(id, title)}\n\`\`\``, draft = '```plan\n1. First step\n```\n\n```issues\n[{"title":"a"},{"title":"b"}]\n```';
   // D-02 first, so stage 2 opens on it: the link must move it to D-01. A fresh draft: its batch is stored (the plan
   // list's batch, planbatch()), and its review has not passed yet.
-  const item = (at, title) => ({ at, title, body: '## Cause\nx', ui: false, seen: 'none', section: null, approved: false, benefit: 'ok' });
+  const item = (at, title) => ({ at, title, body: '## Cause\nx', ui: false, mockupLines: null, seen: 'none', section: null, approved: false, benefit: 'ok' });
   const sha = (c) => c.repeat(64), plan = { ...PLAN, planRev: 2, run: 6, draftRun: 6, saved: { decision: true, mockup: true, review: false, filed: false },
     decisions: [DECISIONS[1], DECISIONS[0]], decisionNames: ['d2', 'd1'], batch: [item(1, 'a'), item(2, 'b')], filing: null,
     mockups: [{ name: 'v1', sha256: sha('a') }, { name: 'v2', sha256: sha('b') }, { name: 'v3', sha256: sha('c') }] };

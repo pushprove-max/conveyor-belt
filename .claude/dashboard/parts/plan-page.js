@@ -901,7 +901,7 @@
     let tail = [foot, chatEl(h, ctx, dr, plan)];
     // Stage 5 holds the foot and the chat in its left column, beside its sticky preview (parts/plan-file.js).
     if (s.n === 5) {
-      body = [window.PLAN_FILE.el(h, ctx, { plan, dr, busy: dr.busy, preflight, file: () => run('file', false), arm: armNewest, approve: approveVisible, decision: toDecision }, tail)];
+      body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), arm: armNewest, approve: approveVisible, decision: toDecision }, tail)];
       tail = [];
     }
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr, r), ...body, ...tail);

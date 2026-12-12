@@ -842,13 +842,13 @@ planseatusd() {
     | group_by([.cli, .model, .effort]) | map(.[0] + {usd: (map(.usd) | add / length), n: length})' "$PLANS/spend.jsonl"
 }
 # <id>: the plan's batch as the Board's stage 5 reads it (parts/plan-file.js batchOf), a JSON array of {at, title,
-# body, ui, seen, section, approved, benefit} in order: the batch its filing froze (filing/batch.json,
+# body, ui, mockupLines, seen, section, approved, benefit} in order: the batch its filing froze (filing/batch.json,
 # commands/plan-file.sh) once a filing has begun, else its decision batch while that is of the form a filing takes
 # (PFOK) and the plan it names is stored; "refused" for a stored decision batch that is not, so the Board sends you to
 # the preflight for the validator's refusal; null with neither. Each title and body is as `plan file` files it
 # (heldform() with the plan's line, then ghnamed(), lib/issues.sh: each `Depends on: @<k>` of an issue the journal has
 # filed as its number); ui is the journal's (a child with a `Mockup lines:` line outside fenced blocks, pfuiats(), of
-# a batch with a mockup); seen,
+# a batch with a mockup), and mockupLines that line of a UI child (pfuilines()), else null; seen,
 # section and approved (approvals > 0) are the engine's reading of its visible change (SEE, lib/prompts.sh); benefit is
 # hold (benefitwait, lib/benefit.sh, as the pick reads the filed text: a claim of no live benefit outside a code fence
 # with no approval line outside one, or a claim in a text the fence reader refuses), missing (no `Benefit:` or
@@ -876,9 +876,9 @@ planbatch() {
   done
   x=$(printf '%s\0' "${out[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {at: ($i / 2 + 1), title: .[$i], body: .[$i + 1]}]') \
     && x=$(benefitmarked "$x" 2> /dev/null) || return 1
-  ui='[]'; [ "$mk" = false ] || ui=$(pfuiats "$b") || return 1 # a fenced `Mockup lines:` line is an example
-  jq -c --argjson mk "$mk" --argjson ui "$ui" "$SEE$BENEFIT"'map({at, title, body} + {ui: ($mk and .at > 1 and (.at | IN($ui[]))),
-    seen: seen, section: section, approved: (approvals > 0),
+  ui='[]'; [ "$mk" = false ] || ui=$(pfuilines "$b") || return 1 # a fenced `Mockup lines:` line is an example
+  jq -c --argjson mk "$mk" --argjson ui "$ui" "$SEE$BENEFIT"'map(($mk and .at > 1 and $ui[.at - 1] != null) as $u | {at, title, body} + {ui: $u,
+    mockupLines: (if $u then $ui[.at - 1] else null end), seen: seen, section: section, approved: (approvals > 0),
     benefit: (if (.body | benefitclaims) and (.benefitmarked | type != "string" or (benefitclaims and (benefitapproves | not))) then "hold"
       elif .body | test("(^|\n)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]]") then "ok" else "missing" end)})' <<<"$x"
 }

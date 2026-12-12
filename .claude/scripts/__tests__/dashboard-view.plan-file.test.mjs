@@ -16,8 +16,8 @@ const B2 = (see) => `## Cause\nNo start.\n\nBenefit: a plan can start.\n\n${SEE}
 const B3 = '## Cause\nA batch is lost.\n\nBenefit: Not measured.\n\n## Done when\n- The batch is kept.';
 // Each issue as planbatch() gives it: the engine's own reading of its visible change (seen, section, approved), Benefit
 // and UI child, which the Board takes as given.
-const item = (at, title, body, more) => ({ at, title, body, ui: false, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
-const batch = (see) => [item(1, 'Plan stepper', B1), item(2, 'Start button', B2(see), { ui: true, seen: 'change', section: see }),
+const item = (at, title, body, more) => ({ at, title, body, ui: false, mockupLines: null, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+const batch = (see) => [item(1, 'Plan stepper', B1), item(2, 'Start button', B2(see), { ui: true, mockupLines: 'Mockup lines: M1-5', seen: 'change', section: see }),
   item(3, 'Plan batch store', B3, { benefit: 'hold' })];
 const WORDS = 'A Start button shows on the Plan tab.';
 // A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh planlist()): stages 1 to 4 saved, so stage 5 is
@@ -35,15 +35,28 @@ const STOPPED = { state: 'stopped', reason: 'planissues ended with exit 124: gh:
 // and held.
 const filed = (p) => ({ state: 'done', reason: null, running: false, issues: p.batch.map((x) =>
   issue(x.at, x.title, { state: 'filed', url: `https://github.com/o/r/issues/${100100 + x.at}`, number: 100100 + x.at, ready: true })) });
+// A mockup version's text with 5 lines that MOCKUPCTL counts (2, 3, 5, 6 and 7), and the bodies of a batch whose @2
+// and @3 build lines 2-3 and 5-6 of it: line 7 is in no range.
+const MOCK = '<!doctype html>\n<h1>Inbox</h1>\n<button type="button">Send <b>now</b></button>\n<p>Text</p>\n<a href="#">Help</a>\n<div role="tab">Feed</div>\n<summary>More</summary>';
+const mapped = (r2, r3) => [item(1, 'Plan stepper', B1), item(2, 'Inbox', `${B1}\n\nMockup lines: ${r2}`, { ui: true, mockupLines: `Mockup lines: ${r2}` }),
+  item(3, 'Help', `${B1}\n\nMockup lines: ${r3}`, { ui: true, mockupLines: `Mockup lines: ${r3}` })];
 // The page on Plan's stage 5 with plan as the list's newest. A POST to api/plans… is kept in w.planPosts; a preflight
 // is answered with w.preflight ({status, text}), any other with 200. After a File (POST …/file), the plan list holds
-// the plan as filed, as the host's does.
-async function page(plan) {
+// the plan as filed, as the host's does. A read of a mockup is answered once hold resolves.
+async function page(plan, hold = Promise.resolve()) {
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.planPosts = [];
   w.preflight = { status: 200, text: `conveyor: plan ${ID} passes each check of its filing; nothing filed` };
   w.fetch = (url, opt) => {
+    // GET plan/mockup&source=1: the newest mockup version's source (PLAN_MOCKUP.readDoc), counted in w.mockupReads;
+    // without it, the page as the server cleans it, which has no control (bug: the map counted the cleaned page's lines).
+    if (!opt && /^plan\/mockup\?/.test(url)) {
+      const source = /&source=1$/.test(url);
+      w.mockupReads = (w.mockupReads || 0) + (source ? 1 : 0);
+      return hold.then(() => ({ ok: true, status: 200, headers: new w.Headers({ 'Content-Type': `text/${source ? 'plain' : 'html'}; charset=utf-8` }),
+        text: () => Promise.resolve(source ? MOCK : '<p>Text</p>') }));
+    }
     if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
     const a = /\/preflight$/.test(url) ? w.preflight : { status: 200, text: 'done' };
@@ -250,4 +263,56 @@ test('the preview sits beside the decisions and the chat, Edit opens a decision,
   $(w, '#plan-file-dec-D-02').click();
   await settle();
   assert.equal($(w, '#plan-dec-2').getAttribute('aria-current'), 'step', 'Edit opens D-02 in stage 2');
+});
+
+// The Mockup control map card's rows, a row a control line of the newest mockup: its text and its chips.
+const ctlRows = (w) => Array.from(w.document.querySelectorAll('.plan-file-controls .plan-file-ctl'), (r) =>
+  [r.firstChild.textContent, Array.from(r.querySelectorAll('.chip'), (c) => c.textContent).join(' ')]);
+const MAPPED = { ...PLAN, mockups: [{ name: 'v1', sha256: 'a'.repeat(64) }], batch: mapped('M2-3', 'M5–6'),
+  decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] }] };
+
+// Bug it catches: stage 5 with no Mockup control map, the map before the decisions card, a control line missed or
+// mapped to the wrong issue, or a line in no issue's range shown with no "No issue" chip; or the lines counted in the
+// page the server cleans (which here has none) rather than in the mockup's source.
+test('the Mockup control map follows the decisions card, a row a control line with the @k whose range holds it', async () => {
+  const w = await page(MAPPED);
+  const card = $(w, '.plan-file-controls');
+  assert.equal(card.previousElementSibling, $(w, '.plan-file-decisions'), 'the map is right under the decisions card');
+  assert.equal(card.querySelector('.why-label').textContent, 'Mockup control map (verified MOCKUPCTL)');
+  assert.deepEqual(ctlRows(w), [['M2 h1 "Inbox"', '@2'], ['M3 button "Send now"', '@2'], ['M5 a "Help"', '@3'],
+    ['M6 div "Feed"', '@3'], ['M7 summary "More"', 'No issue']]);
+  assert.ok(card.querySelector('[data-line="7"] .chip').className.includes('warn'), 'No issue is a warn chip');
+});
+
+// Bug it catches: the map or the decisions kept from the first draw when the plan list gives a batch of another
+// revision and another choice (the timer's or Preflight's read of the list): the rows and the choice must be the new ones.
+test('after the plan list changes the batch and a decision, the next draw shows the new rows and the new choice', async () => {
+  const w = await page(MAPPED);
+  assert.equal($(w, '.plan-file-dec').textContent, 'D-01Store: Option openEdit');
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...MAPPED, planRev: 4, batch: mapped('M2', 'M3, M5-7'),
+    decisions: [{ ...MAPPED.decisions[0], chosen: 'B' }] }]) });
+  await preflight(w, 200, 'passes');  // its answer reads the plan list again and draws the page
+  assert.deepEqual(ctlRows(w), [['M2 h1 "Inbox"', '@2'], ['M3 button "Send now"', '@3'], ['M5 a "Help"', '@3'],
+    ['M6 div "Feed"', '@3'], ['M7 summary "More"', '@3']]);
+  assert.equal($(w, '.plan-file-dec').textContent, 'D-01Store: Option BEdit');
+  assert.equal(w.mockupReads, 1, 'the same mockup version is read once');
+});
+
+// Bug it catches: a map with no word while its mockup is still read (or rows of no mockup), and no redraw once it is read.
+test('the Mockup control map says "Reading the mockup" until the read ends, then draws its rows', async () => {
+  let done;
+  const w = await page(MAPPED, new Promise((r) => { done = r; }));
+  assert.equal($(w, '.plan-file-controls .board-from').textContent, 'Reading the mockup');
+  assert.equal(ctlRows(w).length, 0, 'no row before the mockup is read');
+  done();
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal($(w, '.plan-file-controls .board-from'), null, 'the line goes once the mockup is read');
+  assert.equal(ctlRows(w).length, 5);
+});
+
+// Bug it catches: a plan with no mockup shown as one still read, or with rows.
+test('the Mockup control map of a plan with no mockup says so and has no row', async () => {
+  const w = await page(PLAN);
+  assert.equal($(w, '.plan-file-controls .board-from').textContent, 'The plan has no mockup.');
+  assert.equal(ctlRows(w).length, 0);
 });

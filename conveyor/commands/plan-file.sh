@@ -41,13 +41,22 @@ pfbatch() { jq -cs "$PFOK"'if length == 1 and (.[0] | batchok) then .[0] else em
 PFARGMAX=131071 # the most bytes of one argument of a command on Linux (128 KiB with its end): pfplanissues()
 PFBATCHFORM='one JSON object {"plan": "<decision>", "mockup": "<mockup>", "issues": [{"title": "...", "body": "..."}, ...]} with 2 to 40 issues'
 # <batch json>: the ats (1 to N), a JSON array, of the batch's issues whose body has a `Mockup lines:` line outside
-# fenced blocks (mockuplined(), lib/issueform.sh), as planissues reads their ranges. The filing's journal (pfclaim()),
-# the plan list's preview (planbatch()) and its saved mockup (plansaved(), lib/planrun.sh) read the UI children here.
+# fenced blocks (mockuplined(), lib/issueform.sh), as planissues reads their ranges. The filing's journal (pfclaim())
+# and the plan list's saved mockup (plansaved(), lib/planrun.sh) read the UI children here; its preview (planbatch())
+# reads the same lines by pfuilines().
 pfuiats() {
   local bs=() k o=()
   mapfile -d '' bs < <(jq -j '.issues[] | .body, "\u0000"' <<<"$1") && [ "${#bs[@]}" = "$(jq '.issues | length' <<<"$1")" ] || return 1
   for k in "${!bs[@]}"; do ! mockuplined "${bs[k]}" || o+=("$((k + 1))"); done
   jq -cn '[$ARGS.positional[] | tonumber]' --args "${o[@]}"
+}
+# <batch json>: the `Mockup lines:` line of each of the batch's issues in order, as pfuiats() finds it (mockupline(),
+# lib/issueform.sh), a JSON array, null for a body with none. The plan list's preview (planbatch(), lib/planrun.sh)
+# reads them, so stage 5's Mockup control map reads each range from the engine's fence reader.
+pfuilines() {
+  local bs=() k u
+  mapfile -d '' bs < <(jq -j '.issues[] | .body, "\u0000"' <<<"$1") && [ "${#bs[@]}" = "$(jq '.issues | length' <<<"$1")" ] || return 1
+  for k in "${!bs[@]}"; do u=$(mockupline "${bs[k]}") || u=''; printf '%s\0' "$u"; done | jq -Rsc 'split("\u0000")[:-1] | map(if . == "" then null else . end)'
 }
 # <folder>: the ats of the UI children of the batch frozen in the folder, a JSON array: none when it has no mockup, else
 # each child (@2 to @N) pfuiats() gives. The journal's ui (pfclaim()) is written from it, on a resumed filing too.

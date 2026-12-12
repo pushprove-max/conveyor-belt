@@ -23,7 +23,9 @@ unfenced() { local t=${3//$'\r\n'/$'\n'}; python3 -I -S "$FENCES_PY" "$1" "$2" "
 # <body>: exit 0 when the body has a line that starts with `Mockup lines:` outside fenced blocks, as planissues reads
 # its ranges (mockupfile(), commands/parts.sh): a line in a fenced block is an example. Exit 1 when it has none, or when
 # the fence reader refuses the body (planissues refuses that body itself, heldcheck()).
-mockuplined() { local u; u=$(unfenced 0 "" "$1") && grep -q '^Mockup lines:' <<<"$u"; }
+mockuplined() { mockupline "$1" > /dev/null; }
+# <body>: prints the first such line (mockuplined()), whose ranges planissues reads; exit 1 with none.
+mockupline() { local u; u=$(unfenced 0 "" "$1") && grep -m 1 '^Mockup lines:' <<<"$u"; }
 # UNFENCED_WHY: the refusal of a body the fence reader does not read; %s is unfenced's refusal, which names the line.
 # Its Python twin, for the filing checks, is pylib/foreman/common.py UNFENCED_WHY.
 UNFENCED_WHY='Not run: the fence reader cannot read this body (%s), so its sections could not be checked. Change that line and file it again.'

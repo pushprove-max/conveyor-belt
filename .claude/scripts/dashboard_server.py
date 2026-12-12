@@ -61,7 +61,8 @@ admin's, from the page's own address only, and a launch answers 202 at once (das
 `GET /plan/mockup?repo=<repo>&id=<plan id>&name=<name>&sha256=<sha256>`, behind the login too, gives a plan's mockup
 for an iframe, only while the file's sha256 is the one asked for,
 written out again with only the tags, attributes and CSS an allowlist names (no script, event handler or outside URL),
-under a CSP of its own with `script-src 'none'` and `sandbox` (dashboard_server_plans.py). `GET /plan/mockup-seen?frame=<token>`
+under a CSP of its own with `script-src 'none'` and `sandbox` (dashboard_server_plans.py); with `&source=1`, its text as
+stored, as text/plain under the same CSP. `GET /plan/mockup-seen?frame=<token>`
 says whether that user's lab frame of the token was served its version.
 
 The login: users in dashboard-auth.json beside the ruling log (env CONVEYOR_DASHBOARD_AUTH), each with a name, a
