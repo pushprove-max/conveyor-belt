@@ -541,17 +541,22 @@
     s.effort = es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
     return s;
   }
+  function planStartText(d) {
+    const src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
+    const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
+    const message = src[2] && rec ? `From ${src[1]} ${rec}:\n\n${brief}` : brief;
+    return { src, rec, brief, message, length: Array.from(message).length };
+  }
   // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner, cap}), the planner's role and
   // planModels: {body: {cli, model, effort, message, usd?}}, or {error} when the brief is blank, a source's record is not
   // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, the cap typed is no cap (planCap), or the
   // planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>. With no cap
   // typed, the body has no usd: the host's default cap holds.
   function planStartBody(draft, role, planModels) {
-    const d = obj(draft) || {}, src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
-    const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
+    const d = obj(draft) || {}, { src, rec, brief, message, length } = planStartText(d);
     if (!brief) return { error: 'Write a brief before you start a plan.' };
     if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
-    const message = src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief, over = Array.from(message).length - PLAN_MESSAGE_MAX;
+    const over = length - PLAN_MESSAGE_MAX;
     if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
     const cap = planCap(d.cap);
     if (cap.error) return cap;
@@ -571,6 +576,7 @@
     const seat = obj(seat0) || {}, ro = planRoster(role, seat, planModels), model = typeof seat.model === 'string' ? seat.model.trim() : '';
     if (!seat.cli || !model) return { error: `Pick the ${name}'s CLI and model before you ${doing}.` };
     if (ro.cannot) return { error: `The ${name} cannot start: ${ro.cannot}.` };
+    if (!ro.models.includes(model)) return { error: `Pick a listed model for the ${name} before you ${doing}.` };
     if (!PLAN_MODEL.test(model)) return { error: 'A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.' };
     if (!ro.efforts.includes(seat.effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
     return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort: seat.effort } };
@@ -666,6 +672,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planCheckReview, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planCheckReview, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName, planTalk, planChat,
     planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

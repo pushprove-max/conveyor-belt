@@ -727,7 +727,7 @@ Click the title or **Open →** to read the plan at its current stage for free. 
 opens at the section you last read. **← Saved plans** keeps your search, filter and sort order. If the plan
 disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 Click **+ New plan** or, on an empty
-list, **New plan** for a blank brief. Neither button starts a run. If the read fails, click **Retry list**.
+list, **New plan** to open the project's draft. Neither button starts a run. If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
 
 The five buttons show the spend on **Brief**, the choices made on **Decisions**, the version on **Mockup**,
@@ -753,56 +753,41 @@ names no mockup and no issue has a `Mockup lines:` line. **Decisions** gets a ti
 or more that the Board can read, and each decision it saved has a choice, also a second copy of a decision that the
 Board does not show. A decision saved under the name `plan` or `batch` does not count. A click does not mark a stage done: it only moves
 you to that stage, so that stage shows its number until you leave it. Plan shows one project at a time. Use the steering bar to pick
-the project. Each project keeps its own stage, the plan you opened and its Start plan draft when you change to another
+the project. Each project keeps its own stage, the plan you opened and its new plan draft when you change to another
 project.
 
-For a new plan, **Start plan** is the first stage. Pick the source: **New prompt**, **GitHub issue**, **Research report** or
+In **New plan**, pick **New prompt**, **GitHub issue**, **Research report** or
 **Foreman note**. Each source is a card with a badge: "Empty brief" for **New prompt**, and the count of open issues,
-reports or notes for the others. The badge says "not read" until the Board has read that list. For a source other than **New prompt**, pick the record in **Select record**: the open issues of the
+reports or notes for the others. The badge says "not read" until the Board has read that list. For a source other than **New prompt**, pick the record in **Pick a record**: the open issues of the
 project, the reports in `reports/` of its research lane (but its `reports/INDEX.md`), or the notes of its Foreman. A
 pick puts a brief for that record in the brief box. The planner cannot read the issue or the report, so the brief of an
 issue has the first paragraph of its body, and the brief of a report has its line in `reports/INDEX.md`. If the Board has not read the list yet, or the list is empty, a line says so in place of the
-menu. When the Board reads a new list (an issue closed, a report or a note added), the menu shows it. When you change the source, the record is empty again. Then write or change the brief. Pick the CLI, model and effort of the **Planner** seat,
-the **Judge** seat and each reviewer row. The **Enabled** box turns the Judge on or off. Each reviewer row has a box
-that turns it on or off, and a chip: **Same family** when the reviewer's model is of the planner's family,
-**Other family** when it is not, and **Unknown family** when the Board cannot tell. The Board knows a model by the
-word `claude`, `gpt`, `gemini`, `deepseek` or `qwen` in its name, or by its CLI for Claude and Codex. For example,
-the OpenCode model `deepseek/deepseek-r1` is of the DeepSeek family. The
-Judge seat shows the estimate of the Judge. Under the reviewer rows, the stage shows the estimate of the reviewers
-that are on and the two estimates together. A seat on a model that this host has not used for a review yet has no
-estimate. **+ Add reviewer** adds a row, up
-to the most reviewers a review takes (6). These are the same reviewers and Judge that **Review** shows: a change
-in one stage shows in the other. For Claude and Codex, the list has only the models that a plan can run on. For another CLI, the list
-has the models of the CLI from the Rules tab, then **Other…** to type a name. A model that the list does not have
-shows "(not listed)". Each model shows the name that the project's model prices give it. When they give none, it
-shows the name that the model prices of another project on the Board give it, or its id when no project names it. A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
-model that a plan does not run on. When you change the CLI, the seat keeps its effort if the new CLI takes it. The
-**Planner** seat runs the plan. At the right of its name, the seat shows the price of its model in dollars per 1M input and output
+menu. The count below **What should change?** updates as you type. The limit is 20,000 characters including the source line.
+**← Saved plans** keeps your draft. **Discard draft** clears it. Both take you back to the filtered list.
+
+Pick the planner's CLI, model and effort from the lists on the host. When you change the model, the seat keeps
+its effort if the new model takes it.
+The **Planner** seat runs the plan. Beside its name, the seat shows the price of its model in dollars per 1M input and output
 tokens, as **Model prices** on the Rules tab gives it, for example `$5 / $25 per 1M`. A model with no price shows
 "No price (not listed)". A Claude planner uses the default login, or an account in the host file's `accounts`,
 that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
-Claude usage limit as the cards." under the planner. Then **Start plan** is refused while the usage guard holds back
+Claude usage limit as the cards." under the planner. Then **Check & start** is refused while the usage guard holds back
 the cards. Through a Claude proxy, the planner uses the builder's account, and the plan shows no such line. The chat's `/review` runs on
-the reviewer rows that are on, and on the **Judge** seat while **Enabled** is on. While **Review** is locked, `/review` does nothing, and the chat tells you
+the reviewer rows that are on, and on the Judge seat while **Judge** is on. While **Review** is locked, `/review` does nothing, and the chat tells you
 which stage is not done.
 
-Type a cap in dollars in **Budget cap ($)**, and the chip **Budget cap: $<cap>** shows the cap that **Start plan**
-sends, with 2 decimals or more. The cap and **Start plan** are under the brief. With no cap typed, the
-plan has the default cap of the build machine.
+**Plan cap in dollars** starts at $5. Enter $0.0001 to $999999.999999 with up to 6 decimals. Clear the field to use
+the build machine's default. Late costs can exceed the cap.
 
-The chip **Grounding: &lt;state&gt;** beside the cap chip shows the grounding state of the plan in view: **pending**,
-**running**, **complete** or **failed**. With no plan in view it shows **pending**. Under the start card, a strip shows
-the 4 grounding steps. Step 1, **1. Sync read-only worktree**, is blue while the plan's run grounds.
+Click **Check & start** to check the full brief, seat and cap. The estimate beside the button is the mean cost
+of a run in the project list. If the list has no priced run, the Board shows **No estimate**.
+Click **Confirm and run** to start. The grounding strip shows the steps the planner takes before it answers.
 
-**Start plan** shows its estimate, as in **Start plan (est. ~$0.16)**: the mean cost of a run of the project's plans
-in the plan list. With no priced run it shows **Start plan (no estimate)**.
-
-**Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, a cap that is not a number
-of dollars from 0.0001, and a brief that is too long when the source's line is added to it. The refusal tells you how many
+The Board refuses a blank brief, a source with no record, an invalid cap or a brief over the limit. The refusal tells you how many
 characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text. The stages show no plan until the Board reads the plan
 list again, and then they show the new plan on the **Decisions** stage. Click **Saved plans** to return to the list.
 **Previous stage** on **Decisions** also returns to the list. **Brief** shows the amount spent.
-Click it to read the original brief. At the cap, **New plan** opens a blank brief with a new budget.
+Click it to read the original brief. At the cap, **New plan** opens the project's draft.
 After a review fails or stops, **Check reviewers** opens the review seats.
 
 **Retry last turn** runs an unanswered turn again on the same plan. You pay for the new run.
@@ -907,9 +892,8 @@ versions, and makes the list again each time you pick a different pair. If it ca
 after the Board reads the plan again.
 
 **Review** is the fourth stage. Pick 1 to 6 reviewers, and a lens for each one. **+ Add reviewer** stops at 6,
-and **Remove** stops at 1. These are the reviewer rows of **Start plan**: each has its own CLI, model and effort, its
-box that turns it on or off, and its family chip. Only the reviewers that are on run. The **Judge** is the Judge seat
-of **Start plan**, and you can change it here. The Judge is not one of the reviewers, and you can turn it off. The stage shows the estimate for the reviewers and the estimate
+and **Remove** stops at 1. Each row has a CLI, model, effort and a chip that compares the model family with the planner's.
+Only the reviewers that are on run. You can turn off the **Judge** separately. The stage shows the estimate for the reviewers and the estimate
 for the Judge apart. Each seat costs about what a review seat on its CLI, model and effort cost on this host until
 now. A seat on a model that this host has not used for a review yet has no estimate. The button shows the two
 estimates added, as in **Review plan (~$0.76)**, and **Review plan (no estimate)** when a seat has none. **Review plan** asks you to
@@ -996,12 +980,16 @@ on from the first step that is not done. If the filing command ended before the 
 on with the filing** goes on. A filed issue shows **Hold not confirmed yet** until the filing holds it and takes its
 built label off.
 
-Each stage has the plan chat below it, then **Previous stage** and **Next stage**. On **Issues**, the chat is under the box and the cards, the full width of the page. Each plan has its own chat: when you open another plan, the chat shows only
-what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter. Check the message and cost, then click **Confirm and run**. While the planner still writes its answer, or with no plan in view, the question is not sent: it stays in the input, and the chat says why. When the server
-refuses the question, it goes back to the input, above any text that you typed after you sent it, and the chat shows why. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
+Click **Chat** in a saved plan to read its conversation. **Close** returns to the section without sending.
+**Decisions**, **Mockup**, **Review** and **Issues** close chat and open that section.
+Each plan keeps its own unsent text. You can change the planner for the next message.
+Click **Check & send** or press Enter. Check the message, seat and spend before you click **Confirm and run**.
+The Board clears the message only when the host accepts it. Any later typing stays in the box.
+If the host refuses the message, the chat shows why. You can read the answer as the planner writes it.
+**Stop** asks you to confirm in the
 dialog, as **Stop run** does, a stop of the run of the plan in view. Each message shows its time. A planner's answer
 also shows a chip with the cost of its run, for example `$0.08`. An answer that a plan saved before the Board recorded
-this cost shows no chip. **Minimize** hides the chat log and the command buttons, and **Expand chat** shows them again.
+this cost shows no chip. The Board reads the saved conversation again when the turn ends.
 When the input has one line, or shows a message that ArrowUp put in it, ArrowUp and ArrowDown go through the last 50 messages that you sent from this page. After
 the newest message, ArrowDown gives back the text that you typed before. The chat takes these commands. Type `/help` to
 see them. A command button below the chat keeps the text that you typed and did not send:
@@ -1016,7 +1004,7 @@ see them. A command button below the chat keeps the text that you typed and did 
   **File** is off, `/file` tells you why and does nothing.
 - `/stop` asks you to confirm a stop of the run of the plan in view. It never stops a run of another plan. With no
   run of the plan in view, it asks you to confirm a stop of its review round that runs. With neither, the chat says so.
-- `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. With a plan in view, the next
+- `/model <cli> <model> <effort>` changes the planner for this plan. The next
   question that you send to it runs on this seat, and the plan keeps it for its next turns. The CLI, model and effort must
   each be one that the seat's lists have, in full. Otherwise the chat says what is wrong and changes nothing. A new
   seat cancels the action that waits for you to confirm it.

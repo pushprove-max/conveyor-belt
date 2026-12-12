@@ -66,16 +66,16 @@ async function chat(w, v) {
 }
 const lastLine = (w) => Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg')).pop();
 const barText = (w) => $(w, '#plan-bar').textContent;
-const seat = (w) => ['cli', 'model', 'effort'].map((k) => $(w, `#plan-planner-${k}`).value).join(' ');
+const seat = (w) => $(w, '#plan-chat-model').value + ' ' + $(w, '#plan-chat-effort').value;
 const pressed = (w) => Array.from(w.document.querySelectorAll('.opt-card[aria-pressed="true"]'), (b) => b.dataset.opt);
 const chosenCol = (w) => Array.from(w.document.querySelectorAll('.cmp-table .chosen-cell'), (c) => c.textContent);
 const alt = (w, n, target = w.document.body) => key(w, '¡', target, { altKey: true, code: `Digit${n}` });  // key: what a layout types; code: the place
 const stale = (w) => /Review stale/.test($(w, '.plan-decisions').textContent);
 
 // Bug it catches: /model matching a CLI, model or effort by its start (cod, gpt-6.2, lo), or putting a default in
-// for one, so the Planner runs a model the owner never named; and an armed start kept on the seat it was armed on.
+// for one, so the Planner runs a model the owner never named.
 test('/model takes only a whole listed CLI, model and effort, and clears the armed action', async () => {
-  const w = await page([]);
+  const w = await page();
   const was = seat(w);
   for (const [line, why] of [['/model codex gpt-6.2-sol', /Type \/model <cli> <model> <effort>/], ['/model cod gpt-6.2-sol low', /Unknown CLI "cod"/],
     ['/model codex gpt-6.2 low', /Model "gpt-6.2" is not listed for codex\. Listed: gpt-6\.2-sol/], ['/model codex gpt-6.2-sol lo', /Effort "lo" is not one/]]) {
@@ -84,13 +84,13 @@ test('/model takes only a whole listed CLI, model and effort, and clears the arm
     assert.match(lastLine(w).textContent, why, line);
     assert.equal(seat(w), was, `${line}: the seat is not changed`);
   }
-  const f = $(w, '#plan-brief');
+  const f = $(w, '#plan-chat-input');
   f.value = 'Plan it'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
-  $(w, '#plan-start').click();
-  assert.ok($(w, '#plan-confirm'), 'a start is armed');
+  key(w, 'Enter', f);
+  assert.ok($(w, '#plan-confirm'), 'a message is armed');
   await chat(w, '/model codex gpt-6.2-sol low');
   assert.equal(seat(w), 'codex gpt-6.2-sol low');
-  assert.ok(!$(w, '#plan-confirm'), 'the start armed on the old seat is gone');
+  assert.ok(!$(w, '#plan-confirm'), 'the message armed on the old seat is gone');
 });
 
 // Bug it catches: a slash command the console does not know sent to the planner as a turn (or a /model look-alike
@@ -123,7 +123,10 @@ test('plain text is a planner turn sent after confirmation, its answer read into
   input.value = q;
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.ok(!$(w, '#plan-confirm'), 'an edit must discard the pending message');
-  key(w, 'Enter', input);
+  const send = $(w, '#plan-chat-form button');
+  assert.equal(send.textContent, 'Check & send');
+  send.click();
+  assert.match($(w, 'dialog.plan-confirm').textContent, /Final cost unknown.*\$0\.12.*\$5\.00/);
   assert.match($(w, 'dialog.plan-confirm').textContent, /planrun.sh:29/);
   assert.equal(w.planPosts.length, 0);
   const confirm = $(w, '#plan-confirm');
@@ -143,10 +146,12 @@ test('plain text is a planner turn sent after confirmation, its answer read into
   assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 1\):Stop plan 0123456789ab, run 2/);
   assert.equal(w.planPosts.length, 1, 'Stop only arms');
   $(w, '#plan-cancel').click();
+  const before = w.talkAsks.length;
   w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 10, more: false };
   later(w); await settle(); await settle();
   assert.match(w.logAsks.pop(), /cursor=9$/, 'the next read starts where the last ended');
   assert.ok(!$(w, '#plan-chat-stop'), 'Stop goes once the run ends');
+  assert.equal(w.talkAsks.length, before + 1, 'the end of the turn reads saved talk even with a stale list');
 });
 
 // Issue 3237 (C5). Bug it catches: a line sent while the planner still writes went from the field into the chat as a
@@ -579,7 +584,7 @@ test('a saved-talk read that failed is asked for again at the next draw, its err
 // on every stage (stages 1 to 4 had it above, so the Board's default view, stage 1, did not match the mockup).
 test('the chat console shows on stages 1 to 5 above the foot, with no inline style, and draws typed text as text', async () => {
   const all = { decision: true, filed: true, mockup: true, review: true };
-  const w = await page([{ ...PLAN, model: '<img src=x>', saved: all }]);
+  const w = await page([{ ...PLAN, title: '<img src=x>', saved: all }]);
   for (const n of [1, 2, 3, 4, 5]) {
     $(w, `#plan-stage-${n}`).click();
     assert.ok($(w, `.plan-stage[data-stage="${n}"]`) && $(w, '#plan-chat #plan-chat-input'), `stage ${n}`);
@@ -666,7 +671,8 @@ test('a running plan opened while another plan\'s run is followed has its own lo
 // caret was.
 test('a timed list read keeps the caret where it was in the brief and in the chat draft', async () => {
   const w = await page([{ ...PLAN, state: 'running', run: 2 }]);
-  for (const id of ['#plan-brief', '#plan-chat-input']) {
+  $(w, '#plan-show-chat').click();
+  for (const id of ['#plan-chat-input', '#plan-brief']) {
     if (id === '#plan-brief') {
       $(w, '#plan-back').click();
       $(w, '#plan-new').click();
@@ -683,19 +689,41 @@ test('a timed list read keeps the caret where it was in the brief and in the cha
   }
 });
 
-// Issue 3222 (M1666-1709). Bug it catches: no Minimize, a Minimize that left the log or the quick chips on the page,
-// or an Expand chat that did not bring them back.
-test('Minimize hides the chat log and the quick chips, and Expand chat shows them again', async () => {
+test('Close and section links leave chat without sending, and a refused reseated turn keeps later typing', async () => {
   const w = await page();
-  const shown = () => [$(w, '#plan-chat-log').hidden, $(w, '#plan-chat .cli-quick').hidden];
-  assert.deepEqual(shown(), [false, false]);
-  $(w, '#plan-chat-toggle').click();
-  assert.deepEqual(shown(), [true, true]);
-  assert.equal($(w, '#plan-chat-toggle').textContent, 'Expand chat');
-  assert.equal($(w, '#plan-chat-toggle').getAttribute('aria-expanded'), 'false');
-  $(w, '#plan-chat-toggle').click();
-  assert.deepEqual(shown(), [false, false]);
-  assert.equal($(w, '#plan-chat-toggle').textContent, 'Minimize');
+  for (const label of ['Close', 'Decisions', 'Mockup', 'Review', 'Issues']) {
+    $(w, '#plan-show-chat').click();
+    assert.ok($(w, '#plan-chat').open);
+    [...w.document.querySelectorAll('#plan-chat button')].find((b) => b.textContent === label).click();
+    assert.ok(!$(w, '#plan-chat').open);
+    if (label !== 'Close') assert.ok($(w, '[aria-current="step"]').textContent.includes(label));
+  }
+  $(w, '#plan-show-chat').click();
+  for (const [id, label] of [['model', 'Codex · gpt-6.2-sol'], ['effort', 'high']]) {
+    const menu = $(w, '#plan-chat-' + id);
+    menu.value = [...menu.options].find((o) => o.textContent === label).value;
+    menu.dispatchEvent(new w.Event('change', { bubbles: true }));
+  }
+  const type = (value) => {
+    const f = $(w, '#plan-chat-input');
+    f.value = value; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  };
+  type('Keep the clear action visible.');
+  $(w, '#plan-chat-form button').click();
+  assert.deepEqual(w.planPosts, []);
+  assert.match($(w, 'dialog.plan-confirm').textContent, /codex · gpt-6\.2-sol · high.*Final cost unknown/s);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; }), fetch = w.fetch;
+  w.fetch = (url, opt) => opt && url.endsWith('/step') ? gate.then(() => fetch(url, opt)) : fetch(url, opt);
+  w.stepAnswer = [409, 'Plan changed'];
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-chat-input').value, 'Keep the clear action visible.');
+  type('Later typing');
+  release(); await settle(); await settle();
+  assert.deepEqual(w.planPosts[0].body.seat, { cli: 'codex', model: 'gpt-6.2-sol', effort: 'high' });
+  assert.match(lastLine(w).textContent, /Plan changed/);
+  assert.equal($(w, '#plan-chat-input').value, 'Later typing');
 });
 
 // Issue 3222 (M1713-1738). Bug it catches: ArrowUp in the chat input that did not walk back through the lines sent

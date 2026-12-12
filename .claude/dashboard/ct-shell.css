@@ -350,14 +350,11 @@ button, input { font: inherit; color: inherit; }
   .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 10px; }
   .plan-resume-row .btn { padding-inline: 7px; }
 }
-/* Plan's Start plan (stage 1): the source cards in a row of 4 (2 on a narrow window), each its name and count badge
-   on one line; the Planner and Judge beside the reviewer rows (one column on a narrow window), and the one bar of the
-   page for live targets, confirmation and the last answer. */
+/* New plan's sources, planner and cap. Review has its own seats. */
 .plan-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .plan-sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
 .plan-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1); text-align: left; }
 .plan-source[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); font-weight: 700; }
-.plan-start-seats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: var(--sp-3); align-items: start; }
 .plan-cap { width: 10ch; }
 .plan-ground-steps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); }
@@ -384,7 +381,7 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .plan-name-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plan-confirm [role="alert"] { color: var(--bad); }
 .plan-confirm [role="alert"]:empty { display: none; }
-@media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } .plan-start-seats { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Plan's Decisions (stage 2, parts/plan-decisions.js): the decisions' checklist rail beside the one in view, its 2 to 4
    option cards in a row (one a row on a narrow window), the one picked marked as Setup's starter card is, and the
    comparison table with the picked option's column marked. */
@@ -433,10 +430,11 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .cmp-table th, .cmp-table td { padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); text-align: left; vertical-align: top; }
 .cmp-table .chosen-cell { background: var(--ok-bg); font-weight: 700; }
 .plan-dec-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-/* Plan's chat console (parts/plan-chat.js), below every stage: a terminal-like log that scrolls on its own, the quick
-   commands, and the line to type in after its > mark. */
-.cli-console { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border);
-  border-radius: var(--radius-sm); background: var(--surface-2); }
+/* Plan chat keeps the live log in the dialog. */
+dialog.plan-chat:not([open]) { display: none; }
+dialog.plan-chat { padding: 18px; gap: 14px; overflow: auto; overflow-wrap: anywhere; }
+.plan-chat .cli-log { max-height: 42vh; flex-shrink: 0; }
+.plan-chat .cli-title { flex: 1; font-family: inherit; }
 .cli-head, .cli-quick, .cli-msg-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .cli-title { font-family: var(--mono); }
 .cli-log { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 20rem; overflow-y: auto; }

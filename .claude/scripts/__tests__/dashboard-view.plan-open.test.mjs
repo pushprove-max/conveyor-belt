@@ -16,6 +16,10 @@ const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.reso
 // shows the plan of the id the POST returned.
 test('Start plan opens the plan the server says it started, not the list\'s newest', async () => {
   const d = full();
+  const rules = d.panels.rules.data;
+  rules.repo = 'Workshop';
+  rules.repos = ['Workshop', 'Studio'];
+  rules.others = { Studio: { repo: 'Studio' } };
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch, started = { ...PLAN, id: 'fedcba987654' };
   w.plansReply = reply([PLAN]);
@@ -29,10 +33,25 @@ test('Start plan opens the plan the server says it started, not the list\'s newe
   deliver(w, d);
   await settle(); await settle();
   $(w, '#plan-new').click();
+  const choose = (id, label) => {
+    const menu = $(w, id);
+    menu.value = [...menu.options].find((o) => o.textContent === label).value;
+    menu.dispatchEvent(new w.Event('change', { bubbles: true }));
+  };
+  choose('#plan-project', 'Studio');
+  await settle(); await settle();
+  assert.equal($(w, '#plan-brief').value, '', 'the other project has its own form');
+  choose('#plan-project', 'Workshop');
+  await settle(); await settle();
+  choose('#plan-planner-model', 'Claude · claude-opus-5-5');
+  choose('#plan-planner-effort', 'medium');
   const brief = $(w, '#plan-brief');
   brief.value = 'Add a retry list';
   brief.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal($(w, '#plan-start').textContent, 'Check & start');
   $(w, '#plan-start').click();
+  assert.match($(w, 'dialog.plan-confirm').textContent, /Workshop.*claude-opus-5-5 · medium.*Add a retry list.*\$5\.00/s);
+  assert.deepEqual(w.planPosts, []);
   $(w, '#plan-confirm').click();
   await settle(); await settle();
   assert.deepEqual(w.planPosts, ['api/plans']);
@@ -74,7 +93,7 @@ test('a plan opened from Saved plans shows its own chat, not the plan in view be
   assert.match(log(w), /Keep the queue in files\./);
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${OLDER.id}`).click();
-  assert.match($(w, '#plan-chat .cli-title').textContent, /plan ba9876543210/);
+  assert.match($(w, '#plan-chat .cli-title').textContent, /Plan chat · Plan ba9876543210/);
   assert.doesNotMatch(log(w), /Where is the queue kept|Keep the queue in files/, 'the newest plan\'s talk is not under the older plan');
   $(w, '#plan-prev').click();
   $(w, `#plan-resume-${PLAN.id}`).click();
@@ -162,7 +181,7 @@ test('a new snapshot redraws the record menu while Plan stays open, and keeps th
   d2.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 42, title: 'Flaky lock test', labels: [] }] };
   next(w, d2);
   await settle(); await settle();
-  assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Choose a record…', '#42 Flaky lock test'], 'issue 41 closed, 42 opened');
+  assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Pick a record', '#42 Flaky lock test'], 'issue 41 closed, 42 opened');
   assert.equal($(w, '#plan-brief').value, 'Half a brief');
 });
 
@@ -308,7 +327,7 @@ test('Retry list reads rows again after failure, never reporting an empty projec
   assert.match($(w, '.plan-resume').textContent, /Read only/);
   assert.ok($(w, '#plan-new').disabled);
   $(w, `#plan-resume-${DECIDED.id}`).click();
-  // Read-only members can still navigate decisions and minimize chat.
+  // Read-only members can still navigate decisions and close chat.
   assert.ok($(w, '#plan-chat-input').disabled);
   $(w, '#plan-dec-2').click();
   assert.equal($(w, '#plan-dec-2').getAttribute('aria-current'), 'step');
@@ -316,8 +335,10 @@ test('Retry list reads rows again after failure, never reporting an empty projec
   $(w, '#plan-dec-1').click();
   $(w, '#plan-dec-next').click();
   assert.equal($(w, '#plan-dec-2').getAttribute('aria-current'), 'step');
+  $(w, '#plan-show-chat').click();
+  assert.ok($(w, '#plan-chat').open);
   $(w, '#plan-chat-toggle').click();
-  assert.equal($(w, '#plan-chat-toggle').getAttribute('aria-expanded'), 'false');
+  assert.ok(!$(w, '#plan-chat').open);
 });
 
 // Bug it catches: the page had no timer of its own, so a running plan, review or filing showed old data for 30 to 45
@@ -477,11 +498,11 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
   const duplicate = () => $(w, `#plan-copy-${p.id}`).click();
   for (const action of ['close', 'cancel']) {
     duplicate();
-    assert.equal($(w, 'dialog strong').textContent, title);
-    assert.equal($(w, 'dialog input').value, title + ' (copy)');
-    assert.match($(w, 'dialog').textContent, /Drafts, reviews and issues stay here/);
+    assert.equal($(w, 'dialog[open] strong').textContent, title);
+    assert.equal($(w, 'dialog[open] input').value, title + ' (copy)');
+    assert.match($(w, 'dialog[open]').textContent, /Drafts, reviews and issues stay here/);
     $(w, `#plan-${action}`).click();
-    assert.equal(w.document.querySelector('dialog'), null);
+    assert.equal(w.document.querySelector('dialog[open]'), null);
   }
   assert.deepEqual(posts, []);
   $(w, '#plan-back').click();

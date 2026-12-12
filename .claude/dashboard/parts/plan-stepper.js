@@ -149,5 +149,5 @@
     box.hidden = !box.childElementCount;
     return box;
   }
-  window.PLAN_STEPPER = { bar, showConfirmation, countsOf, el, nameOf, titleOf, spendOf, nav, missing, chatText, reviewText };
+  window.PLAN_STEPPER = { sections, bar, showConfirmation, countsOf, el, nameOf, titleOf, spendOf, nav, missing, chatText, reviewText };
 })();

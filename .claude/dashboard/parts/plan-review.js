@@ -94,7 +94,7 @@
     const rev = r.seats.filter((s) => s.role === 'reviewer');
     return { of: rev.length, ok: rev.filter((s) => s.status === 'ok').length };
   }
-  // The draft's one seat state, which Start plan and Review plan both draw (the mockup's M1801-1822): the reviewers
+  // The draft's Review seats: the reviewers
   // ({lens, seat: {cli, model, effort, other} or null until a drawing (rowEl, armOf with keep) fills it from the
   // Reviewer role, on: false for a row turned off}) and whether the Judge runs (the Judge's seat is the draft's judge).
   function seatsOf(dr) {
@@ -277,7 +277,7 @@
   // An edit of the draft's seats by fn (false: it changed nothing): the action armed in the bar is dropped and the page
   // drawn again, as an edit of a Start plan seat does: Confirm and run never sends seats that are no longer shown.
   const editOf = (api) => (fn) => { if (fn() === false) return false; api.dr.armed = null; api.dr.note = null; api.paint(); return true; };
-  // Reviewer row i of the draft's seats st (seatsOf), as Start plan and Review plan both draw it (M1810-1818): its
+  // Reviewer row i of the draft's seats st (seatsOf): its
   // checkbox (on), its seat menus (api.seatEl, which gives the row its seat) and its family chip against the seat of
   // planner (CT_SHELL.planFamily).
   function rowEl(h, ctx, api, st, i, planner) {

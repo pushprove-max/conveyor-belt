@@ -143,6 +143,8 @@ test('planArmedLive and planStartBody: a start is bound to the newest plan; a so
   assert.match(CT.planStartBody({ source: 'issue', record: ' ', brief: 'x', planner }, ROLE).error, /Name the GitHub issue/);
   assert.deepEqual(plain(CT.planStartBody({ source: 'issue', record: '#12', brief: 'x', planner }, ROLE).body),
     { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', message: 'From GitHub issue #12:\n\nx' });
+  // A cached custom model must not start a paid plan after it leaves the host roster.
+  assert.match(CT.planStartBody({ brief: 'x', planner: { ...planner, model: 'prov/gone', other: true } }, ROLE).error, /listed model/);
 });
 
 // Bug it catches: a source's records read from another project (the Rules part of the project steered, or a Foreman
