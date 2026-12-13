@@ -330,17 +330,23 @@ class SubagentModel(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-        os.environ.update(HOME=self.tmp.name, XDG_DATA_HOME=self.tmp.name,
+        os.environ.pop("CONVEYOR_OPENCODE_PLUGINS", None)
+        os.environ.update(HOME=self.tmp.name, XDG_DATA_HOME=self.tmp.name, XDG_CONFIG_HOME=self.tmp.name,
                           CONVEYOR_AGY_HOOKS=self.tmp.name + "/hooks.json")
 
     def test_codex_hooks(self):
-        """Setup missed Codex, and repeated installs must keep other handlers without doubling ours."""
+        """Setup missed interactive OpenCode. Installing both twice must preserve other handlers."""
+        oc = Path(self.tmp.name, "opencode")
         folder = Path(self.tmp.name, ".codex")
         os.environ["CODEX_HOME"] = str(folder)
         os.environ.pop("CONVEYOR_CODEX_HOOKS", None)
         with mock.patch.object(main.shutil, "which", return_value=None):
             self.assertEqual(self.setup(...)[0], 0)
             self.assertFalse(folder.exists())
+            self.assertFalse(oc.exists())
+        oc.mkdir()
+        plugins = oc / "custom"
+        os.environ["CONVEYOR_OPENCODE_PLUGINS"] = str(plugins)
         folder.mkdir()
         hooks = folder / "custom.json"
         os.environ["CONVEYOR_CODEX_HOOKS"] = str(hooks)
@@ -349,6 +355,9 @@ class SubagentModel(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(self.setup(...)[0], 0)
         launcher = Path(self.tmp.name, "conveyor/codex-hook.sh")
+        self.assertTrue(os.access(launcher.with_name("opencode-hook.sh"), os.X_OK))
+        self.assertEqual((plugins / "conveyor-foreman.js").read_bytes(),
+                         (Path(__file__).resolve().parents[4] / "hooks/opencode-foreman.js").read_bytes())
         self.assertTrue(os.access(launcher, os.X_OK))
         config = json.loads(hooks.read_text())
         self.assertTrue(config["keep"])

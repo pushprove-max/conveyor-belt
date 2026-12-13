@@ -24,6 +24,7 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   is not set. For interactive Antigravity, when agy is on PATH or ~/.gemini/config exists, setup installs
   agy-hook.sh beside the foreman.sh launcher and registers the conveyor group in ~/.gemini/config/hooks.json.
   For interactive Codex it installs codex-hook.sh and merges the five events into CODEX_HOME/hooks.json.
+  For interactive OpenCode it installs opencode-hook.sh and the Foreman plugin in OpenCode's plugins folder.
 launch [--cli <name>] [--new] (`conveyor.sh foreman`): only Claude starts in the main checkout.
   Claude gets CONVEYOR_FOREMAN=1, uses those settings and resumes the marked
   session (`--resume <id>`) when its holder is gone and its transcript exists. With --new, Claude starts fresh.
@@ -173,7 +174,7 @@ def setup(_args):
         return 1
     if not _settings(fd, pct, sub) or _local(main, pct, sub) != 0:
         return 1
-    if not _agy_hooks(common._home()) or not _codex_hooks():
+    if not _agy_hooks(common._home()) or not _codex_hooks() or not _opencode_plugin():
         return 1
     run.out(f"foreman: wrote the launcher's settings {fd}/settings.json, for {common.NAME}, watching {len(m)} record(s) "
             f"of {common.HOSTF}, this project's own or its group's ({n}), and no other; start it with /conveyor-belt:foreman "
@@ -199,6 +200,27 @@ def _agy_entries(groups, launcher):
         for event in ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
     }
     return True
+
+
+def _opencode_plugin():
+    folder = os.path.join(common._env("XDG_CONFIG_HOME", common._home() + "/.config"), "opencode")
+    if not os.path.isdir(folder) and not shutil.which("opencode"):
+        return True
+    _, error = common_claim.opencode_hook_launcher()
+    if error:
+        _err(error)
+        return False
+    plugins = common._env("CONVEYOR_OPENCODE_PLUGINS", os.path.join(folder, "plugins"))
+    path = os.path.join(plugins, "conveyor-foreman.js")
+    try:
+        with open(os.path.join(os.path.dirname(common.CODE), "hooks", "opencode-foreman.js"), encoding="utf-8") as f:
+            os.makedirs(plugins, exist_ok=True)
+            if writeatomic(path, f.read()):
+                return True
+    except OSError as exc:
+        _err(str(exc))
+    _err(f"foreman: could not write {path}")
+    return False
 
 
 def _codex_hooks():
@@ -649,7 +671,7 @@ def _words(raw):
         if isinstance(p, str):
             said.append(gsub(gsub(p.translate(low), r"^\s+|[\s.!]+$", ""), r"\s+", " "))
     run.WORDS = "\n".join(said) not in ("start your role", "you are the foreman")
-    if not re.fullmatch(r"[A-Za-z0-9-]+", run.SID):
+    if not step.valid_id(run.SID):
         return False
     wd = run.field("cwd")
     if wd:
@@ -665,10 +687,10 @@ def _usage(argv):
     """The check of the command and its arguments: 2, said, when they are wrong; note runs note.sh in this process's
     place. None when the command goes on."""
     cmd = argv[0] if argv else ""
-    if cmd == "off" and (len(argv) > 2 or len(argv) == 2 and not re.fullmatch(r"[A-Za-z0-9-]+", argv[1])):
+    if cmd == "off" and (len(argv) > 2 or len(argv) == 2 and not step.valid_id(argv[1])):
         _err("usage: foreman.sh off [session id]")
         return 2
-    if cmd == "claim" and (len(argv) not in (2, 3) or any(not re.fullmatch(r"[A-Za-z0-9-]+", s) for s in argv[1:])):
+    if cmd == "claim" and (len(argv) not in (2, 3) or any(not step.valid_id(s) for s in argv[1:])):
         _err("usage: foreman.sh claim <session id> [observed holder]")
         return 2
     if cmd == "ask" and (len(argv) < 3 or not re.fullmatch(r"[A-Za-z0-9._-]+", argv[1])):

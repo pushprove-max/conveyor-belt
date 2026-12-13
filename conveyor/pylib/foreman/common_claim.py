@@ -80,6 +80,10 @@ def codex_hook_launcher():
     return _hook_launcher("codex-hook.sh", "echo '{}'\n")
 
 
+def opencode_hook_launcher():
+    return _hook_launcher("opencode-hook.sh", "")
+
+
 def _hook_launcher(name, fallback):
     path = os.path.join(os.path.dirname(launcher_path()), name)
     text = r'''#!/usr/bin/env bash

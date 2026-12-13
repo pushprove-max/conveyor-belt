@@ -15,7 +15,7 @@ import time
 
 from ..snapshot.jqv import opt, timegm, tostring
 from ..snapshot.timesplan import bashq
-from . import common, common_claim, run
+from . import common, common_claim, run, step
 from .common_claim import claim, claim_, claude_rec, told
 from .context import context
 
@@ -212,7 +212,7 @@ def start_():
         return common.locked(told, sid)
     if fastlane():
         return 0
-    if (src == "startup" and re.fullmatch(r"[A-Za-z0-9-]+", sid) and not os.environ.get("CONVEYOR_CARD")
+    if (src == "startup" and step.valid_id(sid) and not os.environ.get("CONVEYOR_CARD")
             and not os.environ.get("CONVEYOR_LANE") and inmain()):
         return auto()
     return 0

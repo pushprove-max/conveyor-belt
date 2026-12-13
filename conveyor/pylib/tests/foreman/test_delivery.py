@@ -87,6 +87,38 @@ class Delivery(Base):
         self.assertEqual(json.loads(out), {})
         self.assertFalse(Path(common.FD).exists())
 
+    def test_opencode_outside(self):
+        """The global plugin must stay silent and leave no state outside a Conveyor project."""
+        bridge = Path(common.FHERE).parents[1] / "hooks/opencode-hook.sh"
+        payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN})
+        out = subprocess.check_output(["bash", bridge, "start"], input=payload, text=True,
+                                      env=dict(os.environ, CONVEYOR_FOREMAN_DIR=common.FD), timeout=10)
+        self.assertEqual(out, "")
+        self.assertFalse(Path(common.FD).exists())
+
+    def test_interactive_opencode(self):
+        """OpenCode's ses_ IDs lost the startup claim and the waiter died with the hook."""
+        self.interactive_engine()
+        launcher, error = common_claim.opencode_hook_launcher()
+        self.assertFalse(error)
+
+        # Only a separate launcher process checks the waiter's session PID after the hook exits.
+        def hook(action, **fields):
+            payload = dict(session_id="ses_one", cwd=common.CONVEYOR_MAIN, session_pid=os.getpid(), **fields)
+            return subprocess.check_output([launcher, action], input=json.dumps(payload), cwd=self.t,
+                                           text=True, timeout=15)
+
+        self.assertIn("This session is now the Foreman", hook("start"))
+        self.assertIn("Foreman", hook("prompt", prompt="Take on the Foreman role!"))
+        self.assertEqual(common_claim._waiter_stop(""), 0)
+        self.assertEqual(hook("check"), "")
+        pid, _, parent, sid = Path(common.FD, "waiter.pid").read_text().splitlines()[0].split()
+        self.assertEqual((parent, sid), (str(os.getpid()), "ses_one"))
+        self.assertTrue(common_claim.waiter_matches(pid))
+        self.assertTrue(common.pending_put("wake up\n"))
+        self.assertEqual(hook("drain"), "wake up\n")
+        self.assertEqual(hook("drain"), "")
+
     def test_interactive_codex(self):
         """Codex lost claims, filing refusals and held wakes without a synchronous bridge."""
         self.interactive_engine()
