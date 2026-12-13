@@ -438,11 +438,20 @@ lanes() {
 # gives (priceNotes, in <conveyor part>) is added to the folder read here, under the lock the loop takes. Once a model: price-notes.txt in the folder lists the models added, so a note dismissed or filed
 # here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here or a snapshot of the Foreman's projects still gives its model a note; while no snapshot gives priceFiled, one whose model no snapshot of the Foreman's projects gives a note for is. A file can hold a filed line beside the note (stop.sh no longer adds one, but an older file can have it): the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again. The host's repeated-block notes (repeatnote(), conveyor/lib/repeats.sh; repeatNotes) are added the same way, once a signature (repeat-notes.txt), and none is taken out here.
 # checkout_of <repo> [<ledger>]: the main checkout on this machine whose remote the pack names (.remote, default
-# origin) has that repository's name as the last part of its address (lib.sh's repo_name), looked for in the
-# checkout holding the record's ledger, then in the folders beside the Board's own checkout. Nonzero when none has.
+# origin) has that repository's name as the last part of its address (lib.sh's repo_name). Try registered Foremen
+# with sessions first, then the other registrations, the ledger and the Board's siblings. Nonzero if none match.
 checkout_of() {
-  local c r u cs=()
-  [ -z "${2:-}" ] || { c=$(git -C "$(dirname -- "$2")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && cs+=("${c%/.git}"); }
+  local c r u fd active=() other=() cs=() registry=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/foremen
+  if [ -f "$registry" ]; then
+    while IFS= read -r fd || [ -n "$fd" ]; do
+      [ -d "$fd" ] || continue
+      if [ -s "$fd/session" ]; then active+=("$fd"); else other+=("$fd"); fi
+    done 2>/dev/null < "$registry"
+  fi
+  [ -z "${2:-}" ] || other+=("$(dirname -- "$2")")
+  for fd in "${active[@]}" "${other[@]}"; do
+    c=$(git -C "$fd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && cs+=("${c%/.git}")
+  done
   for c in "${PP_MAIN%/*}"/*/; do cs+=("${c%/}"); done
   for c in "${cs[@]}"; do
     [ -d "$c/.git" ] || continue

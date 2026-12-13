@@ -12,6 +12,10 @@ you can also choose **Menu → Open /units side view**.
 The pane shows all projects. The controls act on the primary project unless you select a project.
 Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 
+If you use SSH and the host's checkout is absent from this machine, the Board looks for a local checkout
+of the same project. It checks registered Foremen with a session first, then the other registered Foremen,
+the checkout that holds the decision ledger and the folders beside the Board's checkout.
+
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
 waiting and in need of your help. Press **1** for **Board**, **2** for the actions tab,
 **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
