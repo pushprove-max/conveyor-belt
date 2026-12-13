@@ -19,7 +19,13 @@ send_wake() {
 
 hook=$(jq -cn --arg s "$sid" '{session_id: $s}') || exit 1
 failures=0
+file=
 while kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" && foreman "$sid"; do
+  # Leave the held waiter in place until a prompt drains the failed send.
+  if [ -n "$file" ] && [ -f "$file.wake" ]; then
+    sleep 2
+    continue
+  fi
   wake=$(bash "$here/waiter.sh" <<<"$hook" 2>&1 >/dev/null)
   status=$?
   [ "$status" != 0 ] || exit 0

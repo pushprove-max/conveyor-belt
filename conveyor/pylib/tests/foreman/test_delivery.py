@@ -147,8 +147,16 @@ exit "$RESULT"
 if read -r relay _ < "$HOME/fd/orca-relay.pid" && [ "$PPID" = "$relay" ]; then
   echo "$1" >> "$HOME/delays"
   if [ "$1" = 2 ]; then
-    : > "$HOME/fd/session"
-    echo done > "$HOME/done"
+    if [ "$RESULT" = 1 ]; then
+      # Cross one restart with a live chat, then hold the relay through the prompt.
+      [ -e "$HOME/restarted" ] || { touch "$HOME/restarted"; exit 0; }
+      echo done > "$HOME/done"
+      read -r -t 15 _ <> "$HOME/resume"
+      : > "$HOME/fd/session"
+    else
+      : > "$HOME/fd/session"
+      echo done > "$HOME/done"
+    fi
   fi
 else
   exec /bin/sleep "$@"
@@ -162,6 +170,12 @@ fi
                               ORCA_STRUCTURED_SESSION="1")
         done = Path(self.t, "done")
         os.mkfifo(done)
+        if fail:
+            resume = Path(self.t, "resume")
+            os.mkfifo(resume)
+            writer = os.open(resume, os.O_RDWR | os.O_NONBLOCK)
+            self.addCleanup(os.close, writer)
+            self.addCleanup(os.write, writer, b"done\n")
         fd = os.open(done, os.O_RDWR | os.O_NONBLOCK)
         self.addCleanup(os.close, fd)
         # Only a separate hook proves the relay releases the chat's pipes and survives repeated checks.
@@ -175,8 +189,14 @@ fi
         pid, sid, parent = relay.read_text().split()
         self.assertNotEqual(pid, parent)
         self.assertEqual((sid, parent), ("ses_one", str(os.getpid())))
-        self.assertEqual(Path(self.t, "delays").read_text().split(), ["5", "5", "2"] if fail else ["2"])
         self.assertEqual(Path(self.t, "env").read_text(), "\n" * (3 if fail else 1))
+        self.assertEqual(Path(self.t, "delays").read_text().split(), ["5", "5", "2", "2"] if fail else ["2"])
+        if fail:
+            wake, = self.pending.glob("orca-relay-*.wake")
+            self.assertEqual(wake.read_text(), "wake up\n")
+            out = subprocess.check_output(["bash", bridge, "prompt"], input=payload, text=True, timeout=10)
+            self.assertEqual(out.count("wake up"), 1)
+            self.assertFalse(wake.exists())
         return Path(self.t, "calls").read_text().splitlines()
 
     def test_orca_chat(self):
@@ -189,10 +209,8 @@ fi
                                            "Conveyor wake", "--body", "wake up", "--json"])
 
     def test_orca_requeue(self):
-        """A failed send must not lose the wake the waiter removed from pending."""
+        """A dead chat must leave the wake for the next prompt instead of retrying forever."""
         self.assertEqual(self.orca(True, fail=True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"] * 3)
-        wake, = self.pending.glob("orca-relay-*.wake")
-        self.assertEqual(wake.read_text(), "wake up\n")
 
     def test_interactive_codex(self):
         """Codex lost claims, filing refusals and held wakes without a synchronous bridge."""
