@@ -964,8 +964,11 @@ Plans:
 - `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
   Keep the same 2 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
   Each field takes up to 131071 bytes of nonblank UTF-8 text without NUL. The JSON limit is 16 MiB.
-- `plan draft <id> [--rev <planRev>]` starts a turn that asks the planner to write the plan and its issues from the
-  decisions as you chose them and the newest mockup: one fenced block that starts with three backticks and the word
+- `plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->]`
+  asks the planner to write the plan and its issues from your choices and the newest mockup.
+  If the plan and its batch are both saved, the planner gets both. To revise them, put your changes in a
+  message file or use `-` to read them from standard input. To change seats, give all three seat options.
+  The planner returns one fenced block that starts with three backticks and the word
   `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
   `title` and `body`. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
   decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block

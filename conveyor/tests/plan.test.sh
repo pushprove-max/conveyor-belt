@@ -156,6 +156,10 @@ t_planstepseat() {
   pl_setup
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$id" 'done'
+  # Sharing seat parsing with draft must keep the step form and the rejected arguments.
+  out=$(loop plan step "$id" --cli codex --model m --effort "" - 2>&1 <<< "Continue"); rc=$?
+  [[ $rc = 2 && $out = *"plan step takes <id> [--cli <cli> --model <model> --effort <effort>] <message file | ->, not: $id --cli codex --model m --effort  -; nothing started" ]] \
+    || fail "step with empty effort (exit $rc): $out"
   out=$(loop plan step "$id" --cli codex --model gpt-0 --effort low "$STUB/pl-msg" 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(pl_rec "$id" '[.cli, .run] | join(" ")')" = 'claude 1' ] \
     || fail "a step on a model codex does not run was not refused, or changed the plan (exit $rc): $out; $(pl_rec "$id" .)"
