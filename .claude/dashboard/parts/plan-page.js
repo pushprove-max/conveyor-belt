@@ -187,7 +187,7 @@
     });
   }
   const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
-  const WORD = { stop: 'stopped', file: 'filed', step: 'sent' };
+  const WORD = { stop: 'stopped', file: 'filed', step: 'sent', 'update-issue': 'updated' };
   function send(repo, a) {
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
@@ -578,12 +578,30 @@
   }
   function screen(name, id = null, stage) {
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, missing: null, listNotice: null });
+    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, reviewOpen: false, note: null, missing: null, listNotice: null });
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : `plan-stage-${dr.sections[id]}`;
     view.ctx.focusInto(document.getElementById(id ? tab : name === 'new' ? dr.source === 'issue' ? 'gh-search' : 'plan-brief' : 'plan-project'));
+  }
+  function reviewDrawer(h, ctx, api) {
+    const { dr } = api;
+    const drawer = h('dialog', 'drawer plan-review-drawer');
+    drawer.setAttribute('aria-label', 'Optional plan review');
+    const close = (target) => {
+      dr.reviewOpen = false;
+      drawer.remove();
+      ctx.focusInto(document.getElementById(target));
+    };
+    const dismiss = () => close('btn-open-drawer');
+    drawer.addEventListener('cancel', dismiss);
+    drawer.append(button(h, 'Close', 'btn', 'plan-review-close', false, dismiss),
+      window.PLAN_REVIEW.el(h, ctx, { ...api, seat: seatFor, decide: decideFinding,
+        review: (x) => { dr.reviewOpen = false; armReview(x); },
+        seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
+        issues: () => close('plan-file-preview') }));
+    return drawer;
   }
   function work(h, ctx, plan, r) {
     const dr = draftOf(view.repo), right = h('div', 'onboard-work');
@@ -600,14 +618,14 @@
         dr.sections[plan.id] = 2;
         screen('work', plan.id);
       };
-      const api = { plan, dr, busy, button, reread, repo, paint: () => redraw(repo), draft: armDraft, decision: decisions };
-      const review = window.PLAN_REVIEW.el(h, ctx, { ...api, seat: seatFor, review: armReview, decide: decideFinding,
-        seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
-        issues: () => ctx.focusInto(document.getElementById('plan-file-preview')) });
+      const api = { plan, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft, decision: decisions };
       const file = window.PLAN_FILE.el(h, ctx, { ...api, preflight, approve: approveVisible,
-        review: () => ctx.focusInto(review), resolve: (body, label) => armOn('file', plan, label, body),
+        review: () => { dr.reviewOpen = true; paint(); },
+        update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
+        resolve: (body, label) => armOn('file', plan, label, body),
         file: () => armOn('file', plan, plan.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${plan.id}`) });
-      body = [file, review];
+      body = [file];
+      if (dr.reviewOpen) body.push(reviewDrawer(h, ctx, api));
     } else {
       readTalk(view.repo, plan);
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, busy, talk: dr.talk[plan.id]?.messages,
@@ -694,6 +712,9 @@
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
     const left = same && previous.scrollLeft;
     el.replaceChildren(studio);
+    const drawer = studio.querySelector('.plan-review-drawer');
+    if (drawer?.showModal) drawer.showModal();
+    else if (drawer) drawer.open = true;
     restoreIssues();
     if (same) comparison.scrollLeft = left;
     restoreFocus(ctx, was, caret);

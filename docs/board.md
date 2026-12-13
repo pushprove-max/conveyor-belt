@@ -841,12 +841,15 @@ long, not of the correct form, or over the limit of blocks in one turn or of dec
 If the Board cannot read a decision, it tells you how many it left out.
 
 After you save each choice, open **Plan** and click **Draft issues**. Check the cost and confirm.
-Read the draft and its issues. Under **Next review**, choose the reviewers and the Judge.
+Check the screenshots, settled decisions and numbered tasks. Click a screenshot to enlarge it.
+If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
+to replace the issue body with the decisions and draft.
+To get a review, click **Review with Another Model**. Under **Next review**, choose the reviewers and the Judge.
 Click **Run review** and confirm. For each finding, accept it, decline it with a reason or defer it.
 If you accept a finding, update the draft and run the review again.
 
 Click **Run preflight** to check the batch without filing it. Click **Approve wording** for each
-visible change you agree with. Check the project and the issue count before you confirm filing.
+visible change you agree with. Click **File Held Issues**. Check the project and the issue count before you confirm filing.
 Conveyor keeps the issues on hold. If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 

@@ -37,6 +37,7 @@ async function page(plan) {
   };
   w.fetch = (url, opt) => {
     if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    assert.equal(opt.method, 'POST', url);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
     const a = w.editReply || { status: 200, text: 'OK' };
     return Promise.resolve({ ok: a.status === 200, status: a.status, text: () => Promise.resolve(a.text) });
@@ -156,19 +157,51 @@ test('saving unchanged fields through Rename and inline Edit keeps a valid Prefl
   assert.equal($(w, '#plan-file').disabled, false);
 });
 
-test('Plan files held issues only after preflight, visible wording approval and confirmation', async () => {
-  const w = await page(PLAN);
+test('Plan refreshes the document and screenshots after drafting, keeps review optional and gates filing separately from issue updates', async () => {
+  const plan = { ...PLAN, issueNum: 3334, name: 'Batch preview', batchFresh: true,
+    decisions: [{ id: 'D-01', title: 'Layout', options: [{ id: 'A', name: 'Rows' }, { id: 'B', name: 'Grid' }], chosen: 'B' }],
+    shots: [{ id: '111111111111', name: 'before.png' }] };
+  const w = await page(plan);
+  assert.equal($(w, '.plan-doc h1').textContent, plan.name);
+  assert.equal($(w, '.plan-summary .chosen').textContent, 'Option B: Grid');
+  assert.equal($(w, '.plan-thumb img').alt, 'before.png');
+  assert.equal($(w, '.plan-review-drawer'), null);
+  $(w, '#plan-rv-draft').click();
+  const read = w.draftReply;
+  const after = { ...plan, planRev: 4, shots: [{ id: '222222222222', name: 'after.png' }] };
+  w.draftReply = (url) => ({ ...read(url), rev: after.planRev, markdown: '# Revised' });
+  w.plansReply = () => ({ ok: true, json: async () => [w.planPosts.length ? after : plan] });
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-document-view .plan-md').textContent, 'Revised');
+  assert.equal($(w, '#task-2 strong').textContent, '2. Start button');
+  $(w, '.plan-thumb img').click();
+  assert.equal($(w, '#shot-compare img').getAttribute('src'), `api/plans/${ID}/shots/222222222222?repo=sample`);
+  $(w, '#shot-compare button').click();
+  const press = (label) => [...w.document.querySelectorAll('.plan-doc-head button')].find((b) => b.textContent === label).click();
+  press('Review with Another Model');
+  assert.ok($(w, '.plan-review-drawer[open] .plan-review'));
+  $(w, '#plan-review-close').click();
+  assert.equal($(w, '.plan-review-drawer'), null);
+  press('Update GitHub Issue #3334');
+  await settle();
+  assert.equal(w.planPosts.length, 1, 'one click must not overwrite the issue body');
+  assert.match($(w, '.plan-confirm').textContent, /Replace the body of GitHub issue #3334/);
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
   $(w, '#plan-preflight').click();
   await settle(); await settle();
   assert.ok($(w, '#plan-file').disabled);
   $(w, '#plan-file-yes-2').click();
-  $(w, '#plan-file').click();
+  press('File Held Issues');
   assert.match($(w, '.plan-confirm').textContent, /writes to GitHub/);
   $(w, '#plan-confirm').click();
   await settle();
   assert.deepEqual(w.planPosts, [
+    { url: `api/plans/${ID}/draft`, body: { repo: 'sample', rev: 3 } },
+    { url: `api/plans/${ID}/update-issue`, body: { repo: 'sample', rev: 4 } },
     { url: `api/plans/${ID}/preflight`, body: { repo: 'sample' } },
-    { url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 3 } },
+    { url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 4 } },
   ]);
 });
 

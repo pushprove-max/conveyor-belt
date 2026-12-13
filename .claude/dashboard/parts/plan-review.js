@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Plan's Draft & review (parts/plan-page.js draws it): the seats of the next review, 1 to the plan record's
+// Plan's Review with Another Model drawer (parts/plan-page.js draws it): the seats of the next review, 1 to the plan record's
 // seatsMax reviewers (capOf), each with its own CLI, model, effort and lens, and the Judge apart from them, with the
 // reviewers' and the Judge's cost estimates apart (estimate); Run review arms `plan review` on them in the page's bar
 // (POST api/plans/<id>/review). The plan's latest review round (GET api/plans, which `plan list` fills from
@@ -225,22 +225,23 @@
     if (!count) return p.batch != null ? 'Draft unavailable' : 'No draft yet';
     return `${p.batchFresh === true ? 'Current' : 'Outdated'} draft · ${count} issues`;
   }
-  // Draw the draft and latest round before the seats for the next review.
+  function draftEl(h, api) {
+    const p = api.plan, blocked = draftWhy(p);
+    const row = h('div', 'plan-start-foot'), actions = h('div', 'plan-bar-row');
+    actions.append(btn(h, p.batch != null ? 'Draft again' : 'Draft issues', 'btn btn-cost', 'plan-rv-draft', () => api.draft(p),
+      api.busy || Boolean(blocked) || window.CT_SHELL.planAtCap(p)));
+    row.append(h('strong', null, draftStatus(p)), actions);
+    return row;
+  }
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-review'), st = stateOf(api.dr, api.plan.id), got = roundOf(api.plan), r = got.round;
     roundFor(st, r ? r.n : null);
     const D = window.PLAN_DEC, decStale = D.stateOf(api.dr, api.plan.id).stale, why = staleOf(r, decStale, api.plan.saved);
     const p = api.plan, has = p.batch != null, blocked = draftWhy(p);
-    sec.append(h('h2', 'board-head', 'Draft & review'));
+    sec.append(h('h2', 'board-head', 'Review with Another Model'));
     if (!window.CT_SHELL.planSaved(p).decision) sec.append(h('p', 'board-from', blocked),
       btn(h, 'Open decisions', 'btn', 'plan-rv-picks', () => api.decision()));
-    const row = h('div', 'plan-start-foot'), actions = h('div', 'plan-bar-row');
-    if (has) actions.append(btn(h, 'Read & edit', 'btn', 'plan-rv-read', () => ctx.focusInto(document.getElementById('plan-document-view'))));
-    actions.append(btn(h, has ? 'Draft again' : 'Draft issues', 'btn btn-cost', 'plan-rv-draft', () => api.draft(p),
-      api.busy || Boolean(blocked) || window.CT_SHELL.planAtCap(p)));
-    row.append(h('strong', null, draftStatus(p)), actions);
-    if (r) row.append(ctx.chip(window.PLAN_ACTIONS.reviewText(got, p.saved), 'info'));
-    sec.append(row);
+    if (r) sec.append(ctx.chip(window.PLAN_ACTIONS.reviewText(got, p.saved), 'info'));
     const finish = () => {
       sec.append(seatsEl(h, ctx, api, seatsOf(api.dr)));
       return sec;
@@ -454,5 +455,5 @@
     return box;
   }
   window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, seatsOf, stateOf, roundFor, addSeat, dropSeat, editOf, rowEl, dispOf, decideOf, staleOf, linksOf, liveNames,
-    blockers, evidence, seatUsd, estimate, reviewUsd, estWords, reviewBody, armOf, draftWhy, reviewWhy, el };
+    blockers, evidence, seatUsd, estimate, reviewUsd, estWords, reviewBody, armOf, draftWhy, reviewWhy, draftEl, el };
 })();

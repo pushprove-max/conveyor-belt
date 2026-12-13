@@ -37,7 +37,8 @@
   function confirmation(h, ctx, repo, plan, dr, api) {
     const a = dr.armed;
     const file = a.act === 'file' && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), a.body);
-    const titles = { draft: 'Draft issues', review: 'Review', file: file?.label, start: 'Start plan', resume: 'Planner', step: a.title || (a.choices ? 'Send choices' : 'More options') };
+    const titles = { draft: 'Draft issues', review: 'Review', file: file?.label, 'update-issue': 'Update GitHub Issue',
+      start: 'Start plan', resume: 'Planner', step: a.title || (a.choices ? 'Send choices' : 'More options') };
     const dialog = h('section', 'plan-confirm'), head = h('div', 'plan-start-foot');
     dialog.setAttribute('aria-labelledby', 'plan-confirm-title');
     const title = h('h2', null, titles[a.act]);
@@ -49,14 +50,14 @@
     if (a.body.message) detail.append(fill('div', 'why-block', a.body.message));
     if (a.act === 'resume') detail.append(h('span', null, 'Run the unanswered turn again. This costs money.'));
     if (file) detail.append(fill('div', 'why-block', `Project ${repo} · ${file.count}. All stay held. This writes to GitHub.`));
-    else {
+    else if (a.act !== 'update-issue') {
       if (plan && !a.choices && a.act !== 'review' && api.seatWords(plan)) detail.append(h('span', null, api.seatWords(plan)));
       const cost = plan ? `${spendOf(ctx, plan, ' spent of ')}. Late costs can exceed the cap.` : 'Budget cap is the host’s default.';
       detail.append(h('span', null, `${a.act === 'review' ? 'Review seats can exceed the cap.' : 'Final cost unknown.'} ${cost}`));
     }
     const actions = h('div', 'plan-bar-row');
     actions.append(api.button(h, 'Cancel', 'btn', 'plan-cancel', false, api.disarm),
-      api.button(h, file ? 'Confirm action' : 'Confirm and run', 'btn btn-primary', 'plan-confirm', false, api.confirm));
+      api.button(h, file || a.act === 'update-issue' ? 'Confirm action' : 'Confirm and run', 'btn btn-primary', 'plan-confirm', false, api.confirm));
     dialog.append(head, fill('small', null, plan ? `${repo} · ${titleOf(plan)}` : repo), detail, actions);
     return dialog;
   }

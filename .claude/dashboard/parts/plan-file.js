@@ -374,18 +374,15 @@
   // The heading of the decisions of a plan whose batch has n issues: before the planner stores a batch (none), there is
   // no batch to lock them in.
   const decisionsHead = (n) => (n > 0 ? 'Decisions locked in this batch' : 'Decisions saved in the plan');
-  // The decisions of plan p as saved, which its batch (of n issues) was written from: each with its chosen option and
-  // an Edit that opens it in Decisions (api.decision).
-  function decisionsEl(h, ctx, p, api, n) {
-    const card = h('div', 'why-block plan-file-decisions'), { list } = window.PLAN_DEC.decisionsOf(p);
-    card.append(h('strong', 'why-label', decisionsHead(n)));
-    if (!list.length) card.append(h('span', 'why-line board-from', 'The plan has no saved decision.'));
-    list.forEach((d) => {
-      const row = h('span', 'why-line plan-bar-row plan-file-dec'), b = h('button', 'btn btn-sm btn-quiet');
-      fill(ctx, b, `${d.id} · ${d.chosen || 'open'}`);
-      b.type = 'button'; b.id = `plan-file-dec-${d.id}`;
-      b.addEventListener('click', () => api.decision(d.id));
-      row.append(b, fill(ctx, h('span'), d.title));
+  function decisionsEl(h, ctx, p, n) {
+    const card = h('div', 'plan-summary'), { list } = window.PLAN_DEC.decisionsOf(p);
+    card.setAttribute('aria-label', decisionsHead(n));
+    if (!list.length) card.append(h('span', 'board-from', 'The plan has no saved decision.'));
+    list.forEach((d, i) => {
+      const option = d.options.find((o) => o.id === d.chosen);
+      const row = h('div', 'plan-file-dec');
+      row.append(fill(ctx, h('strong'), `${i + 1}. ${d.title}`),
+        fill(ctx, h('span', option ? 'chosen' : ''), option ? `Option ${option.id}: ${option.name}` : 'Not chosen yet'));
       card.append(row);
     });
     return card;
@@ -527,27 +524,53 @@
     why.append(fixes);
     return why;
   }
+  function documentEl(h, ctx, api, list, g, filing) {
+    const p = api.plan, section = h('section', 'plan-doc'), head = h('header', 'plan-doc-head');
+    const title = h('div'), label = h('div', 'eyebrow', 'Implementation Plan'), actions = h('div', 'plan-bar-row');
+    actions.append(api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', false, api.review));
+    if (p.issueNum) {
+      label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
+      actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
+        api.busy || !list.length || !p.batchFresh, api.update));
+    }
+    actions.append(api.button(h, filing ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file', api.busy || !g.ok, api.file));
+    title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
+    const planner = [p.cli, p.model].filter(Boolean).join(' · ');
+    if (planner) title.append(fill(ctx, h('span', 'plan-credit'), `Planned with ${planner}${p.effort ? ' (' + p.effort + ')' : ''}`));
+    head.append(title, actions);
+    section.append(head);
+    const shots = Array.isArray(p.shots) ? p.shots.filter((x) => x?.id && x.name) : [];
+    const base = `api/plans/${encodeURIComponent(p.id)}/shots/`;
+    section.append(h('h2', null, 'Attached Reference Screenshots'), window.PLAN_START.thumbnails(h, api,
+      shots.map(({ id, name }) => ({ name, src: base + encodeURIComponent(id) + '?repo=' + encodeURIComponent(api.repo) }))));
+    section.append(h('h2', null, 'Settled Decisions'), decisionsEl(h, ctx, p, list.length),
+      h('h2', null, 'Implementation Tasks'));
+    for (const x of list) {
+      const row = h('div', 'task-row');
+      row.id = 'task-' + x.at;
+      row.append(fill(ctx, h('strong'), `${x.at}. ${x.title}`));
+      const summary = x.body.split('\n').find((line) => line.trim() && !line.startsWith('#'));
+      if (summary) row.append(fill(ctx, h('div'), summary));
+      section.append(row);
+    }
+    return section;
+  }
   function el(h, ctx, api) {
     const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
     const box = h('section', 'plan-stage plan-file plan-file-preview'), head = h('div', 'plan-bar-row');
-    const section = h('section', 'plan-stage');
+    const g = gate(p, st), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
-    section.append(h('h2', 'board-head', 'Plan'));
-    if (p.batch == null && !p.filing) {
-      section.append(h('p', 'board-from', 'No draft yet.'));
-      return section;
-    }
+    section.append(documentEl(h, ctx, api, list, g, filing), window.PLAN_REVIEW.draftEl(h, api));
+    if (p.batch == null && !p.filing) return section;
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
-    head.append(h('h2', 'board-head', 'Issues'), ctx.chip(`rev ${p.planRev}`, 'info'),
-      api.button(h, 'Review', 'btn', 'plan-file-review', false, api.review));
+    head.append(h('h2', 'board-head', 'Issues'), ctx.chip(`rev ${p.planRev}`, 'info'));
     box.append(head);
     [error, f.error].filter(Boolean).forEach((e) => box.append(ctx.chip(e, 'bad')));
     const result = currentPreflight(p, st.pre);
     if (result && !result.ok && !filing) box.append(refusalEl(h, ctx, api, result.text));
-    const g = gate(p, st), pre = h('div', 'plan-file-pre');
+    const pre = h('div', 'plan-file-pre');
     pre.append(api.button(h, result?.ok ? '✓ Preflight passed' : 'Run preflight', 'btn', 'plan-preflight',
-      api.busy || !(list.length || refused) || Boolean(filing), api.preflight),
-      api.button(h, g.label, 'btn btn-primary', 'plan-file', api.busy || !g.ok, api.file));
+      api.busy || !(list.length || refused) || Boolean(filing), api.preflight));
     if (g.why || !filing) pre.append(h('small', 'board-from', g.why || 'Ready. All issues will stay held.'));
     box.append(pre);
     if (filing) box.append(receiptEl(h, ctx, api, filing, list));
@@ -557,7 +580,10 @@
       list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1])));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
     else if (!error) section.append(h('p', 'board-from', 'No draft yet.'));
-    box.append(decisionsEl(h, ctx, p, api, list.length), controlsEl(h, ctx, api, b));
+    const details = h('details');
+    details.dataset.markdown = 'controls';
+    details.append(h('summary', null, 'Mockup controls'), controlsEl(h, ctx, api, b));
+    box.append(details);
     section.append(box);
     return section;
   }

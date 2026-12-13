@@ -69,6 +69,7 @@ test('Plan records a finding against its round and sends the selected seats on r
   $(w, '#plan-document').click();
   await settle();
   assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/);
+  $(w, '#btn-open-drawer').click();
   $(w, '#plan-rv-defer-0').click();
   await settle(); await settle();
   const [decision] = w.planPosts;
