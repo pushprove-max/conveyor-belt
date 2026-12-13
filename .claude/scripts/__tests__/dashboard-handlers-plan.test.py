@@ -536,12 +536,12 @@ jq ".[:${BASH_REMATCH[1]:-30}]" "F/issues"
         self.assertEqual(dh.lines(os.path.join(F, 'gh-pwd')), [HM])
         self.assertRegex(dh.read(os.path.join(F, 'gh-calls')), r'^issue list --state open .*--json number,title,labels,body')
 
-    def test_null_decision_does_not_hide_plans_or_prevent_option_cleanup(self):
-        options = [{'visualHtml': '<p onclick="bad()">Go</p>'}, {'visualHtml': '<script>bad()</script><b>B</b>'}]
+    def test_null_decision_does_not_hide_plans_or_strip_option_css_and_svg(self):
+        options = [{'visualHtml': '<p style="color:red">Go</p>'}, {'visualHtml': '<svg><circle r="5"/></svg>'}]
         dh.write(os.path.join(F, 'live'), json.dumps([{'decisions': [None, {'options': options}]}]))
         r = dh.get('/api/plans?repo=sample', self.adm)
         self.assertEqual(r.status, 200)
-        self.assertEqual(r.json()[0]['decisions'], [None, {'options': [{'visualHtml': '<p>Go</p>'}, {'visualHtml': '<b>B</b>'}]}])
+        self.assertEqual(r.json()[0]['decisions'], [None, {'options': options}])
 
     def test_archive_and_issue_writes_require_the_confirmed_revision(self):
         body = {'repo': 'sample', 'rev': 4}

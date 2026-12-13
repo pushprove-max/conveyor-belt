@@ -800,17 +800,6 @@ class Plans:
             plans = json.loads(text)
         except ValueError:
             return self.reply(502, 'the host gave no draft' if draft else 'the host gave no list of plans')
-        if not draft:
-            try:
-                for plan in plans:
-                    for decision in plan.get('decisions', []):
-                        if decision is None:  # plandecread returns null for a plain Markdown artifact.
-                            continue
-                        for option in decision.get('options', []):
-                            if 'visualHtml' in option:
-                                option['visualHtml'] = mockup_clean(option['visualHtml'])
-            except (TypeError, AttributeError, ValueError):
-                return self.reply(502, 'the host gave an invalid plan list')
         return self.json_reply(200, plans, {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if globals()['is_admin'](user) else 'read'})
 
     def plan_preview(self):

@@ -26,7 +26,7 @@
     studio.prepend(box);
   }
   function picker(h, view, select) {
-    const project = select(h, 'plan-project', 'Plan project', view.repos.map((v) => [v, v]), view.repo);
+    const project = select(h, 'plan-scope', 'Plan project', view.repos.map((v) => [v, v]), view.repo);
     project.addEventListener('change', () => view.choose(project.value));
     return project;
   }
@@ -125,23 +125,19 @@
     row.append(meta, foot);
     return row;
   }
-  function renderList(h, ctx, view, r, api, draft) {
+  function renderList(h, ctx, r, api, draft) {
     const paint = api.refresh;
     const state = draft.list ??= { q: '', filter: 'Active', edits: new Map() };
     const { counts, rows } = window.CT_SHELL.planList(r.list || [], state);
-    const box = h('section', 'plan-resume'), head = h('div', 'panel-head'), heading = h('h1', null, 'Saved plans ');
-    heading.id = 'plan-resume-name';
-    box.setAttribute('aria-labelledby', heading.id);
-    if (r.list) heading.append(h('span', 'panel-count', String(counts.Active + counts.Archived)));
+    const box = h('section', 'plan-resume');
+    box.setAttribute('aria-label', 'Saved plans');
     const blocked = Boolean(!r.list || r.failed || r.readOnly);
-    const start = (label, id) => api.button(h, label, 'btn btn-primary', id, blocked, () => api.screen('new'));
-    head.append(heading, picker(h, view, api.select), start('+ New plan', 'plan-new'));
     if (draft.listNotice) {
       const status = h('div', 'plan-bar plan-trash-status', draft.listNotice);
       status.setAttribute('role', 'status');
       box.append(status);
     }
-    box.append(head, filters(h, api, state, counts, Boolean(r.list), paint));
+    box.append(filters(h, api, state, counts, Boolean(r.list), paint));
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
     if (blocked) {
       const status = h('div', 'plan-list-status');
@@ -150,7 +146,7 @@
       box.append(status);
     }
     if (!r.failed && r.list && !rows.length) {
-      box.append(emptyList(h, ctx, api, state, counts, start));
+      box.append(emptyList(h, ctx, api, state, counts));
     }
     const change = (p, act, fields) => changePlan(h, ctx, api, r, draft, p, act, fields);
     const grid = h('div', 'plans-grid');
@@ -158,10 +154,10 @@
     box.append(grid);
     return box;
   }
-  function emptyList(h, ctx, api, state, counts, start) {
+  function emptyList(h, ctx, api, state, counts) {
     const blank = h('div', 'plan-list-status');
     if (!counts.Active && !counts.Archived && !counts.Trash && state.filter === 'Active' && !state.q.trim()) {
-      blank.append(h('h2', null, 'No saved plans yet'), h('p', 'board-from', 'Start with a brief above.'), start('New plan', 'plan-empty-new'));
+      blank.append(h('h2', null, 'No saved plans yet'), h('p', 'board-from', 'Start with a brief above.'));
     } else {
       blank.append(h('h2', null, state.filter === 'Trash' && !counts.Trash ? 'Trash is empty' : 'No matching plans'),
         h('p', 'board-from', 'Try another filter.'), api.button(h, 'Clear filters', 'btn', 'plan-clear', false, () => {
@@ -229,7 +225,7 @@
     label.append(field);
     function close() {
       dialog.remove();
-      ctx.focusQuiet(document.getElementById(from.id) || document.getElementById('plan-project'));
+      ctx.focusQuiet(document.getElementById(from.id) || document.getElementById('plan-query'));
     }
     const dismiss = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
     const cancel = button(h, 'Cancel', 'btn', 'plan-cancel', false, close);

@@ -923,7 +923,9 @@ Plans:
   the word `decision` and holds one JSON object. A block inside another fenced block, or in a quote, is an example, and is not read.
   When the turn ends with an answer, the plan keeps each block that has the form of a decision as the decision
   `<id>`. A decision has 2 to 8 options, in order from A through H. Each option can include a static HTML or SVG
-  preview in `visualHtml` and two lists of texts, `worksWellWhen` and `watchOutFor`. When you ask for more options,
+  preview in `visualHtml` and two lists of texts, `worksWellWhen` and `watchOutFor`. The Board shows the preview
+  in a separate frame. It keeps the HTML, CSS and SVG as written. Scripts cannot run in the frame.
+  When you ask for more options,
   the planner gets instructions to add E through H to the first four. An option's `pros` or `cons` can be a list of texts: the plan keeps it as one text, with "; " between the
   items. A list with an item that is not text is not kept. A `comparison` row can be an object of a text `label` and a
   list of texts `cells`, with one cell for each option: the plan keeps it as one list, the label and then the cells.

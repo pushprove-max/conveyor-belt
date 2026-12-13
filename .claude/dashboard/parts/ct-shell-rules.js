@@ -331,7 +331,7 @@
       counts[status]++;
       if (status !== filter) continue;
       const title = window.PLAN_ACTIONS.titleOf(p);
-      if (![title, p.id, p.description].some((v) => typeof v === 'string' && v.toLowerCase().includes(query))) continue;
+      if (![title, p.id, p.description, p.issueNum ? `#${p.issueNum}` : ''].some((v) => typeof v === 'string' && v.toLowerCase().includes(query))) continue;
       rows.push(planCard(p, title, status));
     }
     rows.sort((a, b) => b.time - a.time || a.p.id.localeCompare(b.p.id));
@@ -359,7 +359,8 @@
   function planRecords(issues, query = '') {
     const q = query.trim().toLowerCase();
     return issues.filter((x) => Number.isSafeInteger(x?.number) && x.number > 0 && x.number < 1e10 &&
-      typeof x.title === 'string' && `#${x.number} ${x.title}`.toLowerCase().includes(q));
+      typeof x.title === 'string' && (`#${x.number} ${x.title}`.toLowerCase().includes(q) ||
+        (Array.isArray(x.labels) && x.labels.some((label) => typeof label?.name === 'string' && label.name.toLowerCase().includes(q)))));
   }
   // Plan's local choice lasts until the Board scope changes or the project leaves the host.
   function planProject(data, global, local) {
@@ -519,7 +520,7 @@
     return output ? `${sec} s ago` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
   }
   const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
-  const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (copy)';
+  const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (Copy)';
   // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
   // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
   function navLeft(nav, btn, left) {

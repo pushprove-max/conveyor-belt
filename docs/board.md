@@ -750,9 +750,9 @@ pixels wide. Under 560 pixels wide, it starts under the line of tiles while that
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
-**Plan** opens on **All Plans**. Pick a project beside the count. This changes only Plan.
-Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id or
-description. The most recently changed plan comes first. **Clear filters** clears the search and shows active plans.
+**Plan** opens on **All Plans**. If you have several projects, pick one above the draft. This changes only Plan.
+Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id,
+description or issue number. The most recently changed plan comes first. **Clear filters** clears the search and shows active plans.
 
 Each card shows the name, description, progress and time of the last change. It also shows the issue number
 and screenshot count when present. A plan with no name shows the first line of the brief or **Plan** and the id.
@@ -766,7 +766,7 @@ From the command line, send the name without a final newline to `conveyor.sh pla
 
 After the planner replies, click **Clone** to add a copy to **Active**. Wait for any run, review or filing to
 finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
-The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
+The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
 Drafts, reviews and issues stay with the original.
 
 **Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**.
@@ -775,8 +775,8 @@ After you archive or delete a card, you have 5 seconds to click **Undo**.
 In **Trash**, click **Restore** to return the plan to its previous list.
 **Delete Forever** removes the plan and its screenshots permanently.
 
-Use **+ Start New Plan** above the saved plans. To open the draft on its own, click **+ New plan** or,
-on an empty list, **New plan**. If the read fails, click **Retry list**.
+Use **+ Start New Plan** above the saved plans. **Discard draft** clears the form.
+If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
 
 **All Plans** returns to the list. **Decisions** shows how many choices you made and how many there are.
@@ -787,9 +787,9 @@ Use the **Planner** menus to pick a CLI, then a model and an effort. The choices
 The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far and the cap.
 
 In **New Idea**, write what you want to build. To start from an open issue, click **Load GitHub Issue**.
-The list shows each open issue's number, labels and title. Search by number or title.
+The list shows each open issue's number, labels and title. Search by number, title or label.
 **Refresh Issues** reads the open issues from GitHub again.
-Pick an issue to read its text. Click **Clear** to remove the selection.
+Pick an issue to read its text. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
 Add notes if needed, then click **Refine #3341 →** (for issue 3341) to open Decisions.
 The brief or notes can have up to 20,000 characters including the source line.
 
@@ -801,7 +801,7 @@ Click **×** to remove it. **All Plans** keeps the draft. **Discard draft** clea
 The **Planner** menus use the builder's lists from the **Models** page.
 For Claude and Codex, you must pick a listed model. If the saved model leaves the list, the seat shows
 **Pick a model**. Choose a listed model before you start. The seat keeps its effort if the new model takes it.
-The **Planner** seat runs the plan. In **New plan**, the seat shows the price of its model in dollars per 1M input and output
+The **Planner** seat runs the plan. On **All Plans**, the seat shows the price of its model in dollars per 1M input and output
 tokens, as **Model prices** on the Rules tab gives it, for example `$5 / $25 per 1M`. A model with no price shows
 "No price (not listed)". A Claude planner uses the default login, or an account in the host file's `accounts`,
 that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
@@ -844,6 +844,8 @@ plan, a review or a filing runs, and every 30 seconds when nothing runs. It also
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
 
 In **Decisions**, click a question to open it. A check mark means you picked an option.
+If the planner gives a category, its label appears below the question. Technical, visual,
+information architecture and interaction decisions each have their own color.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
 It does not count as decided.
 
@@ -851,7 +853,8 @@ Each question has 2 to 8 cards, labelled **A** through **H** in order. Four card
 In a narrow window, the cards form one column. A card can show a visual preview, when the option works well and what to watch for.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
 
-To pick an option, click its card or its letter in the bottom dock. You can also press `Alt+1` to `Alt+8`.
+The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.
+You can also press `Alt+1` to `Alt+8`.
 The shortcuts use the same key positions on every keyboard layout.
 They do nothing while you type in a field or while a window is open over the page.
 The Board keeps each pick on the plan at once, as

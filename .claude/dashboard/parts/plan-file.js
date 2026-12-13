@@ -224,7 +224,7 @@
     error.setAttribute('role', 'alert');
     function close() {
       box.remove();
-      ctx.focusQuiet(document.getElementById('plan-edit') || document.getElementById('plan-project'));
+      ctx.focusQuiet(document.getElementById('plan-edit') || document.getElementById('plan-query'));
     }
     head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
     box.append(head, error);
