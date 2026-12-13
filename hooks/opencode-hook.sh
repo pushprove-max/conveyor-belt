@@ -19,6 +19,7 @@ case ${1:-} in
   drain) drain ;;
   wait)
     foreman "${sid:?}" || pass
+    export CONVEYOR_NO_NOTIFY=1
     exec bash "${here:?}/waiter.sh" <<<"$hook"
     ;;
   ack|requeue)

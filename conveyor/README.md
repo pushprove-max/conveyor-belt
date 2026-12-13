@@ -3828,6 +3828,9 @@ the owner what needs them. Set it up once with `/conveyor-belt:setup --foreman`,
 at once. It stays the Foreman however it is continued or resumed (`claude --continue`,
 `claude --resume`, an IDE, a session manager) and after `/clear` in it; nothing needs to be set.
 
+To turn off desktop notifications for queued wakes, run `export CONVEYOR_NO_NOTIFY=1` in the shell
+where you start the Foreman, before you start it.
+
 In a marked Foreman session or a Fast lane worktree, stage files by name with `git add -- <file1> <file2>`.
 The Git hook blocks `git add` and `git stage` with `-A`, `--all`, `-u`, `--update` or `--no-ignore-removal`.
 The same rule applies to short forms such as `--upd` for `--update`.

@@ -18,7 +18,7 @@ while kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" && foreman "$sid"; do
     sleep 2
     continue
   fi
-  wake=$(bash "$here/waiter.sh" <<<"$hook" 2>&1 >/dev/null)
+  wake=$(CONVEYOR_NO_NOTIFY=1 bash "$here/waiter.sh" <<<"$hook" 2>&1 >/dev/null)
   status=$?
   [ "$status" != 0 ] || exit 0
   if [ "$status" != 2 ] || [ -z "$wake" ]; then

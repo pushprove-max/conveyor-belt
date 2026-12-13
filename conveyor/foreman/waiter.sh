@@ -70,6 +70,7 @@
 # `waiter.sh --check` of the newest version folder under versions/ (by the folder's time; this copy when there is
 # none), which starts a waiter that listens until the next stop. After 10 tries with none running it writes one
 # `ended:` line to waiter.log, which waiter_state (lib.sh) shows as down with that reason.
+# Set CONVEYOR_NO_NOTIFY=1 to turn off desktop notifications for wakes queued by --held.
 # For tests: CONVEYOR_FOREMAN_WATCHERS (the watchers, one command line each, in place of the four),
 # CONVEYOR_FOREMAN_RENEW (seconds, 82800), CONVEYOR_FOREMAN_LOOK (seconds between two reads of the commit, 60),
 # CONVEYOR_FOREMAN_PAUSE (seconds before a watcher that exited is started again, 5),
@@ -389,6 +390,26 @@ if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
     if [ "$keep" = true ]; then mv -f "$f" "${f%.sent-*}"; else rm -f "$f"; fi
   done
 fi
+notify_pending() {
+  [ "${CONVEYOR_NO_NOTIFY:-}" != 1 ] || return 0
+  local f newest='' line last=0 now=$EPOCHSECONDS
+  if [ -f "$FD/notify.at" ]; then
+    last=$(< "$FD/notify.at")
+    if ! [[ $last =~ ^[0-9]{1,10}$ ]] || (( 10#$last > now )); then last=0; fi
+  fi
+  (( now - 10#$last >= 60 )) || return 0
+  for f in "$PENDING"/*.wake; do
+    [[ -f $f && ( -z $newest || $f -nt $newest ) ]] && newest=$f
+  done
+  [ -n "$newest" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    printf '%s\n' "$now" > "$FD/notify.at.$$" && mv -f "$FD/notify.at.$$" "$FD/notify.at" || return 1
+    p_notify Conveyor "${line:0:160}" 7>&-
+    break
+  done 2>/dev/null < "$newest"
+}
+
 # The terminal keeps the held waiter's watchers across turns and reads pending itself.
 [ -z "$terminal" ] || MODE=--held
 [ "$MODE" = --held ] || ! deliver || { rm -f "$ACK"; handoff; exit 2; }
@@ -509,7 +530,12 @@ while :; do
     # while a wake the freshness check took out is not yet set against an exit (PENDING_DROPPED): it put a wake, and did
     # not die. Its wake is in pending once its exit is read, but the poll above may have listed pending before the put:
     # a second delivery here relays it, or its freshness check takes it out and counts it.
-    if [ "$ws" = 0 ] && [ "$MODE" = --held ]; then sleep "$pause" 7>&-; start "$w"; continue; fi
+    if [ "$ws" = 0 ] && [ "$MODE" = --held ]; then
+      [ -n "$terminal" ] || notify_pending
+      sleep "$pause" 7>&-
+      start "$w"
+      continue
+    fi
     if [ "$ws" = 0 ]; then ! deliver || { stop_all; handoff; exit 2; }; fi
     if [ "$ws" = 0 ] && [ "$PENDING_DROPPED" -gt 0 ]; then PENDING_DROPPED=$((PENDING_DROPPED - 1)); sleep "$pause" 7>&-; start "$w"; continue; fi
     now=$(date +%s); kept=()

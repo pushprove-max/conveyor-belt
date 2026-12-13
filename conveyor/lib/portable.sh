@@ -14,6 +14,17 @@
 P_OS=''
 p_darwin() { [ -n "$P_OS" ] || P_OS=$(uname -s); [ "$P_OS" = Darwin ]; }
 
+p_notify() { # <title> <message>
+  [ "${CONVEYOR_NO_NOTIFY:-}" != 1 ] && [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 0
+  if p_darwin; then
+    command -v osascript >/dev/null || return 0
+    osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
+      -e 'end run' -- "$1" "$2" >/dev/null 2>&1 </dev/null &
+  elif [ "$P_OS" = Linux ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v notify-send >/dev/null; then
+    notify-send -- "$1" "$2" >/dev/null 2>&1 </dev/null &
+  fi
+}
+
 # Keep the job in the calling shell so it can wait for it. Give systemd-inhibit and its sleep one process group.
 p_inhibit_start() { # <loop pid>
   local -a cmd

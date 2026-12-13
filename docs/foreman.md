@@ -147,6 +147,11 @@ check commands that file issues and deliver wakes on the next prompt or when the
 Interactive Antigravity subagents leave the Foreman role with their parent session.
 The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
 
+When the background waiter queues a wake for your next prompt, Conveyor can show a desktop
+notification on macOS or on Linux with `notify-send`. It shows up to 160 characters of the first
+non-empty line of the newest wake, at most once a minute.
+You can [turn off desktop notifications](../conveyor/README.md#foreman) before you start the Foreman.
+
 In Orca, Conveyor can send wakes to an idle Codex, OpenCode or Antigravity session.
 You can keep typing while the waiter runs in the background. If `ORCA_CLI_COMMAND` points to an
 executable, Conveyor sends wakes to the chat in `ORCA_AGENT_SESSION_ID` or, if that is empty,
