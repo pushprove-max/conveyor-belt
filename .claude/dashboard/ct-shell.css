@@ -342,7 +342,7 @@ button, input { font: inherit; color: inherit; }
   .plan-resume h1 { flex-basis: 100%; font-size: 1.23rem; }
   .plan-resume .panel-head select.field { flex: 1; }
   .plan-filters .ct-seg button { padding-inline: clamp(3px, 10vw - 36px, 7px); }
-/* New plan sources and review seats. */
+  .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 10px; }
   .plan-resume-row .btn { padding-inline: 7px; }
 }
 /* New plan's sources, planner and cap. Review has its own seats. */
@@ -423,7 +423,8 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .plan-dec-main summary { cursor: pointer; }
 .cmp-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .cmp-table th, .cmp-table td { padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); text-align: left; vertical-align: top; }
-/* The Plan document uses the Board's table and code styles. */
+.cmp-table .chosen-cell { background: var(--ok-bg); font-weight: 700; }
+.plan-dec-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .cli-msg-body { font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The planner's answer as Markdown (parts/plan-md.js): its blocks one under the other in the chat's monospace font,
    its tables in the Board's table look (.cmp-table), its code blocks on the surface the console has. */

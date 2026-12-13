@@ -81,27 +81,35 @@ t_mockupdiffplanlist() {
 # A single text shared by both versions would put the wrong control on the page.
 t_mockupdiffplanmockup() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
-  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$T/$CASE/page.html out rc page
+  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$SRC/../.claude/dashboard/index.html out rc page
   local mock=$SRC/../.claude/scripts/__tests__/plan-views.html
   if ! node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null; then
     [ ! -d "$SRC/../node_modules/jsdom" ] || fail "installed jsdom does not resolve from ${md%/*}"
     echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2
     return 0
   fi
-  jq -n --rawfile source "$mock" '{panels: {}, api: {"plan/mockup": {("a"*64): $source, ("b"*64): "<button>New version</button>"}}}' > "$d/snap.json" || fail "the snapshot"
-  printf '%s' '<body><script src="data.js"></script><script>' \
-    'fetch("plan/mockup?source=1&sha256=" + "a".repeat(64)).then(async r => {' \
-    'if (r.headers.get("Content-Type").startsWith("text/plain")) document.body.innerHTML = (await r.text()).split("\n")[1];' \
-    'document.querySelector("script[src]")?.remove(); });</script>' > "$b" || fail "the page"
+  # Open takes a Ready plan to the Plan tab. Only the batch version has a control on M2 for the @2 chip.
+  jq -n --rawfile source "$mock" '
+    ("a" * 64) as $a | ("b" * 64) as $b |
+    {panels: {rules: {error: null, data: {repo: "sample", repos: ["sample"]}}},
+    api: {"plan/mockup": {($a): $source, ($b): "<button>New version</button>"}, "api/plans": [
+    {id: "0123456789ab", planRev: 3, cli: "claude", model: "claude-opus-5-5", effort: "high", state: "done",
+    run: 1, created: "2026-12-08T05:00:00Z", decisions: [], saved: {decision: true, mockup: true, review: true, filed: false},
+    batchFresh: true, mockups: [{name: "v1", sha256: $a}, {name: "v2", sha256: $b}],
+    batch: [{at: 1, title: "Storage", body: "## Done when\n- It is kept.", ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: "v1", batchMockupSha: $a, seen: "none", section: null, approved: false, benefit: "ok"},
+    {at: 2, title: "Plan view", body: "## What customers or staff will see\nA view.\n\nMockup lines: M2-2\n\n## Done when\n- It shows.",
+    ui: true, mockupRanges: [[2, 2]], batchMockup: "v1", batchMockupSha: $a, mockupLines: "Mockup lines: M2-2",
+    seen: "change", section: "A view.", approved: false, benefit: "ok"}]}]}}' > "$d/snap.json" || fail "the Plan snapshot"
   rc=0; out=$(node "$md" "$mock" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
-    --mockup-click '3 Mockup lab' 2>&1) || rc=$?
-  [ "$rc" = 1 ] || fail "mockup-diff.mjs did not report extra mockup controls (rc $rc): $out"
+    --mockup-click '3 Mockup lab' --page-click 'Open →' 2>&1) || rc=$?
+  [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan tab did not exit 1 for its extra controls (rc $rc): $out"
   local mine
   mine=$(sed '/^page /,$d' <<<"$out")
   grep -qx '  button Save mockup' <<<"$mine" && grep -qx '  chip @2' <<<"$mine" || fail "clicks did not reach Mockup lab: $out"
   page=$(sed -n '/^page /,$p' <<<"$out")
-  grep -qx '  button Save mockup' <<<"$page" && ! grep -qx 'only in mockup: button Save mockup' <<<"$out" \
-    || fail "missing control from the v1 plan/mockup source at M2: $out"
+  grep -qx '  chip @2' <<<"$page" && ! grep -qx 'only in mockup: chip @2' <<<"$out" \
+    || fail "missing control map chip @2 from the v1 plan/mockup source at M2: $out"
 }
 
 # Comparing the initial screens would miss the new plan form that only opens on a click.

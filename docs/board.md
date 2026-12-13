@@ -813,7 +813,8 @@ table. On a narrow window the cards are in one column. Click a card, or press `A
 key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
 open over the page. The Board keeps each pick on the plan at once, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
-shows **✓ Saved** and the table marks its column when the plan has kept the pick. **Clear pick** removes it.
+shows **✓ Saved** and the table highlights the saved column in bold. **Clear pick** removes the pick.
+On narrow screens the buttons wrap to the next line.
 **Compare options** stays open when the Board reads
 the same question again. Use **All Plans** above the sections to return to the list.
 If the plan changed after the Board read it, the host refuses the pick. The bar shows the reason.

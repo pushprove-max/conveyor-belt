@@ -341,6 +341,26 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
   round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], decisionIds: { d1: 'D-01', d2: 'D-02' },
     manifest: [{ artifact: 'decision/d1', sha256: sha('a') }, { artifact: 'decision/d2', sha256: sha('b') }],
     findings: [{ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state: 'accept' } }] } };
+test('All Plans keeps phone padding and Decisions highlights the saved column and wraps Clear pick', async () => {
+  const choice = { ...DECIDED.decisions[0], comparison: [['Storage', 'Directory', 'Database']] };
+  const w = await onPlan([{ ...PLAN, decisions: [choice] }]);
+  // jsdom has no layout. Apply the media rules at the phone breakpoint to the rendered controls.
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(550);
+  w.document.head.append(style);
+  const css = (sel) => w.getComputedStyle($(w, sel));
+  $(w, '#plan-back').click();
+  const padding = ['.plan-resume-row', '.plan-resume .panel-head', '.plan-filters'].map((s) => css(s).padding);
+  $(w, '#plan-stage-2').click();
+  $(w, '#plan-dec-compare').click();
+  const row = w.getComputedStyle($(w, '#plan-clear').parentElement);
+  const chosen = css('.cmp-table td');
+  assert.deepEqual(padding, ['10px', '10px', '10px']);
+  assert.notEqual(chosen.backgroundColor, css('.cmp-table td:last-child').backgroundColor);
+  assert.equal(chosen.fontWeight, '700');
+  assert.deepEqual([row.display, row.flexWrap, row.gap], ['flex', 'wrap', row.getPropertyValue('--sp-2').trim()]);
+});
+
 const TALK = { messages: [{ run: 1, role: 'user', text: 'Plan it.' }, { run: 1, role: 'assistant', text: 'Two decisions.', usd: 0.06 },
   { run: 2, role: 'user', text: 'More.' }, { run: 2, role: 'assistant', text: 'Done.', usd: 0.10 }] };
 
