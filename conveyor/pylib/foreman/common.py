@@ -369,28 +369,28 @@ def holds(sid):
     return bool(sid and sid == marked() and (not terminal(sid) or terminal_live(sid)))
 
 
-def cc_pid():
+def cc_pid(seen=None):
     """The pid (a string) of the Claude Code process this runs under: the nearest ancestor with a sessions/<pid>.json
     (Claude Code's file for a running session); None when there is none. It reads the process table once and walks the
-    ancestors in it. Bug: one ps for each ancestor, each a read of every process, made a claim or start slow on a busy
+    ancestors in it, saving them in seen for note's waiter check. Bug: one ps for each ancestor made a claim or start slow on a busy
     machine (under the test step's strace, foreman-size.test.sh ran past its time limit)."""
     cc = _env("CLAUDE_CONFIG_DIR", _home() + "/.claude")
-    try:
-        ps = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], env=dict(os.environ, LC_ALL="C"),
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
-    except OSError:
+    ps = _out(["ps", "-A", "-o", "pid=", "-o", "ppid="], env=dict(os.environ, LC_ALL="C"))
+    if not ps:
         return None
     pp = {}
-    for line in ps.stdout.decode().splitlines():
+    for line in ps.splitlines():
         w = line.split()
         if len(w) == 2:
             pp[w[0]] = w[1]
-    p, seen = str(os.getppid()), set()
-    while p.isdigit() and int(p) > 1 and p not in seen:
+    if seen is None:
+        seen = set()
+    p = str(os.getppid())
+    while p in pp and p.isdigit() and int(p) > 1 and p not in seen:
         seen.add(p)
         if os.path.isfile(f"{cc}/sessions/{p}.json"):
             return p
-        p = pp.get(p, "")
+        p = pp[p]
     return None
 
 

@@ -527,13 +527,17 @@
   function documentEl(h, ctx, api, list, g, filing) {
     const p = api.plan, section = h('section', 'plan-doc'), head = h('header', 'plan-doc-head');
     const title = h('div'), label = h('div', 'eyebrow', 'Implementation Plan'), actions = h('div', 'plan-bar-row');
+    const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing);
+    actions.append(api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
+      Boolean(draft.why), () => api.draft(p)));
+    if (draft.primary && draft.why) actions.append(fill(ctx, h('small', 'board-from'), draft.why));
     actions.append(api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', false, api.review));
     if (p.issueNum) {
       label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
       actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
         api.busy || !list.length || !p.batchFresh, api.update));
     }
-    actions.append(api.button(h, filing ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file', api.busy || !g.ok, api.file));
+    if (!draft.primary) actions.append(api.button(h, filing ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file', api.busy || !g.ok, api.file));
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     const planner = [p.cli, p.model].filter(Boolean).join(' · ');
     if (planner) title.append(fill(ctx, h('span', 'plan-credit'), `Planned with ${planner}${p.effort ? ' (' + p.effort + ')' : ''}`));
@@ -547,6 +551,7 @@
     }
     section.append(h('h2', null, 'Settled Decisions'), decisionsEl(h, ctx, p, list.length),
       h('h2', null, 'Implementation Tasks'));
+    if (p.batch == null) section.append(fill(ctx, h('p', 'board-from'), `No draft yet. Click ${draft.label} to create the tasks.`));
     for (const x of list) {
       const row = h('div', 'task-row');
       row.id = 'task-' + x.at;
@@ -562,7 +567,7 @@
     const box = h('section', 'plan-stage plan-file plan-file-preview'), head = h('div', 'plan-bar-row');
     const g = gate(p, st), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
-    section.append(documentEl(h, ctx, api, list, g, filing), window.PLAN_REVIEW.draftEl(h, api));
+    section.append(documentEl(h, ctx, api, list, g, filing));
     if (p.batch == null && !p.filing) return section;
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
     head.append(h('h2', 'board-head', 'Issues'), ctx.chip(`rev ${p.planRev}`, 'info'));
@@ -581,7 +586,6 @@
       section.append(planSource(h, ctx, api, read));
       list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1])));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
-    else if (!error) section.append(h('p', 'board-from', 'No draft yet.'));
     const details = h('details');
     details.dataset.markdown = 'controls';
     details.append(h('summary', null, 'Mockup controls'), controlsEl(h, ctx, api, b));

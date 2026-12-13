@@ -881,7 +881,8 @@ long, not of the correct form, or over the limit of blocks in one turn or of dec
 If the Board cannot read a decision, it tells you how many it left out.
 
 Once you have picked an option for every question, open the **Plan** tab.
-Click **Draft issues** for the first draft or **Draft again** for a new one.
+At the top of the plan, click **Draft Plan & Issues**. If the draft is out of date, click **Re-draft Plan & Issues**.
+To replace a current draft, click **Re-draft**.
 Check the cost and confirm. The draft shows your attached screenshots, settled decisions and numbered tasks.
 **Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**

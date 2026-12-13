@@ -64,6 +64,16 @@ test('planBusy: a running plan, review round or filing command makes the list bu
   [[done], [], null, 'x', [null, 'running']].forEach((list) => assert.equal(CT.planBusy(list), false, JSON.stringify(list)));
 });
 
+test('a stale batch cannot promote filing and a blocked draft always has a reason', () => {
+  const p = { id: '0123456789ab', saved: { decision: true, filed: false, review: false, mockup: false },
+    batch: [{}], batchFresh: false };
+  const draft = RV.draftAction(p, false, 1, null);
+  assert.equal(draft.primary, true);
+  assert.equal(draft.why, '');
+  assert.ok(RV.draftAction(p, true, 1, null).why);
+  assert.ok(RV.draftAction({ ...p, saved: {} }, false, 1, null).why);
+});
+
 test('draft and review require saved picks, but talk alone leaves review available', () => {
   const p = { id: '0123456789ab', saved: { decision: true, filed: false, review: false, mockup: false }, batchFresh: true };
   assert.equal(RV.reviewWhy({ ...p, planRev: 9 }), '');

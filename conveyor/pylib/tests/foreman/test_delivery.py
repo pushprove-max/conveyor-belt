@@ -15,6 +15,7 @@ from pylib.foreman import (
     common_wake,
     delivery,
     history,
+    note,
     picker,
     start,
     step,
@@ -348,6 +349,30 @@ fi
         Path(common.FD, "waiter.pid").write_text(f"{pid} x {parent} s1\n")
         hook("SessionStart", sid="restart")
         self.assertEqual(started.read_text().strip(), "restart")
+
+    def test_interactive_waiter_note(self):
+        """An agy Foreman without a Claude session file could not note a blocked card."""
+        os.environ["CLAUDE_CONFIG_DIR"] = self.t
+        Path(common.FD).mkdir()
+        Path(common.MARK).write_text("agy\n")
+        waiter = Path(common.FD, "waiter.pid")
+        args = ["c20261212T063917-alpha-7", "--ask", "Retry?"]
+        ps = "30 20\n20 1\n40 1\n"
+        with mock.patch.object(common, "init"), mock.patch.object(os, "getppid", return_value=30), \
+                mock.patch.object(common, "_out", return_value=ps), mock.patch.object(common, "mine", return_value=[("alpha", self.t)]), \
+                mock.patch.object(common, "ask", return_value=(0, "")) as ask:
+            waiter.write_text("50 - 20 agy\nstarted\n")
+            self.assertEqual(note.main(args), 0)
+            self.assertEqual(ask.call_args.args[2:], ("foreman", "note", "agy", *args))
+            waiter.write_text("50 - 40 agy\n")
+            self.assertEqual(note.main(args), 1, "live but unrelated process")
+            waiter.write_text("50 - 20 other\n")
+            self.assertEqual(note.main(args), 1, "ancestor no longer holds the role")
+            waiter.write_text("50 - 20 agy\n")
+            Path(self.t, "sessions").mkdir()
+            Path(self.t, "sessions/30.json").write_text('{"sessionId":"other"}')
+            self.assertEqual(note.main(args), 1, "nested Claude session must take precedence")
+            ask.assert_called_once()
 
     def test_interactive_waiter_owns_delivery(self):
         """A synchronous Stop must not take the pending wake of a live non-held waiter."""

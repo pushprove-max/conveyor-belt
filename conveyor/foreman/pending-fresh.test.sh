@@ -3,7 +3,7 @@
 # timeout: 60
 # lib.sh pending_fresh, as waiter.sh deliver runs it before a stop relays the pending wakes: each blocked card a wake
 # names that `conveyor.sh health` (a stub, CONVEYOR_FOREMAN_ASK) no longer holds blocked is taken out of the wake.
-# Each case calls pending_fresh directly on a wake file in the Foreman's pending folder.
+# The drain case goes through the hook. The others call pending_fresh directly.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 B=$(mktemp -d) || exit 1
@@ -128,7 +128,25 @@ local out; out=$(fresh "Conveyor: Alpha\\056Work: blocked: #7" "Alpha\\056Work: 
 [ -z "$out" ] || fail "the wake of 'Alpha\\056Work' queued before it was registered as Work was kept after Work's health no longer holds #7 blocked: '$out'"
 }
 
-cases=(nyrsummary nohostfile spacename colonname registeredname remotename escapename)
+# A synchronous drain used to relay stale blocks. Retried, landed and shut cards all leave health's blocked list.
+t_drain() {
+fixture drain
+git -C "$M" init -q || fail "could not initialize the hook checkout"
+echo s1 > "$T/fd/session"
+local issue out since=2026-12-08T09:58:00Z
+echo "{\"blocked\":[{\"card\":\"c4\",\"issue\":4,\"since\":\"$since\",\"reason\":\"tests failed\"}]}" > "$T/health"
+for issue in 1 2 3 4; do
+  printf 'Conveyor: alpha: blocked: #%s\nalpha: #%s is blocked since %s: tests failed\n' "$issue" "$issue" "$since" \
+    > "$T/fd/pending/$issue.wake" || fail "could not queue #$issue"
+done
+local fresh_wake
+fresh_wake=$(cat "$T/fd/pending/4.wake")
+out=$(cd "$M" && bash "$SRC/../../hooks/opencode-hook.sh" drain <<<'{"cwd":".","session_id":"s1"}') || fail "drain failed"
+[ "$out" = "$fresh_wake" ] || fail "drain should relay only the still-blocked #4, got: $out"
+! compgen -G "$T/fd/pending/*.wake" || fail "drain left wakes pending"
+}
+
+cases=(nyrsummary nohostfile spacename colonname registeredname remotename escapename drain)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

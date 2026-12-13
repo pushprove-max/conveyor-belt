@@ -7,7 +7,7 @@ The note is kept where the card's record is, by ask (common.ask: over ssh when t
 `conveyor.sh foreman note` (commands/foreman-note.sh), which says what shows it and what ends it: the snapshot of that
 record carries it. The record is the one of the Foreman's (common.mine) whose tag the card ID names
 (c<time>-<tag>-<issue>, the tag the repo with each character but a letter or digit made "-": CTAG, lib/paths.sh) and
-that has the card. Only the terminal holding the role or the marked Claude session writes one.
+that has the card. Only the terminal holding the role or the marked interactive session writes one.
 The text is made one line (tell.oneline), at most MAX characters.
 NOTED, in the Foreman's folder: line 1 the session that wrote notes, then each repo it wrote one in, which the
 Conveyor watcher renews (watch-conveyor.sh renewnotes) while that session holds the role. The check of the role and
@@ -106,8 +106,13 @@ def main(argv):
         print("usage: foreman.sh note <card> [--ask] <what you do about it>", file=sys.stderr)
         return 2
     common.init()
-    pid = common.cc_pid()
-    sid = session_of(pid) if pid else ""
+    ancestors = set()
+    pid = common.cc_pid(ancestors)
+    if pid is None:
+        fields = common._read(common.FD + "/waiter.pid").partition("\n")[0].split()
+        sid = fields[3] if len(fields) == 4 and fields[2] in ancestors else ""
+    else:
+        sid = session_of(pid)
     if common.terminal(sid) or not common.holds(sid):
         print(f"foreman.sh note: run it in the {common.NAME}'s own session: only that session writes a note", file=sys.stderr)
         return 1
