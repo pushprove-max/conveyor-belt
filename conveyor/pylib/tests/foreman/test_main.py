@@ -7,6 +7,7 @@ conveyor/unit/unit.sh when pylib/foreman/main.py changes: PYTHONPATH=conveyor py
 import io
 import json
 import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -381,9 +382,15 @@ class SubagentModel(unittest.TestCase):
         config = json.loads(hooks.read_text())
         self.assertEqual(config["orca-status"], {})
         payload = json.dumps({"cwd": self.tmp.name, "conversationId": "s1", "invocationNum": 0})
+        # Antigravity rejects matcher groups on non-tool events and leaves the session without hooks.
+        expected = {}
         for event in ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"):
-            handler = config["conveyor"][event][0]["hooks"][0]
-            self.assertEqual(handler["timeout"], 30)
+            handler = {"type": "command", "timeout": 30, "command": shlex.join([str(launcher), event])}
+            expected[event] = [handler] if event in ("SessionStart", "PreInvocation", "Stop") else [
+                {"matcher": "*", "hooks": [handler]}]
+        self.assertEqual(config["conveyor"], expected)
+        for event, entries in config["conveyor"].items():
+            handler = entries[0].get("hooks", entries)[0]
             out = subprocess.check_output(handler["command"], shell=True, input=payload, text=True)
             self.assertEqual(json.loads(out), {"Stop": {"decision": ""}, "PreToolUse": {"decision": "allow"}}.get(event, {}))
         self.assertFalse(Path(self.fd, "session").exists())
