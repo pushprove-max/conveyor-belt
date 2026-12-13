@@ -18,56 +18,15 @@
     catch { /* Private storage can be unavailable. */ }
   };
 
-  const foremenSection = $('#foremen'), foremenRows = $('.foremen'), status = $('#status');
-  const foremenError = status.textContent;
-  const { chip, text } = window.DASH_APP;
-  function drawForemen(foremen) {
-    foremenRows.replaceChildren();
-    if (!Array.isArray(foremen)) {
-      status.textContent = foremenError;
-      status.hidden = false;
-      return;
-    }
-    for (const f of foremen) {
-      if (project && !f.projects.includes(project)) continue;
-      const row = document.createElement('li');
-      row.className = 'foreman row';
-      row.append(text.fill(document.createElement('h2'), `Foreman of ${f.projects.join(', ')}`, null, new Set(), 'title'));
-      row.append(chip(f.held ? 'A session holds the role' : 'No session holds the role'));
-      row.append(text.fill(document.createElement('p'), `Waiter · ${f.waiter?.state || 'State not read'}`, null, new Set(), 'row-meta'));
-      for (const watcher of f.watchers || []) row.append(chip(`${watcher.name} watcher · ${watcher.state}`));
-      foremenRows.append(row);
-    }
-    status.hidden = !!foremenRows.childElementCount;
-    status.textContent = status.hidden ? '' : project ? 'No Foreman for this project.' : 'No Foremen.';
-  }
-
   const tabs = [...document.querySelectorAll('.tab')];
   const body = $('main'), scroll = {};
   let tab = 'board', view;
-  // Keep all sentences together as one flex item.
-  function title(value) {
-    return text.fill(document.createElement('span'), value, null, new Set(), 'title');
-  }
   function drawBody() {
-    const content = document.createDocumentFragment();
-    if (!view) content.append('No Board data for this project.');
-    for (const [label, rows] of view?.views[tab] || []) {
-      const band = document.createElement('div');
-      band.className = 'band band-title';
-      band.append(title(label + ' · ' + view.repo));
-      if (label === 'Pick order') band.id = 'pick';
-      content.append(band);
-      if (!rows?.length) content.append(rows ? 'None' : 'No data');
-      for (const item of rows || []) {
-        const row = document.createElement('div');
-        row.className = 'row';
-        row.append(title([item.issue ? '#' + item.issue : item.card, item.title || item.name, item.step].filter(Boolean).join(' · ')));
-        content.append(row);
-      }
-    }
-    if (tab === 'board') content.append(foremenSection);
-    body.replaceChildren(content);
+    if (!view) {
+      machine.textContent = 'No machine data';
+      machine.title = '';
+      body.replaceChildren(machine, 'No Board data for this project.');
+    } else window.UNITS.draw(body, machine, view, tab, select);
   }
   function select(next, pick = false) {
     scroll[tab] = body.scrollTop;
@@ -89,6 +48,7 @@
     machine.hidden = !machine.hidden;
     details.setAttribute('aria-expanded', String(!machine.hidden));
     details.textContent = machine.hidden ? '▸ Machine' : '▾ Machine';
+    if (!machine.hidden) machine.scrollIntoView?.({ block: 'nearest' });
   };
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || event.defaultPrevented) return;
@@ -164,7 +124,6 @@
     if (time < updated) return;
     if (Number.isFinite(time)) updated = time;
     panels = data.panels;
-    drawForemen(panels.machine?.data?.foremen);
     const next = window.UNITS.read(panels, project);
     if (next?.repo !== view?.repo) notice.hidden = true;
     if (!next?.canPush || next.repo !== view?.repo || next.pending !== view?.pending) disarm();
@@ -178,7 +137,6 @@
     $('.host-txt').textContent = view?.host ?? '—';
     $('.top-metric').textContent = view?.metric ?? '—';
     $('.top-spend').textContent = view?.spend ?? '—';
-    machine.textContent = view?.details ?? 'No machine data';
     const [belt, ready, wait, needs, landed] = view?.counts ?? [];
     [belt, ready, wait, needs].forEach((n, i) => { kpis[i].querySelector('.v').textContent = n ?? '—'; });
     [belt, needs, landed].forEach((n, i) => { tabs[i + 2].querySelector('.cnt').textContent = n ?? '—'; });

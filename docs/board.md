@@ -7,7 +7,13 @@ Foreman, and a filter and a sort by project on every list.
 
 For a narrow pane beside your CLI, open `/units` or `/units/`. When the Board is 1100 pixels wide or less,
 you can also choose **Menu → Open /units side view**.
-The pane shows the primary project. Its **Board** tab shows each Foreman and the state of its waiter and watchers.
+The pane shows all projects. The controls act on the primary project unless you select a project.
+On **Board**, choose the bug count to read the Foreman's notes. Open **Machine** to check the waiter,
+watchers, test map and weekly limit. Choose a **Needs you** row to open the card in **Needs**.
+Choose a **Build matrix** row for the live command or test count. When tests run one file at a time,
+the bar counts finished files and the label shows the current file number. The six bars show Build, Review, Fix,
+Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
+**Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
 In card titles and section headings, the pane shows text between backticks as code.
 Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 Press **1** through **5** to change tabs and **m** to show or hide Machine.
