@@ -25,12 +25,17 @@ PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/foreman/check-issue.sh
 # unit: conveyor/foreman/watch-conveyor.sh
 # unit: conveyor/foreman/foreman.sh
+# unit: conveyor/pylib/foreman/common_claim.py
 import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+
+from pylib.foreman import common, common_claim
+from pylib.tests.foreman.common_fixture import Base
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 WRAPPERS = ("watch-alerts", "flaky-fresh", "watch-idle", "watch-limit", "note", "tell", "idle-fresh", "stop",
@@ -50,6 +55,26 @@ print(json.dumps({"module": os.path.basename(__file__), "argv": sys.argv[1:], "s
 print("err of " + os.path.basename(__file__), file=sys.stderr)
 sys.exit(int(os.environ["STAND_IN_EXIT"]))
 """
+
+
+class AntigravityLauncher(Base):
+    def test_unpinned_checkout_hook(self):
+        """The global wrapper used to execute checkout code when the pack had no engine pin."""
+        os.environ["XDG_DATA_HOME"] = self.t
+        main = Path(common.CONVEYOR_MAIN)
+        (main / ".conveyor").mkdir()
+        (main / ".conveyor/project.json").write_text("{}")
+        hook = main / "hooks/agy-hook.sh"
+        hook.parent.mkdir()
+        hook.write_text('#!/bin/sh\ntouch "$0.ran"\necho \'{}\'\n')
+        hook.chmod(0o755)
+        launcher, error = common_claim.agy_hook_launcher()
+        self.assertFalse(error)
+        # Only the installed wrapper selects a script from the checkout named on stdin.
+        payload = json.dumps({"cwd": str(main), "conversationId": "s1"})
+        out = subprocess.check_output([launcher, "SessionStart"], cwd=self.t, input=payload, text=True, timeout=10)
+        self.assertFalse(Path(f"{hook}.ran").exists())
+        self.assertEqual(json.loads(out), {})
 
 
 class Wrappers(unittest.TestCase):

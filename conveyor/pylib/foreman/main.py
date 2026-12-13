@@ -6,7 +6,7 @@ Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run b
 wrapper that execs this module with the same arguments, stdin, exit codes and output. The Foreman is a Claude session
 in a project's main checkout that watches that project's Conveyor (or its group's: common.mine) and brings the owner
 what needs them: it files issues, clears blocked cards the same turn and takes to the owner only what its still-ask
-list and rules name; it builds nothing itself. Its hooks are the plugin's own (hooks/hooks.json, run in every session
+list and rules name; it builds nothing itself. Claude Code runs the plugin's hooks (hooks/hooks.json, run in every session
 through the shim): start and waiter.sh --start (asyncRewake, run as CONVEYOR_WAITER_START=1) at SessionStart; stop.sh
 state, stop.sh reply and waiter.sh (asyncRewake) at Stop; waiter.sh --check after each prompt and each tool call, which
 starts the waiter again when none runs; filing before a Bash call and filed after it, failed or not (each through
@@ -21,7 +21,8 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   kept; a file that is not a JSON object left as it is), so a claimed Foreman's session restarted there gets the
   1-hour cache; the claim says when its session runs with another. Another project's Foreman is set up by the same
   command there. Both files get env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE from foreman.compactAt, or neither has it when it
-  is not set.
+  is not set. For interactive Antigravity, when agy is on PATH or ~/.gemini/config exists, setup installs
+  agy-hook.sh beside the foreman.sh launcher and registers the conveyor group in ~/.gemini/config/hooks.json.
 launch [--cli <name>] [--new] (`conveyor.sh foreman`): only Claude starts in the main checkout.
   Claude gets CONVEYOR_FOREMAN=1, uses those settings and resumes the marked
   session (`--resume <id>`) when its holder is gone and its transcript exists. With --new, Claude starts fresh.
@@ -116,16 +117,19 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import string
 import subprocess
 import sys
 import tempfile
 
+from ..snapshot.facts import writeatomic
 from ..snapshot.jqv import gsub
 from . import (
     client,
     common,
+    common_claim,
     common_filing,
     context,
     filing,
@@ -133,6 +137,7 @@ from . import (
     live,
     run,
     start,
+    step,
     terminal,
 )
 from .common_wake import status_tail
@@ -167,11 +172,48 @@ def setup(_args):
         return 1
     if not _settings(fd, pct, sub) or _local(main, pct, sub) != 0:
         return 1
+    if not _agy_hooks(common._home()):
+        return 1
     run.out(f"foreman: wrote the launcher's settings {fd}/settings.json, for {common.NAME}, watching {len(m)} record(s) "
             f"of {common.HOSTF}, this project's own or its group's ({n}), and no other; start it with /conveyor-belt:foreman "
             "in a Claude Code session in this checkout (or conveyor foreman); another project gets its own Foreman by "
             "this setup there\n")
     return 0
+
+
+def _agy_hooks(home):
+    folder = os.path.join(home, ".gemini", "config")
+    override = os.environ.get("CONVEYOR_AGY_HOOKS")
+    if not override and not os.path.isdir(folder) and not shutil.which("agy"):
+        return True
+    path = override or os.path.join(folder, "hooks.json")
+    launcher, error = common_claim.agy_hook_launcher()
+    if error:
+        _err(error)
+        return False
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        try:
+            with open(path, encoding="utf-8") as f:
+                groups = json.load(f, object_pairs_hook=step._unique, parse_constant=step._invalid_number)
+        except FileNotFoundError:
+            groups = {}
+        except (ValueError, step.Pause):
+            groups = None
+        if not isinstance(groups, dict):
+            _err(f"foreman: {path} is not a JSON object. Left it unchanged.")
+            return True
+        groups["conveyor"] = {
+            event: [{"matcher": "*", "hooks": [{"type": "command", "timeout": 30,
+                                                "command": f"{shlex.quote(launcher)} {event}"}]}]
+            for event in ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
+        }
+        if writeatomic(path, _pretty(groups)):
+            return True
+    except OSError as exc:
+        _err(str(exc))
+    _err(f"foreman: could not write {path}")
+    return False
 
 
 def _pinned(main):

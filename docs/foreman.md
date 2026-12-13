@@ -121,6 +121,12 @@ a worktree, or in a checkout that is not a Conveyor project.
 `foreman.sh claim <session-id>` starts the waiter as soon as the session takes the role. The watchers can run
 even when the session has no Stop hook.
 
+For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
+If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
+`~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,
+check commands that file issues and deliver wakes on the next prompt or when the turn ends.
+The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
+
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.
 When a live session holds it, the new session asks you whether to take it over (`conveyor/README.md`, Foreman).
 The session that takes the role says so in one line: `This session is now the Foreman: …`. When the host file gives

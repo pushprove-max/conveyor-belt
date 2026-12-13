@@ -63,6 +63,65 @@ class Delivery(Base):
         with mock.patch.object(common, "_out", return_value="Z"), mock.patch.object(common_claim, "waiter_matches", return_value=True):
             self.assertFalse(start.running(sid))
 
+    def test_interactive_antigravity(self):
+        """Interactive hooks missed filing checks and left wakes queued after the waiter started."""
+        os.environ.update(HOME=self.t, CLAUDE_CONFIG_DIR=self.t, CONVEYOR_FOREMAN_DIR=common.FD,
+                          CLAUDE_PLUGIN_OPTION_boardAutoOpen="false")
+        for key in ("CONVEYOR_FOREMAN_SESSION_PID", "CONVEYOR_CARD", "CONVEYOR_LANE"):
+            os.environ.pop(key, None)
+        pack = Path(common.CONVEYOR_MAIN, ".conveyor/project.json")
+        pack.parent.mkdir()
+        pin = "a" * 40
+        pack.write_text(json.dumps({"plugin": {"commit": pin}}))
+        engine = Path(self.t, "conveyor/versions", pin)
+        engine.parent.mkdir(parents=True)
+        engine.symlink_to(Path(common.FHERE).parents[1])
+        launcher, error = common_claim.agy_hook_launcher()
+        self.assertFalse(error)
+
+        # Only the installed command exercises stdin dispatch and the waiter's parent after the hook exits.
+        def hook(event, **fields):
+            payload = dict(conversationId="s1", cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
+            return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
+                                                      cwd=self.t, text=True, timeout=30))
+
+        self.addCleanup(common_claim._waiter_stop, "")
+        self.assertIn("Foreman", hook("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertEqual(hook("PreInvocation", invocationNum=1), {})
+        self.assertIn("injectSteps", hook("PreInvocation", invocationNum=0, lastUserInput="Take on the Foreman role!"))
+        tool = {"name": "run_command", "id": "one", "args": {"CommandLine": "gh issue create --body text"}}
+        denied = hook("PreToolUse", toolCall=tool)
+        self.assertEqual(denied["decision"], "deny")
+        self.assertIn("--body", denied["reason"])
+        self.assertEqual(common_claim._waiter_stop(""), 0)
+        self.assertEqual(hook("PostToolUse", toolCall=tool), {})
+        pid, _, parent, sid = Path(common.FD, "waiter.pid").read_text().splitlines()[0].split()
+        self.assertEqual((parent, sid), (str(os.getpid()), "s1"))
+        self.assertTrue(common_claim.waiter_matches(pid))
+        stop = {"continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
+        self.assertTrue(common.pending_put("wake up\n"))
+        self.assertEqual(hook("Stop", continuationActive=True, terminationReason="NO_TOOL_CALL"), {"decision": ""})
+        self.assertEqual(hook("Stop", **stop), {"decision": "continue", "reason": "wake up"})
+        self.assertEqual(hook("Stop", **stop), {"decision": ""})
+        self.assertTrue(common.pending_put("next prompt\n"))
+        prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
+        self.assertIn("next prompt", prompt["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+    def test_interactive_waiter_owns_delivery(self):
+        """A synchronous Stop must not take the pending wake of a live non-held waiter."""
+        pack = Path(common.CONVEYOR_MAIN, ".conveyor/project.json")
+        pack.parent.mkdir()
+        pack.write_text("{}")
+        with common_claim.terminal_claim("codex", "") as sid, delivery.listen(sid):
+            self.assertTrue(common.pending_put("still pending\n"))
+            payload = {"conversationId": sid, "cwd": common.CONVEYOR_MAIN,
+                       "continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
+            bridge = Path(common.FHERE).parents[1] / "hooks/agy-hook.sh"
+            out = subprocess.check_output(["bash", bridge, "Stop"], env=delivery._env(),
+                                          input=json.dumps(payload), text=True, timeout=30)
+            self.assertEqual(json.loads(out), {"decision": ""})
+            self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["still pending\n"])
+
     def test_legacy_waiter_claim(self):
         """An upgrade must let both Stop and a new claimant stop a waiter with a one-line PID file."""
         # Only a live waiter can hold the lock through the claim and release it on TERM.

@@ -36,6 +36,9 @@ def fq():
 
 
 # The launcher's text (lib.sh launcher): it runs foreman.sh of the engine the project runs, found as shim.sh finds it.
+PIN = r'''  if jq -e .plugin.follow "$pack" > /dev/null 2>&1; then c=$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' "$main/.git/conveyor-engine.json" 2>/dev/null)
+  else c=$(jq -er '.plugin.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' "$pack" 2>/dev/null); fi'''
+
 LAUNCHER_TEXT = r'''#!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Conveyor's Foreman command (written by the Foreman's start): runs foreman.sh of the engine this project runs.
@@ -46,8 +49,7 @@ pack=$main/.conveyor/project.json
 [ -n "$main" ] && [ -f "$pack" ] || { echo "foreman.sh: run it in a Conveyor project's checkout, or set CONVEYOR_MAIN" >&2; exit 1; }
 if jq -e '.plugin == null' "$pack" > /dev/null 2>&1; then e=$main/conveyor/foreman/foreman.sh
 else
-  if jq -e .plugin.follow "$pack" > /dev/null 2>&1; then c=$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' "$main/.git/conveyor-engine.json" 2>/dev/null)
-  else c=$(jq -er '.plugin.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' "$pack" 2>/dev/null); fi
+''' + PIN + r'''
   [ -n "${c:-}" ] || { echo "foreman.sh: $main has no Conveyor engine commit; run /conveyor-belt:setup" >&2; exit 1; }
   e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$c/conveyor/foreman/foreman.sh
 fi
@@ -62,6 +64,35 @@ def launcher():
     path = launcher_path()
     bad = (f"foreman: {path} cannot be made new: the start's foreman.sh command may not run, or runs the launcher "
            "already there")
+    return _install(path, LAUNCHER_TEXT, bad)
+
+
+def agy_hook_launcher():
+    path = os.path.join(os.path.dirname(launcher_path()), "agy-hook.sh")
+    text = r'''#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -uo pipefail
+input=$(cat)
+cwd=$(jq -er '.cwd | strings | select(length > 0)' <<<"$input" 2>/dev/null) &&
+  main=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && main=${main%/.git} || main=
+pack=$main/.conveyor/project.json
+root=
+if [ -n "$main" ] && [ -f "$pack" ]; then
+  # This global hook must never run a checkout's own script.
+''' + PIN + r'''
+  [[ $c =~ ^[0-9a-f]{40}$ ]] && root=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$c
+fi
+[ -z "$root" ] || [ ! -f "$root/hooks/agy-hook.sh" ] || exec bash "$root/hooks/agy-hook.sh" "$@" <<<"$input"
+case $1 in
+  Stop) echo '{"decision":""}' ;;
+  PreToolUse) echo '{"decision":"allow"}' ;;
+  *) echo '{}' ;;
+esac
+'''
+    return path, _install(path, text, f"foreman: could not install {path}")
+
+
+def _install(path, text, bad):
     d, base = os.path.split(path)
     try:
         os.makedirs(d, exist_ok=True)
@@ -70,10 +101,10 @@ def launcher():
         return bad
     try:
         with os.fdopen(fd, "wb") as f:
-            f.write(LAUNCHER_TEXT.encode())
+            f.write(text.encode())
         try:
             with open(path, "rb") as f:
-                same = f.read() == LAUNCHER_TEXT.encode()
+                same = f.read() == text.encode() and os.access(path, os.X_OK)
         except OSError:
             same = False
         if same:
