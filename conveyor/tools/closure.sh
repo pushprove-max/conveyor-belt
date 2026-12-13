@@ -284,6 +284,8 @@ def refs(path):
     # A folder on sys.path gives imports, followed below, not its files.
     paths = [here] + re.findall(r"sys\.path\.insert\(\s*\d+\s*,\s*" + M, text)
     text = re.sub(r"sys\.path\.insert\(\s*\d+\s*,\s*" + M, "", text)
+    # A shell folder assignment reads no files. rewrite has expanded its uses, including whole-folder reads.
+    assignments = {m.start(2) for m in SHVAR.finditer(text)} if ext == ".sh" else set()
     for m in re.finditer(M, text):
         loc = m.group(1)
         if loc in opt:
@@ -292,7 +294,7 @@ def refs(path):
             out.add(loc)
         # A folder a program reads holds its files (a test links or copies a folder whole as a fixture). A file of a
         # folder named at run time ("$HERE/lib/$l.sh") is one file, not the folder: it is not followed.
-        elif loc in dirs and not test and not (here + "/").startswith(loc + "/") and loc != "." \
+        elif loc in dirs and m.start(1) not in assignments and not test and not (here + "/").startswith(loc + "/") and loc != "." \
                 and not re.match(r"\"?/\$", text[m.end():]):
             out.update(f for f in files if os.path.dirname(f) == loc)
     # A TS import names its file without the extension (from "./auto": auto.tsx). A bare import ("import './cells.js'")
