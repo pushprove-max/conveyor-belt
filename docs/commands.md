@@ -968,6 +968,8 @@ Plans:
   asks the planner to write the plan and its issues from your choices and the newest mockup.
   If the plan and its batch are both saved, the planner gets both. To revise them, put your changes in a
   message file or use `-` to read them from standard input. To change seats, give all three seat options.
+  For `POST /api/plans/<id>/draft`, send `repo` and `rev`. You can include a `message` with your changes
+  and a `seat` with `cli`, `model` and `effort`. Either field can be left out.
   The planner returns one fenced block that starts with three backticks and the word
   `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
   `title` and `body`. The command changes nothing and exits 2 while a decision has no choice, or the plan has no

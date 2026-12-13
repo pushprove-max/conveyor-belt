@@ -11,7 +11,7 @@
 #   POST /api/plans {repo, cli, model, effort, message[, usd, issue, shots]}   `plan start`, the message on stdin
 #   POST /api/plans/<id>/step {repo, message[, seat]}    `plan step [--cli --model --effort]`, the message on stdin
 #   GET  /api/plans/issues?repo=<repo>                   open GitHub issues
-#   POST /api/plans/<id>/draft {repo, rev}               `plan draft --rev <rev>`: the batch of issues drafted again
+#   POST /api/plans/<id>/draft {repo, rev[, message, seat]}  `plan draft [--cli --model --effort] --rev <rev> [-]`
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
 #   POST /api/plans/<id>/edit {repo, rev, markdown, issues}       `plan edit <id> --rev <rev> -`
 #   POST /api/plans/<id>/rename or /copy {repo, rev, name}        `plan rename | copy <id> --rev <rev> -` (rename also takes description)
@@ -79,7 +79,7 @@ PLAN_SHOT_BODY = 4 * ((PLAN_SHOT_MAX + 2) // 3) + 4096
 PLAN_CHANGES = ('archive', 'unarchive', 'purge', 'update-issue')
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'issue', 'shots'}), 'step': ({'repo', 'message'}, {'seat'}),
              'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
-             'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()),
+             'draft': ({'repo', 'rev'}, {'message', 'seat'}), 'preflight': ({'repo'}, set()),
              'file': ({'repo', 'rev'}, {'journalSha', 'at', 'resolution', 'url'}),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
              'delete': ({'repo', 'rev'}, set()), 'restore': ({'repo', 'rev'}, set()),
@@ -133,7 +133,7 @@ def plan_keys_ok(act, body):
     need, may = PLAN_KEYS[act]
     if not (need <= set(body) <= need | may) or not isinstance(body['repo'], str) or not globals()['REPO'].fullmatch(body['repo']):
         return False
-    return (('message' not in need or plan_message_ok(body['message']))
+    return (('message' not in body or plan_message_ok(body['message']))
             and ('rev' not in need or (type(body['rev']) is int and 0 <= body['rev'] <= PLAN_REV_MAX)))
 
 
@@ -196,7 +196,7 @@ def plan_body_ok(act, body):
                 and 1 <= len(name.strip()) <= 80)
     if act == 'stop':
         return plan_stop_ok(body)
-    if act == 'step':  # the seat /model gave the plan in view, which the turn runs on (`plan step --cli`)
+    if act in ('step', 'draft'):
         return 'seat' not in body or plan_seat_ok(body['seat'], {'cli', 'model', 'effort'})
     if act == 'review':
         seats, judge = body['seats'], body.get('judge')
@@ -291,9 +291,11 @@ def plan_launch_script(act, conv, plan, body):
         if act == 'shots':
             return head
     else:
-        arg = ' -' if act == 'step' else f' --rev {int(body["rev"])}'
-        if 'seat' in body:  # a step's (plan_body_ok())
+        arg = '' if act == 'step' else f' --rev {int(body["rev"])}'
+        if 'seat' in body:
             arg = f' --cli {q(body["seat"]["cli"])} --model {q(body["seat"]["model"])} --effort {q(body["seat"]["effort"])}{arg}'
+        if 'message' in body:
+            arg += ' -'
         head = f'{conv} plan {act} {q(plan)}{arg} || exit; id={q(plan)}'
     return (head + f'; [[ $id =~ ^[0-9a-f]{{12}}$ ]] || {{ echo "the host gave no plan id" >&2; exit 1; }}; '
             f'd=$({conv} state-dir) && printf "%s\\n" "$id" && jq -r .run "$d/plans/$id/plan.json"')
