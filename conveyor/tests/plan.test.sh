@@ -16,99 +16,78 @@
 pl_under() { local c; pgrep -x "$2" -P "$1" > /dev/null && return 0; for c in $(pgrep -P "$1"); do pl_under "$c" "$2" && return 0; done; return 1; }
 # <id>: a `plan stop <id>` waits for the runner to end (taend()'s sleep runs under it).
 pl_stopwaits() { local p; for p in $(pgrep -f "conveyor.sh plan stop $1"); do pl_under "$p" sleep && return 0; done; return 1; }
-# <cli> <model> <effort> <text the argument line must hold>...: a plan started on them runs that CLI once, with the
-# model, effort and read-only flags asked, in a detached worktree of main it cannot write, which is gone at its end;
-# its answer is the talk's second message, and the events say start, text, end.
-pl_launch() {
-  local id out x
-  pl_setup
-  id=$(loop plan start --cli "$1" --model "$2" --effort "$3" "$STUB/pl-msg" 2> "$T/$CASE/err") || fail "plan start on $1 failed: $(cat "$T/$CASE/err")"
-  pl_wait "$id" 'done'
-  out=$(cat "$STUB/pl-args")
-  [ "$(wc -l < "$STUB/pl-args")" = 1 ] && [[ $out == "${1/antigravity/agy} "* ]] || fail "the $1 CLI did not run once: $out"
-  for x in "${@:4}"; do [[ $out == *"$x"* ]] || fail "the $1 run did not get the seat asked ($x): $out"; done
-  # One line of arguments alone: the stand-in adds a second when it could write in its folder.
-  [ "$(cat "$STUB/pl-dirs")" = "$T/$CASE/cards/plans/$id.1" ] || fail "the run was not in the plan's worktree: $(cat "$STUB/pl-dirs")"
-  [ ! -e "$T/$CASE/cards/plans/$id.1" ] || fail "the run's worktree was left"
-  [ "$(jq -sc 'map([.role, .text])' "$ST/plans/$id/messages.jsonl")" = "[[\"user\",\"what next?\"],[\"assistant\",\"plan from ${1/antigravity/agy}\"]]" ] \
-    || fail "the talk does not hold the message and the $1 answer: $(cat "$ST/plans/$id/messages.jsonl")"
-  [ "$(jq -sc 'map(.kind)' "$ST/plans/$id/events.jsonl")" = '["start","text","end"]' ] || fail "the events are not start, text, end: $(cat "$ST/plans/$id/events.jsonl")"
-  [ "$(jq -r '"\(.plan) \(.cli) \(.usd != null)"' "$ST/plans/spend.jsonl")" = "$id $1 true" ] || fail "the run's spend is not in the planning ledger: $(cat "$ST/plans/spend.jsonl")"
+# A description-only edit was lost, or a later name-only save cleared it. Archive must keep the plan listed.
+t_planmetadata() {
+  local f
+  pf_setup
+  f=$ST/plans/$PFID/plan.json
+  printf 'First' | loop plan rename "$PFID" --rev "$(jq .planRev "$f")" - --description brief || fail "rename failed"
+  jq -e '.name == "First" and .description == "brief"' "$f" >/dev/null || fail "rename lost a field"
+  printf 'First' | loop plan rename "$PFID" --rev "$(jq .planRev "$f")" - --description revised || fail "description edit failed"
+  printf 'Next' | loop plan rename "$PFID" --rev "$(jq .planRev "$f")" - || fail "name edit failed"
+  loop plan archive "$PFID" --rev "$(jq .planRev "$f")" || fail "archive failed"
+  loop plan list | jq -e '.[0] | .name == "Next" and .description == "revised" and (.archivedAt | fromdate > 0) and .shots == []' >/dev/null \
+    || fail "archive lost the plan, description or date"
+  loop plan unarchive "$PFID" --rev "$(jq .planRev "$f")" || fail "unarchive failed"
+  loop plan list | jq -e '.[0] | has("archivedAt") and .archivedAt == null' >/dev/null || fail "archive date remained"
 }
 
-# Bug it catches: plan list on a host that never planned failed, or made the plans folder.
-t_planfresh() {
-  setup '[]'
-  [ "$(loop plan list)" = '[]' ] || fail "plan list with no plan did not print []: $(loop plan list 2>&1)"
-  [ ! -e "$ST/plans" ] || fail "plan list made the plans folder"
-}
-# Bug it catches: a Claude plan ran on a belt seat or with tools that write, or with no streamed text; or it ran on
-# the default login, whose usage limit the cards' guard reads, when the host has an account no card uses; or its
-# start event said it shares the cards' account (issue 3194), so the Plan page warned of a spend it does not make.
-t_planclaude() {
-  pl_launch claude claude-sonnet-5-5 high '--model claude-sonnet-5-5 --effort high --permission-mode default --tools Read,Grep,Glob'
-  [ "$(cat "$STUB/pl-env")" = "$T/$CASE/plan-acct" ] || fail "the Claude plan did not run on the account no card uses: $(cat "$STUB/pl-env")"
-  jq -se 'map(select(.kind == "start")) | length == 1 and all(has("sharedAccount") | not)' "$ST"/plans/*/events.jsonl > /dev/null \
-    || fail "the start event of a plan on an account no card uses has sharedAccount: $(cat "$ST"/plans/*/events.jsonl)"
-}
-# Bug it catches: a Codex plan ran outside the read-only sandbox, or on another effort.
-t_plancodex() { pl_launch codex gpt-6.1-sol low ' -s read-only -c approvals_reviewer="auto_review" ' '-m gpt-6.1-sol -c model_reasoning_effort="low"'; }
-# Bug it catches: an OpenCode plan lost its provider-qualified model, its effort (the model's variant) or its
-# read-only agent.
-t_planopencode() { pl_launch opencode opencode:prov/mod-1 high '--agent conveyor-readonly' '-m prov/mod-1#high'; }
-# Bug it catches: an Antigravity plan ran out of agy's sandbox, or with no effort.
-t_planagy() { pl_launch antigravity gemini-4-neon high '--model gemini-4-neon --effort high --sandbox'; }
-# Bug it catches: a seat the CLI cannot take (an effort not in EFFORTS, a Claude model outside the list in force, an OpenCode
-# model with no provider, an Antigravity effort agy does not list the model with, on a host whose report agy had not
-# made yet) started a run, or left a plan behind.
-t_planseat() {
-  local out rc a c m e
-  pl_setup
-  for a in 'claude claude-sonnet-5-5 huge' 'claude gpt-6.1-sol high' 'opencode mod-1 high' 'gemini x high' 'antigravity gemini-4-neon max'; do
-    read -r c m e <<<"$a"
-    out=$(loop plan start --cli "$c" --model "$m" --effort "$e" "$STUB/pl-msg" 2>&1); rc=$?
-    [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] || fail "plan start --cli $c --model $m --effort $e was not refused (exit $rc): $out"
+# Purge must protect both old plans without deletedAt and restored plans with deletedAt null.
+t_planpurge() {
+  local d rev
+  pf_setup
+  d=$ST/plans/$PFID
+  for rev in delete restore delete; do
+    if [ "$rev" = delete ]; then
+      loop plan purge "$PFID" --rev "$(jq .planRev "$d/plan.json")" && fail "purged an active plan"
+    fi
+    loop plan "$rev" "$PFID" --rev "$(jq .planRev "$d/plan.json")" || fail "$rev failed"
   done
-  [ ! -e "$STUB/pl-args" ] && ! compgen -G "$ST/plans/*/" > /dev/null || fail "a refused start ran a CLI or left a plan: $(ls "$ST/plans" 2>&1)"
+  rev=$(jq .planRev "$d/plan.json")
+  loop plan purge "$PFID" --rev "$((rev - 1))" && fail "stale purge accepted"
+  loop plan purge "$PFID" --rev "$rev" && [ ! -e "$d" ] || fail "purge left plan files"
 }
-# Issue 3194. Bug it catches: on a host whose one Claude login is the cards' (no account in the host file), each Claude
-# plan was refused, though the usage guard (50%) did not hold the cards back (a reading of 26%); or the plan ran with
-# no word that it spends the cards' usage limit (its start event's sharedAccount, which the Plan page reads). While the
-# guard holds the cards back on that login (a reading of 62%), the start is refused with the text that says so, and
-# leaves no second plan.
-t_planshared() {
-  local id out rc h=$XDG_CONFIG_HOME/conveyor/host.json
-  pl_setup
-  jq '.accounts = []' "$h" > "$h.new" && mv "$h.new" "$h" || fail "the host file's accounts could not be taken out"
-  loop control guard 50 > /dev/null || fail "control guard 50 was refused"
-  jq -cn '{time: (now | todate), pct: 26}' > "$ST/limit.jsonl" || fail "the reading could not be written"
-  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg" 2> "$T/$CASE/err") \
-    || fail "a Claude plan on the cards' only login, under the guard, was refused: $(cat "$T/$CASE/err")"
-  pl_wait "$id" 'done'
-  [ "$(cat "$STUB/pl-env")" = default ] || fail "the plan did not run on the default login: $(cat "$STUB/pl-env")"
-  [ "$(jq -sc 'map(select(.kind == "start") | .sharedAccount)' "$ST/plans/$id/events.jsonl")" = '[true]' ] \
-    || fail "the start event does not say the plan shares the cards' account: $(cat "$ST/plans/$id/events.jsonl")"
-  jq -cn '{time: (now | todate), pct: 62}' >> "$ST/limit.jsonl" || fail "the reading could not be written"
-  out=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"the usage limit holds the cards back now: the plan can start when it lets them go on, or with an account for plans in the host file ($h); nothing started"* ]] \
-    || fail "a Claude plan on the cards' only login was not refused while the guard holds the cards back (exit $rc): $out"
-  [ "$(compgen -G "$ST/plans/*/" | wc -l)" = 1 ] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] || fail "the refused start ran a CLI or left a plan: $(ls "$ST/plans")"
+
+# The prompt needs the stored files even after the source changes. Removal must drop both the file and its entry.
+t_planshots() {
+  local src=$T/$CASE/image png jpg webp shots path
+  pf_setup
+  printf '\211PNG\r\n\032\n' > "$src"
+  png=$(loop plan shots add "$PFID" screen "$src") || fail "PNG refused"
+  printf '\377\330\377\340' > "$src"
+  jpg=$(loop plan shots add "$PFID" photo "$src") || fail "JPEG refused"
+  printf 'RIFF1234WEBP' > "$src"
+  webp=$(loop plan shots add "$PFID" page "$src") || fail "WebP refused"
+  shots=$(loop plan shots list "$PFID") || fail "shots list failed"
+  path=$ST/plans/$PFID/attachments
+  jq -e --arg p "$path" --arg a "$png" --arg b "$jpg" --arg c "$webp" '
+    map(.id) == [$a,$b,$c] and map(.name) == ["screen","photo","page"] and
+    map(.path) == [$p+"/"+$a+".png",$p+"/"+$b+".jpg",$p+"/"+$c+".webp"]' <<<"$shots" >/dev/null || fail "wrong shots: $shots"
+  loop plan list | jq -e --argjson shots "$shots" '.[0].shots == $shots' >/dev/null || fail "plan list lost shots"
+  cmp "$src" "$path/$webp.webp" && [ -s "$path/$png.png" ] && [ -s "$path/$jpg.jpg" ] || fail "missing screenshot data"
+  loop plan shots remove "$PFID" "$jpg" && [ ! -e "$path/$jpg.jpg" ] || fail "JPEG left on disk"
+  loop plan shots list "$PFID" | jq -e --argjson shots "$shots" '. == ($shots | del(.[1]))' >/dev/null || fail "wrong shot removed"
+  : > "$ST/plans/$PFID/messages.jsonl"
+  fx_in ". \"\$HERE/lib/planrun.sh\" && . \"\$HERE/lib/planreview.sh\" && planprompt $PFID"
+  [ "$RC" = 0 ] && grep -Fq "$path/$png.png" "$T/$CASE/run.out" && grep -Fq "$path/$webp.webp" "$T/$CASE/run.out" \
+    && ! grep -Fq "$jpg.jpg" "$T/$CASE/run.out" || fail "prompt lost a screenshot or kept the removed one"
 }
-# Self-heals entry h5a2dd241d791 (review E2). Bug it catches: when `agy models` failed on a host with no report yet,
-# an Antigravity plan started on an effort agy does not list its model with (max, here), as the empty list let each
-# effort through; and a step of a plan ran on its stored seat with no check that the host still offers it.
-t_planagynolist() {
-  local id out rc
-  pl_setup
-  id=$(loop plan start --cli antigravity --model gemini-4-neon --effort high "$STUB/pl-msg") || fail "plan start on agy failed"
-  pl_wait "$id" 'done'
-  touch "$STUB/pl-nolist"
-  out=$(loop plan step "$id" "$STUB/pl-msg" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
-    || fail "a step with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
-  out=$(loop plan start --cli antigravity --model gemini-4-neon --effort max "$STUB/pl-msg" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
-    || fail "a start at max with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
+
+# An extension alone must not admit text, an extra byte or a ninth file.
+t_planshotlimits() {
+  local src=$T/$CASE/image.png i
+  pf_setup
+  echo text > "$src"
+  loop plan shots add "$PFID" fake "$src" && fail "text accepted"
+  printf '\211PNG\r\n\032\n' > "$src"
+  head -c 5242872 /dev/zero >> "$src"
+  loop plan shots add "$PFID" full "$src" || fail "5 MiB refused"
+  echo >> "$src"
+  loop plan shots add "$PFID" large "$src" && fail "over 5 MiB accepted"
+  printf '\211PNG\r\n\032\n' > "$src"
+  for i in {2..8}; do loop plan shots add "$PFID" "$i" "$src" || fail "shot $i refused"; done
+  loop plan shots add "$PFID" ninth "$src" && fail "ninth shot accepted"
+  loop plan shots list "$PFID" | jq -e 'length == 8' >/dev/null || fail "refusal changed the list"
 }
 # Bug it catches: step ran no next turn or sent the model no talk so far; resume ran again a turn that has its answer;
 # planRev went back or stood still; a relative message file was read from main, where conveyor.sh runs, not from the

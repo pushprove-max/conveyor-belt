@@ -1000,18 +1000,27 @@ Plans:
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
 - With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
-- `plan rename <id> --rev <planRev> -` reads the name from standard input. Send one line without a final newline
+- `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
+  and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner
+  prompt includes their paths. Run `plan shots list <id>` for each screenshot's id, name and path.
+  Use `plan shots remove <id> <shotId>` to delete a screenshot.
+- `plan rename <id> --rev <planRev> - [--description <text>]` reads the name from standard input.
+  Omit `--description` to keep the description or pass `--description ""` to clear it.
+  Send the name on one line without a final newline
   or control characters. After Conveyor trims spaces at both ends, the name must have 1 to 80 characters.
   If the plan is busy or the revision has changed, the command changes nothing and exits 2.
   A new name keeps the id, brief and review. Run **Preflight** again before you file.
 - `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
   Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
   decisions, mockups, pins, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
-- `plan delete <id> --rev <planRev>` moves a plan to Trash. Only `plan restore <id> --rev <planRev>` can
-  change it there. Both commands need the current revision. Wait for runs and reviews to end and finish any filing first.
+- `plan archive <id> --rev <planRev>` sets `archivedAt` to the UTC time. Archived plans stay in the list.
+  Use `plan unarchive <id> --rev <planRev>` to clear the date.
+- `plan delete <id> --rev <planRev>` moves a plan to Trash. Use `plan restore <id> --rev <planRev>` to
+  bring it back. Wait for runs and reviews to end and finish any filing first.
   Conveyor keeps the files, costs and issue numbers. It sets `deletedAt` to the UTC time on delete and to `null` on restore.
-- `plan list` prints active plans as a JSON array, newest first, with what each one spent. Use `plan list --all`
-  to include Trash and read the revision for a restore.
+- `plan purge <id> --rev <planRev>` permanently removes the plan folder and its screenshots from Trash.
+- `plan list` prints active plans as a JSON array, newest first, with `description`, `shots`, `archivedAt`
+  and what each one spent. Use `plan list --all` to include Trash and read the revision for a restore or purge.
   While a run or review is in progress, `live` gives its number (`run`), `kind` (`start`, `chat`, `mockup` or
   `review`) and start time (`startedAt`). `alive` is false if the runner has gone. `lastOutputAt` gives the last
   output from the planner, including partial mockup text. `usd` gives the cost so far. Each is `null` until Conveyor can read it.
