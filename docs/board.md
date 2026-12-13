@@ -8,6 +8,7 @@ Foreman, and a filter and a sort by project on every list.
 For a narrow pane beside your CLI, open `/units` or `/units/`. When the Board is 1100 pixels wide or less,
 you can also choose **Menu → Open /units side view**.
 The pane shows the primary project. Its **Board** tab shows each Foreman and the state of its waiter and watchers.
+In card titles and section headings, the pane shows text between backticks as code.
 Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 Press **1** through **5** to change tabs and **m** to show or hide Machine.
 Choose **Ready** or **Wait** to see Pick order. You can undo Pause or Resume. To push now, press **Push**

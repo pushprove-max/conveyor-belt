@@ -65,6 +65,7 @@ test('/units keeps clicks, hotkeys and live updates on the selected project thro
     const cards = (n) => Array.from({ length: n }, (_, issue) => ({ issue: issue + 1, title: 'Second project' }));
     const repo = 'two';
     const record = { repo, control: { mode: 'run' }, todayUsd: 142.8, queue: cards(3), waits: cards(2), landed: cards(14), unpushed: cards(2) };
+    record.queue[0].title = 'Fix `units.html` link';
     board.data.others = { two: record };
     machine.data.projects.push({ repo, belt: cards(4), needs: cards(2) });
     machine.data.foremen = [{ projects: [repo], held: true, waiter: { state: 'listening' } }];
@@ -89,6 +90,9 @@ test('/units keeps clicks, hotkeys and live updates on the selected project thro
     click('Belt 4', 'belt');
     $('main').scrollTop = 47;
     click('Ready 3', 'board');
+    // A redraw used to print literal backticks instead of a code span.
+    assert.equal($('#pick + .row').textContent, '#1 · Fix units.html link');
+    assert.equal($('#pick + .row code').textContent, 'units.html');
     click('Wait 2', 'board');
     assert.deepEqual(picked, ['pick', 'pick']);
     click('Needs 2', 'needs');

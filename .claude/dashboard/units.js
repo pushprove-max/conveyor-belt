@@ -45,20 +45,24 @@
   const tabs = [...document.querySelectorAll('.tab')];
   const body = $('main'), scroll = {};
   let tab = 'board', view;
+  // Keep all sentences together as one flex item.
+  function title(value) {
+    return text.fill(document.createElement('span'), value, null, new Set(), 'title');
+  }
   function drawBody() {
     const content = document.createDocumentFragment();
     if (!view) content.append('No Board data for this project.');
     for (const [label, rows] of view?.views[tab] || []) {
       const band = document.createElement('div');
       band.className = 'band band-title';
-      band.textContent = label + ' · ' + view.repo;
+      band.append(title(label + ' · ' + view.repo));
       if (label === 'Pick order') band.id = 'pick';
       content.append(band);
       if (!rows?.length) content.append(rows ? 'None' : 'No data');
       for (const item of rows || []) {
         const row = document.createElement('div');
         row.className = 'row';
-        row.textContent = [item.issue ? '#' + item.issue : item.card, item.title || item.name, item.step].filter(Boolean).join(' · ');
+        row.append(title([item.issue ? '#' + item.issue : item.card, item.title || item.name, item.step].filter(Boolean).join(' · ')));
         content.append(row);
       }
     }
