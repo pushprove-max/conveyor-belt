@@ -271,6 +271,9 @@ If the merge is refused or left to you, `release-prep` stops before the suite. I
 the number of commits missing from the default branch and the branch name. Run `conveyor.sh pr merge`, then run
 `conveyor.sh release-prep <version>` again.
 
+With `idle` or `button`, `release` checks again before it tags. If the default branch on GitHub still lacks
+commits from the open pull request, `release` gives the same message and stops without merging or tagging.
+
 With Land as `pr` and the rule Merge PR set to `release`, the cards wait in
 the pull request from `conveyor/landing`. While that pull request is open, step 4 runs the suite on the head of
 `conveyor/landing`. When no pull request from it is open, step 4 runs the suite on `main` on GitHub. In step 5,

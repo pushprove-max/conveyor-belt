@@ -820,11 +820,11 @@ atorigin() { # <sha>
 # the remote's head of the pack's branch; with Land as pr and Merge PR release (prmergerule()), the head of LANDING
 # while a pull request from it is open and it holds a commit the branch lacks, as `release` merges that pull request
 # before it tags. Merge PR release falls back to the branch if it cannot fetch LANDING.
-# Only prep holds the release hold. With Land as pr and Merge PR idle, prep tries to merge first. With button,
+# With Land as pr and Merge PR idle, prep tries to merge first. With button,
 # the owner merges. In either mode, prep returns 1 on a read error or prints the stop line and returns 2 if
 # the branch still lacks landed commits.
 relhead() { # [prep]
-  local sha out rule n head count card c i rc=0
+  local sha out rule n
   git fetch -q "$REMOTE" "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 'refs/tags/v*:refs/tags/v*' < /dev/null \
     && sha=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}") \
     || { echo "conveyor: release-prep: $REMOTE/$BRANCH could not be read; nothing run" >&2; return 1; }
@@ -841,12 +841,26 @@ relhead() { # [prep]
     fi
     echo "$sha"; return 0
   fi
-  head=$(remotefetch "$LANDING") \
-    || { echo "conveyor: release-prep: $REMOTE/$LANDING could not be read; nothing run" >&2; return 1; }
-  count=$(git rev-list --count "$sha..$head") \
-    || { echo "conveyor: release-prep: could not count the commits in pull request #$n; nothing run" >&2; return 1; }
+  relbranch "$sha" "$n" "$rule"
+}
+# Only release-prep passes idle to try a merge. Release checks the fetched branch without merging.
+relbranch() { # <default branch commit> <pull request> [prep merge rule]
+  local sha=$1 n=$2 head count card c i rc=0 err=''
+  if ! head=$(remotefetch "$LANDING"); then
+    err="$REMOTE/$LANDING could not be read"
+  elif ! count=$(git rev-list --count "$sha..$head"); then
+    err="could not count the commits in pull request #$n"
+  fi
+  if [ -n "$err" ]; then
+    if [ "$#" = 2 ]; then
+      echo "conveyor: release: refused, nothing tagged or released: $err" >&2
+    else
+      echo "conveyor: release-prep: $err; nothing run" >&2
+    fi
+    return 1
+  fi
   [ "$count" != 0 ] || { echo "$sha"; return 0; }
-  if [ "$rule" = idle ]; then
+  if [ "${3:-}" = idle ]; then
     if card=$(idlecard) && read -r c i <<<"$card" && idlenow \
       && PUSHTESTED=$PUSHED.prtested pushtests "$c" "$i" "$head" "$sha" >&2 && idlenow; then
       prmerge idle "$n" >&2 || rc=$?

@@ -649,10 +649,13 @@ release() { # <version>
   # of LANDING it merges (release-prep ran the suite there), and every check below, the suite's too, reads that commit.
   # The pull request is merged only once none of them refuses (prmerge(), below): a refused release merges nothing. With
   # origin's default branch holding a commit LANDING lacks, the merge would hold files no check read: refused.
-  if [ "$(prmergerule 2>/dev/null)" = release ] && [ "$(landas 2>/dev/null)" = pr ]; then
+  if [ "$(landas 2>/dev/null)" = pr ]; then
     out=$(landingprs) && pr=$(jq -er '.[0].number // ""' <<<"$out" 2>/dev/null) \
       || { echo "conveyor: release: refused, nothing tagged or released: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
-    if [ -n "$pr" ]; then
+    if [ -n "$pr" ] && [ "$(prmergerule 2>/dev/null)" != release ]; then
+      relbranch "$at" "$pr" >/dev/null || return 1
+      pr=''
+    elif [ -n "$pr" ]; then
       git fetch -q "$REMOTE" "+refs/heads/$LANDING:refs/remotes/$REMOTE/$LANDING" < /dev/null && at=refs/remotes/$REMOTE/$LANDING \
         || { echo "conveyor: release: refused, nothing tagged or released: $REMOTE/$LANDING could not be read" >&2; return 1; }
       git merge-base --is-ancestor "refs/remotes/$REMOTE/$BRANCH" "$at" \

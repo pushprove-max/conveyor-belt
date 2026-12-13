@@ -37,10 +37,24 @@ t_relprepstale() {
     || fail "release-prep did not stop on stale main after merging #7: $out"
 }
 
+relstopline() {
+  grep -Fxq 'conveyor: release-prep: the landing pull request #7 holds 1 landed commits that main on GitHub lacks; merge it (conveyor.sh pr merge) and run release-prep again'
+}
+
+# Bug: release could tag main while the idle landing pull request still held a fix.
+t_relmissingidle() {
+  local out
+  la_relpr; tune '.push.prMerge = "idle"'
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] && relstopline <<<"$out" \
+    || fail "release did not refuse and name the missing fix: $out"
+  ! grep -q '^pr merge' "$STUB/pr-calls" && [ -z "$(git -C "$R" tag -l v1.1.0)" ] \
+    || fail "release tried to merge or tagged with the fix missing: $out"
+}
+
 relprepstop() {
   local out
   out=$(relpreprun 2>&1); [ $? = 1 ] && [ ! -e "$STUB/full-at" ] \
-    && grep -Fxq 'conveyor: release-prep: the landing pull request #7 holds 1 landed commits that main on GitHub lacks; merge it (conveyor.sh pr merge) and run release-prep again' <<<"$out" \
+    && relstopline <<<"$out" \
     || fail "release-prep did not stop before the suite and name the missing fix: $out"
 }
 
@@ -60,6 +74,10 @@ t_relprepread() {
   out=$(relpreprun 2>&1); [ $? = 1 ] && [ ! -e "$STUB/full-at" ] \
     && grep -qF 'origin/conveyor/landing could not be read' <<<"$out" && ! grep -qF 'origin/main could not be read' <<<"$out" \
     || fail "release-prep did not identify the failed landing fetch: $out"
+  # Bug: release blamed release-prep and did not say whether it tagged.
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] \
+    && grep -Fxq 'conveyor: release: refused, nothing tagged or released: origin/conveyor/landing could not be read' <<<"$out" \
+    || fail "release did not identify its own failed landing fetch: $out"
 }
 
 # Bug: button tested main without the fix. Only the owner can merge it.
