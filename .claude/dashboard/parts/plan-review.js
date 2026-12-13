@@ -83,7 +83,8 @@
     if (seats.includes(null)) return no(`seat ${seats.indexOf(null) + 1} of round ${r.round} is not of the shape the Board reads`);
     const seen = new Set(), findings = [];
     (r.findings || []).forEach((f) => { const x = findingOf(f); if (x && !seen.has(x.id)) { seen.add(x.id); findings.push(x); } });
-    return { round: { n: r.round, state: r.state, rev: r.key.planRev, stale: r.stale === true, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings, names: namesOf(r.decisionIds), shas: shasOf(r.manifest) },
+    if (r.previousP0 !== undefined && !nat(r.previousP0, 0)) return no(`round ${r.round} has an invalid P0 count`);
+    return { round: { n: r.round, state: r.state, previousP0: r.previousP0, rev: r.key.planRev, stale: r.stale === true, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings, names: namesOf(r.decisionIds), shas: shasOf(r.manifest) },
       bad: '', left: (r.findings || []).length - findings.length };
   }
   // The word of a seat's status: ok is completed, and a failure whose reason names a rate limit (429) is rate-limited.
@@ -122,8 +123,7 @@
   const dropSeat = (st, k) => { if (st.reviewers.length <= 1 || k < 0 || k >= st.reviewers.length) return false; st.reviewers.splice(k, 1); return true; };
   // Finding f's disposition as the plan list gives it; null while it is open (`plan decide ... open` sets it to null).
   const dispOf = (f) => f.disposition || null;
-  const blockers = (r) => r.findings.filter((f) => f.severity === 'P0'
-    && (f.disposition?.state !== 'decline' || !text(f.disposition.reason))).length;
+  const blockers = (r) => r.state === 'done' ? r.findings.filter((f) => f.severity === 'P0' && !dispOf(f)).length : r.previousP0 || 0;
   function evidence(q, issues) {
     if (q.artifact !== 'decision/batch') return q.artifact || `${q.file}:${q.line}`;
     const matches = issues.filter((x) => x.body.includes(q.anchor) || x.title.includes(q.anchor));
@@ -148,11 +148,7 @@
     if (how === 'decline' && [...why].length > 20000) return { cannot: 'Use at most 20000 characters for the reason.' };
     return { body: Object.assign({ finding: f.id, how, round: r.n, decided: f.decided }, how === 'decline' ? { reason: why } : {}) };
   }
-  // Why the review is stale, or '': the round's own, a done round that the plan record's saved (`plan list`'s, whose
-  // review is true only while the round's artifactManifestSha is the plan's now, plansaved() in lib/planrun.sh, as the
-  // filing gate prvgate() in lib/planreview.sh reads it) does not count (a decision or mockup changed; a turn of talk
-  // alone, which raises planRev, does not), a finding accepted (the plan must change and be reviewed again, as `plan
-  // decide` marks it), or a decision changed in stage 2.
+  // A changed artifact clears saved.review in plansaved(). Staleness alone does not block filing.
   function staleOf(r, decStale, saved) {
     if (r && r.stale) return r.staleWhy || 'the plan changed since this review';
     if (r && r.state === 'done' && !(obj(saved) && saved.review === true)) return `the decisions or mockups changed after review round ${r.n}`;
@@ -372,15 +368,16 @@
     const box = h('div', 'plan-seats plan-rv-round'), top = h('div', 'plan-seat'), n = returned(r);
     const ret = ctx.chip(`${n.ok} of ${n.of} reviewer${n.of === 1 ? '' : 's'} returned`, n.ok === n.of ? 'ok' : 'warn');
     ret.id = 'plan-rv-returned';
-    const count = blockers(r), failed = r.seats.some((s) => s.status === 'failed');
-    const status = r.state !== 'done' ? r.state : why ? 'stale' : left ? 'unreadable' : count || failed ? 'blocked' : 'complete';
+    const count = blockers(r);
+    const status = r.state !== 'done' ? r.state : why ? 'stale' : left ? 'unreadable' : count ? 'blocked' : 'complete';
     top.append(h('strong', null, `Round ${r.n} · `), ctx.chip(status, ROUND_TONE[status] || (status === 'complete' ? 'ok' : 'warn')), ret);
     box.append(top);
     if (r.state === 'done' && !left) {
       top.append(ctx.chip(`${count} blocking P0 · ${r.findings.filter((f) => !dispOf(f)).length} open`, count ? 'bad' : 'quiet'));
-      if (count && !why) box.append(h('p', 'board-from', 'A P0 blocks filing even when deferred. Decline it with a reason or accept it and review the revised plan.'));
+    } else if (r.state !== 'done' && count) {
+      top.append(ctx.chip(`${count} blocking P0 from the last completed review`, 'bad'));
     }
-    if (failed) box.append(h('p', 'board-from', 'A failed seat blocks filing. Check the seats and run another review.'));
+    if (count) box.append(h('p', 'board-from', 'An open P0 blocks filing until you decide it or complete a review with no open P0.'));
     if (why) box.append(ctx.text.fill(h('p', 'board-from plan-rv-stale'), `Review stale: ${why}.`, '', new Set(), 'why'));
     if (r.state === 'failed' && r.reason) box.append(ctx.text.fill(h('p', 'board-from'), `The round failed: ${r.reason}`, '', new Set(), 'why'));
     r.seats.forEach((s) => {

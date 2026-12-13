@@ -352,7 +352,7 @@ t_planreviewchain() {
     || fail "the round is not done with each finding of the chain raised by 3 seats: $(pr_round 1 '[.state, .reason, [.findings[] | .consensus]]')"
 }
 # Issue 3237 (A8). Bug it catches: a step of a review that failed once its worktree was made (here the quote check)
-# left the round running, so the filing gate said it ran with no live command, and left the read-only worktree.
+# left the round running and left the read-only worktree. A failed review must not block filing.
 t_planreviewfail() {
   pr_setup
   # shellcheck disable=SC2016 # expanded where fx_in runs it
@@ -362,15 +362,17 @@ t_planreviewfail() {
   [ "$RC" = 1 ] && [ "$(pr_round 1 '[.state, .pid, .reason]')" = "[\"failed\",null,\"the review command failed (exit 1) before the round's end\"]" ] \
     && [ ! -e "$T/$CASE/cards/plans/$PRID.review1" ] \
     || fail "a review that failed after its worktree was made left the round or the worktree (exit $RC): $(pr_round 1 .) $(ls "$T/$CASE/cards/plans" 2>&1) $(cat "$T/$CASE/run.out")"
+  pr_gate || fail "a failed round blocked filing: $(cat "$T/$CASE/gate")"
 }
-# Bug it catches: a P0 that was deferred or accepted with no new review let the plan be filed; a decline with a blank
-# reason was taken; or a decline with a reason was not recorded as an exception.
+# Bug it catches: filing required a review or stayed blocked after the owner decided a P0.
+# A decline must still have a reason and be recorded as an exception.
 t_planreviewgate() {
   pr_setup
+  pr_gate || fail "a plan with no reviews could not be filed: $(cat "$T/$CASE/gate")"
   pr_review '{"findings": [{"severity": "P0", "title": "no CSP"}, {"severity": "P2", "title": "a name"}]}'
   ! pr_gate && grep -q 'the P0 finding F1 of review round 1 is open' "$T/$CASE/gate" || fail "an open P0 did not block the gate: $(cat "$T/$CASE/gate")"
   loop plan decide "$PRID" F1 defer > /dev/null || fail "the defer failed"
-  ! pr_gate && grep -q 'F1 of review round 1 is defer' "$T/$CASE/gate" || fail "a deferred P0 did not block the gate: $(cat "$T/$CASE/gate")"
+  pr_gate || fail "a deferred P0 blocked filing: $(cat "$T/$CASE/gate")"
   printf '  \n' > "$T/$CASE/blank"
   ! loop plan decide "$PRID" F1 decline "$T/$CASE/blank" 2> /dev/null && ! loop plan decide "$PRID" F1 decline 2> /dev/null \
     && [ "$(pr_round 1 '.findings[0].disposition.state')" = '"defer"' ] && [ ! -e "$ST/plans/$PRID/reviews/exceptions.jsonl" ] \
@@ -381,7 +383,7 @@ t_planreviewgate() {
   [ "$(jq -c '[.round, .finding, .severity, .reason]' "$ST/plans/$PRID/reviews/exceptions.jsonl")" = '[1,"F1","P0","the owner takes the risk"]' ] \
     || fail "the exception is not recorded: $(cat "$ST/plans/$PRID/reviews/exceptions.jsonl")"
   loop plan decide "$PRID" F1 accept > /dev/null || fail "the accept failed"
-  ! pr_gate && grep -q 'review round 1 is stale: the finding F1 was accepted' "$T/$CASE/gate" || fail "an accepted P0 with no new review let the plan through: $(cat "$T/$CASE/gate")"
+  [ "$(pr_round 1 .stale)" = true ] && pr_gate || fail "accepting a P0 did not mark the round stale or blocked filing: $(cat "$T/$CASE/gate")"
   pr_review '{"findings": []}'
   pr_gate || fail "a new review with no P0 did not clear the gate: $(cat "$T/$CASE/gate")"
   # Bug it catches: a Judge that gave no verdict for a finding was taken as ok, and the finding was left unjudged.
@@ -389,7 +391,18 @@ t_planreviewgate() {
   echo '{"verdicts": [{"finding": "F1", "verdict": "valid"}]}' > "$STUB/pr-ans-judge"
   loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 || fail "the review failed: $(cat "$T/$CASE/out")"
   [ "$(pr_round 3 '[.seats[1] | .role, .status, .reason]')" = '["judge","failed","its answer does not end with a verdicts object of the form asked"]' ] \
-    && ! pr_gate && grep -q 'seat 2 of review round 3 failed' "$T/$CASE/gate" || fail "a Judge that left out a finding was taken: $(pr_round 3 .seats) $(cat "$T/$CASE/gate")"
+    && pr_gate || fail "an incomplete Judge verdict was taken or blocked filing without a P0: $(pr_round 3 .seats) $(cat "$T/$CASE/gate")"
+}
+# A stop hid an open P0, or a clean re-review left a stale P0 impossible to clear.
+t_planreviewhistory() {
+  pr_setup
+  pr_review '{"findings": [{"severity": "P0", "title": "no CSP"}]}'
+  loop plan artifact "$PRID" mockup stage1 "$T/$CASE/out" > /dev/null || fail "mockup edit failed"
+  mkdir "$ST/plans/$PRID/reviews/2" && pr_round 1 '. + {round:2,state:"stopped",findings:[]}' > "$ST/plans/$PRID/reviews/2/round.json" || fail "stopped round"
+  ! pr_gate && grep -q 'round 1 is open.*plan review' "$T/$CASE/gate" || fail "stop hid the P0 or its remedy: $(cat "$T/$CASE/gate")"
+  [ "$(loop plan list | jq '.[0].round.previousP0')" = 1 ] || fail "the Board lost the blocker after a stop"
+  pr_review '{"findings": []}'
+  pr_gate || fail "a clean re-review left a stale P0 blocking filing: $(cat "$T/$CASE/gate")"
 }
 # Bug it catches: a disposition the Board read on round 1 recorded on round 2's F1, a different finding with the same
 # id (`plan decide` named no round), so a P0 of round 2 passed the gate with round 1's reason; or a mistaken decline
@@ -417,8 +430,7 @@ t_planreviewdecide() {
     && [ "$(pr_round 2 '[.findings[0] | .disposition.state, .disposition.reason, .decided]')" = '["decline","the owner takes the risk",3]' ] && [ "$(jq -sc 'length' "$x")" = 1 ] && pr_gate \
     || fail "an open made on an old read cleared the newer decline: $(cat "$T/$CASE/err") $(pr_round 2 .findings) $(cat "$x" "$T/$CASE/gate")"
 }
-# Bug it catches: a change of a decision or a mockup left planRev as it was, or left the review before it fresh, so
-# the plan could be filed on a review of what it no longer is.
+# Bug it catches: a changed artifact did not mark the review stale, or staleness alone blocked filing.
 t_planreviewstale() {
   pr_setup
   echo 'stepper' > "$T/$CASE/m"
@@ -429,18 +441,16 @@ t_planreviewstale() {
     || fail "the same mockup again changed the plan: $(cat "$ST/plans/$PRID/plan.json" "$T/$CASE/gate")"
   echo 'stepper with a pin' > "$T/$CASE/m"
   loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null && [ "$(jq .planRev "$ST/plans/$PRID/plan.json")" = 4 ] \
-    && [ "$(pr_round 1 '[.stale, .staleWhy]')" = '[true,"the mockup stage1 changed: planRev 4"]' ] && ! pr_gate \
+    && [ "$(pr_round 1 '[.stale, .staleWhy]')" = '[true,"the mockup stage1 changed: planRev 4"]' ] && pr_gate \
     || fail "a changed mockup did not bump planRev and make the review stale: $(pr_round 1 .) $(cat "$T/$CASE/gate")"
   pr_review '{"findings": []}'
   pr_gate || fail "the review of planRev 4 did not pass the gate: $(cat "$T/$CASE/gate")"
   echo 'two lanes' > "$T/$CASE/d"
   loop plan artifact "$PRID" decision lanes "$T/$CASE/d" > /dev/null && [ "$(jq .planRev "$ST/plans/$PRID/plan.json")" = 5 ] \
-    && [ "$(pr_round 2 .stale)" = true ] && ! pr_gate && grep -q 'the decisions or mockups changed after review round 2' "$T/$CASE/gate" \
+    && [ "$(pr_round 2 .stale)" = true ] && pr_gate \
     || fail "a new decision did not bump planRev and make the review stale: $(pr_round 2 .) $(cat "$T/$CASE/gate")"
 }
-# Issue 3218. Bug it catches: the review tick (plansaved()) and the gate (prvgate()) compared planRev, which each turn
-# of talk raises, so one question after a review shut the filing until a new paid review; or a pick after the review
-# still let the plan through, or gave another reason than a change of the decisions.
+# Bug it catches: plain talk cleared the review tick, or a pick cleared it and blocked filing without a P0.
 t_planreviewtalk() {
   local rev
   pr_setup
@@ -458,8 +468,8 @@ t_planreviewtalk() {
   grep -q "plan $PRID may be filed: review round 1" "$T/$CASE/pre" || fail "the gate of the preflight refused after a turn of plain talk: $(cat "$T/$CASE/pre")"
   loop plan pick "$PRID" d1 B > /dev/null || fail "the pick of B failed"
   [ "$(loop plan list | jq -c '.[0].saved.review')" = false ] || fail "a pick after the review left it valid: $(loop plan list | jq -c '.[0].saved')"
-  ! loop plan preflight "$PRID" > "$T/$CASE/pre" 2>&1 && grep -q 'the decisions or mockups changed after review round 1' "$T/$CASE/pre" \
-    || fail "the preflight did not refuse a pick after the review as a change of the decisions: $(cat "$T/$CASE/pre")"
+  loop plan preflight "$PRID" > "$T/$CASE/pre" 2>&1
+  grep -q "plan $PRID may be filed: review round 1" "$T/$CASE/pre" || fail "a pick alone blocked the gate: $(cat "$T/$CASE/pre")"
 }
 # Bug it catches: plan list gave the plan's record alone, so the Board's Plan stepper (parts/ct-shell-rules.js
 # planSaved) read no saved decision, mockup, review or filing and kept Decisions and each stage after it shut; or a

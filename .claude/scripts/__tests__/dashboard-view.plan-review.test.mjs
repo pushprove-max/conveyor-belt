@@ -101,16 +101,17 @@ async function review(w) {
 // so its seats ran on and spent; or the stop named no round, so a newer round started since was the one stopped; or
 // the round that the stop ended (state stopped) was not read, so Review plan showed no round.
 test('Stop review on a running round sends a stop that names the round, and the round then shows stopped', async () => {
-  const running = { ...PLAN, round: { ...ROUND, state: 'running', findings: [] } };
-  const stopped = { ...PLAN, round: { ...ROUND, state: 'stopped', reason: 'stopped by plan stop', findings: [] } };
+  const running = { ...PLAN, round: { ...ROUND, round: 2, state: 'running', findings: [], previousP0: 1 } };
+  const stopped = { ...PLAN, round: { ...running.round, state: 'stopped', reason: 'stopped by plan stop' } };
   const w = await page(4, running);
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([w.planPosts.some((x) => /\/stop$/.test(x.url)) ? stopped : running]) });
   $(w, `#plan-stop-review-${PLAN.id}`).click();
   await settle();
-  assert.match($(w, '#plan-bar').textContent, /Stop plan 0123456789ab, review round 1/);
+  assert.match($(w, '#plan-bar').textContent, /Stop plan 0123456789ab, review round 2/);
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: w.planPosts[0].body.repo, round: 1, rev: PLAN.planRev } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: w.planPosts[0].body.repo, round: 2, rev: PLAN.planRev } }]);
+  assert.match($(w, '.plan-rv-round').textContent, /1 blocking P0 from the last completed review/, 'Stop hid the previous blocker');
   assert.ok(!w.document.getElementById(`plan-stop-review-${PLAN.id}`), 'no Stop is left for the stopped round');
   assert.deepEqual(Array.from($(w, '.plan-rv-round').querySelector('.plan-seat').querySelectorAll('.chip'), (c) => c.textContent)[0], 'stopped');
 });
@@ -196,7 +197,7 @@ test('each seat shows its status, assigned and returned counts stay separate, an
   assert.deepEqual(words, ['completed', 'rate-limited', 'skipped', 'completed']);
   assert.equal($(w, '#plan-rv-returned').textContent, '1 of 3 reviewers returned');
   assert.match(findingText(w, 'F1'), /1 of 3 assigned raised this · 1 returned/);
-  assert.match($(w, '.plan-rv-round').textContent, /failed seat blocks filing/);
+  assert.doesNotMatch($(w, '.plan-rv-round').textContent, /failed seat blocks filing|even when deferred/);
   $(w, '#plan-rv-check').click();
   assert.ok($(w, '#plan-rv-setup').parentElement.open);
   const quotes = Array.from(w.document.querySelectorAll('.plan-rv-finding[data-finding="F2"] .plan-rv-quote'));
@@ -265,7 +266,7 @@ test('Accept into plan sends one decide for that finding at the click', async ()
   assert.ok(!w.document.getElementById('plan-rv-accept-0'), 'the stale round takes no more dispositions');
 });
 
-// Bug it catches: a P0 declined with no reason (the filing gate needs one) or a blank reason sent; the reason left out
+// Bug it catches: a P0 declined with no reason or a blank reason sent; the reason left out
 // of the request; or the reason drawn as plain text past the Board's text part.
 test('Record decline with a blank reason sends nothing, and with a reason sends it', async () => {
   const w = await page();
@@ -319,15 +320,15 @@ test('Cancel and Escape do nothing while a decline is sent', async () => {
 
 // Bug it catches: Defer or Reopen kept on the Board alone (the mockup records each at the click), or a Reopen sent
 // with the count from before the defer, which `plan decide --decided` refuses as a newer write.
-test('deferring a P0 still blocks, only a reason clears it, and reopening restores the blocker until acceptance makes review stale', async () => {
-  const plan = { ...PLAN, round: { ...ROUND, seats: [ROUND.seats[0]] } };
+test('deferring a P0 clears the blocker even with a failed seat, and reopening restores it', async () => {
+  const plan = { ...PLAN, round: { ...ROUND } };
   const w = await page(4, plan);
   recording(w, plan);
   const status = () => $(w, '.plan-rv-round').textContent;
   $(w, '#plan-rv-defer-0').click();
   await settle(); await settle();
   assert.match(findingText(w, 'F1'), /deferred/);
-  assert.match(status(), /Round 1 · blocked.*1 blocking P0 · 1 open/);
+  assert.match(status(), /Round 1 · complete.*0 blocking P0 · 1 open/);
   assert.equal(w.document.activeElement.id, 'plan-rv-reopen-0', 'the focus goes to Reopen once the defer is drawn');
   $(w, '#plan-rv-reopen-0').click();
   await settle(); await settle();
@@ -352,7 +353,7 @@ test('deferring a P0 still blocks, only a reason clears it, and reopening restor
   assert.equal($(w, '#plan-rv-accept-0').textContent, 'Accept & mark stale');
   $(w, '#plan-rv-accept-0').click();
   await settle(); await settle();
-  assert.match(status(), /Round 1 · stale/);
+  assert.match(status(), /Round 1 · stale.*0 blocking P0/);
   assert.equal(w.document.querySelector('.plan-rv-finding button[id^="plan-rv-accept"], .plan-rv-finding button[id^="plan-rv-reopen"], .plan-rv-finding button[id^="plan-rv-decline"], .plan-rv-finding button[id^="plan-rv-defer"]'), null);
 });
 

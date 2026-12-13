@@ -475,13 +475,18 @@ test('Brief omits the cap but keeps the same unpriced text as the plan header', 
   assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
 });
 
-test('Review counts deferred and unexplained P0s and never reports zero for an unreadable round', () => {
+test('Review counts only open P0s in completed rounds and never reports zero for an unreadable round', () => {
   const label = (findings) => ctx.window.PLAN_STEPPER.reviewText(RV.roundOf({
     round: { round: 1, state: 'done', seats: [], key: { planRev: 1 }, findings },
   }), { review: true });
   const f = { id: 'F1', seat: 1, severity: 'P0', title: 'Lost change' };
   assert.equal(label([f, { ...f, id: 'F2', severity: 'P1' }, { ...f, id: 'F3', disposition: { state: 'decline', reason: 'Covered' } }]), '1 P0');
-  assert.equal(label([{ ...f, disposition: { state: 'defer' } }, { ...f, id: 'F2', disposition: { state: 'decline', reason: ' ' } }]), '2 P0');
+  assert.equal(label([{ ...f, disposition: { state: 'defer' } }]), '0 P0');
+  assert.equal(RV.blockers({ state: 'done', findings: [{ ...f, disposition: { state: 'accept' } }] }), 0);
+  assert.equal(RV.blockers({ state: 'running', findings: [f] }), 0);
+  // A stopped retry hid the last completed round's blockers in the stepper.
+  const stopped = { round: 2, state: 'stopped', seats: [], key: { planRev: 1 }, previousP0: 2 };
+  assert.equal(ctx.window.PLAN_STEPPER.reviewText(RV.roundOf({ round: stopped })), 'Stopped · 2 P0');
   assert.equal(label([null]), 'Unreadable');
 });
 

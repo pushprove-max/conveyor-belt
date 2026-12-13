@@ -24,9 +24,7 @@
 # A seat runs as a plan's run does (planexec()), read-only, in a detached worktree of the packet's commit, and its spend
 # goes to the planning ledger (planspend()). A round starts only when the plan has some of its cap left and a batch
 # drafted from its decisions and mockups as they are (`plan draft`, planbatchfresh() of lib/planrun.sh); its seats
-# are not cut at the cap. The filing gate (prvgate()) lets a plan through only on its latest round, done and not stale,
-# of the plan's artifacts now (artifactManifestSha; a turn of talk alone leaves it valid), with no failed seat and each P0 declined with a reason. Sourced by
-# commands/plan.sh after lib/planrun.sh.
+# are not cut at the cap. Sourced by commands/plan.sh after lib/planrun.sh.
 PRVSEATS=6 # the most reviewer seats a round takes; the Judge is not one of them
 PRVSEV='["P0","P1","P2","P3"]'
 PRVHOW="Read only: change no file, run no command that writes, and file nothing. A P0 is a flaw that must stop the plan from being filed, a P1 one to fix before the work starts, a P2 one to fix and a P3 a small one."
@@ -447,8 +445,7 @@ PRVCUT=143
 # (PRVSTOP), each seat that the stop kept from starting skipped; the command then ends with 143, as
 # a TERM it did not trap would end it. A seat that the stop ended (PRVCUT) says it was stopped; one that had ended by
 # itself keeps its own reason (bug: a seat that had timed out before the stop was saved as stopped by it).
-# A step that fails once the worktree is made (prvseated()) drops the worktree and saves the round failed, as a round
-# saved running with no live command would read as running to the filing gate (bug: it did so until a hand cleaned it).
+# A step that fails once the worktree is made (prvseated()) drops the worktree and marks the round failed.
 prvreview() {
   local id=$1 seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]' prvstopped='' prvjv='' prvlive=() rc=0
   shift
@@ -591,23 +588,21 @@ prvset() {
     | {round: $n, finding: $f, severity, title, reason: $w, time: $now}' "$d/round.json" >> "$x" || return 1
   echo "conveyor: plan $id: finding $2 of review round $n: $3"
 }
-# <id>: exit 0 when the plan may be filed: its latest round is done, of the plan's artifacts now (its key's
-# artifactManifestSha: a turn of talk alone, which raises planRev, leaves it valid; a change of an artifact is told as
-# such before the stale mark prvput() gave it) and not stale for another cause, with no failed seat, and each P0 of it declined with a reason; it prints the round and each declined finding.
-# Else exit 2 with why. A P0 deferred or accepted keeps the plan from being filed.
+# <id>: only a completed review replaces the previous verdict, even after a stop or failure.
+prvblockers() {
+  jq -nc 'reduce (inputs | select(.state == "done")) as $r ({round:0, findings:[]};
+      if $r.round > .round then $r else . end)
+    | .round as $n | [.findings[] | select(.severity == "P0" and .disposition == null)
+      | {round: $n, id, title}]' "$PLANS/$1"/reviews/*/round.json
+}
+# <id>: review is optional. An open P0 in the last completed round stops filing.
 prvgate() {
-  local id=$1 d=$PLANS/$1 n r m why
+  local id=$1 n open why
   n=$(prvlast "$id")
-  [ "$n" -gt 0 ] || { plandie "plan $id may not be filed: it has no review (plan review $id --seat ...)"; return; }
-  r=$(<"$d/reviews/$n/round.json") && m=$(prvmanifest "$d/artifacts") || return 1
-  why=$(jq -r --arg a "$(p_sha256 <<<"$m")" '
-    if .state != "done" then "review round \(.round) has not ended well: it is \(.state)"
-    elif .key.artifactManifestSha != $a then "the decisions or mockups changed after review round \(.round)"
-    elif .stale then "review round \(.round) is stale: \(.staleWhy)"
-    elif any(.seats[]; .status == "failed") then "seat \(first(.seats[] | select(.status == "failed")).seat) of review round \(.round) failed"
-    else first(.findings[] | select(.severity == "P0" and .disposition.state != "decline")
-      | "the P0 finding \(.id) of review round \($n) is \(.disposition.state // "open"): \(.title)") // empty end' --argjson n "$n" <<<"$r") || return 1
-  [ -z "$why" ] || { plandie "plan $id may not be filed: $why; review it again (plan review), or decline each P0 with a reason (plan decide)"; return; }
+  [ "$n" -gt 0 ] || return 0
+  open=$(prvblockers "$id") || return 1
+  why=$(jq -r '.[0] | select(.) | "the P0 finding \(.id) of review round \(.round) is open: \(.title)"' <<<"$open") || return 1
+  [ -z "$why" ] || { plandie "plan $id may not be filed: $why. Complete a new review (plan review) or record a decision on a current finding (plan decide)."; return; }
   echo "conveyor: plan $id may be filed: review round $n"
-  jq -r '.findings[] | select(.disposition.state == "decline") | "conveyor: exception: \(.id) (\(.severity)) declined: \(.disposition.reason)"' <<<"$r"
+  jq -r '.findings[] | select(.disposition.state == "decline") | "conveyor: exception: \(.id) (\(.severity)) declined: \(.disposition.reason)"' "$PLANS/$id/reviews/$n/round.json"
 }

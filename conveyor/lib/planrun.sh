@@ -812,9 +812,13 @@ plandecisions() {
 # which the Board's Decisions rail compares with plandecisions()'s shas to mark a decision revisit. null with no round,
 # or one that is no JSON object.
 planround() {
-  local n d x r mf ids='{}'
+  local n d x r mf open ids='{}'
   n=$(prvlast "$1") d=$PLANS/$1/reviews/$n
   [ "$n" -gt 0 ] && r=$(jq -ce 'objects' "$d/round.json" 2> /dev/null) || { echo null; return 0; }
+  if ! jq -e '.state == "done"' <<<"$r" > /dev/null; then
+    open=$(prvblockers "$1") || return 1
+    r=$(jq -c --argjson count "$(jq length <<<"$open")" '.previousP0 = $count' <<<"$r") || return 1
+  fi
   while IFS= read -r x; do
     ids=$(jq -Rsc --argjson m "$ids" --arg n "$x" '(try fromjson catch null) as $x
       | if ($x | type) == "object" and ($x.id | type) == "string" then $m + {($n): $x.id} else $m end' "$d/packet/artifacts/decision/$x") || return 1

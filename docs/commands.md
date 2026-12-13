@@ -1037,7 +1037,8 @@ Plans:
   `batch`, or when a pick, a decision or a mockup changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
   when the plan's last run started on the cards' Claude account as the host has no other, else `false`. A run through
   a Claude proxy uses the builder's account and gives `false`.
-  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. The
+  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none.
+  While that round runs or if it stops or fails, `previousP0` counts open P0s in the last completed round. The
   round's `manifest` gives the `artifact` and `sha256` of each decision and mockup that the round reviewed. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
@@ -1082,11 +1083,10 @@ Plans:
   findings from `F1` again. Each finding of a review has `decided`, the count of times `plan decide` recorded it. With
   `--decided <k>`, the command changes nothing when that count is not `k`, for example when someone else recorded the
   finding after you read the review.
-- `plan gate <id>` exits 0 when the plan can be filed, and prints each finding that you declined. It exits 2 with the
-  cause when there is no review, the last review is stale or did not end, a decision or a mockup changed after it (a
-  turn of talk alone does not make it stale), a seat failed, or
-  a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline
-  it with a reason.
+- `plan gate <id>` exits 0 if you skip review. It exits 2 if the last completed round has an open P0 finding.
+  Use `plan decide` to accept, defer or decline each P0. If the round is stale or a later review stopped or
+  failed, run `plan review` again. A completed review replaces the previous result. When the gate passes,
+  it lists the findings you declined in the latest round.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`

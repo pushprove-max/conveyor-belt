@@ -22,9 +22,10 @@
   function reviewText({ round, bad, left }, saved) {
     if (bad || left) return 'Unreadable';
     if (!round) return 'No round';
-    if (round.state !== 'done') return round.state[0].toUpperCase() + round.state.slice(1);
-    if (window.PLAN_REVIEW.staleOf(round, false, saved)) return 'Stale';
-    return `${window.PLAN_REVIEW.blockers(round)} P0`;
+    const count = window.PLAN_REVIEW.blockers(round);
+    const status = round.state !== 'done' ? round.state[0].toUpperCase() + round.state.slice(1)
+      : window.PLAN_REVIEW.staleOf(round, false, saved) ? 'Stale' : '';
+    return status && !count ? status : `${status ? status + ' · ' : ''}${count} P0`;
   }
   const chatText = (line) => line ? 'Chat · draft' : 'Chat';
   function nav(h, api, repo, plan, dr, showChat) {

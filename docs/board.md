@@ -966,9 +966,10 @@ With a current draft, choose **Run review**. Check the seats and costs in the di
 run together. Then the reviewers on Codex run one at a time. The bar shows the round number.
 
 The stage then shows the last review of the plan. Each seat shows **completed**, **failed**, **rate-limited** (a
-failure from a rate limit), **skipped** or **running**. A failed seat blocks filing. Click **Check reviewers** to
-open the setup for the next round. The round counts blocking P0s separately from open findings. A deferred P0
-still blocks filing. Filter by **All**, **Open** or severity from **P0** to **P3**.
+failure from a rate limit), **skipped** or **running**. Click **Check reviewers** to open the setup for the next round.
+Review is optional. Only an open P0 in the last completed round blocks filing. A stopped or failed review
+leaves that count in place. Accept, defer or decline the P0. If the review is stale or you started another
+round, complete a new review. Filter by **All**, **Open** or severity from **P0** to **P3**.
 Each finding shows how many assigned reviewers raised it, how many returned and the Judge's verdict if available.
 Open **Evidence** to read the quote, its source and the match result. **See issues** opens the draft.
 Each open finding has **Accept & mark stale**, **Decline
@@ -1015,7 +1016,7 @@ machine and files nothing. Click **✓ Preflight passed** to check again. If a c
 above the issues with each line from the validator. **Ask for a fix** opens chat. **Draft again** asks the
 planner to write the plan and its issues again. Tell the planner in the chat what to change first,
 for example the wording of an issue: the draft reads the whole chat. It asks you to confirm in the dialog. When the draft
-stores a new batch, review the plan again, then run the preflight again.
+stores a new batch, run the preflight again.
 Run preflight again after a new review, a change to a finding or a change to the draft, decisions or mockups.
 A pass expires even if the revision stays the same.
 If this stage closes while the preflight runs, the bar shows the answer.
