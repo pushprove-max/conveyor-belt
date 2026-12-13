@@ -1013,7 +1013,9 @@ Plans:
   While a run or review is in progress, `live` gives its number (`run`), `kind` (`start`, `chat`, `mockup` or
   `review`) and start time (`startedAt`). `alive` is false if the runner has gone. `lastOutputAt` gives the last
   output from the planner, including partial mockup text. `usd` gives the cost so far. Each is `null` until Conveyor can read it.
-  Once Claude Code or Antigravity has drawn a mockup preview, `live.preview` gives its sequence number (`seq`),
+  During a mockup run, `live.streams` is true for Claude Code and Antigravity and false for OpenCode and `codex exec`.
+  `live.activity.reads` counts successful reads of project files. `live.activity.files` lists the last five paths
+  relative to the checkout root. Once a live preview appears, `live.preview` gives its sequence number (`seq`),
   SHA-256 hash (`sha256`), size (`bytes`) and time (`at`). A tool call clears the preview and sets `bytes` to 0.
   A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is

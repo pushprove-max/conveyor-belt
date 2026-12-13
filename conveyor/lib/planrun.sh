@@ -659,8 +659,8 @@ planrun() {
     # The mark goes in before the check, under no lock: a decision saved before the check is seen by it, and one
     # saved after it sees the mark (plangrounded()).
     : > "$d/runs/$n.wt" && planlocked "$id" plangrounded "$id" || :
-    if [[ $5 = mockup && ( $cli = claude || $cli = antigravity ) ]]; then
-      exec {tx}> >(planpreview "$d/runs/$n" 2>> "$d/runs/$n.err" | planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me")
+    if [[ $5 = mockup ]]; then
+      exec {tx}> >(planpreview "$d/runs/$n" "$wt" 2>> "$d/runs/$n.err" | planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me")
     else
       exec {tx}> >(planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me")
     fi

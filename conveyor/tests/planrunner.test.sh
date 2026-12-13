@@ -41,7 +41,8 @@ pl_preview() {
     wait_until "jq -e '.seq == $seq' '$base.json' >/dev/null 2>&1" || fail "no preview $seq"
     [ "$(cat "$base.html")" = "$first" ] || fail "unsafe preview $seq"
     loop plan list | jq -e --slurpfile m "$base.json" '.[0].live |
-      .preview == ($m[0] | del(.run)) and $m[0].run == 3 and .lastOutputAt > "2001"' >/dev/null || fail "missing preview or stale output at $seq"
+      .streams and .activity == {reads:1, files:["a.txt"]} and .preview == ($m[0] | del(.run, .activity))
+      and $m[0].run == 3 and .lastOutputAt > "2001"' >/dev/null || fail "missing preview or stale output at $seq"
     if [ "$seq" = 1 ]; then
       # The next delta alone must refresh the bar even when the watcher gets no usage.
       touch -t 200001010000 "$d/runs/3.out" || fail "age output"
@@ -57,6 +58,28 @@ pl_preview() {
 }
 t_planpreviewclaude() { pl_preview claude claude-sonnet-5-5; }
 t_planpreviewagy() { pl_preview antigravity gemini-4-neon; }
+
+# Only a running planner exposes the descriptor before cleanup. OpenCode must show reads without leaking tool data.
+t_planactivity() {
+  local id d fd
+  pl_setup
+  id=$(loop plan start --cli opencode --model opencode:prov/mod-1 --effort high "$STUB/pl-msg") || fail "start OpenCode"
+  pl_wait "$id" 'done'
+  d=$ST/plans/$id/runs
+  printf '<!-- From: a.txt --><html>Page</html>' > "$STUB/pl-answer"
+  mkfifo "$STUB/pl-stream"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "mockup"
+  exec {fd}>"$STUB/pl-stream"
+  jq -cn '["a.txt","missing",".conveyor/test-links.json","a.txt"][] |
+    {type:"tool_use",part:{tool:"bash",state:{status:"completed",input:{command:("cat " + .)},output:"private"}}}' >&"$fd"
+  wait_until "jq -e '.activity.reads == 3' '$d/2.preview.json' >/dev/null 2>&1" || fail "no read activity"
+  jq -e 'keys == ["activity","run"] and .activity == {reads:3, files:["a.txt",".conveyor/test-links.json","a.txt"]}' \
+    "$d/2.preview.json" >/dev/null || fail "unexpected descriptor data"
+  loop plan list | jq -e --slurpfile m "$d/2.preview.json" '.[0].live |
+    .streams == false and .activity == $m[0].activity and .preview == null' >/dev/null || fail "wrong live activity"
+  exec {fd}>&-
+  pl_wait "$id" 'done'
+}
 
 # A tool invalidates progress immediately. Stop must also remove the empty descriptor and page.
 t_planpreviewstop() {

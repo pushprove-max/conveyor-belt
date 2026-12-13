@@ -18,6 +18,7 @@
       p.front.style.display = 'none';
       [p.front, p.back] = [p.back, p.front];
       p.shown = seq;
+      p.activity?.remove();
     } catch {
       // Keep the last page. The next list read can try again.
     } finally {
@@ -28,7 +29,7 @@
 
   window.PLAN_PREVIEW = (h, api, st, frame, frameToken) => {
     const { plan, repo } = api, live = plan.live;
-    const preview = live?.kind === 'mockup' && live.alive && ['claude', 'antigravity'].includes(plan.cli) && live.preview;
+    const preview = live?.kind === 'mockup' && live.alive && live.streams !== false && live.preview;
     // The host removes the descriptor before it finishes saving the version.
     if (st.previewRun && !api.creating) {
       if (plan.run === st.previewRun && plan.state === 'done') st.version = '';
@@ -58,5 +59,19 @@
     p.latest = Math.max(p.latest, preview.seq);
     if (!p.busy && p.latest !== p.shown) load(p);
     return box;
+  };
+
+  window.PLAN_PREVIEW.lines = ({ cli, live }, shown) => {
+    if (live?.kind !== 'mockup' || !live.alive || shown) return [];
+    const lines = [], { reads, files } = live.activity || {};
+    if (reads) {
+      const last = files.length ? ` Last: ${files.join(', ')}` : '';
+      lines.push(`The planner has read ${reads} file${reads === 1 ? '' : 's'}.${last}`);
+    }
+    if (live.streams === false) {
+      const name = cli === 'opencode' ? 'OpenCode' : 'Codex';
+      lines.push(`${name} gives its page when it is complete. No live preview.`);
+    }
+    return lines;
   };
 })();

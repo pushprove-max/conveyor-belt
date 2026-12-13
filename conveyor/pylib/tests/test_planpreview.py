@@ -27,7 +27,7 @@ class Preview(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, patch.object(preview.time, "monotonic") as clock:
             clock.return_value = 10
             data = (PAGE + "<br>").encode()
-            run = preview.Preview(f"{d}/2", len(data))
+            run = preview.Preview(f"{d}/2", len(data), d)
             run.append("<!-- From: a.txt --><ht")
             run.append(PAGE[3:])
             run.delay()
@@ -56,5 +56,18 @@ class Preview(unittest.TestCase):
                 patch.object(preview.os, "read", side_effect=[delta, answer, b""]), \
                 patch.object(preview, "writeatomic", return_value=False), \
                 patch.object(preview.sys, "stdout", buffer=out), self.assertLogs(preview.__name__):
-            preview.filter_stream(preview.Preview("2", 1000))
+            preview.filter_stream(preview.Preview("2", 1000, "."))
         self.assertEqual(out.getvalue(), delta + answer)
+
+    def test_only_completed_reads_keep_five_relative_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = preview.Preview(f"{d}/2", 1000, d)
+            for i in range(7):
+                path = Path(d, str(i))
+                path.touch()
+                block = {"type": "tool_use", "id": str(i), "name": "Read", "input": {"file_path": str(path)}}
+                run.event({"type": "assistant", "message": {"content": [block]}})
+                result = {"type": "tool_result", "tool_use_id": str(i), "is_error": i == 6}
+                run.event({"type": "user", "message": {"content": [result]}})
+            meta = json.loads(Path(d, "2.preview.json").read_bytes())
+            self.assertEqual(meta["activity"], {"reads": 6, "files": list("12345")})

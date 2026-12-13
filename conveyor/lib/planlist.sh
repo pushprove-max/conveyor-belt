@@ -57,9 +57,14 @@ planlive() {
   p_alive "$pid" "$ps" && alive=true
   o=$PLANS/$1/runs/$n.out
   if [[ $kind = mockup && $alive = true && -f ${o%.out}.preview.json && ! -L ${o%.out}.preview.json ]]; then
-    preview=$(jq -ces --argjson n "$n" 'select(length == 1) | .[0] | select(.run == $n and
+    preview=$(jq -ces --argjson n "$n" 'select(length == 1) | .[0] | select(.run == $n) |
+      (if (.activity.reads | type == "number" and . >= 0 and . == floor) and
+          (.activity.files | type == "array" and length <= 5 and all(.[]; type == "string"))
+       then {activity: (.activity | {reads, files})} else {} end) +
+      (if
       (.seq | type == "number" and . > 0 and . == floor) and (.bytes | type == "number" and . >= 0 and . == floor) and
-      (.sha256 | test("^[0-9a-f]{64}$")) and (.at | type == "string")) | {preview: {seq, sha256, bytes, at}}' \
+      (.sha256 | test("^[0-9a-f]{64}$")) and (.at | type == "string")
+       then {preview: {seq, sha256, bytes, at}} else {} end)' \
       "${o%.out}.preview.json" 2>/dev/null) || preview='{}'
   fi
   if [ "$kind" = review ]; then
@@ -75,7 +80,8 @@ planlive() {
     usd=$(printf '[%s]' "$u" | stepsusd)
   fi
   jq -c --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" --argjson paid "$paid" \
-    --argjson preview "$preview" '{live: ({run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)} + $preview)}' <<<"$r"
+    --argjson preview "$preview" '{live: ({run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)}
+      + (if .kind == "mockup" then {streams: (.cli == "claude" or .cli == "antigravity"), activity: {reads: 0, files: []}} + $preview else {} end))}' <<<"$r"
 }
 # List active plans by default. With --all, include plans in Trash.
 # Return one JSON array, newest first, each record with spent (planspent()), saved (plansaved()),

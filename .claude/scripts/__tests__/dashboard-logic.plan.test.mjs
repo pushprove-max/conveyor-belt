@@ -20,6 +20,15 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-review.js', 
 // Stage 2's rules (parts/plan-decisions.js, window.PLAN_DEC), whose decisionsOf names the Board passes to linksOf.
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-decisions.js', import.meta.url), 'utf8'), rvCtx);
 const RV = rvCtx.window.PLAN_REVIEW;
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-preview.js', import.meta.url), 'utf8'), rvCtx);
+test('mockup activity starts at the first read and ends at the first visible page', () => {
+  const plan = { cli: 'claude', live: { kind: 'mockup', alive: true, streams: true, activity: { reads: 0, files: [] } } };
+  const lines = rvCtx.window.PLAN_PREVIEW.lines;
+  assert.equal(lines(plan).length, 0);
+  plan.live.activity = { reads: 1, files: ['a.txt'] };
+  assert.equal(lines(plan)[0], 'The planner has read 1 file. Last: a.txt');
+  assert.equal(lines(plan, 1).length, 0);
+});
 // Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const ARTS = ['plan', 'decision', 'mockup', 'review', 'filed'];  // the artifact of stages 1 to 5, in order

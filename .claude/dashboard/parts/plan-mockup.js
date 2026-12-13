@@ -527,12 +527,18 @@
       btn(h, 'Choose options', 'btn', 'plan-mock-back', () => pick(2)));
     return row;
   }
-  function heading(h, sec, list, bad, creating) {
+  function heading(h, sec, list, bad, ctx, api, st, preview) {
     const top = h('div', 'mock-pins-head');
     top.append(h('h3', 'board-head', list.length ? 'Mockup' : 'Mockup · optional'));
     sec.append(top);
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
-    if (creating) sec.append(h('p', 'board-from', 'The mockup is being created. It shows here when the run ends.'));
+    const lines = window.PLAN_PREVIEW.lines(api.plan, st.preview?.shown);
+    if (api.creating && !preview && !lines.length) sec.append(h('p', 'board-from', 'The mockup is being created. It shows here when the run ends.'));
+    for (const line of lines) {
+      const row = ctx.text.fill(h('p', 'board-from'), line, '', new Set(), 'why');
+      sec.append(row);
+      if (preview) st.preview.activity = row;
+    }
     return top;
   }
   function el(h, ctx, api) {
@@ -540,12 +546,12 @@
     sec.dataset.stage = '3';
     keepDropped(ctx, api, st);
     const preview = window.PLAN_PREVIEW(h, api, st, frame, frameToken);
-    const top = heading(h, sec, list, bad, api.creating && !preview);
+    const top = heading(h, sec, list, bad, ctx, api, st, preview);
     if (preview) {
       sec.append(h('p', 'board-from', 'Live preview · not saved'), preview);
       return sec;
     }
-    if (api.creating && !list.length) return sec;
+    if (api.creating && (!list.length || api.plan.live.streams === false)) return sec;
     const review = btn(h, 'Draft & review →', 'btn btn-primary', 'plan-mock-review', () => api.pick(4));
     const view = inView(list, st), { v, vp, here } = view;
     if (!v) {

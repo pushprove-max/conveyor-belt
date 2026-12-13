@@ -11,6 +11,7 @@ import time
 from html.parser import HTMLParser
 from pathlib import Path
 
+from .planreads import Reads
 from .snapshot.facts import writeatomic
 from .watch import iso
 
@@ -44,8 +45,12 @@ class Page(HTMLParser):
 
 
 class Preview:
-    def __init__(self, base, limit):
+    def __init__(self, base, limit, checkout):
         self.base = base
+        self.reader = Reads(checkout)
+        self.reads = 0
+        self.files = []
+        self.meta: dict = {"run": int(Path(base).name)}
         self.limit = limit
         self.seq = 0
         self.after = 0
@@ -54,14 +59,18 @@ class Preview:
         self.size = 0
         self.pending = False
 
+    def describe(self):
+        self.meta["activity"] = {"reads": self.reads, "files": self.files}
+        if not writeatomic(self.base + ".preview.json", json.dumps(self.meta)):
+            raise OSError("cannot publish preview descriptor")
+
     def publish(self, page):
         data = page.encode()
         self.seq += 1
-        meta = {"run": int(Path(self.base).name), "seq": self.seq, "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(), "at": iso()}
-        if not writeatomic(self.base + ".preview.html", page) or not writeatomic(
-                self.base + ".preview.json", json.dumps(meta)):
+        self.meta.update(seq=self.seq, bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), at=iso())
+        if not writeatomic(self.base + ".preview.html", page):
             raise OSError("cannot publish preview")
+        self.describe()
         self.size = len(data)
         self.after = time.monotonic() + 2
 
@@ -85,6 +94,10 @@ class Preview:
         self.pending = len(self.text) <= self.limit
 
     def event(self, e):
+        for files in self.reader.files(e):
+            self.reads += 1
+            self.files = (self.files + files)[-5:]
+            self.describe()
         step = e.get("step_update") or {}
         stream = e.get("event") if e.get("type") == "stream_event" else {}
         if (step.get("step_type") == "tool" or e.get("type") == "tool_use"
@@ -158,4 +171,4 @@ def filter_stream(preview):
 
 
 if __name__ == "__main__":
-    filter_stream(Preview(sys.argv[1], int(sys.argv[2])))
+    filter_stream(Preview(sys.argv[1], int(sys.argv[2]), sys.argv[3]))

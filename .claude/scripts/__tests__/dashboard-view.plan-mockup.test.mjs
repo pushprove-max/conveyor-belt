@@ -185,10 +185,21 @@ test('a stale or failed preview must not replace the last good frame or reset it
   assert.equal($(w, '.plan-mockup iframe[src*="mockup-live"]'), null);
 });
 
-test('Codex must keep the creation message without a preview frame', async () => {
+test('OpenCode must replace the saved frame with read activity and the no-preview notice', async () => {
+  const w = await page(null, { ...PLAN, cli: 'opencode', mockups: MOCKUPS.slice(0, 1), state: 'running',
+    live: { run: 1, kind: 'mockup', alive: true, streams: false, activity: { reads: 3, files: ['a.txt', 'ui/b.js', 'c.css'] } } });
+  const stage = $(w, '.plan-mockup');
+  assert.ok(stage.textContent.includes('The planner has read 3 files. Last: a.txt, ui/b.js, c.css'));
+  assert.ok(stage.textContent.includes('OpenCode gives its page when it is complete. No live preview.'));
+  assert.equal(stage.querySelector('iframe'), null);
+});
+
+test('Codex must show the no-preview notice instead of the creation message before the first read', async () => {
   const w = await page(null, { ...PLAN, cli: 'codex', mockups: [], saved: { ...SAVED, mockup: false },
-    state: 'running', live: { run: 1, kind: 'mockup', alive: true } });
-  assert.match($(w, '.plan-mockup').textContent, /The mockup is being created/);
+    state: 'running', live: { run: 1, kind: 'mockup', alive: true, streams: false, activity: { reads: 0, files: [] } } });
+  const stage = $(w, '.plan-mockup');
+  assert.ok(stage.textContent.includes('Codex gives its page when it is complete. No live preview.'));
+  assert.doesNotMatch(stage.textContent, /The mockup is being created|The planner has read/);
   assert.equal($(w, '.plan-mockup iframe'), null);
 });
 
