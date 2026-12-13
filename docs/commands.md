@@ -906,7 +906,7 @@ Findings that repeat:
 
 Plans:
 
-- `plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->` starts a new plan
+- `plan start --cli <cli> --model <model> --effort <effort> [--issue <n>] [--usd <dollars>] <message file | ->` starts a new plan
   with one model and prints its id. You choose the CLI (`claude`, `codex`, `opencode` or `antigravity`), the model
   and the effort. No seat of the belt is used. For Claude or Codex, choose a model on the Models page. An
   OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. For `antigravity`,
@@ -1019,7 +1019,12 @@ Plans:
   bring it back. Wait for runs and reviews to end and finish any filing first.
   Conveyor keeps the files, costs and issue numbers. It sets `deletedAt` to the UTC time on delete and to `null` on restore.
 - `plan purge <id> --rev <planRev>` permanently removes the plan folder and its screenshots from Trash.
-- `plan list` prints active plans as a JSON array, newest first, with `description`, `shots`, `archivedAt`
+- With `plan start --issue <n>`, Conveyor reads the issue from the repository that `gh` uses. It saves the body
+  as the plan description. The planner gets the issue number, title and plan description on each turn.
+- `plan update-issue <id> --rev <planRev>` replaces the linked issue body with the choices you made and the
+  plan Markdown. Run `plan draft <id>` first. Check the issue for changes on GitHub before you replace its body.
+  The revision checks the local plan only.
+- `plan list` prints active plans as a JSON array, newest first, with `issueNum`, `description`, `shots`, `archivedAt`
   and what each one spent. Use `plan list --all` to include Trash and read the revision for a restore or purge.
   While a run or review is in progress, `live` gives its number (`run`), `kind` (`start`, `chat`, `mockup` or
   `review`) and start time (`startedAt`). `alive` is false if the runner has gone. `lastOutputAt` gives the last

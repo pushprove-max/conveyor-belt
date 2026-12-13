@@ -16,6 +16,27 @@
 pl_under() { local c; pgrep -x "$2" -P "$1" > /dev/null && return 0; for c in $(pgrep -P "$1"); do pl_under "$c" "$2" && return 0; done; return 1; }
 # <id>: a `plan stop <id>` waits for the runner to end (taend()'s sleep runs under it).
 pl_stopwaits() { local p; for p in $(pgrep -f "conveyor.sh plan stop $1"); do pl_under "$p" sleep && return 0; done; return 1; }
+# A stale revision must never edit #42, and a changed gh default must not send the plan elsewhere.
+t_planissue() {
+  local id rev
+  pl_setup
+  echo '{"number":42,"title":"Queue","body":"Keep order"}' > "$STUB/filed"
+  touch "$STUB/list-filed" "$STUB/repo-used"
+  id=$(loop plan start --issue 42 --cli claude --model claude-sonnet-5-5 --effort high - <<< "Refine") || fail "start #42"
+  pl_wait "$id" 'done' # Only the background runner delivers the prompt.
+  loop plan update-issue "$id" --rev "$(pl_rec "$id" .planRev)" && fail "overwrote #42 without Markdown"
+  jq -e '.issueNum == 42 and .description == "Keep order"' "$ST/plans/$id/plan.json" >/dev/null || fail "lost link"
+  loop plan list | jq -e '.[0].issueNum == 42' >/dev/null || fail "link missing from list"
+  grep -q '#42' "$STUB/pl-prompt" && grep -q 'Keep order' "$STUB/pl-prompt" || fail "prompt lost #42"
+  echo '{"id":"D","title":"Order","chosen":"B","options":[{"id":"A","name":"Last"},{"id":"B","name":"First"}]}' > "$STUB/choice"
+  loop plan artifact "$id" decision D "$STUB/choice" || fail "save decision"
+  loop plan artifact "$id" decision plan - <<< "# Queue plan" || fail "save Markdown"
+  rev=$(pl_rec "$id" .planRev)
+  loop plan update-issue "$id" --rev "$((rev-1))" && fail "accepted stale revision"
+  [ ! -s "$STUB/repo-used" ] || fail "edited before checking revision"
+  GH_REPO=other/repo loop plan update-issue "$id" --rev "$rev" || fail "update #42"
+  grep -qx 'o/r issue edit' "$STUB/repo-used" && jq -e '.number == 42 and (.body | contains("Order: First") and contains("# Queue plan"))' "$STUB/filed" >/dev/null || fail "wrong edit of #42"
+}
 # A description-only edit was lost, or a later name-only save cleared it. Archive must keep the plan listed.
 t_planmetadata() {
   local f
