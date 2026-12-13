@@ -38,6 +38,15 @@ parts() {
 }
 q() { local o; o=$(panels | jq -c "$1") || fail "the parts were not built ($1)"; [ "$o" = "$2" ] || fail "$3: $1 gave $o, not $2"; }
 
+# Publishing dropped triage from rebuilt rows and the steered record's autopilot.
+parts '{"limit": null}' "$(snap '{"autopilot":{"on":false,"standing":["first-test-retry"]},
+  "needsYou":{"blocked":[{"card":"a","triage":{"safe":false}}],
+    "engine":{"triage":{"diag":"update"}},"testRules":{"triage":{"diag":"cap"}},
+    "prices":{"models":["m"],"triage":{"diag":"price"}}}}')" "$(snap '{"autopilot":{"on":true}}')"
+q '.panels.needs.data | [.autopilot, .cards.blocked[0].triage, .entries.blocked[0].triage,
+   .engines[0].triage.diag, .testRules[0].triage.diag, .prices[0].triage.diag]' \
+  '[{"on":false,"standing":["first-test-retry"]},{"safe":false},{"safe":false},"update","cap","price"]' "Needs You lost snapshot data"
+
 # Publishing must keep each Conveyor's guard windows even when another snapshot has none.
 parts '{"limit": null}' "$(snap)" "$(snap '{"metrics":{"guardWindows":[{"holds":2}]}}')"
 q '[.panels.metrics.data.records[].guardWindows]' '[[],[{"holds":2}]]' "guard windows lost or assigned to the wrong Conveyor"
