@@ -108,18 +108,14 @@ test('the default reviewer avoids the planner family even when another CLI offer
     { cli: 'opencode', model: 'opencode:vendor/gpt-6', effort: 'medium' });
 });
 
-// Bug it catches: a family chip that calls an unknown model the planner's family (or another), against the rule of
-// the mockup's M539-554, or a cap sent that `plan start --usd` refuses.
-test('planFamily marks unknown models and planCap rejects invalid caps', () => {
+// Bug it catches: a family chip classified an unknown model as the planner's family.
+test('planFamily marks unknown models', () => {
   const claude = { cli: 'claude', model: 'claude-opus-5-5' };
   assert.equal(CT.planFamily(claude, { cli: 'claude', model: 'claude-sonnet-5-5' }).text, 'Same family');
   assert.equal(CT.planFamily(claude, { cli: 'codex', model: 'gpt-6.1-sol' }).text, 'Other family');
   assert.equal(CT.planFamily(claude, { cli: 'opencode', model: 'acme/anthropic-claude-4' }).text, 'Same family', 'an OpenCode model by its name');
   assert.equal(CT.planFamily(claude, { cli: 'opencode', model: 'acme/coder-9' }).text, 'Unknown family');
   assert.equal(CT.planFamily(claude, null).text, 'Unknown family', 'a row with no seat yet');
-  assert.deepEqual(plain(CT.planCap(' ')), { usd: null });
-  assert.deepEqual(plain(CT.planCap('7.5')), { usd: 7.5 });
-  ['0', '-1', '1e3', '1234567', '1.1234567', 'abc'].forEach((t) => assert.match(CT.planCap(t).error, /budget cap/i, t));
 });
 
 test('a batch quote shared by two tasks highlights neither, while unique quotes link both tasks', () => {
@@ -414,16 +410,6 @@ test('plan file decisions: the heading names a batch only when the plan has one'
 test('plan file gate: a refused batch names no count of issues', () => {
   const g = PF.gate({ id: '0123456789ab', planRev: 1, batch: 'refused', filing: null }, PF.stateOf({}, '0123456789ab'));
   assert.deepEqual([g.ok, g.label], [false, 'File held issues']);
-});
-
-// Bug it catches: a stop that names a run of another plan the chat follows, or a run the plan list no longer says
-// runs, so the host stops the wrong run or the bar offers a stop of nothing.
-test('planStopRun: the run the chat follows of this plan, else the run the list says runs, else none', () => {
-  const p = { id: '0123456789ab', state: 'running', run: 2 };
-  assert.equal(CT.planStopRun({ id: p.id, run: 3 }, p), 3, 'the run whose answer the chat follows');
-  assert.equal(CT.planStopRun({ id: 'ba9876543210', run: 7 }, p), 2, 'never the run of another plan the chat follows');
-  assert.equal(CT.planStopRun(null, p), 2);
-  assert.equal(CT.planStopRun(null, { ...p, state: 'done' }), null, 'no run of a plan that is not running');
 });
 
 // Bug it catches: a plan whose review round runs (plan.json not running) offered no stop, so its seats ran on and spent;

@@ -55,6 +55,10 @@ T=$TOP/$1; mkdir -p "$T"
 # The limit read also walks the review sessions' Codex folder; without this a collect reads the owner's real spend.
 export CONVEYOR_CODEX_REVIEW_HOME=$T/codex-review
 MAIN=$T/main WS=$T/ws SCR=$T/scratch OUT=$T/out BIN=$T/bin
+# Share only the Board's virtualenv. Each part needs its own Foreman registry.
+XDG_DATA_HOME=$T/data
+mkdir -p "$XDG_DATA_HOME/conveyor"
+ln -s "${PY%/bin/python3}" "$XDG_DATA_HOME/conveyor/board-venv"
 mkdir -p "$MAIN/.claude/metrics" "$MAIN/conveyor" "$WS" "$SCR" "$BIN" "$T/userhome"
 git -C "$MAIN" init -q -b main
 g() { git -C "$MAIN" -c user.email=t@t -c user.name=t "$@"; }
@@ -595,6 +599,29 @@ answer "$(snap '{"priceNotes": [], "priceFiled": ["claude-new-9"]}')" "$P_URL" 0
 run
 grep -qF -- ' · No built-in price for claude-new-9: ' "$b" || fail "a stale priceFiled took out the note widgetshop still gives open from $b: $(cat "$b")"
 ) & started pricenotes
+
+# An inactive sibling must not hide a registered session elsewhere on the SSH client's machine.
+( fresh registry
+quiet
+ledger=${PPL%/*}
+active="$T/repos/other checkout"
+for root in "$ledger" "$T/sample" "$active" "$T/widgetshop"; do
+  git init -q "$root"
+  repo=sample
+  [ "$root" != "$T/widgetshop" ] || repo=widgetshop
+  git -C "$root" remote add origin "https://example.com/$repo.git"
+  mkdir -p "$root/conveyor/state/foreman"
+done
+echo "ledger $NOWISO" > "$ledger/conveyor/state/foreman/session"
+echo "sibling $NOWISO" > "$T/widgetshop/conveyor/state/foreman/session"
+run
+q '.panels.machine.data.foremen | any(.projects == ["sample"] and .session == "ledger")' "missing registry lost the ledger checkout"
+echo "active $NOWISO" > "$active/conveyor/state/foreman/session"
+printf '%s\n' "" "$T/gone" "$T/sample/conveyor/state/foreman" "$active/conveyor/state/foreman" > "$XDG_DATA_HOME/conveyor/foremen"
+run
+q '.panels.machine.data.foremen | any(.projects == ["sample"] and .held and .session == "active")' "registered session lost to inactive sibling or ledger"
+q '.panels.machine.data.foremen | any(.projects == ["widgetshop"] and .session == "sibling")' "stale or unrelated entries hid the sibling checkout"
+) & started registry
 
 # A failed watcher must not hide a listening waiter, and a claimed session alone is not a live waiter.
 ( fresh foremen

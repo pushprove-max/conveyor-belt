@@ -948,8 +948,8 @@ Plans:
   decisions, the findings of each review that you accepted into the plan (`plan decide <id> <finding> accept`) after
   the planner's last answer, with their review round,
   under "The review findings the owner accepted into the plan", then one mockup: the newest version, under "The
-  newest mockup of the plan". When your last message starts with `Update mockup <name> `, as the Board's **Update
-  mockup from open pins** sends it, and the plan has that mockup, the turn gets that one in its place, under "The
+  newest mockup of the plan". When your last message starts with `Update mockup <name> ` and the plan has that
+  mockup, the turn gets that one in its place, under "The
   mockup of the plan that the owner's last message names". Each is the whole page when it is 300,000 bytes or less,
   else a line that says it is too large to give.
 - `plan read-draft <id>` reads the saved revision, plan Markdown, issues and mockup name. In **Issues**, open
@@ -1013,7 +1013,7 @@ Plans:
   A new name keeps the id, brief and review. Run **Preflight** again before you file.
 - `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
   Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
-  decisions, mockups, pins, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
+  decisions, mockups, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
 - `plan archive <id> --rev <planRev>` sets `archivedAt` to the UTC time. Archived plans stay in the list.
   Use `plan unarchive <id> --rev <planRev>` to clear the date.
 - `plan delete <id> --rev <planRev>` moves a plan to Trash. Use `plan restore <id> --rev <planRev>` to
@@ -1062,15 +1062,7 @@ Plans:
   (`hold`, `missing` or `ok`): the batch that a filing froze, or else the decision `batch` when a filing can read it.
   It is `"refused"` for a decision `batch` that a filing does not take, and `null` when there is neither. Its `filing`
   gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), and the
-  state of each issue: `null` before a filing. Its `pins` gives the pins and boxes of the plan's Mockup lab, as
-  `plan pins` keeps them, or `[]` when the plan has none.
-- `plan pins <id> <file | ->` keeps the pins and boxes of the plan's Mockup lab, as `pins.json` in its folder. The
-  file holds one JSON array of 200 entries at most, each a JSON object, and is 262,144 bytes at most. The command
-  changes nothing and exits 2 for any other file. The file can also hold one JSON object with exactly two keys:
-  `pins`, that array, and `base`, the pins as you last read them from `plan list`. Then the whole file is
-  524,352 bytes at most, and the command keeps the pins only when the plan's pins are still `base`. If they are not,
-  it changes nothing and exits 2: read `plan list` again and send your pins with its `pins` as `base`. The pins are not an artifact: they do not change the plan's
-  `planRev` and do not make the last review stale. The Board's Mockup lab sends its pins to this command.
+  state of each issue: `null` before a filing.
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   text again changes nothing.

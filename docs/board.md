@@ -12,6 +12,10 @@ you can also choose **Menu → Open /units side view**.
 The pane shows all projects. The controls act on the primary project unless you select a project.
 Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 
+If you use SSH and the host's checkout is absent from this machine, the Board looks for a local checkout
+of the same project. It checks registered Foremen with a session first, then the other registered Foremen,
+the checkout that holds the decision ledger and the folders beside the Board's checkout.
+
 The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
 waiting and in need of your help. Press **1** for **Board**, **2** for the actions tab,
 **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
@@ -755,14 +759,14 @@ and screenshot count when present. A plan with no name shows the first line of t
 Click **Open →** to read **Decisions** for free. **All Plans** keeps your search and filter.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
-Click **Edit** to change the title or description. Enter 1 to 80 characters on one line for the title.
+On a plan card, click **Edit** to change the title or description. Enter 1 to 80 characters on one line for the title.
 Click **Save Changes** or **Cancel**. In an open plan, use **Rename** and **Save name**.
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
 
 After the planner replies, click **Clone** to add a copy to **Active**. Wait for any run, review or filing to
 finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
-The copy keeps the conversation, picks, mockups, pins, planner and cap. It starts at $0.
+The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
 Drafts, reviews and issues stay with the original.
 
 **Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**.
@@ -783,12 +787,14 @@ Use the **Planner** menus to pick a CLI, then a model and an effort. The choices
 The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far and the cap.
 
 In **New Idea**, write what you want to build. To start from an open issue, click **Load GitHub Issue**.
-Search by number or title. **Refresh Issues** reads the open issues from GitHub again.
+The list shows each open issue's number, labels and title. Search by number or title.
+**Refresh Issues** reads the open issues from GitHub again.
 Pick an issue to read its text. Click **Clear** to remove the selection.
 Add notes if needed, then click **Refine #3341 →** (for issue 3341) to open Decisions.
 The brief or notes can have up to 20,000 characters including the source line.
 
-Paste screenshots into the brief with **⌘V** or **Ctrl+V**, drop them on the form or click **+ Attach Image**.
+On **All Plans**, click **+ Attach Image** to add a screenshot to the brief.
+You can also drop screenshots on the form or paste them with **⌘V** or **Ctrl+V**.
 You can attach up to eight PNG, JPEG or WebP images of up to 5 MiB each. Click a thumbnail to enlarge it.
 Click **×** to remove it. **All Plans** keeps the draft. **Discard draft** clears the brief and images.
 
@@ -839,34 +845,51 @@ the state and a new decision show at once. When you go back to the page, it read
 
 In **Decisions**, click a question to open it. A check mark means you picked an option.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
-It does not count as decided. **Next Decision →** opens the next question. On the last question, **View Plan →** opens the plan.
-Each question has 2 to 8 option cards. A card can show a preview, when the option works well and what to watch for.
-**How They Compare** shows the comparison rows the planner supplied. On a narrow window the cards are in one column.
-Click a card or its letter in the bottom bar, or press `Alt+1` to `Alt+8`, to pick an option. The keys use the place of the
-key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
-open over the page. The Board keeps each pick on the plan at once, as
+It does not count as decided.
+
+Each question has 2 to 8 cards, labelled **A** through **H** in order. Four cards form a 2 × 2 grid.
+In a narrow window, the cards form one column. A card can show a visual preview, when the option works well and what to watch for.
+If the planner supplies comparisons, the **How They Compare** table shows one column per option.
+
+To pick an option, click its card or its letter in the bottom dock. You can also press `Alt+1` to `Alt+8`.
+The shortcuts use the same key positions on every keyboard layout.
+They do nothing while you type in a field or while a window is open over the page.
+The Board keeps each pick on the plan at once, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
 shows **Chosen** and the table highlights the saved column in bold. **Clear pick** removes the pick.
 On narrow screens the buttons wrap to the next line. Use **All Plans** above the sections to return to the list.
 If the plan changed after the Board read it, the host refuses the pick. The bar shows the reason.
-A changed pick needs a fresh draft and review. Type up to 800 characters in the bottom bar. Click **Apply** and confirm to send that change to the planner.
+A changed pick needs a fresh draft and review.
+
+To change an option, type up to 800 characters in the bottom dock. Click **Apply** and confirm to send the change to the planner.
+**+ 4 More** asks for four more visual options after you confirm, up to eight in all.
+Point to the button to see the mean cost of the plan's runs so far when a run has a price.
+Click **Next Decision →** to open the next question. On the last question, **View Plan →** opens the **Plan** tab.
+
 Picks and unsent notes cost nothing. When all decisions have a pick, **Send choices** asks you to confirm
 a paid message with the choices and notes. If the Board cannot read the plans after a pick, wait for a
-successful read before you send. **+ 4 More** asks for four more visual options after you confirm, up to eight in all.
-Point to the button to see the mean cost of the plan's runs so far when a run has a price. The planner gives each
-decision as a decision block in its answer. When the turn ends, the engine saves each block that it can read as a decision of the plan
+successful read before you send.
+
+The planner gives each decision as a decision block in its answer.
+When the turn ends, the engine saves each block that it can read as a decision of the plan
 (`conveyor.sh plan step`), and the next read of the plans shows it here. The engine does not save a block that is too
 long, not of the correct form, or over the limit of blocks in one turn or of decisions in one plan.
 If the Board cannot read a decision, it tells you how many it left out.
 
-After you save each choice, open **Plan** and click **Draft issues**. Check the cost and confirm.
-Check the screenshots, settled decisions and numbered tasks. Click a screenshot to enlarge it.
+Once you have picked an option for every question, open the **Plan** tab.
+Click **Draft issues** for the first draft or **Draft again** for a new one.
+Check the cost and confirm. The draft shows your attached screenshots, settled decisions and numbered tasks.
+Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
 to replace the issue body with the decisions and draft.
-For a second opinion, click **Review with Another Model**. Choose a CLI, model and effort, then click
-**Run Optional Review**. Hover over a finding to highlight the tasks it quotes.
+
+For a second opinion, click **Review with Another Model**. The review drawer slides over the **Plan** tab.
+Choose a CLI, model and effort. Click **Run Optional Review**. When the findings appear in the drawer,
+hover over a finding to highlight the tasks it quotes.
+
 **Dismiss** records a decline with the reason “Dismissed in Plan”. **Apply to Plan** records your acceptance.
-Update the draft yourself and run the review again before you decide on another finding.
+Click **Close** to return to the draft. If you accepted a finding, edit the draft yourself.
+After you change the draft, run the review again before you decide on another finding.
 
 Click **Run preflight** to check the batch without filing it. Click **Approve wording** for each
 visible change you agree with. Click **File Held Issues**. Check the project and the issue count before you confirm filing.

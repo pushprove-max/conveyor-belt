@@ -97,7 +97,7 @@ planlive() {
 # Return one JSON array, newest first, each record with spent (planspent()), saved (plansaved()),
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()), pins (planpins()),
+# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()),
 # frozen (whether filing/batch.json exists), ground (the record's, pending when it has none) and live (planlive())
 # for a running plan or review. Return [] with no plans.
 # Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
@@ -130,10 +130,10 @@ planlist() {
       frozen=false
       [ ! -f "$PLANS/$id/filing/batch.json" ] || frozen=true
       b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" list && planshared "$id" \
-        && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id" && planpins "$id") \
+        && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id") \
         && live=$(planlive "$id" <<<"$b") \
-        && out+=("$(jq -cs --argjson frozen "$frozen" --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then {description: "", shots: [], archivedAt: null} + .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
-          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} + $live else error("not 13 values") end' --argjson live "$live" <<<"$b")") \
+        && out+=("$(jq -cs --argjson frozen "$frozen" --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 12 then {description: "", shots: [], archivedAt: null} + .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
+          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11]} + $live else error("not 12 values") end' --argjson live "$live" <<<"$b")") \
         || exit 1
     done
     [ ${#out[@]} -gt 0 ] || { echo '[]'; exit 0; }

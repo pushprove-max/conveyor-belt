@@ -302,8 +302,8 @@
   // its moves, for the blocks the engine saves in an answer, or none to draw them as code: {kind: what the engine saved
   // from the answer, 'talk' (its decision blocks), 'draft' (its plan and issues blocks) or null (none); notSaved: with
   // talk, a Set of the numbers of the decision blocks the engine's notes name; decisions: a Map of the plan's decisions,
-  // id to title; decision(id): stage 2 on it; issues(): stage 5; mockups: a Set of the plan's mockup versions;
-  // mockup(name): stage 3 on it}. A move that is null (its stage is shut) leaves its line as plain text.
+  // id to title; decision(id), issues() and mockup(name): links to saved work; mockups: a Set of mockup versions}.
+  // A missing action leaves its line as plain text.
   // From the first line outside a block that the engine's fence reader may read in another way than this part does
   // (odd()), no block shows as saved: from there the engine's blocks, and its count of them, which its notes name, may
   // differ from this part's. The blocks before that line are read alike, so they keep their lines. Bug: one such line

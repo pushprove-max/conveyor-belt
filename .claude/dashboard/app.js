@@ -20,7 +20,7 @@
   // Overview first, the live page where the owner sees a thing and acts on it, with 3D View, the one to look at rather
   // than act on, beside it (#87); then Rules, each thing set once; then Tests, the test files and the test limits
   // (#520); then Self-heals, the self-heals list (#1562); then Benchmarks, the SWE-bench runs and their arms (#326);
-  // then Plan, the planner's stepper (parts/plan-page.js), which no key of app.js's own opens.
+  // then Plan (parts/plan-page.js), which no key of app.js's own opens.
   const TABS = [['overview', 'Overview'], ['belt3d', '3D View'], ['rules', 'Rules'], ['tests', 'Tests'], ['selfheals', 'Self-heals'], ['bench', 'Benchmarks'], ['plan', 'Plan']];
   const SIZES = ['small', 'wide', 'full'];
   const DENSITIES = ['comfortable', 'compact'];

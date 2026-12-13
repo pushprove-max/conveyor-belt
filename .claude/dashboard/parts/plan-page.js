@@ -231,7 +231,7 @@
     // The workspace goes to the plan the start made, by the id the server returned: the list's newest can be another
     // plan, as two plans started in one second tie on created.
     // Until a list read holds it (dr.wait), the workspace shows no plan, not the list's newest, an older one. The page
-    // then opens stage 2, Decisions (the mockup's M1889-1895), which paint() keeps asked for while it waits.
+    // then opens Decisions.
     if (act === 'start' && id) {
       Object.assign(dr, CT().planStartLeft(dr, sent));
       dr.shots = []; dr.shotError = '';
@@ -332,7 +332,7 @@
         if (!token.failed) say(repo, 'error', `The Board could not read the saved talk of plan ${id}: ${(e && e.message) || e}`, id);
       });
   }
-  // ---- stage 2, Decisions (parts/plan-decisions.js) ----
+  // ---- Decisions (parts/plan-decisions.js) ----
   // The decision id of the plan in view (of plan pid in the plan list, with pid), its state in the draft and the
   // decisions read: null with no plan.
   function decOf(id, pid, repo = view.repo) {
@@ -397,7 +397,7 @@
     arm({ ...more, act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label, body });
   }
   // Alt+1 to Alt+8, by e.code (the same key on every layout): the option of that place picked on the decision in view,
-  // as a click of its card. Only while Plan shows stage 2, and never from a field or with an overlay open.
+  // as a click of its card. Only while Plan shows Decisions, and never from a field or with an overlay open.
   document.addEventListener('keydown', (e) => {
     const m = /^Digit([1-8])$/.exec(e.code || ''), dest = document.documentElement.dataset.ctDest;
     if (!m || !e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented || !view || (dest && dest !== 'plan')) return;
