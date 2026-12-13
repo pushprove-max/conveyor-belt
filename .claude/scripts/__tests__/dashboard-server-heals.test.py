@@ -171,15 +171,12 @@ class BoardServer(unittest.TestCase):
             got = [dh.get('/bench?repo=sample&run=r20261210T100000-1', self.jar).json()['tasks'] for _ in range(2)]
         self.assertEqual((got, len(reads)), ([[1], [1]], 1), 'GET /bench of a run twice: tasks, host reads')
 
+    @mock.patch.object(dh, 'OUT', dh.VIEW)
     def test_units_aliases_require_login_and_serve_the_static_page(self):
-        # Catch a public alias, a lost project on login, or a route that bypasses static page handling.
-        page = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'"><title>Units</title>"""
-        target = os.path.join(dh.OUT, 'units.html')
-        dh.write(target, page)
-        self.addCleanup(os.remove, target)
+        # A made-up page hid both aliases returning 404 when the Board shipped without units.html.
         accept = [('Accept-Encoding', 'gzip')]
-        tag = dh.get('/units.html', self.jar, headers=accept).headers['ETag']
-        self.assertTrue(tag)
+        direct = dh.get('/units.html', self.jar, headers=accept)
+        tag = direct.headers.get('ETag')
         for alias in ('/units', '/units/'):
             with self.subTest(alias=alias):
                 url = alias + '?project=sample'
@@ -188,10 +185,12 @@ class BoardServer(unittest.TestCase):
                 self.assertEqual(login.headers['Location'], '/login?next=' + dh.ds.urllib.parse.quote_plus(url))
                 reply = dh.get(url, self.jar, headers=accept)
                 self.assertEqual(reply.status, 200)
+                self.assertTrue(tag)
+                page = dh.read(os.path.join(dh.VIEW, 'units.html')).encode()
                 self.assertEqual(reply.headers['Cache-Control'], 'no-cache')
                 self.assertEqual(reply.headers['ETag'], tag)
                 self.assertEqual(reply.headers['Content-Encoding'], 'gzip')
-                self.assertEqual(gzip.decompress(reply.body), page.encode())
+                self.assertEqual(gzip.decompress(reply.body), page)
                 cached = dh.get(url, self.jar, headers=accept + [('If-None-Match', tag)])
                 self.assertEqual(cached.status, 304)
                 head = dh.get(url, self.jar, method='HEAD')

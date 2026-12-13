@@ -5,8 +5,8 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
-If your Board has `units.html`, open `/units` or `/units/` to see it. A link such as `/units?project=sample`
-keeps the project when you sign in.
+Open `/units` or `/units/` to see each Foreman and the state of its waiter and watchers.
+Open `/units?project=sample` to see the Foreman for `sample` after you sign in. Reload the page to update the list.
 
 ## Install the Board
 
