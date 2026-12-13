@@ -5,6 +5,178 @@ import { cases, read, deliver, refresh, settle, full } from './dashboard-view.he
 
 const test = cases(import.meta.url);
 
+test('/units guards the current target and count, and reopens evidence without stale lines or shots', async () => {
+  const w = new JSDOM(read('units.html'), { url: 'https://example.com/units/', runScripts: 'outside-only' }).window;
+  try {
+    const doc = w.document, $ = s => doc.querySelector(s);
+    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    const { belt, board, machine, needs } = data.panels;
+    const [yes] = needs.data.cards.waiting, [blocked] = needs.data.cards.blocked;
+    blocked.track = { records: [{ name: 'review 1 (NO-GO)', at: 't1' }, { name: 'review 2 (NO-GO)', at: 't2' }] };
+    const posts = [], reads = [];
+    let now = 0, feed, copied;
+    w.Date.now = () => now;
+    w.navigator.clipboard = { writeText(path) { copied = path; } };
+    w.EventSource = class extends w.EventTarget { constructor() { super(); feed = this; } };
+    w.fetch = async (url, options) => {
+      if (options) {
+        posts.push([url, JSON.parse(options.body)]);
+        return { ok: true };
+      }
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      reads.push(url);
+      const msg = 'line ' + reads.length + ' <script>';
+      if (url.startsWith('/donewhen?')) return { ok: true, json: () => ({ items: [{ builder: 'See src/extra.js' }] }) };
+      const excerpts = [...yes.files.paths.slice(0, 2), blocked.tail].map(at => ({ at, from: 10, lines: [msg] }));
+      // The same place in two rounds must show only the citing review, even with a ./ prefix.
+      const at = blocked.reason.split(' ').pop();
+      excerpts.push({ review: 't2', at: './' + at, from: 10, lines: [msg] },
+        { review: 't1', at, from: 10, lines: ['obsolete'] });
+      return { ok: true, json: () => url.startsWith('/debug?') ? { debuggers: [{ text: msg }] } : { excerpts } };
+    };
+    w.DASH = data;
+    for (const script of [...doc.scripts]) {
+      const file = script.getAttribute('src').slice(1);
+      if (file !== 'data.js') w.eval(read(file));
+    }
+    await settle();
+    const update = () => feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
+    const press = key => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key }));
+    const click = name => {
+      const el = [...doc.querySelectorAll('main button, main a, dialog button')].find(b => b.textContent === name);
+      assert.ok(el, name);
+      el.click();
+    };
+    const check = async (action, args = [], repo = 'sample') => {
+      assert.match($('#notice').textContent, /Sending/);
+      await settle();
+      assert.deepEqual(posts.splice(0), [repo ? ['/control', { action, args, repo }] : ['/machine', { action }]]);
+      assert.match($('#notice').textContent, /accepted/);
+    };
+    const twice = async (name, key, ...request) => {
+      click(name);
+      assert.equal(posts.length, 0, name);
+      assert.match($('#notice').textContent, /again/);
+      if (key) press(key);
+      else click(name);
+      await check(...request);
+    };
+    $('.tab[data-tab=actions]').click();
+    click('Pause after current p');
+    await check('pause');
+    press('u');
+    await check('resume');
+    press('p');
+    await check('pause');
+    click('Stop now: requeue 4 s');
+    now += 5000;
+    press('s');
+    assert.equal(posts.length, 0);
+    belt.data.cards.shift();
+    update();
+    await twice('Stop now: requeue 3 s', 's', 'stop');
+    click('Resume');
+    await check('resume', [], 'widgetshop');
+    assert.ok($('#notice button'), 'Resume from pause can be undone');
+    // Undo would pause a stopped project instead of restoring Stop, from either Resume button.
+    board.data.control.mode = 'stop';
+    update();
+    for (const resume of [() => click('Resume p'), () => $('#pause').click()]) {
+      resume();
+      await check('resume');
+      assert.equal($('#notice button'), null);
+      press('u');
+      assert.equal(posts.length, 0);
+    }
+    board.data.control.mode = 'run';
+    update();
+    await twice('Stop now: requeue 0', null, 'stop', [], 'widgetshop');
+    click('Pause all projects a');
+    await check('pause', [], null);
+    press('u');
+    await check('resume', [], null);
+    await twice('Push landed l', 'l', 'full-test', ['push']);
+    await twice('Push now n', 'n', 'push-now');
+    await twice('Run full test suite t', 't', 'full-test');
+    const link = $('main a');
+    link.onclick = e => e.preventDefault();
+    click('Edit on Board ↗');
+    assert.equal(link.href, 'https://example.com/index.html?notesOf=sample&notes=1.32.0#release-notes');
+    const cards = async keys => {
+      for (const [name, key, action, target] of [['Approve', 'a', 'approve', '3359'], ['Decline', 'd', 'decline', '3359'],
+        ['Retry', 'r', 'retry', '3354'], ['Fix', 'f', 'retry', '3354'], ['Hold', 'h', 'unblock', '3354'], ['Close', 'c', 'close', '3354']]) {
+        if (keys) $('[data-need-card$="' + target + '"]').focus();
+        const caption = keys ? name + ' ' + key : name;
+        if (name === 'Hold') {
+          click(caption);
+          await check(action, [target]);
+          press('u');
+          await check('release', [target]);
+          if (keys) { press('h'); await check(action, [target]); }
+        } else await twice(caption, keys && key, action, name === 'Fix' ? [target, '--fresh'] : [target]);
+      }
+    };
+    await cards(false);
+    machine.data.state = 'paused';
+    board.data.fullTest.last = { state: 'passed', ended: new Date(now - 4800000).toISOString() };
+    board.data.landingPr = { number: 12 };
+    board.data.releaseRun = { version: '1.32.0', state: 'failed' };
+    update();
+    assert.match($('main').textContent, /passed 1 h 20 min ago/);
+    press('a');
+    await check('resume', [], null);
+    await twice('Merge the pull request g', 'g', 'merge-pr', ['12']);
+    await twice('Release without tests', null, 'release-run', ['skip', '1.32.0']);
+    $('.tab[data-tab=needs]').click();
+    $('.need-head').click();
+    assert.equal($('.shots'), null);
+    $('.need-head').click();
+    await cards(true);
+    for (const tag of ['changed: ct-shell.css:184', 'changed: ct-top.js:42', 'test: dashboard_stream.test.py:212',
+      'log: c4-3354.test', 'finding: dashboard_stream.py:318', 'log: c4-3354.test', 'changed: ct-shell.css:184']) {
+      click(tag);
+      await settle();
+      const log = tag.startsWith('log');
+      assert.equal(reads.at(-1), log ? '/debug?repo=sample&round=run-1' :
+        '/excerpts?repo=sample&card=' + (tag.startsWith('changed') ? yes.card : blocked.card));
+      assert.ok($('.drawer-body').textContent.includes('line ' + reads.length + ' <script>'));
+      assert.doesNotMatch($('.drawer-body').textContent, /obsolete/);
+      assert.equal($('dialog script'), null);
+      if (tag.endsWith('184')) {
+        click('Copy Path');
+        assert.equal(copied, '.claude/dashboard/ct-shell.css');
+        assert.equal($('dialog a').href, 'https://github.com/example/sample/blob/HEAD/.claude/dashboard/ct-shell.css#L184');
+      }
+      if (log) press('Escape');
+      else click('Close');
+      assert.equal($('dialog'), null);
+    }
+    for (const [i, caption] of ['Before', 'After'].entries()) {
+      const shot = doc.querySelectorAll('.shot')[i];
+      assert.ok(shot.textContent.startsWith(caption));
+      const url = '/shot?repo=sample&card=c4-3359&file=' + (i ? 'a' : 'b').repeat(40) + '.png';
+      assert.equal(shot.querySelector('img').getAttribute('src'), url);
+      shot.click();
+      assert.equal($('dialog img').getAttribute('src'), url);
+      if (i) press('Escape');
+      else click('Close');
+      assert.equal($('dialog'), null);
+    }
+    yes.files.paths.push('src/extra.js');
+    update();
+    click('changed: extra.js');
+    await settle();
+    assert.equal(reads.at(-1), '/donewhen?repo=sample&card=c4-3359');
+    assert.match($('.drawer-body').textContent, /See src\/extra.js/);
+    click('Close');
+    yes.patch = 'new';
+    Object.assign(blocked, { issue: 0, name: 'Split part of #3354', waitsOn: null });
+    update();
+    assert.equal($('.shots'), null);
+    await twice('Retry fresh', null, 'retry', [blocked.card, '--fresh']);
+  } finally { w.close(); }
+});
+
 test('/units keeps open details live and long rows reachable across project panel updates', () => {
   const w = new JSDOM(read('units.html'), { url: 'https://example.com/units', runScripts: 'outside-only' }).window;
   try {
@@ -138,6 +310,7 @@ test('/units keeps clicks, hotkeys and live updates on the selected project thro
     w.matchMedia = () => ({ matches: false });
     const posts = [];
     w.fetch = async (url, options) => {
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
       assert.equal(url, '/control');
       assert.equal(options.method, 'POST');
       posts.push(JSON.parse(options.body));
@@ -159,6 +332,7 @@ test('/units keeps clicks, hotkeys and live updates on the selected project thro
       if (file !== 'data.js') w.eval(read(file));
     }
     assert.equal(feed.url, '/events?repo=two');
+    await settle(); // Read actions.json before the first dock click.
     const snapshot = full(), { board, machine, metrics } = snapshot.panels;
     const cards = (n) => Array.from({ length: n }, (_, issue) => ({ issue: issue + 1, title: 'Second project' }));
     const repo = 'two';

@@ -30,9 +30,9 @@ pause() { # [<seconds left in first tick> <command> [args]]
 # The launchd label prefix of the Mac's job (host-services.sh's HS_PREFIX): --restart and --uninstall find the job by it.
 LABEL_PREFIX=com.conveyor.
 
-# page_files <folder> [find options] -- the page files (.html, .css, .js and .svg) in a folder, relative to the working
+# page_files <folder> [find options] -- the page files (.html, .css, .js, .svg and actions.json) relative to the working
 # folder, sorted: view_files (the source's) and prune_view (the installed ones) read the same kinds.
-page_files() { find "$@" -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' \) | sed 's|^\./||' | LC_ALL=C sort; }
+page_files() { find "$@" -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' -o -name actions.json \) | sed 's|^\./||' | LC_ALL=C sort; }
 # The Board's runtime files in $OUT's top folder with a page file's name (data.js, alive's alive.js): prune_view keeps them.
 VIEW_DATA=$'data.js\nalive.js'
 # prune_view <list> -- copy_view's sweep: delete each installed page file that <list> (view_files) does not name, also

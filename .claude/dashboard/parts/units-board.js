@@ -86,31 +86,41 @@
     out.append(drawer);
   }
 
+  Object.assign(window.UNITS, { h, part, line, band, label, title, dim });
+  const collapsed = new Set();
   function needs(out, v, select, summary) {
-    out.append(band('Needs you', v.needs.length + ' open'));
+    out.append(summary ? band('Needs you', v.needs.length + ' open') :
+      band('Needs you · ' + v.needs.length, 'keys: a d r f h c'));
     for (const c of v.needs) {
-      const button = h(summary ? 'div' : 'button', 'stack accent-' + c.tone);
-      if (summary) {
-        button.setAttribute('role', 'link');
-        button.tabIndex = 0;
-        button.onkeydown = event => {
-          if (event.key === 'Enter') button.click();
-        };
-      }
-      button.append(line('inline', part('tag ' + c.tone, c.label), label(c), title(c), dim(c.age)));
-      const expanded = selected === c.key;
-      if (summary || expanded) button.append(dim(join(v.groups.length > 1 && c.repo, c.note)));
-      if (expanded && !summary) {
-        button.id = 'selected-need';
-        if (c.tail) button.append(part('mono', c.tail));
-      }
-      if (!summary) button.setAttribute('aria-expanded', String(expanded));
-      button.onclick = () => {
-        selected = !summary && expanded ? null : c.key;
-        select('needs');
-        document.getElementById('selected-need')?.scrollIntoView?.({ block: 'nearest' });
+      const box = line('stack accent-' + c.tone);
+      const head = summary ? box : h('div', 'need-head');
+      head.setAttribute('role', 'link');
+      head.tabIndex = 0;
+      head.onkeydown = event => {
+        if (event.key === 'Enter') head.click();
       };
-      out.append(button);
+      const tag = part('tag ' + c.tone, summary ? c.label : c.kind);
+      const note = join(v.groups.length > 1 && c.repo, c.note);
+      if (summary) head.append(line('inline', tag, label(c), title(c), dim(c.age)), dim(note));
+      else head.append(line('inline', tag, label(c), dim(c.age)), title(c), part(c.tone === 'bad' ? 'bad' : 'muted', note));
+      if (!summary) {
+        box.dataset.needCard = c.key;
+        box.tabIndex = 0;
+        box.append(head);
+        if (selected === c.key) box.id = 'selected-need';
+        head.setAttribute('aria-expanded', String(!collapsed.has(c.key)));
+        if (!collapsed.has(c.key)) window.UNITS.cardBody(box, c);
+      }
+      head.onclick = () => {
+        selected = c.key;
+        if (summary || collapsed.has(c.key)) collapsed.delete(c.key);
+        else collapsed.add(c.key);
+        select('needs');
+        const match = document.getElementById('selected-need');
+        window.DASH_FOCUS.focusInto(match);
+        match?.scrollIntoView?.({ block: 'nearest' });
+      };
+      out.append(box);
     }
     const has = v.groups.flatMap(g => g.has);
     if (has.length) out.append(band('Foreman has it', has.length));
@@ -227,11 +237,7 @@
     if (tab === 'board') picks(out, v);
     if (tab === 'landed' || tab === 'board') landings(out, v, tab === 'landed');
     if (tab === 'board') lanes(out, v);
-    for (const [name, cards] of v.views[tab] || []) {
-      out.append(band(name, v.repo));
-      if (!cards?.length) out.append(row(dim(cards ? 'None' : 'No data')));
-      for (const c of cards || []) out.append(row(label(c), title(c), dim(c.step)));
-    }
+    if (tab === 'actions') window.UNITS.actions(out, v);
     body.replaceChildren(out);
   };
   function lanes(out, v) {

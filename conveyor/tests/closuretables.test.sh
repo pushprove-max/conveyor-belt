@@ -144,6 +144,8 @@ t_closureforeman() {
   grep -qxF conveyor/foreman/pollwait.sh "$o" || fail "the release set misses conveyor/foreman/pollwait.sh, which watch_conveyor.py waitpoll() sources"
   grep -qxF conveyor/foreman/procedures.md "$o" || fail "the release set misses the procedures that actions.py reads with Path(common.FHERE, name)"
   grep -qxF hooks/orca-relay.sh "$o" || fail "the release set leaves interactive Orca wakes without their relay"
+  grep -qxF hooks/codex-relay.sh "$o" || fail "the release set misses the Codex wake relay"
+  grep -qxF hooks/relay.sh "$o" || fail "the release set misses the shared wake loop"
   # The waiter builds filenames at run time. Following only literal paths dropped watch-idle.sh.
   local watchers
   watchers=$(bash "$SRC/foreman/waiter.sh" --watchers) || fail "cannot list the Foreman watchers"

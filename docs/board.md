@@ -5,9 +5,18 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
+## The Dashboard side pane
+
 For a narrow pane beside your CLI, open `/units` or `/units/`. When the Board is 1100 pixels wide or less,
 you can also choose **Menu → Open /units side view**.
 The pane shows all projects. The controls act on the primary project unless you select a project.
+Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
+
+The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
+waiting and in need of your help. Press **1** for **Board**, **2** for the actions tab,
+**3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
+To open or close the machine details, press **m** or choose **Machine** at the bottom of the pane.
+
 On **Board**, choose the bug count to read the Foreman's notes. Open **Machine** to check the waiter,
 watchers, test map and weekly limit. Choose a **Needs you** row to open the card in **Needs**.
 Choose a **Build matrix** row for the live command or test count. When tests run one file at a time,
@@ -15,10 +24,20 @@ the bar counts finished files and the label shows the current file number. The s
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
 In card titles and section headings, the pane shows text between backticks as code.
-Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
-Press **1** through **5** to change tabs and **m** to show or hide Machine.
-Choose **Ready** or **Wait** to see Pick order. You can undo Pause or Resume. To push now, press **Push**
+Choose **Ready** or **Wait** to see Pick order. You can undo Pause or resume a paused project and undo that.
+You cannot undo Resume on a stopped project. To push now, press **Push**
 twice within five seconds. The pane reads `data.js` every 15 seconds if the live feed stops.
+
+On the actions tab, press **p** to pause or resume the selected project and **a** for all projects.
+Press **s** to stop. Check how many cards will return to the queue. If the count changes, confirm again.
+Press **l** to test and push, **n** to push now, **t** to run the full suite or **g** to merge the pull request.
+When a button asks you to confirm, press it again within five seconds. Press **u** while **Undo** shows.
+
+On **Needs**, choose a card to open or fold it. With focus on that card, press **a** to approve,
+**d** to decline, **r** to retry, **f** to fix, **h** to hold or **c** to close it.
+Choose a changed file, test, log or finding to open the evidence drawer in the pane.
+Read the saved lines. For a file, choose **Copy Path** to copy its path. Choose **Before** or **After** to enlarge
+a screenshot. Choose **Close** or press **Esc** to return to the card.
 
 ## Install the Board
 
@@ -841,12 +860,16 @@ long, not of the correct form, or over the limit of blocks in one turn or of dec
 If the Board cannot read a decision, it tells you how many it left out.
 
 After you save each choice, open **Plan** and click **Draft issues**. Check the cost and confirm.
-Read the draft and its issues. Under **Next review**, choose the reviewers and the Judge.
-Click **Run review** and confirm. For each finding, accept it, decline it with a reason or defer it.
-If you accept a finding, update the draft and run the review again.
+Check the screenshots, settled decisions and numbered tasks. Click a screenshot to enlarge it.
+If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
+to replace the issue body with the decisions and draft.
+For a second opinion, click **Review with Another Model**. Choose a CLI, model and effort, then click
+**Run Optional Review**. Hover over a finding to highlight the tasks it quotes.
+**Dismiss** records a decline with the reason “Dismissed in Plan”. **Apply to Plan** records your acceptance.
+Update the draft yourself and run the review again before you decide on another finding.
 
 Click **Run preflight** to check the batch without filing it. Click **Approve wording** for each
-visible change you agree with. Check the project and the issue count before you confirm filing.
+visible change you agree with. Click **File Held Issues**. Check the project and the issue count before you confirm filing.
 Conveyor keeps the issues on hold. If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 

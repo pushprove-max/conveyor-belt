@@ -194,11 +194,14 @@ def _agy_hooks(home):
 
 
 def _agy_entries(groups, launcher):
-    groups["conveyor"] = {
-        event: [{"matcher": "*", "hooks": [{"type": "command", "timeout": 30,
-                                            "command": f"{shlex.quote(launcher)} {event}"}]}]
-        for event in ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
-    }
+    entries = {}
+    for event in ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"):
+        handler = {"type": "command", "timeout": 30, "command": f"{shlex.quote(launcher)} {event}"}
+        if event in ("PreToolUse", "PostToolUse"):
+            entries[event] = [{"matcher": "*", "hooks": [handler]}]
+        else:
+            entries[event] = [handler]
+    groups["conveyor"] = entries
     return True
 
 

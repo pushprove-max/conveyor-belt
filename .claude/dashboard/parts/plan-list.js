@@ -21,7 +21,7 @@
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea').forEach((b) => {
-      if (!b.matches('#plan-cancel, .plan-dec-row, #plan-dec-next')) b.disabled = true;
+      if (!b.matches('#plan-cancel, #plan-review-close, .plan-dec-row, #plan-dec-next')) b.disabled = true;
     });
     studio.prepend(box);
   }

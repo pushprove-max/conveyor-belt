@@ -282,7 +282,7 @@
   // A place with a line: the review keeps its lines under "file:line" keys only, so a file alone has no "Reviewed lines".
   const lined = (place) => typeof place === 'string' && /:[0-9]+(?:[–-][0-9]+)?$/.test(place);
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -440,6 +440,15 @@
     box.append(h('strong', 'why-label', label), fill(h('div', 'why-text'), reason.trim(), repoUrl, known, 'why'));
     return box;
   }
+  function excerptsAt(all, place, review) {
+    const norm = (s) => s.replace(/^\.\//, '').replace('–', '-');
+    const at = norm(place);
+    const matches = all.filter(e => typeof e?.at === 'string' && Array.isArray(e.lines) &&
+      (norm(e.at) === at || (!lined(at) && norm(e.at).startsWith(at + ':'))));
+    // A file or test tag without a review time uses the last review that cited it.
+    const time = review ?? matches.at(-1)?.review;
+    return matches.filter(e => e.review === time);
+  }
   // The "Reviewed lines" toggles of one card's findings (findingRows): a function that makes the toggle of a place
   // (`path:line` or `path:a-b`, as the finding writes it). The lines are not in the snapshot: each review kept them from
   // the tree it read (its excerpts), so they stay after the card's worktree is gone, where main may hold other code.
@@ -460,7 +469,6 @@
       }
       return ask;
     };
-    const norm = (s) => s.replace(/^\.\//, '').replace('–', '-');
     return (place) => {
       const det = h('details', 'finding-lines'), body = h('div', 'finding-lines-body');
       det.append(h('summary', 'finding-lines-label', 'Reviewed lines'), body);
@@ -469,7 +477,7 @@
         body.dataset.state = 'busy';
         body.replaceChildren(h('p', 'finding-lines-note', 'Reading the reviewed lines…'));
         read().then((all) => {
-          const xs = all.filter((e) => e && typeof e === 'object' && e.review === review && typeof e.at === 'string' && norm(e.at) === norm(place) && Array.isArray(e.lines));
+          const xs = excerptsAt(all, place, review);
           body.dataset.state = 'read';
           if (!xs.length) { body.replaceChildren(h('p', 'finding-lines-note', 'The review kept no lines for this place.')); return; }
           body.replaceChildren(...xs.flatMap((x) => {

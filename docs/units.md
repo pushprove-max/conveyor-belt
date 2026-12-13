@@ -1,5 +1,25 @@
 # /units: Conveyor's board inside Claude Code
 
+## The Dashboard side pane
+
+With any CLI, open [the Board's side pane](board.md#the-dashboard-side-pane) at `/units`.
+To see one project, replace `sample` in `/units?project=sample` with its name.
+The header shows cost and work rate. Five tabs sit below the card counts. Press **1** for **Board**,
+**2** for the actions tab, **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
+Press **m** to open or close **Machine** at the bottom. It shows the Foreman's waiter and watchers.
+
+On the actions tab, press **p** to pause or resume the project, **a** for all projects or **s** to stop the project.
+Press **l** to test and push, **n** to push now, **t** for the full test suite or **g** to merge the pull request.
+To confirm, press the same key again within five seconds. Press **u** while **Undo** shows.
+You cannot undo a restart of a stopped project.
+
+On **Needs**, select a card. Press **a** to approve, **d** to decline, **r** to retry,
+**f** to fix, **h** to hold or **c** to close the card. Choose a changed file, test, log or finding
+to read the saved lines in the evidence drawer. Choose **Before** or **After** to enlarge a screenshot.
+Press **Esc** to return to the card.
+
+## In Claude Code
+
 The plugin's `hooks/units.tsx` (registered by `hooks/index.tsx`, the hooks module `hooks/hooks.json` names under `modules`) shows Conveyor's board in
 two places: `/units` and a side pane (`Conveyor`). With the pane on, a toast also shows when a card newly needs you or
 lands. The pane sends the actions you press on its actions tab, and writes no file. It comes with the plugin: there

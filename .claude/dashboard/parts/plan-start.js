@@ -135,15 +135,8 @@
     });
     return picker;
   }
-  function screenshots(h, card, api) {
-    const { dr, button, refresh } = api, shots = dr.shots ??= [];
-    const strip = h('div', 'shot-bar'), top = h('div', 'shot-bar-top'), hint = h('div', 'shot-hint');
-    const keys = h('span');
-    keys.append('Press ', h('kbd', null, '⌘V'), ' / ', h('kbd', null, 'Ctrl+V'),
-      ' to paste from clipboard, drag & drop images here, or attach files.');
-    hint.append(h('strong', null, 'Screenshots:'), keys);
-    const picker = shotPicker(h, card, api);
-    top.append(hint, picker, button(h, '+ Attach Image', 'btn btn-xs', 'btn-shot-attach', dr.busy, () => picker.click()));
+  function thumbnails(h, api, shots, removeShot) {
+    const { button } = api;
     const thumbs = h('div', 'shot-thumbs');
     shots.forEach((shot, i) => {
       const tile = h('div', 'plan-thumb'), size = h('span'), meta = h('div', 'shot-thumb-meta');
@@ -159,6 +152,24 @@
         window.DASH_APP.use('needs-shots', {}).sheet(h, api.workspace, opener, 'Screenshot', 'Screenshot: ' + shot.name, body, shot.name);
       });
       zoom.append(img);
+      meta.append(h('span', null, shot.name), size);
+      tile.append(zoom);
+      if (removeShot) tile.append(removeShot(shot, i));
+      tile.append(meta);
+      thumbs.append(tile);
+    });
+    return thumbs;
+  }
+  function screenshots(h, card, api) {
+    const { dr, button, refresh } = api, shots = dr.shots ??= [];
+    const strip = h('div', 'shot-bar'), top = h('div', 'shot-bar-top'), hint = h('div', 'shot-hint');
+    const keys = h('span');
+    keys.append('Press ', h('kbd', null, '⌘V'), ' / ', h('kbd', null, 'Ctrl+V'),
+      ' to paste from clipboard, drag & drop images here, or attach files.');
+    hint.append(h('strong', null, 'Screenshots:'), keys);
+    const picker = shotPicker(h, card, api);
+    top.append(hint, picker, button(h, '+ Attach Image', 'btn btn-xs', 'btn-shot-attach', dr.busy, () => picker.click()));
+    const thumbs = thumbnails(h, api, shots, (shot, i) => {
       const remove = button(h, '×', 'shot-remove', 'plan-remove-' + i, dr.busy, () => {
         shots.splice(i, 1);
         dr.shotError = '';
@@ -166,9 +177,7 @@
       });
       remove.title = 'Remove screenshot';
       remove.setAttribute('aria-label', 'Remove ' + shot.name);
-      meta.append(h('span', null, shot.name), size);
-      tile.append(zoom, remove, meta);
-      thumbs.append(tile);
+      return remove;
     });
     strip.append(top, thumbs);
     if (dr.shotError) strip.append(h('span', 'board-from', dr.shotError));
@@ -243,5 +252,5 @@
     const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
-  window.PLAN_START = { el, plannerEl };
+  window.PLAN_START = { el, plannerEl, thumbnails };
 })();

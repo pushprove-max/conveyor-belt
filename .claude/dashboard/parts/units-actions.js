@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: Apache-2.0
+(() => {
+  'use strict';
+  const { h, part, line, band, label, title, dim } = window.UNITS;
+  const { text, needActions } = window.DASH_APP;
+  const defs = new Map();
+  const notice = document.querySelector('#notice');
+  const pause = document.querySelector('#pause'), push = document.querySelector('#dock [data-act="push-now"]');
+  let view, busy, armed, timer, hide, drawer;
+  function refresh() {
+    pause.textContent = view?.action === 'resume' ? '▶ Resume' : '⏸ Pause';
+    pause.disabled = busy || !defs.has(view?.action);
+    push.disabled = busy || !defs.has('push-now') || !view?.canPush;
+    const confirm = armed && armed.token === push.dataset.token;
+    push.classList.toggle('armed', confirm);
+    push.textContent = confirm ? 'Confirm push' : '↑ Push (' + (view?.pending ?? '—') + ')';
+    for (const b of document.querySelectorAll('main .cbtn')) {
+      b.disabled = busy || !defs.has(b.dataset.act);
+      b.classList.toggle('armed', armed?.token === b.dataset.token);
+    }
+  }
+  function disarm() {
+    window.clearTimeout(timer);
+    armed = null;
+    refresh();
+  }
+  function show(message) {
+    window.clearTimeout(hide);
+    notice.hidden = false;
+    notice.replaceChildren(part('', message));
+  }
+  async function send(repo, id, args, undo) {
+    if (busy) return;
+    busy = true;
+    disarm();
+    show('Sending…');
+    const machine = id.startsWith('machine-');
+    const action = machine ? id.slice(8) : id;
+    const body = machine ? { action } : { repo, action, args };
+    const current = view.repo;
+    try {
+      const result = await window.fetch(machine ? '/machine' : '/control', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      if (!result.ok) throw new Error(await result.text());
+      if (current !== view?.repo) return;
+      show((machine ? 'Every project' : repo) + ' · ' + action + ' accepted');
+      if (undo) {
+        const button = h('button', '', 'Undo');
+        button.onclick = () => send(repo, undo, args);
+        notice.append(button);
+      }
+    } catch (err) {
+      show(err.message || 'Check the Board before you try again.');
+    } finally {
+      busy = false;
+      hide = window.setTimeout(() => { notice.hidden = true; }, 10000);
+      refresh();
+    }
+  }
+  function bind(button, repo, id, caption, args = [], key, context) {
+    const def = defs.get(id);
+    button.dataset.act = id;
+    const token = JSON.stringify([repo, id, args, caption, context]);
+    button.dataset.token = token;
+    button.disabled = busy || !def;
+    if (key) {
+      button.dataset.key = key;
+      button.append(' ', dim(key));
+    }
+    button.onclick = () => {
+      if (!def || busy || !button.isConnected) return;
+      if (def.presses === 2 && (armed?.token !== token || Date.now() >= armed.until)) {
+        disarm();
+        armed = { token, until: Date.now() + 5000 };
+        show('Press again within 5 seconds · ' + repo + ' · ' + caption + ' ' + args.join(' '));
+        timer = window.setTimeout(() => { notice.hidden = true; disarm(); }, 5000);
+        refresh();
+        return;
+      }
+      const posts = {
+        'full-test-push': ['full-test', ['push']], 'retry-fresh': ['retry', [...args, '--fresh']],
+        fix: ['retry', args], 'release-skip': ['release-run', ['skip', ...args]],
+      };
+      const [action, values] = posts[id] || [id, args];
+      const stopped = id === 'resume' && view.groups.find(g => g.repo === repo)?.mode === 'stop';
+      send(repo, action, values, stopped ? null : def.undo);
+    };
+    return button;
+  }
+  async function load(update, redraw) {
+    try {
+      const response = await window.fetch('/actions.json');
+      if (!response.ok) throw new Error();
+      for (const def of await response.json()) {
+        if ([1, 2].includes(def.presses)) defs.set(def.id, def);
+      }
+    } catch {
+      defs.clear();
+      show('Cannot read actions.json. Reload the page to use controls.');
+      return;
+    }
+    update(view);
+    redraw();
+  }
+  function controls(redraw) {
+    function update(next) {
+      if (next?.repo !== view?.repo) {
+        disarm();
+        notice.hidden = true;
+        drawer?.remove();
+        drawer = null;
+      }
+      view = next;
+      if (view) {
+        bind(pause, view.repo, view.action, view.action);
+        bind(push, view.repo, 'push-now', 'Push now', [], null, view.pending);
+      }
+      refresh();
+    }
+    function drawn() {
+      if (armed && ![...document.querySelectorAll('[data-token]')].some(b => b.dataset.token === armed.token && !b.disabled)) {
+        disarm();
+        notice.hidden = true;
+      }
+      refresh();
+    }
+    function key(k, tab) {
+      if (drawer) {
+        if (k === 'Escape') drawer.querySelector('button').click();
+        return true;
+      }
+      if (k === 'u' && !notice.hidden) notice.querySelector('button')?.click();
+      const scope = tab === 'actions' ? document.querySelector('main') : tab === 'needs'
+        ? document.activeElement.closest('[data-need-card]') : null;
+      if (/^[a-z]$/.test(k)) scope?.querySelector('[data-key="' + k + '"]')?.click();
+      return false;
+    }
+    if (window.fetch) load(update, redraw);
+    return { update, drawn, key };
+  }
+  const buttons = (...children) => line('inline controls', ...children);
+  function button(repo, id, caption, args, key, context) {
+    const tone = ['stop', 'decline', 'close'].includes(id) ? 'bad' : ['resume', 'approve'].includes(id) ? 'ok' : '';
+    return bind(h('button', 'cbtn ' + tone, caption), repo, id, caption, args, key, context);
+  }
+  function cardButtons(c, keys) {
+    const row = buttons();
+    if (!c.actionable) return row;
+    const target = needActions.target(c);
+    const add = (id, name, key, more = []) => row.append(button(c.repo, id, name, [target, ...more], keys && key, [c.card, c.patch]));
+    if (c.waiting) {
+      add('approve', 'Approve', 'a');
+      add('decline', 'Decline', 'd');
+    } else {
+      add('retry', 'Retry', 'r');
+      if (needActions.hasFresh(c)) add('retry-fresh', 'Retry fresh');
+      const fix = needActions.fixOf(c);
+      if (fix) add('fix', 'Fix', 'f', fix[1]);
+      if (c.issue > 0) add('unblock', 'Hold', 'h');
+      add('close', 'Close', 'c');
+    }
+    return row;
+  }
+  function actions(out, v) {
+    const { repo, machineState } = v;
+    out.append(band('Controls', '1-click Undo · 2-click guard'));
+    for (const g of v.groups) {
+      const row = buttons();
+      const add = (id, name) => row.append(button(g.repo, id, name, [], g.repo === repo && defs.get(id)?.key));
+      if (g.mode === 'run') add('pause', 'Pause after current');
+      if (['pause', 'stop'].includes(g.mode)) add('resume', 'Resume');
+      if (['run', 'pause'].includes(g.mode)) add('stop', 'Stop now: requeue ' + g.requeue);
+      const running = g.mode === 'run';
+      out.append(line('stack', buttons(part('grow', g.repo), part('tag ' + (running ? 'ok' : 'warn'),
+        running ? 'running' : g.mode === 'pause' ? 'paused' : g.mode === 'stop' ? 'stopped' : 'Unknown')), row));
+    }
+    const act = (id, name, args, context) => button(repo, id, name, args, defs.get(id)?.key, context);
+    if (machineState && machineState !== 'not read') out.append(line('stack', buttons(part('grow', 'Every project'), machineState === 'paused'
+      ? act('machine-resume', 'Resume all') : act('machine-pause', 'Pause all projects'))));
+    pushTests(out, v, act);
+    out.append(band('Needs you', v.needs.length + ' open'));
+    for (const c of v.needs) out.append(line('stack accent-' + c.tone,
+      line('inline compact', dim(v.groups.length > 1 ? c.repo : ''), label(c), title(c)), cardButtons(c, false)));
+  }
+  function pushTests(out, v, act) {
+    const { repo, board, release } = v;
+    out.append(band('Push & tests · ' + repo));
+    const full = board.fullTest, suite = full?.command === true && !full.running;
+    const pushes = buttons(part('muted grow', (v.pending ?? '—') + ' landed, not pushed'));
+    if (v.canPush && suite) pushes.append(act('full-test-push', 'Push landed', [], v.pending));
+    if (v.canPush) pushes.append(act('push-now', 'Push now', [], v.pending));
+    out.append(line('stack', pushes));
+    if (suite) out.append(line('stack', line('inline controls spread', act('full-test', 'Run full test suite'), dim(v.suiteResult))));
+    const pr = board.landingPr;
+    if (pr?.number && !pr.merged) out.append(line('stack', act('merge-pr', 'Merge the pull request', [String(pr.number)])));
+    const { VERSION, notAbove, skipOf } = window.DASH_RELEASE_SKIP;
+    const skip = skipOf(board.releaseRun, '', release?.tag);
+    if (skip && !skip.why) out.append(line('stack', act('release-skip', 'Release without tests', [skip.version])));
+    const notes = release?.drafts?.filter(v => VERSION.test(v) && !notAbove(v, release.tag))
+      .reduce((a, v) => a && notAbove(v, 'v' + a) ? a : v, '');
+    if (notes) {
+      const link = h('a', '', 'Edit on Board ↗');
+      link.href = '/index.html?' + new URLSearchParams({ notesOf: repo, notes }) + '#release-notes';
+      out.append(line('row', part('grow', 'Release notes ' + notes), link));
+    }
+  }
+  function evidence(c) {
+    const tags = new Map();
+    const add = (kind, at, output, review) => {
+      if (typeof at !== 'string' || !at) return;
+      tags.set(kind + ':' + at, { kind, at, output, review });
+    };
+    for (const path of c.files?.paths || []) add('changed', path);
+    const places = (kind, output, review) => {
+      if (typeof output === 'string') text.barePaths(output, at => add(kind, at, output, review), () => {});
+    };
+    places('test', c.tail);
+    if (c.tail && c.card) add('log', c.card + (/test/i.test(c.tail + c.reason) ? '.test' : ''), c.tail);
+    const records = c.track?.records || [];
+    const isReview = r => /^review \d+\b/i.test(r.name);
+    for (const record of records) {
+      const test = /test/i.test(record.name);
+      places(test ? 'test' : 'finding', record.output, isReview(record) ? record.at : undefined);
+      if (test && record.output) add('log', c.card + '.test', record.output);
+    }
+    places('finding', c.reason, c.reviews?.at(-1)?.time ?? records.filter(isReview).at(-1)?.at);
+    return [...tags.values()];
+  }
+  function openDrawer(source, name) {
+    drawer?.remove();
+    drawer = h('dialog', 'unit-drawer');
+    const close = h('button', '', 'Close'), body = line('drawer-body');
+    drawer.append(buttons(part('grow mono', name), close), body);
+    drawer.setAttribute('aria-label', name);
+    document.body.append(drawer);
+    close.onclick = () => {
+      drawer.remove();
+      drawer = null;
+      window.DASH_FOCUS.focusQuiet(source);
+    };
+    drawer.oncancel = close.onclick;
+    if (drawer.showModal) drawer.showModal();
+    else drawer.open = true;
+    window.DASH_FOCUS.focusInto(close);
+    return body;
+  }
+  function pathTools(c, path, at) {
+    const copy = h('button', '', 'Copy Path');
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(path); copy.textContent = 'Copied'; }
+      catch { copy.textContent = 'Select the path to copy it'; }
+    };
+    const tools = buttons(part('mono grow', at), copy);
+    const { fileUrl, lineUrl } = text;
+    const href = lineUrl(c.repoUrl, at, new Set([path]))?.url || fileUrl(c.repoUrl, path);
+    if (href) {
+      const a = h('a', '', 'GitHub ↗');
+      a.href = href;
+      a.target = '_blank';
+      tools.append(a);
+    }
+    return tools;
+  }
+  async function preview(source, c, { kind, at, output, review }) {
+    const body = openDrawer(source, source.textContent);
+    const path = at.split(':')[0];
+    const result = line('why-block', dim('Loading…'));
+    if (kind !== 'log') body.append(pathTools(c, path, at));
+    body.append(result);
+    const read = async (route, params) => {
+      const r = await window.fetch('/' + route + '?' + new URLSearchParams({ repo: c.repo, ...params }));
+      if (!r.ok) throw new Error('No ' + route);
+      return r.json();
+    };
+    const card = c.card;
+    const tests = evidence(c).filter(t => t.kind === 'test').map(t => t.at.split(':')[0]);
+    const debug = view.groups.find(g => g.repo === c.repo)?.debug.find(a => tests.includes(a.file));
+    const lines = [];
+    if (kind === 'log' && output) lines.push(output);
+    try {
+      if (kind === 'log' && debug) {
+        const data = await read('debug', { round: debug.round });
+        for (const d of data.debuggers) if (d.text) lines.push('Debug ' + debug.round, d.text);
+      } else {
+        const data = await read('excerpts', { card });
+        for (const x of text.excerptsAt(data.excerpts, at, review)) {
+          x.lines.forEach((s, i) => lines.push(((x.from ?? 1) + i) + ' ' + s));
+        }
+      }
+    } catch { /* The saved card can still hold the failure. */ }
+    if (!lines.length && output) lines.push(output);
+    if (!lines.length) {
+      try {
+        const data = await read('donewhen', { card });
+        lines.push(...data.items.flatMap(x => [x.text, x.builder, x.reviewer]).filter(s => s?.includes(path)));
+      } catch { /* No recorded evidence for this file. */ }
+    }
+    result.replaceChildren(part('mono', lines.join('\n') || 'No saved lines for this file.'));
+  }
+  function cardBody(box, c) {
+    if (Array.isArray(c.reviews) && c.reviews.length) box.append(buttons(...c.reviews.map(r => part('tag subdued mono', 'R' + r.round + ' ' + r.verdict))));
+    const tags = buttons();
+    for (const tag of evidence(c)) {
+      const link = h('a', 'tag info mono', tag.kind + ': ' + tag.at.split('/').pop());
+      link.href = '#';
+      link.onclick = event => { event.preventDefault(); preview(link, c, tag); };
+      tags.append(link);
+    }
+    if (tags.childElementCount) box.append(tags);
+    const { shotsOf, pairShots } = window.DASH_APP.use('needs-shots', {});
+    const { list, base } = shotsOf(c);
+    for (const group of pairShots(list)) {
+      const shots = line('shots');
+      for (const [name, shot] of group.pair ? [['Before', group.before], ['After', group.after]] : [['After', group.shot]]) {
+        const img = h('img'), link = h('button', 'shot');
+        img.src = '/shot?' + new URLSearchParams({ repo: c.repo, card: c.card, file: shot.file });
+        img.alt = shot.caption;
+        link.append(buttons(part('grow', name), dim(name === 'Before' ? base?.slice(0, 7) : 'change')), img);
+        link.onclick = () => openDrawer(link, name).append(img.cloneNode());
+        shots.append(link);
+      }
+      box.append(shots);
+    }
+    box.append(cardButtons(c, true));
+  }
+  Object.assign(window.UNITS, { actions, controls, cardBody });
+})();

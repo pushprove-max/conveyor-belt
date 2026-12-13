@@ -17,4 +17,18 @@ case ${1:-} in
   prompt) context words ;;
   check) check ;;
   drain) drain ;;
+  wait)
+    foreman "${sid:?}" || pass
+    export CONVEYOR_NO_NOTIFY=1
+    exec bash "${here:?}/waiter.sh" <<<"$hook"
+    ;;
+  ack|requeue)
+    if [ "$1" = requeue ]; then
+      file=$PENDING/opencode-relay-$EPOCHSECONDS-$$
+      mkdir -p "$PENDING" && jq -er '.wake | strings | select(length > 0)' <<<"$hook" > "$file.tmp" &&
+        mv "$file.tmp" "$file.wake" || exit 1
+      printf '%s\n' "$file.wake"
+    fi
+    rm -f "$PENDING"/*.wake.sent-"$sid.$CONVEYOR_FOREMAN_SESSION_PID"
+    ;;
 esac

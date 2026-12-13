@@ -122,15 +122,41 @@ class Delivery(Base):
         self.assertEqual(hook("drain"), "wake up\n")
         self.assertEqual(hook("drain"), "")
 
-    def orca(self, chat, fail=False):
+    def test_opencode_wait_requeue(self):
+        """A failed native send must survive a drain without replaying the sent copy."""
         self.interactive_engine()
         self.assertTrue(common.pending_put("wake up\n"))
         Path(common.MARK).write_text("ses_one\n")
-        relay = Path(common.FD, "orca-relay.pid")
-        relay.write_text(f"{os.getpid()} ses_one {os.getpid()}\n")
         bridge = Path(common.FHERE).parents[1] / "hooks/opencode-hook.sh"
-        payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN, "session_pid": os.getpid()})
-        cli = Path(self.t, "orca")
+
+        # The bridge must preserve the waiter's exit status and stderr across exec.
+        def hook(action, sid="ses_one", **fields):
+            payload = dict(session_id=sid, cwd=common.CONVEYOR_MAIN, session_pid=os.getpid(), **fields)
+            return subprocess.run(["bash", bridge, action], input=json.dumps(payload), capture_output=True,
+                                  text=True, timeout=15, check=False)
+
+        self.assertEqual(hook("wait", "other").returncode, 0)
+        wake = hook("wait")
+        self.assertEqual((wake.returncode, wake.stdout, wake.stderr), (2, "", "wake up\n"))
+        sent, = self.pending.glob("*.wake.sent-*")
+        queued = hook("requeue", wake=wake.stderr.rstrip())
+        self.assertEqual(queued.returncode, 0, queued.stderr)
+        self.assertFalse(sent.exists())
+        self.assertEqual(Path(queued.stdout.strip()).read_text(), wake.stderr)
+        self.assertEqual(hook("drain").stdout, wake.stderr)
+        self.assertFalse(Path(queued.stdout.strip()).exists())
+
+    def relay(self, chat, fail=False, codex=False):
+        self.interactive_engine()
+        self.assertTrue(common.pending_put("wake up\n"))
+        Path(common.MARK).write_text("ses_one\n")
+        name = "orca-relay" if chat is not None else "codex-relay"
+        relay = Path(common.FD, name + ".pid")
+        relay.write_text(f"{os.getpid()} ses_one {os.getpid()}\n")
+        bridge = Path(common.FHERE).parents[1] / "hooks" / ("codex-hook.sh" if codex else "opencode-hook.sh")
+        payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN, "session_pid": os.getpid(),
+                              "stop_hook_active": False})
+        cli = Path(self.t, "send")
         cli.write_text("""#!/bin/bash
 printf '%s\\n' "$@" >> "$HOME/calls"
 if [ "$1" = agent ]; then
@@ -144,7 +170,7 @@ exit "$RESULT"
         # A virtual retry clock signals the restart boundary after delivery or requeue.
         clock = Path(self.t, "sleep")
         clock.write_text("""#!/bin/bash
-if read -r relay _ < "$HOME/fd/orca-relay.pid" && [ "$PPID" = "$relay" ]; then
+if read -r relay _ < "$HOME/fd/$RELAY.pid" && [ "$PPID" = "$relay" ]; then
   echo "$1" >> "$HOME/delays"
   if [ "$1" = 2 ]; then
     if [ "$RESULT" = 1 ]; then
@@ -163,8 +189,10 @@ else
 fi
 """)
         clock.chmod(0o755)
-        os.environ.update(ORCA_CLI_COMMAND=str(cli), ORCA_TERMINAL_HANDLE="term", RESULT=str(int(fail)),
+        os.environ.update(CONVEYOR_CODEX_CMD=str(cli), RELAY=name, RESULT=str(int(fail)),
                           PATH=self.t + os.pathsep + os.environ["PATH"])
+        if chat is not None:
+            os.environ.update(ORCA_CLI_COMMAND=str(cli), ORCA_TERMINAL_HANDLE="term")
         if chat:
             os.environ.update(ORCA_AGENT_SESSION_ID="chat", ORCA_AGENT_SESSION_SPAWN_TOKEN="token",
                               ORCA_STRUCTURED_SESSION="1")
@@ -180,8 +208,9 @@ fi
         self.addCleanup(os.close, fd)
         # Only a separate hook proves the relay releases the chat's pipes and survives repeated checks.
         for _ in range(2):
-            self.assertEqual(subprocess.check_output(["bash", bridge, "check"], input=payload,
-                                                     text=True, timeout=10), "")
+            out = subprocess.check_output(["bash", bridge, "PostToolUse" if codex else "check"],
+                                          input=payload, text=True, timeout=10)
+            self.assertEqual(out, "{}\n" if codex else "")
         self.assertTrue(select.select([fd], [], [], 15)[0])
         # A takeover before restart must not replay a delivered wake or duplicate a requeue.
         delivery.transfer()
@@ -192,29 +221,45 @@ fi
         self.assertEqual(Path(self.t, "env").read_text(), "\n" * (3 if fail else 1))
         self.assertEqual(Path(self.t, "delays").read_text().split(), ["5", "5", "2", "2"] if fail else ["2"])
         if fail:
-            wake, = self.pending.glob("orca-relay-*.wake")
+            wake, = self.pending.glob(name + "-*.wake")
             self.assertEqual(wake.read_text(), "wake up\n")
-            out = subprocess.check_output(["bash", bridge, "prompt"], input=payload, text=True, timeout=10)
+            out = subprocess.check_output(["bash", bridge, "Stop" if codex else "prompt"],
+                                          input=payload, text=True, timeout=10)
             self.assertEqual(out.count("wake up"), 1)
             self.assertFalse(wake.exists())
         return Path(self.t, "calls").read_text().splitlines()
 
     def test_orca_chat(self):
         """Chat takes precedence over a terminal handle and repeated hooks send only once."""
-        self.assertEqual(self.orca(True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"])
+        self.assertEqual(self.relay(True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"])
 
     def test_orca_terminal(self):
         """A terminal without a chat ID must receive the wake without another prompt."""
-        self.assertEqual(self.orca(False), ["orchestration", "send", "--to", "term", "--subject",
+        self.assertEqual(self.relay(False), ["orchestration", "send", "--to", "term", "--subject",
                                            "Conveyor wake", "--body", "wake up", "--json"])
 
     def test_orca_requeue(self):
         """A dead chat must leave the wake for the next prompt instead of retrying forever."""
-        self.assertEqual(self.orca(True, fail=True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"] * 3)
+        self.assertEqual(self.relay(True, fail=True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"] * 3)
+
+    def test_codex_queue(self):
+        """Repeated hooks must resume the idle thread once without waiting for a prompt."""
+        self.assertEqual(self.relay(None, codex=True),
+                         ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"])
+
+    def test_codex_requeue(self):
+        """Three failed sends must leave one wake for the hook and pause further sends."""
+        self.assertEqual(self.relay(None, fail=True, codex=True),
+                         ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"] * 3)
+
+    def test_codex_orca(self):
+        """An available Codex binary must not take a wake from Orca."""
+        self.assertEqual(self.relay(True, codex=True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"])
 
     def test_interactive_codex(self):
         """Codex lost claims, filing refusals and held wakes without a synchronous bridge."""
         self.interactive_engine()
+        os.environ["CONVEYOR_CODEX_CMD"] = str(Path(self.t, "missing"))
         launcher, error = common_claim.codex_hook_launcher()
         self.assertFalse(error)
 
@@ -238,6 +283,7 @@ fi
         pid, _, parent, sid = Path(common.FD, "waiter.pid").read_text().splitlines()[0].split()
         self.assertEqual((parent, sid), (str(os.getpid()), "s1"))
         self.assertTrue(common_claim.waiter_matches(pid))
+        self.assertIn("--held", common._out(["ps", "-ww", "-o", "args=", "-p", pid]))
         self.assertTrue(common.pending_put("wake up\n"))
         self.assertEqual(hook("Stop", stop_hook_active=True), {})
         self.assertEqual(hook("Stop", stop_hook_active=False), {"decision": "block", "reason": "wake up"})

@@ -216,7 +216,7 @@ button, input { font: inherit; color: inherit; }
 /* A blocked card leads with why it failed; its explanation is shown under it. */
 .why-full { color: var(--muted); white-space: pre-wrap; }
 /* Its sentences run on as written (line breaks kept), code spans and paths set apart as in a declined reason. */
-.why-said-line, .why-full .why-line { display: inline; margin-top: 0; }
+.why-said-line, .why-full .why-line, .plan-doc .why-line { display: inline; margin-top: 0; }
 
 .chip { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 2px var(--sp-2); border-radius: 999px; font-size: var(--fs-xs); font-weight: 650; white-space: nowrap; }
 .chip-ok { background: var(--ok-bg); color: var(--ok); }
@@ -479,7 +479,7 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .plan-studio:has(.plan-decisions) .plan-title { font-size: var(--fs-sm); }
 .plan-dec-main { min-width: 0; }
 .plan-dec-main .doc-header { text-align: center; margin-bottom: 24px; }
-.plan-decisions .eyebrow { font-size: 0.72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+:is(.plan-decisions, .plan-doc) .eyebrow { font-size: 0.72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
 .plan-decisions .doc-header h1 { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -.02em; margin: 0 0 10px; }
 .plan-decisions .doc-desc { font-size: 0.98rem; color: var(--muted); max-width: 680px; margin: 0 auto; line-height: 1.65; }
 .step-pills { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; margin-bottom: 20px; }
@@ -553,7 +553,7 @@ body.plan-diagram { display: grid; place-items: center; min-height: 100vh; backg
 .opt-con, .opt-con > span::before { color: var(--bad); }
 .opt-pro > span::before { content: '✓'; }
 .opt-con > span::before { content: '!'; }
-.float-dock .btn-ok { background: #15803d; color: white; }
+:is(.float-dock, .plan-doc) .btn-ok { background: #15803d; color: white; }
 @media (max-width: 660px) {
   .plan-decisions { padding-bottom: 260px; }
   .float-dock { gap: 6px; bottom: 6px; max-height: 45vh; overflow: auto; }
@@ -614,6 +614,55 @@ h4.plan-md-h { color: var(--muted); }
   font-family: var(--mono); white-space: pre; overflow-x: auto; }
 .plan-md .cmp-table { font-family: var(--mono); white-space: normal; }
 .plan-md .cmp-table th { background: var(--surface-2); }
+.plan-doc {
+  width: 100%; max-width: 820px; margin: 0 auto; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 28px; box-shadow: var(--shadow);
+}
+.plan-doc-head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap;
+  padding-bottom: 18px; border-bottom: 1px solid var(--border); margin-bottom: 20px;
+}
+.plan-doc-head .eyebrow { display: flex; align-items: center; gap: 8px; }
+.plan-doc-head .btn { padding: 6px 12px; min-height: 34px; border-radius: 8px; }
+.plan-doc-head .btn-quiet { background: var(--surface); }
+.plan-doc-head .btn-quiet:hover { background: var(--surface-2); }
+.plan-doc-head .btn-ok { border-color: transparent; }
+.plan-doc-head h1 { margin: 4px 0; font-size: 1.6rem; }
+.plan-credit, .task-row > div { font-size: var(--fs-xs); color: var(--muted); }
+.plan-doc > h2 { font-size: 1rem; margin: 0 0 10px; }
+.plan-doc > h2:has(+ .shot-thumbs) { margin-bottom: 8px; }
+.plan-doc > .shot-thumbs { margin-bottom: 20px; }
+.plan-summary { display: flex; flex-direction: column; gap: 7px; margin-bottom: 22px; }
+.plan-file-dec {
+  display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: 8px;
+  background: var(--surface-2); font-size: var(--fs-sm);
+}
+.plan-file-dec > span { color: var(--warn); font-weight: 700; }
+.plan-file-dec > .chosen { color: var(--ok); }
+.task-row { padding: 13px 15px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--bg); margin-bottom: 10px; }
+.task-row > div { margin-top: 3px; }
+dialog.plan-review-drawer { margin: 0 0 0 auto; padding: 0; max-width: 100%; max-height: 100%; height: 100%; border: 0; }
+.plan-review-drawer::backdrop { background: rgba(12, 15, 21, .35); }
+.plan-review.drawer { width: min(440px, 94vw); padding: 22px; overflow-y: auto; gap: 14px; }
+.plan-review-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.plan-review-head h2 { margin: 2px 0 0; font-size: 1.2rem; }
+.plan-review .eyebrow, .plan-review .board-from { margin: 0; }
+.plan-review > p { font-size: var(--fs-sm); }
+.drawer-selects { display: grid; grid-template-columns: 105px minmax(0, 1fr) 90px; gap: 8px; }
+.drawer-selects label { display: flex; flex-direction: column; gap: 4px; font-size: .68rem; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+.drawer-selects select.field { width: 100%; min-width: 0; padding: 6px 7px; border-radius: 7px; font-size: var(--fs-xs); font-weight: 600; text-transform: none; }
+#btn-run-rev { width: 100%; justify-content: center; }
+#drawer-results { font-size: var(--fs-xs); overflow-wrap: anywhere; }
+#drawer-findings { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.plan-review .finding { padding: 13px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); }
+.plan-review .finding strong { font-size: var(--fs-sm); }
+.plan-review .sh-p.sev { padding: 2px 6px; border-radius: 4px; font-size: .66rem; font-weight: 800; }
+.plan-review .sev.is-high { background: var(--bad-bg); color: var(--bad); }
+.plan-review .finding .board-from { margin: 5px 0 9px; line-height: 1.5; }
+.plan-review .finding.applied { background: var(--ok-bg); border-color: var(--ok); }
+.plan-review .finding.dismissed { opacity: .5; }
+.task-row.highlighted { border-color: var(--warn); background: var(--warn-bg); }
+@media (max-width: 400px) { .drawer-selects { grid-template-columns: 1fr; } }
 .plan-file-preview { min-width: 0; }
 .plan-file-pre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-file-issue { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2);

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# A held wake used to wait silently for the next prompt.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd -P)
+. "$here/../lib/portable.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export HOME=$tmp XDG_CONFIG_HOME=$tmp XDG_DATA_HOME=$tmp PATH=$tmp:$PATH
+unset DISPLAY WAYLAND_DISPLAY CONVEYOR_NO_NOTIFY
+cd "$tmp"
+cat > notify-send <<'SH'
+#!/bin/bash
+printf '%s\n' "${0##*/}" "$@" >> "$HOME/calls"
+if [ -p "$HOME/sent" ]; then echo sent > "$HOME/sent"; fi
+SH
+chmod +x notify-send
+ln -s notify-send osascript
+
+# A headless or opted-out session must not launch either desktop tool.
+P_OS=Linux
+p_notify Conveyor hidden
+WAYLAND_DISPLAY=wayland CONVEYOR_NO_NOTIFY=1 p_notify Conveyor hidden
+P_OS=Darwin
+CONVEYOR_NO_NOTIFY=1 p_notify Conveyor hidden
+p_notify Conveyor ''
+wait
+[ ! -e calls ]
+
+# Wake text must remain an argument even when it starts with an option or contains quotes.
+for P_OS in Darwin Linux; do
+  WAYLAND_DISPLAY=wayland p_notify Conveyor '-"wake"'
+  wait
+  tool=notify-send
+  [ "$P_OS" != Darwin ] || tool=osascript
+  [ "$(head -1 calls)" = "$tool" ]
+  [ "$(tail -3 calls)" = $'--\nConveyor\n-"wake"' ]
+  rm calls
+done
+echo 'ok desktop dispatch and silent modes'
+
+# Only the real waiter ties the cooldown to successful watcher exits. Each restart is a barrier.
+export CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$tmp DISPLAY=:1 CONVEYOR_FOREMAN_PAUSE=0
+unset CONVEYOR_FOREMAN_DOWN
+# Reap watchers that exit before wait -n starts.
+export CONVEYOR_FOREMAN_LOOK=1
+mkdir pending
+export CONVEYOR_FOREMAN_WATCHERS='bash -c "$WATCH"'
+run_session() {
+  sleep 60 & session=$! # sleep: stand-in session, ended by the last watcher
+  trap 'kill "$session" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+  CONVEYOR_FOREMAN_SESSION_PID=$session bash "$@"
+  kill "$session" 2>/dev/null || :
+  wait "$session" || :
+  trap 'rm -rf "$tmp"' EXIT
+}
+
+# Each push waiter must inherit the opt-out so its held successor cannot duplicate a push.
+export WATCH='echo "${CONVEYOR_NO_NOTIFY:-}" > relay-env
+kill "$CONVEYOR_FOREMAN_SESSION_PID"'
+for relay in orca codex; do
+  run_session "$here/../../hooks/$relay-relay.sh" s1
+  [ "$(<relay-env)" = 1 ]
+  rm relay-env
+done
+git init -q
+mkdir .conveyor
+echo '{}' > .conveyor/project.json
+run_session "$here/../../hooks/opencode-hook.sh" wait <<<'{"cwd":".","session_id":"s1"}'
+[ "$(<relay-env)" = 1 ]
+echo 'ok Orca, Codex and OpenCode push relays disable desktop notifications'
+
+# The terminal also uses the held loop. A restart proves it handled the wake without a desktop alert.
+export WATCH='if [ -f pending/terminal.wake ]; then
+  touch restarted
+  kill "$CONVEYOR_FOREMAN_SESSION_PID"
+else
+  echo terminal > pending/terminal.wake
+fi'
+# EOF tells the waiter the terminal has closed.
+mkfifo terminal-input
+run_session "$here/waiter.sh" --terminal s1 <>terminal-input
+[ -e restarted ] && [ ! -e notify.at ] && [ ! -e calls ] || exit 1
+rm pending/terminal.wake
+echo 'ok terminal wake stays silent'
+
+mkfifo sent
+exec 8<>sent
+echo corrupt > notify.at
+printf -v preview '%0160d' 1
+export preview
+export WATCH='
+if [ ! -e pending/a.wake ]; then
+  echo old > pending/z.wake
+  touch -t 200001010000 pending/z.wake
+  printf "\n%sEXTRA\nsecond\n" "$preview" > pending/a.wake
+elif [ ! -e pending/b.wake ]; then
+  read -rt 5 _ <&8 || touch missed
+  cat notify.at > first
+  echo $((EPOCHSECONDS - 45)) > notify.at
+  cat notify.at > before
+  echo suppressed > pending/b.wake
+elif [ ! -e pending/c.wake ]; then
+  cmp before notify.at || touch repeated
+  echo $((EPOCHSECONDS - 60)) > notify.at
+  echo later > pending/c.wake
+else
+  read -rt 5 _ <&8 || touch missed
+  kill "$CONVEYOR_FOREMAN_SESSION_PID"
+fi'
+run_session "$here/waiter.sh" --held 7>>waiter.lock <<<'{"session_id":"s1"}'
+[ ! -e missed ] && [ ! -e repeated ] || exit 1
+[[ $(<first) =~ ^[0-9]+$ ]]
+[ "$(grep -A1 '^Conveyor$' calls | grep -vE '^(Conveyor|--)$')" = "$preview"$'\nlater' ]
+echo 'ok newest held wake, preview limit and 60-second cooldown'

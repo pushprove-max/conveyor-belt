@@ -7,6 +7,7 @@ pass() {
   exit 0
 }
 hook=$(cat)
+export CONVEYOR_INTERACTIVE_CLI=codex
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
 
 case $event in

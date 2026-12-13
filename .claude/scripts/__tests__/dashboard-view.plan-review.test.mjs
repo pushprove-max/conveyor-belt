@@ -31,7 +31,7 @@ const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opu
 async function page(plan) {
   const d = full();
   const { reviewer } = d.panels.rules.data.modelSettings;
-  reviewer.allowed.codex.push('gpt-6.2-sol');
+  reviewer.allowed.codex.push('gpt-6.3-astra');
   reviewer.allowed.claude.push('claude-opus-5-5');
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(Array.isArray(plan) ? plan : [plan]) });
@@ -64,25 +64,69 @@ test('Stop review must name the running round and disappear after it ends', asyn
   assert.ok(!w.document.getElementById(`plan-stop-review-${PLAN.id}`), 'no Stop is left for the stopped round');
 });
 
-test('Plan records a finding against its round and sends the selected seats on review', async () => {
-  const w = await page(PLAN);
+test('optional review posts only the selected reviewer, highlights the quoted task and records each choice on its own round', async () => {
+  const plan = { ...PLAN, round: null, saved: { ...PLAN.saved, review: false } };
+  const w = await page(plan);
   $(w, '#plan-document').click();
   await settle();
   assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/);
-  $(w, '#plan-rv-defer-0').click();
+  $(w, '#btn-open-drawer').click();
+  assert.match($(w, '#drawer-results').textContent, /optional review/);
+  const choose = (id, value) => {
+    const field = $(w, '#r-' + id);
+    field.value = value;
+    assert.equal(field.value, value);
+    field.dispatchEvent(new w.Event('change'));
+  };
+  assert.equal($(w, '#r-cli').value, 'codex');
+  choose('cli', 'claude');
+  assert.equal($(w, '#r-model').value, 'claude-opus-5-5');
+  choose('cli', 'codex');
+  choose('model', 'gpt-6.3-astra');
+  choose('effort', 'low');
+  choose('effort', 'high');
+  const click = async (label) => {
+    const b = [...w.document.querySelectorAll('aside.drawer button')].find((el) => el.textContent === label);
+    b.click();
+    await settle(); await settle();
+    return w.planPosts.at(-1);
+  };
+  const reviewer = { cli: 'codex', model: 'gpt-6.3-astra', effort: 'high', lens: 'general' };
+  const fresh = (round) => {
+    plan.saved.review = true;
+    plan.round = { ...ROUND, round, seats: [{ ...ROUND.seats[0], ...reviewer }],
+      findings: [{ ...ROUND.findings[0], quotes: [{ artifact: 'decision/batch', anchor: 'Issue 2' }] }, ROUND.findings[1]] };
+  };
+  assert.equal(w.planPosts.length, 0);
+  fresh(1);
+  const base = 'api/plans/' + PLAN.id;
+  assert.deepEqual(await click('Run Optional Review'), { url: base + '/review', body: { repo: 'sample', seats: [reviewer] } });
+  const card = $(w, '.finding');
+  card.dispatchEvent(new w.MouseEvent('mouseenter'));
+  assert.equal($(w, '.task-row.highlighted').id, 'task-2');
+  card.dispatchEvent(new w.MouseEvent('mouseleave'));
+  assert.equal($(w, '.task-row.highlighted'), null);
+  plan.round.findings[0].disposition = { state: 'accept' };
+  plan.round.stale = true;
+  plan.saved.review = false;
+  assert.deepEqual(await click('Apply to Plan'), { url: base + '/decide',
+    body: { repo: 'sample', round: 1, decided: 0, finding: 'F1', how: 'accept' } });
+  assert.match($(w, '.finding.applied').textContent, /Applied/);
+  assert.equal($(w, '.finding button'), null, 'acceptance makes the round stale');
+  fresh(2);
+  await click('Run Optional Review');
+  plan.round.findings[1] = { ...ROUND.findings[1], disposition: { state: 'decline' } };
+  // A read-only refresh must lock writes without trapping the owner in the dialog.
+  w.plansReply = () => ({ ok: true, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: async () => [plan] });
+  const dismiss = $(w, '#decline-F2');
+  assert.equal(dismiss.textContent, 'Dismiss');
+  dismiss.click();
   await settle(); await settle();
-  const [decision] = w.planPosts;
-  assert.equal(decision.url, `api/plans/${PLAN.id}/decide`);
-  assert.deepEqual([decision.body.finding, decision.body.round, decision.body.how], ['F1', 1, 'defer']);
-  $(w, '#plan-rv-setup').click();
-  const model = $(w, '#plan-rv1-model');
-  model.value = 'claude claude-opus-5-5';
-  model.dispatchEvent(new w.Event('change'));
-  $(w, '#plan-rv-run').click();
-  assert.equal(w.planPosts.length, 1);
-  $(w, '#plan-confirm').click();
-  await settle();
-  const review = w.planPosts[1];
-  assert.equal(review.url, `api/plans/${PLAN.id}/review`);
-  assert.equal(review.body.seats[0].model, 'claude-opus-5-5');
+  assert.deepEqual(w.planPosts.at(-1), { url: base + '/decide',
+    body: { repo: 'sample', round: 2, decided: 0, finding: 'F2', how: 'decline', reason: 'Dismissed in Plan' } });
+  assert.match($(w, '.finding.dismissed').textContent, /Dismissed/);
+  assert.ok($(w, '#btn-run-rev').disabled);
+  await click('Close');
+  assert.equal($(w, 'aside.drawer'), null);
+  assert.equal(w.planPosts.length, 4);
 });

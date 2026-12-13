@@ -20,9 +20,18 @@ same_process_holder() {
 }
 
 check() (
-  local pid owner parent
-  if ! foreman "$sid" || [ ! -f "${ORCA_CLI_COMMAND:-}" ] || [ ! -x "$ORCA_CLI_COMMAND" ] ||
-    [ -z "${ORCA_AGENT_SESSION_ID:-}${ORCA_TERMINAL_HANDLE:-}" ]; then
+  local pid owner parent relay script CODEX_BIN
+  if foreman "$sid"; then
+    if [ -f "${ORCA_CLI_COMMAND:-}" ] && [ -x "$ORCA_CLI_COMMAND" ] &&
+      [ -n "${ORCA_AGENT_SESSION_ID:-}${ORCA_TERMINAL_HANDLE:-}" ]; then
+      script=$here/../../hooks/orca-relay.sh
+    elif [ "${CONVEYOR_INTERACTIVE_CLI:-}" = codex ] &&
+      CODEX_BIN=${CONVEYOR_CODEX_CMD:-$(command -v codex)} && [ -f "$CODEX_BIN" ] && [ -x "$CODEX_BIN" ]; then
+      export CODEX_BIN
+      script=$here/../../hooks/codex-relay.sh
+    fi
+  fi
+  if [ -z "${script:-}" ]; then
     bash "$here/waiter.sh" --check <<<"$hook" >/dev/null 2>&1
     return
   fi
@@ -31,12 +40,13 @@ check() (
   foreman "$sid" || return 0
   if read -r pid _ parent owner 2>/dev/null < "$FD/waiter.pid" && [ "$owner" = "$sid" ] &&
     [ "$parent" = "$CONVEYOR_FOREMAN_SESSION_PID" ] && waiter_matches "$pid" && ! held "$pid"; then return 0; fi
-  if read -r pid owner parent 2>/dev/null < "$FD/orca-relay.pid" && [ "$owner" = "$sid" ] &&
+  relay=${script##*/}
+  if read -r pid owner parent 2>/dev/null < "$FD/${relay%.sh}.pid" && [ "$owner" = "$sid" ] &&
     [ "$parent" = "$CONVEYOR_FOREMAN_SESSION_PID" ] && [[ $pid =~ ^[1-9][0-9]*$ ]] &&
-    [[ $(ps -ww -o args= -p "$pid" 2>/dev/null) == *"/hooks/orca-relay.sh "* ]]; then return 0; fi
+    [[ $(ps -ww -o args= -p "$pid" 2>/dev/null) == *"/hooks/$relay "* ]]; then return 0; fi
   # The relay inherits claim.lock until its PID is visible to the next hook.
   trap - EXIT
-  p_execsid bash "$here/../../hooks/orca-relay.sh" "$sid" </dev/null >/dev/null 2>&1 &
+  p_execsid bash "$script" "$sid" </dev/null >/dev/null 2>&1 &
 )
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
 

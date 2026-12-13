@@ -187,7 +187,7 @@
     });
   }
   const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
-  const WORD = { stop: 'stopped', file: 'filed', step: 'sent' };
+  const WORD = { stop: 'stopped', file: 'filed', step: 'sent', 'update-issue': 'updated' };
   function send(repo, a) {
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
@@ -408,40 +408,24 @@
     e.preventDefault();
     b.click();
   });
-  function armReview(x) {
-    const p = planOf(view.repo), ctx = view.ctx;
-    if (!p) return;
-    const est = window.PLAN_REVIEW.estimate(p, x.rvs.map((s) => s.seat), x.judge), money = (v) => window.PLAN_REVIEW.estWords(ctx, v);
-    const review = `${money(window.PLAN_REVIEW.reviewUsd(est))} total, reviewers ${money(est.reviewers)}, Judge ${x.judge ? money(est.judge) : 'off'}`;
-    const seats = x.body.seats.map((s) => `${s.lens} · ${seatWords(s)}`);
-    if (x.judge) seats.push(`Judge · ${seatWords(x.judge)}`);
-    armNewest('review', x.body, `${x.label} (${review}). ${seats.join(', ')}`);
-  }
   function armDraft(p) {
     const newest = window.PLAN_FILE.versionsOf(p).list.at(-1);
     const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
     const warning = p.batch != null ? ' This replaces the existing draft.' : '';
     armOn('draft', p, `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`);
   }
-  // One disposition of a finding of Review plan, at its click: body (PLAN_REVIEW.decideOf's: {finding, how, round,
-  // decided, reason?}) recorded on the plan in view with `plan decide` on that round and count (POST
-  // api/plans/<id>/decide), then the plan list read again, done(true when the host recorded it), the page drawn again,
-  // and the function done returned, if any, run (the focus). The page stays busy (each disposition button off) until
-  // that read ends, so the next click is on the finding as recorded. A refusal is an error line in the bar, and the
-  // finding keeps the state the list gives.
-  function decideFinding(body, done) {
+  // Read the recorded disposition before enabling the next decision.
+  function decideFinding(body) {
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
     const fail = (why) => { say(repo, 'error', `${body.finding} was not recorded: ${why}`, p.id); };
-    let ok = false;
     dr.busy = true; dr.note = null;
     redraw(repo);
     ctx.post(`api/plans/${encodeURIComponent(p.id)}/decide`, Object.assign({ repo }, body))
       .then((res) => res.text().then((t) => {
         if (!res.ok) return fail(String(t || '').trim() || `the server answered ${res.status}`);
-        ok = true;
       }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
-      .finally(() => reread(repo).then(() => { dr.busy = false; const then = done(ok); redraw(repo); if (typeof then === 'function') then(); }));
+      .finally(async () => { await reread(repo); dr.busy = false; redraw(repo); });
   }
   // Preflight: `plan preflight` of the plan in view, sent at once (it files nothing, so it is not armed). Its answer is
   // a pass, or a refusal (409) with the batch validator's own line; any other answer (no host, a time limit) is no
@@ -482,64 +466,6 @@
     paint();
     view.ctx.focusQuiet(document.getElementById('plan-file'));
   }
-  const OTHER = '*other';
-  // fn run now, or once a mouse press held now ends (after its click), so a draw never replaces the control the press
-  // went down on: a field left by that press fires its change between mouse down and mouse up.
-  const afterPress = (() => {
-    const later = [];
-    let held = false;
-    document.addEventListener('mousedown', () => { held = true; }, true);
-    document.addEventListener('mouseup', () => {
-      held = false;
-      if (later.length) setTimeout(() => later.splice(0).forEach((fn) => fn()));
-    }, true);
-    return (fn) => (held ? later.push(fn) : fn());
-  })();
-  function seatFor(holder, prop, role = prop) {
-    const r = roleOf(role);
-    if (!r) return null;
-    if (!holder[prop]) holder[prop] = CT().planSeatMove(r, CT().planSeatOf(r), {});
-    return { seat: holder[prop], cannot: CT().planRoster(r, holder[prop]).cannot || '' };
-  }
-  // Review seats share the Planner menu and also accept typed models on CLIs that support them.
-  function seatEl(h, ctx, dr, key, name, at) {
-    const role = roleOf(at.role), box = h('div', 'plan-seat'), { holder, prop } = at;
-    box.append(h('strong', 'plan-seat-name', name));
-    if (!seatFor(holder, prop, at.role)) { box.append(h('span', 'board-from', 'The build machine names no models yet.')); return box; }
-    const seat = holder[prop], ro = CT().planRoster(role, seat), on = seat.cli && ro.clis.includes(seat.cli);
-    const move = (change) => { holder[prop] = CT().planSeatMove(role, holder[prop], change); dr.armed = null; dr.note = null; paint(); };
-    const opts = ro.clis.flatMap((cli) => CT().planRoster(role, { cli }).models.map((m) =>
-      [cli + ' ' + m, `${cli[0].toUpperCase() + cli.slice(1)} · ${ctx.modelName(m, view.repo)}`]));
-    for (const cli of ro.clis) {
-      if (CT().planRoster(role, { cli }).typed) opts.push([cli + ' ' + OTHER, cli + ' · Other…']);
-    }
-    const value = seat.cli + ' ' + (ro.other ? OTHER : CT().bareModel(seat.cli, seat.model));
-    if (ro.unlisted && !ro.typed && on) opts.unshift(['', 'Pick a model']);
-    else if (!opts.some(([v]) => v === value)) opts.unshift([value, on ? seat.model + ' (not listed)' : seat.cli + ' (not installed)']);
-    const model = select(h, `plan-${key}-model`, `${name} CLI and model`, opts, value);
-    model.addEventListener('change', () => {
-      const [cli, m] = model.value.split(' ');
-      holder[prop] = { ...holder[prop], cli };
-      move({ model: m === OTHER ? '' : m, other: m === OTHER });
-    });
-    box.append(model);
-    if (ro.other) {
-      const f = h('input', 'field plan-seat-other');
-      f.type = 'text'; f.id = `plan-${key}-other`; f.value = seat.model; f.placeholder = `a ${seat.cli} model`;
-      f.setAttribute('aria-label', `${name} model, not listed`);
-      f.addEventListener('input', () => { holder[prop] = Object.assign({}, holder[prop], { model: f.value }); edited(); });
-      // Its change (the field left) keeps the seat as the menus would at once, and draws the page after a held press,
-      // so a click that left the field (Start plan, say) lands on the control it went down on.
-      f.addEventListener('change', () => { holder[prop] = CT().planSeatMove(role, holder[prop], {}); const { repo } = view; afterPress(() => redraw(repo)); });
-      box.append(f);
-    }
-    const effort = select(h, `plan-${key}-effort`, `${name} effort`, ro.efforts.length ? ro.efforts.map((e) => [e, e]) : [['', 'No effort']], seat.effort);
-    effort.disabled = !ro.efforts.length;
-    effort.addEventListener('change', () => move({ effort: effort.value }));
-    box.append(effort);
-    if (ro.cannot) box.append(ctx.chip(`Cannot start: ${ro.cannot}`, 'bad'));
-    return box;
-  }
   function plannerSeat(dr) {
     const role = roleOf();
     if (role) dr.planner ??= CT().planSeatMove(role, CT().planSeatOf(role), {});
@@ -578,12 +504,27 @@
   }
   function screen(name, id = null, stage) {
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, missing: null, listNotice: null });
+    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, reviewOpen: false, note: null, missing: null, listNotice: null });
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : `plan-stage-${dr.sections[id]}`;
     view.ctx.focusInto(document.getElementById(id ? tab : name === 'new' ? dr.source === 'issue' ? 'gh-search' : 'plan-brief' : 'plan-project'));
+  }
+  function reviewDrawer(h, ctx, api) {
+    const { dr } = api;
+    const drawer = h('dialog', 'drawer-backdrop plan-review-drawer');
+    drawer.setAttribute('aria-label', 'Optional plan review');
+    const dismiss = () => {
+      dr.reviewOpen = false;
+      drawer.remove();
+      api.workspace.querySelectorAll('.task-row.highlighted').forEach((row) => row.classList.remove('highlighted'));
+      ctx.focusInto(document.getElementById('btn-open-drawer'));
+    };
+    drawer.addEventListener('cancel', dismiss);
+    drawer.append(window.PLAN_REVIEW.el(h, ctx, { ...api, select, dismiss, decide: decideFinding,
+      role: roleOf('reviewer'), review: (body) => send(api.repo, { act: 'review', id: api.plan.id, body }) }));
+    return drawer;
   }
   function work(h, ctx, plan, r) {
     const dr = draftOf(view.repo), right = h('div', 'onboard-work');
@@ -595,19 +536,14 @@
     let body;
     if (dr.sections[plan.id] === 'document') {
       const { repo } = view;
-      const decisions = (id) => {
-        if (id) window.PLAN_DEC.stateOf(dr, plan.id).active = id;
-        dr.sections[plan.id] = 2;
-        screen('work', plan.id);
-      };
-      const api = { plan, dr, busy, button, reread, repo, paint: () => redraw(repo), draft: armDraft, decision: decisions };
-      const review = window.PLAN_REVIEW.el(h, ctx, { ...api, seat: seatFor, review: armReview, decide: decideFinding,
-        seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
-        issues: () => ctx.focusInto(document.getElementById('plan-file-preview')) });
+      const api = { plan, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
       const file = window.PLAN_FILE.el(h, ctx, { ...api, preflight, approve: approveVisible,
-        review: () => ctx.focusInto(review), resolve: (body, label) => armOn('file', plan, label, body),
+        review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
+        update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
+        resolve: (body, label) => armOn('file', plan, label, body),
         file: () => armOn('file', plan, plan.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${plan.id}`) });
-      body = [file, review];
+      body = [file];
+      if (dr.reviewOpen) body.push(reviewDrawer(h, ctx, api));
     } else {
       readTalk(view.repo, plan);
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, busy, talk: dr.talk[plan.id]?.messages,
@@ -694,6 +630,9 @@
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
     const left = same && previous.scrollLeft;
     el.replaceChildren(studio);
+    const drawer = studio.querySelector('.plan-review-drawer');
+    if (drawer?.showModal) drawer.showModal();
+    else if (drawer) drawer.open = true;
     restoreIssues();
     if (same) comparison.scrollLeft = left;
     restoreFocus(ctx, was, caret);
