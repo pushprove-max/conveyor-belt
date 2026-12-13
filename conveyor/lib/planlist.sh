@@ -79,9 +79,11 @@ planlive() {
   if [ -s "$o" ] && u=$(planuse "$cli" "$model" "$effort" "$o") && [ -n "$u" ]; then
     usd=$(printf '[%s]' "$u" | stepsusd)
   fi
-  jq -c --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" --argjson paid "$paid" \
+  local streams=false
+  if [[ $cli = claude || $cli = antigravity || ( $cli = codex && -f ${o%.out}.streams ) ]]; then streams=true; fi
+  jq -c --argjson streams "$streams" --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" --argjson paid "$paid" \
     --argjson preview "$preview" '{live: ({run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)}
-      + (if .kind == "mockup" then {streams: (.cli == "claude" or .cli == "antigravity"), activity: {reads: 0, files: []}} + $preview else {} end))}' <<<"$r"
+      + (if .kind == "mockup" then {streams: $streams, activity: {reads: 0, files: []}} + $preview else {} end))}' <<<"$r"
 }
 # List active plans by default. With --all, include plans in Trash.
 # Return one JSON array, newest first, each record with spent (planspent()), saved (plansaved()),

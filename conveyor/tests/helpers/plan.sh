@@ -35,6 +35,8 @@ pl_setup() {
 #!/usr/bin/env bash
 c=${0##*/}
 case "$c:$*" in
+  codex:--version) echo 'codex-cli 1.0'; exit 0 ;;
+  'codex:app-server '*) exec python3 "$STUB/server.py" "$@" ;;
   claude:--help) echo 'Usage: claude [options] [command] [prompt]'; exit 0 ;;
   'codex:exec --help' | 'codex:features list' | 'codex:debug models') exit 0 ;;
   opencode:--version) echo 'opencode v2.4.4'; exit 0 ;;

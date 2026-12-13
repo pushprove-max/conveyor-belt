@@ -810,7 +810,7 @@ the cost so far if known. The stage shows **running**. You can change stages whi
 During a mockup run, `plan list` gives the number of successful project reads in `live.activity.reads`.
 `live.activity.files` lists the last five file paths from the root of the checkout.
 `live.streams` tells you whether the planner can show a live preview.
-With Claude Code or Antigravity, `plan list` also gives the live preview in `live.preview` once the planner has
+With Claude Code, Antigravity or the Codex app-server, `plan list` gives the live preview in `live.preview` once the planner has
 written the styles and started the page body. Conveyor discards the preview when the run ends.
 
 If the planner stops before it answers, the bar says “the run's process is gone”.
@@ -862,8 +862,10 @@ the version picker. Conveyor refuses a turn that read no project file or named n
 more. If that turn also fails, the bar shows the reason and **Retry last turn**.
 
 After the first read, Mockup shows the read count and up to five recent paths until the first preview appears.
-OpenCode and `codex exec` give the page when it is complete. The stage shows **No live preview** with the read count.
-With Claude Code or Antigravity, **Live preview · not saved** shows the page as the planner writes it.
+With Claude Code, Antigravity or the Codex app-server, **Live preview · not saved** shows the page as the planner writes it.
+If the app-server cannot start the thread or send partial text, Conveyor uses `codex exec` before it asks the model.
+Once the turn starts, a failure ends the run. OpenCode and `codex exec` give the page when it is complete.
+For these runs, the stage shows **No live preview** with the read count.
 The bar still shows the cost and **Stop run**. If an update fails, the last preview stays in view.
 When the run ends, the saved version replaces the preview or the bar tells you why the run stopped.
 You can then pick a version, add pins and boxes, or use **Compare**.

@@ -101,6 +101,7 @@ class Preview:
         step = e.get("step_update") or {}
         stream = e.get("event") if e.get("type") == "stream_event" else {}
         if (step.get("step_type") == "tool" or e.get("type") == "tool_use"
+                or (e.get("type") == "item.completed" and e["item"]["type"] == "command_execution")
                 or stream.get("content_block", {}).get("type") == "tool_use"
                 or (e.get("type") == "assistant" and any(
                     c.get("type") == "tool_use" for c in e["message"]["content"]))):
@@ -111,7 +112,9 @@ class Preview:
                 if self.size:
                     self.publish("")
             return False
-        if step.get("step_type") == "agent_response":
+        if e.get("type") == "item.delta":
+            delta = e["item"]["delta"]
+        elif step.get("step_type") == "agent_response":
             delta = step.get("text_delta")
         else:
             delta = stream.get("delta", {}).get("text")

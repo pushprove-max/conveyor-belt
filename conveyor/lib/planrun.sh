@@ -34,7 +34,7 @@
 #                       <n>.cli the pid of its CLI and its start (planrun(), planclilive()); <n>.wt once its worktree
 #                       is made (planrun(), plangrounded()). A live mockup can have <n>.preview.html and <n>.preview.json.
 # A run reads only: it works in a detached worktree of main ($CARDS/plans/<id>.<n>) that no one may write, with the
-# CLI's read-only tools (planexec()), and is sent the whole talk each time, so no CLI resumes a session for it. A plan's
+# CLI's read-only tools (planexec()), and is sent the whole talk each time. Codex also resumes its thread. A plan's
 # runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
 # fails, spends or meets a rate limit stops no card. Sourced by commands/plan.sh.
 PLANS=$ST/plans
@@ -408,29 +408,7 @@ planbatchfresh() {
   x=$(plandraftof "$1") || return 1
   if [ "$x" = "$o" ]; then echo true; else echo false; fi
 }
-# <cli> <model> <effort> <worktree> [kind]: the CLI run read-only in the worktree, its prompt on stdin and its events on
-# stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this
-# subshell becomes, the leader of a process group with the CLI and all it starts. No run keeps a Claude transcript
-# (each is sent the whole talk). A Codex run keeps its session file, where its usage is read (rollout()): as it runs
-# for a plan's run (planwatch()), and after it for a review seat, also one that timed out before its turn ended. A
-# seat's file is removed once it is priced, before another seat starts (prvgroup() of lib/planreview.sh). Bug: a seat
-# run with --ephemeral that timed out left no usage, so its spend had no price and the plan ran nothing more.
-planexec() {
-  local d a partial=()
-  if [ "${5:-}" = mockup ]; then partial=(--include-partial-messages); fi
-  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
-  case $1 in
-    claude) a=$(planacct) && a=${a%%$'\n'*} && d=$(acctenv "$a") || { echo "${d:-$a}" >&2; exit 1; }; claudedyn
-      cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$PLANLIMIT" claude -p --model "$2" --effort "$3" --permission-mode default \
-        --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${partial[@]}" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
-    codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
-      cd "$4" && codexargs && codexsb read-only && exec timeout --kill-after=30 "$PLANLIMIT" codex exec --json --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$d" \
-        -c "model_reasoning_effort=\"$3\"" -c 'web_search="disabled"' - ;;
-    opencode) REVIEW_TIMEOUT=$PLANLIMIT ocrun "$4" "$2" "$3" ;;
-    antigravity) REVIEW_TIMEOUT=$PLANLIMIT agyro "$4" "$2" "$3" ;;
-  esac
-  exit 1
-}
+. "$HERE/lib/planexec.sh" || exit 1
 # <cli> <model> <effort> <output>: the run's usage as a step line {step, model, usage, tokens or stats, time, cli},
 # read by its CLI's own reader (SESSIONREAD, CODEXREAD, OPENCODEREAD, AGYREAD), with unread when it could not be read.
 planuse() {
@@ -438,7 +416,7 @@ planuse() {
   case $1 in
     claude) jq -cRn --arg m "$2" --arg e "$3" --argjson s 0 "$SESSIONREAD" "$4" | tail -n 1 \
       | jq -c --arg t "$(clock)" '{step: "plan", model, usage, stats, time: $t, cli: "claude"} + (if (.unread | type) == "string" then {unread} else {} end)' ;;
-    codex) d=$(rollout "$4"); [ -z "$d" ] || d=$(cxtotal "$d")
+    codex) d=$(rollout "$4"); [ -z "$d" ] || d=$(cxtry "$4" "$d" "$(cxtotal "$d")")
       jq -Rcn --arg m "$2" --arg e "$3" --argjson s 0 --argjson run "${d:-null}" --arg now "$(clock)" "$CODEXREAD"' | {step: "plan", model, time: $now, cli: "codex"}
         + if .tokens != null then {usage, tokens} else {unread: "the run output holds no token usage"} end' "$4" ;;
     opencode) jq -Rcn --arg m "$2" --argjson s 0 --arg now "$(clock)" "$OPENCODEREAD"' | {step: "plan", model, time: $now, cli: "opencode"}
@@ -554,7 +532,7 @@ PLANNOSAVE="its answer could not be saved in the plan's folder"
 # state: the fifth argument when given (failed, from a runner whose worktree could not be made), else complete when
 # the plan holds 1 or more decisions (plandecnames()) after the answer is saved, else failed.
 planfinish() {
-  rm -f "$PLANS/$1/runs/$2.preview."{json,html} || :
+  rm -f "$PLANS/$1/runs/$2."{preview.json,preview.html,streams} || :
   local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a rc usd gr
   r=$(<"$d/plan.json") && jq -e --argjson n "$n" '.state == "running" and .run == $n' <<<"$r" > /dev/null || return 0
   jqget "$r" cli cli model model effort effort || return 1
@@ -665,7 +643,7 @@ planrun() {
       exec {tx}> >(planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me")
     fi
     txp=$!
-    ( planexec "$cli" "$model" "$effort" "$wt" "$5" ) < "$d/runs/$n.prompt" 1>&"$tx" 2>> "$d/runs/$n.err" & tp=$!
+    ( planexec "$cli" "$model" "$effort" "$wt" "$5" "$d/runs/$n" "$n" ) < "$d/runs/$n.prompt" 1>&"$tx" 2>> "$d/runs/$n.err" & tp=$!
     printf '%s %s\n' "$tp" "$(p_started "$tp")" > "$d/runs/$n.cli"
     [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
     if [ -n "$stopped" ]; then trap '' TERM; kill -TERM -- "-$tp" "$tp" 2>/dev/null; wait "$tp" 2>/dev/null; rc=$?; fi

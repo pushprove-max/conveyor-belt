@@ -59,6 +59,96 @@ pl_preview() {
 t_planpreviewclaude() { pl_preview claude claude-sonnet-5-5; }
 t_planpreviewagy() { pl_preview antigravity gemini-4-neon; }
 
+pl_server() {
+  pl_setup
+  export CODEX_HOME=$T/$CASE/codex-home
+  mkdir -p "$CODEX_HOME"
+  touch "$CODEX_HOME/config.toml" "$STUB/pl-read"
+  ln -s "$SRC/tests/helpers/planserver.py" "$STUB/server.py"
+  echo "$1" > "$STUB/mode"
+  printf '<!-- From: a.txt -->\n<html><style></style><body>final</body></html>' > "$STUB/pl-answer"
+}
+
+# The filter discards deltas, so check the adapter wire order before the pipe.
+t_plancodexwire() {
+  pl_server wire
+  PATH="$STUB:$PATH" python3 -IS "$SRC/pylib/codexstream.py" "$ST" "$STUB/run" model high '' -c model_provider=proxy </dev/null |
+    jq -se 'length == 56 and .[0].thread_id == "th-live" and .[1].type == "turn.started"
+      and (.[2:4] | map(.item.command) == ["cat a.txt","cat .conveyor/test-links.json"]
+        and all(.[]; .type == "item.completed" and .item.type == "command_execution" and .item.exit_code == 0 and .item.aggregated_output == "read"))
+      and all(.[4:54][]; .type == "item.delta" and .item.id == "page" and .item.type == "agent_message")
+      and .[54].item.type == "agent_message" and (.[54].item.text | contains("final"))
+      and .[55] == {type:"turn.completed",usage:{input_tokens:1000,cached_input_tokens:200,output_tokens:100}}' >/dev/null || fail "wrong exec stream"
+  jq -e '.args | index("model_provider=proxy")' "$STUB/server" >/dev/null && [ -s "$STUB/thread-start" ] || fail "lost proxy or thread start"
+}
+
+pl_serverrun() {
+  pl_server "$1"
+  touch "$STUB/pl-cxlive"
+  echo 100 > "$STUB/pl-tokens"
+  id=$(loop plan start --cli codex --model gpt-6.1-sol --effort low "$STUB/pl-msg") || fail "start"
+  pl_wait "$id" 'done'
+  d=$ST/plans/$id
+  base=$d/runs/2.preview
+  case $1 in
+    live) mkfifo "$STUB/gate0" "$STUB/gate25" ;;
+    fallback) mkfifo "$STUB/pl-gate" ;;
+  esac
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "mockup"
+}
+
+# Only plan list during the two pauses shows whether the preview actually advances before the final page.
+t_plancodexstream() {
+  local id d base seq
+  pl_serverrun live
+  for seq in 1 2; do
+    wait_until "jq -e '.seq == $seq' '$base.json' >/dev/null 2>&1" || fail "missing preview $seq: $(cat "$d/runs/2.err")"
+    loop plan list | jq -e ".[0].live | .streams and .preview.seq == $seq" >/dev/null || fail "wrong live preview"
+    echo next > "$STUB/gate$(((seq - 1) * 25))"
+  done
+  pl_wait "$id" 'done'
+  jq -e --slurpfile s "$STUB/server" '.params | .threadId == "th-live" and .model == "gpt-6.1-sol"
+    and .cwd == $s[0].cwd and (.cwd | endswith(".2")) and .sandbox == "read-only" and .approvalPolicy == "never"
+    and .config.web_search == "disabled" and ($s[0].args | index("notify=[]") and index("project_doc_max_bytes=0"))' "$STUB/thread-resume" >/dev/null &&
+    jq -e '.params.effort == "low"' "$STUB/turn-start" >/dev/null || fail "wrong thread or limits"
+  grep -q final "$d/artifacts/mockup/v1" && ! grep -q item.delta "$d/events.jsonl" "$d/runs/2.out" || fail "delta saved"
+  jq -se 'any(.[]; .run == 2 and .usd > 0 and .step.usage.input == 800 and .step.usage.read == 200)' "$ST/plans/spend.jsonl" >/dev/null || fail "usage lost"
+  echo fallback > "$STUB/mode"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "fallback"
+  pl_wait "$id" 'done'
+  grep -q 'resume th-live' "$STUB/pl-args" && [ "$(wc -l < "$STUB/probes")" -eq 1 ] || fail "lost thread or repeated schema probe"
+}
+
+# Observe the fallback while exec still holds the prompt, before planfinish removes live state.
+t_plancodexfallback() {
+  local id d base
+  pl_serverrun fallback
+  wait_until "[ -s '$STUB/initialize' ] && [ \$(wc -l < '$STUB/pl-args') -eq 2 ]" || fail "no fallback"
+  loop plan list | jq -e '.[0].live.streams == false' >/dev/null || fail "exec advertised preview"
+  echo next > "$STUB/pl-gate"
+  pl_wait "$id" 'done'
+  grep -q final "$d/artifacts/mockup/v1" && [ -s "$STUB/pl-prompt" ] || fail "fallback lost prompt or page"
+}
+
+# A server loss after dispatch must not pay for a second model call.
+t_plancodexdrop() {
+  local id d base
+  pl_serverrun drop
+  pl_wait "$id" failed
+  [ -s "$STUB/turn-start" ] && [ "$(wc -l < "$STUB/pl-args")" -eq 1 ] || fail "exec retried a dispatched turn"
+}
+
+# Stop after publication so a leftover file or child is observable.
+t_plancodexinterrupt() {
+  local id d base pid
+  pl_serverrun stop
+  wait_until "[ -s '$base.html' ] && [ -s '$base.json' ]" || fail "missing preview"
+  loop plan stop "$id" || fail "stop"
+  jq -e '.params == {threadId:"th-live",turnId:"turn"}' "$STUB/turn-interrupt" >/dev/null || fail "no interrupt"
+  for pid in $(jq '.server,.adapter' "$STUB/server"); do ! kill -0 "$pid" 2>/dev/null || fail "surviving pid $pid"; done
+  [ ! -e "$base.html" ] && [ ! -e "$base.json" ] || fail "preview survived"
+}
+
 # Only a running planner exposes the descriptor before cleanup. OpenCode must show reads without leaking tool data.
 t_planactivity() {
   local id d fd
