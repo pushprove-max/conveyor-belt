@@ -123,9 +123,13 @@ test('Save draft keeps both edits on an uncovered control and shows the revision
 
 test('Plan lets a picked plan without a batch draft issues after confirmation', async () => {
   const w = await page({ ...PLAN, batch: null });
-  assert.match($(w, '#plan-document-view').textContent, /No draft yet/);
+  assert.match($(w, '.plan-doc h2:last-of-type + p').textContent, /No draft yet.*Draft Plan & Issues/);
+  const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
+  assert.equal(draft.textContent, 'Draft Plan & Issues');
+  assert.equal(draft.disabled, false);
+  assert.equal($(w, '#plan-document-view .plan-start-foot, #plan-file'), null);
   assert.equal($(w, '#plan-edit'), null);
-  $(w, '#plan-rv-draft').click();
+  draft.click();
   assert.deepEqual(w.planPosts, []);
   $(w, '#plan-confirm').click();
   await settle();
@@ -138,8 +142,25 @@ test('a frozen draft stays readable without reopening the editor', async () => {
   assert.equal($(w, '#plan-edit'), null);
 });
 
+test('a refused draft shows the refusal without claiming there is no draft', async () => {
+  const w = await page({ ...PLAN, batch: 'refused' });
+  assert.match($(w, '#plan-file-preview').textContent, /The stored batch is not one a filing takes/);
+  assert.doesNotMatch($(w, '.plan-doc').textContent, /No draft yet/);
+});
+
+test('an outdated draft at the cap explains the disabled header action and hides filing but keeps review accessible', async () => {
+  const w = await page({ ...PLAN, batchFresh: false, spent: PLAN.planusd });
+  const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
+  assert.equal(draft.textContent, 'Re-draft Plan & Issues');
+  assert.ok(draft.disabled);
+  assert.match($(w, '.plan-doc-head').textContent, /reached its cap/);
+  assert.equal($(w, '#plan-file'), null);
+  $(w, '.plan-doc-head #btn-open-drawer').click();
+  assert.ok($(w, '.plan-review-drawer[open] .plan-review'));
+});
+
 test('saving unchanged fields through Rename and inline Edit keeps a valid Preflight', async () => {
-  const w = await page({ ...PLAN, name: 'Saved', description: 'Details' });
+  const w = await page({ ...PLAN, batchFresh: true, name: 'Saved', description: 'Details' });
   $(w, '#plan-preflight').click();
   await settle(); await settle();
   $(w, `#plan-rename-${ID}`).click();
@@ -163,6 +184,7 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
     shots: [{ id: '111111111111', name: 'before.png' }] };
   const w = await page(plan);
   assert.equal($(w, '.plan-doc h1').textContent, plan.name);
+  assert.equal($(w, '.plan-doc-head #plan-rv-draft.btn-quiet').textContent, 'Re-draft');
   assert.equal($(w, '.plan-summary .chosen').textContent, 'Option B: Grid');
   assert.equal($(w, '.plan-thumb img').alt, 'before.png');
   assert.equal($(w, '.plan-review-drawer'), null);
@@ -209,7 +231,9 @@ test('Plan continues a stopped filing without a new preflight or duplicate reque
   const issues = PLAN.batch.map((x) => issue(x.at, x.title));
   Object.assign(issues[0], { state: 'filed', number: 201, url: 'https://github.com/o/r/issues/201', ready: true });
   const w = await page({ ...PLAN, filing: { state: 'stopped', reason: 'timeout', running: false, issues } });
-  assert.equal($(w, '#plan-file').textContent, 'Continue filing');
+  assert.ok($(w, '.plan-doc-head #plan-rv-draft.btn-quiet').disabled);
+  assert.ok($(w, '.plan-doc-head #btn-open-drawer'));
+  assert.equal($(w, '.plan-doc-head #plan-file.btn-ok').textContent, 'Continue filing');
   $(w, '#plan-file').click();
   assert.match($(w, '.plan-confirm').textContent, /2 of 3 issues left/);
   $(w, '#plan-confirm').click();
@@ -218,12 +242,13 @@ test('Plan continues a stopped filing without a new preflight or duplicate reque
 });
 
 test('Confirm refuses filing if another reviewer changes the result at the same revision', async () => {
-  const w = await page(PLAN);
+  const plan = { ...PLAN, batchFresh: true };
+  const w = await page(plan);
   $(w, '#plan-preflight').click();
   await settle(); await settle();
   $(w, '#plan-file-yes-2').click();
   $(w, '#plan-file').click();
-  w.plansReply = () => ({ ok: true, json: async () => [{ ...PLAN, saved: { ...PLAN.saved, review: false } }] });
+  w.plansReply = () => ({ ok: true, json: async () => [{ ...plan, saved: { ...plan.saved, review: false } }] });
   $(w, '#plan-confirm').click();
   await settle(); await settle();
   assert.match($(w, '#plan-bar').textContent, /File is no longer armed/);

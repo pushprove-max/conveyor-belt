@@ -136,12 +136,6 @@
     const refs = new Set(f.quotes.filter((q) => q.artifact === 'decision/batch' && q.anchor).map((q) => evidence(q, issues)));
     return issues.filter((x) => refs.has(x.pos)).map((x) => 'task-' + x.at);
   }
-  const btn = (h, label, cls, id, fn, off = false) => {
-    const b = h('button', cls, label);
-    b.type = 'button'; b.id = id; b.disabled = off;
-    b.addEventListener('click', fn);
-    return b;
-  };
   // saved.decision is the host's nonempty, all-picked check. Talk can raise planRev without changing batchFresh.
   function draftWhy(p) {
     if (!window.CT_SHELL.planSaved(p).decision) return 'Save each decision first.';
@@ -152,18 +146,11 @@
   function reviewWhy(p) {
     return draftWhy(p) || (p.batchFresh === true ? '' : 'Save a current draft to enable review.');
   }
-  function draftStatus(p) {
-    const count = window.PLAN_FILE.batchOf(p).list.length;
-    if (!count) return p.batch != null ? 'Draft unavailable' : 'No draft yet';
-    return `${p.batchFresh === true ? 'Current' : 'Outdated'} draft · ${count} issues`;
-  }
-  function draftEl(h, api) {
-    const p = api.plan, blocked = draftWhy(p);
-    const row = h('div', 'plan-start-foot'), actions = h('div', 'plan-bar-row');
-    actions.append(btn(h, p.batch != null ? 'Draft again' : 'Draft issues', 'btn btn-cost', 'plan-rv-draft', () => api.draft(p),
-      api.busy || Boolean(blocked) || window.CT_SHELL.planAtCap(p)));
-    row.append(h('strong', null, draftStatus(p)), actions);
-    return row;
+  function draftAction(p, busy, count, filing) {
+    const primary = !filing && (!count || p.batchFresh !== true);
+    const label = !primary ? 'Re-draft' : p.batch == null ? 'Draft Plan & Issues' : 'Re-draft Plan & Issues';
+    const why = draftWhy(p) || (window.CT_SHELL.planAtCap(p) ? 'This plan reached its cap.' : busy ? 'Working…' : '');
+    return { primary, label, why };
   }
   function el(h, ctx, api) {
     const { plan, dr, role } = api, ct = window.CT_SHELL;
@@ -256,5 +243,5 @@
     return results;
   }
   window.PLAN_REVIEW = { capOf, roundOf, dispOf, decideOf, staleOf, linksOf, liveNames, blockers, evidence,
-    reviewerOf, tasksOf, draftWhy, reviewWhy, draftEl, el };
+    reviewerOf, tasksOf, draftWhy, reviewWhy, draftAction, el };
 })();
