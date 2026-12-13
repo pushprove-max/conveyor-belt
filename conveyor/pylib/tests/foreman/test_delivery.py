@@ -122,6 +122,30 @@ class Delivery(Base):
         self.assertEqual(hook("drain"), "wake up\n")
         self.assertEqual(hook("drain"), "")
 
+    def test_opencode_wait_requeue(self):
+        """A failed native send must survive a drain without replaying the sent copy."""
+        self.interactive_engine()
+        self.assertTrue(common.pending_put("wake up\n"))
+        Path(common.MARK).write_text("ses_one\n")
+        bridge = Path(common.FHERE).parents[1] / "hooks/opencode-hook.sh"
+
+        # The bridge must preserve the waiter's exit status and stderr across exec.
+        def hook(action, sid="ses_one", **fields):
+            payload = dict(session_id=sid, cwd=common.CONVEYOR_MAIN, session_pid=os.getpid(), **fields)
+            return subprocess.run(["bash", bridge, action], input=json.dumps(payload), capture_output=True,
+                                  text=True, timeout=15, check=False)
+
+        self.assertEqual(hook("wait", "other").returncode, 0)
+        wake = hook("wait")
+        self.assertEqual((wake.returncode, wake.stdout, wake.stderr), (2, "", "wake up\n"))
+        sent, = self.pending.glob("*.wake.sent-*")
+        queued = hook("requeue", wake=wake.stderr.rstrip())
+        self.assertEqual(queued.returncode, 0, queued.stderr)
+        self.assertFalse(sent.exists())
+        self.assertEqual(Path(queued.stdout.strip()).read_text(), wake.stderr)
+        self.assertEqual(hook("drain").stdout, wake.stderr)
+        self.assertFalse(Path(queued.stdout.strip()).exists())
+
     def relay(self, chat, fail=False, codex=False):
         self.interactive_engine()
         self.assertTrue(common.pending_put("wake up\n"))
