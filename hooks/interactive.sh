@@ -19,7 +19,25 @@ same_process_holder() {
   waiter_matches "$pid" || return 1
 }
 
-check() { bash "$here/waiter.sh" --check <<<"$hook" >/dev/null 2>&1; }
+check() (
+  local pid owner parent
+  if ! foreman "$sid" || [ ! -f "${ORCA_CLI_COMMAND:-}" ] || [ ! -x "$ORCA_CLI_COMMAND" ] ||
+    [ -z "${ORCA_AGENT_SESSION_ID:-}${ORCA_TERMINAL_HANDLE:-}" ]; then
+    bash "$here/waiter.sh" --check <<<"$hook" >/dev/null 2>&1
+    return
+  fi
+  exec 9>>"$FD/claim.lock" && lockturn || return 0
+  trap lockfree EXIT
+  foreman "$sid" || return 0
+  if read -r pid _ parent owner 2>/dev/null < "$FD/waiter.pid" && [ "$owner" = "$sid" ] &&
+    [ "$parent" = "$CONVEYOR_FOREMAN_SESSION_PID" ] && waiter_matches "$pid" && ! held "$pid"; then return 0; fi
+  if read -r pid owner parent 2>/dev/null < "$FD/orca-relay.pid" && [ "$owner" = "$sid" ] &&
+    [ "$parent" = "$CONVEYOR_FOREMAN_SESSION_PID" ] && [[ $pid =~ ^[1-9][0-9]*$ ]] &&
+    [[ $(ps -ww -o args= -p "$pid" 2>/dev/null) == *"/hooks/orca-relay.sh "* ]]; then return 0; fi
+  # The relay inherits claim.lock until its PID is visible to the next hook.
+  trap - EXIT
+  p_execsid bash "$here/../../hooks/orca-relay.sh" "$sid" </dev/null >/dev/null 2>&1 &
+)
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
 
 # A Stop waiter relays its own wakes. A held waiter leaves them for this hook.
