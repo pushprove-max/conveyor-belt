@@ -50,6 +50,13 @@ test('Stop excludes cards kept running and stale or summary-only blocks cannot s
   assert.deepEqual(Array.from(view.needs.filter(c => c.actionable), c => c.issue), [3]);
 });
 
+test('a merged or malformed landing PR must not offer a merge', () => {
+  const merge = landingPr => window.UNITS.read({ board: { data: { repo: 'one', landingPr } } }).mergePr;
+  assert.equal(merge({ number: 12, merged: true }), null);
+  assert.equal(merge({ number: '12' }), null);
+  assert.equal(merge({ number: 12 }), 12);
+});
+
 test('a missing project cannot steer the primary record and a live push cannot start twice', () => {
   const data = { repo: 'one', control: { mode: 'pause' }, unpushed: [{}], pushing: {}, queue: null };
   const panels = { board: { data } };

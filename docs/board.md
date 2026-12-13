@@ -30,7 +30,9 @@ Test, Land and Push. **Belt** shows each open card and marks steps that have run
 In card titles and section headings, the pane shows text between backticks as code.
 Choose **Ready** or **Wait** to see Pick order. You can undo Pause or resume a paused project and undo that.
 You cannot undo Resume on a stopped project. To push now, press **Push**
-twice within five seconds. The pane reads `data.js` every 15 seconds if the live feed stops.
+twice within five seconds. When a landing pull request is open, **Merge PR #\<number\>** appears beside **Push**.
+To merge it, press that button, then **Confirm merge** within five seconds.
+The pane reads `data.js` every 15 seconds if the live feed stops.
 
 On the actions tab, press **p** to pause or resume the selected project and **a** for all projects.
 Press **s** to stop. Check how many cards will return to the queue. If the count changes, confirm again.

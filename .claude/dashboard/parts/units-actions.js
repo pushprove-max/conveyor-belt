@@ -6,6 +6,7 @@
   const defs = new Map();
   const notice = document.querySelector('#notice');
   const pause = document.querySelector('#pause'), push = document.querySelector('#dock [data-act="push-now"]');
+  const merge = document.querySelector('#dock [data-act="merge-pr"]');
   let view, busy, armed, timer, hide, drawer;
   function refresh() {
     pause.textContent = view?.action === 'resume' ? '▶ Resume' : '⏸ Pause';
@@ -14,10 +15,18 @@
     const confirm = armed && armed.token === push.dataset.token;
     push.classList.toggle('armed', confirm);
     push.textContent = confirm ? 'Confirm push' : '↑ Push (' + (view?.pending ?? '—') + ')';
+    refreshMerge();
     for (const b of document.querySelectorAll('main .cbtn')) {
       b.disabled = busy || !defs.has(b.dataset.act);
       b.classList.toggle('armed', armed?.token === b.dataset.token);
     }
+  }
+  function refreshMerge() {
+    merge.hidden = !view?.mergePr;
+    merge.disabled = merge.hidden || busy || !defs.has('merge-pr');
+    const confirm = !merge.hidden && armed?.token === merge.dataset.token;
+    merge.classList.toggle('armed', confirm);
+    if (!merge.hidden) merge.textContent = confirm ? 'Confirm merge' : 'Merge PR #' + view.mergePr;
   }
   function disarm() {
     window.clearTimeout(timer);
@@ -115,6 +124,7 @@
       if (view) {
         bind(pause, view.repo, view.action, view.action);
         bind(push, view.repo, 'push-now', 'Push now', [], null, view.pending);
+        if (view.mergePr) bind(merge, view.repo, 'merge-pr', 'Merge PR', [String(view.mergePr)]);
       }
       refresh();
     }
@@ -192,8 +202,7 @@
     if (v.canPush) pushes.append(act('push-now', 'Push now', [], v.pending));
     out.append(line('stack', pushes));
     if (suite) out.append(line('stack', line('inline controls spread', act('full-test', 'Run full test suite'), dim(v.suiteResult))));
-    const pr = board.landingPr;
-    if (pr?.number && !pr.merged) out.append(line('stack', act('merge-pr', 'Merge the pull request', [String(pr.number)])));
+    if (v.mergePr) out.append(line('stack', act('merge-pr', 'Merge the pull request', [String(v.mergePr)])));
     const { VERSION, notAbove, skipOf } = window.DASH_RELEASE_SKIP;
     const skip = skipOf(board.releaseRun, '', release?.tag);
     if (skip && !skip.why) out.append(line('stack', act('release-skip', 'Release without tests', [skip.version])));

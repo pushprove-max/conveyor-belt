@@ -126,6 +126,26 @@ test('/units guards the current target and count, and reopens evidence without s
     press('a');
     await check('resume', [], null);
     await twice('Merge the pull request g', 'g', 'merge-pr', ['12']);
+    // A new landing PR must not inherit the previous dock confirmation or replace Push.
+    const merge = $('#dock [data-act="merge-pr"]');
+    merge.click();
+    board.data.landingPr = { number: 3415 };
+    update();
+    assert.equal(merge.hidden, false);
+    assert.equal(merge.textContent, 'Merge PR #3415');
+    const push = merge.previousElementSibling;
+    assert.equal(push.hidden, false);
+    assert.match(push.textContent, /^↑ Push/);
+    merge.click();
+    assert.equal(posts.length, 0);
+    assert.equal(merge.textContent, 'Confirm merge');
+    merge.click();
+    await check('merge-pr', ['3415']);
+    assert.equal($('#notice').textContent, 'sample · merge-pr accepted');
+    board.data.landingPr = null;
+    update();
+    assert.equal(merge.hidden, true);
+    assert.equal(merge.disabled, true);
     await twice('Release without tests', null, 'release-run', ['skip', '1.32.0']);
     $('.tab[data-tab=needs]').click();
     $('.need-head').click();

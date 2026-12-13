@@ -203,13 +203,14 @@
       spend: figure(todayUsd, '$'),
     };
   }
-  function dock({ control, unpushed, pushing, fullTest }) {
+  function dock({ control, unpushed, pushing, fullTest, landingPr }) {
     const mode = control?.mode;
     const pending = unpushed?.length;
     const running = fullTest?.running;
     const last = fullTest?.last, elapsed = seconds(last?.ended);
     return {
       mode, pending,
+      mergePr: Number.isInteger(landingPr?.number) && !landingPr.merged ? landingPr.number : null,
       suiteResult: Number.isFinite(elapsed) && last.state ? last.state + ' ' + duration(elapsed) + ' ago' : '',
       canPush: !!pending && (!pushing || pushing.stale === true) && !(running && typeof running === 'object'),
       action: mode === 'run' ? 'pause' : ['pause', 'stop'].includes(mode) ? 'resume' : null,
