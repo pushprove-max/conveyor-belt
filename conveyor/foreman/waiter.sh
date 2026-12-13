@@ -13,8 +13,8 @@
 # --check is every other hook of the Foreman session (UserPromptSubmit, PostToolUse): when nothing holds waiter.lock
 # (the waiter died, or its hook was ended at its timeout) it starts a --held waiter; when a waiter runs it does
 # nothing. shim.sh ends that hook before this runs when it can tell at once that it has nothing to do (waitercheck),
-# from marks.sh's MARKS. Every waiter ends when the session's process has gone (the nearest process
-# above the hook that is no shell; CONVEYOR_FOREMAN_SESSION_PID in tests): it checks at each look, and again before
+# from marks.sh's MARKS. Every waiter ends when the session's process has gone (lib.sh session_pid,
+# CONVEYOR_FOREMAN_SESSION_PID in tests): it checks at each look, and again before
 # and after it relays a wake, so a wake it could not relay stays in pending. A session that goes on in a new process runs its hooks from that
 # one: a stop or hook that finds waiter.lock held by a waiter of another process that has ended takes over (stops it,
 # then takes the lock), as that waiter would hold the lock and relay its wakes to no one. A session that goes on in
@@ -356,12 +356,20 @@ stop_all() {
   stop_groups "${PID[@]}"
   wait "${PID[@]}" 2>/dev/null; rm -f "$ACK" "$FD/watchers.pid"
 }
-# live: returns when the session's process is alive; else the waiter ends here, its watchers stopped and the lock
-# freed, with nothing relayed.
+# live: returns 0 while the host lives and, for interactive agy, the chat stays open and holds the Foreman role.
+# Otherwise the waiter stops its watchers and exits, freeing the lock without relaying a wake.
 # fnclash: allow live: waiter.sh is the Foreman's hook script, run as its own process, never sourced beside views.sh's live()
 live() {
-  kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null && return 0
-  why="the session's process $CONVEYOR_FOREMAN_SESSION_PID has ended"; stop_all; exit 0
+  if ! kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null; then
+    why="the session's process $CONVEYOR_FOREMAN_SESSION_PID has ended"
+  elif [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ] && ! foreman "$SID"; then
+    why="the session no longer holds the Foreman role"
+  else
+    agy_chat_closed || return 0
+    why="the Orca chat has closed"
+  fi
+  stop_all
+  exit 0
 }
 onterm() {
   kill "${sp:-}" 2>/dev/null; why="it was stopped (a claim, a stop that took over, or the end of its hook)"; stop_all; reviver; exit 0

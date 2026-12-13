@@ -26,6 +26,7 @@ hook=$(jq -c '{session_id:.conversationId, cwd, transcript_path:.transcriptPath,
   prompt:.lastUserInput, tool_name:"Bash", tool_use_id:.toolCall.id, tool_input:{command:.toolCall.args.CommandLine},
   tool_response:.toolResponse}' <<<"$input") || pass
 [ -n "$hook" ] || pass
+export CONVEYOR_INTERACTIVE_CLI=agy
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
 idle=$FD/agy-idle
 holder="$CONVEYOR_FOREMAN_SESSION_PID ${sid:?}"

@@ -147,6 +147,8 @@ check commands that file issues and deliver wakes. While the session is idle, Co
 `agy --conversation <id> --print` to send the wake to the same conversation. During a turn or
 while you answer a picker, the wake waits for the turn to end or for your next prompt.
 Interactive Antigravity subagents leave the Foreman role with their parent session.
+In an Orca chat, the watchers keep running if `agy` restarts while idle. They stop when you close the last tab for
+that chat, quit Orca or give up the Foreman role. In a terminal, they stop when you quit `agy`.
 The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
 
 When the background waiter queues a wake for your next prompt, Conveyor can show a desktop

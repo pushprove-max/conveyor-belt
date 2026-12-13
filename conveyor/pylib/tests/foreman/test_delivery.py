@@ -4,6 +4,7 @@ import io
 import json
 import os
 import select
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -291,6 +292,45 @@ fi
         self.assertEqual(hook("Stop", stop_hook_active=False), {})
         self.assertTrue(common.pending_put("next prompt\n"))
         self.assertIn("next prompt", hook("UserPromptSubmit", prompt="hello")["hookSpecificOutput"]["additionalContext"])
+
+    def test_antigravity_worker_restart(self):
+        """An idle agy restart killed the waiter and its watchers before the next prompt."""
+        self.interactive_engine()
+        launcher, error = common_claim.agy_hook_launcher()
+        self.assertFalse(error)
+        Path(common.FD).mkdir()
+        Path(common.MARK).write_text("s1\n")
+        worker = Path(self.t, "agy")
+        shutil.copy("/bin/sh", worker)
+        ready = Path(self.t, "ready")
+        os.mkfifo(ready)
+        fd = os.open(ready, os.O_RDWR | os.O_NONBLOCK)
+        self.addCleanup(os.close, fd)
+        os.environ["CONVEYOR_FOREMAN_WATCHERS"] = 'echo "$$ $CONVEYOR_FOREMAN_SESSION_PID" > "$HOME/ready"; exec sleep 120'
+        record = Path(common.FD, "waiter.pid")
+
+        # Only separate workers exercise the installed hook's parent walk across process exit.
+        def invoke(event="PostToolUse", sid="s1"):
+            subprocess.run([worker, "-c", '"$0" "$1"; exit $?', launcher, event], check=True,
+                           input=json.dumps({"conversationId": sid, "cwd": common.CONVEYOR_MAIN}),
+                           cwd=self.t, text=True, timeout=10)
+            return record.read_text().splitlines()[0].split()
+
+        first = invoke()
+        pid, _, host, sid = first
+        self.assertEqual((host, sid), (str(os.getpid()), "s1"))
+        self.assertTrue(select.select([fd], [], [], 5)[0])
+        watcher, parent = os.read(fd, 128).decode().split()
+        self.assertEqual(parent, host)
+        self.assertEqual(invoke(), first)
+        for child in (pid, watcher):
+            self.assertEqual(os.getsid(int(child)), int(child))
+        # A sibling tab shares the host but must still reach the Take-Over picker.
+        invoke("SessionStart", "fresh")
+        self.assertEqual(Path(common.FD, "started").read_text().strip(), "fresh")
+        Path(common.MARK).write_text("s2\n")
+        self.assertTrue(common_claim._free(common.FD + "/waiter.lock", 5))
+        self.assertFalse(Path(common.FD, "watchers.pid").exists())
 
     def test_interactive_antigravity(self):
         """Interactive hooks missed filing checks and left wakes queued after the waiter started."""
