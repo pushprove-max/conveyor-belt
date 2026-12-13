@@ -596,6 +596,30 @@ run
 grep -qF -- ' · No built-in price for claude-new-9: ' "$b" || fail "a stale priceFiled took out the note widgetshop still gives open from $b: $(cat "$b")"
 ) & started pricenotes
 
+# A failed watcher must not hide a listening waiter, and a claimed session alone is not a live waiter.
+( fresh foremen
+live=$OUT/foremen/sample
+down=$OUT/foremen/widgetshop
+mkdir -p "$live" "$down"
+echo "fm-cli-one $NOWISO" > "$live/session"
+echo "42 abc123 41 fm-cli-one" > "$live/waiter.pid"
+echo watch-limit.sh > "$live/watchers.down"
+echo "other $NOWISO" > "$down/session"
+stub ps 'case "$1" in
+  -A) echo "42 41 bash /conveyor/foreman/waiter.sh"
+      echo "43 42 python3 -m pylib.foreman.watch_conveyor" ;;
+  *) echo "bash /conveyor/foreman/waiter.sh" ;;
+esac'
+answer "$(snap '{}')" "$P_URL" 0 "$(snap '{}')" "$C_URL" 0
+run
+q '.panels.machine.data.foremen | map(select(.projects == ["sample"])) | first |
+  .session == "fm-cli-one" and .waiter == {pid:42, commit:"abc123", running:true, state:"listening"} and
+  .watchers == [{name:"conveyor",state:"up"},{name:"limit",state:"down"},{name:"alerts",state:"starting"}]' "lost the listening terminal waiter or its watcher states"
+q '.panels.machine.data.foremen | map(select(.projects == ["widgetshop"])) | first |
+  .session == "other" and .waiter.running == false and .waiter.pid == null and .waiter.commit == null and
+  (.waiter.state | startswith("down: ")) and (.watchers | length == 4 and all(.state == "down"))' "a session without a waiter must show all watchers down"
+) & started foremen
+
 # --- --older (#251): the older runs and test edits of one test file, which data.js no longer carries: the named
 # record's `conveyor.sh history test <file>` in one host command, each run with its card's issue link as the Tests
 # part's runs have (#217: an older run with no link had no issue on the Timeline). Bugs: another record was asked; the

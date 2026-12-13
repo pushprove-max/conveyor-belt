@@ -64,6 +64,8 @@ class Delivery(Base):
             self.assertFalse(start.running(sid))
 
     def interactive_engine(self):
+        for key in ("ORCA_CLI_COMMAND", "ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE"):
+            os.environ.pop(key, None)
         os.environ.update(HOME=self.t, CLAUDE_CONFIG_DIR=self.t, CONVEYOR_FOREMAN_DIR=common.FD,
                           CLAUDE_PLUGIN_OPTION_boardAutoOpen="false")
         for key in ("CONVEYOR_FOREMAN_SESSION_PID", "CONVEYOR_CARD", "CONVEYOR_LANE"):
@@ -115,9 +117,82 @@ class Delivery(Base):
         pid, _, parent, sid = Path(common.FD, "waiter.pid").read_text().splitlines()[0].split()
         self.assertEqual((parent, sid), (str(os.getpid()), "ses_one"))
         self.assertTrue(common_claim.waiter_matches(pid))
+        self.assertIn("--held", common._out(["ps", "-ww", "-o", "args=", "-p", pid]))
         self.assertTrue(common.pending_put("wake up\n"))
         self.assertEqual(hook("drain"), "wake up\n")
         self.assertEqual(hook("drain"), "")
+
+    def orca(self, chat, fail=False):
+        self.interactive_engine()
+        self.assertTrue(common.pending_put("wake up\n"))
+        Path(common.MARK).write_text("ses_one\n")
+        relay = Path(common.FD, "orca-relay.pid")
+        relay.write_text(f"{os.getpid()} ses_one {os.getpid()}\n")
+        bridge = Path(common.FHERE).parents[1] / "hooks/opencode-hook.sh"
+        payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN, "session_pid": os.getpid()})
+        cli = Path(self.t, "orca")
+        cli.write_text("""#!/bin/bash
+printf '%s\\n' "$@" >> "$HOME/calls"
+if [ "$1" = agent ]; then
+  echo "${ORCA_AGENT_SESSION_ID+x}${ORCA_AGENT_SESSION_SPAWN_TOKEN+x}${ORCA_STRUCTURED_SESSION+x}" >> "$HOME/env"
+else
+  echo "${ORCA_TERMINAL_HANDLE+x}" >> "$HOME/env"
+fi
+exit "$RESULT"
+""")
+        cli.chmod(0o755)
+        # A virtual retry clock signals the restart boundary after delivery or requeue.
+        clock = Path(self.t, "sleep")
+        clock.write_text("""#!/bin/bash
+if read -r relay _ < "$HOME/fd/orca-relay.pid" && [ "$PPID" = "$relay" ]; then
+  echo "$1" >> "$HOME/delays"
+  if [ "$1" = 2 ]; then
+    : > "$HOME/fd/session"
+    echo done > "$HOME/done"
+  fi
+else
+  exec /bin/sleep "$@"
+fi
+""")
+        clock.chmod(0o755)
+        os.environ.update(ORCA_CLI_COMMAND=str(cli), ORCA_TERMINAL_HANDLE="term", RESULT=str(int(fail)),
+                          PATH=self.t + os.pathsep + os.environ["PATH"])
+        if chat:
+            os.environ.update(ORCA_AGENT_SESSION_ID="chat", ORCA_AGENT_SESSION_SPAWN_TOKEN="token",
+                              ORCA_STRUCTURED_SESSION="1")
+        done = Path(self.t, "done")
+        os.mkfifo(done)
+        fd = os.open(done, os.O_RDWR | os.O_NONBLOCK)
+        self.addCleanup(os.close, fd)
+        # Only a separate hook proves the relay releases the chat's pipes and survives repeated checks.
+        for _ in range(2):
+            self.assertEqual(subprocess.check_output(["bash", bridge, "check"], input=payload,
+                                                     text=True, timeout=10), "")
+        self.assertTrue(select.select([fd], [], [], 15)[0])
+        # A takeover before restart must not replay a delivered wake or duplicate a requeue.
+        delivery.transfer()
+        self.assertEqual(len(list(self.pending.glob("*.wake"))), 1 if fail else 0)
+        pid, sid, parent = relay.read_text().split()
+        self.assertNotEqual(pid, parent)
+        self.assertEqual((sid, parent), ("ses_one", str(os.getpid())))
+        self.assertEqual(Path(self.t, "delays").read_text().split(), ["5", "5", "2"] if fail else ["2"])
+        self.assertEqual(Path(self.t, "env").read_text(), "\n" * (3 if fail else 1))
+        return Path(self.t, "calls").read_text().splitlines()
+
+    def test_orca_chat(self):
+        """Chat takes precedence over a terminal handle and repeated hooks send only once."""
+        self.assertEqual(self.orca(True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"])
+
+    def test_orca_terminal(self):
+        """A terminal without a chat ID must receive the wake without another prompt."""
+        self.assertEqual(self.orca(False), ["orchestration", "send", "--to", "term", "--subject",
+                                           "Conveyor wake", "--body", "wake up", "--json"])
+
+    def test_orca_requeue(self):
+        """A failed send must not lose the wake the waiter removed from pending."""
+        self.assertEqual(self.orca(True, fail=True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"] * 3)
+        wake, = self.pending.glob("orca-relay-*.wake")
+        self.assertEqual(wake.read_text(), "wake up\n")
 
     def test_interactive_codex(self):
         """Codex lost claims, filing refusals and held wakes without a synchronous bridge."""
@@ -159,12 +234,22 @@ class Delivery(Base):
         self.assertFalse(error)
 
         # Only the installed command exercises stdin dispatch and the waiter's parent after the hook exits.
-        def hook(event, **fields):
-            payload = dict(conversationId="s1", cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
+        def hook(event, sid="s1", root="", **fields):
+            payload = dict(conversationId=sid, cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
+                                                      env=dict(os.environ, ANTIGRAVITY_ROOT_CONVERSATION_ID=root),
                                                       cwd=self.t, text=True, timeout=30))
 
-        self.assertIn("Foreman", hook("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"])
+        start_reply = hook("SessionStart", root="s1", rootConversationId="s1")
+        self.assertIn("Foreman", start_reply["injectSteps"][0]["systemMessage"]["systemMessage"])
+        # A child could take the parent's role or receive a Take-Over prompt.
+        mark = Path(common.MARK).read_bytes()
+        for signal in ({"root": "s1"}, {"parentConversationId": "s1"}, {"rootConversationId": "s1"}):
+            for event in ("SessionStart", "PreInvocation"):
+                with self.subTest(event=event, signal=signal):
+                    reply = hook(event, sid="child", invocationNum=0, lastUserInput="you are the foreman", **signal)
+                    self.assertEqual(reply, {})
+                    self.assertEqual(Path(common.MARK).read_bytes(), mark)
         self.assertEqual(hook("PreInvocation", invocationNum=1), {})
         self.assertIn("injectSteps", hook("PreInvocation", invocationNum=0, lastUserInput="Take on the Foreman role!"))
         tool = {"name": "run_command", "id": "one", "args": {"CommandLine": "gh issue create --body text"}}
@@ -184,6 +269,21 @@ class Delivery(Base):
         self.assertTrue(common.pending_put("next prompt\n"))
         prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
         self.assertIn("next prompt", prompt["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+        # Without child metadata a second conversation could steal the role or get the Take-Over picker.
+        started = Path(common.FD, "started")
+        mark = Path(common.MARK).read_bytes()
+        self.assertEqual(hook("SessionStart", sid="child"), {})
+        self.assertEqual(Path(common.MARK).read_bytes(), mark)
+        self.assertEqual(started.read_text().strip(), "s1")
+        # A different process and a stale waiter must still reach Foreman startup.
+        with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_SESSION_PID=str(os.getppid())):
+            hook("SessionStart", sid="fresh")
+        self.assertEqual(started.read_text().strip(), "fresh")
+        self.assertEqual(common_claim._waiter_stop(""), 0)
+        Path(common.FD, "waiter.pid").write_text(f"{pid} x {parent} s1\n")
+        hook("SessionStart", sid="restart")
+        self.assertEqual(started.read_text().strip(), "restart")
 
     def test_interactive_waiter_owns_delivery(self):
         """A synchronous Stop must not take the pending wake of a live non-held waiter."""

@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Plan stepper's stage rules (parts/ct-shell-rules.js, window.CT_SHELL.planStages), called with plain data: which
-// stages are done and open from the saved artifacts alone, and the stage shown for the one asked for; and the brief a
-// record picked in Start plan fills in (CT_SHELL.planRecords).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
-import { pin as mkPin, undoInFlight } from './dashboard-logic.plan-helpers.mjs';
 
 const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
 const ctx = { window: { DASH_BENCH_PAGES: [] } };  // the Benchmarks views come from panels/index.js, loaded before it
@@ -20,81 +16,9 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-review.js', 
 // Stage 2's rules (parts/plan-decisions.js, window.PLAN_DEC), whose decisionsOf names the Board passes to linksOf.
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-decisions.js', import.meta.url), 'utf8'), rvCtx);
 const RV = rvCtx.window.PLAN_REVIEW;
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-preview.js', import.meta.url), 'utf8'), rvCtx);
-test('mockup activity starts at the first read and ends at the first visible page', () => {
-  const plan = { cli: 'claude', live: { kind: 'mockup', alive: true, streams: true, activity: { reads: 0, files: [] } } };
-  const lines = rvCtx.window.PLAN_PREVIEW.lines;
-  assert.equal(lines(plan).length, 0);
-  plan.live.activity = { reads: 1, files: ['a.txt'] };
-  assert.equal(lines(plan)[0], 'The planner has read 1 file. Last: a.txt');
-  assert.equal(lines(plan, 1).length, 0);
-});
 // Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
 const plain = (x) => JSON.parse(JSON.stringify(x));
-const ARTS = ['plan', 'decision', 'mockup', 'review', 'filed'];  // the artifact of stages 1 to 5, in order
-
-// Bug it catches: a stage marked done or opened from the stage asked for rather than from the saved artifacts, or a
-// stage opened while one before it has no artifact (a later artifact saved past a gap).
-test('planStages: each stage opens only once every earlier stage has its artifact', () => {
-  for (let k = 0; k <= ARTS.length; k += 1) {
-    const saved = Object.fromEntries(ARTS.slice(0, k).map((a) => [a, true]));
-    const r = plain(CT.planStages(saved, 5));
-    // Stage 4 (i 3) opens with the decisions saved (k 2) too: Review plan drafts a plan that needs no mockup.
-    assert.deepEqual(r.stages.map((s) => [s.n, s.done, s.open]),
-      ARTS.map((_, i) => [i + 1, i < k, i <= k || (i === 3 && k >= 2)]), `the first ${k} artifacts saved`);
-    assert.equal(r.met, k, `met with the first ${k} artifacts saved`);
-  }
-  const gap = plain(CT.planStages({ plan: true, decision: true, review: true, filed: true }, 5));
-  assert.deepEqual(gap.stages.map((s) => s.open), [true, true, true, true, false], 'a saved review and filing do not open stage 5 with no mockup');
-  assert.deepEqual(gap.stages.map((s) => s.done), [true, true, false, true, true]);
-  // Past the gap: stage 4 is shown, not stage 5 from the 4 artifacts saved; met counts each saved artifact, not only the
-  // 2 before the gap.
-  assert.equal(gap.at, 4, 'stage 5 asked for past a missing mockup shows stage 4');
-  assert.equal(gap.met, 4, 'met counts the saved review and filing past the gap');
-  assert.equal(plain(CT.planStages({ plan: 'true' }, 5)).stages[1].open, false, 'only true is a saved artifact');
-});
-
-// Bug it catches: a saved mockup v1 that could not open in the Mockup lab while D-02 had no pick (stage 3 cut to 2),
-// or a saved mockup that opens stage 4 past an open decision.
-test('planStages: a saved mockup opens stage 3 while a decision has no pick, and nothing past it', () => {
-  const r = plain(CT.planStages({ plan: true, decision: false, mockup: true, review: true }, 5));
-  assert.deepEqual(r.stages.map((s) => s.open), [true, true, true, false, false]);
-  assert.equal(r.at, 3, 'stage 5 asked for shows stage 3, not stage 2');
-});
-
-// Issue 3241, W3. Bug it catches: a plan with each decision picked and no mockup (none needed) kept Review plan shut,
-// as stage 4 opened only on the Mockup lab tick, which such a plan gets only from a draft that Review plan starts.
-test('planStages: picked decisions with no mockup open Review plan, and File held issues stays shut', () => {
-  const rec = { id: '0123456789ab', saved: { decision: true, mockup: false, review: false, filed: false }, filing: null };
-  const r = plain(CT.planStages(CT.planSaved(rec), 4));
-  assert.deepEqual(r.stages.map((s) => s.open), [true, true, true, true, false]);
-  assert.equal(r.at, 4, 'stage 4 asked for is shown, not cut to stage 3');
-  assert.equal(CT.planStages(CT.planSaved({ ...rec, saved: { ...rec.saved, decision: false } }), 4).at, 2, 'a decision with no pick still shuts stages 3 and 4');
-});
-
-// Bug it catches: a draft's stored batch could not be seen while its review ran or after the review failed, as stage 5
-// opened only on a review that passed, so the chat's Issues draft link was plain text.
-test('planStages: a stored batch opens stage 5 before its review passes', () => {
-  const r = plain(CT.planStages({ plan: true, decision: true, mockup: true, review: false, batch: true }, 5));
-  assert.deepEqual(r.stages.map((s) => [s.done, s.open]), [[true, true], [true, true], [true, true], [false, true], [false, true]]);
-  assert.equal(r.at, 5, 'stage 5 asked for is shown, not cut to stage 4');
-});
-
-// Bug it catches: the stepper shows a stage past the last open one (its way forward not shut), or an invalid stage
-// number (0, 6, a fraction, a string) opens some stage other than 1.
-test('planStages: a stage past the last open is cut back to it, an invalid stage number is 1', () => {
-  const two = { plan: true, decision: true };  // stages 1 to 4 open
-  assert.deepEqual([1, 2, 3, 4, 5].map((n) => CT.planStages(two, n).at), [1, 2, 3, 4, 4]);
-  assert.equal(CT.planStages({}, 5).at, 1, 'nothing saved: only stage 1 is open');
-  const all = Object.fromEntries(ARTS.map((a) => [a, true]));
-  [0, -1, 6, 2.5, '3', 'x', null, undefined, NaN].forEach((n) => assert.equal(CT.planStages(all, n).at, 1, `stage ${String(n)}`));
-});
-
-test('a live run replaces only its own stage count and cancels conflicting confirmations even at the same revision', () => {
-  for (const [kind, n] of [['start', 1], ['chat', 2], ['mockup', 3], ['review', 4]]) {
-    const stages = CT.planStages({}, 1).stages;
-    assert.deepEqual(plain(stages.filter((s) => CT.planStepLine(s, 1, { kind }).count === 'running').map((s) => s.n)), [n]);
-  }
+test('a live run cancels conflicting confirmations even at the same revision', () => {
   const p = { id: '0123456789ab', planRev: 1, live: { kind: 'mockup' } };
   const rev = CT.planRevOf([p], p.id);
   assert.equal(CT.planArmedLive({ id: p.id, rev, act: 'review' }, [p]), null);
@@ -110,30 +34,6 @@ test('a live run replaces only its own stage count and cancels conflicting confi
   assert.equal(CT.planRetryOnly({ ...dead, planusd: 1, spent: 1 }, 2), false);
   assert.equal(CT.planArmedLive(retry, [{ ...dead, run: 3, live: { ...dead.live, run: 3 } }]), null);
   assert.equal(CT.planArmedLive(retry, [{ ...dead, live: { ...dead.live, kind: 'review' } }]), null);
-});
-
-// Bug it catches: a stage button with its fixed line in place of the plan's counts, a tick on the stage in view or on
-// a stage not done, or counts with no plan open.
-test('planStepLine: each stage\'s count line from the plan\'s counts, and a tick only on a done stage out of view', () => {
-  const st = plain(CT.planStages(Object.fromEntries(ARTS.map((a) => [a, true])), 3).stages);
-  const c = { spend: '$1.62', decided: 1, decisions: 3, version: 'v2', pins: 4, review: '1 P0', findings: 5, open: 2, issues: 7 };
-  assert.deepEqual(st.map((s) => plain(CT.planStepLine(s, 3, c))), [{ num: '✓', count: '$1.62', line: 'Brief and seats' },
-    { num: '✓', count: '1/3', line: '1/3 decided' }, { num: '3', count: 'v2', line: 'v2 · 4 open pins' },
-    { num: '✓', count: '1 P0', line: '5 findings · 2 open' }, { num: '✓', count: '7 issues', line: '7 issues' }]);
-  assert.equal(CT.planStepLine(st[2], 3, { ...c, version: '' }).count, 'Optional');
-  const none = plain(CT.planStages({}, 1).stages);
-  assert.deepEqual(none.map((s) => plain(CT.planStepLine(s, 1, null))), plain(CT.PLAN_STAGES).map(([n, , line]) => ({ num: String(n), line })), 'no plan: each stage\'s own line, no tick');
-});
-
-// Bug it catches (B13): the File stage button of a refused batch, whose count is not known (issues null), says
-// "0 issues" or "null issues" in place of saying the batch is refused.
-test('planStepLine: a refused batch (issues null) says Batch refused, not a count', () => {
-  const s5 = plain(CT.planStages(Object.fromEntries(ARTS.map((a) => [a, true])), 5).stages).find((s) => s.n === 5);
-  const c = { decided: 1, decisions: 3, version: 'v2', pins: 4, findings: 5, open: 2, issues: null };
-  assert.equal(CT.planStepLine(s5, 5, c).count, 'Batch refused');
-  assert.equal(CT.planStepLine(s5, 5, c).line, 'Batch refused');
-  assert.equal(CT.planStepLine(s5, 5, { ...c, issues: 0 }).count, 'No draft');
-  assert.equal(CT.planStepLine(s5, 5, { ...c, issues: 0 }).line, '0 issues', 'an empty batch that is known keeps its count');
 });
 
 test('Duplicate leaves room for the suffix without splitting a Unicode character', () => {
@@ -260,28 +160,17 @@ test('plan review: the review runs all reviewer rows from the draft in order', (
 });
 
 // Bug it catches: a family chip that calls an unknown model the planner's family (or another), against the rule of
-// the mockup's M539-554; a source badge counted from no list, or a cap sent that `plan start --usd` refuses.
-test('planFamily, planSourceBadge and planCap: the chips and the cap of Start plan', () => {
+// the mockup's M539-554, or a cap sent that `plan start --usd` refuses.
+test('planFamily marks unknown models and planCap rejects invalid caps', () => {
   const claude = { cli: 'claude', model: 'claude-opus-5-5' };
   assert.equal(CT.planFamily(claude, { cli: 'claude', model: 'claude-sonnet-5-5' }).text, 'Same family');
   assert.equal(CT.planFamily(claude, { cli: 'codex', model: 'gpt-6.1-sol' }).text, 'Other family');
   assert.equal(CT.planFamily(claude, { cli: 'opencode', model: 'acme/anthropic-claude-4' }).text, 'Same family', 'an OpenCode model by its name');
   assert.equal(CT.planFamily(claude, { cli: 'opencode', model: 'acme/coder-9' }).text, 'Unknown family');
   assert.equal(CT.planFamily(claude, null).text, 'Unknown family', 'a row with no seat yet');
-  assert.deepEqual(['prompt', 'issue', 'report', 'note'].map((k) => CT.planSourceBadge(k, [1, 2])), ['Empty brief', '2 open', '2 reports', '2 items']);
-  assert.equal(CT.planSourceBadge('issue', null), 'not read', 'a list not read is no count of 0');
   assert.deepEqual(plain(CT.planCap(' ')), { usd: null });
   assert.deepEqual(plain(CT.planCap('7.5')), { usd: 7.5 });
   ['0', '-1', '1e3', '1234567', '1.1234567', 'abc'].forEach((t) => assert.match(CT.planCap(t).error, /budget cap/i, t));
-});
-
-// Bug it catches: a grounding chip or step 1 in the wrong tone for the plan's `ground` (M1791, M1825), or a value the
-// engine never writes (a stale or hand-edited record) shown as a state of its own in place of pending.
-test('planGround: the tone of the grounding chip and of step 1 for each `ground`', () => {
-  assert.deepEqual(['pending', 'running', 'complete', 'failed'].map((g) => plain(CT.planGround(g))), [
-    { state: 'pending', tone: 'quiet', step: 'quiet' }, { state: 'running', tone: 'info', step: 'info' },
-    { state: 'complete', tone: 'ok', step: 'quiet' }, { state: 'failed', tone: 'bad', step: 'quiet' }]);
-  [undefined, null, '', 'toString', 'grounding'].forEach((g) => assert.equal(CT.planGround(g).state, 'pending', String(g)));
 });
 
 // Bug it catches: Review plan sent an OpenCode seat picked from the model menu as its bare provider/model, which
@@ -303,9 +192,9 @@ test('plan review: a finding links to the decision saved as the name its quote\'
   const dec = (id) => ({ id, title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] });
   const decs = D.decisionsOf({ decisions: [dec('D-01'), dec('d1')], decisionNames: ['d1', 'other'] }), ids = decs.list.map((d) => d.id);
   const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/d1', anchor: 'Files', match: '' }] };
-  assert.deepEqual(plain(RV.linksOf(f, ids, [], decs.names).decisions), ['D-01']);
+  assert.deepEqual(plain(RV.linksOf(f, ids, decs.names).decisions), ['D-01']);
   // (3) With no name map, linksOf took each name as an id and linked decision/d1 to d1: it now refuses the call.
-  assert.throws(() => RV.linksOf(f, ids, []), /names must be decisionsOf's name map/);
+  assert.throws(() => RV.linksOf(f, ids), /names must be decisionsOf's name map/);
 });
 
 // Bug it catches (issue 3223): the Decisions rail marked a decision revisit for an accepted finding though its text
@@ -335,8 +224,8 @@ test('moreUsd: the mean usd of the planner lines that have one; null with none',
 test('plan review: a quote\'s artifact name links only on a round of the plan\'s planRev now', () => {
   const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/d1', anchor: 'Files', match: '' }] };
   const names = new Map([['d1', 'D-02']]), r = { n: 1, rev: 3 };
-  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(names, r, 4)).decisions), [], 'an older round links no name');
-  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(names, r, 3)).decisions), ['D-02'], 'the round of planRev now does');
+  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], RV.liveNames(names, r, 4)).decisions), [], 'an older round links no name');
+  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], RV.liveNames(names, r, 3)).decisions), ['D-02'], 'the round of planRev now does');
 });
 
 // Bug it catches: a second finding accepted in a round: the first accept `plan decide` records marks the round stale,
@@ -348,34 +237,9 @@ test('plan review: a round takes one accept', () => {
   assert.ok(RV.decideOf({ ...r, findings: [{ id: 'F1', disposition: null }, r.findings[1]] }, r.findings[1], 'accept').body, 'F1 reopened: F2 may be accepted in its place');
 });
 
-// Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a
-// worktree of main with no GitHub token and no report, cannot read; the queue latency report's brief left out that it
-// found a way to cut snapshot latency on 500-issue repos.
-test('planRecords: an issue\'s brief carries its lead, a report\'s what it found', () => {
-  const rules = { repo: 'b', open: { issues: [{ issue: 7, title: 'Slow scan', lead: ' Scan only new commits. ' }] },
-    researchReports: [{ path: 'reports/2026-12-05/queue.md', title: 'Queue latency', found: 'Reduce queue snapshot latency on 500-issue repos.' }] };
-  assert.equal(CT.planRecords('issue', { rules }, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
-  assert.equal(CT.planRecords('report', { rules }, 'b')[0].brief,
-    'Plan from research report reports/2026-12-05/queue.md: Queue latency\n\nIt found: Reduce queue snapshot latency on 500-issue repos.');
-});
-
-// Bug it catches: a saved message of a run the page started (whose lines the chat has) shown again, the owner's and
-// the planner's turns swapped, or a line of another shape (no run, another role, no text) drawn as a message.
-test('planTalk: the saved talk as chat lines, a run the page followed and a line of another shape left out', () => {
-  const msgs = [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' },
-    { run: 2, role: 'user', text: 'Which one?' }, { run: '3', role: 'user', text: 'x' }, { run: 3, role: 'system', text: 'x' }, { run: 3, role: 'user' }, null];
-  assert.deepEqual(plain(CT.planTalk(msgs, 'p1', 'claude · opus · high', [2])), [
-    { role: 'you', actor: 'you', text: 'Plan the queue.', live: false, plan: 'p1', run: 1, saved: true },
-    { role: 'planner', actor: 'claude · opus · high', text: 'Two options.', live: false, plan: 'p1', run: 1, saved: true }]);
-  assert.deepEqual(plain(CT.planTalk('not a list', 'p1', '', undefined)), []);
-});
-
-// Review follow-ups of 3217, F3 and F4. Bug it catches: the engine's saved note of a decision block not kept (role
-// note, plandecnote()) was left out of the saved talk, so after a reload the chat did not tell the owner why.
-test('planTalk: a saved note of the engine shows as an error line of conveyor plan', () => {
-  const msgs = [{ run: 1, role: 'assistant', text: 'One decision.' }, { run: 1, role: 'note', text: 'decision block 1 not saved: it is not JSON' }];
-  assert.deepEqual(plain(CT.planTalk(msgs, 'p1', 's')).map((m) => `${m.role}:${m.actor}:${m.text}`),
-    ['planner:s:One decision.', 'error:conveyor plan:decision block 1 not saved: it is not JSON']);
+test('planRecords keeps the full issue body for preview even when only the title matches', () => {
+  const body = 'Scan only new commits.\n\nKeep the cache.';
+  assert.equal(CT.planRecords([{ number: 7, title: 'Slow scan', body }], 'slow')[0].body, body);
 });
 
 // Review follow-ups of 3217, F5. Bug it catches: a decision of the valid id `constructor` read the inherited function
@@ -387,12 +251,10 @@ test('PLAN_DEC: a decision of id constructor is decided only by the chosen the p
   assert.equal(D.choices(st, [{ ...d, chosen: 'B' }]), 'constructor (Store): Option B');
 });
 
-test('More options must keep the decision readable and let chat pick H under its saved name', () => {
+test('More options must keep the decision readable and allow picking H under its saved name', () => {
   const D = rvCtx.window.PLAN_DEC, options = Array.from('ABCDEFGH', (id) => ({ id, name: id }));
   const p = { planRev: 3, decisions: [{ id: 'layout', title: 'Layout', options }], decisionNames: ['d1'] };
-  const cmd = mdCtx.window.PLAN_CHAT.parse('Option H', {}, {});
-  assert.deepEqual(plain(cmd), { kind: 'option', id: 'H' });
-  assert.deepEqual(plain(D.pickOf(p, 'layout', cmd.id)), { body: { decision: 'd1', option: 'H', rev: 3 } });
+  assert.deepEqual(plain(D.pickOf(p, 'layout', 'H')), { body: { decision: 'd1', option: 'H', rev: 3 } });
   for (const bad of [{ visualHtml: 1 }, { worksWellWhen: 'fast' }, { watchOutFor: ['slow', null] }]) {
     options[7] = { id: 'H', name: 'H', ...bad };
     assert.equal(D.decisionsOf(p).bad, 1, JSON.stringify(bad));
@@ -420,34 +282,6 @@ test('Next open decision wraps past saved picks and includes revisit', () => {
   assert.equal(D.nextOpen(list, list[1], new Set()), undefined);
 });
 
-// Bug it catches: the chat not put in run order (a note said after run 1 shown after run 2's saved prompt), a page line
-// shown again once the saved talk has its role for that run, or a page line not yet saved (run 2's answer) dropped.
-// The saved talk has no answer for run 2, so a page line stays and the sort decides where each line goes.
-test('planChat: saved talk and page lines in run order, a page line of a saved run and role left out', () => {
-  const msgs = [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' },
-    { run: 2, role: 'user', text: 'Which one?' }];
-  const local = [
-    { role: 'planner', actor: 's', text: 'Take the first.', live: true, plan: 'p1', run: 2 },
-    { role: 'you', actor: 'you', text: 'Which one?', live: false, plan: 'p1', run: 2 },
-    { role: 'error', actor: 'conveyor plan', text: 'Not armed.', live: false, plan: 'p1', at: 1 },
-    { role: 'planner', actor: 's', text: 'Two opt', live: true, plan: 'p1', run: 1 }];
-  assert.deepEqual(plain(CT.planChat(msgs, local, 'p1', 's')).map((m) => `${m.role}:${m.text}`), [
-    'you:Plan the queue.', 'planner:Two options.', 'error:Not armed.', 'you:Which one?', 'planner:Take the first.']);
-});
-
-// Bug it catches: a filing that stopped part way, whose review then went stale (a new batch saved with `plan artifact`),
-// shut stage 5, so its journal and the steps to go on with an ambiguous issue were no longer shown.
-test('planStages: a plan with a filing journal keeps stage 5 open though its review is stale', () => {
-  const rec = { id: '0123456789ab', saved: { decision: true, mockup: true, review: false, filed: false },
-    filing: { state: 'stopped', reason: 'gh timed out', running: false, issues: [] } };
-  const saved = plain(CT.planSaved(rec));
-  assert.equal(saved.filing, true, 'a record with a filing journal');
-  const r = plain(CT.planStages(saved, 5));
-  assert.deepEqual(r.stages.map((s) => s.open), [true, true, true, true, true]);
-  assert.equal(r.at, 5, 'stage 5 asked for is shown');
-  assert.equal(CT.planStages(plain(CT.planSaved({ ...rec, filing: null })), 5).at, 4, 'with no journal, a stale review still shuts stage 5');
-});
-
 // Stage 5's rules (parts/plan-file.js, window.PLAN_FILE), loaded on their own: they reach no page until el() draws.
 // controlRows reads a mockup's labels with the browser's HTML parser, here jsdom's.
 const pfCtx = { window: { CT_SHELL: CT, DOMParser: new JSDOM('').window.DOMParser } };
@@ -467,16 +301,27 @@ test('a stale read, legacy batch, live run or frozen filing cannot seed an edita
 });
 
 Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-stepper.js', import.meta.url), 'utf8'), ctx);
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-actions.js', import.meta.url), 'utf8'), ctx);
+
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-state.js', import.meta.url), 'utf8'), ctx);
+
+test('All Plans keeps the selected plan across reordering but never targets a trashed plan', () => {
+  const { selected } = ctx.window.PLAN_STATE;
+  const first = { id: 'a' }, running = { id: 'b', state: 'running' };
+  assert.equal(selected({}, [first, running]), running);
+  assert.equal(selected({ last: 'a' }, [running, first]), first);
+  assert.equal(selected({ last: 'b' }, [{ ...running, deletedAt: 'today' }, first]), first);
+  assert.equal(selected({}, null), undefined);
+});
 
 test('Brief omits the cap but keeps the same unpriced text as the plan header', () => {
-  const { spendOf } = ctx.window.PLAN_STEPPER, money = (n) => '$' + n.toFixed(2);
+  const { spendOf } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
   assert.equal(spendOf({ money }, { spent: 0, planusd: 5 }, ''), '$0.00');
   assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
 });
 
 test('Review counts only open P0s in completed rounds and never reports zero for an unreadable round', () => {
-  const label = (findings) => ctx.window.PLAN_STEPPER.reviewText(RV.roundOf({
+  const label = (findings) => ctx.window.PLAN_ACTIONS.reviewText(RV.roundOf({
     round: { round: 1, state: 'done', seats: [], key: { planRev: 1 }, findings },
   }), { review: true });
   const f = { id: 'F1', seat: 1, severity: 'P0', title: 'Lost change' };
@@ -486,7 +331,7 @@ test('Review counts only open P0s in completed rounds and never reports zero for
   assert.equal(RV.blockers({ state: 'running', findings: [f] }), 0);
   // A stopped retry hid the last completed round's blockers in the stepper.
   const stopped = { round: 2, state: 'stopped', seats: [], key: { planRev: 1 }, previousP0: 2 };
-  assert.equal(ctx.window.PLAN_STEPPER.reviewText(RV.roundOf({ round: stopped })), 'Stopped · 2 P0');
+  assert.equal(ctx.window.PLAN_ACTIONS.reviewText(RV.roundOf({ round: stopped })), 'Stopped · 2 P0');
   assert.equal(label([null]), 'Unreadable');
 });
 
@@ -503,7 +348,7 @@ test('Saved plans breaks ties by ID without reordering the feed or sending a sta
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa', round: { round: 1, state: 'done', stale: true, seats: [], key: { planRev: 1 } } }];
   for (const sort of ['Last changed', 'Newest', 'Name']) {
     const { rows } = CT.planList(feed, { filter: 'Needs you', q: p.title + 'y', sort });
-    assert.deepEqual(plain(rows.map((r) => [r.p.id, r.stage])), [['aaaaaaaaaaaa', 4], ['bbbbbbbbbbbb', 3]]);
+    assert.deepEqual(plain(rows.map((r) => [r.p.id, r.stage])), [['aaaaaaaaaaaa', 2], ['bbbbbbbbbbbb', 2]]);
     assert.equal(feed[0], p);
   }
 });
@@ -771,55 +616,6 @@ test('PLAN_MD.el: an HTML line or a fence after a list marker leaves the saved b
   }
 });
 
-// The chat's rules (parts/plan-chat.js, window.PLAN_CHAT), with the Markdown part they draw with.
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-chat.js', import.meta.url), 'utf8'), mdCtx);
-
-// Review F2 of issue 3221. Bug it catches: a turn read as a mockup turn from its answer's last line, so a talk answer
-// that quotes "[mockup v2 saved]" on its last line had the decisions planfinish() saved from it drawn as code. A mockup
-// turn is the one whose saved talk line names its version (planmocksave(), lib/planrun.sh), as planTalk() reads it.
-// Review E1 of issue 3221's second follow-up: runs 1 and 2 were saved before the engine wrote mockup, so neither line
-// has it. Bug it catches: such a line read by its text alone made run 2's talk answer, which quotes the v2 line of run
-// 1's mockup turn, a mockup turn, and its saved D-01 drew as code. Run 1 names v2 first, so it stays a mockup turn.
-test('PLAN_CHAT.savedAs: a talk answer that ends with a mockup line is a talk turn; a saved mockup line is a mockup turn', () => {
-  const ask = { run: 2, role: 'user', text: 'Decide.' }, said = `${fenced('decision', decJson('D-01'))}\n\nThe lab says:\n\n[mockup v2 saved]`;
-  const chat = CT.planTalk([{ run: 1, role: 'user', text: 'Mock it up.' }, { run: 1, role: 'assistant', text: 'Here.\n\n[mockup v2 saved]' },
-    ask, { run: 2, role: 'assistant', text: said }, { run: 3, role: 'user', text: 'Mock it up.' },
-    { run: 3, role: 'assistant', text: 'Here it is.\n\n[mockup v3 saved]', mockup: 'v3' }], 'p1', 's');
-  const SA = (m) => mdCtx.window.PLAN_CHAT.savedAs(chat, m, undefined).kind;
-  assert.deepEqual([SA(chat[1]), SA(chat[3]), SA(chat[5])], [null, 'talk', null]);
-  const d = mdCtx.window.PLAN_MD.el(linkH, said, { ...talkTo, ...mdCtx.window.PLAN_CHAT.savedAs(chat, chat[3], undefined) });
-  assert.deepEqual(mdAll(d, 'button'), ['Decision D-01: Store'], 'the talk turn\'s saved decision is its button');
-});
-// Review E7 of issue 3222. Bug it catches: a quick command sent at the limit of 50 sent lines dropped the oldest line
-// and left the walk's place as it was, so the walk's next line was the shown one again (ArrowUp) or skipped a kept
-// line (ArrowDown from the dropped oldest line).
-test('PLAN_CHAT.sentLine: a quick command that drops the oldest of 50 lines keeps the walk on the line it shows', () => {
-  const C = mdCtx.window.PLAN_CHAT, dr = {};
-  for (let i = 1; i <= 50; i += 1) C.sentLine(dr, 'p1', `line ${i}`, true);
-  assert.equal(C.walkTo(dr, 'p1', -1, 'draft'), 'line 50');
-  assert.equal(C.walkTo(dr, 'p1', -1, 'line 50'), 'line 49');
-  C.sentLine(dr, 'p1', '/help', false);
-  assert.deepEqual([dr.sent.length, dr.sent[0], dr.sent[49]], [50, 'line 2', '/help'], 'the oldest line is dropped');
-  assert.equal(C.walkTo(dr, 'p1', -1, 'line 49'), 'line 48');
-  while (C.walkTo(dr, 'p1', -1, '') !== null);  // to the oldest line kept, line 2
-  C.sentLine(dr, 'p1', '/stop', false);
-  assert.equal(C.walkTo(dr, 'p1', 1, 'line 2'), 'line 3', 'ArrowDown from the dropped line gives the oldest line kept');
-  assert.equal(C.walkTo(dr, 'p1', 1, 'line 3'), 'line 4');
-});
-// Bug it catches: /accept, /decline or /defer read as "Unknown command"; a /decline with no reason, an id that is not
-// F<n>, or text after the id of /accept or /defer taken as a whole command (so the page sends a decide for it); or the
-// reason cut at its first word, or the id kept in it.
-test('PLAN_CHAT.parse: /accept, /decline and /defer give the finding id, the disposition and the reason', () => {
-  const P = (line) => JSON.parse(JSON.stringify(mdCtx.window.PLAN_CHAT.parse(line, {}, {})));
-  assert.deepEqual(P('/accept F2'), { kind: 'decide', how: 'accept', id: 'F2', reason: '' });
-  assert.deepEqual(P('/DEFER f12'), { kind: 'decide', how: 'defer', id: 'F12', reason: '' });
-  assert.deepEqual(P('/decline F1  Out of  scope '), { kind: 'decide', how: 'decline', id: 'F1', reason: 'Out of  scope' });
-  assert.deepEqual(P('/decline F2'), { kind: 'error', text: 'Declining F2 needs a reason: /decline F2 <reason>.' });
-  assert.deepEqual(P('/accept'), { kind: 'error', text: 'Type /accept F<n>, for example /accept F1.' });
-  assert.deepEqual(P('/decline D-01 why'), { kind: 'error', text: 'Type /decline F<n> <reason>, for example /decline F1 <reason>.' });
-  assert.deepEqual(P('/defer F0'), { kind: 'error', text: 'Type /defer F<n>, for example /defer F1.' });
-  assert.deepEqual(P('/accept F2 now'), { kind: 'error', text: 'Type /accept F<n>: /accept takes no text after the id.' });
-});
 // Reviews E2 and E3 of issue 3221's second follow-up. The engine (pylib/fences.py) saves no block from each answer
 // here, so D-01 has no button. Bugs it catches: E3, a tab in the gap after "-" counted one column, so "- \t  Example"
 // (five columns, the text one past the marker) put a fence indented six spaces in the item; E2, "2." after a line of
@@ -833,18 +629,6 @@ test('PLAN_MD.el: a fence under a tab gap, or under a line the engine reads as n
     'a marker four spaces past the item\'s text': `- Outer\n      -     Example\n${under(8)}`,
   };
   for (const [k, s] of Object.entries(said)) assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, s, talkTo), 'button'), [], k);
-});
-// Review F1 of issue 3221's third follow-up: runs 1 and 2 were saved before the engine wrote mockup. Bug it catches:
-// run 1's talk answer, which quotes "[mockup v1 saved]" before any mockup, took v1 by its text, so its saved D-01 drew
-// as code, and run 2, the real v1 mockup turn (the plan's mockupRun), read as talk and its copy of D-01 got a button.
-test('PLAN_CHAT.savedAs: a talk answer that quotes a mockup line before that mockup is a talk turn', () => {
-  const quote = `${fenced('decision', decJson('D-01'))}\n\nNext:\n\n[mockup v1 saved]`;
-  const chat = CT.planTalk([{ run: 1, role: 'user', text: 'Decide.' }, { run: 1, role: 'assistant', text: quote },
-    { run: 2, role: 'user', text: 'Mock it up.' }, { run: 2, role: 'assistant', text: `Here.\n\n${fenced('decision', decJson('D-01'))}\n\n[mockup v1 saved]` },
-    { run: 3, role: 'user', text: 'Thanks.' }, { run: 3, role: 'assistant', text: 'Fine.', mockup: null }], 'p1', 's');
-  const SA = (m) => mdCtx.window.PLAN_CHAT.savedAs(chat, m, undefined, 2);
-  assert.deepEqual([SA(chat[1]).kind, SA(chat[3]).kind, SA(chat[5]).kind], ['talk', null, 'talk']);
-  assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, quote, { ...talkTo, ...SA(chat[1]) }), 'button'), ['Decision D-01: Store']);
 });
 // Reviews F2 and F3 of issue 3221's third follow-up. The engine (pylib/fences.py, its loose read) saves D-01 in the
 // list item and D-02 at the margin. Bugs it catches: F2, the chat read "2. Example" as paragraph text after a "==="
@@ -860,171 +644,4 @@ test('PLAN_MD.el: a numbered item after an underline or a heading item keeps its
     assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, `${s}\n${fenced('decision', decJson('D-02'))}`, talkTo), 'button'),
       ['Decision D-01: Store', 'Decision D-02: Store'], k);
   }
-});
-
-// Issue 3222. Bug it catches: the saved talk read dropped the time of each line and the usd that planfinish() writes on
-// the planner's line (lib/planrun.sh), so the chat could show neither; or a line that is not the planner's, or a usd
-// that is not a number, showed a cost.
-test('planTalk: a line keeps its time, and a planner line its usd; a line with no usd has none', () => {
-  const t = '2026-12-08T05:00:30Z', got = plain(CT.planTalk([{ run: 1, role: 'user', text: 'Q', time: t, usd: 9 },
-    { run: 1, role: 'assistant', text: 'A', time: t, usd: 0.08 }, { run: 2, role: 'assistant', text: 'B', usd: 'x' }], 'p1', 's'));
-  assert.deepEqual(got.map((m) => [m.time, m.usd]), [[t, undefined], [t, 0.08], [undefined, undefined]]);
-});
-
-// Issue 3222. Bug it catches: the chat's input history kept more than 50 lines, or a step past either end gave a line
-// (or the draft) that is not there.
-test('PLAN_CHAT.remember keeps the last 50 lines sent; recall steps inside them and to the draft after them', () => {
-  const PC = mdCtx.window.PLAN_CHAT;
-  let sent = [];
-  for (let i = 1; i <= 52; i++) sent = PC.remember(sent, ` line ${i} `);
-  assert.equal(sent.length, 50);
-  assert.deepEqual([sent[0], sent[49]], ['line 3', 'line 52']);
-  assert.deepEqual(plain(PC.remember(['a'], '   ')), ['a'], 'a blank line is not kept');
-  assert.equal(PC.recall(['a', 'b'], null, -1), 1, 'ArrowUp from the draft gives the newest');
-  assert.equal(PC.recall(['a', 'b'], 0, -1), null, 'no line before the oldest');
-  assert.equal(PC.recall(['a', 'b'], 1, 1), 2, 'ArrowDown from the newest gives the draft');
-  assert.equal(PC.recall(['a', 'b'], null, 1), null, 'no line after the draft');
-  assert.equal(PC.recall([], null, -1), null, 'no history');
-});
-
-// The Mockup lab's merge after a refused save, for the cases below. They are here because the Mockup lab's save cases
-// file is locked for this card; the lab's keepPins() PUTs through the window's fetch, answered at once, and its
-// one-second wait is a timer called by hand.
-const mkWin = { addEventListener() {} };
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-mockup.js', import.meta.url), 'utf8'), { window: mkWin });
-const MK = mkWin.PLAN_MOCKUP, mkApi = { plan: { id: 'p1' }, repo: 'r', paint() {} };
-// keepPins()'s PUT of lab st, answered ok or refused: the pins it sent.
-const mkPut = async (st, ok) => {
-  const timers = [], sent = [];
-  Object.assign(mkWin, { setTimeout: (fn) => timers.push(fn), fetch: (url, o) => { sent.push(JSON.parse(o.body).pins);
-    return Promise.resolve({ ok, status: ok ? 200 : 400, text: () => Promise.resolve('over 200 pins') }); } });
-  MK.keepPins(st, mkApi);
-  timers.splice(0).forEach((fn) => fn());
-  await new Promise((done) => setImmediate(done));
-  delete mkWin.setTimeout; delete mkWin.fetch;
-  return sent[0];
-};
-// Tab A's lab of host list host, after the change made by edit and the host's refusal of it, then tab B's list theirs
-// read by tab A. Tab A deletes pins 200 and 201 so the retry fits the host's limit with both tab B's pin 1
-// and tab A's copy under the next free number (202).
-const mkRound = async (host, edit, theirs) => {
-  const dr = {}, st = MK.stateOf(dr, { id: 'p1', pins: host });
-  st.pins = st.pins.concat(mkPin(200), mkPin(201));
-  edit(st.pins[0]);
-  await mkPut(st, false);                                       // the host refuses the 201 pins
-  MK.stateOf(dr, MK.listRead([{ id: 'p1', pins: theirs }], MK.mark())[0]);  // tab B's save; tab A reads it
-  st.pins = st.pins.filter((p) => p.num !== 200 && p.num !== 201);
-  const sent = await mkPut(st, true), copy = sent.find((p) => p.id === 'pin-202');
-  assert.equal(sent.length, 200);
-  return [sent.find((p) => p.id === 'pin-1'), copy];
-};
-const mkHost = () => Array.from({ length: 199 }, (_, i) => mkPin(i + 1));
-
-// Review E1 of the Mockup lab's refused-save follow-up. Bug it catches: after the host refused tab A's pins, tab A's
-// edit of pin 1 replaced the whole of tab B's pin 1 in the merge, so tab A's next PUT dropped the reply tab B saved.
-test('mockup lab: after a refused save, an edit of a pin keeps the reply another tab saved to it', async () => {
-  const host = mkHost();
-  const [one, copy] = await mkRound(host, (p) => { p.note = 'Edited in tab A'; }, host.map((p, i) => (i === 0 ? { ...p, replies: ['Tab B reply'] } : p)));
-  assert.deepEqual([one.note, one.replies], ['Note 1', ['Tab B reply']], 'the PUT keeps tab B\'s pin 1 as tab B saved it');
-  assert.deepEqual([copy.note, copy.replies], ['Edited in tab A', []], 'and tab A\'s edit as a pin of its own');
-});
-
-// Review E2 of the same follow-up. Bug it catches: the merge put the reply tab A's Undo removed (in the save the host
-// refused) back in tab A's pin when tab B edited the same pin's note.
-test('mockup lab: after a refused save, a reply Undo removed does not come back in tab A\'s pin', async () => {
-  const host = mkHost().map((p, i) => (i === 0 ? { ...p, replies: ['Saved reply'] } : p));
-  const [one, copy] = await mkRound(host, (p) => { p.replies = []; }, host.map((p, i) => (i === 0 ? { ...p, note: 'Edited in tab B' } : p)));
-  assert.deepEqual([one.note, one.replies], ['Edited in tab B', ['Saved reply']], 'the PUT keeps tab B\'s pin 1 as tab B saved it');
-  assert.deepEqual([copy.note, copy.replies], ['Note 1', []], 'tab A\'s pin has no reply back');
-});
-
-// Review E3 of the same follow-up. Bug it catches: tab B deleted pin 1 and saved a new pin 1 at another spot; the
-// merge put tab A's edited note of the old pin 1 on tab B's new pin 1.
-test('mockup lab: after a refused save, an edit of a pin another tab deleted does not land on its new pin of that number', async () => {
-  const host = mkHost();
-  const [one, copy] = await mkRound(host, (p) => { p.note = 'Edited in tab A'; },
-    host.map((p, i) => (i === 0 ? { ...p, note: 'New pin of tab B', x: 60, y: 70 } : p)));
-  assert.deepEqual([one.note, one.x], ['New pin of tab B', 60], 'the PUT keeps tab B\'s new pin 1 whole');
-  assert.deepEqual([copy.note, copy.x], ['Edited in tab A', 10], 'and tab A\'s edited old pin as a pin of its own');
-});
-
-// Review E4 of the same follow-up. Bug it catches: with replies Yes, Why?, Yes and tab A's Undo of the last Yes, the
-// merge took away the first Yes, so tab A's pin had Why?, Yes.
-test('mockup lab: after a refused save, an Undo of a repeated reply keeps the replies in their order', async () => {
-  const host = mkHost().map((p, i) => (i === 0 ? { ...p, replies: ['Yes', 'Why?', 'Yes'] } : p));
-  const [, copy] = await mkRound(host, (p) => { p.replies.pop(); }, host.map((p, i) => (i === 0 ? { ...p, note: 'Edited in tab B' } : p)));
-  assert.deepEqual(copy.replies, ['Yes', 'Why?']);
-});
-
-// Review E5 of the same follow-up. Bug it catches: tab A's delete of pin 1 was refused; tab B deleted pin 1, saved, then
-// put it back with Undo. Tab A passed over the empty list (its own refused list), so the merge still held pin 1 as
-// in the base and as deleted in tab A, and tab A's next PUT erased the pin tab B put back.
-test('mockup lab: after a refused delete, a pin another tab deleted and put back stays on the host', async () => {
-  const dr = {}, st = MK.stateOf(dr, { id: 'p1', pins: [mkPin(1)] });
-  st.pins = [];                                                    // tab A deletes pin 1, offline
-  await mkPut(st, false);
-  MK.stateOf(dr, MK.listRead([{ id: 'p1', pins: [] }], MK.mark())[0]);         // tab B deletes pin 1; tab A reads it
-  MK.stateOf(dr, MK.listRead([{ id: 'p1', pins: [mkPin(1)] }], MK.mark())[0]);  // tab B's Undo; tab A reads it
-  st.pins = st.pins.concat(mkPin(2));                              // tab A adds a pin; the host takes it
-  assert.deepEqual((await mkPut(st, true)).map((p) => p.id), ['pin-1', 'pin-2']);
-});
-
-const mkMarkTwo = (st, api) => MK.change(st, api, 'Marked addressed pin #2.', () => { st.pins[1].status = 'addressed'; });
-const mkUndoInFlight = (tabB, then, edit = mkMarkTwo) => undoInFlight(mkWin, edit, tabB, then);
-
-// Bug it catches: a change after that Undo copied the pins for its own Undo, and undoing it put back a copy of the
-// open pin 2 that the merge took as a change of tab A, so the host stored the pin tab B deleted again.
-test('mockup lab: a second Undo after Undo before the PUT answers does not put back a pin another tab deleted', async () => {
-  const took = await mkUndoInFlight((list) => list.filter((p) => p.num !== 2), (st, api) => {
-    MK.change(st, api, 'Marked addressed pin #1.', () => { st.pins[0].status = 'addressed'; });
-    MK.undo(st, api);                               // before that change is sent
-  });
-  assert.deepEqual(took, [[[1, 'open', 0]]]);
-});
-
-// Bug it catches: a reply to pin 2 after that Undo was taken as the old pin Undo put back, so the merge with tab B's
-// reply to pin 2 dropped tab A's reply in place of keeping it as a pin of its own.
-test('mockup lab: a reply after Undo before the PUT answers is kept beside another tab\'s reply', async () => {
-  const took = await mkUndoInFlight((list) => list.map((p) => (p.num === 2 ? { ...p, replies: ['Done?'] } : p)),
-    (st, api) => MK.change(st, api, 'Replied to pin #2.', () => { st.pins[1].replies.push('Not yet'); }));
-  assert.deepEqual(took, [[[1, 'open', 0], [2, 'addressed', 1], [3, 'open', 1]]]);
-});
-
-// Bug it catches: tab A marks pin 2 addressed and then replies to it, and the host refuses the PUT of both (tab B
-// replied to pin 2 first). Undo of the reply alone was taken as an old pin put back, and the merge with tab B's reply
-// dropped tab A's Mark addressed, which was never undone and never reached the host.
-test('mockup lab: Undo after a refused PUT keeps the earlier change of the same pin', async () => {
-  const dr = {}, read = (list) => MK.listRead([{ id: 'p1', pins: list }], MK.mark())[0];
-  const st = MK.stateOf(dr, read([mkPin(1), mkPin(2)]));
-  MK.change(st, mkApi, 'Marked addressed pin #2.', () => { st.pins[1].status = 'addressed'; });
-  MK.change(st, mkApi, 'Replied to pin #2.', () => { st.pins[1].replies.push('Not yet'); });
-  await mkPut(st, false);                                       // the host refuses both changes
-  MK.undo(st, mkApi);                                           // Undo of the reply, before tab A's next poll
-  MK.stateOf(dr, read([mkPin(1), { ...mkPin(2), replies: ['Done?'] }]));  // the poll reads tab B's reply
-  assert.deepEqual(Array.from(st.pins, (p) => [p.num, p.status, p.replies.length]), [[1, 'open', 0], [2, 'open', 1], [3, 'addressed', 0]]);
-});
-
-// Bug it catches: tab A replied to pin 2 and marked it addressed before one PUT sent both; Undo of the mark put back an
-// open pin 2 with the reply, a copy the host never had, and the merge kept it as a change of tab A, so the host stored
-// the pin tab B deleted again.
-test('mockup lab: Undo of the second of two changes in one PUT does not put back a pin another tab deleted', async () => {
-  const took = await mkUndoInFlight((list) => list.filter((p) => p.num !== 2), undefined, (st, api) => {
-    MK.change(st, api, 'Replied to pin #2.', () => { st.pins[1].replies.push('Not yet'); });
-    mkMarkTwo(st, api);                             // before the timer sends the reply
-  });
-  assert.deepEqual(took, [[[1, 'open', 0]]]);
-});
-
-// Bug it catches: tab A reopened pin 2 after the host took its Mark addressed, and tab B replied to pin 2 first; the
-// merge took the reopened pin as the open copy the host once had and dropped it, in place of keeping it under the next
-// free number.
-test('mockup lab: a Reopen the host refused is kept beside another tab\'s reply', async () => {
-  const dr = {}, read = (list) => MK.listRead([{ id: 'p1', pins: list }], MK.mark())[0];
-  const st = MK.stateOf(dr, read([mkPin(1), mkPin(2)]));
-  mkMarkTwo(st, mkApi);
-  await mkPut(st, true);                                        // the host takes the Mark addressed
-  MK.change(st, mkApi, 'Reopened pin #2.', () => { st.pins[1].status = 'open'; });
-  await mkPut(st, false);                                       // the host refuses it: tab B replied first
-  MK.stateOf(dr, read([mkPin(1), { ...mkPin(2), status: 'addressed', replies: ['Done?'] }]));  // the poll reads that reply
-  assert.deepEqual(Array.from(st.pins, (p) => [p.num, p.status, p.replies.length]), [[1, 'open', 0], [2, 'addressed', 1], [3, 'open', 0]]);
 });

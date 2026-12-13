@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's shell rules that use no page (parts/ct-shell-rules.js, window.CT_SHELL), called with plain data:
 // the destination each key opens, the Action Dock's fold on Plan, the Plan record's saved artifacts, and Start plan's
-// seats, body and armed confirmation. The stepper's stages (planStages) are in dashboard-logic.plan.test.mjs, but for
-// stage 3 from a record's mockup versions (PLAN_MOCKUP.savedOf), beside planSaved.
+// seats, body and armed confirmation.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -68,20 +67,6 @@ test('planSaved: the record\'s saved flags, only of the shape plansaved() gives'
   assert.deepEqual(plain(CT.planSaved(null)), { ...off, plan: false });
 });
 
-// Bug it catches (review E1 of the Open Mockup lab fix): a batch that needs no mockup saves mockup: true with no
-// version, and with D-02 cleared the stage button and Next stage opened a Mockup lab with no version to show; while a
-// plan that lists mockup v1 must still open it with D-02 unpicked.
-test('PLAN_MOCKUP.savedOf: stage 3 opens before every pick only on a listed mockup version', () => {
-  // Its rules reach no page until el() draws; it adds a window listener as it loads.
-  const mctx = { window: { CT_SHELL: CT, addEventListener: () => {} } };
-  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-mockup.js', import.meta.url), 'utf8'), mctx);
-  const rec = (mockups) => ({ ...PLAN, saved: SAVED({ mockup: true, review: true }), mockups });  // D-02 unpicked
-  const open3 = (mockups) => CT.planStages(mctx.window.PLAN_MOCKUP.savedOf(rec(mockups)), 3).at === 3;
-  assert.equal(open3([{ name: 'v1', sha256: 'c'.repeat(64) }]), true, 'mockup v1 opens stage 3');
-  assert.equal(open3([]), false, 'no version: stage 3 stays shut');
-  assert.equal(open3([{ name: 'v1', sha256: 'not-a-sha' }]), false, 'a version the lab cannot read: stage 3 stays shut');
-});
-
 // A Rules role as the Rules part gives it (modelSettings.<role>): Claude lists no models (the pack's allowed does).
 const ROLE = { agent: 'claude', model: 'claude-opus-5-5', effort: 'max', allowed: { claude: ['claude-opus-5-5'] }, missing: null,
   clis: { claude: { models: null, efforts: ['low', 'high', 'max'] }, codex: { models: ['gpt-6.1-sol'], efforts: ['minimal', 'low', 'high'] },
@@ -141,29 +126,15 @@ test('planArmedLive and planStartBody: a start is bound to the newest plan; a so
   const planner = CT.planSeatMove(ROLE, CT.planSeatOf(ROLE), { cli: 'opencode' });
   assert.match(CT.planStartBody({ source: 'issue', record: ' ', brief: 'x', planner }, ROLE).error, /Name the GitHub issue/);
   assert.deepEqual(plain(CT.planStartBody({ source: 'issue', record: '#12', brief: 'x', planner }, ROLE).body),
-    { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', message: 'From GitHub issue #12:\n\nx' });
+    { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', issue: 12, message: 'From GitHub issue #12:\n\nx' });
   // A cached custom model must not start a paid plan after it leaves the host roster.
   assert.match(CT.planStartBody({ brief: 'x', planner: { ...planner, model: 'prov/gone', other: true } }, ROLE).error, /listed model/);
 });
 
-// Bug it catches: a source's records read from another project (the Rules part of the project steered, or a Foreman
-// note of a project it shares a Foreman with), issues read from the Board part (a second source of the Rules part's
-// open.issues), two notes of one time and card given one id (the second could not be picked), or a list not read
-// shown as empty.
-test('planRecords: each source lists project repo\'s own records, each id once; null when its part is not read', () => {
-  const steered = { repo: 'a', open: { issues: [{ issue: 1, title: 'A one' }] }, others: { b: { repo: 'b', open: { issues: [{ issue: 7, title: ' B seven ' }, { issue: 'x' }] } } } };
-  const note = { at: '2026-12-07T10:00:00Z', card: 'c1-5', text: 'Loop drops a card' };
-  const health = { pluginBugs: [{ repo: 'a', file: '~/f/plugin-bugs.md', notes: [{ ...note, text: 'Not b' }] },
-    { repo: 'b', file: '~/f/plugin-bugs.md', notes: [note, { ...note, text: 'Second' }, { at: null, card: '-', text: 'Bare' }] }] };
-  const rules = { repo: 'b', researchReports: [{ path: 'reports/q.md', title: 'Queue latency' }, { path: '' }] };
-  assert.deepEqual(plain(CT.planRecords('issue', { rules: steered }, 'b')), [{ id: '#7', label: '#7 B seven', brief: 'Plan GitHub issue #7: B seven' }]);
-  assert.equal(CT.planRecords('issue', { board: steered }, 'b'), null, 'the Board part is not the source of the issue list');
-  assert.deepEqual(plain(CT.planRecords('report', { rules }, 'b')),
-    [{ id: 'reports/q.md', label: 'Queue latency (reports/q.md)', brief: 'Plan from research report reports/q.md: Queue latency' }]);
-  assert.deepEqual(plain(CT.planRecords('note', { health }, 'b')).map((r) => [r.id, r.brief]),
-    [['2026-12-07T10:00:00Z · card c1-5', 'Loop drops a card'], ['2026-12-07T10:00:00Z · card c1-5 (2)', 'Second'], ['Bare', 'Bare']]);
-  assert.deepEqual(['issue', 'report', 'note'].map((k) => CT.planRecords(k, {}, 'b')), [null, null, null]);
-  assert.equal(CT.planRecords('prompt', { health, rules: steered }, 'b'), null);
+test('planRecords filters the live list by title or number without offering invalid issue links', () => {
+  const rows = [{ number: 12, title: 'Queue' }, { number: 7, title: 'Board' }, { number: '7', title: 'Board' }];
+  assert.deepEqual(plain(CT.planRecords(rows, ' BOARD ')), [rows[1]]);
+  assert.deepEqual(plain(CT.planRecords(rows, '#12')), [rows[0]]);
 });
 
 test('planProject never uses another project’s settings while waiting for Rules or after removal', () => {

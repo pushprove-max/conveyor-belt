@@ -204,5 +204,5 @@
     range.addEventListener('input', cut); cut();
     return [stage, bar];
   }
-  window.DASH_APP.part('needs-shots', () => ({ shotsOf, pairShots, shotsIn }));
+  window.DASH_APP.part('needs-shots', () => ({ shotsOf, pairShots, shotsIn, sheet }));
 })();

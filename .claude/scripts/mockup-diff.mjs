@@ -94,7 +94,7 @@ function kindOf(el) {
 // The shown text pieces of a node, each its own text node's text, in page order, the empty ones left out.
 const piecesOf = (node) => [...node.childNodes].flatMap((c) => (c.nodeType === 3 ? [flat(c.data)]
   : c.nodeType === 1 && shown(c) ? piecesOf(c) : [])).filter(Boolean);
-// A Plan stage button (a button with data-stage, of the Board's plan-stepper.js and of the approved mockup): its
+// A Plan stage button (a button with data-stage, in older Plan mockups): its
 // data-stage number and its name, with no caption, when its shown text is exactly three pieces, the first its
 // data-stage or the done tick. The caption is the live count on the Board and a fixed line in the mockup before a plan
 // opens, and the tick shows on one page only once a stage is done, so the two are compared by number and name only
@@ -235,13 +235,13 @@ export function snapshot(file) {
 }
 // The shape of a key of a snapshot's api object: a path of the Board's host, with no query (`api/plans`).
 const API_KEY = /^api(\/[\w.-]+)+$/;
-// The one key of a snapshot's api object outside api/: the plan's stored mockup (parts/plan-mockup.js fetchDoc, GET
+// The one key of a snapshot's api object outside api/: the plan's stored mockup (parts/plan-file.js readDoc, GET
 // plan/mockup?…&sha256=<digest>&source=1), its value an object of each version's digest to that version's source, as
 // stored, which the host serves as text/plain, or one text, served for any digest, only while api/plans has one mockup
 // version at most: one text for two versions would give each version the same source. A read with no source=1 (the
 // lab's frame and Control diff) gets the page the host cleans (mockup_clean()), which the snapshot does not hold.
 const MOCKUP_KEY = 'plan/mockup';
-const SHA = /^[0-9a-f]{64}$/;  // a version's digest, as parts/plan-mockup.js takes it
+const SHA = /^[0-9a-f]{64}$/;  // a version's digest, as parts/plan-file.js takes it
 // snapshotOf(file): {text: snapshot()'s, api: the snapshot's api object, or {}}. The api object holds the replies of
 // the Board's host to the page's GET reads (served()): each key a path (API_KEY), each value the JSON the host answers,
 // as `{"api/plans": [<a plan record>]}` for the Plan page's plan list, or MOCKUP_KEY with each mockup version's text by its

@@ -422,7 +422,7 @@ lanes() {
 
 # The Foremen of this machine, one a project or one a group (conveyor/foreman/lib.sh mine: a list of the host file's
 # foreman.groups is one Foreman over the records it names; groups that name a project twice are not understood, and
-# then each project has its own): {foremen: [{projects, group, held, since, lastWakeAt, waiting, pluginBugs,
+# then each project has its own): {foremen: [{projects, group, held, session, waiter, watchers, since, lastWakeAt, waiting, pluginBugs,
 # pluginBugsFile, pluginBugsUrl, pluginNotes}], error}; pluginBugs: how many plugin problems it noted (plugin-bugs.md,
 # conveyor/foreman/stop.sh), pluginBugsFile: that file, pluginBugsUrl: its copy in the Board's folder
 # (plugin-bugs/<first project>.txt, which the page server serves, as a browser opens no file:// link from an https
@@ -454,6 +454,7 @@ checkout_of() {
   return 1
 }
 foremen() { # <conveyor part>
+  local status
   local cfg=$HOST_FILE rows projects main hm sd ssh led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn
   # The model a price note (noprice()'s form) names, for each jq program below that reads one.
   local pm='def pmod: capture(" · No built-in price for (?<m>[^ :]+): ").m;'
@@ -524,6 +525,11 @@ foremen() { # <conveyor part>
       cp -p -- "$k" "$k.new" && jq -Rr --argjson g "$gone" '. as $m | select($g | any(.m == $m) | not)' "$k" > "$k.new" && mv -- "$k.new" "$k"; } 9>>"$dir/noprice.lock" ) \
       || echo "dashboard: the host's notes could not be added to or taken out of $dir/plugin-bugs.md" >&2
     sid='' since=''; { read -r sid since < "$dir/session"; } 2>/dev/null || true
+    # Use /units' foreman line for this folder. With no role or settings it emits no status.
+    status=''
+    if [ -s "$dir/session" ] || [ -f "$dir/settings.json" ]; then
+      status=$(CONVEYOR_FOREMAN_DIR="$dir" bash "${HERE%/*/*}/hooks/units-fetch.sh" foreman) || return 1
+    fi
     [[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || since=''
     wake=$(stat -c %Y "$dir/last-wake.txt" 2>/dev/null) && wake=$(iso "$wake") || wake=''
     waiting=$(for f in "$dir"/pending/*.wake; do [ ! -f "$f" ] || head -n 1 "$f" | cut -c1-200; done | jq -Rc . | jq -cs .) || waiting='[]'
@@ -534,7 +540,13 @@ foremen() { # <conveyor part>
     [ "$bugs" -eq 0 ] || { mkdir -p "$OUT/plugin-bugs" && cp -- "$dir/plugin-bugs.md" "$OUT/$url" && chmod 644 "$OUT/$url"; } || url=''
     out=$(jq -c --argjson p "$projects" --arg sid "$sid" --arg s "$since" --arg w "$wake" --argjson q "${waiting:-[]}" \
       --argjson nb "${bugs:-0}" --arg fb "$dir/plugin-bugs.md" --arg u "$url" --argjson nt "${notes:-[]}" \
-      'def n: if . == "" then null else . end; . + [{projects: $p, group: ($p | length > 1), held: ($sid != ""), since: ($s | n), lastWakeAt: ($w | n), waiting: $q,
+      --arg status "$status" '
+      def n: if . == "" then null else . end;
+      ([$status | split("\n")[] | split("\t") | select(.[0] == "foreman")][0] // []) as $fm
+      | . + [{projects: $p, group: ($p | length > 1), held: ($sid != ""), session: ($sid | n),
+        waiter: {pid: ($fm[2] | tonumber? // null), commit: ($fm[3] | n), running: ($fm[5] == "1" and $sid != "" and $fm[4] == $sid), state: ($fm[8] | n)},
+        watchers: [($fm[7] // "") | split(" ")[] | split(":") | {name: .[0], state: .[1]}],
+        since: ($s | n), lastWakeAt: ($w | n), waiting: $q,
         pluginBugs: $nb, pluginBugsFile: (if $nb > 0 then $fb else null end), pluginBugsUrl: (if $nb > 0 then $u | n else null end),
         pluginNotes: (if $nb > 0 then $nt else null end)}]' <<<"$out") || return 1
   done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000", .ssh, "\u0000", .led, "\u0000"' <<<"$rows")

@@ -2,23 +2,40 @@
 // Project state shared by New plan, Saved plans and the open sections.
 (() => {
   'use strict';
-  // repo -> the project's own draft: {sections (last section by plan id), open,
-  // wait (the id a start returned, until a list read holds it), source, record, brief, cap (the
-  // budget cap typed), planner, judge (the Judge's seat), seats (Review's reviewer rows and Judge switch), armed, note, busy,
-  // chat (the chat log, each line with the id of its plan), lines (by plan id, '' with no plan: the chat text typed and
-  // not sent), live (the turn whose answer is read now), then (by plan id, {run, a}: the action a sent when that run
-  // ends done: send(), readLog()), dec (stage 2's, by plan: parts/plan-decisions.js stateOf), rev
-  // (stage 4's, by plan: parts/plan-review.js stateOf)}
   const drafts = new Map();
   const reads = new Map();  // repo -> {list, failed, busy, again, at}: its plan list as last read
-  // talk (by plan id, its saved talk as last read: readTalk()) is the draft's too, as are cursor (by plan id, where its
-  // log was last read), shared and ran (by plan id, the run last followed: follow()), and the chat's chatOpen, sent
-  // and hist (chatEl()).
-  const fresh = { source: 'prompt', record: '', brief: '', cap: '5', planner: null };
+  const fresh = { source: 'prompt', record: '', brief: '', idea: '', issueQuery: '', issues: null, planner: null };
   const draftOf = (repo) => {
-    if (!drafts.has(repo)) drafts.set(repo, { screen: 'list', sections: {}, open: null, wait: null, ...fresh, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {}, reseat: {} });
+    if (!drafts.has(repo)) drafts.set(repo, { screen: 'list', sections: {}, open: null, wait: null, ...fresh, armed: null, note: null, busy: false, live: null, dec: {}, talk: {}, reseat: {} });
     return drafts.get(repo);
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
-  window.PLAN_STATE = { draftOf, readOf, fresh };
+  // All Plans keeps the last selection without opening a workspace.
+  function selected(dr, list) {
+    const active = (list || []).filter((p) => !p.deletedAt);
+    return active.find((p) => p.id === dr.last) || active.find((p) => window.CT_SHELL.planBusy([p])) || active[0];
+  }
+  function subbar(h, dr, plan, planner, button, screen) {
+    const bar = h('section', 'subbar'), inner = h('div', 'subbar-inner'), tabs = h('nav', 'subtabs');
+    tabs.setAttribute('aria-label', 'Plan views');
+    const D = window.PLAN_DEC, list = plan ? D.decisionsOf(plan).list : [];
+    const done = plan ? D.decidedOf(list, D.revisitOf(plan)) : 0;
+    const tab = (id, label, stage) => {
+      const active = stage ? dr.screen === 'work' && dr.sections[dr.open] === stage : dr.screen !== 'work';
+      const b = button(h, label, active ? 'subtab active' : 'subtab', id, Boolean(stage && !plan), () => {
+        if (!stage) return screen('list');
+        dr.sections[plan.id] = stage;
+        screen('work', plan.id);
+      });
+      if (active) b.setAttribute('aria-current', 'page');
+      tabs.append(b);
+    };
+    tab('plan-back', 'All Plans');
+    tab('plan-stage-2', `Decisions (${done}/${list.length})`, 2);
+    tab('plan-document', 'Plan', 'document');
+    inner.append(tabs, planner);
+    bar.append(inner);
+    return bar;
+  }
+  window.PLAN_STATE = { selected, subbar, draftOf, readOf, fresh };
 })();

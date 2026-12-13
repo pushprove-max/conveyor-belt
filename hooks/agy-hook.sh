@@ -12,8 +12,13 @@ pass() {
   exit 0
 }
 input=$(cat)
-if [ "$event" = PreInvocation ]; then
-  jq -e '.invocationNum == 0' <<<"$input" >/dev/null || pass
+if [ "$event" = SessionStart ] || [ "$event" = PreInvocation ]; then
+  jq -e --arg event "$event" --arg root "${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}" '
+    ($event == "SessionStart" or .invocationNum == 0) and
+    ((.parentConversationId // "") == "") and
+    ($root == "" or $root == .conversationId) and
+    ((.rootConversationId // "") == "" or .rootConversationId == .conversationId)
+  ' <<<"$input" >/dev/null || pass
 fi
 hook=$(jq -c '{session_id:.conversationId, cwd, transcript_path:.transcriptPath, source:"startup",
   prompt:.lastUserInput, tool_name:"Bash", tool_use_id:.toolCall.id, tool_input:{command:.toolCall.args.CommandLine},
@@ -23,7 +28,11 @@ hook=$(jq -c '{session_id:.conversationId, cwd, transcript_path:.transcriptPath,
 case $event in
   SessionStart | PreInvocation)
     action=start
-    [ "$event" = SessionStart ] || action=words
+    if [ "$event" = SessionStart ]; then
+      same_process_holder && pass
+    else
+      action=words
+    fi
     context "$action" | jq -Rs 'rtrimstr("\n") | if length > 0 then {injectSteps:[{systemMessage:{systemMessage:.}}]} else {} end'
     ;;
   PreToolUse | PostToolUse)

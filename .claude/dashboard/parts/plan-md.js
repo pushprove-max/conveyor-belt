@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// The planner's answer in Plan's chat (parts/plan-chat.js msgEl) as Markdown: headings of level 1 to 4, paragraphs,
+// The Plan document as Markdown: headings of level 1 to 4, paragraphs,
 // bold, italic, code spans, fenced code blocks, bullet and numbered lists with 1 level inside them, tables with a
 // header row, and rules. A link shows as its text and its address in brackets, and is not a link. Every node is made
 // by h() (createElement and textContent) or is a text node: no text of the answer is set as HTML, so a line of HTML
 // shows as text. The blocks the engine saves from an answer (a decision, the plan, the issues, and its line of a mockup
-// saved) show as one line each, with a button to the stage that holds them (blockEl()). It loads before plan-chat.js
+// saved) show as one line each, with a button when a destination is supplied (blockEl()). It loads before plan-file.js
 // (panels/index.js DASH_PARTS), which reads window.PLAN_MD at each draw.
 (() => {
   'use strict';
@@ -308,7 +308,7 @@
   // (odd()), no block shows as saved: from there the engine's blocks, and its count of them, which its notes name, may
   // differ from this part's. The blocks before that line are read alike, so they keep their lines. Bug: one such line
   // after the last block (a closing "<!-- end -->", a fence after "1. ") made every block of the answer code.
-  // live: the answer is still being written (parts/plan-chat.js msgEl()): a fenced block that no fence closes and that
+  // live: the answer is still being written: a fenced block that no fence closes and that
   // runs to the end of the text, as this part reads its fences, shows as the line "writing a block" in its place.
   function el(h, text, to, live) {
     const s = String(text ?? '');

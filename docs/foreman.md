@@ -126,7 +126,7 @@ If `codex` is on your path or `~/.codex` exists, setup adds five hooks to `~/.co
 If you set `CODEX_HOME`, setup uses that folder instead. It keeps your other hooks.
 In a project with an installed engine, the hooks give Codex the Foreman instructions, start the waiter
 and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
-Codex receives pending wakes at the end of a turn or on your next prompt.
+By default, Codex receives pending wakes at the end of a turn or on your next prompt.
 The terminal Foreman uses a private Codex profile with hooks off.
 
 For interactive OpenCode v2, run `conveyor.sh setup --foreman`. If `opencode` is on your path or
@@ -141,7 +141,13 @@ For an interactive Antigravity session, run `conveyor.sh setup --foreman` after 
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
 `~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,
 check commands that file issues and deliver wakes on the next prompt or when the turn ends.
+Interactive Antigravity subagents leave the Foreman role with their parent session.
 The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
+
+In Orca, Conveyor can send wakes to an idle Codex, OpenCode or Antigravity session.
+You can keep typing while the waiter runs in the background. If `ORCA_CLI_COMMAND` points to an
+executable, Conveyor sends wakes to the chat in `ORCA_AGENT_SESSION_ID` or, if that is empty,
+to the terminal in `ORCA_TERMINAL_HANDLE`. If all three attempts fail, the wake goes back in the queue.
 
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.
 When a live session holds it, the new session asks you whether to take it over (`conveyor/README.md`, Foreman).

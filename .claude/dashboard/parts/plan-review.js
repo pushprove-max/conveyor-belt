@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Plan's stage 4, Draft & review (parts/plan-page.js draws it): the seats of the next review, 1 to the plan record's
+// Plan's Draft & review (parts/plan-page.js draws it): the seats of the next review, 1 to the plan record's
 // seatsMax reviewers (capOf), each with its own CLI, model, effort and lens, and the Judge apart from them, with the
 // reviewers' and the Judge's cost estimates apart (estimate); Run review arms `plan review` on them in the page's bar
 // (POST api/plans/<id>/review). The plan's latest review round (GET api/plans, which `plan list` fills from
 // planround() in lib/planrun.sh), read whole or not at all (roundOf): each seat's status (completed, failed,
 // rate-limited, skipped or running), the reviewers that returned, and each finding with its quotes and its consensus
 // over assigned reviewers, Accept & mark stale, Decline with reason (an inline form that
-// sends no decline without a reason), Defer, Reopen (of a recorded disposition), and links to the Decision (stage 2)
-// and the Mockup pin (stage 3) its words name. Each disposition is recorded at its click with `plan decide` on that
+// sends no decline without a reason), Defer, Reopen (of a recorded disposition), and links to decisions.
+// Each disposition is recorded at its click with `plan decide` on that
 // round (POST api/plans/<id>/decide), and the finding shows what the plan list then gives. An accept marks the review
 // stale, as `plan decide` does. The seats and the open Decline form are kept in the project's draft, the form for its
 // round only (roundFor). Every text is set by textContent, .value or the Board's text part.
@@ -156,22 +156,16 @@
     if (acc.length) return `${acc.map((f) => f.id).join(', ')} accepted: change the plan, then review it again`;
     return decStale ? 'a decision changed since the last review' : '';
   }
-  // The decisions (ids of the plan's) and pins (of the draft's Mockup lab) that finding f's words name: a decision by
-  // its id as a whole word, or by a quote whose artifact is exactly `decision/<name>`, where names (decisionsOf's) maps
-  // that name the decision was saved as to its id, and is required: a name is not its id; a pin as "pin #<n>".
-  function linksOf(f, decIds, pins, names) {
+  // Link a decision by whole ID or by the saved name in a quote's artifact.
+  function linksOf(f, decIds, names) {
     if (!names || typeof names.get !== 'function') throw new Error('linksOf: names must be decisionsOf\'s name map');
     const said = [f.title, f.detail, ...f.quotes.map((q) => q.anchor || q.text || '')].join('\n');
     const cited = new Set(f.quotes.map((q) => (typeof q.artifact === 'string' && q.artifact.startsWith('decision/') ? names.get(q.artifact.slice(9)) : undefined)));
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const decisions = decIds.filter((id) => cited.has(id)
       || new RegExp(`(^|[^A-Za-z0-9-])${esc(id)}($|[^A-Za-z0-9-])`).test(said));
-    const nums = new Set(Array.from(said.matchAll(/\bpin #(\d+)\b/gi), (m) => Number(m[1])));
-    return { decisions, pins: pins.filter((p) => nums.has(p.num)) };
+    return { decisions };
   }
-  // The pins a link may open: those on a version the plan has now (versions: parts/plan-mockup.js versionsOf's list,
-  // each {name, digest}). A pin of a version saved over since is drawn on no version, so it gets no link.
-  const livePins = (pins, versions) => { const on = new Set(versions.map((v) => v.digest)); return pins.filter((p) => on.has(p.digest)); };
   // The names a quote's artifact may link by (linksOf's names): round r's own (roundOf's names), each one's decision as
   // the round reviewed it, so a name saved again since still links that decision and a mockup saved since drops no link.
   // A round with none (from a host that gives no decisionIds): names, as saved now, only on a round of the plan's
@@ -236,16 +230,16 @@
     const sec = h('section', 'plan-stage plan-review'), st = stateOf(api.dr, api.plan.id), got = roundOf(api.plan), r = got.round;
     roundFor(st, r ? r.n : null);
     const D = window.PLAN_DEC, decStale = D.stateOf(api.dr, api.plan.id).stale, why = staleOf(r, decStale, api.plan.saved);
-    sec.dataset.stage = '4';
     const p = api.plan, has = p.batch != null, blocked = draftWhy(p);
     sec.append(h('h2', 'board-head', 'Draft & review'));
     if (!window.CT_SHELL.planSaved(p).decision) sec.append(h('p', 'board-from', blocked),
-      btn(h, 'Open decisions', 'btn', 'plan-rv-picks', () => api.pick(2)));
+      btn(h, 'Open decisions', 'btn', 'plan-rv-picks', () => api.decision()));
     const row = h('div', 'plan-start-foot'), actions = h('div', 'plan-bar-row');
-    if (has) actions.append(btn(h, 'Read & edit', 'btn', 'plan-rv-read', () => api.pick(5)));
+    if (has) actions.append(btn(h, 'Read & edit', 'btn', 'plan-rv-read', () => ctx.focusInto(document.getElementById('plan-document-view'))));
     actions.append(btn(h, has ? 'Draft again' : 'Draft issues', 'btn btn-cost', 'plan-rv-draft', () => api.draft(p),
       api.busy || Boolean(blocked) || window.CT_SHELL.planAtCap(p)));
     row.append(h('strong', null, draftStatus(p)), actions);
+    if (r) row.append(ctx.chip(window.PLAN_ACTIONS.reviewText(got, p.saved), 'info'));
     sec.append(row);
     const finish = () => {
       sec.append(seatsEl(h, ctx, api, seatsOf(api.dr)));
@@ -261,12 +255,11 @@
         quiet('plan-rv-setup');
       }));
     }
-    if (has) round.firstChild.append(btn(h, 'Check issues →', 'btn', 'plan-rv-issues', () => api.pick(5)));
+    if (has) round.firstChild.append(btn(h, 'Check issues →', 'btn', 'plan-rv-issues', api.issues));
     sec.append(round);
     if (r.state !== 'done') return finish();
     if (got.left) sec.append(h('p', 'board-from', `${got.left} finding${got.left === 1 ? '' : 's'} of the round could not be read, so ${got.left === 1 ? 'it is' : 'they are'} not shown.`));
-    const M = window.PLAN_MOCKUP, n = returned(r), decs = D.decisionsOf(api.plan), decIds = decs.list.map((d) => d.id);
-    const pins = livePins(M.stateOf(api.dr, api.plan).pins, M.versionsOf(api.plan).list);
+    const n = returned(r), decs = D.decisionsOf(api.plan), decIds = decs.list.map((d) => d.id);
     const g = h('div', 'rules-seg');
     g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Findings shown');
     FILTERS.forEach(([k, label]) => {
@@ -279,7 +272,7 @@
     if (!r.findings.length) sec.append(h('p', 'board-from', 'The round has no findings.'));
     else if (!shown.length) sec.append(h('p', 'board-from', 'No finding is of this filter.'));
     const issues = window.PLAN_FILE.batchOf(p).list;
-    shown.forEach((f) => sec.append(findingEl(h, ctx, api, st, r, f, n, linksOf(f, decIds, pins, liveNames(decs.names, r, p.planRev)), issues)));
+    shown.forEach((f) => sec.append(findingEl(h, ctx, api, st, r, f, n, linksOf(f, decIds, liveNames(decs.names, r, p.planRev)), issues)));
     return finish();
   }
   // Why Review plan cannot be armed on the draft's seats st (seatsOf), the cap max (capOf), the seats rvs of the
@@ -295,14 +288,10 @@
   // The next round as Review plan arms it, from api {plan, dr, seat} (el's) and the draft's seats (seatsOf): its cap
   // max (capOf), the seats rvs of the reviewers and the Judge's jd (each api.seat's), the Judge's seat judge
   // (null: none), why it cannot be armed (cannotOf, or ''), and the review's body (reviewBody; null when it cannot) and
-  // label. A reviewer with no seat yet starts on its Rules role's (api.seat). Only a drawing of the seats (keep, and
-  // rowEl) gives the reviewer that seat to keep: the chat's /review arms on a copy, so a /review armed (and cancelled)
-  // before the seats were drawn does not fix the reviewer on a seat. The stage's Review plan and the chat's /review
-  // (plan-page.js) both arm what this gives.
-  function armOf(api, keep = false) {
+  // label. A reviewer with no seat yet starts on its Rules role's (api.seat).
+  function armOf(api) {
     const st = seatsOf(api.dr), max = capOf(api.plan);
-    const holder = (r) => (r.seat || keep ? r : { seat: null });
-    const rvs = st.reviewers.map((r) => api.seat(holder(r), 'seat', 'reviewer')), jd = api.seat(api.dr, 'judge', 'judge');
+    const rvs = st.reviewers.map((r) => api.seat(r, 'seat', 'reviewer')), jd = api.seat(api.dr, 'judge', 'judge');
     const judge = st.judge && jd ? jd.seat : null, cannot = cannotOf(st, max, rvs, jd), n = rvs.length;
     return { max, rvs, jd, judge, cannot, body: cannot ? null : reviewBody(st, rvs.map((s) => s.seat), judge),
       label: `Run plan review on plan ${api.plan.id} with ${n} reviewer${n === 1 ? '' : 's'}${judge ? ' and the Judge' : ''}` };
@@ -321,7 +310,7 @@
     return card;
   }
   function seatsEl(h, ctx, api, st) {
-    const box = h('div', 'plan-seats'), { max, rvs, jd, judge, cannot } = armOf(api, true);
+    const box = h('div', 'plan-seats'), { max, rvs, jd, judge, cannot } = armOf(api);
     const est = rvs.includes(null) ? { reviewers: null, judge: null } : estimate(api.plan, rvs.map((s) => s.seat), judge);
     const edit = editOf(api);
     const n = rvs.length, money = (v) => estWords(ctx, v), details = h('details'), setup = h('div', 'plan-seats');
@@ -410,7 +399,7 @@
       const fold = h('details');
       fold.append(h('summary', null, `Evidence · ${evidence(q, issues)}`),
         ctx.text.fill(h('p', 'board-from plan-rv-quote'), quoteLine(q), '', new Set(), 'why'));
-      if (issues.length) fold.append(btn(h, 'See issues', 'btn btn-quiet', `plan-rv-see-${i}-${k}`, () => api.pick(5)));
+      if (issues.length) fold.append(btn(h, 'See issues', 'btn btn-quiet', `plan-rv-see-${i}-${k}`, api.issues));
       card.append(fold);
     });
     if (f.judgeWhy) card.append(ctx.text.fill(h('p', 'board-from'), `Judge: ${f.judgeWhy}`, '', new Set(), 'why'));
@@ -428,12 +417,11 @@
         btn(h, 'Defer', 'btn', `plan-rv-defer-${i}`, () => decideOn(api, r, f, 'defer', `plan-rv-reopen-${i}`), Boolean(api.busy)));
     }
     links.decisions.forEach((id, k) => row.append(btn(h, `Open ${id}`, 'btn btn-quiet plan-rv-link', `plan-rv-dec-${i}-${k}`, () => api.decision(id))));
-    links.pins.forEach((p) => row.append(btn(h, `Open Pin #${p.num}`, 'btn btn-quiet plan-rv-link', `plan-rv-pin-${i}-${p.num}`, () => api.pin(p))));
     card.append(row);
     return card;
   }
   // Disposition how of finding f of round r recorded at the click (api.decide, decideOf's body), with done(true once
-  // the host recorded it) before the stage is drawn again, and the focus on the button of id next after it. None is
+  // the host recorded it) before the section is drawn again, and the focus on the button of id next after it. None is
   // sent while the page is busy (each disposition button is off then) or when decideOf refuses it, which returns why
   // ('' when sent).
   function decideOn(api, r, f, how, next, reason = '', done = () => {}) {
@@ -447,7 +435,7 @@
   // the page is busy (a decline sent and not answered) Close and Escape do nothing: the form would close on a decline
   // the host still records.
   function declineEl(h, api, st, r, f, i) {
-    const box = h('div', 'mock-composer'), t = h('input', 'field');
+    const box = h('div', 'plan-rv-decline'), t = h('input', 'field');
     box.id = 'plan-rv-decline-form';
     t.type = 'text'; t.id = 'plan-rv-reason'; t.value = st.reason; t.placeholder = 'Recorded reason (required)';
     t.setAttribute('aria-label', `Why ${f.id} is declined`);
@@ -459,12 +447,12 @@
     };
     t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } else if (e.key === 'Enter') { e.preventDefault(); save(); } });
     box.append(h('strong', null, `Decline ${f.id}`), t);
-    if (st.why) box.append(h('p', 'board-from mock-why', st.why));
+    if (st.why) box.append(h('p', 'board-from', st.why));
     const row = h('div', 'plan-dec-btns');
     row.append(btn(h, 'Close', 'btn btn-quiet', 'plan-rv-decline-cancel', cancel, Boolean(api.busy)), btn(h, 'Record decline', 'btn btn-primary', 'plan-rv-decline-save', save, Boolean(api.busy)));
     box.append(row);
     return box;
   }
-  window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, seatsOf, stateOf, roundFor, addSeat, dropSeat, editOf, rowEl, dispOf, decideOf, staleOf, linksOf, livePins, liveNames,
+  window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, seatsOf, stateOf, roundFor, addSeat, dropSeat, editOf, rowEl, dispOf, decideOf, staleOf, linksOf, liveNames,
     blockers, evidence, seatUsd, estimate, reviewUsd, estWords, reviewBody, armOf, draftWhy, reviewWhy, el };
 })();

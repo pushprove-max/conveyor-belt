@@ -1,132 +1,234 @@
 // SPDX-License-Identifier: Apache-2.0
-// New plan uses the project's draft. Saved plans show the original brief.
+// New plan uses the project's draft and the Planner menus shared with saved plans.
 // It loads before plan-page.js (panels/index.js DASH_PARTS), which reads window.PLAN_START at each draw.
 (() => {
   'use strict';
   const CT = () => window.CT_SHELL;
-  function modelOptions(ctx, repo, role, clis) {
-    return clis.flatMap((cli) => CT().planRoster(role, { cli }).models.map((m) =>
-      [cli + ' ' + m, `${cli[0].toUpperCase() + cli.slice(1)} · ${ctx.modelName(m, repo)}`]));
-  }
   function plannerEl(h, ctx, dr, seat, id, { role, view, select, paint }) {
-    const box = h('div', 'plan-seat');
-    box.append(h('strong', 'plan-seat-name', 'Planner'));
-    if (!role || !seat) {
-      box.append(h('span', 'board-from', 'The build machine names no models yet.'));
-      return box;
-    }
-    const ro = CT().planRoster(role, seat), opts = modelOptions(ctx, view.repo, role, ro.clis);
-    const value = seat.cli + ' ' + CT().bareModel(seat.cli, seat.model);
-    if (!opts.some(([v]) => v === value)) opts.unshift(['', 'Pick a model']);
-    const key = id ? 'chat' : 'planner';
-    const model = select(h, `plan-${key}-model`, 'CLI and model', opts, value);
-    const effort = select(h, `plan-${key}-effort`, 'Effort', ro.efforts.map((e) => [e, e]), seat.effort);
-    const move = () => {
-      const [cli, name] = model.value.split(' ');
-      const next = CT().planSeatMove(role, { cli, model: name, effort: effort.value }, {});
+    const box = h('div', 'inline-seat-bar');
+    box.setAttribute('aria-label', 'Planner CLI, model, and effort');
+    box.append(h('strong', 'plan-seat-name', 'Planner:'));
+    const ro = CT().planRoster(role, seat);
+    const move = (change) => {
+      const next = CT().planSeatMove(role, seat, change);
       if (id) dr.reseat[id] = next;
       else dr.planner = next;
       dr.armed = null; dr.note = null; paint();
     };
-    model.addEventListener('change', move);
-    effort.addEventListener('change', move);
-    box.append(model, effort);
+    const menu = (key, label, options, value) => {
+      const opts = options.map((v) => [v, key === 'model' ? ctx.modelName(v, view.repo) : v]);
+      if (!options.includes(value)) opts.unshift(['', 'Pick a ' + label]);
+      const field = select(h, 'plan-planner-' + key, 'Planner ' + label, opts, value);
+      field.disabled = !options.length;
+      field.addEventListener('change', () => move({ [key]: field.value }));
+      box.append(field);
+    };
+    if (seat?.cli) box.append(h('span', 'cli-tag cli-' + seat.cli, seat.cli));
+    menu('cli', 'CLI', ro.clis, seat?.cli);
+    menu('model', 'model', ro.models, CT().bareModel(seat?.cli, seat?.model));
+    menu('effort', 'effort', ro.efforts, seat?.effort);
+    if (!seat) return box;
     const price = seatPriceText(view.d, seat);
-    if (price) box.firstChild.after(h('span', 'board-from plan-seat-price', price));
+    if (price && dr.screen === 'new') box.append(h('span', 'board-from plan-seat-price', price));
     return box;
   }
-  // The record menu of source src (the mockup's Select record, M1773-1779): its list recs (the page's recsOf()), and a
-  // pick that fills the brief with the record's (M1862-1865). A record picked that the list no longer has stays,
-  // marked so; a list not read, or with nothing in it, says so in place of the menu.
-  function recordEl(h, api, src, recs) {
-    const { dr } = api;
-    if (!recs) return [h('p', 'board-from plan-record-none', `The Board has not read the ${src[2]} list of this project yet.`)];
-    if (!recs.length && !dr.record) return [h('p', 'board-from plan-record-none', `No ${src[2]} is listed for this project.`)];
-    const lab = h('label', 'plan-label', 'Select record'), kept = dr.record && !recs.some((x) => x.id === dr.record);
-    const s = api.select(h, 'plan-record', `${src[1]} record`, [['', 'Pick a record']].concat(recs.map((x) => [x.id, x.label]),
-      kept ? [[dr.record, `${dr.record} (no longer listed)`]] : []), dr.record);
-    lab.htmlFor = 'plan-record';
-    s.addEventListener('change', () => {
-      const rec = recs.find((x) => x.id === s.value);
-      dr.record = s.value;
-      if (rec) dr.brief = rec.brief;
-      dr.armed = null; dr.note = null; api.paint();
+  function pickIssue(api, record) {
+    if (record === api.dr.record) return;
+    api.dr.record = record;
+    api.dr.brief = '';
+    api.edited();
+    api.paint();
+  }
+  function issuePane(h, ctx, api, selected, brief, count) {
+    const { dr, button, loadIssues } = api, { rows = [], loading, error } = dr.issues;
+    const pane = h('div', 'gh-panel'), row = h('div', 'gh-search-row'), search = h('input'), list = h('div', 'gh-list');
+    pane.id = 'composer-issue-pane';
+    search.type = 'search';
+    search.id = 'gh-search';
+    search.placeholder = 'Filter open issues by #number or title (e.g. #3341, board, review)...';
+    search.setAttribute('aria-label', 'Search GitHub issues');
+    search.value = dr.issueQuery;
+    row.append(search, button(h, 'Refresh Issues', 'btn btn-sm', 'btn-gh-refresh', loading, loadIssues));
+    list.id = 'gh-list';
+    const fill = (el, text) => ctx.text.fill(el, text, '', new Set(), 'title');
+    const draw = () => {
+      list.replaceChildren();
+      for (const issue of CT().planRecords(rows, dr.issueQuery)) {
+        const id = `#${issue.number}`, active = issue === selected;
+        const item = button(h, '', active ? 'gh-item selected' : 'gh-item', 'gh-' + issue.number, false, () => pickIssue(api, id));
+        item.dataset.gh = issue.number;
+        item.setAttribute('aria-pressed', String(active));
+        const tags = h('div', 'gh-tags');
+        tags.append(h('span', 'issue-pill', id));
+        for (const label of Array.isArray(issue.labels) ? issue.labels : []) {
+          if (typeof label?.name === 'string') tags.append(' ', fill(h('span', 'gh-label'), label.name));
+        }
+        item.append(tags, ' ', fill(h('strong'), issue.title));
+        list.append(item);
+      }
+      if (!list.childElementCount) list.append(fill(h('p', 'board-from'), error ||
+        (loading ? 'Loading issues…' : rows.length ? 'No matching issues.' : 'No open issues.')));
+    };
+    search.addEventListener('input', () => { dr.issueQuery = search.value; draw(); });
+    draw();
+    pane.append(row, list);
+    if (!selected) return pane;
+    const box = h('div', 'gh-loaded-box'), head = h('div', 'gh-head'), name = h('div', 'gh-name');
+    const num = h('span', 'issue-pill', dr.record), title = fill(h('strong'), selected.title);
+    const body = fill(h('p'), typeof selected.body === 'string' ? selected.body : '');
+    box.id = 'gh-loaded-box';
+    num.id = 'gh-sel-num';
+    title.id = 'gh-sel-title';
+    body.id = 'gh-sel-body';
+    name.append(num, title);
+    head.append(name, button(h, 'Clear', 'btn btn-xs btn-quiet', 'btn-gh-clear', false, () => pickIssue(api, '')));
+    box.append(head, body, brief, count);
+    pane.append(box);
+    return pane;
+  }
+  function shotPicker(h, card, { dr, refresh }) {
+    const shots = dr.shots;
+    const picker = h('input');
+    picker.type = 'file';
+    picker.multiple = picker.hidden = true;
+    picker.accept = 'image/png,image/jpeg,image/webp';
+    function add(files) {
+      if (dr.busy || !files.length) return;
+      dr.shotError = '';
+      for (const file of files) {
+        // Match plan_image and PLAN_SHOT_COUNT in dashboard_server_plans.py before reading into memory.
+        if (shots.length >= 8 || !picker.accept.split(',').includes(file.type) || file.size > (5 << 20) || !file.size) {
+          dr.shotError = 'Image skipped. Attach up to 8 PNG, JPEG or WebP files of up to 5 MiB each.';
+          continue;
+        }
+        const reader = new window.FileReader(), shot = { name: file.name || 'screenshot', src: '' };
+        shots.push(shot);
+        reader.onloadend = () => {
+          if (dr.shots !== shots || !shots.includes(shot)) return;
+          if (reader.result) shot.src = reader.result;
+          else {
+            shots.splice(shots.indexOf(shot), 1);
+            dr.shotError = 'Could not read the image. Attach it again.';
+          }
+          refresh();
+        };
+        reader.readAsDataURL(file);
+      }
+      refresh();
+    }
+    picker.addEventListener('change', () => add(picker.files));
+    card.addEventListener('paste', (e) => {
+      const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      add(files);
     });
-    return [lab, s];
-  }
-  // The chip of the cap typed (M1792): "Budget cap: $<cap>", the host's default with none typed, or why it is no cap.
-  function capChip(ctx, dr) {
-    const c = CT().planCap(dr.cap);
-    const el = c.error ? ctx.chip('Budget cap: not a number of dollars', 'bad') : ctx.chip(`Budget cap: ${c.usd === null ? 'the host\'s default' : CT().planCapText(c.usd)}`, 'info');
-    el.id = 'plan-cap-chip';
-    return el;
-  }
-  // The grounding chip (M1791) and the strip of its 4 steps under the start card (M1824-1832), from ground (the plan
-  // in view's, CT_SHELL.planGround): steps 2 to 4 are always quiet, as the engine keeps no state of their own.
-  function groundChip(ctx, ground) {
-    const g = CT().planGround(ground), el = ctx.chip(`Grounding: ${g.state}`, g.tone);
-    el.id = 'plan-ground-chip';
-    return el;
-  }
-  function groundSteps(h, ctx, ground) {
-    const row = h('div', 'plan-ground-steps'), step = CT().planGround(ground).step;
-    CT().PLAN_GROUND_STEPS.forEach((label, i) => {
-      if (i) row.append(h('span', 'board-from', '→'));
-      row.append(ctx.chip(label, i ? 'quiet' : step));
+    card.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      card.classList.add('drag-over');
     });
-    return row;
+    card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      card.classList.remove('drag-over');
+      add(e.dataTransfer?.files || []);
+    });
+    return picker;
   }
-  // The estimate of Start plan (M1794): no plan exists before the start, so it is the mean of the runUsd of every plan
-  // record in list (the plan list; each read as + More options reads it, PLAN_DEC.moreUsd: a number of 0 or more, else
-  // none). null when no record has one, or list is not a list.
-  function startUsd(list) {
-    const u = (Array.isArray(list) ? list : []).map((p) => window.PLAN_DEC.moreUsd(null, p)).filter((v) => v !== null);
-    return u.length ? u.reduce((a, v) => a + v, 0) / u.length : null;
+  function screenshots(h, card, api) {
+    const { dr, button, refresh } = api, shots = dr.shots ??= [];
+    const strip = h('div', 'shot-bar'), top = h('div', 'shot-bar-top'), hint = h('div', 'shot-hint');
+    const keys = h('span');
+    keys.append('Press ', h('kbd', null, '⌘V'), ' / ', h('kbd', null, 'Ctrl+V'),
+      ' to paste from clipboard, drag & drop images here, or attach files.');
+    hint.append(h('strong', null, 'Screenshots:'), keys);
+    const picker = shotPicker(h, card, api);
+    top.append(hint, picker, button(h, '+ Attach Image', 'btn btn-xs', 'btn-shot-attach', dr.busy, () => picker.click()));
+    const thumbs = h('div', 'shot-thumbs');
+    shots.forEach((shot, i) => {
+      const tile = h('div', 'plan-thumb'), size = h('span'), meta = h('div', 'shot-thumb-meta');
+      const img = h('img');
+      img.alt = shot.name;
+      img.onload = () => { size.textContent = img.naturalWidth + '×' + img.naturalHeight; };
+      if (shot.src) img.src = shot.src;
+      const zoom = button(h, '', 'shot-thumb', 'plan-zoom-' + i, !shot.src, () => {
+        const body = h('div', 'sheet-body');
+        body.append(img.cloneNode());
+        // The workspace stays mounted when a list or image read replaces the composer.
+        const opener = () => api.workspace.querySelector('#' + zoom.id);
+        window.DASH_APP.use('needs-shots', {}).sheet(h, api.workspace, opener, 'Screenshot', 'Screenshot: ' + shot.name, body, shot.name);
+      });
+      zoom.append(img);
+      const remove = button(h, '×', 'shot-remove', 'plan-remove-' + i, dr.busy, () => {
+        shots.splice(i, 1);
+        dr.shotError = '';
+        refresh();
+      });
+      remove.title = 'Remove screenshot';
+      remove.setAttribute('aria-label', 'Remove ' + shot.name);
+      meta.append(h('span', null, shot.name), size);
+      tile.append(zoom, remove, meta);
+      thumbs.append(tile);
+    });
+    strip.append(top, thumbs);
+    if (dr.shotError) strip.append(h('span', 'board-from', dr.shotError));
+    return strip;
+  }
+  function composerHead(h, api) {
+    const { dr, src } = api;
+    const head = h('div', 'composer-head'), tabs = h('div', 'mode-seg');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'New plan source');
+    for (const [key, label] of [['prompt', 'New Idea'], ['issue', 'Load GitHub Issue']]) {
+      const active = key === src[0];
+      const tab = api.button(h, label, active ? 'active' : '', 'plan-src-' + key, false, () => {
+        if (active) return;
+        if (key === 'issue') dr.idea = dr.brief;
+        dr.brief = key === 'issue' ? '' : dr.idea;
+        dr.record = '';
+        dr.source = key;
+        api.edited();
+        if (key === 'issue') api.loadIssues();
+        else api.paint();
+      });
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(active));
+      tabs.append(tab);
+    }
+    head.append(h('div', 'composer-title', '+ Start New Plan'), tabs);
+    return head;
   }
   function el(h, ctx, api) {
-    const { dr, src } = api, card = h('section', 'plan-stage plan-start'), srcs = h('div', 'plan-sources');
+    const { dr, src, seat } = api, card = h('section', 'plan-stage plan-start composer-card');
     card.dataset.stage = '1';
-    srcs.setAttribute('role', 'group'); srcs.setAttribute('aria-label', 'Starting source');
-    // Each source is a card with the count of its records (M1758-1770).
-    CT().PLAN_SOURCES.forEach(([k, label], i) => {
-      // A new source starts with no record: the last source's (an issue number) is no report or note.
-      const b = api.button(h, '', 'btn plan-source', `plan-src-${k}`, false, () => {
-        if (dr.source !== k) dr.record = '';
-        dr.source = k; dr.armed = null; dr.note = null; api.paint();
-      });
-      b.append(h('strong', 'plan-source-name', label), ctx.chip(api.badges[i], 'quiet'));
-      b.setAttribute('aria-pressed', String(k === src[0]));
-      srcs.append(b);
-    });
-    card.append(h('span', 'plan-label', 'Start from'), srcs);
-    if (src[2]) card.append(...recordEl(h, api, src, api.recs));
-    const lab = h('label', 'plan-label', 'What should change?'), brief = h('textarea', 'field plan-brief');
-    lab.htmlFor = brief.id = 'plan-brief';
-    brief.rows = 5; brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
+    card.append(composerHead(h, api));
+    const issue = src[0] === 'issue';
+    const selected = issue && dr.issues.rows?.find((x) => `#${x.number}` === dr.record);
+    const brief = h('textarea', 'composer-textarea');
+    brief.id = issue ? 'gh-refine-note' : 'plan-brief';
+    brief.setAttribute('aria-label', issue ? 'Refinement notes' : 'What should change?');
+    brief.placeholder = issue ? 'Optional: what do you want to clarify, change, or refine in this GitHub issue? (⌘V pastes screenshots too)'
+      : 'What do you want to build? Write it in plain English — or press ⌘V anywhere here to paste a screenshot...';
+    brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
     const count = h('small', 'board-from');
     const update = () => {
       const used = CT().planStartText(dr).length;
+      count.hidden = !used || (issue && !dr.brief);
       count.textContent = `${used.toLocaleString('en-US')} / ${brief.maxLength.toLocaleString('en-US')} characters`;
     };
     update();
     brief.addEventListener('input', () => { dr.brief = brief.value; update(); api.edited(); });
-    const foot = h('div', 'plan-start-foot'), capLab = h('label', 'plan-label', 'Plan cap in dollars'), cap = h('input', 'field plan-cap');
-    capLab.htmlFor = 'plan-cap'; cap.type = 'text'; cap.id = 'plan-cap'; cap.inputMode = 'decimal'; cap.value = dr.cap; cap.placeholder = 'the host\'s default';
-    // The chip follows the cap as it is typed, in place: the field keeps its caret.
-    cap.addEventListener('input', () => {
-      dr.cap = cap.value;
-      const old = document.getElementById('plan-cap-chip');
-      if (old) old.replaceWith(capChip(ctx, dr));
-      api.edited();
-    });
-    foot.append(capLab, cap, capChip(ctx, dr), groundChip(ctx, api.ground));
-    const actions = h('div', 'plan-start-foot'), usd = startUsd(api.plans);
-    actions.append(api.button(h, 'Check & start', 'btn btn-primary', 'plan-start', dr.busy, api.start),
-      h('small', 'board-from', usd === null ? 'No estimate' : `Estimated cost ${ctx.money(usd, true)}`),
-      api.button(h, 'Discard draft', 'btn', 'plan-discard', dr.busy, api.discard));
-    card.append(lab, brief, count, api.planner, foot,
-      h('p', 'board-from', 'Claude may share usage with cards. Late costs can exceed the cap. Choose reviewers later.'),
-      actions, groundSteps(h, ctx, api.ground));
+    const foot = h('div', 'composer-foot'), summary = h('div', 'shot-hint');
+    if (issue) card.append(issuePane(h, ctx, api, selected, brief, count));
+    else card.append(brief, count);
+    card.append(screenshots(h, card, api));
+    if (seat) summary.append(h('span', null, `Uses ${seat.cli} · ${seat.model} (${seat.effort})`));
+    const n = dr.shots.length;
+    if (n) summary.append(h('strong', 'shot-count', `· ${n} screenshot${n === 1 ? '' : 's'} attached`));
+    const label = selected ? `Refine ${dr.record} →` : 'Start Planning →';
+    foot.append(summary, api.button(h, label, 'btn btn-primary', 'plan-start',
+      (issue && !selected) || api.blocked || dr.busy || dr.shots.some((shot) => !shot.src), api.start));
+    card.append(foot);
     return card;
   }
   // The price per 1M tokens of a seat's model, as its tile on Model prices gives it (parts/rules-prices.js seatPrice,
@@ -141,25 +243,5 @@
     const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
-  function fillBrief(ctx, talk, box = document.getElementById('plan-original')) {
-    const first = CT().planTalk(talk?.messages).find((m) => m.role === 'you');
-    const text = first ? first.text : talk?.failed ? 'Could not read the original brief.' :
-      talk?.messages ? 'No original brief was saved.' : 'Reading the original brief…';
-    box.replaceChildren();
-    ctx.text.fill(box, text, '', new Set(), 'why');
-  }
-  function original(h, ctx, plan, talk, button, chat, pick) {
-    const card = h('section', 'plan-stage plan-start'), box = h('p'), actions = h('div', 'row');
-    card.dataset.stage = '1';
-    box.id = 'plan-original';
-    box.className = 'why-full';
-    fillBrief(ctx, talk, box);
-    actions.append(button(h, 'Request a change', 'btn', 'plan-change', false, chat),
-      button(h, 'See decisions', 'btn btn-primary', 'plan-see', false, () => pick(2)));
-    card.append(h('h2', 'board-head', 'Original brief'), box,
-      h('p', null, 'Keep the original. Send a change to the planner, then check the new draft.'), actions,
-      groundChip(ctx, plan.ground), groundSteps(h, ctx, plan.ground));
-    return card;
-  }
-  window.PLAN_START = { el, plannerEl, modelOptions, original, fillBrief };
+  window.PLAN_START = { el, plannerEl };
 })();
