@@ -5,8 +5,13 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
-Open `/units` or `/units/` to see each Foreman and the state of its waiter and watchers.
-Open `/units?project=sample` to see the Foreman for `sample` after you sign in. Reload the page to update the list.
+For a narrow pane beside your CLI, open `/units` or `/units/`. When the Board is 1100 pixels wide or less,
+you can also choose **Menu → Open /units side view**.
+The pane shows the primary project. Its **Board** tab shows each Foreman and the state of its waiter and watchers.
+Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
+Press **1** through **5** to change tabs and **m** to show or hide Machine.
+Choose **Ready** or **Wait** to see Pick order. You can undo Pause or Resume. To push now, press **Push**
+twice within five seconds. The pane reads `data.js` every 15 seconds if the live feed stops.
 
 ## Install the Board
 
@@ -696,8 +701,8 @@ One popover, modal or drawer shows at a time: the one you open closes the one be
 is open, `Tab` stays in it, the page behind it does not take a click, and the keys of the page do nothing. A popover
 under a button of the strip does not do this. `Esc` closes what is open, and the focus goes back to the button that
 opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
-**Preferences**, the keys and the user guide, and **Restart feed** during a feed fault. Menu stays open after the
-first click on **Restart feed**, so you can give the second click.
+**Preferences**, **Open /units side view**, the keys and the user guide, and **Restart feed** during a feed fault.
+Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
 The **Needs you** dock is on the right of each view, and it is open when the page opens. With `dock=closed` in the
 page's address (`index.html?dock=closed`), the page opens with the dock closed; `dock=open` opens it as usual. The

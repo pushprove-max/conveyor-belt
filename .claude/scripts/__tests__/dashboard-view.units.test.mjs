@@ -1,29 +1,141 @@
 // SPDX-License-Identifier: Apache-2.0
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { read } from './dashboard-view.helpers.mjs';
+import { JSDOM } from 'jsdom';
+import { cases, read, deliver, refresh, settle, full } from './dashboard-view.helpers.mjs';
 
-test('/units?project=sample shows the shared Foreman and its workers instead of a links page', () => {
-  const { JSDOM } = createRequire(import.meta.url)('jsdom');
+const test = cases(import.meta.url);
+
+test('/units?project=sample shows the shared Foreman and its workers on the Board tab', () => {
   const w = new JSDOM(read('units.html'), { url: 'https://example.com/units?project=sample', runScripts: 'outside-only' }).window;
   try {
-    const foremen = [
+    const snapshot = full();
+    snapshot.panels.machine.data.foremen = [
       { projects: ['other'], held: false },
       { projects: ['group', 'sample'], held: true, waiter: { state: 'listening' },
         watchers: [{ name: 'conveyor', state: 'up' }, { name: 'limit', state: 'down' }] },
     ];
-    for (const script of w.document.scripts) {
-      const file = new URL(script.src).pathname.slice(1);
-      if (file === 'data.js') w.DASH = { panels: { machine: { data: { foremen } } } };
+    // Freeze the page scripts before units.js appends its data.js fallback.
+    for (const script of [...w.document.scripts]) {
+      const file = script.getAttribute('src').slice(1);
+      if (file === 'data.js') w.DASH = snapshot;
       else w.eval(read(file));
     }
-    const page = w.document.body.textContent;
-    assert.match(page, /Foreman of group, sample/);
-    assert.doesNotMatch(page, /other/);
-    assert.match(page, /Waiter · listening/);
-    assert.match(page, /conveyor watcher · up/);
-    assert.match(page, /limit watcher · down/);
+    const foremen = w.document.querySelector('.foremen').textContent;
+    assert.match(foremen, /Foreman of group, sample/);
+    assert.doesNotMatch(foremen, /other/);
+    assert.match(foremen, /Waiter · listening/);
+    assert.match(foremen, /conveyor watcher · up/);
+    assert.match(foremen, /limit watcher · down/);
+  } finally {
+    w.close();
+  }
+});
+
+test('/units keeps clicks, hotkeys and live updates on the selected project through a feed outage', async () => {
+  const w = new JSDOM(read('units.html'), { url: 'https://dash.test/units?project=two', runScripts: 'outside-only' }).window;
+  try {
+    const doc = w.document, $ = (selector) => doc.querySelector(selector);
+    const key = 'conveyor-board-layout-2';
+    w.localStorage.setItem(key, JSON.stringify({ density: 'compact' }));
+    w.matchMedia = () => ({ matches: false });
+    const posts = [];
+    w.fetch = async (url, options) => {
+      assert.equal(url, '/control');
+      assert.equal(options.method, 'POST');
+      posts.push(JSON.parse(options.body));
+      return { ok: true };
+    };
+    let feed;
+    w.EventSource = class extends w.EventTarget {
+      constructor(url) { super(); this.url = url; feed = this; }
+    };
+    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    let now = 0;
+    w.Date.now = () => now;
+    const picked = [];
+    w.HTMLElement.prototype.scrollIntoView = function () { picked.push(this.id); };
+    for (const script of doc.scripts) {
+      const file = script.getAttribute('src').slice(1);
+      if (file !== 'data.js') w.eval(read(file));
+    }
+    assert.equal(feed.url, '/events?repo=two');
+    const snapshot = full(), { board, machine, metrics } = snapshot.panels;
+    const cards = (n) => Array.from({ length: n }, (_, issue) => ({ issue: issue + 1, title: 'Second project' }));
+    const repo = 'two';
+    const record = { repo, control: { mode: 'run' }, todayUsd: 142.8, queue: cards(3), waits: cards(2), landed: cards(14), unpushed: cards(2) };
+    board.data.others = { two: record };
+    machine.data.projects.push({ repo, belt: cards(4), needs: cards(2) });
+    machine.data.foremen = [{ projects: [repo], held: true, waiter: { state: 'listening' } }];
+    metrics.data.records.push({ repo, rates: { h24: { cardsPerHour: 1.42, usdPerHour: 6.18 } } });
+    emit('snapshot', snapshot);
+    assert.match($('.foremen').textContent, /Waiter · listening/);
+    assert.equal($('.top-metric').textContent, '1.42/h · $6.18/h');
+    assert.equal($('.top-spend').textContent, '$142.80');
+    const click = (label, target) => {
+      const button = [...doc.querySelectorAll('button, a')].find((b) => b.textContent === label);
+      assert.ok(button, label);
+      button.click();
+      if (target) assert.equal($('.active').dataset.tab, target);
+    };
+    assert.equal(doc.documentElement.dataset.theme, 'light', 'an unset theme must follow a light system');
+    click('◐');
+    assert.equal(doc.documentElement.dataset.theme, 'dark');
+    assert.deepEqual(JSON.parse(w.localStorage.getItem(key)), { theme: 'dark', density: 'compact' });
+    $('a').onclick = (e) => e.preventDefault();
+    click('↗');
+    assert.equal($('a').getAttribute('href'), 'index.html');
+    click('Belt 4', 'belt');
+    $('main').scrollTop = 47;
+    click('Ready 3', 'board');
+    click('Wait 2', 'board');
+    assert.deepEqual(picked, ['pick', 'pick']);
+    click('Needs 2', 'needs');
+    click('Board', 'board');
+    click('Actions', 'actions');
+    click('Landed 14', 'landed');
+    const press = (key) => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key }));
+    ['board', 'actions', 'belt', 'needs', 'landed'].forEach((name, i) => {
+      press(String(i + 1));
+      assert.equal($('.active').dataset.tab, name);
+      if (name === 'belt') assert.equal($('main').scrollTop, 47);
+    });
+    click('▸ Machine');
+    assert.equal($('#machine').hidden, false);
+    press('m');
+    assert.equal($('#machine').hidden, true);
+    click('⏸ Pause');
+    await settle();
+    click('Undo');
+    await settle();
+    click('↑ Push (2)');
+    now += 5000;
+    click('Confirm push');
+    assert.equal(posts.length, 2, 'late confirmation must only rearm');
+    now += 4999;
+    click('Confirm push');
+    await settle();
+    assert.deepEqual(posts, ['pause', 'resume', 'push-now'].map((action) => ({ repo, action, args: [] })));
+    const spend = () => $('.top-spend').textContent;
+    feed.onerror();
+    record.todayUsd = 143;
+    machine.data.foremen[0].waiter.state = 'waiting';
+    deliver(w, snapshot);
+    assert.equal(spend(), '$143.00');
+    click('Board', 'board');
+    assert.match($('.foremen').textContent, /Waiter · waiting/);
+    refresh(w);
+    record.todayUsd = 144;
+    deliver(w, snapshot);
+    assert.equal(spend(), '$144.00');
+    refresh(w);
+    emit('snapshot', { panels: { board: { data: { ...record, todayUsd: 145 } } } });
+    deliver(w, snapshot);
+    assert.equal(spend(), '$145.00', 'late data.js must not overwrite SSE');
+    emit('panel', { id: 'board', part: { data: { ...record, todayUsd: 146, control: { mode: 'pause' } } } });
+    assert.equal(spend(), '$146.00');
+    assert.equal($('#pause').textContent, '▶ Resume');
   } finally {
     w.close();
   }
