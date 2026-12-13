@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of plan.test.sh, the planner, and of planchain.test.sh, its whole chain: each file sources this file.
+# Shared helpers for the planner tests in plan*.test.sh.
 
 pl_rec() { jq -r "$2" "$ST/plans/$1/plan.json" 2>/dev/null; } # <id> <jq filter>: of the plan's record
 # <id> <state>: waits until the plan's record says the state. The runner is a process of its own that the real command

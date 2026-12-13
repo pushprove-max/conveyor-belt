@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Synchronous Foreman hooks share the session and leave live waiter deliveries alone.
+cwd=$(jq -er '.cwd | strings | select(length > 0)' <<<"$hook") || pass
+main=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || pass
+main=${main%/.git}
+[ -f "$main/.conveyor/project.json" ] || pass
+sid=$(jq -er '.session_id | strings | select(length > 0)' <<<"$hook") || pass
+here=$(cd "${BASH_SOURCE[0]%/*}/../conveyor/foreman" && pwd -P) || pass
+cd "$cwd" || pass
+export CONVEYOR_MAIN=$main CONVEYOR_HOOK=1 CLAUDE_PROJECT_DIR=$main
+. "$here/lib.sh"
+session_pid
+
+check() { bash "$here/waiter.sh" --check <<<"$hook" >/dev/null 2>&1; }
+filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
+
+# A Stop waiter relays its own wakes. A held waiter leaves them for this hook.
+drain() (
+  local pid owner name
+  foreman "$sid" && [ -d "$PENDING" ] || return 0
+  exec 9>>"$FD/claim.lock" && lockturn || return 0
+  trap lockfree EXIT
+  foreman "$sid" || return 0
+  if read -r pid _ _ owner 2>/dev/null < "$FD/waiter.pid" && [ "$owner" = "$sid" ] &&
+    waiter_matches "$pid" && ! held "$pid"; then return 0; fi
+  while IFS= read -r -d '' name; do
+    cat "$PENDING/$name" && rm -f "$PENDING/$name"
+  done < <(bash "$here/waiter.sh" --pending "$sid")
+)
+
+hook=$(jq -c '.prompt |= (. // "" | if test("^\\s*take\\s+on\\s+(the\\s+)?foreman\\s+role[\\s.!]*$";"i")
+  then "you are the foreman" else . end)' <<<"$hook") || pass
+
+context() {
+  local action=$1 reply
+  reply=$(bash "$here/foreman.sh" "$action" <<<"$hook")
+  check
+  jq -r '[.hookSpecificOutput.additionalContext, .systemMessage] | map(strings | select(length > 0)) | first // empty' <<<"$reply"
+  [ "$action" != words ] || drain
+}

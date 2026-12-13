@@ -906,7 +906,7 @@ Findings that repeat:
 
 Plans:
 
-- `plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->` starts a new plan
+- `plan start --cli <cli> --model <model> --effort <effort> [--issue <n>] [--usd <dollars>] <message file | ->` starts a new plan
   with one model and prints its id. You choose the CLI (`claude`, `codex`, `opencode` or `antigravity`), the model
   and the effort. No seat of the belt is used. For Claude or Codex, choose a model on the Models page. An
   OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. For `antigravity`,
@@ -922,12 +922,14 @@ Plans:
   choice that you must make as a decision block in its answer: a fenced block that starts with three backticks and
   the word `decision` and holds one JSON object. A block inside another fenced block, or in a quote, is an example, and is not read.
   When the turn ends with an answer, the plan keeps each block that has the form of a decision as the decision
-  `<id>`. An option's `pros` or `cons` can be a list of texts: the plan keeps it as one text, with "; " between the
+  `<id>`. A decision has 2 to 8 options, in order from A through H. Each option can include a static HTML or SVG
+  preview in `visualHtml` and two lists of texts, `worksWellWhen` and `watchOutFor`. When you ask for more options,
+  the planner gets instructions to add E through H to the first four. An option's `pros` or `cons` can be a list of texts: the plan keeps it as one text, with "; " between the
   items. A list with an item that is not text is not kept. A `comparison` row can be an object of a text `label` and a
   list of texts `cells`, with one cell for each option: the plan keeps it as one list, the label and then the cells.
   A block with a row of more or fewer cells than it has options is not kept. A block of an id that the plan has replaces that decision, also when the decision has another name, and
   your pick stays when the new block still has that option. A turn keeps 12 blocks at most, a plan keeps 20 decisions
-  at most, and a block over 16,384 bytes is not kept. For a block that is not kept, the talk gets a line with the
+  at most, and a block over 65,536 bytes is not kept. For a block that is not kept, the talk gets a line with the
   role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are
   not read.
 - `plan mockup <id> <message file | ->` starts a turn as `plan step` does. The planner must read a project file.
@@ -998,18 +1000,33 @@ Plans:
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
 - With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
-- `plan rename <id> --rev <planRev> -` reads the name from standard input. Send one line without a final newline
+- `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
+  and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner
+  prompt includes their paths. Run `plan shots list <id>` for each screenshot's id, name and path.
+  Use `plan shots remove <id> <shotId>` to delete a screenshot.
+  To include screenshots in the first message, add `--shot <name> <file>` to `plan start` for each one.
+- `plan rename <id> --rev <planRev> - [--description <text>]` reads the name from standard input.
+  Omit `--description` to keep the description or pass `--description ""` to clear it.
+  Send the name on one line without a final newline
   or control characters. After Conveyor trims spaces at both ends, the name must have 1 to 80 characters.
   If the plan is busy or the revision has changed, the command changes nothing and exits 2.
   A new name keeps the id, brief and review. Run **Preflight** again before you file.
 - `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
   Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
   decisions, mockups, pins, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
-- `plan delete <id> --rev <planRev>` moves a plan to Trash. Only `plan restore <id> --rev <planRev>` can
-  change it there. Both commands need the current revision. Wait for runs and reviews to end and finish any filing first.
+- `plan archive <id> --rev <planRev>` sets `archivedAt` to the UTC time. Archived plans stay in the list.
+  Use `plan unarchive <id> --rev <planRev>` to clear the date.
+- `plan delete <id> --rev <planRev>` moves a plan to Trash. Use `plan restore <id> --rev <planRev>` to
+  bring it back. Wait for runs and reviews to end and finish any filing first.
   Conveyor keeps the files, costs and issue numbers. It sets `deletedAt` to the UTC time on delete and to `null` on restore.
-- `plan list` prints active plans as a JSON array, newest first, with what each one spent. Use `plan list --all`
-  to include Trash and read the revision for a restore.
+- `plan purge <id> --rev <planRev>` permanently removes the plan folder and its screenshots from Trash.
+- With `plan start --issue <n>`, Conveyor reads the issue from the repository that `gh` uses. It saves the body
+  as the plan description. The planner gets the issue number, title and plan description on each turn.
+- `plan update-issue <id> --rev <planRev>` replaces the linked issue body with the choices you made and the
+  plan Markdown. Run `plan draft <id>` first. Check the issue for changes on GitHub before you replace its body.
+  The revision checks the local plan only.
+- `plan list` prints active plans as a JSON array, newest first, with `issueNum`, `description`, `shots`, `archivedAt`
+  and what each one spent. Use `plan list --all` to include Trash and read the revision for a restore or purge.
   While a run or review is in progress, `live` gives its number (`run`), `kind` (`start`, `chat`, `mockup` or
   `review`) and start time (`startedAt`). `alive` is false if the runner has gone. `lastOutputAt` gives the last
   output from the planner, including partial mockup text. `usd` gives the cost so far. Each is `null` until Conveyor can read it.
@@ -1035,7 +1052,8 @@ Plans:
   `batch`, or when a pick, a decision or a mockup changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
   when the plan's last run started on the cards' Claude account as the host has no other, else `false`. A run through
   a Claude proxy uses the builder's account and gives `false`.
-  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. The
+  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none.
+  While that round runs or if it stops or fails, `previousP0` counts open P0s in the last completed round. The
   round's `manifest` gives the `artifact` and `sha256` of each decision and mockup that the round reviewed. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
@@ -1080,11 +1098,10 @@ Plans:
   findings from `F1` again. Each finding of a review has `decided`, the count of times `plan decide` recorded it. With
   `--decided <k>`, the command changes nothing when that count is not `k`, for example when someone else recorded the
   finding after you read the review.
-- `plan gate <id>` exits 0 when the plan can be filed, and prints each finding that you declined. It exits 2 with the
-  cause when there is no review, the last review is stale or did not end, a decision or a mockup changed after it (a
-  turn of talk alone does not make it stale), a seat failed, or
-  a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline
-  it with a reason.
+- `plan gate <id>` exits 0 if you skip review. It exits 2 if the last completed round has an open P0 finding.
+  Use `plan decide` to accept, defer or decline each P0. If the round is stale or a later review stopped or
+  failed, run `plan review` again. A completed review replaces the previous result. When the gate passes,
+  it lists the findings you declined in the latest round.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`

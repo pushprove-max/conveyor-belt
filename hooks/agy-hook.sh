@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Interactive Antigravity hooks are synchronous. Only the event reply goes to stdout.
+set -uo pipefail
+event=${1:-}
+pass() {
+  case $event in
+    Stop) echo '{"decision":""}' ;;
+    PreToolUse) echo '{"decision":"allow"}' ;;
+    *) echo '{}' ;;
+  esac
+  exit 0
+}
+input=$(cat)
+if [ "$event" = PreInvocation ]; then
+  jq -e '.invocationNum == 0' <<<"$input" >/dev/null || pass
+fi
+hook=$(jq -c '{session_id:.conversationId, cwd, transcript_path:.transcriptPath, source:"startup",
+  prompt:.lastUserInput, tool_name:"Bash", tool_use_id:.toolCall.id, tool_input:{command:.toolCall.args.CommandLine},
+  tool_response:.toolResponse}' <<<"$input") || pass
+[ -n "$hook" ] || pass
+. "${BASH_SOURCE[0]%/*}/interactive.sh"
+case $event in
+  SessionStart | PreInvocation)
+    action=start
+    [ "$event" = SessionStart ] || action=words
+    context "$action" | jq -Rs 'rtrimstr("\n") | if length > 0 then {injectSteps:[{systemMessage:{systemMessage:.}}]} else {} end'
+    ;;
+  PreToolUse | PostToolUse)
+    if jq -e '.toolCall.name == "run_command" and (.toolCall.args.CommandLine | strings | length > 0)' <<<"$input" >/dev/null; then
+      if [ "$event" = PreToolUse ]; then
+        if ! reply=$(filing_hook filing); then
+          jq -cn --arg reason "${reply:-The filing check failed.}" '{decision:"deny", reason:$reason}'
+          exit 0
+        fi
+        jq -ce '(.hookSpecificOutput.permissionDecision // .decision) as $d |
+          select($d == "deny" or $d == "block") |
+          {decision:"deny", reason:(.hookSpecificOutput.permissionDecisionReason // .reason // "Filing refused.")}' <<<"$reply" && exit 0
+      else
+        filing_hook filed >/dev/null
+      fi
+    fi
+    [ "$event" != PostToolUse ] || check
+    pass
+    ;;
+  Stop)
+    check
+    jq -e '.continuationActive == false and .terminationReason == "NO_TOOL_CALL"' <<<"$input" >/dev/null || pass
+    drain | jq -Rs 'rtrimstr("\n") | if length > 0 then {decision:"continue",reason:.} else {decision:""} end'
+    ;;
+  *) pass ;;
+esac

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Foreman's role at a session's start and by claim: foreman.sh start, claim, off and words (main.py says what
-each does). A terminal holds its lock. A Claude Foreman is gone when no running Claude process holds its session id (Claude Code's
-sessions/<pid>.json naming it, that pid running), or when its transcript (projects/*/<id>.jsonl) has not been written
+each does). A terminal holds its lock. Without a Claude Code sessions/<pid>.json holder, a verified waiter and its
+live session process hold the role. A Claude holder is gone when its transcript (projects/*/<id>.jsonl) has not been written
 for GONE seconds: 24 hours, as its waiter wakes a live Foreman at least every 23 (waiter.sh)."""
 import contextlib
 import glob
@@ -15,7 +15,7 @@ import time
 
 from ..snapshot.jqv import opt, timegm, tostring
 from ..snapshot.timesplan import bashq
-from . import common, run
+from . import common, common_claim, run, step
 from .common_claim import claim, claim_, claude_rec, told
 from .context import context
 
@@ -47,11 +47,11 @@ def _json(path):
 
 def _alive(pid):
     """`kill -0 <pid>`: whether pid (a string) is a process this user may signal."""
-    if not re.fullmatch(r"[0-9]+", pid or ""):
+    if not re.fullmatch(r"[1-9][0-9]*", pid or ""):
         return False
     try:
         os.kill(int(pid), 0)
-    except OSError:
+    except (OSError, OverflowError, ValueError):
         return False
     return True
 
@@ -97,10 +97,18 @@ def running(sid):
     """Whether the session is not gone."""
     if common.terminal(sid):
         return common.terminal_live(sid)
-    if not holders(sid):
+    if holders(sid):
+        w = written(sid)
+        return w is None or int(time.time()) - w <= GONE
+    # Clients without Claude's session files can still have a waiter.
+    fields = _first(common.FD + "/waiter.pid").split()
+    if len(fields) != 4 or fields[3] != sid:
         return False
-    w = written(sid)
-    return w is None or int(time.time()) - w <= GONE
+    pid, _, session, _ = fields
+    if not _alive(session):
+        return False
+    stat = common._out(["ps", "-o", "stat=", "-p", session])
+    return bool(stat) and "Z" not in stat and common_claim.waiter_matches(pid) is True
 
 
 # --- names ----------------------------------------------------------------------------------------------------------
@@ -204,7 +212,7 @@ def start_():
         return common.locked(told, sid)
     if fastlane():
         return 0
-    if (src == "startup" and re.fullmatch(r"[A-Za-z0-9-]+", sid) and not os.environ.get("CONVEYOR_CARD")
+    if (src == "startup" and step.valid_id(sid) and not os.environ.get("CONVEYOR_CARD")
             and not os.environ.get("CONVEYOR_LANE") and inmain()):
         return auto()
     return 0
@@ -385,8 +393,8 @@ def board_open():
 
 
 def claim_cmd(sid, claim_add=0, observed=None):
-    """claim <session id> (/conveyor-belt:foreman): this session becomes the Foreman; its watchers start at its next
-    stop. A session that was not the Foreman before asks board_open to open the Board, which opens it at most once per
+    """claim <session id> (/conveyor-belt:foreman): this session becomes the Foreman and starts its waiter.
+    A session that was not the Foreman before asks board_open to open the Board, which opens it at most once per
     Claude Code process (a claim after a /clear, or in a process whose start opened it, opens no tab), and never with
     boardAutoOpen false or Open at start Off. The Foreman's own session does not ask. When the Board is not running,
     one line says so and the Board is started from this checkout (conveyor.sh board), then opened; the claim stands.
@@ -395,6 +403,7 @@ def claim_cmd(sid, claim_add=0, observed=None):
     if claim(sid, observed) != 0:
         run.out(f"foreman: this session could not be made the Foreman ({common.MARK})\n")
         return 1
+    common_claim.waiter_check(sid)
     pre = f"This session is now the Foreman{named()}: its watchers start at the end of this turn."
     # A claimed session keeps the cache time it started with; setup's settings.local.json gives a restarted one 1h.
     ttl = os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL", "")

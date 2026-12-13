@@ -41,7 +41,7 @@ Type "start your role"
 Sleep 400ms
 Enter
 Hide
-# The watchers start at the end of the turn; their wake names #44, and the Foreman asks by the picker.
+# The watchers start on claim. Their wake names #44, and the Foreman asks by the picker.
 Wait+Screen@300s /Retry #44/
 Show
 Sleep 5s

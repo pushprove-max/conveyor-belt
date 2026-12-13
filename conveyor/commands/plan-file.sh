@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The filing of a plan: `conveyor.sh plan preflight <id> | plan file <id>` (plancmd(), lib/planrun.sh). A plan's batch
 # is its decision artifact `batch` (a draft turn's, plandraftsave() of lib/planrun.sh, or plan artifact <id> decision
-# batch <file>), so the review and its gate (prvgate(),
-# lib/planreview.sh) cover it with the rest. It is one JSON object, read as an allowlist (PFOK):
+# batch <file>), so a review covers it with the rest. It is one JSON object, read as an allowlist (PFOK):
 #   {"plan": "<a decision of the plan: its Markdown>", "mockup": "<a mockup of the plan: its approved HTML>" (or null, or
 #   no such key), "issues": [{"title": "...", "body": "..."}, ...]}
 # with 2 to 40 issues: @1 the umbrella, @2 to @N its children, in order. A child whose body has a line outside fenced
@@ -185,7 +184,7 @@ pfsplitsize() {
   [ "$rc" = 0 ] || { plandie "plan $1: the size of its issues could not be read (${x:0:300}); nothing filed"; return; }
 }
 # <id> <folder>: each check of the filing, the first refusal its exit (2, or 1 for an item or a control of the mockup
-# that no issue builds, or that its issue's `## Controls` section does not name): the gate (prvgate(): an open P0, a stale or failed review), the batch frozen in the folder
+# that no issue builds, or that its issue's `## Controls` section does not name): the gate (prvgate(): an open P0), the batch frozen in the folder
 # (pffreeze()), each check planissues makes before it files (planissues --check: the plan's items, the mockup's
 # `Mockup lines:` ranges and each control it draws, each issue's `## Cause`, `## Design`, Done when, `Benefit:` or
 # `Guards:`, `Labels:` and `Depends on: @<k>` lines, and the privacy check gh_write makes), then each child's size
@@ -199,8 +198,8 @@ pfready() {
 # <id> <plan markdown> <batch json> <last issue number or 0>: the checks of pfready() that a draft turn's plan and batch take before they are
 # saved (plandraftsave(), lib/planrun.sh), with the same reasons: the batch frozen (pffreeze()) from a temporary copy
 # of the artifacts that holds the draft's plan and batch and the plan's mockup the batch names, then planissues
-# --check (pfplanissues()), then each child's size (pfsplitsize()). The gate needs a review of the saved batch: `plan
-# preflight` alone makes it. The size takes the last number GitHub gave (pflastnumber()); when GitHub cannot be read,
+# --check (pfplanissues()), then each child's size (pfsplitsize()). Only filing and preflight check the review gate.
+# The size takes the last number GitHub gave (pflastnumber()); when GitHub cannot be read,
 # it takes 0, so each `@<k>` is measured with its fewest digits and the draft is not lost: a preflight then counts the
 # characters again. Bug: the draft did not measure the size, so a child with as many Done-when items as split.doneWhen
 # was saved and the preflight refused it. Exit 0 when each passes; exit 3 with the refusal on stdout, its lines joined

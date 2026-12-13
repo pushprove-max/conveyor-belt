@@ -404,7 +404,8 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
   background: var(--surface-2); border: 1px solid var(--border); font-family: var(--mono); font-size: var(--fs-xs); font-weight: 700; }
 .opt-card[aria-pressed="true"] .opt-letter { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .opt-what, .opt-pro, .opt-con { overflow-wrap: anywhere; }
-/* An option's small layout picture (plan-decisions.js preview()), as the mockup's: empty blocks in a framed box. */
+/* The whole preview belongs to the option button. */
+.opt-preview iframe { width: 100%; height: 100%; border: 0; pointer-events: none; }
 .opt-preview { display: block; justify-self: stretch; height: 74px; padding: var(--sp-2); overflow: hidden; border: 1px solid var(--border);
   border-radius: var(--radius-sm); background: var(--bg); }
 .opt-preview .mini { height: 100%; gap: 5px; }

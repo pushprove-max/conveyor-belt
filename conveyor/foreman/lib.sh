@@ -171,6 +171,22 @@ lockfree() { printf '%s\n' "$BASHPID $EPOCHREALTIME" > "$FD/claim.turn"; exec 9>
 # ended_line <line>: 0 for a waiter.log end line, "<time> <pid> ended: <why>" (waiter.sh's, or waiter_state's for a
 # waiter killed with no time to say why), as common_wake._ended reads it.
 ended_line() { case ${1#* * } in 'ended: '*) return 0 ;; esac; return 1; }
+# The session's process: the nearest process above this one that is no shell (the shim and the hook's command line
+# are), found once, by the hook, and passed on to the waiters it starts.
+session_pid() {
+  local p c
+  [ -z "${CONVEYOR_FOREMAN_SESSION_PID:-}" ] || return 0
+  # Skip the short-lived Python claim command when it starts the check.
+  p=${CONVEYOR_CLAIM_PARENT:-$PPID}
+  while [ "${p:-1}" -gt 1 ]; do
+    c=$(ps -o comm= -p "$p" 2>/dev/null) || break
+    case ${c##*/} in bash | sh | dash | zsh | -bash | -sh | -zsh) p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') ;; *) break ;; esac
+  done
+  export CONVEYOR_FOREMAN_SESSION_PID=${p:-1}
+}
+# held <pid>: 0 when that process is a waiter that listens until the next stop.
+held() { [[ $1 =~ ^[0-9]+$ && $(ps -ww -o args= -p "$1" 2>/dev/null) == *"/conveyor/foreman/waiter.sh --held"* ]]; }
+
 # Old Claude waiters wrote only the first line. New ones also identify the process by its start time.
 waiter_matches() {
   # Return 2 only when ps identifies a different process, 1 when unsure.

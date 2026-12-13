@@ -387,6 +387,18 @@ test('PLAN_DEC: a decision of id constructor is decided only by the chosen the p
   assert.equal(D.choices(st, [{ ...d, chosen: 'B' }]), 'constructor (Store): Option B');
 });
 
+test('More options must keep the decision readable and let chat pick H under its saved name', () => {
+  const D = rvCtx.window.PLAN_DEC, options = Array.from('ABCDEFGH', (id) => ({ id, name: id }));
+  const p = { planRev: 3, decisions: [{ id: 'layout', title: 'Layout', options }], decisionNames: ['d1'] };
+  const cmd = mdCtx.window.PLAN_CHAT.parse('Option H', {}, {});
+  assert.deepEqual(plain(cmd), { kind: 'option', id: 'H' });
+  assert.deepEqual(plain(D.pickOf(p, 'layout', cmd.id)), { body: { decision: 'd1', option: 'H', rev: 3 } });
+  for (const bad of [{ visualHtml: 1 }, { worksWellWhen: 'fast' }, { watchOutFor: ['slow', null] }]) {
+    options[7] = { id: 'H', name: 'H', ...bad };
+    assert.equal(D.decisionsOf(p).bad, 1, JSON.stringify(bad));
+  }
+});
+
 // Bug it catches: a pick kept in the page and never sent to the engine, sent under the decision's id and not the name
 // it was saved as (`plan pick` knows only the name), sent on no planRev, or the option already chosen sent again (one
 // more planRev for no change). A decision with no saved name is refused with the CLI step that works.
@@ -463,13 +475,18 @@ test('Brief omits the cap but keeps the same unpriced text as the plan header', 
   assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
 });
 
-test('Review counts deferred and unexplained P0s and never reports zero for an unreadable round', () => {
+test('Review counts only open P0s in completed rounds and never reports zero for an unreadable round', () => {
   const label = (findings) => ctx.window.PLAN_STEPPER.reviewText(RV.roundOf({
     round: { round: 1, state: 'done', seats: [], key: { planRev: 1 }, findings },
   }), { review: true });
   const f = { id: 'F1', seat: 1, severity: 'P0', title: 'Lost change' };
   assert.equal(label([f, { ...f, id: 'F2', severity: 'P1' }, { ...f, id: 'F3', disposition: { state: 'decline', reason: 'Covered' } }]), '1 P0');
-  assert.equal(label([{ ...f, disposition: { state: 'defer' } }, { ...f, id: 'F2', disposition: { state: 'decline', reason: ' ' } }]), '2 P0');
+  assert.equal(label([{ ...f, disposition: { state: 'defer' } }]), '0 P0');
+  assert.equal(RV.blockers({ state: 'done', findings: [{ ...f, disposition: { state: 'accept' } }] }), 0);
+  assert.equal(RV.blockers({ state: 'running', findings: [f] }), 0);
+  // A stopped retry hid the last completed round's blockers in the stepper.
+  const stopped = { round: 2, state: 'stopped', seats: [], key: { planRev: 1 }, previousP0: 2 };
+  assert.equal(ctx.window.PLAN_STEPPER.reviewText(RV.roundOf({ round: stopped })), 'Stopped · 2 P0');
   assert.equal(label([null]), 'Unreadable');
 });
 

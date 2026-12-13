@@ -6,6 +6,7 @@ planname() {
   shift
   [[ $2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$ && $4 = - ]] \
     || { plandie "plan $act takes <id> --rev <planRev> -"; return; }
+  [[ $# = 4 || $5 = --description ]] || { plandie "Use plan rename <id> --rev <planRev> - --description <text>."; return; }
   name=$(jq -Rers 'select(test("[\\p{Cc}\\p{Zl}\\p{Zp}]") | not)
     | gsub("^\\p{Zs}+|\\p{Zs}+$"; "") | select(length >= 1 and length <= 80)') \
     || { plandie "Use one line of 1 to 80 characters."; return; }
@@ -15,7 +16,7 @@ planname() {
       [ ! -L "$path" ] || { plandie "Cannot duplicate a plan through a link."; return; }
     done
   fi
-  planlocked "$1" planat "$1" "$3" "plan${act}save" "$1" "$name"
+  planlocked "$1" planat "$1" "$3" "plan${act}save" "$1" "$name" "${@:6}"
 }
 # A name has no part in the reviewed artifacts.
 planrenamesave() {
@@ -25,8 +26,10 @@ planrenamesave() {
     plandie "Wait for the plan to finish, then rename it."
     return
   fi
-  if jq -e --arg name "$2" '.name == $name' "$f" >/dev/null; then return 0; fi
-  plansave "$id" '.name = $name' --arg name "$2"
+  local change='.name = $name'
+  if [ "$#" = 3 ]; then change+=' | .description = $description'; fi
+  if jq -e --arg name "$2" --arg description "${3-}" ". == ($change)" "$f" >/dev/null; then return 0; fi
+  plansave "$id" "$change" --arg name "$2" --arg description "${3-}"
 }
 # Both locks stay held until the complete plan becomes visible to plan list.
 plancopysave() (

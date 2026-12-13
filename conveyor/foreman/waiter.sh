@@ -179,18 +179,7 @@ if [ "$MODE" = --check ] && [ -e "$FD/waiter.lock" ] && ! flock -n "$FD/waiter.l
   [[ ${osp:-} =~ ^[0-9]+$ ]] && ! kill -0 "$osp" 2>/dev/null || exit 0
   osp='' # read again below, when the lock is still held
 fi
-# The session's process: the nearest process above this one that is no shell (the shim and the hook's command line
-# are), found once, by the hook, and passed on to the waiters it starts.
-if [ -z "${CONVEYOR_FOREMAN_SESSION_PID:-}" ]; then
-  p=$PPID
-  while [ "${p:-1}" -gt 1 ]; do
-    c=$(ps -o comm= -p "$p" 2>/dev/null) || break
-    case ${c##*/} in bash | sh | dash | zsh | -bash | -sh | -zsh) p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') ;; *) break ;; esac
-  done
-  export CONVEYOR_FOREMAN_SESSION_PID=${p:-1}
-fi
-# held <pid>: 0 when that process is a waiter that listens until the next stop.
-held() { [[ $1 =~ ^[0-9]+$ ]] && ps -ww -o args= -p "$1" 2>/dev/null | grep -q '/conveyor/foreman/waiter\.sh --held'; }
+session_pid
 # waiter.pid (in the Foreman's folder, lib.sh FD), "<pid> <commit it runs from, - from a checkout> <session's process>
 # <session>" on line one and the waiter's process start time on line two, names the live waiter. A claim by another
 # session of the same Foreman stops it (common_claim.py claim), and an update keeps that commit's install. The session

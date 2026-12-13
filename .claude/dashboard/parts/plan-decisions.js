@@ -2,19 +2,20 @@
 // Decisions uses the plan list alone for saved marks. Only the question in view and its notes live in the draft.
 (() => {
   'use strict';
-  const LETTERS = ['A', 'B', 'C', 'D'];
+  const LETTERS = Array.from('ABCDEFGH');
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const text = (v) => (typeof v === 'string' && v.trim() ? v : null);
   const opt = (v) => (v === undefined || v === null || v === '' ? '' : v);
-  // One decision of the record, or null unless it has all of this shape: {id, title, summary?, category?, options: 2
-  // to 4 of {id, name, summary?, pros?, cons?, visual?} with ids A, B, C, D in that order (Alt+n and "Option X" pick
-  // the same card), comparison?: rows of [label, one cell an option], recommended? and chosen?: an option's id}.
+  // Match decwhy so Alt+n and "Option X" pick the same card on a saved decision.
   function decisionOf(d) {
-    if (!obj(d) || !text(d.id) || !text(d.title) || !Array.isArray(d.options) || d.options.length < 2 || d.options.length > 4) return null;
+    if (!obj(d) || !text(d.id) || !text(d.title) || !Array.isArray(d.options) || d.options.length < 2 || d.options.length > LETTERS.length) return null;
     if (typeof opt(d.category) !== 'string') return null;
     const options = d.options.map((o, i) => (obj(o) && o.id === LETTERS[i] && text(o.name)
       && ['summary', 'pros', 'cons', 'visual'].every((k) => typeof opt(o[k]) === 'string')
-      ? { id: o.id, name: o.name, summary: opt(o.summary), pros: opt(o.pros), cons: opt(o.cons), visual: opt(o.visual) } : null));
+      && (o.visualHtml === undefined || typeof o.visualHtml === 'string')
+      && [o.worksWellWhen, o.watchOutFor].every((v) => v === undefined || (Array.isArray(v) && v.every((s) => typeof s === 'string')))
+      ? { id: o.id, name: o.name, summary: opt(o.summary), visual: opt(o.visual), visualHtml: opt(o.visualHtml),
+        pros: o.worksWellWhen?.join(' · ') || opt(o.pros), cons: o.watchOutFor?.join(' · ') || opt(o.cons) } : null));
     const cmp = d.comparison === undefined ? [] : d.comparison, n = options.length;
     if (options.includes(null) || typeof opt(d.summary) !== 'string') return null;
     if (!Array.isArray(cmp) || !cmp.every((r) => Array.isArray(r) && r.length === n + 1 && r.every((c) => typeof c === 'string'))) return null;
@@ -134,9 +135,19 @@
     swim: [['mini-lane', ['mini-tag', 'mini-pill mini-ok mini-w45', 'mini-pill mini-bad mini-w22']], ['mini-lane', ['mini-tag', 'mini-pill mini-info mini-w65']]],
     grid: [['mini-pane'], ['mini-pane'], ['mini-pane'], ['mini-pane']],
   };
-  function preview(h, visual) {
-    const kind = Object.hasOwn(MINI, visual) ? visual : 'grid', box = h('span', 'opt-preview'), in1 = h('span', `mini mini-${kind}`);
-    box.dataset.visual = kind; box.setAttribute('aria-hidden', 'true');
+  function preview(h, { visual, visualHtml }) {
+    const box = h('span', 'opt-preview');
+    box.setAttribute('aria-hidden', 'true');
+    if (visualHtml.trim()) {
+      const frame = h('iframe');
+      frame.setAttribute('sandbox', '');
+      frame.setAttribute('inert', '');
+      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'">${visualHtml}`;
+      box.append(frame);
+      return box;
+    }
+    const kind = Object.hasOwn(MINI, visual) ? visual : 'grid', in1 = h('span', `mini mini-${kind}`);
+    box.dataset.visual = kind;
     MINI[kind].forEach(([cls, kids]) => { const x = h('span', cls); (kids || []).forEach((k) => x.append(h('span', k))); in1.append(x); });
     box.append(in1);
     return box;
@@ -147,7 +158,7 @@
     b.setAttribute('aria-pressed', String(on));
     b.disabled = api.busy;
     top.append(h('span', 'opt-letter', o.id), ' · ', ctx.text.fill(h('strong'), o.name, '', new Set(), 'title'));
-    b.append(top, preview(h, o.visual));
+    b.append(top, preview(h, o));
     if (o.summary) b.append(' ', ctx.text.fill(h('span', 'opt-what'), o.summary, '', new Set(), 'why'));
     if (o.pros) b.append(' ', ctx.text.fill(h('span', 'opt-pro'), o.pros, '', new Set(), 'why'));
     if (o.cons) b.append(' ', ctx.text.fill(h('small', 'opt-con'), o.cons, '', new Set(), 'why'));

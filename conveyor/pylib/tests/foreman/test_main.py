@@ -10,6 +10,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from pylib.foreman import common, main, run
@@ -328,6 +329,67 @@ class SubagentModel(unittest.TestCase):
                   mock.patch.object(main, "_pinned", return_value=True)):
             p.start()
             self.addCleanup(p.stop)
+
+        os.environ.pop("CONVEYOR_OPENCODE_PLUGINS", None)
+        os.environ.update(HOME=self.tmp.name, XDG_DATA_HOME=self.tmp.name, XDG_CONFIG_HOME=self.tmp.name,
+                          CONVEYOR_AGY_HOOKS=self.tmp.name + "/hooks.json")
+
+    def test_codex_hooks(self):
+        """Setup missed interactive OpenCode. Installing both twice must preserve other handlers."""
+        oc = Path(self.tmp.name, "opencode")
+        folder = Path(self.tmp.name, ".codex")
+        os.environ["CODEX_HOME"] = str(folder)
+        os.environ.pop("CONVEYOR_CODEX_HOOKS", None)
+        with mock.patch.object(main.shutil, "which", return_value=None):
+            self.assertEqual(self.setup(...)[0], 0)
+            self.assertFalse(folder.exists())
+            self.assertFalse(oc.exists())
+        oc.mkdir()
+        plugins = oc / "custom"
+        os.environ["CONVEYOR_OPENCODE_PLUGINS"] = str(plugins)
+        folder.mkdir()
+        hooks = folder / "custom.json"
+        os.environ["CONVEYOR_CODEX_HOOKS"] = str(hooks)
+        other = {"hooks": [{"type": "command", "command": "echo ok"}]}
+        hooks.write_text(json.dumps({"hooks": {"Stop": [other]}, "keep": True}))
+        for _ in range(2):
+            self.assertEqual(self.setup(...)[0], 0)
+        launcher = Path(self.tmp.name, "conveyor/codex-hook.sh")
+        self.assertTrue(os.access(launcher.with_name("opencode-hook.sh"), os.X_OK))
+        self.assertEqual((plugins / "conveyor-foreman.js").read_bytes(),
+                         (Path(__file__).resolve().parents[4] / "hooks/opencode-foreman.js").read_bytes())
+        self.assertTrue(os.access(launcher, os.X_OK))
+        config = json.loads(hooks.read_text())
+        self.assertTrue(config["keep"])
+        for event in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"):
+            entry = {"hooks": [{"type": "command", "command": f"{launcher} {event}", "timeout": 30}]}
+            if event == "PreToolUse":
+                entry["matcher"] = "^Bash$"
+            self.assertEqual(config["hooks"][event], [other, entry] if event == "Stop" else [entry])
+        for bad in ("[]", "{", '{"hooks":{"Stop":{}}}', '{"hooks":{"Stop":[null]}}'):
+            hooks.write_text(bad)
+            self.assertIn(str(hooks), self.setup(...)[1])
+            self.assertEqual(hooks.read_text(), bad)
+
+    def test_interactive_hooks(self):
+        # Setup left interactive Antigravity without hooks. It must also keep other groups and unreadable settings.
+        hooks = Path(os.environ["CONVEYOR_AGY_HOOKS"])
+        hooks.write_text('{"orca-status":{}}')
+        self.assertEqual(self.setup(...)[0], 0)
+        launcher = Path(self.tmp.name, "conveyor", "agy-hook.sh")
+        self.assertTrue(os.access(launcher, os.X_OK))
+        config = json.loads(hooks.read_text())
+        self.assertEqual(config["orca-status"], {})
+        payload = json.dumps({"cwd": self.tmp.name, "conversationId": "s1", "invocationNum": 0})
+        for event in ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"):
+            handler = config["conveyor"][event][0]["hooks"][0]
+            self.assertEqual(handler["timeout"], 30)
+            out = subprocess.check_output(handler["command"], shell=True, input=payload, text=True)
+            self.assertEqual(json.loads(out), {"Stop": {"decision": ""}, "PreToolUse": {"decision": "allow"}}.get(event, {}))
+        self.assertFalse(Path(self.fd, "session").exists())
+        hooks.write_text("[]")
+        self.assertIn(str(hooks), self.setup(...)[1])
+        self.assertEqual(hooks.read_text(), "[]")
 
     def setup(self, value):
         """(rc, stderr, the env of $FD/settings.json or None, the env of settings.local.json or None) of a setup with

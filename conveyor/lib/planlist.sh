@@ -3,11 +3,11 @@
 planvisibility() {
   jq -er 'if .deletedAt == null then "active" else "trash" end' "$PLANS/$1/plan.json"
 }
-# Under both locks, only restore may write a plan in Trash.
+# Under both locks, only restore and purge may change a plan in Trash.
 planvisible() {
   local state
   state=$(planvisibility "$1") || return 1
-  if [ "$2" = planrestore ]; then
+  if [[ $2 = planrestore || $2 = planpurge ]]; then
     [ "$state" = trash ] || plandie "Plan $1 is already active."
   else
     [ "$state" = active ] || plandie "Plan $1 is in Trash. Restore it first."
@@ -33,6 +33,14 @@ planreaddraft() (
     '{rev: $record[0].planRev, markdown: (if .plan == "plan" then $md else null end), issues, mockup}' <<<"$b"
 )
 planrestore() { planat "$1" "$2" plantrash "$1" null; }
+planpurge() {
+  planat "$1" "$2" planidle "$1" && rm -rf "${PLANS:?}/${1:?}"
+}
+planarchive() {
+  local at=null
+  [ "$2" != archive ] || at='$now'
+  planidle "$1" && plansave "$1" ".archivedAt = $at"
+}
 planidle() {
   local id=$1 filing
   filing=$(planfiling "$id") || return 1
@@ -124,7 +132,7 @@ planlist() {
       b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" list && planshared "$id" \
         && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id" && planpins "$id") \
         && live=$(planlive "$id" <<<"$b") \
-        && out+=("$(jq -cs --argjson frozen "$frozen" --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
+        && out+=("$(jq -cs --argjson frozen "$frozen" --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then {description: "", shots: [], archivedAt: null} + .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
           seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} + $live else error("not 13 values") end' --argjson live "$live" <<<"$b")") \
         || exit 1
     done

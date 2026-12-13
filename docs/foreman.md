@@ -118,6 +118,31 @@ Set it up once with `/conveyor-belt:setup --foreman`. Then type `/conveyor-belt:
 checkout. You can also say "start your role" (or "you are the Foreman") as the whole message. These words do nothing in
 a worktree, or in a checkout that is not a Conveyor project.
 
+`foreman.sh claim <session-id>` starts the waiter as soon as the session takes the role. The watchers can run
+even when the session has no Stop hook.
+
+For an interactive Codex session, run `conveyor.sh setup --foreman` after you install `codex`.
+If `codex` is on your path or `~/.codex` exists, setup adds five hooks to `~/.codex/hooks.json`.
+If you set `CODEX_HOME`, setup uses that folder instead. It keeps your other hooks.
+In a project with an installed engine, the hooks give Codex the Foreman instructions, start the waiter
+and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
+Codex receives pending wakes at the end of a turn or on your next prompt.
+The terminal Foreman uses a private Codex profile with hooks off.
+
+For interactive OpenCode v2, run `conveyor.sh setup --foreman`. If `opencode` is on your path or
+`~/.config/opencode` exists, setup installs `~/.config/opencode/plugins/conveyor-foreman.js`.
+If you set `XDG_CONFIG_HOME`, it replaces `~/.config`. In a project with an installed engine,
+the plugin gives a new top-level session its Foreman instructions. Say “take on the Foreman role”
+to claim the session. The plugin checks the waiter at each step and tool call. It sends pending
+wakes when the session is idle or adds them to the next turn. The terminal Foreman keeps its
+private OpenCode profile.
+
+For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
+If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
+`~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,
+check commands that file issues and deliver wakes on the next prompt or when the turn ends.
+The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
+
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.
 When a live session holds it, the new session asks you whether to take it over (`conveyor/README.md`, Foreman).
 The session that takes the role says so in one line: `This session is now the Foreman: …`. When the host file gives

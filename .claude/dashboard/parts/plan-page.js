@@ -713,10 +713,10 @@
     paint();
     view.ctx.focusQuiet(document.getElementById('plan-file'));
   }
-  // Alt+1 to Alt+4, by e.code (the same key on every layout): the option of that place picked on the decision in view,
+  // Alt+1 to Alt+8, by e.code (the same key on every layout): the option of that place picked on the decision in view,
   // as a click of its card. Only while Plan shows stage 2, and never from a field or with an overlay open.
   document.addEventListener('keydown', (e) => {
-    const m = /^Digit([1-4])$/.exec(e.code || ''), dest = document.documentElement.dataset.ctDest;
+    const m = /^Digit([1-8])$/.exec(e.code || ''), dest = document.documentElement.dataset.ctDest;
     if (!m || !e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented || !view || (dest && dest !== 'plan')) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
     if (document.querySelector('#overlay-bg:not([hidden])')) return;

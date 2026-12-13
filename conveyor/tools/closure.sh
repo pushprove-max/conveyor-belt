@@ -48,6 +48,8 @@ HOOKS=(git-safety bash-guardrails bash-write-rules file-size-cop dependency-addi
 # The plugin's hooks: hooks/hooks.json runs each one through shim.sh, so both ship, and so does every hook it names
 # (PLUGIN, below), with its tests; the plugin's manifest, whose file fields Claude Code reads.
 ENTRY+=(shim.sh hooks/hooks.json .claude-plugin/plugin.json)
+ENTRY+=(hooks/agy-hook.sh hooks/codex-hook.sh hooks/interactive.sh)
+ENTRY+=(hooks/opencode-hook.sh hooks/opencode-foreman.js)
 # The /units pane: its FETCH (a table, below) names the fetch it runs, which the engine's Board cases run from the
 # install too.
 ENTRY+=(hooks/units.tsx)

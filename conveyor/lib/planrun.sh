@@ -44,18 +44,18 @@ PLANTICK=5       # the seconds a quiet Codex run waits before its session file i
 PLANTITLE=80     # the most characters of a plan's title in plan list (plantitle())
 # One whole decision of the form (decwhy, jq/plandecision.jq), on one line: the example that PLANASK shows the
 # planner, its one reader. Bug: the form was given in words alone, and a planner wrote comparison rows as objects.
-PLANDECEXAMPLE='{"id":"page-layout","title":"Layout of the settings page","summary":"How the settings page puts its groups on the screen.","category":"design","options":[{"id":"A","name":"One long page","summary":"All groups on one page, one under the other.","pros":"A browser search finds each setting; no clicks between groups","cons":"Long to scroll","visual":"split"},{"id":"B","name":"Tabs","summary":"One tab for each group.","pros":"Short pages; clear groups","cons":"A browser search finds only the open tab","visual":"table"},{"id":"C","name":"Side menu","summary":"A menu at the left opens each group.","pros":"Room for many groups","cons":"Less width for the settings; more work to build","visual":"grid"}],"comparison":[["Clicks to reach a setting","0","1","1"],["Work to build","Small","Medium","Large"]],"recommended":"B"}'
-PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first, then the plan's saved decisions, if any. When the work has a choice that the owner must make, give it as a decision: a fenced block that starts with three backticks and the word decision and holds one JSON object with id, title, summary, category, options (2 to 4, each an object of the fields: id, the letter A, B, C or D in order; name, one text; summary, one text; pros, one text, several points apart with semicolons; cons, one text, several points apart with semicolons; visual, one of split, table, swim or grid, the layout that fits the option best), comparison (rows of a label and one cell for each option) and recommended (an option id). Write each decision block in exactly this form:
+PLANDECEXAMPLE='{"id":"page-layout","title":"Layout of the settings page","summary":"How the settings page puts its groups on the screen.","category":"design","options":[{"id":"A","name":"One long page","summary":"All groups on one page, one under the other.","visualHtml":"<section>Account<hr>Alerts</section>","worksWellWhen":["People search across groups","There are few settings"],"watchOutFor":["Long pages"]},{"id":"B","name":"Tabs","summary":"One tab for each group.","visualHtml":"<nav><b>Account</b> | Alerts</nav>","worksWellWhen":["People use one group at a time"],"watchOutFor":["Search only finds the open tab"]},{"id":"C","name":"Side menu","summary":"A menu at the left opens each group.","visualHtml":"<aside>Account<br>Alerts</aside>","worksWellWhen":["There are many groups"],"watchOutFor":["Less room for settings"]}],"comparison":[["Clicks to reach a setting","0","1","1"],["Work to build","Small","Medium","Large"]],"recommended":"B"}'
+PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first, then the plan's saved decisions, if any. When the owner must choose, explain the choice in plain English. Give a visual decision in a fenced block that starts with three backticks and the word decision. Use one JSON object as shown below. For each option give a name, a summary, a visualHtml string of static HTML or SVG without scripts or event-handler attributes (on*), and lists of strings for worksWellWhen and watchOutFor. Give comparison rows with a label and one text cell per option in order. Recommend one option by id.
 \`\`\`decision
 $PLANDECEXAMPLE
 \`\`\`
-The example has 3 options: a decision has 2 to 4. Give no chosen: the choice is the owner's. Give one block for each decision. To change a decision or add options to it, give its block again whole with the same id. Write the rest of your answer as Markdown."
+Use 2 to 8 options with consecutive ids starting at A. Start with four options A-D when possible. On a request for more options, keep A-D and add four extra options E-H. On a draft request, list the tasks in the plan in the order they must be done. Give no chosen: the choice is the owner's. Give one block for each decision. To change a decision or add options to it, give its block again whole with the same id. Write the rest of your answer as Markdown."
 # The form of a decision and its blocks in an answer (jq/plandecision.jq), and the limits of the blocks a turn saves
 # (plandecsave()): the blocks read in one turn, the decisions of one plan, the bytes of one block.
 PLANDECJQ=$(<"$CODE/jq/plandecision.jq")
 PLANDECTURN=12
 PLANDECMAX=20
-PLANDECBYTES=16384
+PLANDECBYTES=65536
 PLANMOCKASK="Make the mockup from the plan's current decisions.
 1. Find the page or screen the plan changes in this checkout, including its markup, stylesheets and the code that draws it.
 2. Read those files.
@@ -330,6 +330,8 @@ plandecnames() {
 planprompt() {
   local x hd='' f s n w r h t k
   printf '%s\n\n' "$PLANASK"
+  jq -r 'if .issueNum then "## GitHub issue #\(.issueNum) (reference only)\n\n\(.issueTitle)\n\n\(.description)\n" else empty end,
+    (.shots[]? | "Reference screenshot: \(.path)")' "$PLANS/$1/plan.json" || return 1
   if [ "${2:-}" = mockup ]; then
     printf '%s\n\n' "$PLANMOCKASK"
     [ -z "${3:-}" ] || printf 'Try again because %s.\n\n' "$3"
@@ -722,14 +724,19 @@ planpick() {
   [ "$y" != "$x" ] || { echo "conveyor: plan $id: the decision $dec has the choice $opt already; nothing changed"; return 0; }
   prvput "$id" decision "$dec" "$y"
 }
-# --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->: a new plan, its first run
+# --cli <cli> --model <model> --effort <effort> [--usd <dollars>] [--shot <name> <file>]... <message file | ->: a new plan, its first run
 # started; prints its id.
 planstart() {
-  local cli='' model='' effort='' cap=$PLANUSD0 m id
+  local cli='' model='' effort='' cap=$PLANUSD0 m id issue='' link='{}' repo
+  local -a shots=()
   while [ $# -gt 1 ]; do
     case $1 in
       --cli) cli=$2 ;; --model) model=$2 ;; --effort) effort=$2 ;; --usd) cap=$2 ;;
-      *) plandie "plan start takes --cli, --model, --effort and --usd, then the message file, not $1; nothing started"; return ;;
+      --issue) [[ $2 =~ ^[1-9][0-9]{0,9}$ && -z $issue ]] || { plandie "Give one positive issue number after --issue."; return; }
+        issue=$2 ;;
+      --shot) [[ $# -ge 4 && ${#shots[@]} -lt 16 ]] || { plandie "Give up to eight screenshot names and files."; return; }
+        shots+=("$2" "$3"); shift ;;
+      *) plandie "plan start takes --cli, --model, --effort, --issue, --shot and --usd, then the message file, not $1; nothing started"; return ;;
     esac
     shift 2
   done
@@ -737,13 +744,22 @@ planstart() {
   [[ $cap =~ ^[0-9]+(\.[0-9]+)?$ ]] && jq -en --argjson c "$cap" '$c > 0' > /dev/null || { plandie "--usd is a number of dollars above 0, not $cap; nothing started"; return; }
   planseat "$cli" "$model" "$effort" || return
   m=$(planmsg "$1") || return
+  if [ -n "$issue" ]; then
+    repo=$(pfghrepo "plan start") || return 1
+    repo=${repo#https://}
+    link=$(GH_REPO=${repo#github.com/} timeout 30 gh issue view "$issue" --json number,title,body < /dev/null) &&
+      link=$(jq -ces --argjson n "$issue" --arg repo "$repo" '
+        select(length == 1) | .[0] | select(.number == $n and (.title | type == "string") and (.body | type == "string"))
+        | {issueNum: .number, issueTitle: .title, description: .body, issueRepo: $repo}' <<<"$link") ||
+      { plandie "Could not read issue #$issue from GitHub. Check the number and your access." 1; return; }
+  fi
   planhome || return 1
   id=$(plannewid) || return 1
   ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && mkdir "$PLANS/$id" \
-    && jq -cn --arg id "$id" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson u "$cap" --arg now "$(clock)" \
-      '{id: $id, planRev: 0, cli: $c, model: $m, effort: $e, planusd: $u, state: "new", run: 0, pid: null, pstart: null, created: $now, updated: $now, reason: null}' > "$PLANS/$id/plan.json" ) \
+    && jq -c --arg id "$id" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson u "$cap" --arg now "$(clock)" \
+      '. + {id: $id, planRev: 0, cli: $c, model: $m, effort: $e, planusd: $u, state: "new", run: 0, pid: null, pstart: null, created: $now, updated: $now, reason: null}' <<<"$link" > "$PLANS/$id/plan.json" ) \
     || { plandie "the plan's folder could not be made; nothing started" 1; return; }
-  planlocked "$id" plango "$id" "$m" "" seated || return
+  planlocked "$id" planfirst "$id" "$m" "${shots[@]}" || return
   echo "$id"
 }
 # <id>: what the plan has saved after its record, as the Board's Plan stepper reads it
@@ -812,9 +828,13 @@ plandecisions() {
 # which the Board's Decisions rail compares with plandecisions()'s shas to mark a decision revisit. null with no round,
 # or one that is no JSON object.
 planround() {
-  local n d x r mf ids='{}'
+  local n d x r mf open ids='{}'
   n=$(prvlast "$1") d=$PLANS/$1/reviews/$n
   [ "$n" -gt 0 ] && r=$(jq -ce 'objects' "$d/round.json" 2> /dev/null) || { echo null; return 0; }
+  if ! jq -e '.state == "done"' <<<"$r" > /dev/null; then
+    open=$(prvblockers "$1") || return 1
+    r=$(jq -c --argjson count "$(jq length <<<"$open")" '.previousP0 = $count' <<<"$r") || return 1
+  fi
   while IFS= read -r x; do
     ids=$(jq -Rsc --argjson m "$ids" --arg n "$x" '(try fromjson catch null) as $x
       | if ($x | type) == "object" and ($x.id | type) == "string" then $m + {($n): $x.id} else $m end' "$d/packet/artifacts/decision/$x") || return 1
@@ -914,6 +934,7 @@ plantitle() {
 }
 . "$HERE/lib/planedit.sh" || exit 1
 . "$HERE/lib/planlist.sh" || exit 1
+. "$HERE/lib/planshots.sh" || exit 1
 # <subcommand> <its arguments>: the one plancmd names; a wrong form is refused (exit 2) with the forms conveyor.sh's
 # command table gives (`conveyor.sh` with no command prints them).
 plancmd() {
@@ -924,7 +945,8 @@ plancmd() {
     start:*) planstart "$@" ;;
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
-    edit:4 | read-draft:1 | delete:3 | restore:3 | rename:4 | copy:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5] | file:[89])
+    shots:*) planshots "$@" ;;
+    update-issue:3 | edit:4 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5] | file:[89])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -947,10 +969,14 @@ plancmd() {
       [ -z "$rs" ] || [[ $run =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not \"$run\"; nothing stopped"; return; }
       [ -z "$ks" ] || [[ $rnd =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a review round is a number from 1, not \"$rnd\"; nothing stopped"; return; }
       case $c in
-        delete|restore)
+        update-issue|delete|restore|archive|unarchive|purge)
           [[ $2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$ ]] || { plandie "Use plan $c <id> --rev <planRev>."; return; }
-          if [ "$c" = restore ]; then planlocked "$1" planrestore "$1" "$3"
-          else planlocked "$1" planat "$1" "$3" plantrash "$1" '$now'; fi ;;
+          case $c in
+            update-issue) planlocked "$1" planat "$1" "$3" planupdateissue "$1" ;;
+            restore|purge) planlocked "$1" "plan$c" "$1" "$3" ;;
+            delete) planlocked "$1" planat "$1" "$3" plantrash "$1" '$now' ;;
+            *) planlocked "$1" planat "$1" "$3" planarchive "$1" "$c" ;;
+          esac ;;
         rename|copy) planname "$c" "$@" ;;
         edit) planedit "$@" ;;
         read-draft) planlocked "$1" planreaddraft "$1" ;;
@@ -968,6 +994,6 @@ plancmd() {
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], edit <id> --rev <planRev> -, rename <id> --rev <planRev> -, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], edit <id> --rev <planRev> -, update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

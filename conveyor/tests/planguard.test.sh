@@ -510,42 +510,23 @@ t_plandeclists() {
     plancmd list | jq -c ".[0].decisions[] | [.id, [.options[] | [.pros, .cons]]]"
     jq -r "select(.kind == \"note\") | .text" "$PLANS/p1/events.jsonl"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["store",[["simple; no server","no locks"],["WAL",""]]]
-decision block 2 not saved: its options are not A, B, C and D in that order, each with a name, and summary, pros, cons and visual as text
+decision block 2 not saved: use consecutive option ids from A through H, a name, text for summary, pros, cons, visual and visualHtml, and lists of text for worksWellWhen and watchOutFor
 decision block 3 not saved: it is not JSON' ] \
     || fail "planfinish of the answer in $T/$CASE/answer did not save store with its lists of pros and cons as one text each, and refuse block 2 and block 3 with their notes (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Issue 3253. Bug it catches: the planner's instructions (PLANASK) and the form of a decision (decwhy) disagreed, so a
-# block written from the instructions was refused. A decision is built from the option fields PLANASK names, one option
-# for each visual name it gives, and decwhy must take it. A field whose whole description is not one of the phrases
-# read here fails the case (a type added to one, as "or a list of texts", too), so a new type in PLANASK is checked. A
-# field not written as "<name>, <type>" fails it too (a jq capture with no match gives nothing, and once dropped the
-# field): the case runs PLANASK with pros written as "pros: a list of texts" and wants that field named in the error. decwhy takes any text as a visual, and the Board draws only the keys of MINI
-# (any other as a grid): the names are checked against those keys, read from the source, as no engine code reads them.
+# Catch a prompt that teaches the planner the wrong types, or a reader that accepts malformed visual options.
 t_planaskform() {
-  local mini
   setup '[]'
-  mini=$(sed -n '/const MINI = {/,/};/s/^ *\([a-z]*\): \[.*/\1/p' "$SRC/../.claude/dashboard/parts/plan-decisions.js" | paste -sd ' ')
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in '. "$HERE/lib/planrun.sh" || exit 1
-    p='\''($a | capture("each an object of the fields: (?<f>[^)]*)\\)").f | split("; ")
-        | map((capture("\\A(?<k>[a-z]+), (?<d>.*)\\z") // error("PLANASK field: no name and type read in \"\(.)\""))
-          | . + {t: (.d | if . == "the letter A, B, C or D in order" then "id"
-              elif test("\\Aone text(, several points apart with semicolons)?\\z") then "text"
-              elif test("\\Aone of [a-z]+(, [a-z]+)* or [a-z]+, the layout that fits the option best\\z") then "visual"
-              else error("PLANASK field \(.k): no type read in \"\(.)\"") end)})) as $fs
-      | [$fs[] | select(.t == "visual") | .d | capture("\\Aone of (?<v>[a-z]+(, [a-z]+)* or [a-z]+),").v | splits(", | or ")] as $v
-      | {id: "d1", title: "T", options: [$v | to_entries[] | .key as $i | .value as $n
-          | reduce $fs[] as $f ({}; . + {($f.k): (if $f.t == "id" then "ABCD"[$i:$i + 1] elif $f.t == "text" then "x" else $n end)})]}
-      | (decwhy // "ok"), ($v | join(" "))'\''
-    jq -nr --arg a "$PLANASK" "$PLANDECJQ$p" || exit 1
-    jq -nr --arg a "${PLANASK/pros, one text, several points apart with semicolons/pros: a list of texts}" "$PLANDECJQ$p"
-    echo "proof exit $?"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "ok
-$mini
-jq: error (at <unknown>): PLANASK field: no name and type read in \"pros: a list of texts\"
-proof exit 5" ] && [ -n "$mini" ] \
-    || fail "a decision built from the option fields of PLANASK was refused by decwhy, its visual names are not the MINI keys ($mini) of plan-decisions.js, or a field written as 'pros: a list of texts' was not refused (exit $RC): $(cat "$T/$CASE/run.out")"
+    jq -ne --argjson d "$PLANDECEXAMPLE" --arg a "$PLANASK" "$PLANDECJQ"'\''
+      ($a | contains("plain English") and contains("without scripts or event-handler attributes (on*)")
+        and contains("more options, keep A-D and add four extra options E-H") and contains("tasks in the plan in the order")) and (
+      $d | decwhy == null and all(.options[]; has("visualHtml") and has("worksWellWhen") and has("watchOutFor"))
+        and all(((.options[0].visualHtml = null), (.options[0].worksWellWhen = "local"),
+                 (.options[0].watchOutFor = ["locks", 1]), (.options[1].id = "C")); decwhy != null))'\'''
+  [ "$RC" = 0 ] || fail "decwhy or the visual fields in the planner example have the wrong form: $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 3254. Bug it catches: the planner's instructions gave the form of a decision in words alone, and no check gave

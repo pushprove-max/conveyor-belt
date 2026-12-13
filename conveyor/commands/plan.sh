@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | -> | plan step
+# `conveyor.sh plan start --cli <cli> --model <model> --effort <effort> [--issue <n>] [--usd <dollars>] <message file | -> | plan step
 # <id> <message file | -> | plan mockup <id> <message file | -> | plan draft <id> [--rev <planRev>] | plan resume <id>
 # [--rev <planRev>] | plan stop <id>
-# [--rev <planRev>] [<run> | --round <n>] | plan list [--all] | plan delete|restore <id> --rev <planRev>
+# [--rev <planRev>] [<run> | --round <n>] | plan list [--all] | plan delete|restore|archive|unarchive <id> --rev <planRev>
+# | plan shots add <id> <name> <file> | list <id> | remove <id> <shotId> | plan rename <id> --rev <planRev> - [--description <text>]
+# | plan update-issue <id> --rev <planRev>
 # | plan review | artifact | decide | gate | preflight | file`: the planner's
 # plans, kept on this host, their read-only runs (plancmd(), lib/planrun.sh), their
 # reviews (lib/planreview.sh) and their filing (commands/plan-file.sh). Sourced by conveyor.sh.
