@@ -880,10 +880,10 @@ When the turn ends, the engine saves each block that it can read as a decision o
 long, not of the correct form, or over the limit of blocks in one turn or of decisions in one plan.
 If the Board cannot read a decision, it tells you how many it left out.
 
-Once you have picked an option for every question, open the **Plan** tab.
-At the top of the plan, click **Draft Plan & Issues**. If the draft is out of date, click **Re-draft Plan & Issues**.
-To replace a current draft, click **Re-draft**.
-Check the cost and confirm. The draft shows your attached screenshots, settled decisions and numbered tasks.
+Once your choices are saved, **View Plan →** starts the first draft if the plan is idle and below its spending cap.
+To draft by hand, open the **Plan** tab directly and click **Draft Plan & Issues** at the top.
+To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
+For a manual draft, check the cost and confirm. The draft shows your attached screenshots, settled decisions and numbered tasks.
 **Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
 to replace the issue body with the decisions and draft.
@@ -897,8 +897,10 @@ P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to h
 Click **Close** or click outside the drawer to return to the draft. If you accepted a finding, edit the draft yourself.
 After you change the draft, run the review again before you decide on another finding.
 
-Click **Run preflight** to check the batch without filing it. Click **Approve wording** for each
-visible change you agree with. Click **File Held Issues**. Check the project and the issue count before you confirm filing.
+Click **File Held Issues**. Conveyor runs preflight unless the current plan and review have already passed.
+If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,
+click **Approve wording** for each change you agree with. Then click **File Held Issues** again.
+Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
 Conveyor keeps the issues on hold. If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 

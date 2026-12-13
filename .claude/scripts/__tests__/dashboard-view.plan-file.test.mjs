@@ -18,6 +18,7 @@ const item = (at, title, body, more) => ({ at, title, body, ui: false, mockupLin
 const batch = (see) => [item(1, 'Plan stepper', B1), item(2, 'Start button', B2(see), { ui: true, mockupLines: 'Mockup lines: M1-5', mockupRanges: [[1, 5]], seen: 'change', section: see }),
   item(3, 'Plan batch store', B3, { benefit: 'hold' })];
 const WORDS = 'A Start button shows on the Plan tab.';
+const decisions = [{ id: 'D-01', title: 'Layout', options: [{ id: 'A', name: 'Rows' }, { id: 'B', name: 'Grid' }], chosen: 'B' }];
 // A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh planlist()): stages 1 to 4 saved, so stage 5 is
 // open; its batch (planbatch()) and no filing yet (planfiling()).
 const PLAN = { id: ID, planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
@@ -136,6 +137,16 @@ test('Plan lets a picked plan without a batch draft issues after confirmation', 
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/draft`, body: { repo: 'sample', rev: 3 } }]);
 });
 
+test('View Plan starts the first draft for saved choices while the Plan tab leaves it manual', async () => {
+  const w = await page({ ...PLAN, batch: null, decisions });
+  assert.deepEqual(w.planPosts, []);
+  $(w, '#plan-stage-2').click();
+  $(w, '#plan-dec-next').click();
+  await settle();
+  assert.ok($(w, '#plan-document-view'));
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/draft`, body: { repo: 'sample', rev: 3 } }]);
+});
+
 test('a frozen draft stays readable without reopening the editor', async () => {
   const w = await page({ ...PLAN, batchFresh: true, frozen: true });
   assert.equal($(w, '#plan-document-view .plan-md').textContent, 'Saved');
@@ -180,7 +191,7 @@ test('saving unchanged fields through Rename and inline Edit keeps a valid Prefl
 
 test('Plan refreshes the document and screenshots after drafting, keeps review optional and gates filing separately from issue updates', async () => {
   const plan = { ...PLAN, issueNum: 3334, name: 'Batch preview', batchFresh: true,
-    decisions: [{ id: 'D-01', title: 'Layout', options: [{ id: 'A', name: 'Rows' }, { id: 'B', name: 'Grid' }], chosen: 'B' }],
+    decisions,
     shots: [{ id: '111111111111', name: 'before.png' }] };
   const w = await page(plan);
   assert.equal($(w, '.plan-doc h1').textContent, plan.name);
@@ -211,8 +222,10 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
   assert.match($(w, '.plan-confirm').textContent, /Replace the body of GitHub issue #3334/);
   $(w, '#plan-confirm').click();
   await settle(); await settle();
-  $(w, '#plan-preflight').click();
+  press('File Held Issues');
   await settle(); await settle();
+  assert.equal($(w, '#plan-confirm'), null);
+  assert.match($(w, '.plan-file-pre').textContent, /Approve the visible change of @2 first/);
   assert.ok($(w, '#plan-file').disabled);
   $(w, '#plan-file-yes-2').click();
   press('File Held Issues');
@@ -225,6 +238,21 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
     { url: `api/plans/${ID}/preflight`, body: { repo: 'sample' } },
     { url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 4 } },
   ]);
+});
+
+test('File shows a preflight refusal and retries before offering confirmation without a review', async () => {
+  const w = await page({ ...PLAN, batchFresh: true, saved: { ...PLAN.saved, review: false } });
+  $(w, '#plan-file-yes-2').click();
+  w.editReply = { status: 409, text: 'no test joins the plan batch from part 2 to part 3' };
+  $(w, '#plan-file').click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-file-refusal').textContent, /no test joins the plan batch/);
+  assert.equal($(w, '#plan-confirm'), null);
+  w.editReply = null;
+  $(w, '#plan-file').click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-confirm').textContent, /writes to GitHub/);
+  assert.deepEqual(w.planPosts.map((p) => p.url), Array(2).fill(`api/plans/${ID}/preflight`));
 });
 
 test('Plan continues a stopped filing without a new preflight or duplicate request', async () => {
