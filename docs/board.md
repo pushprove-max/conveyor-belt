@@ -5,6 +5,9 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
+If your Board has `units.html`, open `/units` or `/units/` to see it. A link such as `/units?project=sample`
+keeps the project when you sign in.
+
 ## Install the Board
 
 By default, Conveyor and the Board run on one machine. The Board reads the belt, the queue, the costs, the usage and

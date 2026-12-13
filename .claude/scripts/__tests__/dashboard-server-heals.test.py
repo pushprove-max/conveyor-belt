@@ -171,6 +171,32 @@ class BoardServer(unittest.TestCase):
             got = [dh.get('/bench?repo=sample&run=r20261210T100000-1', self.jar).json()['tasks'] for _ in range(2)]
         self.assertEqual((got, len(reads)), ([[1], [1]], 1), 'GET /bench of a run twice: tasks, host reads')
 
+    def test_units_aliases_require_login_and_serve_the_static_page(self):
+        # Catch a public alias, a lost project on login, or a route that bypasses static page handling.
+        page = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'"><title>Units</title>"""
+        target = os.path.join(dh.OUT, 'units.html')
+        dh.write(target, page)
+        self.addCleanup(os.remove, target)
+        accept = [('Accept-Encoding', 'gzip')]
+        tag = dh.get('/units.html', self.jar, headers=accept).headers['ETag']
+        self.assertTrue(tag)
+        for alias in ('/units', '/units/'):
+            with self.subTest(alias=alias):
+                url = alias + '?project=sample'
+                login = dh.get(url)
+                self.assertEqual(login.status, 302)
+                self.assertEqual(login.headers['Location'], '/login?next=' + dh.ds.urllib.parse.quote_plus(url))
+                reply = dh.get(url, self.jar, headers=accept)
+                self.assertEqual(reply.status, 200)
+                self.assertEqual(reply.headers['Cache-Control'], 'no-cache')
+                self.assertEqual(reply.headers['ETag'], tag)
+                self.assertEqual(reply.headers['Content-Encoding'], 'gzip')
+                self.assertEqual(gzip.decompress(reply.body), page.encode())
+                cached = dh.get(url, self.jar, headers=accept + [('If-None-Match', tag)])
+                self.assertEqual(cached.status, 304)
+                head = dh.get(url, self.jar, method='HEAD')
+                self.assertEqual((head.status, head.headers['Content-Length'], head.body), (200, str(len(page)), b''))
+
     def test_open_json_default_is_gzipped_for_a_gzip_browser(self):
         # Bug it catches: with no open.json yet, its default {openAtStart: true} went as plain JSON to a browser that
         # sent Accept-Encoding: gzip, where every other JSON reply is compressed.

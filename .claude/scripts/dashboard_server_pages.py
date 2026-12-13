@@ -286,7 +286,9 @@ class Pages:
         return peer.is_loopback and loopback_host and port == str(self.server.server_address[1])
 
     def send_head(self):
-        path = urllib.parse.urlsplit(self.path).path
+        parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
+        asked = parse.urlsplit(self.path)
+        path = asked.path
         if self.public() and path == '/setup':
             return self.own_text('/setup', 'text/html; charset=utf-8', globals()['SETUP_PAGE'])  # the base part's
         if path == '/login' and self.authed() not in (None, LOCAL):
@@ -304,14 +306,14 @@ class Pages:
         if not self.authed():
             # The address asked for goes with the login (next=: its path and query; the browser keeps its anchor), so
             # signing in opens it, not the Board's start (login.js backTo()).
-            parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
-            asked = parse.urlsplit(self.path)
             where = asked.path + (f'?{asked.query}' if asked.query else '')
             self.send_response(302)
             self.send_header('Location', '/login' if where == '/' else '/login?' + parse.urlencode({'next': where}))
             self.send_header('Content-Length', '0')
             self.end_headers()
             return None
+        if path in ('/units', '/units/'):
+            self.path = asked._replace(path='/units.html').geturl()
         if path == '/open.json' and not globals()['os'].path.isfile(self.translate_path(self.path)):
             # No Open at start set yet (set_open_at_start writes the file): the default, On, as board_open reads a
             # missing file, so the page's read of it on each load is not a 404.
