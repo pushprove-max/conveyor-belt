@@ -57,6 +57,11 @@
   grep.
 - A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same
   change.
+- By the owner's order of 2026-12-13, never add hand-rolled HTML/CSS/SVG sanitization or strip tags or attributes
+  from Plan decision option `visualHtml` previews without the owner's explicit written permission. This includes
+  `mockup_clean()` on the server and `<template>` stripping on the client. Rely on `<iframe sandbox="" inert="">`
+  and CSP `default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'`. Keep `mockup_clean()` for
+  `GET /plan/mockup` because users can open it directly in a browser tab outside the sandbox.
 
 Your own test runs, in a build or fix session:
 - Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after
