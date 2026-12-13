@@ -9,9 +9,12 @@
   });
   const rows = (list) => Array.isArray(list) ? list : [];
   const figure = (value, prefix = '') => Number.isFinite(value) ? prefix + value.toFixed(2) : '—';
+  function forRepo(primary, repo) {
+    return primary?.repo === repo ? primary : primary?.others?.[repo];
+  }
   function read(panels, project) {
     const primary = panels.board?.data;
-    const board = project && project !== primary?.repo ? primary?.others?.[project] : primary;
+    const board = project ? forRepo(primary, project) : primary;
     if (!board || (project && board.repo !== project)) return null;
     const data = (name) => panels[name]?.data;
     const machine = data('machine');
@@ -31,7 +34,7 @@
       repo: board.repo, ...header(panels, board, !project && groups.length > 1),
       ...dock(board.repo ? board : {}), groups, belt, needs, landed, total, foremen, limit: data('health')?.limit,
       counts: [belt.length, count('queue'), count('waits'), needs.length, total],
-      views: { actions: [['Held', board.held], ['Waiting for a push', board.unpushed]] },
+      machineState: machine?.state, board, release: rows(data('release')?.records).find(r => r.repo === board.repo)?.release,
     };
   }
 
@@ -82,23 +85,31 @@
       stepText: join(names[at] || c.step, names[at] && 'step ' + (at + 1) + ' of 6', c.review && 'r' + c.review, duration(elapsed)) };
   }
 
-  function stoppedCards(b, p, stopped) {
+  function stoppedCards(b, p, data) {
+    const stopped = data?.cards;
     const { repo } = b, here = c => c.repo === repo;
     const waiting = stopped?.waiting ? stopped.waiting.filter(here) : rows(b.waiting);
     const blocked = stopped?.blocked ? stopped.blocked.filter(here) : rows(b.blocked);
     const details = new Map([...waiting, ...blocked].map(c => [keyOf(c), c]));
     for (const c of rows(p?.needs)) {
       if (c.card && stopped?.waiting && stopped.blocked) continue;
-      if (!details.has(keyOf(c))) details.set(keyOf(c), c);
+      if (!details.has(keyOf(c))) details.set(keyOf(c), { ...c, summaryOnly: true });
     }
-    return owners(repo, details, waiting);
+    const retried = new Set(rows(data?.retried).filter(here).map(keyOf));
+    return owners(repo, details, waiting, retried);
   }
-  function owners(repo, details, waiting) {
+  function actionable(c, retried) {
+    return !c.decision && !c.summaryOnly && !c.push && !retried.has(keyOf(c)) &&
+      Number.isInteger(c.issue) && (c.issue > 0 || (c.issue === 0 && !!c.card));
+  }
+  function owners(repo, details, waiting, retried) {
     const needs = [], has = [];
     for (const c of details.values()) {
       const owner = c.foreman?.note && !c.foreman.ask;
       const yes = c.sentence || waiting.some(x => keyOf(x) === keyOf(c));
       (owner ? has : needs).push({ ...c, repo, key: repo + '/' + keyOf(c), label: yes ? 'YES?' : c.decision ? 'Decision' : 'BLOCKED',
+        kind: yes ? 'Visible change' : c.decision ? 'Decision' : 'Blocked', waiting: !!yes,
+        actionable: actionable(c, retried),
         tone: yes || c.decision ? 'warn' : 'bad', note: c.foreman?.note || c.sentence || c.reason, age: duration(seconds(c.since)) });
     }
     return { needs, has };
@@ -162,16 +173,20 @@
     const fallback = [...rows(b.building), ...rows(b.review).map(c => ({ ...c, step: 'review' }))];
     const source = Array.isArray(data('belt')?.cards) && (cards.length || data('belt').byRepo?.[repo] || data('belt').behind?.some(here))
       ? cards : p?.belt ?? fallback;
-    return source.filter(c => !c.landed).map(c => worker(c, repo));
+    const kept = new Set(fallback.filter(c => c.stays && c.card).map(c => c.card));
+    return source.filter(c => !c.landed).map(c => worker({ ...c, stays: c.stays ?? kept.has(c.card) }, repo));
   }
   function group(b, p, data) {
     const repo = b.repo, here = c => c.repo === repo;
     const belt = workers(b, p, data);
-    const tests = data('tests');
-    const map = (tests?.repo === repo ? tests : tests?.others?.[repo])?.testMap;
+    const projectTests = forRepo(data('tests'), repo);
+    const map = projectTests?.testMap;
     const lanes = rows(data('lanes')?.records).find(here);
     const paused = p?.mode === 'pause' || b.control?.mode === 'pause' || p?.state === 'paused';
-    return { repo, belt, paused, ...stoppedCards(b, p, data('needs')?.cards), ...today(b, p, data('landed')),
+    const mode = b.control?.mode ?? p?.mode;
+    return { repo, belt, paused, mode, requeue: belt.filter(c => !c.stays).length,
+      debug: rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
+      ...stoppedCards(b, p, data('needs')), ...today(b, p, data('landed')),
       slots: (p?.used ?? belt.length) + '/' + (p?.cap ?? b.cap ?? '—'),
       ...pick(b, p, belt), push: pushLine(b), map: mapText(map), lanes: laneRows(lanes) };
   }
@@ -192,8 +207,10 @@
     const mode = control?.mode;
     const pending = unpushed?.length;
     const running = fullTest?.running;
+    const last = fullTest?.last, elapsed = seconds(last?.ended);
     return {
       mode, pending,
+      suiteResult: Number.isFinite(elapsed) && last.state ? last.state + ' ' + duration(elapsed) + ' ago' : '',
       canPush: !!pending && (!pushing || pushing.stale === true) && !(running && typeof running === 'object'),
       action: mode === 'run' ? 'pause' : ['pause', 'stop'].includes(mode) ? 'resume' : null,
     };

@@ -1,0 +1,142 @@
+{
+  "panels": {
+    "board": {
+      "data": {
+        "repo": "sample",
+        "control": {
+          "mode": "run"
+        },
+        "unpushed": [
+          {},
+          {}
+        ],
+        "fullTest": {
+          "command": true
+        },
+        "others": {
+          "widgetshop": {
+            "repo": "widgetshop",
+            "control": {
+              "mode": "pause"
+            }
+          }
+        }
+      }
+    },
+    "machine": {
+      "data": {
+        "state": "running"
+      }
+    },
+    "belt": {
+      "data": {
+        "cards": [
+          {
+            "repo": "sample",
+            "issue": 1,
+            "step": "test",
+            "stays": false
+          },
+          {
+            "repo": "sample",
+            "issue": 2,
+            "step": "test",
+            "stays": false
+          },
+          {
+            "repo": "sample",
+            "issue": 3,
+            "step": "test",
+            "stays": false
+          },
+          {
+            "repo": "sample",
+            "issue": 4,
+            "step": "test",
+            "stays": false
+          },
+          {
+            "repo": "sample",
+            "issue": 5,
+            "step": "test",
+            "stays": true
+          }
+        ]
+      }
+    },
+    "release": {
+      "data": {
+        "records": [
+          {
+            "repo": "sample",
+            "release": {
+              "drafts": [
+                "1.32.0",
+                "1.31.0"
+              ],
+              "tag": "v1.31.0"
+            }
+          }
+        ]
+      }
+    },
+    "needs": {
+      "data": {
+        "cards": {
+          "waiting": [
+            {
+              "repo": "sample",
+              "repoUrl": "https://github.com/example/sample",
+              "card": "c4-3359",
+              "issue": 3359,
+              "title": "Dashboard: compact sticky KPI header at narrow viewports",
+              "sentence": "Visible change: top bar shrinks from 56px to 40px below 520px and collapses secondary icons into Menu.",
+              "files": {
+                "paths": [
+                  ".claude/dashboard/ct-shell.css:184",
+                  ".claude/dashboard/parts/ct-top.js:42"
+                ]
+              },
+              "patch": "patch",
+              "shots": {
+                "patch": "patch",
+                "baseCommit": "4958fb6aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "shots": [
+                  {
+                    "file": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png",
+                    "beforeFile": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png",
+                    "caption": "top bar"
+                  }
+                ]
+              }
+            }
+          ],
+          "blocked": [
+            {
+              "repo": "sample",
+              "card": "c4-3354",
+              "issue": 3354,
+              "title": "Board server: stream units-feed delta frames over /events",
+              "tail": ".claude/scripts/__tests__/dashboard_stream.test.py:212",
+              "reason": "review 1: the engine could not compare the port with the kept patch .claude/scripts/dashboard_stream.py:318"
+            }
+          ]
+        }
+      }
+    },
+    "tests": {
+      "data": {
+        "repo": "sample",
+        "testActions": {
+          "actions": [
+            {
+              "action": "debug",
+              "file": ".claude/scripts/__tests__/dashboard_stream.test.py",
+              "round": "run-1"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

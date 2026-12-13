@@ -1,5 +1,10 @@
 # /units: Conveyor's board inside Claude Code
 
+From any CLI, you can also open [the Board's side view](board.md) at `/units` or `/units?project=sample`.
+On the actions tab, press **p** to pause or resume and **u** to undo. If you resume a stopped project,
+you cannot undo that action. On **Needs**, select a card to use
+its keys, read the saved lines or compare screenshots. Press **Esc** to close the preview.
+
 The plugin's `hooks/units.tsx` (registered by `hooks/index.tsx`, the hooks module `hooks/hooks.json` names under `modules`) shows Conveyor's board in
 two places: `/units` and a side pane (`Conveyor`). With the pane on, a toast also shows when a card newly needs you or
 lands. The pane sends the actions you press on its actions tab, and writes no file. It comes with the plugin: there

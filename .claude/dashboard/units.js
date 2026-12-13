@@ -29,6 +29,7 @@
     } else window.UNITS.draw(body, machine, view, tab, select);
   }
   function select(next, pick = false) {
+    const focused = document.activeElement.closest('[data-need-card]')?.dataset.needCard;
     scroll[tab] = body.scrollTop;
     tab = next;
     for (const button of tabs) {
@@ -37,6 +38,8 @@
       button.setAttribute('aria-current', String(active));
     }
     drawBody();
+    controls.drawn();
+    if (focused) window.DASH_FOCUS.focusQuiet([...body.querySelectorAll('[data-need-card]')].find(el => el.dataset.needCard === focused));
     body.scrollTop = scroll[tab] || 0;
     if (pick) $('#pick')?.scrollIntoView?.({ block: 'start' });
   }
@@ -52,65 +55,12 @@
   };
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || event.defaultPrevented) return;
+    if (controls.key(event.key, tab)) return;
     if (event.key === 'm') details.click();
     if (/^[1-5]$/.test(event.key)) tabs[Number(event.key) - 1].click();
   });
 
-  const pause = $('#pause'), push = $('[data-act="push-now"]'), notice = $('#notice');
-  let busy = false, armedUntil = 0, timer, hideNotice;
-  function dock() {
-    const resume = view?.action === 'resume';
-    pause.textContent = resume ? '▶ Resume' : '⏸ Pause';
-    pause.disabled = busy || !view?.action;
-    push.disabled = busy || !view?.canPush;
-    push.classList.toggle('armed', !!armedUntil);
-    push.textContent = armedUntil ? 'Confirm push' : `↑ Push (${view?.pending ?? '—'})`;
-  }
-  function disarm() {
-    window.clearTimeout(timer);
-    armedUntil = 0;
-    dock();
-  }
-  async function send(action, allowUndo) {
-    if (busy || !view || !action) return;
-    const { repo, mode } = view;
-    busy = true;
-    disarm();
-    window.clearTimeout(hideNotice);
-    notice.hidden = false;
-    notice.textContent = `Asking Conveyor to ${action}…`;
-    try {
-      const response = await window.fetch('/control', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ repo, action, args: [] }),
-      });
-      if (!response.ok) throw new Error();
-      if (view?.repo !== repo) return;
-      notice.textContent = `${repo} · ${action} accepted`;
-      if (allowUndo && mode !== 'stop') {
-        const undo = action === 'pause' ? 'resume' : 'pause';
-        const button = document.createElement('button');
-        button.textContent = 'Undo';
-        button.onclick = () => send(undo, false);
-        notice.append(button);
-      }
-    } catch {
-      notice.textContent = `Check ${repo} on the Board before trying ${action} again.`;
-    } finally {
-      busy = false;
-      hideNotice = setTimeout(() => { notice.hidden = true; }, 10000);
-      dock();
-    }
-  }
-  pause.onclick = () => send(view?.action, true);
-  push.onclick = () => {
-    if (Date.now() < armedUntil) return send('push-now', false);
-    window.clearTimeout(timer);
-    armedUntil = Date.now() + 5000;
-    timer = setTimeout(disarm, 5000);
-    dock();
-  };
-
+  const controls = window.UNITS.controls(() => select(tab));
   let panels, updated, live = false;
   function age() {
     const seconds = Math.max(0, Math.floor((Date.now() - updated) / 1000));
@@ -125,12 +75,10 @@
     if (Number.isFinite(time)) updated = time;
     panels = data.panels;
     const next = window.UNITS.read(panels, project);
-    if (next?.repo !== view?.repo) notice.hidden = true;
-    if (!next?.canPush || next.repo !== view?.repo || next.pending !== view?.pending) disarm();
     view = next;
+    controls.update(view);
     header();
     select(tab);
-    dock();
     age();
   }
   function header() {

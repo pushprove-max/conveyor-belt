@@ -17,8 +17,19 @@ Test, Land and Push. **Belt** shows each open card and marks steps that have run
 In card titles and section headings, the pane shows text between backticks as code.
 Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 Press **1** through **5** to change tabs and **m** to show or hide Machine.
-Choose **Ready** or **Wait** to see Pick order. You can undo Pause or Resume. To push now, press **Push**
+Choose **Ready** or **Wait** to see Pick order. You can undo Pause or resume a paused project and undo that.
+You cannot undo Resume on a stopped project. To push now, press **Push**
 twice within five seconds. The pane reads `data.js` every 15 seconds if the live feed stops.
+
+On the actions tab, press **p** to pause or resume the selected project and **a** for all projects.
+Press **s** to stop. Check how many cards will return to the queue. If the count changes, confirm again.
+Press **l** to test and push, **n** to push now, **t** to run the full suite or **g** to merge the pull request.
+When a button asks you to confirm, press it again within five seconds. Press **u** while **Undo** shows.
+
+On **Needs**, choose a card to open or fold it. With focus on that card, press **a** to approve,
+**d** to decline, **r** to retry, **f** to fix, **h** to hold or **c** to close it.
+Choose a file, test, log or finding to read the saved lines. Choose **Before** or **After** to enlarge
+a screenshot. Choose **Close** or press **Esc** to return to the card.
 
 ## Install the Board
 

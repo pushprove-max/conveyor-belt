@@ -94,6 +94,10 @@ const stepOf = (c, said) => {
   return kind ? kind[1] : `Blocked because: ${String(said).replace(/[.…]+$/, '')}. Retry starts a new card, from the kept work if there is any.`;
 };
 const fixOf = (c) => (c.issue > 0 && typeof c.reason === 'string' ? FIXES.find(([re]) => re.test(c.reason)) || null : null);
+const target = (c) => (c.issue === 0 && typeof c.card === 'string' && c.card ? c.card : String(c.issue));
+const isPart = (c) => c.issue === 0 && window.DASH_APP.text.splitPart(c.name);
+const hasFresh = (c) => isPart(c) && c.waitsOn === null;
+window.DASH_APP.needActions = { fixOf, target, hasFresh };
 const testsOf = (d) => (Array.isArray(d.tests) ? d.tests : []);
 const enginesOf = (d) => (Array.isArray(d.engines) ? d.engines : []);
 const testRulesOf = (d) => (Array.isArray(d.testRules) ? d.testRules : []);
@@ -377,7 +381,6 @@ window.DASH_APP.panel({
     // POST /control with the card's repository, each on a second click. A main-red fix card has no issue (issue 0): it
     // is retried and shut by its card id, and named as the snapshot names it, "Main is red (<commit>)"; a split part as
     // its row names it, with its place (issueLabel: "Split part of #<n> (2/3)").
-    const target = (c) => (c.issue === 0 && typeof c.card === 'string' && c.card ? c.card : String(c.issue));
     const named = (c) => (c.issue === 0 ? (typeof c.name === 'string' && c.name ? ctx.text.issueLabel(c) : target(c)) : `#${c.issue}`);
     // A blocked card of an issue also has Fix, when its reason has one (fixOf: retry with the fix's arguments, on a
     // second click, as it costs a build), and Hold (unblock: its issue held, its card off the belt and its kept work
@@ -387,8 +390,6 @@ window.DASH_APP.panel({
     // A part blocked on a sibling shut without landing (waitsOn) has no Retry fresh: `retry` of it retries the sibling,
     // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()). Only a row that
     // says it waits on none (waitsOn null) has it: a row with no waitsOn at all cannot tell, so it has no Retry fresh.
-    const isPart = (c) => c.issue === 0 && window.DASH_APP.text.splitPart(c.name);
-    const hasFresh = (c) => isPart(c) && c.waitsOn === null;  // its row has Retry fresh, which Change Done-when's note names
     const blockedActions = (c, fix) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
       ...(hasFresh(c) ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
       ...(fix ? [['fix', 'Fix', 'spend', `Click again to fix ${named(c)}`, 'Fixed', ['retry', ...fix[1]]]] : []),

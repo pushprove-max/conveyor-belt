@@ -37,6 +37,19 @@ test('a listening waiter cannot hide a down watcher, but a starting watcher is h
   assert.equal(why(), '');
 });
 
+test('Stop excludes cards kept running and stale or summary-only blocks cannot send another retry', () => {
+  const repo = 'sample', card = 'saved';
+  const panels = {
+    board: { data: { repo, building: [{ card, stays: true }] } },
+    belt: { data: { cards: [{ repo, card }, { repo, card: 'active' }] } },
+    machine: { data: { projects: [{ repo, needs: [{ issue: 1 }] }] } },
+    needs: { data: { cards: { blocked: [{ repo, card, issue: 2 }, { repo, issue: 3 }] }, retried: [{ repo, card }] } },
+  };
+  const view = window.UNITS.read(panels);
+  assert.equal(view.groups[0].requeue, 1);
+  assert.deepEqual(Array.from(view.needs.filter(c => c.actionable), c => c.issue), [3]);
+});
+
 test('a missing project cannot steer the primary record and a live push cannot start twice', () => {
   const data = { repo: 'one', control: { mode: 'pause' }, unpushed: [{}], pushing: {}, queue: null };
   const panels = { board: { data } };
