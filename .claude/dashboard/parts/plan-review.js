@@ -201,13 +201,19 @@
     box.append(resultsEl(h, ctx, api, fill));
     return box;
   }
+  function severityEl(h, severity) {
+    const badge = h('span', 'sh-p sev', severity);
+    if (severity === 'P0' || severity === 'P1') badge.classList.add('is-high');
+    if (severity === 'P2') badge.classList.add('is-warn');
+    return badge;
+  }
   function resultsEl(h, ctx, api, fill) {
     const { plan, dr } = api;
     const results = h('div');
     results.id = 'drawer-results';
     const { round, bad, left } = roundOf(plan);
     if (!round) {
-      results.append(h('div', 'board-from', bad || 'Run an optional review to see findings here.'));
+      results.append(h('div', bad ? 'board-from' : 'board-from review-empty', bad || 'Run an optional review to see findings here.'));
       return results;
     }
     const why = staleOf(round, window.PLAN_DEC.stateOf(dr, plan.id).stale, plan.saved);
@@ -226,9 +232,7 @@
     for (const f of round.findings) {
       const card = h('div', 'finding'), top = h('div', 'plan-review-head');
       card.dataset.finding = f.id;
-      const severity = h('span', 'sh-p sev', f.severity);
-      if (f.severity === 'P0' || f.severity === 'P1') severity.classList.add('is-high');
-      top.append(fill(h('strong'), f.title), severity);
+      top.append(fill(h('strong'), f.title), severityEl(h, f.severity));
       card.append(top, fill(h('div', 'board-from'), f.detail));
       const ids = tasksOf(f, issues);
       const mark = (on) => ids.forEach((id) => document.getElementById(id)?.classList.toggle('highlighted', on));

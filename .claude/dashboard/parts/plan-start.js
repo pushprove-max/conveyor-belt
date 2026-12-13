@@ -86,7 +86,12 @@
     pane.append(box);
     return pane;
   }
-  function shotPicker(h, card, { dr, refresh }) {
+  function clipboardImages(data) {
+    const image = (item) => item.type.startsWith('image/');
+    const items = Array.from(data?.items || []).filter(image).map((item) => item.getAsFile()).filter(Boolean);
+    return items.length ? items : Array.from(data?.files || []).filter(image);
+  }
+  function shotPicker(h, card, { dr, refresh, bindPaste }) {
     const shots = dr.shots;
     const picker = h('input');
     picker.type = 'file';
@@ -117,8 +122,9 @@
       refresh();
     }
     picker.addEventListener('change', () => add(picker.files));
-    card.addEventListener('paste', (e) => {
-      const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'));
+    bindPaste((e) => {
+      if (!card.isConnected) return;
+      const files = clipboardImages(e.clipboardData);
       if (!files.length) return;
       e.preventDefault();
       add(files);

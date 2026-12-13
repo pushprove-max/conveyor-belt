@@ -58,6 +58,12 @@
     const dest = document.documentElement.dataset.ctDest;
     return Boolean(view && view.el.isConnected && !document.hidden && !(dest && dest !== 'plan'));
   };
+  let paste;
+  function bindPaste(handler) {
+    if (paste) document.removeEventListener('paste', paste);
+    paste = handler;
+    if (paste && inView()) document.addEventListener('paste', paste);
+  }
   let gen = 0, timer = null, ticking = false;  // gen: each set or stop of the timer; a timer of an older one does nothing
   function halt() {
     gen += 1; ticking = false;
@@ -82,6 +88,7 @@
   }
   // Plan left, or the document hidden: the timer stops. Plan in view again: one read now, whose end sets the timer.
   function seenAgain() {
+    bindPaste(paste);
     if (!inView()) return halt();
     if (ticking) return;
     const r = readOf(view.repo);
@@ -522,6 +529,9 @@
       ctx.focusInto(document.getElementById('btn-open-drawer'));
     };
     drawer.addEventListener('cancel', dismiss);
+    drawer.addEventListener('click', (e) => {
+      if (e.target === drawer) dismiss();
+    });
     drawer.append(window.PLAN_REVIEW.el(h, ctx, { ...api, select, dismiss, decide: decideFinding,
       role: roleOf('reviewer'), review: (body) => send(api.repo, { act: 'review', id: api.plan.id, body }) }));
     return drawer;
@@ -596,7 +606,7 @@
         Object.assign(dr, fresh, { shots: [], shotError: '' });
         screen('list');
       });
-      form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues,
+      form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues, bindPaste,
         blocked: !r.list || r.failed || r.readOnly, button, paint, edited, start, refresh: () => redraw(repo) }));
       if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
       canvas.append(form, window.PLAN_LIST.renderList(h, ctx, r, api, dr));
@@ -620,6 +630,7 @@
     const a = document.activeElement, was = el.contains(a) ? a.id : null;
     const caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
     const restoreIssues = window.PLAN_FILE.hold(el);
+    bindPaste(null);
     const studio = studioEl(ctx, repo, dr, r, plan);
     const previous = el.querySelector('[data-choice]'), comparison = studio.querySelector('[data-choice]');
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
@@ -657,6 +668,7 @@
     setView(el, data, ctx, global, choice);
     const { repo, d, drawnRepos: drawn } = view;
     if (!d) {
+      bindPaste(null);
       const why = ctx.askRules(repo, Boolean(choice));
       el.replaceChildren(window.PLAN_LIST.picker(ctx.h, view, select),
         ctx.state(why ? 'error' : 'loading', why ? 'Could not read plans' : 'Reading plans…', why || ''));

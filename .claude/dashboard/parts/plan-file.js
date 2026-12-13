@@ -540,9 +540,11 @@
     head.append(title, actions);
     section.append(head);
     const shots = Array.isArray(p.shots) ? p.shots.filter((x) => x?.id && x.name) : [];
-    const base = `api/plans/${encodeURIComponent(p.id)}/shots/`;
-    section.append(h('h2', null, 'Attached Reference Screenshots'), window.PLAN_START.thumbnails(h, api,
-      shots.map(({ id, name }) => ({ name, src: base + encodeURIComponent(id) + '?repo=' + encodeURIComponent(api.repo) }))));
+    if (shots.length) {
+      const base = `api/plans/${encodeURIComponent(p.id)}/shots/`;
+      section.append(h('h2', null, 'Attached Reference Screenshots'), window.PLAN_START.thumbnails(h, api,
+        shots.map(({ id, name }) => ({ name, src: base + encodeURIComponent(id) + '?repo=' + encodeURIComponent(api.repo) }))));
+    }
     section.append(h('h2', null, 'Settled Decisions'), decisionsEl(h, ctx, p, list.length),
       h('h2', null, 'Implementation Tasks'));
     for (const x of list) {

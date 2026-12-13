@@ -553,6 +553,26 @@ test('Saved cards keep fallback titles, timestamps and screenshot counts when a 
   assert.equal(rows()[1].querySelector('.plan-title').textContent, 'Retry list, renamed', 'the second draw shows the new title');
 });
 
+test('document paste attaches image items once on All Plans and leaves text and plan work alone', async () => {
+  const w = await page('?tab=plan', { sample: [PLAN] });
+  $(w, '#plan-back').click();
+  const file = new w.File(['shot'], 'item.png', { type: 'image/png' });
+  const item = { type: file.type, getAsFile: () => file };
+  const paste = (items, files = []) => {
+    const e = new w.Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: { items, files } });
+    w.document.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  assert.equal(paste([{ type: 'text/plain' }]), false);
+  assert.equal(paste([item]), true);
+  assert.equal(paste([item], [file]), true);
+  await settle(); await settle(); await settle();
+  assert.equal(w.document.querySelectorAll('.plan-thumb img').length, 2);
+  $(w, '.saved-card .btn-primary').click();
+  assert.equal(paste([item]), false);
+});
+
 test('Start Planning sends pasted and dropped images in order and leaves out the removed file', async () => {
   const w = await started();
   $(w, '#plan-back').click();

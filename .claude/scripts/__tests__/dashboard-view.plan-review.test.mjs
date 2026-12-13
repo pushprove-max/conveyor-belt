@@ -64,6 +64,17 @@ test('Stop review must name the running round and disappear after it ends', asyn
   assert.ok(!w.document.getElementById(`plan-stop-review-${PLAN.id}`), 'no Stop is left for the stopped round');
 });
 
+test('the review drawer distinguishes amber P2 from high and muted findings', async () => {
+  const findings = ['P0', 'P1', 'P2', 'P3'].map((severity, i) => ({ ...ROUND.findings[0], id: 'F' + (i + 1), severity }));
+  const w = await page({ ...PLAN, round: { ...ROUND, findings } });
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const badges = w.document.querySelectorAll('#drawer-findings .sev');
+  assert.deepEqual(Array.from(badges, (b) => [b.textContent, b.classList.contains('is-high'), b.classList.contains('is-warn')]),
+    [['P0', true, false], ['P1', true, false], ['P2', false, true], ['P3', false, false]]);
+});
+
 test('optional review posts only the selected reviewer, highlights the quoted task and records each choice on its own round', async () => {
   const plan = { ...PLAN, round: null, saved: { ...PLAN.saved, review: false } };
   const w = await page(plan);
@@ -71,7 +82,14 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   await settle();
   assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/);
   $(w, '#btn-open-drawer').click();
-  assert.match($(w, '#drawer-results').textContent, /optional review/);
+  // A draft without images used to show an empty screenshot section, and backdrop clicks left the drawer open.
+  assert.doesNotMatch($(w, '.plan-doc').textContent, /Attached Reference Screenshots/);
+  assert.equal($(w, '.plan-doc .shot-thumbs'), null);
+  assert.match($(w, '#drawer-results .review-empty').textContent, /optional review/);
+  $(w, '.plan-review').click();
+  $(w, '.plan-review-drawer[open]').click();
+  assert.equal($(w, '.plan-review-drawer'), null);
+  $(w, '#btn-open-drawer').click();
   const choose = (id, value) => {
     const field = $(w, '#r-' + id);
     field.value = value;
