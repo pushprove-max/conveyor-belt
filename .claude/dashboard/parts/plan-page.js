@@ -232,7 +232,11 @@
     // plan, as two plans started in one second tie on created.
     // Until a list read holds it (dr.wait), the workspace shows no plan, not the list's newest, an older one. The page
     // then opens stage 2, Decisions (the mockup's M1889-1895), which paint() keeps asked for while it waits.
-    if (act === 'start' && id) { Object.assign(dr, CT().planStartLeft(dr, sent)); dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open; dr.sections[id] = 2; }
+    if (act === 'start' && id) {
+      Object.assign(dr, CT().planStartLeft(dr, sent));
+      dr.shots = []; dr.shotError = '';
+      dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open; dr.sections[id] = 2;
+    }
     else if (act === 'resume' && id) dr.open = id;
   }
   function say(repo, role, text, id) {
@@ -542,31 +546,19 @@
     return role && dr.planner;
   }
   const sourceOf = (dr) => CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];  // the draft's source
-  // The records of source key, from the parts the page reads now (CT_SHELL.planRecords): null for a list not read yet.
-  const recsFor = (key) => CT().planRecords(key, { health: window.DASH_APP.partData('health'), rules: view.d }, view.repo);
-  // The records of the draft's source: null for a source of no record, or a list not read yet.
-  function recsOf(dr) {
-    const src = sourceOf(dr);
-    return src[2] ? recsFor(src[0]) : null;
-  }
-  // The badge of each source's card (CT_SHELL.planSourceBadge), counted from the lists the record menu reads.
-  const badgesOf = () => CT().PLAN_SOURCES.map(([k, , what]) => CT().planSourceBadge(k, what ? recsFor(k) : null));
-  // A changed project menu redraws the list. Changed records redraw the start form.
-  const recsKey = (dr) => JSON.stringify(dr.screen === 'list' ? view.repos : [recsOf(dr), badgesOf()]);
-  function startEl(h, ctx, dr) {
-    return window.PLAN_START.el(h, ctx, { dr, src: sourceOf(dr), recs: recsOf(dr), badges: badgesOf(),
-      plans: plansIn(readOf(view.repo)), button, select, paint, edited, start,
-      discard: () => { Object.assign(dr, fresh); screen('list'); } });
-  }
+  const recsOf = (dr) => dr.source === 'issue' ? CT().planRecords(view.d, view.repo) : null;
+  const recsKey = (dr) => JSON.stringify([view.repos, recsOf(dr)]);
   function plannerEl(h, ctx, dr, seat, id) {
     return window.PLAN_START.plannerEl(h, ctx, dr, seat, id, { role: roleOf(), view, select, paint });
   }
-  // Start plan: a blank brief or an unnamed record is refused in the bar; else the new plan is armed.
+  // Start Planning runs the same revision check as confirmed actions.
   function start() {
     const { repo } = view, dr = draftOf(repo), got = CT().planStartBody(dr, roleOf()), list = readOf(repo).list;
     if (got.error) { dr.armed = null; dr.note = { word: 'not started', tone: 'bad', text: got.error }; paint(); return; }
     const b = got.body;
-    arm({ act: 'start', id: null, rev: CT().planRevOf(list, null), words: revWords(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b });
+    if (dr.shots.length) b.shots = dr.shots.map(({ name, src }) => ({ name, data: src.split(',')[1] }));
+    dr.armed = { act: 'start', id: null, rev: CT().planRevOf(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
+    confirm();
   }
   function screen(name, id = null, stage = 2) {
     const dr = draftOf(view.repo);
@@ -644,17 +636,25 @@
       confirm();
     };
     studio.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop }));
-    if (dr.screen === 'list') {
-      studio.append(bar(h, ctx, dr), window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
-    } else {
-      const nav = h('div', 'row');
+    if (dr.screen !== 'work') {
+      const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
+      header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or edit, clone, archive, and manage saved plans.'));
       if (dr.screen === 'new') {
-        nav.append(h('h2', 'grow', 'New plan'), window.PLAN_LIST.picker(h, view, select));
-        const form = h('div', 'onboard-work');
-        form.append(bar(h, ctx, dr), startEl(h, ctx, dr));
-        if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
-        studio.append(nav, form);
-      } else studio.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r));
+        const nav = h('div', 'row');
+        nav.append(window.PLAN_LIST.picker(h, view, select), button(h, 'Discard draft', 'btn', 'plan-discard', dr.busy, () => {
+          Object.assign(dr, fresh, { shots: [], shotError: '' });
+          screen('list');
+        }));
+        studio.append(nav);
+      }
+      form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, dr, seat, src: sourceOf(dr), recs: recsOf(dr),
+        blocked: !r.list || r.failed || r.readOnly, button, select, paint, edited, start, refresh: () => redraw(repo) }));
+      if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
+      studio.append(form);
+      if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
+      else if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
+    } else {
+      studio.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
     }
     return studio;
@@ -704,8 +704,7 @@
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
   // again, or of a new Health part): the plan list is read again when it is READ_MS old, and the workspace drawn
-  // when it is not drawn for that project yet, or when the record list of its source is not the one drawn (an issue
-  // closed, a report or a note added). Else it is left as it is, so a field keeps its caret.
+  // when the project or its list of open issues changes. Otherwise a field keeps its caret.
   function show(el, data, ctx, choice) {
     const global = ctx.project(data)?.repo;
     if (!CT() || !global) return;
@@ -730,8 +729,7 @@
     tab: 'plan',
     // The Plan picker can select another project without changing the Board filter.
     part: 'rules',
-    // Start plan's record lists: the open issues and research reports (the Rules part itself) and the Foreman notes
-    // (the Health part); a change of either draws the page again when the record menu's list changed (show()).
+    // A host change invalidates pending confirmations in setView().
     reads: ['health'],
     rows: 'all',
     isEmpty: () => false,

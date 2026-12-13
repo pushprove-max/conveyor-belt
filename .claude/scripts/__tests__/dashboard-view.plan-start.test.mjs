@@ -15,18 +15,11 @@ const FAILED = { ...PLAN, state: 'failed', reason: 'exit 1' };
 const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.resolve(list) });
 // The page at query with the snapshot d, each project's plan list from plans ({repo: [records]}; none: no plan).
 // A POST to api/plans… (start, resume, stop) is kept in w.planPosts and answered 202 with a new plan's id. The
-// records Start plan lists: an open issue and a research report (the Rules part) and a Foreman note of this project
-// and one of another (the Health part). The Board part has no open issues, so an issue list read from it (a second
-// source of the Rules part's own open.issues) lists none.
-const REPORT = { path: 'reports/2026-12-06/audit.md', title: 'Webhook failure audit' };
-const NOTE = { at: '2026-12-07T10:00:00Z', card: 'c1-57', text: 'The retry loop drops a card', line: '- 2026-12-07T10:00:00Z · card c1-57 · The retry loop drops a card' };
+// Rules has an open issue. Board has none, so a menu that reads the wrong part lists none.
 async function page(query, plans = {}, d = full(), talk) {
   d.panels.rules.data.modelSettings.builder.allowed.codex.push('gpt-6.2-sol');
-  d.panels.rules.data.researchReports = [REPORT];
   d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
   d.panels.board.data.open = null;
-  d.panels.health.data.pluginBugs = [{ repo: 'sample', projects: ['sample'], count: 1, file: '~/fm/plugin-bugs.md', url: null, notes: [NOTE] },
-    { repo: 'other', projects: ['other'], count: 1, file: '~/fo/plugin-bugs.md', url: null, notes: [{ ...NOTE, text: 'Not this project' }] }];
   const w = v2({ query }), fetch = w.fetch;
   w.plansReply = (url) => reply(plans[new URLSearchParams(url.split('?')[1]).get('repo')] || [])();
   if (talk) w.talkReply = () => ({ messages: talk });
@@ -200,7 +193,6 @@ test('Start plan makes a new plan from a fresh draft, apart from Run turn again 
   newPlan(w);
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
-  $(w, '#plan-confirm').click();
   await settle(); await settle();
   assert.deepEqual(w.planPosts.map((p) => JSON.parse(JSON.stringify(p))), [{ url: 'api/plans',
     body: { repo: 'sample', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Add a retry list' } }]);
@@ -226,7 +218,6 @@ test('a brief edited while Start plan is in flight keeps the edit when the start
   w.fetch = (url, opt) => (opt && url === 'api/plans' ? held.then(() => post(url, opt)) : post(url, opt));
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
-  $(w, '#plan-confirm').click();
   await settle();
   type(w, '#plan-brief', 'Add a retry list, and its backoff');
   go();
@@ -241,7 +232,6 @@ test('a start reply without a plan ID leaves the brief available for recovery', 
   w.fetch = (url, opt) => opt && url === 'api/plans' ? Promise.resolve({ ok: true, text: async () => '{"run":1}' }) : fetch(url, opt);
   type(w, '#plan-brief', 'Keep filters');
   $(w, '#plan-start').click();
-  $(w, '#plan-confirm').click();
   await settle(); await settle();
   assert.equal($(w, '#plan-brief').value, 'Keep filters');
   assert.match(barText(w), /Check Saved plans/);
@@ -287,14 +277,12 @@ test('an armed confirmation ends when the plan\'s planRev changes, and nothing i
 
 // Bug it catches: Confirm and run checked the rev against the list the Board keeps for up to 30 s, so a start armed
 // while a run was live still started a paid run once that run had ended (a new planRev) inside that window.
-test('Confirm and run reads the plan list again and sends nothing once the rev changed there', async () => {
+test('Start Planning reads the plan list again and sends nothing once the rev changed there', async () => {
   const w = await page('?tab=plan', { sample: [{ ...PLAN, state: 'running', planRev: 2 }] });
   newPlan(w);
   type(w, '#plan-brief', 'Add a retry list');
-  $(w, '#plan-start').click();
-  assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 2\)/);
   w.plansReply = () => reply([{ ...PLAN, planRev: 3 }])();  // the run ended: no list refresh, no clock move
-  $(w, '#plan-confirm').click();
+  $(w, '#plan-start').click();
   await settle(); await settle();
   assert.deepEqual(w.planPosts, []);
   assert.match(barText(w), /The plan changed since you armed "Start a new plan on claude · claude-opus-5-5 · high" \(now plan 0123456789ab at rev 3\)/);
@@ -394,7 +382,7 @@ test('a capped plan opens a blank draft without starting another paid run', asyn
 });
 
 // Bug it catches: a style attribute in Stage 1 (the mockup's inline styles copied), or a server's text drawn as HTML;
-// and a record typed for one source kept for the next (an issue number sent as a research report).
+// Switching back to an idea must clear the selected issue.
 test('Stage 1 draws no inline style, and a plan\'s text shows as text', async () => {
   const w = await page('?tab=plan', { sample: [{ ...PLAN, title: '<img src=x>' }] });
   const p = $(w, '#panel-plan');
@@ -402,30 +390,20 @@ test('Stage 1 draws no inline style, and a plan\'s text shows as text', async ()
   newPlan(w);
   $(w, '#plan-src-issue').click();
   choose(w, '#plan-record', '#41');
-  $(w, '#plan-src-report').click();
+  $(w, '#plan-src-prompt').click();
+  $(w, '#plan-src-issue').click();
   assert.equal($(w, '#plan-record').value, '', 'a new source starts with no record');
-  choose(w, '#plan-record', REPORT.path);
-  type(w, '#plan-brief', 'Plan it');
-  $(w, '#plan-start').click();
-  assert.ok($(w, '#plan-record') && $(w, '#plan-confirm'), 'the record and bar are drawn');
   assert.deepEqual(Array.from(p.querySelectorAll('[style]'), (e) => e.outerHTML.slice(0, 80)), []);
 });
 
-// Bug it catches: GitHub issue, Research report and Foreman note showed a text field, so the owner typed the record
-// and the brief by hand; the mockup lists the project's records (M1773-1779), and a pick fills the brief (M1862-1865).
-// Also: the open issues read from the Board part, a second source of the Rules part's open.issues (page()).
+// A selected issue must survive navigation and count towards the brief limit.
 test('Back keeps the source and brief while Discard clears them without sending a plan', async () => {
   const d = full(), w = await page('?tab=plan', {}, d);
   d.panels.rules.data.open.issues = [{ issue: 81, title: 'Keep the queue filter' }];
-  const report = 'Queue use on small screens', note = 'Show why a card waits';
-  d.panels.rules.data.researchReports = [{ path: report }];
-  d.panels.health.data.pluginBugs[0].notes = [{ text: note }];
   next(w, d); await settle(); await settle();
   for (const [key, label, record, brief] of [
-    ['prompt', 'New prompt', '', ''],
-    ['issue', 'GitHub issue', '#81 Keep the queue filter', 'Plan GitHub issue #81: Keep the queue filter'],
-    ['report', 'Research report', report, 'Plan from research report ' + report + '.'],
-    ['note', 'Foreman note', note, note],
+    ['prompt', 'New Idea', '', ''],
+    ['issue', 'Load GitHub Issue', '#81 Keep the queue filter', 'Plan GitHub issue #81: Keep the queue filter'],
   ]) {
     const b = $(w, '#plan-src-' + key);
     assert.ok(b.textContent.includes(label));
@@ -442,10 +420,10 @@ test('Back keeps the source and brief while Discard clears them without sending 
     }
   }
   type(w, '#plan-brief', '🧰 fix');
-  const used = `From Foreman note ${note}:\n\n`.length + 5;
+  const used = 'From GitHub issue #81:\n\n'.length + 5;
   assert.ok($(w, '.plan-start').textContent.includes(`${used} / 20,000 characters`));
   newPlan(w);
-  assert.equal($(w, '#plan-record').selectedOptions[0].textContent, note);
+  assert.equal($(w, '#plan-record').selectedOptions[0].textContent, '#81 Keep the queue filter');
   assert.equal($(w, '#plan-brief').value, '🧰 fix');
   $(w, '#plan-discard').click();
   $(w, '#plan-new').click();
@@ -454,28 +432,15 @@ test('Back keeps the source and brief while Discard clears them without sending 
   assert.deepEqual(w.planPosts, []);
 });
 
-test('each record source lists the project\'s records, and a pick fills the brief that Start plan sends', async () => {
+test('an issue pick fills the brief and Start Planning includes the issue number', async () => {
   const w = await page('?tab=plan');
   const options = () => Array.from($(w, '#plan-record').options, (o) => o.textContent);
   $(w, '#plan-src-issue').click();
   assert.equal($(w, '#plan-record').tagName, 'SELECT', 'the record is picked from a list, not typed');
   assert.deepEqual(options(), ['Pick a record', '#41 Slow release note scan']);
-  $(w, '#plan-src-report').click();
-  assert.deepEqual(options(), ['Pick a record', 'Webhook failure audit (reports/2026-12-06/audit.md)']);
-  $(w, '#plan-src-note').click();
-  assert.deepEqual(options(), ['Pick a record', '2026-12-07T10:00:00Z · The retry loop drops a card'], 'only this project\'s notes');
-  // Bug it catches too: the cases read only the report's and the note's labels, so a pick of either that left the
-  // brief as it was passed.
-  choose(w, '#plan-record', `${NOTE.at} · card ${NOTE.card}`);
-  assert.equal($(w, '#plan-brief').value, NOTE.text, 'a Foreman note fills the brief');
-  $(w, '#plan-src-report').click();
-  choose(w, '#plan-record', REPORT.path);
-  assert.equal($(w, '#plan-brief').value, `Plan from research report ${REPORT.path}: ${REPORT.title}`, 'a Research report fills the brief');
-  $(w, '#plan-src-issue').click();
   choose(w, '#plan-record', '#41');
   assert.equal($(w, '#plan-brief').value, 'Plan GitHub issue #41: Slow release note scan');
   $(w, '#plan-start').click();
-  $(w, '#plan-confirm').click();
   await settle(); await settle();
   assert.equal(w.planPosts[0].body.message, 'From GitHub issue #41:\n\nPlan GitHub issue #41: Slow release note scan');
 });
@@ -507,7 +472,6 @@ test('Open opens an older plan in the workspace and sends nothing', async () => 
   // own read of the list, made on the click, is answered at once.
   const answered = w.plansReply;
   let gate = null;
-  $(w, '#plan-confirm').click();
   w.plansReply = () => new Promise((res) => { gate = res; });
   await settle(); await settle();
   assert.equal(w.planPosts.length, 1);
@@ -528,7 +492,6 @@ test('Open opens an older plan in the workspace and sends nothing', async () => 
   assert.match($(w, '.plan-head').textContent, /Plan fedcba987654/, 'the read that holds it shows the new plan');
 });
 
-// ---- Start plan as the mockup draws it (M1758-1822): source cards, the one seat state, the cap, then stage 2 ----
 const ISSUES = [41, 42, 43].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, labels: [] }));
 // The page whose plan list holds the plan a start makes once the start is POSTed (the host's `plan list`, newest
 // first): REVIEWED, whose saved decision and mockup open stage 4.
@@ -538,16 +501,11 @@ async function started() {
   w.fetch = (url, opt) => { if (opt && url === 'api/plans') plans.sample = [REVIEWED]; return post(url, opt); };
   return w;
 }
-const badge = (w, k) => $(w, `#plan-src-${k} .chip`).textContent;
-
-// Bug it catches: the sources drawn as plain buttons with no count (the mockup's cards with a badge, M1758-1783), or a
-// badge counted from another list than the record menu's.
-test('the GitHub issue card shows the count of open issues, and its click lists them in the record menu', async () => {
+test('Load GitHub Issue lists all open issues from the latest snapshot', async () => {
   const d = full();
   const w = await page('?tab=plan', {}, d);
   d.panels.rules.data.open = { count: 3, issues: ISSUES };  // page() set one open issue; the next snapshot has 3
   next(w, d); await settle();
-  assert.deepEqual(['prompt', 'issue', 'report', 'note'].map((k) => badge(w, k)), ['Empty brief', '3 open', '1 reports', '1 items']);
   $(w, '#plan-src-issue').click();
   assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent).slice(1), ['#41 Issue 41', '#42 Issue 42', '#43 Issue 43']);
 });
@@ -556,7 +514,7 @@ test('New plan must not send review seats', async () => {
   const w = await started();
   assert.equal($(w, '#plan-judge-on, .plan-rv-row'), null);
   type(w, '#plan-brief', 'Add a retry list');
-  $(w, '#plan-start').click(); $(w, '#plan-confirm').click();
+  $(w, '#plan-start').click();
   await settle(); await settle();
   assert.equal(w.planPosts[0].url, 'api/plans');
   assert.ok(!('judge' in w.planPosts[0].body), 'no judge seat in the start request');
@@ -567,7 +525,7 @@ test('New plan must not send review seats', async () => {
 test('Start plan with a brief that the server takes opens stage 2 of the new plan', async () => {
   const w = await started();
   type(w, '#plan-brief', 'Add a retry list');
-  $(w, '#plan-start').click(); $(w, '#plan-confirm').click();
+  $(w, '#plan-start').click();
   await settle(); await settle();
   assert.match($(w, '.plan-head').textContent, /fedcba987654/);
   assert.equal(at(w), '2');
@@ -593,14 +551,52 @@ test('Saved plans shows titles, revisions, updated times and spend, and reads a 
   assert.equal(rows()[1].querySelector('.plan-title').textContent, 'Retry list, renamed', 'the second draw shows the new title');
 });
 
-test('New plan shows pending grounding steps before the first run', async () => {
-  const plans = { sample: [] }, w = await page('?tab=plan', plans);
-  const chip = () => $(w, '#plan-ground-chip'), steps = () => [...w.document.querySelectorAll('.plan-start .plan-ground-steps .chip')];
-  const tone = (el, t) => el.classList.contains(`chip-${t}`);
-  assert.equal(chip().textContent, 'Grounding: pending');
-  assert.ok(tone(chip(), 'quiet'), 'pending is quiet');
-  assert.deepEqual(steps().map((s) => s.textContent), ['1. Sync read-only worktree', '2. Read pack and area rules', '3. Harvest :root CSS tokens', '4. Generate grounded decisions']);
-  assert.equal(w.document.querySelectorAll('.plan-ground-steps > .board-from').length, 3, 'an arrow between each 2 steps');
+test('Start Planning sends pasted and dropped images in order and leaves out the removed file', async () => {
+  const w = await started();
+  $(w, '#plan-back').click();
+  const click = (label) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === label).click();
+  click('New Idea');
+  click('Load GitHub Issue');
+  assert.ok($(w, '#plan-record'));
+  click('New Idea');
+  assert.equal($(w, '#plan-record'), null);
+  type(w, '#plan-brief', 'Show the queue');
+  const file = (name) => new w.File([name], name, { type: 'image/png' });
+  const input = $(w, '.shot-bar input');
+  let opened = false;
+  input.addEventListener('click', () => { opened = true; });
+  click('+ Attach Image');
+  assert.ok(opened);
+  Object.defineProperty(input, 'files', { value: [file('remove.png')] });
+  input.dispatchEvent(new w.Event('change'));
+  for (const [event, key] of [['paste', 'clipboardData'], ['drop', 'dataTransfer']]) {
+    const e = new w.Event(event, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, key, { value: { files: [file(event + '.png')] } });
+    $(w, '#plan-brief').dispatchEvent(e);
+    assert.ok(e.defaultPrevented);
+  }
+  assert.ok($(w, '#plan-start').disabled, 'a paid start must wait for the reads');
+  await settle(); await settle(); await settle();
+  assert.equal(w.document.querySelectorAll('.plan-thumb img').length, 3);
+  click('×');
+  $(w, '.plan-thumb img').click();
+  assert.equal($(w, '#shot-compare img').alt, 'paste.png');
+  // A list refresh used to dismiss the lightbox when it replaced the composer.
+  const composer = $(w, '.composer-card');
+  advance(w, 30000); await settle(); await settle();
+  assert.equal(composer.isConnected, false);
+  assert.equal($(w, '#shot-compare img').alt, 'paste.png');
+  $(w, '#shot-compare button').click();
+  assert.equal(w.document.activeElement, $(w, '.shot-thumb'));
+  click('Start Planning →');
+  await settle(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: 'api/plans', body: {
+    repo: 'sample', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Show the queue',
+    shots: ['paste.png', 'drop.png'].map((name) => ({ name, data: w.btoa(name) })),
+  } }]);
+  assert.ok($(w, '.plan-decisions'));
+  $(w, '#plan-back').click();
+  assert.equal($(w, '.plan-thumb'), null);
 });
 
 // Issue 3267. Bug it catches: the seat menus listed raw model ids (claude-opus-5-5), not the names the pack gives them.
@@ -629,32 +625,4 @@ test('the workspace shows the plan in view\'s spend of its cap, and the new spen
   assert.equal(value(), '$2.50 / $5.00', 'the next list read shows the new spend');
   await read(null);
   assert.equal(value(), 'not priced');
-});
-
-// Issue 3269 (D1, D7). Bug it catches: Start plan shows no cost before a paid run (M1794), counts a plan with no
-// runUsd as $0 in the mean, or keeps an old figure after the plan list gives a new `runUsd`.
-test('Start plan shows the mean runUsd of the plan list, no estimate with none, and the new mean on the next list read', async () => {
-  const plans = { sample: [{ ...PLAN, runUsd: 0.1 }, { ...PLAN, id: 'ba9876543210', runUsd: 0.3 }, { ...PLAN, id: 'abcdefabcdef', runUsd: null }] };
-  const w = await page('?tab=plan', plans);
-  newPlan(w);
-  const btn = () => $(w, '#plan-start');
-  assert.equal(btn().nextElementSibling.textContent, 'Estimated cost ~$0.20');
-  assert.equal(btn().className, 'btn btn-primary', 'the button keeps its class');
-  plans.sample = [{ ...PLAN, runUsd: 0.5 }];
-  advance(w, 30000); await settle(); await settle();  // the page's own 30 s list read, while no plan runs
-  assert.equal(btn().nextElementSibling.textContent, 'Estimated cost ~$0.50');
-  plans.sample = [PLAN];
-  advance(w, 30000); await settle(); await settle();
-  assert.equal(btn().nextElementSibling.textContent, 'No estimate');
-});
-
-// Issue 3269 (D2). Bug it catches: the button with its estimate no longer arms the start of a new plan in the bar.
-test('a click on Start plan with its estimate shows the confirm of a new plan in the bar', async () => {
-  const w = await page('?tab=plan', { sample: [{ ...PLAN, runUsd: 0.16 }] });
-  newPlan(w);
-  type(w, '#plan-brief', 'Add a retry list');
-  const btn = [...w.document.querySelectorAll('button')].find((b) => b.textContent === 'Check & start');
-  btn.click();
-  assert.ok($(w, '#plan-confirm'), 'the bar has its confirm');
-  assert.match(barText(w), /Start a new plan on claude · claude-opus-5-5 · high/);
 });

@@ -740,8 +740,8 @@ return you to **All**. **Cancel** or **Close** leaves the plan as it was.
 Click the title or **Open →** to read the plan for free. When you return to the plan, it
 opens at the section you last read. **All Plans** keeps your search, filter and sort order. If the plan
 disappears, the Board takes you back to the list. Your unsent text stays with that plan.
-Click **+ New plan** or, on an empty
-list, **New plan** to open the project's draft. Neither button starts a run. If the read fails, click **Retry list**.
+Use **+ Start New Plan** above the saved plans. To open the draft on its own, click **+ New plan** or,
+on an empty list, **New plan**. If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
 
 **All Plans** returns to the list. **Decisions** shows how many choices you made and how many there are.
@@ -751,14 +751,13 @@ Use the **Planner** menus to pick a CLI, then a model and an effort. The choices
 
 The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far and the cap.
 
-In **New plan**, pick **New prompt**, **GitHub issue**, **Research report** or
-**Foreman note**. Each source is a card with a badge: "Empty brief" for **New prompt**, and the count of open issues,
-reports or notes for the others. The badge says "not read" until the Board has read that list. For a source other than **New prompt**, pick the record in **Pick a record**: the open issues of the
-project, the reports in `reports/` of its research lane (but its `reports/INDEX.md`), or the notes of its Foreman. A
-pick puts a brief for that record in the brief box. The planner cannot read the issue or the report, so the brief of an
-issue has the first paragraph of its body, and the brief of a report has its line in `reports/INDEX.md`. If the Board has not read the list yet, or the list is empty, a line says so in place of the
-menu. The count below **What should change?** updates as you type. The limit is 20,000 characters including the source line.
-**All Plans** keeps your draft. **Discard draft** clears it. Both take you back to the filtered list.
+In **New Idea**, write what you want to build. To start from an open issue, click **Load GitHub Issue**.
+Pick an issue in **Pick a record**. The Board fills the brief with the title and the first paragraph of the issue.
+You can edit the brief. The limit is 20,000 characters including the source line.
+
+Paste screenshots into the brief with **⌘V** or **Ctrl+V**, drop them on the form or click **+ Attach Image**.
+You can attach up to eight PNG, JPEG or WebP images of up to 5 MiB each. Click a thumbnail to enlarge it.
+Click **×** to remove it. **All Plans** keeps the draft. **Discard draft** clears the brief and images.
 
 The **Planner** menus use the builder's lists from the **Models** page.
 For Claude and Codex, you must pick a listed model. If the saved model leaves the list, the seat shows
@@ -767,14 +766,12 @@ The **Planner** seat runs the plan. In **New plan**, the seat shows the price of
 tokens, as **Model prices** on the Rules tab gives it, for example `$5 / $25 per 1M`. A model with no price shows
 "No price (not listed)". A Claude planner uses the default login, or an account in the host file's `accounts`,
 that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
-Claude usage limit as the cards." under the planner. Then **Check & start** is refused while the usage guard holds back
+Claude usage limit as the cards." under the planner. Then **Start Planning →** is refused while the usage guard holds back
 the cards. Through a Claude proxy, the planner uses the builder's account, and the plan shows no such line.
 
 The build machine sets the spending cap. Late costs can exceed it.
 
-Click **Check & start** to check the full brief and planner seat. The estimate beside the button is the mean cost
-of a run in the project list. If the list has no priced run, the Board shows **No estimate**.
-Click **Confirm and run** to start. The grounding strip shows the steps the planner takes before it answers.
+Check the Planner and the screenshots. Click **Start Planning →** to send the brief and images and start a paid run.
 
 The Board refuses a blank brief, a source with no record, or a brief over the limit. The refusal tells you how many
 characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text.

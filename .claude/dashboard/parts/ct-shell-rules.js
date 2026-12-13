@@ -335,19 +335,8 @@
       || a.p.id.localeCompare(b.p.id));
     return { counts, rows };
   }
-  // ---- Plan's stage 1, Start plan (parts/plan-page.js) ----
-  // The sources a plan starts from (the mockup's M1762-1766), each [key, label, what one record of it is called]: a new
-  // prompt has no record; an issue, a report or a note is picked from its list (planRecords), and comes before the
-  // brief in the message the planner gets.
-  const PLAN_SOURCES = Object.freeze([['prompt', 'New prompt', null], ['issue', 'GitHub issue', 'open issue'],
-    ['report', 'Research report', 'research report'], ['note', 'Foreman note', 'Foreman note']]);
-  // The badge of source key's card (the mockup's M1762-1766), from recs, its record list (planRecords): "Empty brief"
-  // for a new prompt, else the count of the list with the source's word; "not read" while the list is not read.
-  const BADGE_WORDS = { issue: 'open', report: 'reports', note: 'items' };
-  function planSourceBadge(key, recs) {
-    if (!Object.prototype.hasOwnProperty.call(BADGE_WORDS, key)) return 'Empty brief';
-    return Array.isArray(recs) ? `${recs.length} ${BADGE_WORDS[key]}` : 'not read';
-  }
+  // A GitHub issue adds its number before the brief. A new idea needs only the brief.
+  const PLAN_SOURCES = Object.freeze([['prompt', 'New Idea', null], ['issue', 'GitHub issue', 'open issue']]);
   // The model family of seat ({cli, model}), by the rule of the mockup's M539-549: by its model's name (claude, gpt,
   // gemini, and the OpenCode families of the mockup's model list: deepseek, qwen), else by its CLI's own models
   // (Claude's, Codex's); 'unknown' for any other.
@@ -376,62 +365,18 @@
     const usd = Number(t);
     return PLAN_USD.test(t) && usd >= PLAN_USD_MIN ? { usd } : { error: `A budget cap is a number of dollars from ${PLAN_USD_MIN}, up to 6 digits and 6 decimals, not ${t}.` };
   }
-  // The dollars of cap usd (a planCap usd) as its chip shows them: the number sent, with 2 decimals at least ($7.50,
-  // $0.001), never rounded to cents. PLAN_USD_MIN keeps String() out of e-notation.
-  function planCapText(usd) {
-    const s = String(usd);
-    return `$${(s.split('.')[1] || '').length > 2 ? s : usd.toFixed(2)}`;
-  }
-  // The grounding state of a plan record (its `ground`, which `plan list` gives: lib/planrun.sh) as stage 1 shows it
-  // (M1791, M1824-1832): {state, tone (the chip's), step (step 1's tone: info only while the run grounds)}. A value
-  // other than the engine's 4, or none (no plan in view), is pending.
-  const PLAN_GROUND_TONES = { pending: 'quiet', running: 'info', complete: 'ok', failed: 'bad' };
-  const PLAN_GROUND_STEPS = ['1. Sync read-only worktree', '2. Read pack and area rules', '3. Harvest :root CSS tokens', '4. Generate grounded decisions'];
-  function planGround(ground) {
-    const state = Object.hasOwn(PLAN_GROUND_TONES, ground) ? ground : 'pending';
-    return { state, tone: PLAN_GROUND_TONES[state], step: state === 'running' ? 'info' : 'quiet' };
-  }
   const RECORD_LABEL = 160;  // the most characters of a record's text in its menu entry
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   const text = (v) => (typeof v === 'string' ? v.trim() : '');
   // Part data d's own record of project repo: d itself, or its others' entry (the Board and Rules parts); else null.
   const partOf = (d, repo) => (obj(d) && d.repo === repo ? d : obj(d) && obj(d.others) && Object.prototype.hasOwnProperty.call(d.others, repo) ? obj(d.others[repo]) : null);
-  // The records Start plan's source key lists for project repo (the mockup's M1773-1779), each {id, label, brief}, the
-  // brief a pick puts in the brief box (M1862-1865), with what the planner cannot read in its worktree of main: an
-  // issue, each open issue of the Rules part's open.issues (the same list the Board part has), its brief with the
-  // issue's lead (the first paragraph of its body); a report, each of the Rules part's researchReports (the snapshot's:
-  // the research lane's reports/), its brief with what the report found (its line of reports/INDEX.md); a note, each
-  // note of the Health part's pluginBugs of repo (the Foreman's plugin-bugs.md). parts is {health, rules}, each a
-  // part's data or null. null when the part that lists them is not read, or its list is not there.
-  function planRecords(key, parts, repo) {
-    const p = obj(parts) || {};
-    if (key === 'issue') {
-      const b = partOf(p.rules, repo), op = b && obj(b.open), xs = op && Array.isArray(op.issues) ? op.issues : null;
-      return xs && xs.filter((x) => obj(x) && Number.isInteger(x.issue) && x.issue > 0).map((x) => {
-        const t = text(x.title), id = `#${x.issue}`, lead = text(x.lead);
-        return { id, label: cut(t ? `${id} ${t}` : id, RECORD_LABEL), brief: `${t ? `Plan GitHub issue ${id}: ${t}` : `Plan GitHub issue ${id}.`}${lead ? `\n\n${lead}` : ''}` };
-      });
-    }
-    if (key === 'report') {
-      const r = partOf(p.rules, repo), xs = r && Array.isArray(r.researchReports) ? r.researchReports : null;
-      return xs && xs.filter((x) => obj(x) && text(x.path)).map((x) => {
-        const t = text(x.title), id = text(x.path), found = text(x.found);
-        return { id, label: cut(t && t !== id ? `${t} (${id})` : id, RECORD_LABEL), brief: `Plan from research report ${id}${t ? `: ${t}` : '.'}${found ? `\n\nIt found: ${found}` : ''}` };
-      });
-    }
-    if (key === 'note') {
-      const h = obj(p.health), bugs = h && Array.isArray(h.pluginBugs) ? h.pluginBugs : null;
-      if (!bugs) return null;
-      const seen = new Map();  // a note's id given again (two notes of one time and card) is told apart by its count
-      return bugs.filter((b) => obj(b) && b.repo === repo && Array.isArray(b.notes)).flatMap((b) => b.notes
-        .filter((n) => obj(n) && text(n.text)).map((n) => {
-          const at = text(n.at), card = text(n.card) && n.card !== '-' ? text(n.card) : '';
-          const one = [at, card && `card ${card}`].filter(Boolean).join(' · ') || cut(text(n.text), 60), k = (seen.get(one) || 0) + 1;
-          seen.set(one, k);
-          return { id: k > 1 ? `${one} (${k})` : one, label: cut(`${at ? `${at} · ` : ''}${text(n.text)}`, RECORD_LABEL), brief: text(n.text) };
-        }));
-    }
-    return null;
+  // The project's open issues, or null until Rules has read the list.
+  function planRecords(rules, repo) {
+    const b = partOf(rules, repo), op = b && obj(b.open), xs = op && Array.isArray(op.issues) ? op.issues : null;
+    return xs && xs.filter((x) => obj(x) && Number.isInteger(x.issue) && x.issue > 0).map((x) => {
+      const t = text(x.title), id = `#${x.issue}`, lead = text(x.lead);
+      return { id, label: cut(t ? `${id} ${t}` : id, RECORD_LABEL), brief: `${t ? `Plan GitHub issue ${id}: ${t}` : `Plan GitHub issue ${id}.`}${lead ? `\n\n${lead}` : ''}` };
+    });
   }
   // Plan's local choice lasts until the Board scope changes or the project leaves the host.
   function planProject(data, global, local) {
@@ -607,6 +552,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName,
+    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planCap, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName,
     planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

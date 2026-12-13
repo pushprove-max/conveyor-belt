@@ -103,7 +103,7 @@
     if (!r.failed && r.list && !rows.length) {
       const blank = h('div', 'plan-list-status');
       if (!r.list.length && state.filter === 'All' && !state.q.trim()) {
-        blank.append(h('h2', null, 'No saved plans yet'), h('p', 'board-from', 'Start with a brief. You can check the cost before you run it.'), start('New plan', 'plan-empty-new'));
+        blank.append(h('h2', null, 'No saved plans yet'), h('p', 'board-from', 'Start with a brief above.'), start('New plan', 'plan-empty-new'));
       } else {
         blank.append(h('h2', null, state.filter === 'Trash' && !counts.Trash ? 'Trash is empty' : 'No matching plans'),
           h('p', 'board-from', 'Try another filter.'), api.button(h, 'Clear filters', 'btn', 'plan-clear', false, () => {

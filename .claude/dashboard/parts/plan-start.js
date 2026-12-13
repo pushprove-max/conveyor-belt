@@ -32,9 +32,7 @@
     if (price && dr.screen === 'new') box.append(h('span', 'board-from plan-seat-price', price));
     return box;
   }
-  // The record menu of source src (the mockup's Select record, M1773-1779): its list recs (the page's recsOf()), and a
-  // pick that fills the brief with the record's (M1862-1865). A record picked that the list no longer has stays,
-  // marked so; a list not read, or with nothing in it, says so in place of the menu.
+  // Keep a picked issue marked if it leaves the open list.
   function recordEl(h, api, src, recs) {
     const { dr } = api;
     if (!recs) return [h('p', 'board-from plan-record-none', `The Board has not read the ${src[2]} list of this project yet.`)];
@@ -51,62 +49,137 @@
     });
     return [lab, s];
   }
-  // The grounding chip (M1791) and the strip of its 4 steps under the start card (M1824-1832), from ground (the plan
-  // in view's, CT_SHELL.planGround): steps 2 to 4 are always quiet, as the engine keeps no state of their own.
-  function groundChip(ctx, ground) {
-    const g = CT().planGround(ground), el = ctx.chip(`Grounding: ${g.state}`, g.tone);
-    el.id = 'plan-ground-chip';
-    return el;
-  }
-  function groundSteps(h, ctx, ground) {
-    const row = h('div', 'plan-ground-steps'), step = CT().planGround(ground).step;
-    CT().PLAN_GROUND_STEPS.forEach((label, i) => {
-      if (i) row.append(h('span', 'board-from', '→'));
-      row.append(ctx.chip(label, i ? 'quiet' : step));
+  function shotPicker(h, card, { dr, refresh }) {
+    const shots = dr.shots;
+    const picker = h('input');
+    picker.type = 'file';
+    picker.multiple = picker.hidden = true;
+    picker.accept = 'image/png,image/jpeg,image/webp';
+    function add(files) {
+      if (dr.busy || !files.length) return;
+      dr.shotError = '';
+      for (const file of files) {
+        // Match plan_image and PLAN_SHOT_COUNT in dashboard_server_plans.py before reading into memory.
+        if (shots.length >= 8 || !picker.accept.split(',').includes(file.type) || file.size > (5 << 20) || !file.size) {
+          dr.shotError = 'Image skipped. Attach up to 8 PNG, JPEG or WebP files of up to 5 MiB each.';
+          continue;
+        }
+        const reader = new window.FileReader(), shot = { name: file.name || 'screenshot', src: '' };
+        shots.push(shot);
+        reader.onloadend = () => {
+          if (dr.shots !== shots || !shots.includes(shot)) return;
+          if (reader.result) shot.src = reader.result;
+          else {
+            shots.splice(shots.indexOf(shot), 1);
+            dr.shotError = 'Could not read the image. Attach it again.';
+          }
+          refresh();
+        };
+        reader.readAsDataURL(file);
+      }
+      refresh();
+    }
+    picker.addEventListener('change', () => add(picker.files));
+    card.addEventListener('paste', (e) => {
+      const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      add(files);
     });
-    return row;
+    card.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      card.classList.add('drag-over');
+    });
+    card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      card.classList.remove('drag-over');
+      add(e.dataTransfer?.files || []);
+    });
+    return picker;
   }
-  // The estimate of Start plan (M1794): no plan exists before the start, so it is the mean of the runUsd of every plan
-  // record in list (the plan list; each read as + More options reads it, PLAN_DEC.moreUsd: a number of 0 or more, else
-  // none). null when no record has one, or list is not a list.
-  function startUsd(list) {
-    const u = (Array.isArray(list) ? list : []).map((p) => window.PLAN_DEC.moreUsd(null, p)).filter((v) => v !== null);
-    return u.length ? u.reduce((a, v) => a + v, 0) / u.length : null;
+  function screenshots(h, card, api) {
+    const { dr, button, refresh } = api, shots = dr.shots ??= [];
+    const strip = h('div', 'shot-bar'), top = h('div', 'shot-bar-top'), hint = h('div', 'shot-hint');
+    const keys = h('span');
+    keys.append('Press ', h('kbd', null, '⌘V'), ' / ', h('kbd', null, 'Ctrl+V'),
+      ' to paste from clipboard, drag & drop images here, or attach files.');
+    hint.append(h('strong', null, 'Screenshots:'), keys);
+    const picker = shotPicker(h, card, api);
+    top.append(hint, picker, button(h, '+ Attach Image', 'btn btn-xs', 'btn-shot-attach', dr.busy, () => picker.click()));
+    const thumbs = h('div', 'shot-thumbs');
+    shots.forEach((shot, i) => {
+      const tile = h('div', 'plan-thumb'), size = h('span'), meta = h('div', 'shot-thumb-meta');
+      const img = h('img');
+      img.alt = shot.name;
+      img.onload = () => { size.textContent = img.naturalWidth + '×' + img.naturalHeight; };
+      if (shot.src) img.src = shot.src;
+      const zoom = button(h, '', 'shot-thumb', 'plan-zoom-' + i, !shot.src, () => {
+        const body = h('div', 'sheet-body');
+        body.append(img.cloneNode());
+        // The workspace stays mounted when a list or image read replaces the composer.
+        const opener = () => api.workspace.querySelector('#' + zoom.id);
+        window.DASH_APP.use('needs-shots', {}).sheet(h, api.workspace, opener, 'Screenshot', 'Screenshot: ' + shot.name, body, shot.name);
+      });
+      zoom.append(img);
+      const remove = button(h, '×', 'shot-remove', 'plan-remove-' + i, dr.busy, () => {
+        shots.splice(i, 1);
+        dr.shotError = '';
+        refresh();
+      });
+      remove.title = 'Remove screenshot';
+      remove.setAttribute('aria-label', 'Remove ' + shot.name);
+      meta.append(h('span', null, shot.name), size);
+      tile.append(zoom, remove, meta);
+      thumbs.append(tile);
+    });
+    strip.append(top, thumbs);
+    if (dr.shotError) strip.append(h('span', 'board-from', dr.shotError));
+    return strip;
   }
   function el(h, ctx, api) {
-    const { dr, src } = api, card = h('section', 'plan-stage plan-start'), srcs = h('div', 'plan-sources');
+    const { dr, src, seat } = api, card = h('section', 'plan-stage plan-start composer-card');
     card.dataset.stage = '1';
-    srcs.setAttribute('role', 'group'); srcs.setAttribute('aria-label', 'Starting source');
-    // Each source is a card with the count of its records (M1758-1770).
-    CT().PLAN_SOURCES.forEach(([k, label], i) => {
-      // A new source starts with no record: the last source's (an issue number) is no report or note.
-      const b = api.button(h, '', 'btn plan-source', `plan-src-${k}`, false, () => {
-        if (dr.source !== k) dr.record = '';
-        dr.source = k; dr.armed = null; dr.note = null; api.paint();
+    const head = h('div', 'composer-head'), tabs = h('div', 'mode-seg');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'New plan source');
+    for (const [key, label] of [['prompt', 'New Idea'], ['issue', 'Load GitHub Issue']]) {
+      const active = key === src[0];
+      const tab = api.button(h, label, active ? 'active' : '', 'plan-src-' + key, false, () => {
+        if (active) return;
+        dr.record = '';
+        dr.source = key;
+        api.edited();
+        api.paint();
       });
-      b.append(h('strong', 'plan-source-name', label), ctx.chip(api.badges[i], 'quiet'));
-      b.setAttribute('aria-pressed', String(k === src[0]));
-      srcs.append(b);
-    });
-    card.append(h('span', 'plan-label', 'Start from'), srcs);
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', String(active));
+      tabs.append(tab);
+    }
+    head.append(h('div', 'composer-title', '+ Start New Plan'), tabs);
+    card.append(head);
     if (src[2]) card.append(...recordEl(h, api, src, api.recs));
-    const lab = h('label', 'plan-label', 'What should change?'), brief = h('textarea', 'field plan-brief');
-    lab.htmlFor = brief.id = 'plan-brief';
-    brief.rows = 5; brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
+    const brief = h('textarea', 'composer-textarea');
+    brief.id = 'plan-brief';
+    brief.setAttribute('aria-label', 'What should change?');
+    brief.placeholder = 'What do you want to build? Write it in plain English — or press ⌘V anywhere here to paste a screenshot...';
+    brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
     const count = h('small', 'board-from');
     const update = () => {
       const used = CT().planStartText(dr).length;
+      count.hidden = !used;
       count.textContent = `${used.toLocaleString('en-US')} / ${brief.maxLength.toLocaleString('en-US')} characters`;
     };
     update();
     brief.addEventListener('input', () => { dr.brief = brief.value; update(); api.edited(); });
-    const actions = h('div', 'plan-start-foot'), usd = startUsd(api.plans);
-    actions.append(api.button(h, 'Check & start', 'btn btn-primary', 'plan-start', dr.busy, api.start),
-      h('small', 'board-from', usd === null ? 'No estimate' : `Estimated cost ${ctx.money(usd, true)}`),
-      api.button(h, 'Discard draft', 'btn', 'plan-discard', dr.busy, api.discard));
-    card.append(lab, brief, count, groundChip(ctx, api.ground),
-      h('p', 'board-from', 'Claude may share usage with cards. Late costs can exceed the cap.'),
-      actions, groundSteps(h, ctx, api.ground));
+    const foot = h('div', 'composer-foot'), summary = h('div', 'shot-hint');
+    card.append(brief, count, screenshots(h, card, api));
+    if (seat) summary.append(h('span', null, `Uses ${seat.cli} · ${seat.model} (${seat.effort})`));
+    const n = dr.shots.length;
+    if (n) summary.append(h('strong', 'shot-count', `· ${n} screenshot${n === 1 ? '' : 's'} attached`));
+    foot.append(summary, api.button(h, 'Start Planning →', 'btn btn-primary', 'plan-start',
+      api.blocked || dr.busy || dr.shots.some((shot) => !shot.src), api.start));
+    card.append(foot);
     return card;
   }
   // The price per 1M tokens of a seat's model, as its tile on Model prices gives it (parts/rules-prices.js seatPrice,

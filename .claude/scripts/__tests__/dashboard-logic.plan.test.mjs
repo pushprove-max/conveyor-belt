@@ -160,28 +160,17 @@ test('plan review: the review runs all reviewer rows from the draft in order', (
 });
 
 // Bug it catches: a family chip that calls an unknown model the planner's family (or another), against the rule of
-// the mockup's M539-554; a source badge counted from no list, or a cap sent that `plan start --usd` refuses.
-test('planFamily, planSourceBadge and planCap: the chips and the cap of Start plan', () => {
+// the mockup's M539-554, or a cap sent that `plan start --usd` refuses.
+test('planFamily marks unknown models and planCap rejects invalid caps', () => {
   const claude = { cli: 'claude', model: 'claude-opus-5-5' };
   assert.equal(CT.planFamily(claude, { cli: 'claude', model: 'claude-sonnet-5-5' }).text, 'Same family');
   assert.equal(CT.planFamily(claude, { cli: 'codex', model: 'gpt-6.1-sol' }).text, 'Other family');
   assert.equal(CT.planFamily(claude, { cli: 'opencode', model: 'acme/anthropic-claude-4' }).text, 'Same family', 'an OpenCode model by its name');
   assert.equal(CT.planFamily(claude, { cli: 'opencode', model: 'acme/coder-9' }).text, 'Unknown family');
   assert.equal(CT.planFamily(claude, null).text, 'Unknown family', 'a row with no seat yet');
-  assert.deepEqual(['prompt', 'issue', 'report', 'note'].map((k) => CT.planSourceBadge(k, [1, 2])), ['Empty brief', '2 open', '2 reports', '2 items']);
-  assert.equal(CT.planSourceBadge('issue', null), 'not read', 'a list not read is no count of 0');
   assert.deepEqual(plain(CT.planCap(' ')), { usd: null });
   assert.deepEqual(plain(CT.planCap('7.5')), { usd: 7.5 });
   ['0', '-1', '1e3', '1234567', '1.1234567', 'abc'].forEach((t) => assert.match(CT.planCap(t).error, /budget cap/i, t));
-});
-
-// Bug it catches: a grounding chip or step 1 in the wrong tone for the plan's `ground` (M1791, M1825), or a value the
-// engine never writes (a stale or hand-edited record) shown as a state of its own in place of pending.
-test('planGround: the tone of the grounding chip and of step 1 for each `ground`', () => {
-  assert.deepEqual(['pending', 'running', 'complete', 'failed'].map((g) => plain(CT.planGround(g))), [
-    { state: 'pending', tone: 'quiet', step: 'quiet' }, { state: 'running', tone: 'info', step: 'info' },
-    { state: 'complete', tone: 'ok', step: 'quiet' }, { state: 'failed', tone: 'bad', step: 'quiet' }]);
-  [undefined, null, '', 'toString', 'grounding'].forEach((g) => assert.equal(CT.planGround(g).state, 'pending', String(g)));
 });
 
 // Bug it catches: Review plan sent an OpenCode seat picked from the model menu as its bare provider/model, which
@@ -248,15 +237,9 @@ test('plan review: a round takes one accept', () => {
   assert.ok(RV.decideOf({ ...r, findings: [{ id: 'F1', disposition: null }, r.findings[1]] }, r.findings[1], 'accept').body, 'F1 reopened: F2 may be accepted in its place');
 });
 
-// Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a
-// worktree of main with no GitHub token and no report, cannot read; the queue latency report's brief left out that it
-// found a way to cut snapshot latency on 500-issue repos.
-test('planRecords: an issue\'s brief carries its lead, a report\'s what it found', () => {
-  const rules = { repo: 'b', open: { issues: [{ issue: 7, title: 'Slow scan', lead: ' Scan only new commits. ' }] },
-    researchReports: [{ path: 'reports/2026-12-05/queue.md', title: 'Queue latency', found: 'Reduce queue snapshot latency on 500-issue repos.' }] };
-  assert.equal(CT.planRecords('issue', { rules }, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
-  assert.equal(CT.planRecords('report', { rules }, 'b')[0].brief,
-    'Plan from research report reports/2026-12-05/queue.md: Queue latency\n\nIt found: Reduce queue snapshot latency on 500-issue repos.');
+test("planRecords keeps the issue lead in the brief for a planner without GitHub access", () => {
+  const rules = { repo: 'b', open: { issues: [{ issue: 7, title: 'Slow scan', lead: ' Scan only new commits. ' }] } };
+  assert.equal(CT.planRecords(rules, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
 });
 
 // Review follow-ups of 3217, F5. Bug it catches: a decision of the valid id `constructor` read the inherited function

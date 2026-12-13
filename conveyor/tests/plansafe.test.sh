@@ -123,7 +123,7 @@ t_mockupdiffclick() {
     '"api": {"api/plans": [{"id": "0123456789ab", "planRev": 3, "cli": "claude", "model": "claude-opus-5-5", "effort": "high",' \
     '"state": "done", "run": 2}]}}' > "$d/snap.json" \
     && printf '%s' '<body><script>let open = false, stage = 1; const draw = () => { document.body.innerHTML = stage === 4' \
-      ' ? `<h2>New plan</h2><button>Check &amp; start</button><button>Discard draft</button>`' \
+      ' ? `<button>Discard draft</button><h1>Plans</h1><button>+ Attach Image</button><button>Start Planning →</button>`' \
       ' : `<h2>1. Start plan</h2><button>Open example</button><button ${open ? "" : "disabled"}>+ New plan</button>`; };' \
       ' document.addEventListener("click", (e) => { const t = e.target.textContent;' \
       ' if (t === "Open example") open = true; if (t === "+ New plan") stage = 4; draw(); }); draw();</script>' > "$d/mock.html" \
@@ -132,7 +132,7 @@ t_mockupdiffclick() {
     --mockup-click '+ New plan' --page-click 'Open →' --page-click 'All Plans' --page-click '+ New plan' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs with clicks of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
-  for f in 'heading New plan' 'button Check & start' 'button Discard draft'; do
+  for f in 'button Discard draft' 'heading Plans' 'button + Attach Image' 'button Start Planning →'; do
     grep -qx "  $f" <<<"$mine" && grep -qx "  $f" <<<"$page" || fail "the clicks did not open $f in both lists: $out"
   done
   ! grep -E '^(only in mockup|order):' <<<"$out" || fail "the clicked mockup's new plan controls were not matched in the page: $out"
