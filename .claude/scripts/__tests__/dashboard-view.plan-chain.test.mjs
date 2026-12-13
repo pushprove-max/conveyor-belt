@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Plan's stage 2, Decisions (parts/plan-decisions.js, parts/plan-page.js), fed by the real engine: each GET api/plans
-// is answered with what `conveyor.sh plan list` prints. Picks and draft reads go through the Board handler.
-// Only the model is a stand-in: the CLI stand-in of
+// Plan fed by the real engine through the Board handler. GitHub and the model are stand-ins.
+// The model uses the CLI stand-in of
 // conveyor/tests/helpers/plan.sh (pl_setup), as the engine's chain case, planchain.test.sh, uses it. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
@@ -16,8 +15,8 @@ import { v2 } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 // The engine in folder $1, by act $2: setup (a main with the engine's test pack, the stand-in CLIs of pl_setup, then
-// `plan start` and a step, rename or draft), route (the request from the page),
-// or list (`plan list`). The waits are pl_wait's, a poll of the plan's record: a plan's run is a process of its own
+// `plan start` and optionally a step, rename or draft), or route (the request from the page).
+// The waits are pl_wait's, a poll of the plan's record: a plan's run is a process of its own
 // that outlives the command that started it, and its end is seen only in that record; no event of it can be read.
 const ENGINE = `set -u
 T=$1 act=$2; shift 2
@@ -33,11 +32,13 @@ setup() {
 }
 . "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1
 . "$SRC/tests/wait.sh" && . "$SRC/tests/helpers/plan.sh" || exit 1
+route() { python3 "$ROOT/.claude/scripts/__tests__/plan_route.py" "$@"; }
 case $act in
-  setup|rename|draft) mkdir -p "$T/$CASE"
+  start|setup|rename|draft) mkdir -p "$T/$CASE"
     pl_setup; ST=$(loop state-dir) || fail "no state folder"
     id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
     pl_wait "$id" done
+    if [ "$act" = start ]; then exit 0; fi
     if [ "$act" = rename ]; then
       printf '%s' "$1" | loop plan rename "$id" --rev 2 -
       exit $?
@@ -46,6 +47,7 @@ case $act in
     loop plan step "$id" "$STUB/pl-choices" || fail "plan step failed"
     pl_wait "$id" done
     if [ "$act" = draft ]; then
+      shot=$(route "api/plans/$id/shots" "$2") || fail "attach screenshot"
       loop plan pick "$id" D-01 B || fail "pick"
       . "$SRC/tests/helpers/planfile.sh"
       pf_bodies
@@ -53,9 +55,21 @@ case $act in
       pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$PFB3" '[{title:"Plan stepper",body:$a},{title:"Plan batch store",body:$b},{title:"Start button",body:($c+"\\nDepends on: @2\\n")}]')"
       loop plan draft "$id" || fail "draft"
       pl_wait "$id" done
+      # stub: the reviewer and Judge require separate answers from the same CLI.
+      cat > "$STUB/pl-answerer" <<'EOF'
+#!/usr/bin/env bash
+case $(cat) in
+  'You are reviewer'*) echo '{"findings":[{"severity":"P1","title":"Missing rollback"}]}' ;;
+  'You are the Judge'*) echo '{"verdicts":[{"finding":"F1","verdict":"valid"}]}' ;;
+esac
+EOF
+      chmod +x "$STUB/pl-answerer" || fail "review answers"
+      # Review freezes its packet directories read-only. Let the fixture remove them.
+      trap 'chmod -R u+w "$ST/plans/$id/reviews"' EXIT
+      loop plan review "$id" --seat claude,claude-sonnet-5-5,high,arch --judge claude,claude-sonnet-5-5,high || fail "review"
+      echo "$shot"
     fi ;;
-  route) python3 "$ROOT/.claude/scripts/__tests__/plan_route.py" "$@" ;;
-  list) loop plan list ;;
+  route) route "$@" ;;
   *) fail "no act $act" ;;
 esac`;
 // The engine's env: this process's, with no CONVEYOR_ setting of a run that may be around this test, but the read
@@ -63,40 +77,115 @@ esac`;
 const KEEP = new Set(['CONVEYOR_DEPS_OUT', 'CONVEYOR_DEPS_ROOT']);
 const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CONVEYOR_') || KEEP.has(k)));
 const engine = (dir, ...args) => spawnSync('bash', ['-c', ENGINE, 'bash', dir, ...args], { env: { ...ENV, ROOT }, encoding: 'utf8', timeout: 120000 });
-// The stand-in planner's answer to the step: one decision block, D-01 of 3 options, with no choice.
-const OPTIONS = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }, { id: 'C', name: 'Postgres' }];
+function route(dir, url, body) {
+  const r = engine(dir, 'route', url, ...(body ? [body] : []));
+  assert.equal(r.status, 0, url + ': ' + r.stderr);
+  return r.stdout.trim();
+}
+const SHOT = { repo: 'sample', name: 'filters.png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' };
+const OPTIONS = ['Files', 'SQLite', 'Postgres', 'Cache', 'Memory', 'Queue', 'Log', 'Cloud'].map((name, i) =>
+  ({ id: 'ABCDEFGH'[i], name, visualHtml: `<strong>${name} diagram</strong>` }));
+const comparison = [['Setup', 'none', 'one file', 'a server', 'local', 'RAM', 'worker', 'disk', 'remote'],
+  ['Rank', '1', '2', '3', '4', '5', '6', '7', '8']];
 const DECISION = `\`\`\`decision\n${JSON.stringify({ id: 'D-01', title: 'Store', summary: 'Where the plan keeps it.', category: 'data', options: OPTIONS,
-  comparison: [['Setup', 'none', 'one file', 'a server']], recommended: 'A' })}\n\`\`\`\n`;
+  comparison, recommended: 'A' })}\n\`\`\`\n`;
 const chip = (w, o) => /Chosen/.test($(w, `#plan-opt-${o}`).closest('.opt-card').textContent);
+
+async function board(dir) {
+  const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+  const lists = [];
+  w.plansReply = url => {
+    const list = JSON.parse(route(dir, url));
+    lists.push(list);
+    return { ok: true, status: 200, json: async () => list };
+  };
+  w.fetch = (url, opt) => {
+    if (!url.startsWith('plan/mockup?') && !url.includes('/draft?') && !url.startsWith('api/plans/issues?')
+        && !(opt?.body && url.startsWith('api/plans/'))) return fetch(url, opt);
+    const text = route(dir, url, opt?.body);
+    return Promise.resolve({ ok: true, status: 200, text: async () => text, json: async () => JSON.parse(text) });
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  return { w, lists };
+}
+
+test('Load GitHub Issue loses open issue fields or All Plans keeps stale rows after a write', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-chain-'));
+  try {
+    const made = engine(dir, 'start');
+    assert.equal(made.status, 0, made.stderr);
+    const { w, lists } = await board(dir);
+    const { id } = lists.at(-1)[0];
+    $(w, '#plan-src-issue').click();
+    await settle();
+    assert.equal($(w, '#gh-47 .issue-pill').textContent, '#47');
+    assert.deepEqual(Array.from(w.document.querySelectorAll('#gh-47 .gh-label'), el => el.textContent), ['bug', 'board']);
+    assert.equal($(w, '#gh-47 strong').textContent, 'Keep filters');
+    const write = async act => {
+      const before = lists.length;
+      $(w, `#plan-${act}-${id}`).click();
+      await settle(); await settle();
+      assert.equal(lists.length, before + 1, act);
+      return lists.at(-1)[0];
+    };
+    $(w, `#plan-edit-${id}`).click();
+    const field = $(w, `#plan-name-${id}`);
+    field.value = 'Remember search';
+    field.dispatchEvent(new w.Event('input'));
+    assert.equal((await write('save')).name, field.value);
+    const title = `#plan-title-${id}`;
+    assert.equal($(w, title).textContent, field.value);
+    assert.ok((await write('archive')).archivedAt);
+    assert.equal($(w, title), null);
+    $(w, '#plan-filter-Archived').click();
+    assert.equal($(w, title).textContent, field.value);
+    assert.equal((await write('unarchive')).archivedAt, null);
+    assert.equal($(w, title), null);
+    $(w, '#plan-filter-Active').click();
+    assert.equal($(w, title).textContent, field.value);
+    await write('delete');
+    $(w, '#plan-filter-Trash').click();
+    await write('purge');
+    assert.deepEqual(lists.at(-1), []);
+    assert.equal($(w, `#plan-restore-${id}`), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
 
 for (const [act, name] of [['rename', 'Duplicate suggests the renamed plan instead of its old title'], ['draft', 'Edit draft keeps dependency positions instead of preview text']]) {
   test(name, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-chain-'));
     try {
-      const title = 'Keep the filters', made = engine(dir, act, act === 'rename' ? title : DECISION);
+      const title = 'Keep the filters', made = engine(dir, act, act === 'rename' ? title : DECISION, JSON.stringify(SHOT));
       assert.equal(made.status, 0, made.stderr);
-      const list = engine(dir, 'list');
-      assert.equal(list.status, 0, list.stderr);
-      const [p] = JSON.parse(list.stdout), w = v2({ query: '?tab=plan' });
-      w.plansReply = () => ({ ok: true, status: 200, json: async () => [p] });
-      deliver(w, full());
-      await settle(); await settle();
+      const { w, lists } = await board(dir);
+      const [p] = lists.at(-1);
       if (act === 'rename') {
         $(w, `#plan-resume-${p.id}`).click();
         $(w, `#plan-copy-${p.id}`).click();
         assert.equal($(w, 'dialog[open] input').value, title + ' (copy)');
         return;
       }
-      const fetch = w.fetch;
-      w.fetch = (url, opt) => {
-        if (!url.startsWith('plan/mockup?') && !url.includes('/draft?')) return fetch(url, opt);
-        const r = engine(dir, 'route', url);
-        assert.equal(r.status, 0, r.stderr);
-        return Promise.resolve({ ok: true, text: async () => r.stdout, json: async () => JSON.parse(r.stdout) });
-      };
       $(w, `#plan-resume-${p.id}`).click();
       $(w, '#plan-document').click();
       await settle();
+      // A draft can lose the pick, tasks or uploaded bytes on the way to the document.
+      assert.equal($(w, '.plan-doc .plan-file-dec .chosen').textContent, 'Option B: SQLite');
+      assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-doc .task-row strong'), el => el.textContent),
+        ['1. Plan stepper', '2. Plan batch store', '3. Start button']);
+      const image = $(w, '.plan-doc .shot-thumb img');
+      assert.equal(image.alt, SHOT.name);
+      assert.equal(image.getAttribute('src'), `api/plans/${p.id}/shots/${made.stdout.trim().split('\n').at(-1)}?repo=sample`);
+      assert.equal(route(dir, image.getAttribute('src')), SHOT.data);
+      // A completed review can disappear or leave the owner with no actions.
+      $(w, '#btn-open-drawer').click();
+      const finding = $(w, '.plan-review-drawer[open] .finding');
+      assert.ok(finding, JSON.stringify(p.round));
+      assert.equal(finding.querySelector('strong').textContent, 'Missing rollback');
+      assert.deepEqual(Array.from(finding.querySelectorAll('button:enabled'), el => el.textContent), ['Apply to Plan', 'Dismiss']);
+      $(w, '#plan-review-close').click();
       $(w, '#plan-edit').click();
       await settle();
       assert.match($(w, '#plan-edit-body-2').value, /Depends on: @2\s*$/);
@@ -114,35 +203,28 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
   try {
     const made = engine(dir, 'setup', DECISION);
     assert.equal(made.status, 0, `the engine's plan start and plan step failed: ${made.stderr}`);
-    const d = full();
-    const w = v2({ query: '?tab=plan' }), fetch = w.fetch, picks = [];
-    let lists = 0;
-    w.plansReply = () => {
-      const r = engine(dir, 'list');
-      assert.equal(r.status, 0, `plan list failed: ${r.stderr}`);
-      lists += 1;
-      return { ok: true, status: 200, json: () => Promise.resolve(JSON.parse(r.stdout)) };
-    };
+    const { w, lists } = await board(dir);
+    const fetch = w.fetch, picks = [];
     w.fetch = (url, opt) => {
       const m = /^api\/plans\/([0-9a-f]{12})\/pick$/.exec(url);
       if (!opt || !m) return fetch(url, opt);
-      const b = JSON.parse(opt.body), r = engine(dir, 'route', url, opt.body);
-      assert.equal(r.status, 0, r.stderr);
-      picks.push([b.decision, b.option, r.status]);
-      return Promise.resolve({ ok: r.status === 0, status: r.status === 0 ? 200 : 409, text: () => Promise.resolve(r.status === 0 ? r.stdout : r.stderr) });
+      const b = JSON.parse(opt.body);
+      picks.push([b.decision, b.option]);
+      return fetch(url, opt);
     };
-    deliver(w, d);
-    await settle(); await settle();
     $(w, '.saved-card .btn-primary').click();
     await settle();
-    assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card button'), (c) => c.dataset.opt), ['A', 'B', 'C'], 'one card for each option of the decision');
+    // Truncation after the first cards or a shifted comparison column hides alternatives.
+    assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card button'), (c) => c.dataset.opt), OPTIONS.map(o => o.id));
+    for (const o of OPTIONS) assert.ok($(w, `#plan-opt-${o.id}`).closest('.opt-card').querySelector('iframe').srcdoc.includes(o.visualHtml), o.id);
+    assert.deepEqual(Array.from(w.document.querySelectorAll('.cmp-table tbody tr'), row => Array.from(row.cells, cell => cell.textContent)), comparison);
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, false, false], 'no option is chosen before a pick');
     assert.equal($(w, '#plan-stage-2').textContent, 'Decisions (0/1)');
-    const before = lists;
+    const before = lists.length;
     $(w, '#plan-opt-B').click();
     await settle(); await settle();
-    assert.deepEqual(picks, [['D-01', 'B', 0]], 'the click is stored by plan pick under the decision\'s saved name');
-    assert.ok(lists > before, 'the plan list is read again after the pick');
+    assert.deepEqual(picks, [['D-01', 'B']], 'the click is stored by plan pick under the decision\'s saved name');
+    assert.ok(lists.length > before, 'the plan list is read again after the pick');
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, true, false], 'the list read after the pick shows B as Chosen');
     $(w, '#plan-document').click();
     await settle();
