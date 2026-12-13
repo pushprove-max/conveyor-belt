@@ -46,7 +46,7 @@ plantrash() {
 }
 # Read the runner from the same plan and round that planlist returns. A dead runner still needs a stop or retry.
 planlive() {
-  local r pid ps n kind cli model effort seat o mt u alive=false usd=null paid=null
+  local r pid ps n kind cli model effort seat o mt u alive=false usd=null paid=null preview='{}'
   r=$(jq -cs 'if .[5].state == "running" then .[5] |
       {run: .round, kind: "review", startedAt: .created, pid, pstart} + ([.seats[]? | select(.role == "judge")][0] // {})
     elif .[0].state == "running" then .[0] |
@@ -56,6 +56,17 @@ planlive() {
   jqget "$r" pid pid pstart ps run n kind kind cli cli model model effort effort seat seat || return 1
   p_alive "$pid" "$ps" && alive=true
   o=$PLANS/$1/runs/$n.out
+  if [[ $kind = mockup && $alive = true && -f ${o%.out}.preview.json && ! -L ${o%.out}.preview.json ]]; then
+    preview=$(jq -ces --argjson n "$n" 'select(length == 1) | .[0] | select(.run == $n) |
+      (if (.activity.reads | type == "number" and . >= 0 and . == floor) and
+          (.activity.files | type == "array" and length <= 5 and all(.[]; type == "string"))
+       then {activity: (.activity | {reads, files})} else {} end) +
+      (if
+      (.seq | type == "number" and . > 0 and . == floor) and (.bytes | type == "number" and . >= 0 and . == floor) and
+      (.sha256 | test("^[0-9a-f]{64}$")) and (.at | type == "string")
+       then {preview: {seq, sha256, bytes, at}} else {} end)' \
+      "${o%.out}.preview.json" 2>/dev/null) || preview='{}'
+  fi
   if [ "$kind" = review ]; then
     # Blind reviewers post spend before the judge runs. Only the judge streams to a visible file.
     o=$PLANS/$1/reviews/$n/seats/$seat.out
@@ -68,8 +79,11 @@ planlive() {
   if [ -s "$o" ] && u=$(planuse "$cli" "$model" "$effort" "$o") && [ -n "$u" ]; then
     usd=$(printf '[%s]' "$u" | stepsusd)
   fi
-  jq -c --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" --argjson paid "$paid" \
-    '{live: {run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)}}' <<<"$r"
+  local streams=false
+  if [[ $cli = claude || $cli = antigravity || ( $cli = codex && -f ${o%.out}.streams ) ]]; then streams=true; fi
+  jq -c --argjson streams "$streams" --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" --argjson paid "$paid" \
+    --argjson preview "$preview" '{live: ({run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)}
+      + (if .kind == "mockup" then {streams: $streams, activity: {reads: 0, files: []}} + $preview else {} end))}' <<<"$r"
 }
 # List active plans by default. With --all, include plans in Trash.
 # Return one JSON array, newest first, each record with spent (planspent()), saved (plansaved()),

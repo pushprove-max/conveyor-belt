@@ -345,9 +345,13 @@ t_shotscmdmockupwalk() {
   setup '[]'
   shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "the stub's browsers folder"
   local mock=$SRC/../.claude/scripts/__tests__/plan-views.html
-  shotsnojsdom && fail "jsdom is required to verify the locked Plan views"
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$mock" "$d/other.html" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "shots failed (exit $rc): $out"
+  if shotsnojsdom; then
+    [ ! -d "$SRC/../node_modules/jsdom" ] || fail "installed jsdom does not resolve from $SRC/../.claude/scripts"
+    [[ $out == *"jsdom cannot be loaded"* ]] || fail "no warning about the undrawn mockup: $out"
+    return 0
+  fi
   local w control
   for n in '' -1 -2 -3; do
     case $n in

@@ -16,7 +16,8 @@ pl_draft() {
 # The setup of a plan case: a main with no issue, and one stand-in for the four CLIs (claude, codex, opencode, agy),
 # which reads a.txt with $STUB/pl-read, keeps each run's name and arguments ($STUB/pl-args), folder ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), and
 # notes in pl-args a write it could make in its folder, and in $STUB/pl-env the Claude config folder it ran with. With
-# the FIFO $STUB/pl-gate it waits for a line on it first. With $STUB/pl-spend a Claude run first writes an answer that
+# the FIFO $STUB/pl-gate it waits for a line on it first. The FIFO pl-stream sends events before the whole answer.
+# With $STUB/pl-spend a Claude run first writes an answer that
 # spent $STUB/pl-tokens input tokens. With $STUB/pl-hold it starts a child and waits for it, the pids of both in
 # $STUB/pl-tree, until it is stopped; with $STUB/pl-fail it ends with exit 1 and an error, printing nothing; else it
 # answers "plan from <name>" (the text of $STUB/pl-answer when there; what the program $STUB/pl-answerer prints from
@@ -34,6 +35,8 @@ pl_setup() {
 #!/usr/bin/env bash
 c=${0##*/}
 case "$c:$*" in
+  codex:--version) echo 'codex-cli 1.0'; exit 0 ;;
+  'codex:app-server '*) exec python3 "$STUB/server.py" "$@" ;;
   claude:--help) echo 'Usage: claude [options] [command] [prompt]'; exit 0 ;;
   'codex:exec --help' | 'codex:features list' | 'codex:debug models') exit 0 ;;
   opencode:--version) echo 'opencode v2.4.4'; exit 0 ;;
@@ -69,6 +72,9 @@ if [ -f "$STUB/pl-read" ] && cat a.txt >/dev/null; then
     echo '{"type":"item.completed","item":{"type":"agent_message","text":"I will check the <html> element."}}'
     echo '{"type":"item.completed","item":{"type":"command_execution","command":"/bin/bash -lc \"ls; cd .conveyor && cat test-links.json | head -2\"","exit_code":0}}'
   else echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I will read the page first."},{"type":"tool_use","name":"Read","input":{"file_path":"a.txt"}}]}}'; fi
+fi
+if [ -p "$STUB/pl-stream" ]; then
+  while IFS= read -r line; do printf '%s\n' "$line"; done < "$STUB/pl-stream"
 fi
 case $c in
   claude) printf '%s' "$t" | jq -Rsc '{type: "assistant", message: {content: [{type: "text", text: .}]}}'

@@ -115,6 +115,94 @@ test('Ctrl+Enter and Cmd+Enter must not bypass disabled pin and reply saves duri
   assert.doesNotMatch(cards(w)[0], /New reply/);
 });
 
+test('a stale or failed preview must not replace the last good frame or reset its scroll', async () => {
+  const w = await page(null, { ...PLAN, mockups: MOCKUPS.slice(0, 2) });
+  select(w, '#plan-mock-ver', 'v1');
+  const fetch = w.fetch, asks = [];
+  w.fetch = (url, opt) => url.endsWith('&preview=1')
+    ? new Promise((resolve) => asks.push({ url, resolve })) : fetch(url, opt);
+  const update = async (plan) => {
+    w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
+    advance(w, 30000); await settle(); await settle();
+  };
+  const show = (seq) => update({ ...PLAN, run: 2, state: 'running', mockups: MOCKUPS.slice(0, 2),
+    live: { kind: 'mockup', run: 2, alive: true, preview: { seq, bytes: 10 } } });
+  const answer = async (status, seq) => {
+    asks.at(-1).resolve({ status, headers: { get: (k) => k === 'X-Preview-Seq' ? String(seq) : null } });
+    await settle();
+  };
+  await show(1);
+  // jsdom does not enforce CSP. Only a URL navigation gives the frame the mockup's inline styles and data images.
+  const loaded = async (run, seq) => {
+    const back = frames($(w, '.plan-mockup')).find((f) => f.style.display === 'none');
+    assert.equal(back.hasAttribute('srcdoc'), false);
+    const token = new URL(back.src).searchParams.get('frame');
+    assert.match(token, /^[0-9a-f]{32}$/);
+    assert.equal(back.getAttribute('src'), `plan/mockup-live?repo=sample&id=${PLAN.id}&run=${run}&seq=${seq}&frame=${token}`);
+    back.dispatchEvent(new w.Event('load'));
+    await settle();
+    assert.equal(asks.at(-1).url, `plan/mockup-seen?frame=${token}&preview=1`);
+    return back;
+  };
+  assert.match($(w, '.plan-mockup').textContent, /Live preview · not saved/);
+  assert.equal($(w, '#plan-mock-ver, #plan-mock-layer, #plan-compare, #plan-mock-tool-box, #plan-mock-tool-pin'), null);
+  const box = $(w, '.plan-mockup .mock-scroll'), pair = frames(box);
+  assert.deepEqual(pair.map((f) => f.getAttribute('sandbox')), ['', '']);
+  const visible = () => frames($(w, '.plan-mockup')).find((f) => f.style.display !== 'none');
+  const first = await loaded(2, 1);
+  assert.notEqual(visible(), first);
+  await answer(200, 1);
+  assert.equal(visible(), first);
+  box.scrollTop = 91;
+  await show(2);
+  await loaded(2, 2);
+  await show(3); await show(4);
+  assert.equal(asks.length, 2);
+  assert.equal(visible(), first);
+  await answer(200, 3);
+  await loaded(2, 4);
+  assert.equal(visible(), first);
+  await answer(409, 4);
+  assert.equal(visible(), first);
+  await show(5);
+  const next = await loaded(2, 5);
+  await answer(200, 5);
+  assert.notEqual(visible(), first);
+  assert.equal(visible(), next);
+  assert.equal($(w, '.plan-mockup .mock-scroll').scrollTop, 91);
+  await update({ ...PLAN, run: 2, state: 'running', mockups: MOCKUPS.slice(0, 2),
+    live: { kind: 'mockup', run: 2, alive: true, preview: { seq: 6, bytes: 0 } } });
+  assert.equal(box.isConnected, false);
+  await update({ ...PLAN, run: 2, mockupRun: 2 });
+  assert.equal($(w, '#plan-mock-ver').value, 'v3');
+  assert.match(visible().src, /name=v3/);
+  await update({ ...PLAN, cli: 'antigravity', state: 'running', run: 3,
+    live: { kind: 'mockup', run: 3, alive: true, preview: { seq: 1, bytes: 10 } } });
+  await loaded(3, 1);
+  await update({ ...PLAN, cli: 'antigravity', run: 3, mockupRun: 3, state: 'failed', reason: 'No HTML document' });
+  await answer(200, 1);
+  assert.match($(w, '#plan-bar').textContent, /No HTML document/);
+  assert.equal($(w, '.plan-mockup iframe[src*="mockup-live"]'), null);
+});
+
+test('OpenCode must replace the saved frame with read activity and the no-preview notice', async () => {
+  const w = await page(null, { ...PLAN, cli: 'opencode', mockups: MOCKUPS.slice(0, 1), state: 'running',
+    live: { run: 1, kind: 'mockup', alive: true, streams: false, activity: { reads: 3, files: ['a.txt', 'ui/b.js', 'c.css'] } } });
+  const stage = $(w, '.plan-mockup');
+  assert.ok(stage.textContent.includes('The planner has read 3 files. Last: a.txt, ui/b.js, c.css'));
+  assert.ok(stage.textContent.includes('OpenCode gives its page when it is complete. No live preview.'));
+  assert.equal(stage.querySelector('iframe'), null);
+});
+
+test('Codex must show the no-preview notice instead of the creation message before the first read', async () => {
+  const w = await page(null, { ...PLAN, cli: 'codex', mockups: [], saved: { ...SAVED, mockup: false },
+    state: 'running', live: { run: 1, kind: 'mockup', alive: true, streams: false, activity: { reads: 0, files: [] } } });
+  const stage = $(w, '.plan-mockup');
+  assert.ok(stage.textContent.includes('Codex gives its page when it is complete. No live preview.'));
+  assert.doesNotMatch(stage.textContent, /The mockup is being created|The planner has read/);
+  assert.equal($(w, '.plan-mockup iframe'), null);
+});
+
 test('a live mockup must count up without a refresh and block conflicting actions only until it ends', async () => {
   const idle = { ...PLAN, mockups: [], saved: { ...SAVED, mockup: false }, batchFresh: true, seatsMax: 6 };
   const live = { run: 2, kind: 'mockup', startedAt: new Date(T0 - 62000).toISOString(),

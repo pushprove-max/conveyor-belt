@@ -807,7 +807,11 @@ After a review fails or stops, **Check reviewers** opens the review seats.
 The running bar tells you what the run makes, when it started and how long it has run. The time
 updates each second. For a live process, the bar shows when it last wrote output and
 the cost so far if known. The stage shows **running**. You can change stages while you wait.
-During a mockup run, the Mockup stage says “The mockup is being created. It shows here when the run ends.”
+During a mockup run, `plan list` gives the number of successful project reads in `live.activity.reads`.
+`live.activity.files` lists the last five file paths from the root of the checkout.
+`live.streams` tells you whether the planner can show a live preview.
+With Claude Code, Antigravity or the Codex app-server, `plan list` gives the live preview in `live.preview` once the planner has
+written the styles and started the page body. Conveyor discards the preview when the run ends.
 
 If the planner stops before it answers, the bar says “the run's process is gone”.
 Below the plan's spending cap, **Retry last turn** replaces **Stop run**.
@@ -856,6 +860,15 @@ shown, for example one whose file is not JSON, and the stage tells you how many 
 For a new screen it starts from the nearest page in the same product. **Started from** lists the files under
 the version picker. Conveyor refuses a turn that read no project file or named no source file. It tries once
 more. If that turn also fails, the bar shows the reason and **Retry last turn**.
+
+After the first read, Mockup shows the read count and up to five recent paths until the first preview appears.
+With Claude Code, Antigravity or the Codex app-server, **Live preview · not saved** shows the page as the planner writes it.
+If the app-server cannot start the thread or send partial text, Conveyor uses `codex exec` before it asks the model.
+Once the turn starts, a failure ends the run. OpenCode and `codex exec` give the page when it is complete.
+For these runs, the stage shows **No live preview** with the read count.
+The bar still shows the cost and **Stop run**. If an update fails, the last preview stays in view.
+When the run ends, the saved version replaces the preview or the bar tells you why the run stopped.
+You can then pick a version, add pins and boxes, or use **Compare**.
 
 Conveyor saves each page as the next version, `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Click **Choose options** to return to Decisions. When you have saved all choices, click **Create mockup**

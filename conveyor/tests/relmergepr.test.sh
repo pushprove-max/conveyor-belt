@@ -11,6 +11,90 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
 
+relpreprun() {
+  # The release stub has no GraphQL issue list for the idle gate.
+  ln -s "$STUB/issues.json" "$T/$CASE/issues" && CONVEYOR_GITHUB=$T/$CASE loop release-prep 1.1.0
+}
+
+# Bug: idle tested the old main without running the linked file and merging the fixes first.
+t_relprepidle() {
+  local out m
+  la_relpr; tune '.push.prMerge = "idle" | .push.check = true'
+  echo fix >> "$R/a.txt"; la_land 1
+  git -C "$R" push -q origin HEAD:refs/heads/conveyor/landing || fail "the fix did not reach landing"
+  echo 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/linked"' > "$STUB/test-cmd"
+  echo 'grep -qx a.test.sh "$STUB/linked" || exit 1' > "$STUB/merge-first"
+  out=$(relpreprun 2>&1) || fail "idle did not test and merge #7 before the suite: $out"
+  m=$(jq -er .mergeCommit "$STUB/pr.7") && [ "$(cat "$STUB/full-at")" = "$m" ] && grep -qF "origin/main (${m:0:12})" <<<"$out" \
+    || fail "the suite or its log missed the merge $m: $out"
+}
+
+# Bug: GitHub accepted the merge, but the next fetch still gave the old default branch.
+t_relprepstale() {
+  local out
+  la_relpr; la_relstale; tune '.push.prMerge = "idle"'
+  out=$(relpreprun 2>&1); [ $? = 1 ] && [ "$(la_prst 7)" = MERGED ] && [ ! -e "$STUB/full-at" ] \
+    || fail "release-prep did not stop on stale main after merging #7: $out"
+}
+
+relstopline() {
+  grep -Fxq 'conveyor: release-prep: the landing pull request #7 holds 1 landed commits that main on GitHub lacks; merge it (conveyor.sh pr merge) and run release-prep again'
+}
+
+# Bug: release could tag main while the idle landing pull request still held a fix.
+t_relmissingidle() {
+  local out
+  la_relpr; tune '.push.prMerge = "idle"'
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] && relstopline <<<"$out" \
+    || fail "release did not refuse and name the missing fix: $out"
+  ! grep -q '^pr merge' "$STUB/pr-calls" && [ -z "$(git -C "$R" tag -l v1.1.0)" ] \
+    || fail "release tried to merge or tagged with the fix missing: $out"
+}
+
+relprepstop() {
+  local out
+  out=$(relpreprun 2>&1); [ $? = 1 ] && [ ! -e "$STUB/full-at" ] \
+    && relstopline <<<"$out" \
+    || fail "release-prep did not stop before the suite and name the missing fix: $out"
+}
+
+# Bug: a refused idle merge let the suite run without the fix.
+t_relpreprefused() {
+  la_relpr; tune '.push.prMerge = "idle"'
+  echo refused > "$STUB/merge-refuse"
+  relprepstop
+  grep -q '^pr merge 7 --merge' "$STUB/pr-calls" || fail "idle never tried to merge #7"
+}
+
+# Bug: a failed landing fetch blamed main even though the fetch of main succeeded.
+t_relprepread() {
+  local out
+  la_relpr; tune '.push.prMerge = "button"'
+  git -C "$T/$CASE/origin" update-ref -d refs/heads/conveyor/landing || fail "could not remove landing"
+  out=$(relpreprun 2>&1); [ $? = 1 ] && [ ! -e "$STUB/full-at" ] \
+    && grep -qF 'origin/conveyor/landing could not be read' <<<"$out" && ! grep -qF 'origin/main could not be read' <<<"$out" \
+    || fail "release-prep did not identify the failed landing fetch: $out"
+  # Bug: release blamed release-prep and did not say whether it tagged.
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] \
+    && grep -Fxq 'conveyor: release: refused, nothing tagged or released: origin/conveyor/landing could not be read' <<<"$out" \
+    || fail "release did not identify its own failed landing fetch: $out"
+}
+
+# Bug: button tested main without the fix. Only the owner can merge it.
+t_relprepbutton() {
+  la_relpr; tune '.push.prMerge = "button"'
+  relprepstop
+  ! grep -q '^pr merge' "$STUB/pr-calls" || fail "button tried to merge #7"
+}
+
+# Catch a guard that stops release mode or merges before the landing head passes.
+t_relpreprelease() {
+  local out
+  la_relpr
+  out=$(loop release-prep 1.1.0 2>&1) && [ "$(la_prst 7)" = OPEN ] && [ "$(cat "$STUB/full-at")" = "$O" ] \
+    && grep -qF "origin/conveyor/landing (${O:0:12})" <<<"$out" || fail "release did not test the open landing head: $out"
+}
+
 # Bug it catches: release read pull request #7, then merged whichever one was open (prmerge with no number), and
 # checked the merge of #7. Here #7 is closed and #8 opened from the same head just after release read #7 (the stub's
 # pulls-then, sourced after that read): release merges nothing, and refuses naming #8 as the open one, with no commit or tag.
