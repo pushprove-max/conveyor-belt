@@ -159,12 +159,22 @@ class Delivery(Base):
         self.assertFalse(error)
 
         # Only the installed command exercises stdin dispatch and the waiter's parent after the hook exits.
-        def hook(event, **fields):
-            payload = dict(conversationId="s1", cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
+        def hook(event, sid="s1", root="", **fields):
+            payload = dict(conversationId=sid, cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
+                                                      env=dict(os.environ, ANTIGRAVITY_ROOT_CONVERSATION_ID=root),
                                                       cwd=self.t, text=True, timeout=30))
 
-        self.assertIn("Foreman", hook("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"])
+        start_reply = hook("SessionStart", root="s1", rootConversationId="s1")
+        self.assertIn("Foreman", start_reply["injectSteps"][0]["systemMessage"]["systemMessage"])
+        # A child could take the parent's role or receive a Take-Over prompt.
+        mark = Path(common.MARK).read_bytes()
+        for signal in ({"root": "s1"}, {"parentConversationId": "s1"}, {"rootConversationId": "s1"}):
+            for event in ("SessionStart", "PreInvocation"):
+                with self.subTest(event=event, signal=signal):
+                    reply = hook(event, sid="child", invocationNum=0, lastUserInput="you are the foreman", **signal)
+                    self.assertEqual(reply, {})
+                    self.assertEqual(Path(common.MARK).read_bytes(), mark)
         self.assertEqual(hook("PreInvocation", invocationNum=1), {})
         self.assertIn("injectSteps", hook("PreInvocation", invocationNum=0, lastUserInput="Take on the Foreman role!"))
         tool = {"name": "run_command", "id": "one", "args": {"CommandLine": "gh issue create --body text"}}
