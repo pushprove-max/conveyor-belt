@@ -68,16 +68,10 @@ test('draft and review require saved picks, but talk alone leaves review availab
   assert.ok(RV.draftWhy({ ...p, filing: {} }));
 });
 
-// Bug it catches: the Board's own copy of the reviewer cap (it arms more reviewers than `plan review` takes once the
-// engine's PRVSEATS changes), or a review called current after the plan's planRev moved past its round's (a planner
-// turn), which the filing gate refuses.
 // Bug it catches (issue 3218): the Board compared the round's planRev, which a turn of talk alone raises, so it showed
 // a review stale that `plan list`'s saved.review and the filing gate still count; or it missed a real change.
-test('plan review: the reviewer cap is the plan record\'s seatsMax, and a round is stale only when saved.review is not true', () => {
-  const st = { reviewers: [{ lens: 'general', seat: null }], judge: true };
+test('plan review: read the host cap and use saved.review to detect stale rounds', () => {
   assert.equal(RV.capOf({ seatsMax: 2 }), 2);
-  assert.ok(RV.addSeat(st, RV.capOf({ seatsMax: 2 })), 'a 2nd reviewer under a cap of 2');
-  assert.ok(!RV.addSeat(st, RV.capOf({ seatsMax: 2 })), 'no 3rd reviewer under a cap of 2');
   [{}, { seatsMax: 0 }, { seatsMax: '6' }, { seatsMax: 2.5 }, null].forEach((p) => assert.equal(RV.capOf(p), 0, `no cap read from ${JSON.stringify(p)}`));
   const round = (rev) => ({ round: 1, state: 'done', key: { planRev: rev }, seats: [], findings: [] });
   const r = RV.roundOf({ planRev: 4, round: round(3) }).round;
@@ -86,39 +80,6 @@ test('plan review: the reviewer cap is the plan record\'s seatsMax, and a round 
   assert.equal(RV.staleOf(r, false, null), 'the decisions or mockups changed after review round 1', 'no saved record: not counted');
   assert.equal(RV.staleOf({ ...r, state: 'running' }, false, { review: false }), '', 'a round still running is not stale');
   assert.match(RV.roundOf({ round: { ...round(1), key: {} } }).bad, /no planRev in its key/, 'a round with no planRev is not read');
-});
-
-// Bug it catches: an estimate that ignores the seat's model (one figure for every seat), one that counts a model the
-// host never reviewed on as free.
-test('plan review: each seat is estimated by its own model', () => {
-  const p = { seatUsd: [{ cli: 'codex', model: 'm1', effort: 'low', usd: 0.2, n: 1 }, { cli: 'codex', model: 'm1', effort: 'high', usd: 0.5, n: 3 },
-    { cli: 'claude', model: 'm2', effort: 'high', usd: 1, n: 2 }] };
-  assert.equal(RV.seatUsd(p, { cli: 'codex', model: 'm1', effort: 'high' }), 0.5, 'its own effort\'s mean');
-  assert.equal(RV.seatUsd(p, { cli: 'codex', model: 'm1', effort: 'medium' }), (0.2 + 0.5 * 3) / 4, 'another effort: the model\'s mean by count');
-  assert.equal(RV.seatUsd(p, { cli: 'claude', model: 'm3', effort: 'high' }), null, 'a model never reviewed on has no estimate');
-  const c2 = { cli: 'claude', model: 'm2', effort: 'high' };
-  assert.deepEqual(plain(RV.estimate(p, [{ cli: 'codex', model: 'm1', effort: 'high' }, c2], c2)), { reviewers: 1.5, judge: 1 });
-  assert.deepEqual(plain(RV.estimate(p, [{ cli: 'claude', model: 'm3', effort: 'high' }], null)), { reviewers: null, judge: 0 });
-});
-
-// Issue 3269. Bug it catches: the review confirmation's figure without the Judge, or a figure when the Judge's seat has
-// no estimate (too low, not "no estimate").
-test('plan review: the Review plan figure adds the reviewers and the Judge', () => {
-  assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: 0.5 }), 0.76);
-  assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: 0 }), 0.26, 'no Judge counts nothing');
-  assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: null }), null, 'a Judge with no estimate: no figure');
-  assert.equal(RV.reviewUsd({ reviewers: null, judge: 0.5 }), null, 'a reviewer with no estimate: no figure');
-});
-
-// Bug it catches: an OpenCode seat with "no estimate" after a paid review on its model, in Start plan and Review plan:
-// the spend ledger keeps the model as sent (opencode:<provider>/<model>), the draft seat keeps it bare, and seatUsd
-// compared the two texts as they are.
-test('plan review: an OpenCode seat is estimated from the spend recorded on its model', () => {
-  const m = 'openrouter/deepseek/deepseek-v4.1-flash-1017';
-  const p = { seatUsd: [{ cli: 'opencode', model: `opencode:${m}`, effort: 'high', usd: 0.04, n: 2 }] };
-  const s = { cli: 'opencode', model: m, effort: 'high' };
-  assert.equal(RV.seatUsd(p, s), 0.04, 'the bare draft model matches its sent form in the ledger');
-  assert.deepEqual(plain(RV.estimate(p, [s], s)), { reviewers: 0.04, judge: 0.04 });
 });
 
 // Bug it catches: a disposition sent with no round or count, so `plan decide` recorded a decline made on round 1's F1
@@ -139,24 +100,12 @@ test('plan review: each disposition names its round and count, and a recorded on
   assert.match(RV.decideOf(r, open, 'drop').cannot, /No disposition drop/);
 });
 
-// Bug it catches: Review plan's reviewers on other seats than the rows Start plan shows (two seat states, where the
-// mockup draws one, M1801-1822), a refusal naming the wrong row,
-// a Judge turned off still sent, or a reviewer with no seat put on another than its Rules role's.
-test('plan review: the review runs all reviewer rows from the draft in order', () => {
-  const rules = { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', other: false }, picked = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', other: false };
-  const seat = (holder, prop) => { if (!holder[prop]) holder[prop] = { ...rules }; return { seat: holder[prop], cannot: holder[prop].cli === 'bad' ? 'no CLI' : '' }; };
-  const dr = { judge: null, seats: { reviewers: [{ lens: 'security', seat: null }, { lens: 'architecture', seat: picked }], judge: false } };
-  const x = RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat });
-  assert.equal(x.cannot, '');
-  assert.deepEqual(plain(x.body), { seats: [
-    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'security' },
-    { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' },
-  ] }, 'both reviewers and no Judge');
-  assert.deepEqual(plain(RV.armOf({ plan: { id: 'p2', seatsMax: 6 }, dr, seat }).body), plain(x.body), 'another plan of the project: the same seats');
-  dr.seats.reviewers.push({ lens: 'ux', seat: { ...picked, cli: 'bad' } });
-  assert.equal(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat }).cannot, 'Reviewer 3 cannot start: no CLI', 'the row\'s own number');
-  assert.deepEqual(plain(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr: { judge: null }, seat }).body.seats[0]),
-    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'scope' }, 'a row with no seat: the Rules role\'s');
+test('the default reviewer avoids the planner family even when another CLI offers that family first', () => {
+  const role = { clis: { claude: { models: ['claude-opus'], efforts: ['high'] },
+    opencode: { models: ['vendor/claude', 'vendor/gpt-6'], efforts: ['medium'] } } };
+  const seat = RV.reviewerOf(role, { cli: 'claude', model: 'claude-opus' });
+  assert.deepEqual(plain(CT.planSeatSent(seat, role, 'Reviewer', 'review').seat),
+    { cli: 'opencode', model: 'opencode:vendor/gpt-6', effort: 'medium' });
 });
 
 // Bug it catches: a family chip that calls an unknown model the planner's family (or another), against the rule of
@@ -173,14 +122,11 @@ test('planFamily marks unknown models and planCap rejects invalid caps', () => {
   ['0', '-1', '1e3', '1234567', '1.1234567', 'abc'].forEach((t) => assert.match(CT.planCap(t).error, /budget cap/i, t));
 });
 
-// Bug it catches: Review plan sent an OpenCode seat picked from the model menu as its bare provider/model, which
-// `plan review` (planseat(), lib/planrun.sh) refuses: it takes opencode:<provider>/<model>, as Start plan sends it.
-test('plan review: an OpenCode reviewer or Judge seat is sent as opencode:<provider>/<model>', () => {
-  const oc = { cli: 'opencode', model: 'acme/m1', effort: 'high' }, cx = { cli: 'codex', model: 'm1', effort: 'low' };
-  assert.deepEqual(plain(RV.reviewBody({ reviewers: [{ lens: 'ux' }, { lens: 'scope' }] }, [oc, cx], { ...oc, model: 'opencode:acme/m2' })), {
-    seats: [{ cli: 'opencode', model: 'opencode:acme/m1', effort: 'high', lens: 'ux' }, { cli: 'codex', model: 'm1', effort: 'low', lens: 'scope' }],
-    judge: { cli: 'opencode', model: 'opencode:acme/m2', effort: 'high' },
-  });
+test('a batch quote shared by two tasks highlights neither, while unique quotes link both tasks', () => {
+  const issues = [1, 2].map((at) => ({ at, pos: '@' + at, title: 'Task ' + at, body: 'Shared' }));
+  const tasks = (...anchors) => plain(RV.tasksOf({ quotes: anchors.map((anchor) => ({ artifact: 'decision/batch', anchor })) }, issues));
+  assert.deepEqual(tasks('Shared'), []);
+  assert.deepEqual(tasks('Task 1', 'Task 2'), ['task-1', 'task-2']);
 });
 
 // Bugs it catches: (1) a finding that names a decision only in its quote's artifact (`decision/<name>`, as a reviewer

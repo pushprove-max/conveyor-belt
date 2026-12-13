@@ -855,9 +855,10 @@ After you save each choice, open **Plan** and click **Draft issues**. Check the 
 Check the screenshots, settled decisions and numbered tasks. Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
 to replace the issue body with the decisions and draft.
-To get a review, click **Review with Another Model**. Under **Next review**, choose the reviewers and the Judge.
-Click **Run review** and confirm. For each finding, accept it, decline it with a reason or defer it.
-If you accept a finding, update the draft and run the review again.
+For a second opinion, click **Review with Another Model**. Choose a CLI, model and effort, then click
+**Run Optional Review**. Hover over a finding to highlight the tasks it quotes.
+**Dismiss** records a decline with the reason “Dismissed in Plan”. **Apply to Plan** records your acceptance.
+Update the draft yourself and run the review again before you decide on another finding.
 
 Click **Run preflight** to check the batch without filing it. Click **Approve wording** for each
 visible change you agree with. Click **File Held Issues**. Check the project and the issue count before you confirm filing.
