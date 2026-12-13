@@ -836,8 +836,9 @@ If you open the page while a plan in view runs, the chat shows the answer of tha
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
 It does not count as decided. **Next open decision** skips saved answers and goes back to earlier gaps.
 **See mockup** opens the third stage. **Draft & review** opens the fourth.
-Each question has 2 to 4 option cards. Open **Compare options** to see the benefits, tradeoffs and any comparison
-table. On a narrow window the cards are in one column. Click a card, or press `Alt+1` to `Alt+4`, to pick an option. The keys use the place of the
+Each question has 2 to 8 option cards. A card can show a preview, when the option works well and what to watch for.
+Open **Compare options** to see the benefits, tradeoffs and any comparison
+table. On a narrow window the cards are in one column. Click a card, or press `Alt+1` to `Alt+8`, to pick an option. The keys use the place of the
 key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
 open over the page. The Board keeps each pick on the plan at once, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
@@ -1054,7 +1055,7 @@ When the input has one line, or shows a message that ArrowUp put in it, ArrowUp 
 the newest message, ArrowDown gives back the text that you typed before. The chat takes these commands. Type `/help` to
 see them. A command button below the chat keeps the text that you typed and did not send:
 
-- `Option A` to `Option D` picks that option of the decision on the Decisions stage, as a click on its card does.
+- `Option A` to `Option H` picks that option of the decision on the Decisions stage, as a click on its card does.
 - `more options`, `/review`, `/mockup` and `/file` do not run at once. Each asks you to confirm in the dialog, with the
   plan's revision, as the button of the same action does. `more options` sends the request to the planner. `/review`
   starts the same review as **Run review** (`conveyor.sh plan review`), with the reviewers, lenses and Judge of the

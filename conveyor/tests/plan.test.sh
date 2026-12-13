@@ -230,8 +230,10 @@ t_planmockup() {
 # <id> <options>: a decision block of that id with that many options (A, B, ...), as the planner gives one.
 pl_dec() {
   printf '```decision\n'
-  jq -cn --arg id "$1" --argjson k "$2" '{id: $id, title: "Store", chosen: "A",
-    options: [["A", "B", "C", "D"][:$k][] | {id: ., name: "Option \(.)", pros: "p", cons: "c"}]}'
+  jq -rn --arg id "$1" --argjson k "$2" '{id: $id, title: "Store", chosen: "A",
+    options: ["ABCDEFGH"[:$k] | split("")[] | {id: ., name: "Option \(.)", pros: "p", cons: "c"}]}
+    | if $k == 8 then .options[] += {visualHtml: "<b>Store</b>", worksWellWhen: ["local"], watchOutFor: ["locks"]}
+        | .options[0].visualHtml += (" " * (65536 - (tojson | utf8bytelength))) else . end | tojson'
   printf '```\n'
 }
 # pl_talknotes <id>: the text of each note line of the plan's talk, one a line.
@@ -252,11 +254,13 @@ t_plandecsave() {
     || fail "the turn's decision block is not the plan's decision, with its options and no chosen of its own: $d"
   jq -c '. + {chosen: "B"}' "$ST/plans/$id/artifacts/decision/store" > "$T/$CASE/chosen" && loop plan artifact "$id" decision store "$T/$CASE/chosen" > /dev/null \
     || fail "the owner's choice could not be stored"
-  pl_dec store 4 > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  # The turn and plan list must both accept all eight visual options at the byte limit and keep the pick.
+  pl_dec store 8 > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
   pl_wait "$id" 'done'
   d=$(loop plan list | jq -c '.[0].decisions')
-  [ "$(jq -c 'map({id, n: (.options | length), chosen})' <<<"$d")" = '[{"id":"store","n":4,"chosen":"B"}]' ] \
-    || fail "the block again with 4 options did not replace the decision, keeping the owner's chosen B: $d"
+  [ "$(jq -c 'map({id, ids: [.options[].id] | join(""), chosen,
+      last: (.options[-1] | [.visualHtml, .worksWellWhen, .watchOutFor])})' <<<"$d")" = '[{"id":"store","ids":"ABCDEFGH","chosen":"B","last":["<b>Store</b>",["local"],["locks"]]}]' ] \
+    || fail "the block again with 8 visual options did not replace the decision, keeping the owner's chosen B: $d"
   { printf '```decision\n{"id": "x", \n```\n'; pl_dec batch 2; } > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
   pl_wait "$id" 'done'
   [ "$(ls "$ST/plans/$id/artifacts/decision")" = store ] || fail "a bad block was saved: $(ls "$ST/plans/$id/artifacts/decision")"

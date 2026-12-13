@@ -431,16 +431,16 @@ class PlanRoutes(unittest.TestCase):
         # Review follow-ups of 3218, F2 and F3. Bug it catches: the Board had no route to store a pick, so Send choices
         # only sent a planner turn and the Decisions tick stayed off. A pick runs `plan pick` on the rev the Board
         # showed; an option or decision name of another shape runs nothing.
-        pick = {'repo': 'sample', 'decision': 'd1', 'option': 'B', 'rev': 3}
+        pick = {'repo': 'sample', 'decision': 'd1', 'option': 'H', 'rev': 3}
         r = dh.post(f'/api/plans/{ID}/pick', pick, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: the decision d1 stored; planRev 4'), f'pick_200: POST pick {pick} answered {r!r}')
-        self.assertIn(f'plan pick {ID} d1 B --rev 3', calls(), f'pick_command: POST pick {pick} ran {calls()!r}')
+        self.assertIn(f'plan pick {ID} d1 H --rev 3', calls(), f'pick_command: POST pick {pick} ran {calls()!r}')
         # Clear pick used to reject the engine's none option.
         r = dh.post(f'/api/plans/{ID}/pick', dict(pick, option='none'), self.adm)
         self.assertEqual(r.status, 200)
         self.assertIn(f'plan pick {ID} d1 none --rev 3', calls())
         dh.write(os.path.join(F, 'conveyor-calls'), '')
-        for body in (dict(pick, option=''), dict(pick, option='E'), dict(pick, decision='-x'), dict(pick, decision='a b'),
+        for body in (dict(pick, option=''), dict(pick, option='I'), dict(pick, decision='-x'), dict(pick, decision='a b'),
                      dict(pick, rev='3'), {k: v for k, v in pick.items() if k != 'rev'}):
             r = dh.post(f'/api/plans/{ID}/pick', body, self.adm)
             self.assertEqual(r.status, 400, f'bad_pick_refused: POST pick {body} answered {r!r}')

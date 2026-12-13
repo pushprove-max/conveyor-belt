@@ -200,7 +200,7 @@ def plan_body_ok(act, body):
         return all(isinstance(body[k], list) and all(isinstance(x, dict) for x in body[k]) for k in ('pins', 'base'))
     if act == 'pick':  # a decision's saved name, and an option or the engine's clear command
         d = body['decision']
-        return isinstance(d, str) and PLAN_ARTIFACT.fullmatch(d) is not None and body['option'] in ('A', 'B', 'C', 'D', 'none')
+        return isinstance(d, str) and PLAN_ARTIFACT.fullmatch(d) is not None and body['option'] in (*'ABCDEFGH', 'none')
     if act != 'start':
         return True
     usd, cli, model, effort = body.get('usd', 1), body['cli'], body['model'], body['effort']

@@ -387,6 +387,18 @@ test('PLAN_DEC: a decision of id constructor is decided only by the chosen the p
   assert.equal(D.choices(st, [{ ...d, chosen: 'B' }]), 'constructor (Store): Option B');
 });
 
+test('More options must keep the decision readable and let chat pick H under its saved name', () => {
+  const D = rvCtx.window.PLAN_DEC, options = Array.from('ABCDEFGH', (id) => ({ id, name: id }));
+  const p = { planRev: 3, decisions: [{ id: 'layout', title: 'Layout', options }], decisionNames: ['d1'] };
+  const cmd = mdCtx.window.PLAN_CHAT.parse('Option H', {}, {});
+  assert.deepEqual(plain(cmd), { kind: 'option', id: 'H' });
+  assert.deepEqual(plain(D.pickOf(p, 'layout', cmd.id)), { body: { decision: 'd1', option: 'H', rev: 3 } });
+  for (const bad of [{ visualHtml: 1 }, { worksWellWhen: 'fast' }, { watchOutFor: ['slow', null] }]) {
+    options[7] = { id: 'H', name: 'H', ...bad };
+    assert.equal(D.decisionsOf(p).bad, 1, JSON.stringify(bad));
+  }
+});
+
 // Bug it catches: a pick kept in the page and never sent to the engine, sent under the decision's id and not the name
 // it was saved as (`plan pick` knows only the name), sent on no planRev, or the option already chosen sent again (one
 // more planRev for no change). A decision with no saved name is refused with the CLI step that works.

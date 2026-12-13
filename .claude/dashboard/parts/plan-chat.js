@@ -10,7 +10,7 @@
   // The commands that arm an action (plan-page.js ACTS), by what is typed.
   const ACTS = { 'more options': 'more', '/review': 'review', '/mockup': 'mockup', '/file': 'file', '/stop': 'stop' };
   const USAGE = 'Type /model <cli> <model> <effort>, for example /model codex gpt-6.2-sol low.';
-  const HELP = 'Commands: `Option A` to `Option D` | `more options` | `/model <cli> <model> <effort>` | `/review` | `/mockup` | `/file` | `/stop` | `/accept F<n>` | `/decline F<n> <reason>` | `/defer F<n>` | `/help`. Other text goes to the planner.';
+  const HELP = 'Commands: `Option A` to `Option H` | `more options` | `/model <cli> <model> <effort>` | `/review` | `/mockup` | `/file` | `/stop` | `/accept F<n>` | `/decline F<n> <reason>` | `/defer F<n>` | `/help`. Other text goes to the planner.';
   // The dispositions of a finding of the newest review round, by what is typed (PLAN_REVIEW.decideOf's how).
   const DISPOSE = { '/accept': 'accept', '/decline': 'decline', '/defer': 'defer' };
   const QUICK = ['/help', 'more options', '/review', '/mockup', '/file', '/stop'];
@@ -84,7 +84,7 @@
     if (how !== 'decline' && reason) return { error: `Type ${usage}: ${cmd} takes no text after the id.` };
     return { how, id, reason };
   }
-  // What line asks for: {kind: 'none'} (blank), 'help', 'act' {act}, 'option' {id} (Option A to D), 'model' {seat},
+  // What line asks for: {kind: 'none'} (blank), 'help', 'act' {act}, 'option' {id} (Option A to H), 'model' {seat},
   // 'decide' {how, id, reason} (/accept, /decline or /defer of finding id), 'turn' {text} (any other text, for the
   // planner), or 'error' {text} (a /model or disposition that is not whole, or a slash command not in the list).
   function parse(line, role) {
@@ -92,7 +92,7 @@
     if (!t) return { kind: 'none' };
     if (low === '/help') return { kind: 'help' };
     if (Object.hasOwn(ACTS, low)) return { kind: 'act', act: ACTS[low] };
-    const o = /^option ([a-d])$/i.exec(t);
+    const o = /^option ([a-h])$/i.exec(t);
     if (o) return { kind: 'option', id: o[1].toUpperCase() };
     if (words[0].toLowerCase() === '/model') {
       const got = model(words, role);

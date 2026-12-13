@@ -435,6 +435,22 @@ test('Send choices refuses a combined turn over the message limit before confirm
   assert.ok(!$(w, '#plan-confirm'));
 });
 
+test('More options must show the isolated preview and tradeoffs and let Alt+8 pick the last card', async () => {
+  const options = Array.from('ABCDEFGH', (id) => ({ id, name: id }));
+  const visualHtml = '<section>Stack</section>';
+  Object.assign(options[7], { visualHtml, worksWellWhen: ['Small', 'Narrow'], watchOutFor: ['Scrolling'] });
+  const w = await page([{ ...PLAN, decisions: [{ ...DECISIONS[1], options }], decisionNames: ['d2'] }]);
+  $(w, '#plan-stage-2').click();
+  const frame = $(w, '#plan-opt-H iframe');
+  assert.equal(frame.getAttribute('sandbox'), '');
+  assert.ok(frame.srcdoc.includes(visualHtml));
+  assert.match($(w, '#plan-opt-H .opt-pro').textContent, /Small.*Narrow/);
+  assert.match($(w, '#plan-opt-H .opt-con').textContent, /Scrolling/);
+  alt(w, 8);
+  assert.deepEqual(picks(w), [['d2', 'H', 1]]);
+  await settle();
+});
+
 // Bug it catches: a pick kept only in the page's memory, so the engine never had it (a reload, or the CLI's next
 // `plan pick`, lost it); a card shown as Saved before the plan list read after the pick says so; Alt+n read by e.key
 // (a layout's own character, here ¡), a key of the 4 that sends no pick or another card's option, or one let through
