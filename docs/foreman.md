@@ -118,6 +118,9 @@ Set it up once with `/conveyor-belt:setup --foreman`. Then type `/conveyor-belt:
 checkout. You can also say "start your role" (or "you are the Foreman") as the whole message. These words do nothing in
 a worktree, or in a checkout that is not a Conveyor project.
 
+`foreman.sh claim <session-id>` starts the waiter as soon as the session takes the role. The watchers can run
+even when the session has no Stop hook.
+
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.
 When a live session holds it, the new session asks you whether to take it over (`conveyor/README.md`, Foreman).
 The session that takes the role says so in one line: `This session is now the Foreman: …`. When the host file gives

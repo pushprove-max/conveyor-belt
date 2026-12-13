@@ -3824,8 +3824,8 @@ The unit tests of a module are in `conveyor/pylib/tests/test_<module>.py`. `conv
 
 The Foreman is a Claude Code session in a project's main checkout that watches that project's Conveyor and brings
 the owner what needs them. Set it up once with `/conveyor-belt:setup --foreman`, then start it by typing
-`/conveyor-belt:foreman` in any session in the main checkout: that session becomes the Foreman at once, and its
-watchers start at the end of that turn. It stays the Foreman however it is continued or resumed (`claude --continue`,
+`/conveyor-belt:foreman` in any session in the main checkout. The session takes the role and starts its waiter
+at once. It stays the Foreman however it is continued or resumed (`claude --continue`,
 `claude --resume`, an IDE, a session manager) and after `/clear` in it; nothing needs to be set.
 
 In a marked Foreman session or a Fast lane worktree, stage files by name with `git add -- <file1> <file2>`.

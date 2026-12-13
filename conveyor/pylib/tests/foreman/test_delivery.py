@@ -4,6 +4,7 @@ import io
 import json
 import os
 import select
+import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,6 +16,7 @@ from pylib.foreman import (
     delivery,
     history,
     picker,
+    start,
     step,
     terminal,
     watch_idle,
@@ -36,6 +38,30 @@ class Delivery(Base):
 
     def event(self, **request):
         return json.dumps([{"id": "one", "finished": True, "error": False, "text": json.dumps(request)}])
+
+    def test_claim_without_stop(self):
+        """A hookless claim left watchers down and the live session open to takeover."""
+        os.environ.update(HOME=self.t, CLAUDE_CONFIG_DIR=self.t, CONVEYOR_MAIN=common.CONVEYOR_MAIN,
+                          CONVEYOR_FOREMAN_DIR=common.FD, CLAUDE_PLUGIN_OPTION_boardAutoOpen="false")
+        os.environ.pop("CONVEYOR_FOREMAN_SESSION_PID", None)
+        # Only a separate claim process proves the waiter survives its exit with the caller's PID.
+        out = subprocess.check_output(["bash", common.FHERE + "/foreman.sh", "claim", "s1"],
+                                      cwd=common.CONVEYOR_MAIN, text=True, timeout=20)
+        path = Path(common.FD, "waiter.pid")
+        pid, _, session, sid = path.read_text().splitlines()[0].split()
+        self.addCleanup(common_claim._waiter_end, "", pid, sid)
+        self.assertEqual(out.splitlines()[0], "This session is now the Foreman: its watchers start at the end of this turn.")
+        self.assertEqual((session, sid), (str(os.getpid()), "s1"))
+        self.assertIn("--held", common._out(["ps", "-ww", "-o", "args=", "-p", pid]))
+        self.assertFalse(common_claim._free(common.FD + "/waiter.lock", 0))
+        self.assertTrue(start.running(sid))
+        self.assertFalse(start.running("other"))
+        with mock.patch.object(common_claim, "waiter_matches", return_value=False):
+            self.assertFalse(start.running(sid))
+        with mock.patch.object(start, "_alive", return_value=False):
+            self.assertFalse(start.running(sid))
+        with mock.patch.object(common, "_out", return_value="Z"), mock.patch.object(common_claim, "waiter_matches", return_value=True):
+            self.assertFalse(start.running(sid))
 
     def test_legacy_waiter_claim(self):
         """An upgrade must let both Stop and a new claimant stop a waiter with a one-line PID file."""

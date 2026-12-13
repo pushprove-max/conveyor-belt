@@ -182,7 +182,8 @@ fi
 # The session's process: the nearest process above this one that is no shell (the shim and the hook's command line
 # are), found once, by the hook, and passed on to the waiters it starts.
 if [ -z "${CONVEYOR_FOREMAN_SESSION_PID:-}" ]; then
-  p=$PPID
+  # Skip the short-lived Python claim command when it starts the check.
+  p=${CONVEYOR_CLAIM_PARENT:-$PPID}
   while [ "${p:-1}" -gt 1 ]; do
     c=$(ps -o comm= -p "$p" 2>/dev/null) || break
     case ${c##*/} in bash | sh | dash | zsh | -bash | -sh | -zsh) p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') ;; *) break ;; esac

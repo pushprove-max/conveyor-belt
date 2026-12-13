@@ -413,10 +413,15 @@ def _waiter_end(sid, pid, wsid):
         print(f"foreman: the previous Foreman's waiter (pid {pid}) did not stop", file=sys.stderr)
         return 1
     if wsid == sid:
-        try:
-            subprocess.run(["bash", os.path.join(common.FHERE, "waiter.sh"), "--check"],
-                           input=enc({"session_id": sid}).encode() + b"\n",
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        except OSError:
-            pass
+        waiter_check(sid)
     return 0
+
+
+def waiter_check(sid):
+    try:
+        subprocess.run(["bash", os.path.join(common.FHERE, "waiter.sh"), "--check"],
+                       env=dict(os.environ, CONVEYOR_CLAIM_PARENT=str(os.getppid())),
+                       input=enc({"session_id": sid}).encode() + b"\n",
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
