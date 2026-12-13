@@ -53,7 +53,7 @@ case $2 in
     echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
   file) echo "conveyor: plan $3 is filed" ;;
   read-draft) echo '{"rev":3,"markdown":"# Plan","issues":[],"mockup":null}' ;;
-  list) echo '[{"id":"0123456789ab","run":1}]' ;;
+  list) if [ -f "F/live" ]; then cat "F/live"; else echo '[{"id":"0123456789ab","run":1}]'; fi ;;
 esac
 '''
 START = {'repo': 'sample', 'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high', 'usd': 2.5, 'message': 'Plan the login page.'}
@@ -544,6 +544,53 @@ class PlanRoutes(unittest.TestCase):
             r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 1}, self.adm)
         self.assertEqual(r.status, 403, f'demoted_mid_request: POST /api/plans/{ID}/stop by max, made a member as its body came, answered {r!r}')
         self.assert_nothing_ran('demoted_runs_nothing')
+
+    def test_live_mockup_only_serves_the_current_checked_page(self):
+        # A stale run or a snapshot replaced between reads must never supply the preview.
+        url = f'/plan/mockup-live?repo=sample&id={ID}&run=2&seq=3'
+        base = os.path.join(F, 'state', 'plans', ID, 'runs', '2.preview')
+        styled = '<style>p{color:red}</style><p>Hi</p>'
+        page = styled + '<script>bad()</script>'
+        preview = {'seq': 3, 'bytes': len(page), 'sha256': hashlib.sha256(page.encode()).hexdigest()}
+        live = {'run': 2, 'kind': 'mockup', 'alive': True, 'preview': preview}
+        listing = os.path.join(F, 'live')
+        dh.write(listing, json.dumps([{'id': ID, 'live': live}]))
+        dh.write(base + '.json', json.dumps(dict(run=2, **preview)))
+        dh.write(base + '.html', page)
+        dh.write(MOCKUP, page)
+        self.assertEqual(dh.get(url).status, 401)
+        # A sandboxed navigation needs proof of the exact frame served under the mockup's own policy.
+        token = '1' * 32
+        seen = '/plan/mockup-seen?frame=' + token
+        r = dh.get(url + '&frame=' + token, self.adm)
+        self.assertEqual(r.status, 200, repr(r))
+        self.assertEqual(r.text, styled)
+        self.assertIn("style-src 'unsafe-inline'", r.headers['Content-Security-Policy'])
+        self.assertIn('img-src data:', r.headers['Content-Security-Policy'])
+        self.assertEqual(dh.get(seen + '&preview=1', self.adm).headers['X-Preview-Seq'], '3')
+        self.assertEqual(dh.get(seen, self.adm).status, 404)
+        self.assertEqual(r.headers['X-Preview-Seq'], '3')
+        saved = dh.get(mockup_get(page), self.adm)
+        for key in ('Content-Security-Policy', 'X-Content-Type-Options', 'Referrer-Policy', 'Cache-Control', 'Content-Type'):
+            self.assertEqual(r.headers[key], saved.headers[key], key)
+        self.assertEqual(dh.get(url[:-1] + '2&frame=' + '2' * 32, self.adm).status, 409)
+        self.assertEqual(dh.get('/plan/mockup-seen?frame=' + '2' * 32 + '&preview=1', self.adm).status, 404)
+        other = '123456789abc'
+        for suffix in ('.html', '.json'):
+            dh.write(base.replace(ID, other) + suffix, page)
+        self.assertEqual(dh.get(url.replace(ID, other), self.adm).status, 404)
+        dh.write(base + '.html', page.replace('Hi', 'No'))
+        self.assertEqual(dh.get(url, self.adm).status, 409)
+        dh.write(base + '.html', page)
+        for suffix in ('.html', '.json'):
+            path = base + suffix
+            os.rename(path, path + '.real')
+            os.symlink(path + '.real', path)
+            self.assertEqual(dh.get(url, self.adm).status, 404, suffix)
+            os.replace(path + '.real', path)
+        live['alive'] = False
+        dh.write(listing, json.dumps([{'id': ID, 'live': live}]))
+        self.assertEqual(dh.get(url, self.adm).status, 404)
 
     def test_mockup_needs_a_login_and_a_checked_id_and_name(self):
         # Bug it catches: a mockup served with no login, refused to an iframe's GET (own_page() applied to it), or an

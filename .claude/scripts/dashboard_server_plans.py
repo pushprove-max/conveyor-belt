@@ -305,6 +305,32 @@ def plan_events(out, cursor):
     return {'events': events, 'cursor': cursor + len(whole), 'more': len(whole) >= PLAN_LOG_LINES}
 
 
+def plan_mockup_limit(conv, main):
+    s = shlex.quote(main + '/conveyor/commands/mockup.sh')
+    return (f'. {shlex.quote(main + "/conveyor/lib/portable.sh")} || exit 1; '
+            f's={s}; l=$(grep -n "^MOCKUP_MAX=" "$s"); '
+            r"re='^[0-9]+:MOCKUP_MAX=(\$\(\(([0-9]+( \* [0-9]+)*)\)\)|([0-9]+))$'; [[ $l =~ $re ]] "
+            '|| { echo "$s: one MOCKUP_MAX line of a known shape expected, not: ${l:-no line}" >&2; exit 1; }; '
+            'max=$((${BASH_REMATCH[2]:-${BASH_REMATCH[4]}})); '
+            f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; ')
+
+
+def plan_preview_script(conv, main, plan, run, seq):
+    # plan list reads the descriptor once, only for the live mockup. Read the page once even across a rename.
+    return plan_mockup_limit(conv, main) + (
+        f'p="$d/plans/{plan}"; f="$p/runs/{run}.preview"; '
+        'for a in "$d/plans" "$p" "$p/runs" "$f.json" "$f.html"; do [[ ! -L $a ]] || exit 4; done; '
+        '[[ -f $f.json && -f $f.html ]] || exit 4; '
+        f'list=$({conv} plan list) || exit 1; '
+        f"""v=$(jq -ce '[.[] | select(.id == "{plan}") | .live | select(.kind == "mockup" and .alive == true
+            and .run == {run}) | .preview] | select(length == 1) | .[0] // empty' <<<"$list") || exit 4; """
+        f"""jq -e '.seq == {seq} and .bytes > 0 and .bytes <= '"$max" <<<"$v" >/dev/null || exit 1; """
+        't=$(mktemp) || exit 1; trap \'rm -f "$t"\' EXIT; '
+        'head -c "$((max+1))" "$f.html" > "$t" && h=$(p_sha256 < "$t") || exit 1; '
+        """jq -e --arg h "$h" --argjson n "$(($(wc -c < "$t")))" '.sha256 == $h and .bytes == $n' """
+        '<<<"$v" >/dev/null || exit 1; cat "$t"')
+
+
 def plan_mockup_script(conv, main, plan, name, sha):
     """The host's command for a mockup read: the file artifacts/mockup/<name> of the plan, only when it is a file and
     no link, in a folder under the state folder's plans/, and at most MOCKUP_MAX bytes, the limit by which
@@ -314,13 +340,8 @@ def plan_mockup_script(conv, main, plan, name, sha):
     refused with the line. Exit 4 when there is no such mockup. The file is read once, to a temp file, and given only
     when its sha256 (p_sha256(), as planmockups() in lib/planrun.sh names a version) is sha: the Mockup lab keys its
     pins by that digest, so a version saved again under the same name is refused, never shown under the old pins."""
-    p, n, s = shlex.quote(plan), shlex.quote(name), shlex.quote(main + '/conveyor/commands/mockup.sh')
-    return (f'. {shlex.quote(main + "/conveyor/lib/portable.sh")} || exit 1; '
-            f's={s}; l=$(grep -n "^MOCKUP_MAX=" "$s"); '
-            r"re='^[0-9]+:MOCKUP_MAX=(\$\(\(([0-9]+( \* [0-9]+)*)\)\)|([0-9]+))$'; [[ $l =~ $re ]] "
-            '|| { echo "$s: one MOCKUP_MAX line of a known shape expected, not: ${l:-no line}" >&2; exit 1; }; '
-            'max=$((${BASH_REMATCH[2]:-${BASH_REMATCH[4]}})); '
-            f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
+    p, n = shlex.quote(plan), shlex.quote(name)
+    return plan_mockup_limit(conv, main) + (
             f'f="$d/plans/"{p}"/artifacts/mockup/"{n}; '
             'r=$(cd "$d/plans" 2>/dev/null && pwd -P) && a=$(cd "${f%/*}" 2>/dev/null && pwd -P) '
             '&& [[ $a == "$r"/* ]] && [ -f "$f" ] && [ ! -L "$f" ] '
@@ -587,15 +608,18 @@ def mockup_attrs(tag, attrs):
     return ''.join(out)
 
 
-def plan_frame_note(user, token):
+def plan_frame_note(user, token, seq=None):
     """Note that user's lab frame of token was served its version: in PLAN_FRAMES, and as a line of PLAN_FRAMES_FILE,
     which is cut to its last PLAN_FRAMES_MAX lines once it holds twice as many. A file that cannot be written leaves
     the note in memory alone, and says so."""
-    line = json.dumps([user, token]) + '\n'
     with PLAN_FRAMES_LOCK:
-        PLAN_FRAMES[(user, token)] = True
+        key = (user, token, 'preview') if seq else (user, token)
+        PLAN_FRAMES[key] = seq or True
         while len(PLAN_FRAMES) > PLAN_FRAMES_MAX:
             del PLAN_FRAMES[next(iter(PLAN_FRAMES))]
+        if seq:  # A disposable preview never counts as a saved version or goes to disk.
+            return
+        line = json.dumps([user, token]) + '\n'
         try:
             with os.fdopen(os.open(PLAN_FRAMES_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), 'a', encoding='utf-8') as f:
                 f.write(line)
@@ -687,6 +711,8 @@ class Plans:
             return self.plans_get(path)
         if path == '/plan/mockup':
             return self.plan_mockup()
+        if path == '/plan/mockup-live':
+            return self.plan_preview()
         if path == '/plan/mockup-seen':
             return self.plan_mockup_seen()
         return super().do_GET()
@@ -772,6 +798,27 @@ class Plans:
             return self.reply(502, 'the host gave no draft' if draft else 'the host gave no list of plans')
         return self.json_reply(200, plans, {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if globals()['is_admin'](user) else 'read'})
 
+    def plan_preview(self):
+        user = self.authed()
+        if not user:
+            return self.reply(401, 'log in to see the mockup')
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+        repo, plan, run, seq = (query[k][0] if len(query.get(k, [])) == 1 else '' for k in ('repo', 'id', 'run', 'seq'))
+        frame = query.get('frame')
+        if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan)
+                and (frame is None or len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0]))
+                and all(PLAN_CURSOR.fullmatch(n) and n != '0' for n in (run, seq))):
+            return self.reply(400, 'check the project, plan, run, frame and preview number')
+        rec = self.plan_record(repo)
+        if rec is None:
+            return
+        with plan_frame_busy(user, frame[0]) if frame else contextlib.nullcontext():
+            page = self.plan_host(rec[0], rec[1], plan_preview_script(rec[2], rec[3], plan, run, seq), PLAN_READ_LIMIT)
+            if page is not None:
+                self.mockup_reply(page.stdout, seq=seq)
+                if frame:
+                    plan_frame_note(user, frame[0], seq)
+
     def plan_mockup(self):
         """GET /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>: any logged-in user's, and no own_page(),
         as an iframe sends it; the version's text only while its sha256 is the one asked for (plan_mockup_script()).
@@ -801,16 +848,21 @@ class Plans:
         run = self.plan_host(rec[0], rec[1], plan_mockup_script(rec[2], rec[3], plan, name, sha), PLAN_READ_LIMIT)
         if run is None:
             return
-        body = (run.stdout if source else mockup_clean(run.stdout)).encode()
+        self.mockup_reply(run.stdout, source)
+        if frame:  # noted only once served: a frame refused (409) or cut off is never taken as showing the version
+            plan_frame_note(user, frame[0])
+
+    def mockup_reply(self, text, source=False, seq=None):
+        body = (text if source else mockup_clean(text)).encode()
         self.send_response(200)
+        if seq:
+            self.send_header('X-Preview-Seq', seq)
         for k, v in (('Content-Type', f'text/{"plain" if source else "html"}; charset=utf-8'), ('Content-Length', str(len(body))),
                      ('Content-Security-Policy', PLAN_MOCKUP_CSP), ('X-Content-Type-Options', 'nosniff'),
                      ('Referrer-Policy', 'no-referrer'), ('Cache-Control', 'no-store')):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
-        if frame:  # noted only once served: a frame refused (409) or cut off is never taken as showing the version
-            plan_frame_note(user, frame[0])
 
     def plan_mockup_seen(self):
         """GET /plan/mockup-seen?frame=<token>: 200 when this user's lab frame of that token was served its version
@@ -820,10 +872,17 @@ class Plans:
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to see the plan\'s mockup')
-        frame = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('frame')
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        frame = query.get('frame')
         if not (frame and len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0])):
             return self.reply(400, 'no frame token of the shape the Board names')
         plan_frame_wait(user, frame[0])
+        if query.get('preview') == ['1']:
+            with PLAN_FRAMES_LOCK:
+                seq = PLAN_FRAMES.get((user, frame[0], 'preview'))
+            if not seq:
+                return self.reply(404, 'that frame was not served its preview')
+            return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store', 'X-Preview-Seq': seq})
         if not plan_frame_seen(user, frame[0]):
             return self.reply(404, 'that frame was not served its version')
         return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})

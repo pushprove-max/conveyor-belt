@@ -539,7 +539,12 @@
     const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
     keepDropped(ctx, api, st);
-    const top = heading(h, sec, list, bad, api.creating);
+    const preview = window.PLAN_PREVIEW(h, api, st, frame, frameToken);
+    const top = heading(h, sec, list, bad, api.creating && !preview);
+    if (preview) {
+      sec.append(h('p', 'board-from', 'Live preview · not saved'), preview);
+      return sec;
+    }
     if (api.creating && !list.length) return sec;
     const review = btn(h, 'Draft & review →', 'btn btn-primary', 'plan-mock-review', () => api.pick(4));
     const view = inView(list, st), { v, vp, here } = view;

@@ -152,13 +152,16 @@
     tick(line, ctx);
     return line;
   }
+  function showMockupReason(plan) {
+    return plan.run && plan.mockupRun === plan.run && CT().planResumable(plan) && plan.cli !== 'codex';
+  }
   function bar(h, ctx, dr, plan, repo, api) {
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
     const { button, armOn } = api;
     if (plan?.run && plan.draftRun === plan.run && CT().planResumable(plan)) {
       box.append(ctx.text.fill(h('strong', 'why-block'), `Draft · ${plan.reason || plan.state}`, '', new Set(), 'why'));
-    } else if (plan?.state === 'refused' && plan.reason) {
+    } else if (plan?.reason && (plan.state === 'refused' || showMockupReason(plan))) {
       box.append(ctx.text.fill(h('strong', 'why-block'), plan.reason, '', new Set(), 'why'));
     }
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));

@@ -859,6 +859,11 @@ For a new screen it starts from the nearest page in the same product. **Started 
 the version picker. Conveyor refuses a turn that read no project file or named no source file. It tries once
 more. If that turn also fails, the bar shows the reason and **Retry last turn**.
 
+With Claude Code or Antigravity, **Live preview · not saved** shows the page as the planner writes it.
+The bar still shows the cost and **Stop run**. If an update fails, the last preview stays in view.
+When the run ends, the saved version replaces the preview or the bar tells you why the run stopped.
+You can then pick a version, add pins and boxes, or use **Compare**. With Codex, wait for the saved version.
+
 Conveyor saves each page as the next version, `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Click **Choose options** to return to Decisions. When you have saved all choices, click **Create mockup**
 and confirm the cost to ask for the first version. **Draft & review →** opens Review with or without a mockup.
