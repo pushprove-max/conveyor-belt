@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Plan destination (index.html): destination 4 of the strip (parts/ct-shell-rules.js DESTS), the
-// Action Dock's fold on it (parts/ct-shell.js apply(), CT_SHELL.dockMove) and the Guided Stepper of parts/plan-page.js,
-// whose stages open only once the stage before has its saved artifact, and its stage 1, Start plan, with its seats and
-// the confirmation dialog bound to the plan's planRev. Shared setup: dashboard-view.helpers.mjs and
-// dashboard-view.ct2-helpers.mjs (index.html's page).
+// Plan navigation, new drafts and revision checks.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, cssAt, advance, $, LIST } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, $, LIST } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -45,7 +41,6 @@ async function page(query, plans = {}, d = full(), talk) {
   if (query === '?tab=plan') {
     if (plans.sample?.length) {
       $(w, '.plan-resume-row .btn').click();
-      step(w, 1).click();
     } else $(w, '#plan-new').click();
   }
   return w;
@@ -55,7 +50,7 @@ function newPlan(w) {
   $(w, '#plan-back').click();
   $(w, '#plan-new').click();
 }
-const at = (w) => $(w, '.plan-studio [aria-current="step"]').dataset.stage;
+const at = (w) => $(w, '.onboard-work .plan-stage').dataset.stage;
 
 // Bug it catches: the strip drawn out of the owner's order, or a key that opens a destination other than the one at
 // its place in the strip (4 not Plan, 9 not Benchmarks).
@@ -73,7 +68,7 @@ test('the strip draws the owner\'s order, keys 1 to 9 open it in that order, and
   assert.ok($(w, '#panel-plan .plan-resume'), 'Plan opens on Saved plans');
 });
 
-// Bug it catches: the dock stays open over the stepper, n stops toggling it on Plan, or leaving Plan opens a dock
+// Bug it catches: the dock stays open over the workspace, n stops toggling it on Plan, or leaving Plan opens a dock
 // that was closed before (or keeps closed one that was open).
 test('entering Plan folds the Action Dock, n still toggles it, and leaving puts it back as it was', async () => {
   const w = await page('?tab=overview');
@@ -96,28 +91,8 @@ test('entering Plan folds the Action Dock, n still toggles it, and leaving puts 
 test('with no saved plan the stages after Start plan cannot be opened', async () => {
   const w = await page('?tab=plan');
   assert.ok($(w, '#plan-brief'));
+  assert.ok(step(w, 2).disabled && $(w, '#plan-document').disabled);
   assert.equal($(w, '.plan-stepper, #plan-next, #plan-chat'), null);
-});
-
-// Bug it catches: the later .onboard-foot rule (justify-content: flex-end) winning over Plan's, which bunched Previous,
-// the line and Next at the right of the foot. ct-shell.css at a wide window (cssAt) in a style element: jsdom lays
-// nothing out, but it applies the rules.
-test('the stepper foot spaces its controls across the row', async () => {
-  const w = await page('?tab=plan', { sample: [PLAN] }), s = w.document.createElement('style');
-  s.textContent = cssAt(1440); w.document.head.append(s);
-  assert.equal(w.getComputedStyle($(w, '.plan-foot')).justifyContent, 'space-between');
-});
-
-// Bug it catches: inspecting the mockup counts as saving decisions and unlocks Next.
-test('a saved plan opens Decisions without unlocking the next action', async () => {
-  const w = await page('?tab=plan', { sample: [PLAN] });
-  assert.ok(!step(w, 2).disabled, 'Decisions opens');
-  assert.ok(!step(w, 3).disabled, 'Mockup can be inspected');
-  $(w, '#plan-next').click();
-  assert.equal(at(w), '2');
-  assert.ok(step(w, 1).classList.contains('plan-step-done'), 'Start plan is done from the saved record');
-  assert.ok($(w, '#plan-next').disabled, 'Next is shut until a decision is saved');
-  assert.match($(w, '.plan-stepper').textContent, /1\/5 stages met/);
 });
 
 // Bug it catches: one draft shared by every project: the stage picked on one project shows on the project steered next.
@@ -126,7 +101,7 @@ test('each project keeps its own draft across steering', async () => {
   d.panels.machine.data.repos = ['sample', 'b'];
   r.repos = ['sample', 'b']; r.others = { b: { ...JSON.parse(JSON.stringify(r)), repo: 'b', repos: undefined, others: undefined } };
   const w = await page('?tab=plan', { sample: [PLAN], b: [{ ...PLAN, id: 'ba9876543210' }] }, d);
-  $(w, '#plan-next').click();
+  step(w, 2).click();
   assert.equal(at(w), '2');
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle(); await settle();
@@ -160,7 +135,7 @@ test('on the live feed Plan waits for the steered project\'s Rules part, then sh
   assert.equal(at(w), '2');
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle();
-  assert.ok(!$(w, '#panel-plan .plan-studio'), 'no stepper is drawn while b\'s part is asked for');
+  assert.ok(!$(w, '#panel-plan .plan-studio'), 'no workspace is drawn while b\'s part is asked for');
   answer(); await settle(); await settle();
   assert.equal($(w, '.plan-studio').dataset.repo, 'b');
   assert.ok($(w, '.plan-resume'), 'b shows its own saved list');
@@ -228,7 +203,7 @@ test('Start plan makes a new plan from a fresh draft, apart from Run turn again 
   $(w, '#plan-confirm').click();
   await settle(); await settle();
   assert.deepEqual(w.planPosts.map((p) => JSON.parse(JSON.stringify(p))), [{ url: 'api/plans',
-    body: { repo: 'sample', usd: 5, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Add a retry list' } }]);
+    body: { repo: 'sample', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Add a retry list' } }]);
   assert.match(barText(w), /Started plan fedcba987654, run 1/);
   assert.equal($(w, '#plan-start'), null, 'waiting for the returned ID cannot offer another paid start');
   newPlan(w);
@@ -276,8 +251,9 @@ test('a start reply without a plan ID leaves the brief available for recovery', 
 test('a Planner CLI switch keeps an effort the new CLI takes', async () => {
   const w = await page('?tab=plan');
   choose(w, '#plan-planner-effort', 'low');
-  choose(w, '#plan-planner-model', 'codex gpt-6.2-sol');
-  assert.equal($(w, '#plan-planner-model').selectedOptions[0].textContent, 'Codex · gpt-6.2-sol');
+  choose(w, '#plan-planner-cli', 'codex');
+  choose(w, '#plan-planner-model', 'gpt-6.2-sol');
+  assert.equal($(w, '#plan-planner-model').selectedOptions[0].textContent, 'gpt-6.2-sol');
   assert.equal($(w, '#plan-planner-effort').value, 'low');
 });
 
@@ -289,8 +265,8 @@ test('the Planner seat shows its model\'s price per 1M tokens, or No price (not 
     overrides: { 'claude-opus-5-5': { input: 5, output: 25, cacheRead: 0.5 } }, seen: [], missing: [] };
   const w = await page('?tab=plan', {}, d), price = () => $(w, '#plan-planner-model').parentElement.querySelector('.plan-seat-price');
   assert.equal(price().textContent, '$5 / $25 per 1M', 'the pack\'s row of claude-opus-5-5');
-  assert.equal(price().previousElementSibling.textContent, 'Planner', 'the price is at the right of the strong Planner');
-  choose(w, '#plan-planner-model', 'claude claude-sonnet-5-5');
+  assert.equal(price().parentElement.querySelector('strong').textContent, 'Planner:');
+  choose(w, '#plan-planner-model', 'claude-sonnet-5-5');
   assert.equal(price().textContent, 'No price (not listed)', 'claude-sonnet-5-5 has no row');
   assert.ok(![...$(w, '#plan-planner-model').options].some((o) => o.textContent === 'Other…'));
 });
@@ -338,23 +314,21 @@ test('Stop run and Stop review target only the open plan and refuse replacement 
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${live.id}`).click();
   assert.ok(!$(w, `#plan-stop-${other.id}`));
-  const stop = async (label, next) => {
-    const target = [...w.document.querySelectorAll('.plan-bar-run button')].find((b) => b.textContent === label);
-    target.click();
-    const confirm = $(w, '#plan-confirm');
-    assert.equal(confirm.textContent, 'Confirm action');
+  const stop = async (prefix, next) => {
+    const target = $(w, '#plan-stop-' + prefix + live.id);
+    assert.equal(target.textContent, 'Stop');
     w.plansReply = () => reply([next, other])();
-    confirm.click();
+    target.click();
     await settle(); await settle();
   };
-  await stop('Stop run', live);
+  await stop('', live);
   assert.deepEqual(w.planPosts[0].body, { repo: 'sample', run: 1, rev: 1 });
   const newer = { ...live, run: 3 };
-  await stop('Stop run', newer);
-  await stop('Stop review', { ...newer, round: { state: 'running', round: 4 } });
+  await stop('', newer);
+  await stop('review-', { ...newer, round: { state: 'running', round: 4 } });
   assert.equal(w.planPosts.length, 1);
-  assert.match(barText(w), /run 3, is running/);
-  assert.match(barText(w), /review round 4, is running/);
+  assert.match($(w, '.plan-studio').textContent, /run 3, is running/);
+  assert.match($(w, '.plan-studio').textContent, /review round 4, is running/);
 });
 
 test('A changed host or read-only refresh cannot send a pending retry', async () => {
@@ -400,44 +374,22 @@ test('Cancel and Close restore focus without buying a retry', async () => {
     assert.equal(retry.textContent, 'Retry last turn');
     retry.focus();
     retry.click();
-    const dialog = $(w, 'dialog[open]');
+    const dialog = $(w, 'section.plan-confirm');
     assert.equal(w.document.activeElement, $(w, '#plan-confirm'));
     assert.match(dialog.textContent, /sample.*0123456789ab at rev 1.*Final cost unknown.*\$0\.12.*\$5\.00/);
     [...dialog.querySelectorAll('button')].find((b) => b.textContent === label).click();
     assert.equal(w.document.activeElement, $(w, id));
-    assert.ok(!$(w, 'dialog[open]'));
+    assert.ok(!$(w, 'section.plan-confirm'));
   }
   assert.deepEqual(w.planPosts, []);
 });
 
-// Bug it catches: Brief loses the original text, New plan reuses the capped brief or Check reviewers hides the seats.
-test('Brief opens the original at each spend, including zero and cap, and recovery opens the right form', async () => {
-  const plans = ['1.62', '0.00', '0.21', '0.32', '0.53', '0.74', '5.00', '0.80'].map((cost, i) => ({
-    ...PLAN, id: String(i + 1).padStart(12, '0'), spent: Number(cost), seatsMax: 6,
-    saved: { decision: true, mockup: false, review: false, filed: false },
-    round: i === 7 ? { state: 'failed', round: 1 } : null,
-  }));
-  const w = await page('?tab=plan', { sample: plans }, full(), [{ role: 'user', run: 1, text: 'Keep filters' }]);
-  for (const p of plans) {
-    $(w, '#plan-back').click();
-    $(w, `#plan-resume-${p.id}`).click();
-    step(w, 2).click();
-    const brief = step(w, 1);
-    assert.equal(brief.getAttribute('aria-label'), `Brief $${p.spent.toFixed(2)}`);
-    brief.click();
-    await settle();
-    assert.match($(w, '#plan-original').textContent, /Keep filters/);
-    if (p.spent === 5) {
-      const start = $(w, '#plan-at-cap');
-      assert.equal(start.textContent, 'New plan');
-      start.click();
-      assert.equal($(w, '#plan-brief').value, '');
-    }
-  }
-  const check = $(w, '#plan-check-reviewers');
-  assert.equal(check.textContent, 'Check reviewers');
-  check.click();
-  assert.ok($(w, '#plan-rv-lens-1'));
+test('a capped plan opens a blank draft without starting another paid run', async () => {
+  const w = await page('?tab=plan', { sample: [{ ...PLAN, spent: 5 }] });
+    const start = $(w, '#plan-at-cap');
+    assert.equal(start.textContent, 'New plan');
+    start.click();
+    assert.equal($(w, '#plan-brief').value, '');
   assert.deepEqual(w.planPosts, []);
 });
 
@@ -528,26 +480,25 @@ test('each record source lists the project\'s records, and a pick fills the brie
   assert.equal(w.planPosts[0].body.message, 'From GitHub issue #41:\n\nPlan GitHub issue #41: Slow release note scan');
 });
 
-// Bug it catches: Saved plans let the owner reach an older plan only by Run turn again, a paid run, and the stepper
+// Bug it catches: Saved plans let the owner reach an older plan only by Run turn again, a paid run, and the workspace
 // always showed the newest plan; Open opens the plan picked (the mockup's M1905-1907) and sends nothing.
-test('Open opens an older plan in the stepper and sends nothing', async () => {
+test('Open opens an older plan in the workspace and sends nothing', async () => {
   const older = { ...PLAN, id: 'ba9876543210', created: '2026-12-07T05:00:00Z', saved: { decision: true, filed: false, mockup: false, review: false } };
   const plans = { sample: [{ ...PLAN, saved: { decision: false, filed: false, mockup: false, review: false } }, older] };
   const w = await page('?tab=plan', plans);
   assert.match($(w, '.plan-head').textContent, /Plan 0123456789ab/);
   step(w, 2).click();
-  assert.ok($(w, '#plan-next').disabled, 'the newest plan has no decision: Next is shut');
+  assert.equal($(w, '#plan-dec-lab'), null);
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${older.id}`).click();
   assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/);
-  assert.ok(!$(w, '#plan-next').disabled, 'the older plan\'s saved decision opens Mockup lab');
+  assert.ok($(w, '.plan-decisions'));
   assert.equal(at(w), '2', 'Open shows Decisions');
-  assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
-  $(w, '#plan-prev').click();
-  assert.ok($(w, '.plan-resume'), 'Previous stage goes back to Saved plans');
+  $(w, '#plan-back').click();
+  assert.ok($(w, '.plan-resume'), 'All Plans goes back to Saved plans');
   assert.ok($(w, `#plan-resume-${PLAN.id}`) && $(w, `#plan-resume-${older.id}`), 'both plans can be opened');
   assert.deepEqual(w.planPosts, [], 'opening a plan runs nothing');
-  // A start opens the plan it made: the stepper must not stay on the older one opened before it. The host's list
+  // A start opens the plan it made: the workspace must not stay on the older one opened before it. The host's list
   // holds the new plan once it is started (`plan list`, newest first).
   $(w, '#plan-new').click();
   type(w, '#plan-brief', 'Add a retry list');
@@ -561,7 +512,7 @@ test('Open opens an older plan in the stepper and sends nothing', async () => {
   await settle(); await settle();
   assert.equal(w.planPosts.length, 1);
   // Bug it catches: the server gave the new plan's id, but the list read before the start holds only older plans,
-  // so the stepper showed the newest of them (0123456789ab) as the plan in view during the read and after a failed one.
+  // so the workspace showed the newest of them (0123456789ab) as the plan in view during the read and after a failed one.
   const none = (why) => assert.match($(w, '.plan-head').textContent, /No plan open yet/, why);
   none('while the list is read, no older plan shows');
   gate({ ok: false, status: 502, text: () => Promise.resolve('bad gateway') });
@@ -601,7 +552,7 @@ test('the GitHub issue card shows the count of open issues, and its click lists 
   assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent).slice(1), ['#41 Issue 41', '#42 Issue 42', '#43 Issue 43']);
 });
 
-test('New plan leaves all review seats to Review, which can turn the Judge off', async () => {
+test('New plan must not send review seats', async () => {
   const w = await started();
   assert.equal($(w, '#plan-judge-on, .plan-rv-row'), null);
   type(w, '#plan-brief', 'Add a retry list');
@@ -609,12 +560,6 @@ test('New plan leaves all review seats to Review, which can turn the Judge off',
   await settle(); await settle();
   assert.equal(w.planPosts[0].url, 'api/plans');
   assert.ok(!('judge' in w.planPosts[0].body), 'no judge seat in the start request');
-  step(w, 4).click();
-  assert.ok($(w, '#plan-rv-judge').checked);
-  $(w, '#plan-rv-judge').click();
-  $(w, '#plan-rv-run').click();
-  assert.match(barText(w), /with 1 reviewer/);
-  assert.doesNotMatch(barText(w), /and the Judge/);
 });
 
 
@@ -627,17 +572,6 @@ test('Start plan with a brief that the server takes opens stage 2 of the new pla
   assert.match($(w, '.plan-head').textContent, /fedcba987654/);
   assert.equal(at(w), '2');
   assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
-});
-
-// Bug it catches: a chip of a fixed cap (the mockup's sample $5.00), or a cap shown that the start does not send.
-test('the Budget cap chip shows the cap typed, and the start sends it', async () => {
-  const w = await page('?tab=plan');
-  type(w, '#plan-cap', '7.5');
-  assert.equal($(w, '#plan-cap-chip').textContent, 'Budget cap: $7.50');
-  type(w, '#plan-brief', 'Add a retry list');
-  $(w, '#plan-start').click(); $(w, '#plan-confirm').click();
-  await settle(); await settle();
-  assert.equal(w.planPosts[0].body.usd, 7.5);
 });
 
 // Issue 3267. Bug it catches: Saved plans showed "Plan <id>" alone, with no title and no spend, so the owner could
@@ -659,9 +593,7 @@ test('Saved plans shows titles, revisions, updated times and spend, and reads a 
   assert.equal(rows()[1].querySelector('.plan-title').textContent, 'Retry list, renamed', 'the second draw shows the new title');
 });
 
-// Issue 3271. Bug it catches: stage 1 with no grounding chip or strip (M1791, M1824-1832), a state taken from no
-// plan, or one that stays old after the plan list gives the plan in view a new `ground`.
-test('the grounding chip and steps show pending with no plan, then the plan in view\'s ground on each list read', async () => {
+test('New plan shows pending grounding steps before the first run', async () => {
   const plans = { sample: [] }, w = await page('?tab=plan', plans);
   const chip = () => $(w, '#plan-ground-chip'), steps = () => [...w.document.querySelectorAll('.plan-start .plan-ground-steps .chip')];
   const tone = (el, t) => el.classList.contains(`chip-${t}`);
@@ -669,19 +601,6 @@ test('the grounding chip and steps show pending with no plan, then the plan in v
   assert.ok(tone(chip(), 'quiet'), 'pending is quiet');
   assert.deepEqual(steps().map((s) => s.textContent), ['1. Sync read-only worktree', '2. Read pack and area rules', '3. Harvest :root CSS tokens', '4. Generate grounded decisions']);
   assert.equal(w.document.querySelectorAll('.plan-ground-steps > .board-from').length, 3, 'an arrow between each 2 steps');
-  const read = async (ground) => { plans.sample = [{ ...PLAN, ground }]; advance(w, 30000); await settle(); await settle(); };
-  await read('running');
-  $(w, '#plan-back').click();
-  $(w, '.plan-resume-row .btn').click();
-  step(w, 1).click();
-  assert.equal(chip().textContent, 'Grounding: running');
-  assert.ok(tone(chip(), 'info') && tone(steps()[0], 'info'), 'running: the chip and step 1 are info');
-  assert.ok(steps().slice(1).every((s) => tone(s, 'quiet')), 'steps 2 to 4 stay quiet');
-  await read('complete');
-  assert.equal(chip().textContent, 'Grounding: complete');
-  assert.ok(tone(chip(), 'ok') && tone(steps()[0], 'quiet'), 'complete: the chip is ok and step 1 quiet');
-  await read('failed');
-  assert.ok(tone(chip(), 'bad') && tone(steps()[0], 'quiet'), 'failed: the chip is bad and step 1 quiet');
 });
 
 // Issue 3267. Bug it catches: the seat menus listed raw model ids (claude-opus-5-5), not the names the pack gives them.
@@ -690,23 +609,21 @@ test('the Planner model menu shows the pack\'s model name, with the raw id as it
   d.panels.rules.data.prices = { overrides: { 'claude-opus-5-5': { name: 'Claude Opus 5.5' } } };
   const w = await page('?tab=plan', {}, d);
   const opts = [...$(w, '#plan-planner-model').options];
-  assert.equal(opts.find((o) => o.value === 'claude claude-opus-5-5').textContent, 'Claude · Claude Opus 5.5');
-  assert.equal(opts.find((o) => o.value === 'claude claude-sonnet-5-5').textContent, 'Claude · claude-sonnet-5-5');
+  assert.equal(opts.find((o) => o.value === 'claude-opus-5-5').textContent, 'Claude Opus 5.5');
+  assert.equal(opts.find((o) => o.value === 'claude-sonnet-5-5').textContent, 'claude-sonnet-5-5');
 });
 
-// Issue 3269 (D5, D6). Bug it catches: the stepper draws no plan spend on stage 1 (M1562), or keeps an old figure after
+// Issue 3269 (D5, D6). Bug it catches: the workspace draws no plan spend (M1562), or keeps an old figure after
 // the plan list gives the plan in view a new `spent`.
-test('the stepper shows the plan in view\'s spend of its cap on stage 1, and the new spend on the next list read', async () => {
+test('the workspace shows the plan in view\'s spend of its cap, and the new spend on the next list read', async () => {
   const plans = { sample: [] }, w = await page('?tab=plan', plans);
-  const spend = () => [...w.document.querySelectorAll('.plan-stepper-top .fact-measure')].find((m) => m.querySelector('.fact-label').textContent === 'Plan spend');
+  const spend = () => [...w.document.querySelectorAll('.plan-tools .fact-measure')].find((m) => m.querySelector('.fact-label').textContent === 'Plan spend');
   const value = () => spend().querySelector('.fact-value').textContent;
   assert.equal(spend(), undefined);
   const read = async (spent) => { plans.sample = [{ ...PLAN, spent }]; advance(w, 30000); await settle(); await settle(); };
   await read(1.25);
   $(w, '#plan-back').click();
   $(w, '.plan-resume-row .btn').click();
-  step(w, 1).click();
-  assert.equal(at(w), '1', 'the stepper is on stage 1');
   assert.equal(value(), '$1.25 / $5.00');
   await read(2.5);
   assert.equal(value(), '$2.50 / $5.00', 'the next list read shows the new spend');

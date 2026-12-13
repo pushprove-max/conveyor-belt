@@ -12,10 +12,7 @@
   }
   function lockRun(root) {
     root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-copy-"], [id^="plan-delete-"],
-      #plan-start, #plan-rv-check, #plan-check-reviewers, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom,
-      .plan-seats select, .plan-seats input, .plan-seats button, #plan-chat select,
-      .plan-stage button:disabled, #plan-chat-form button, [data-cli-cmd],
-      #plan-pin-save, #plan-reply-save, #plan-pin-undo, [id^="plan-pin-del-"], [id^="plan-pin-stat-"]`).forEach((b) => {
+      #plan-start, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom, .plan-stage button:disabled`).forEach((b) => {
       b.disabled = true;
       b.title = 'A run of this plan is in flight';
     });
@@ -24,9 +21,7 @@
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea').forEach((b) => {
-      if (!b.matches(`#plan-prev, #plan-next, #plan-cancel, #plan-chat-toggle, [id^="plan-chat-stage-"], #plan-change, #plan-see, .plan-dec-row, #plan-dec-next, #plan-dec-lab, #plan-dec-review, #plan-dec-chat,
-        .plan-rv-link, [id^="plan-rv-filter-"], [id^="plan-file-dec-"], [data-pin], #plan-compare, #plan-mock-ver,
-        #plan-mock-fit, #plan-mock-back, [id^="plan-mock-vp-"], [id^="plan-mock-theme-"]`)) b.disabled = true;
+      if (!b.matches('#plan-cancel, .plan-dec-row, #plan-dec-next')) b.disabled = true;
     });
     studio.prepend(box);
   }
@@ -72,7 +67,7 @@
     const ms = Date.parse(p.updated), when = Number.isFinite(ms) ? ctx.stamp(ms, { date: true }) : 'Time unknown';
     const meta = h('span', 'board-from');
     if (!stage) meta.append(h('strong', null, 'Restore to open'), ' · ');
-    meta.append(`${when} · ${window.PLAN_STEPPER.spendOf(ctx, p, ' of ')}`);
+    meta.append(`${when} · ${window.PLAN_ACTIONS.spendOf(ctx, p, ' of ')}`);
     ctx.text.fill(name, title, '', new Set(), 'title');
     const titleRow = stage ? name : h('div', 'plan-bar-row');
     if (!stage) titleRow.append(ctx.chip('Trash', 'quiet'), name);
@@ -146,7 +141,7 @@
     heading.id = `plan-${act}-heading`;
     dialog.setAttribute('aria-labelledby', heading.id);
     error.setAttribute('role', 'alert');
-    field.value = copy ? window.CT_SHELL.planCopyName(window.PLAN_STEPPER.titleOf(p)) : window.PLAN_STEPPER.nameOf(p) || p.id;
+    field.value = copy ? window.CT_SHELL.planCopyName(window.PLAN_ACTIONS.titleOf(p)) : window.PLAN_ACTIONS.nameOf(p) || p.id;
     label.append(field);
     function close() {
       dialog.remove();
@@ -175,7 +170,7 @@
     });
     head.append(heading, dismiss);
     actions.append(cancel, save);
-    dialog.append(head, ctx.text.fill(h('strong'), window.PLAN_STEPPER.titleOf(p), '', new Set(), 'title'),
+    dialog.append(head, ctx.text.fill(h('strong'), window.PLAN_ACTIONS.titleOf(p), '', new Set(), 'title'),
       h('small', 'board-from', `${repo} · ${p.id} · rev ${p.planRev}`));
     if (named) dialog.append(label);
     dialog.append(h('div', remove ? 'plan-bar plan-delete-info' : 'plan-bar plan-name-info',

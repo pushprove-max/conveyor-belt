@@ -1,38 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
-// New plan uses the project's draft. Saved plans show the original brief.
+// New plan uses the project's draft and the Planner menus shared with saved plans.
 // It loads before plan-page.js (panels/index.js DASH_PARTS), which reads window.PLAN_START at each draw.
 (() => {
   'use strict';
   const CT = () => window.CT_SHELL;
-  function modelOptions(ctx, repo, role, clis) {
-    return clis.flatMap((cli) => CT().planRoster(role, { cli }).models.map((m) =>
-      [cli + ' ' + m, `${cli[0].toUpperCase() + cli.slice(1)} · ${ctx.modelName(m, repo)}`]));
-  }
   function plannerEl(h, ctx, dr, seat, id, { role, view, select, paint }) {
-    const box = h('div', 'plan-seat');
-    box.append(h('strong', 'plan-seat-name', 'Planner'));
-    if (!role || !seat) {
-      box.append(h('span', 'board-from', 'The build machine names no models yet.'));
-      return box;
-    }
-    const ro = CT().planRoster(role, seat), opts = modelOptions(ctx, view.repo, role, ro.clis);
-    const value = seat.cli + ' ' + CT().bareModel(seat.cli, seat.model);
-    if (!opts.some(([v]) => v === value)) opts.unshift(['', 'Pick a model']);
-    const key = id ? 'chat' : 'planner';
-    const model = select(h, `plan-${key}-model`, 'CLI and model', opts, value);
-    const effort = select(h, `plan-${key}-effort`, 'Effort', ro.efforts.map((e) => [e, e]), seat.effort);
-    const move = () => {
-      const [cli, name] = model.value.split(' ');
-      const next = CT().planSeatMove(role, { cli, model: name, effort: effort.value }, {});
+    const box = h('div', 'inline-seat-bar');
+    box.setAttribute('aria-label', 'Planner CLI, model, and effort');
+    box.append(h('strong', 'plan-seat-name', 'Planner:'));
+    const ro = CT().planRoster(role, seat);
+    const move = (change) => {
+      const next = CT().planSeatMove(role, seat, change);
       if (id) dr.reseat[id] = next;
       else dr.planner = next;
       dr.armed = null; dr.note = null; paint();
     };
-    model.addEventListener('change', move);
-    effort.addEventListener('change', move);
-    box.append(model, effort);
+    const menu = (key, label, options, value) => {
+      const opts = options.map((v) => [v, key === 'model' ? ctx.modelName(v, view.repo) : v]);
+      if (!options.includes(value)) opts.unshift(['', 'Pick a ' + label]);
+      const field = select(h, 'plan-planner-' + key, 'Planner ' + label, opts, value);
+      field.disabled = !options.length;
+      field.addEventListener('change', () => move({ [key]: field.value }));
+      box.append(field);
+    };
+    if (seat?.cli) box.append(h('span', 'cli-tag cli-' + seat.cli, seat.cli));
+    menu('cli', 'CLI', ro.clis, seat?.cli);
+    menu('model', 'model', ro.models, CT().bareModel(seat?.cli, seat?.model));
+    menu('effort', 'effort', ro.efforts, seat?.effort);
+    if (!seat) return box;
     const price = seatPriceText(view.d, seat);
-    if (price) box.firstChild.after(h('span', 'board-from plan-seat-price', price));
+    if (price && dr.screen === 'new') box.append(h('span', 'board-from plan-seat-price', price));
     return box;
   }
   // The record menu of source src (the mockup's Select record, M1773-1779): its list recs (the page's recsOf()), and a
@@ -53,13 +50,6 @@
       dr.armed = null; dr.note = null; api.paint();
     });
     return [lab, s];
-  }
-  // The chip of the cap typed (M1792): "Budget cap: $<cap>", the host's default with none typed, or why it is no cap.
-  function capChip(ctx, dr) {
-    const c = CT().planCap(dr.cap);
-    const el = c.error ? ctx.chip('Budget cap: not a number of dollars', 'bad') : ctx.chip(`Budget cap: ${c.usd === null ? 'the host\'s default' : CT().planCapText(c.usd)}`, 'info');
-    el.id = 'plan-cap-chip';
-    return el;
   }
   // The grounding chip (M1791) and the strip of its 4 steps under the start card (M1824-1832), from ground (the plan
   // in view's, CT_SHELL.planGround): steps 2 to 4 are always quiet, as the engine keeps no state of their own.
@@ -110,22 +100,12 @@
     };
     update();
     brief.addEventListener('input', () => { dr.brief = brief.value; update(); api.edited(); });
-    const foot = h('div', 'plan-start-foot'), capLab = h('label', 'plan-label', 'Plan cap in dollars'), cap = h('input', 'field plan-cap');
-    capLab.htmlFor = 'plan-cap'; cap.type = 'text'; cap.id = 'plan-cap'; cap.inputMode = 'decimal'; cap.value = dr.cap; cap.placeholder = 'the host\'s default';
-    // The chip follows the cap as it is typed, in place: the field keeps its caret.
-    cap.addEventListener('input', () => {
-      dr.cap = cap.value;
-      const old = document.getElementById('plan-cap-chip');
-      if (old) old.replaceWith(capChip(ctx, dr));
-      api.edited();
-    });
-    foot.append(capLab, cap, capChip(ctx, dr), groundChip(ctx, api.ground));
     const actions = h('div', 'plan-start-foot'), usd = startUsd(api.plans);
     actions.append(api.button(h, 'Check & start', 'btn btn-primary', 'plan-start', dr.busy, api.start),
       h('small', 'board-from', usd === null ? 'No estimate' : `Estimated cost ${ctx.money(usd, true)}`),
       api.button(h, 'Discard draft', 'btn', 'plan-discard', dr.busy, api.discard));
-    card.append(lab, brief, count, api.planner, foot,
-      h('p', 'board-from', 'Claude may share usage with cards. Late costs can exceed the cap. Choose reviewers later.'),
+    card.append(lab, brief, count, groundChip(ctx, api.ground),
+      h('p', 'board-from', 'Claude may share usage with cards. Late costs can exceed the cap.'),
       actions, groundSteps(h, ctx, api.ground));
     return card;
   }
@@ -141,25 +121,5 @@
     const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
-  function fillBrief(ctx, talk, box = document.getElementById('plan-original')) {
-    const first = CT().planTalk(talk?.messages).find((m) => m.role === 'you');
-    const text = first ? first.text : talk?.failed ? 'Could not read the original brief.' :
-      talk?.messages ? 'No original brief was saved.' : 'Reading the original brief…';
-    box.replaceChildren();
-    ctx.text.fill(box, text, '', new Set(), 'why');
-  }
-  function original(h, ctx, plan, talk, button, chat, pick) {
-    const card = h('section', 'plan-stage plan-start'), box = h('p'), actions = h('div', 'row');
-    card.dataset.stage = '1';
-    box.id = 'plan-original';
-    box.className = 'why-full';
-    fillBrief(ctx, talk, box);
-    actions.append(button(h, 'Request a change', 'btn', 'plan-change', false, chat),
-      button(h, 'See decisions', 'btn btn-primary', 'plan-see', false, () => pick(2)));
-    card.append(h('h2', 'board-head', 'Original brief'), box,
-      h('p', null, 'Keep the original. Send a change to the planner, then check the new draft.'), actions,
-      groundChip(ctx, plan.ground), groundSteps(h, ctx, plan.ground));
-    return card;
-  }
-  window.PLAN_START = { el, plannerEl, modelOptions, original, fillBrief };
+  window.PLAN_START = { el, plannerEl };
 })();

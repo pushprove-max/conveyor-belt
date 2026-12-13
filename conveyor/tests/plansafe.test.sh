@@ -61,64 +61,50 @@ t_mockupdiffplanlist() {
   printf '%s\n' '{"panels": {"rules": {"error": null, "data": {"repo": "sample", "repos": ["sample"]}}},' \
     '"api": {"api/plans": [{"id": "0123456789ab", "planRev": 1, "cli": "claude", "model": "claude-opus-5-5", "effort": "high",' \
     '"state": "done", "run": 1, "created": "2026-12-08T05:00:00Z", "saved": {}}]}}' > "$d/snap.json" \
-    && printf '%s' '<body><script>document.body.innerHTML = `<h2>Plan</h2><span class="chip">0123456789ab</span>' \
-      '<button>2 Decisions</button><h2>Original brief</h2>' \
-      '<button>${1 ? "Close" : "Open chat"}</button><button>Check &amp; send</button>`;</script>' > "$d/mock.html" || fail "the case's files"
-  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --page-click 'Open →' --page-click '✓ Brief' 2>&1) || rc=$?
+    && printf '%s' '<body><script>document.body.innerHTML = `<h2>Plan</h2><button>Decisions (0/0)</button><span class="chip">0123456789ab</span>' \
+      '<h2>Decisions</h2>`;</script>' > "$d/mock.html" || fail "the case's files"
+  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --page-click 'Open →' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
   ! grep -E '^(only in mockup|order):' <<<"$out" \
-    || fail "mockup-diff.mjs --data with one plan in the snapshot's api/plans did not draw that plan's chip, stage, source and chat controls: $out"
+    || fail "mockup-diff.mjs --data with one plan in the snapshot's api/plans did not draw that plan's chip and decision count: $out"
   # Bug it catches (F1 of #3222's follow-up): the mockup was read inert, so the controls its script draws were in no
   # list and a page with none of them showed no difference.
   mine=$(sed -n '1,/^page /p' <<<"$out")
-  grep -qx '  button Close' <<<"$mine" && ! grep -qx 'only in page: button Close' <<<"$out" \
-    || fail "mockup-diff.mjs did not list the Close button the mockup's script draws: $out"
+  grep -qx '  heading Decisions' <<<"$mine" && ! grep -qx 'only in page: heading Decisions' <<<"$out" \
+    || fail "mockup-diff.mjs did not list the Decisions heading the mockup's script draws: $out"
   rc=0; out=$(node "$md" --inert "$d/mock.html" "$b" --data "$d/snap.json" 2>&1) || rc=$?
   [ "$rc" = 2 ] && grep -qF "run mockup-diff.mjs $d/mock.html $b --data $d/snap.json (with no --inert)" <<<"$out" \
     || fail "mockup-diff.mjs --inert with --data did not name the command with no --inert (rc $rc): $out"
 }
 
-# Bug it catches (F1 of #3268's follow-up): a snapshot's api object took only api/ paths, so it could not hold the
-# plan's mockup source (GET plan/mockup?…&source=1, parts/plan-mockup.js fetchDoc), and stage 5's Mockup control map
-# never drew its rows: each `@k` chip of the map showed `only in mockup`. The snapshot's plan/mockup text is served as
-# text/plain, as the host serves it. One CLI run: main() reads the snapshot and the real Board page reads the source.
+# Only a CLI comparison reads the snapshot and serves each mockup source to the page by digest.
+# A single text shared by both versions would put the wrong control on the page.
 t_mockupdiffplanmockup() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
-  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$SRC/../.claude/dashboard/index.html out rc page
+  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$T/$CASE/page.html out rc page
   local mock=$SRC/../.claude/scripts/__tests__/plan-views.html
   if ! node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null; then
     [ ! -d "$SRC/../node_modules/jsdom" ] || fail "installed jsdom does not resolve from ${md%/*}"
     echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2
     return 0
   fi
-  # Only the filed version has a control on M2. The newest source cannot produce its @2 chip.
-  jq -n --rawfile source "$mock" '
-    ("a" * 64) as $a | ("b" * 64) as $b |
-    {panels: {rules: {error: null, data: {repo: "sample", repos: ["sample"]}}},
-    api: {"plan/mockup": {($a): $source, ($b): "<button>New version</button>"}, "api/plans": [
-    {id: "0123456789ab", planRev: 3, cli: "claude", model: "claude-opus-5-5", effort: "high", state: "done",
-    run: 1, created: "2026-12-08T05:00:00Z", decisions: [], saved: {decision: true, mockup: true, review: true, filed: false},
-    mockups: [{name: "v1", sha256: $a}, {name: "v2", sha256: $b}],
-    batch: [{at: 1, title: "Storage", body: "## Done when\n- It is kept.", ui: false, mockupLines: null, mockupRanges: null,
-    batchMockup: "v1", batchMockupSha: $a, seen: "none", section: null, approved: false, benefit: "ok"},
-    {at: 2, title: "Plan view", body: "## What customers or staff will see\nA view.\n\nMockup lines: M2-2\n\n## Done when\n- It shows.",
-    ui: true, mockupRanges: [[2, 2]], batchMockup: "v1", batchMockupSha: $a, mockupLines: "Mockup lines: M2-2",
-    seen: "change", section: "A view.", approved: false, benefit: "ok"}]}]}}' > "$d/snap.json" || fail "the Plan snapshot"
+  jq -n --rawfile source "$mock" '{panels: {}, api: {"plan/mockup": {("a"*64): $source, ("b"*64): "<button>New version</button>"}}}' > "$d/snap.json" || fail "the snapshot"
+  printf '%s' '<body><script src="data.js"></script><script>' \
+    'fetch("plan/mockup?source=1&sha256=" + "a".repeat(64)).then(async r => {' \
+    'if (r.headers.get("Content-Type").startsWith("text/plain")) document.body.innerHTML = (await r.text()).split("\n")[1];' \
+    'document.querySelector("script[src]")?.remove(); });</script>' > "$b" || fail "the page"
   rc=0; out=$(node "$md" "$mock" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
-    --mockup-click '3 Mockup lab' --page-click 'Open →' --page-click '5 Issues' 2>&1) || rc=$?
-  [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan stage 5 did not exit 1 for its extra controls (rc $rc): $out"
+    --mockup-click '3 Mockup lab' 2>&1) || rc=$?
+  [ "$rc" = 1 ] || fail "mockup-diff.mjs did not report extra mockup controls (rc $rc): $out"
   local mine
   mine=$(sed '/^page /,$d' <<<"$out")
   grep -qx '  button Save mockup' <<<"$mine" && grep -qx '  chip @2' <<<"$mine" || fail "clicks did not reach Mockup lab: $out"
   page=$(sed -n '/^page /,$p' <<<"$out")
-  grep -qx '  chip @2' <<<"$page" && ! grep -qx 'only in mockup: chip @2' <<<"$out" \
-    || fail "missing control map chip @2 from the v1 plan/mockup source at M2: $out"
+  grep -qx '  button Save mockup' <<<"$page" && ! grep -qx 'only in mockup: button Save mockup' <<<"$out" \
+    || fail "missing control from the v1 plan/mockup source at M2: $out"
 }
 
-# Bug it catches (F1 of #3223's follow-up): the mockup and the saved plan draw
-# the Review controls (stage 4) only on a click, and mockup-diff.mjs could not click, so no run compared them: the
-# evidence showed the initial screen. --mockup-click and --page-click open stage 4 in each, so its Accept, Decline
-# and Defer buttons are in both lists. The real Board page is read: its stage buttons and their clicks are the page's.
+# Comparing the initial screens would miss the new plan form that only opens on a click.
 # Two CLI runs: main() reads the flags and the mockup's clicks run in ran()'s child; the second clicks a disabled control.
 t_mockupdiffclick() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
@@ -127,41 +113,28 @@ t_mockupdiffclick() {
     || { echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2; return 0; }
   printf '%s\n' '{"panels": {"rules": {"error": null, "data": {"repo": "sample", "repos": ["sample"]}}},' \
     '"api": {"api/plans": [{"id": "0123456789ab", "planRev": 3, "cli": "claude", "model": "claude-opus-5-5", "effort": "high",' \
-    '"state": "done", "run": 2, "created": "2026-12-08T05:00:00Z", "decisions": [],' \
-    '"saved": {"decision": true, "mockup": true, "review": true, "filed": false},' \
-    '"mockups": [{"name": "v1", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],' \
-    '"round": {"round": 1, "state": "done", "stale": false, "key": {"commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",' \
-    '"planRev": 3, "artifactManifestSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},' \
-    '"seats": [{"seat": 1, "role": "reviewer", "cli": "codex", "model": "gpt-6.1-sol", "effort": "low", "lens": "architecture", "status": "ok", "reason": null}],' \
-    '"findings": [{"id": "F1", "seat": 1, "severity": "P0", "title": "Decline keeps no reason", "quotes": [], "quoteMatch": "none",' \
-    '"verdict": "valid", "consensus": {"raised": 1, "of": 1}, "disposition": null}]}}]}}' > "$d/snap.json" \
+    '"state": "done", "run": 2}]}}' > "$d/snap.json" \
     && printf '%s' '<body><script>let open = false, stage = 1; const draw = () => { document.body.innerHTML = stage === 4' \
-      ' ? `<h2>Draft &amp; review</h2><button>Accept &amp; mark stale</button><button>Decline with reason</button><button>Defer</button>`' \
-      ' : `<h2>1. Start plan</h2><button>Open example</button><button ${open ? "" : "disabled"}>4 Review plan</button>`; };' \
+      ' ? `<h2>New plan</h2><button>Check &amp; start</button><button>Discard draft</button>`' \
+      ' : `<h2>1. Start plan</h2><button>Open example</button><button ${open ? "" : "disabled"}>+ New plan</button>`; };' \
       ' document.addEventListener("click", (e) => { const t = e.target.textContent;' \
-      ' if (t === "Open example") open = true; if (t === "4 Review plan") stage = 4; draw(); }); draw();</script>' > "$d/mock.html" \
+      ' if (t === "Open example") open = true; if (t === "+ New plan") stage = 4; draw(); }); draw();</script>' > "$d/mock.html" \
     || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
-    --mockup-click '4 Review plan' --page-click 'Open →' --page-click '4 Review' 2>&1) || rc=$?
+    --mockup-click '+ New plan' --page-click 'Open →' --page-click 'All Plans' --page-click '+ New plan' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs with clicks of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
-  for f in 'heading Draft & review' 'button Accept & mark stale' 'button Decline with reason' 'button Defer'; do
-    grep -qx "  $f" <<<"$mine" && grep -qx "  $f" <<<"$page" || fail "the clicks did not open stage 4's $f in both lists: $out"
+  for f in 'heading New plan' 'button Check & start' 'button Discard draft'; do
+    grep -qx "  $f" <<<"$mine" && grep -qx "  $f" <<<"$page" || fail "the clicks did not open $f in both lists: $out"
   done
-  ! grep -E '^(only in mockup|order):' <<<"$out" || fail "the clicked mockup's Review controls were not matched in the page: $out"
+  ! grep -E '^(only in mockup|order):' <<<"$out" || fail "the clicked mockup's new plan controls were not matched in the page: $out"
   # A label that names no control it can click (here one still disabled with no Open example click) is refused, never skipped.
-  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click '4 Review plan' 2>&1) || rc=$?
-  [ "$rc" = 2 ] && grep -qF -- '--mockup-click "4 Review plan": only a disabled control of the mockup' <<<"$out" \
+  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click '+ New plan' 2>&1) || rc=$?
+  [ "$rc" = 2 ] && grep -qF -- '--mockup-click "+ New plan": only a disabled control of the mockup' <<<"$out" \
     || fail "mockup-diff.mjs did not refuse a click on a disabled control (rc $rc): $out"
 }
 
-# Bug it catches (F2 of #3266's follow-up): D7's comparison of the approved mockup with the Board's Plan page with a
-# live plan listed the Decisions stage button in one list only: the mockup's button reads "2 Decisions Choose options"
-# (its caption before a plan opens) and the Board's "2 Decisions 1/2 decided" (its live count). By the owner's ruling
-# a stage button is compared by its number and name only, on both pages. The mockup here is the approved mockup's
-# stage button (its M2342-2346: number, name and caption, each in an element of its own). The Board opens the saved
-# plan on a click. One CLI run: the real Board page is read with the snapshot, and its stage bar is drawn by the
-# page's own scripts, which a direct call of found() cannot show.
+# The Decisions tab must compare with its live count. Only the CLI loads both pages with the snapshot.
 t_mockupdiffstepline() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
   local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$SRC/../.claude/dashboard/index.html out rc mine page
@@ -173,13 +146,12 @@ t_mockupdiffstepline() {
     '"saved": {"decision": false, "mockup": false, "review": false, "filed": false}, "decisions": [' \
     '{"id": "D-01", "title": "Store", "options": [{"id": "A", "name": "File"}, {"id": "B", "name": "Table"}], "chosen": "A"},' \
     '{"id": "D-02", "title": "Layout", "options": [{"id": "A", "name": "Rows"}, {"id": "B", "name": "Grid"}]}]}]}}' > "$d/snap.json" \
-    && printf '%s' '<body><button type="button" class="step-btn" data-stage="2"><span class="step-num">2</span>' \
-      '<div><div>Decisions</div><div class="muted">Choose options</div></div></button></body>' > "$d/mock.html" \
+    && printf '%s' '<body><button>All Plans</button><button>Decisions (1/2)</button><button>Plan</button></body>' > "$d/mock.html" \
     || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan&dock=closed" --data "$d/snap.json" --page-click 'Open →' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs of the Board's Plan page with a live plan did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
-  grep -qx '  button 2 Decisions' <<<"$mine" && grep -qx '  button 2 Decisions' <<<"$page" \
-    && ! grep -E '^only in (mockup|page): button 2 Decisions' <<<"$out" \
-    || fail "the Decisions stage button was not compared by its number and name alone: $out"
+  grep -qx '  button Decisions (1/2)' <<<"$mine" && grep -qx '  button Decisions (1/2)' <<<"$page" \
+    && ! grep -E '^only in (mockup|page): button Decisions' <<<"$out" \
+    || fail "the Decisions tab did not match the saved count: $out"
 }

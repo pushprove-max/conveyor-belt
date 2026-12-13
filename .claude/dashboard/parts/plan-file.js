@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Plan's Issues stage shows the current check, the ordered batch with exact Markdown, saved picks and the mockup
+// Plan's Issues section shows the current check, the ordered batch with exact Markdown, saved picks and the mockup
 // control map. The batch and the filing journal are the plan record's batch and
 // filing (GET api/plans, which `plan list` fills from planbatch() and planfiling() in lib/planrun.sh), each read whole
 // or refused (batchOf, filingOf). Preflight (POST api/plans/<id>/preflight, `plan preflight`) runs each check of the
@@ -91,6 +91,7 @@
   }
   // A disposition or new round can change the filing gate without advancing planRev.
   const preKey = (p) => JSON.stringify([p.planRev, p.round, p.saved?.review, p.decisions, p.mockups, p.batch, p.batchFresh]);
+  const currentPreflight = (p, pre) => pre && pre.key === preKey(p) ? pre : null;
   const CHANGED = 'The plan or review changed. Run preflight again.';
   // Per plan, pre holds the preflight result {rev, key, ok, text}, just {rev} for a superseded pass,
   // or null. The yes map holds the approved text for each issue by index.
@@ -265,10 +266,10 @@
     top.append(h('h3', 'grow', current ? 'Plan · current' : 'Plan · outdated'));
     card.append(top);
     if (frozen) card.append(h('small', null, 'Filing froze this batch. You can read it here.'));
-    else if (!current) card.append(h('small', null, 'The decisions or mockup changed. Draft the issues again in Review.'));
+    else if (!current) card.append(h('small', null, 'The decisions or mockup changed.'));
     if (source.markdown === null) card.append(h('small', null, 'This batch names another plan file. You can read its issues below.'));
     else {
-      card.append(disclosure(h, 'Read plan Markdown', source.markdown, 'plan'));
+      card.append(window.PLAN_MD.el(h, source.markdown));
       if (!frozen) {
         top.append(api.button(h, 'Edit draft', 'btn', 'plan-edit', api.busy || !canEdit(p, source),
           () => editor(h, ctx, api, source.issues.length)));
@@ -356,7 +357,7 @@
     filing.issues.forEach((j) => { const [at, said] = record(j), row = h('span', 'why-line plan-file-record'); row.dataset.at = String(j.at); row.append(h('strong', null, `${at} `), fill(ctx, h('span'), said)); r.append(row); });
     return r;
   }
-  // What a redraw of root must keep of the stage 5 drawn in it: the preview's scroll and each open Markdown body, by
+  // What a redraw of root must keep of the issues drawn in it: the preview's scroll and each open Markdown body, by
   // its issue's at, of the same plan. The function it gives puts both back on the new draw, once it is in the page.
   function hold(root) {
     const box = root.querySelector('#plan-file-preview');
@@ -374,7 +375,7 @@
   // no batch to lock them in.
   const decisionsHead = (n) => (n > 0 ? 'Decisions locked in this batch' : 'Decisions saved in the plan');
   // The decisions of plan p as saved, which its batch (of n issues) was written from: each with its chosen option and
-  // an Edit that opens it in stage 2 (api.decision).
+  // an Edit that opens it in Decisions (api.decision).
   function decisionsEl(h, ctx, p, api, n) {
     const card = h('div', 'why-block plan-file-decisions'), { list } = window.PLAN_DEC.decisionsOf(p);
     card.append(h('strong', 'why-label', decisionsHead(n)));
@@ -440,7 +441,35 @@
     });
     return { rows, bad };
   }
-  // The mockup version of the control map of a plan whose versions are vs (PLAN_MOCKUP.versionsOf's list, oldest first)
+  const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, SHA = /^[0-9a-f]{64}$/;  // an artifact's name, as lib/planreview.sh takes it
+  // The mockups of plan record p: list ({name, digest}, the record's order, the last the newest), those read whole (a
+  // second one of a name is left out), and bad, the count left out.
+  function versionsOf(p) {
+    const raw = obj(p) && Array.isArray(p.mockups) ? p.mockups : [], seen = new Set(), list = [];
+    raw.forEach((v) => {
+      if (!obj(v) || typeof v.name !== 'string' || !NAME.test(v.name) || typeof v.sha256 !== 'string' || !SHA.test(v.sha256) || seen.has(v.name)) return;
+      const from = Array.isArray(v.from) ? v.from.filter((s) => typeof s === 'string' && s.trim()) : [];
+      seen.add(v.name); list.push({ name: v.name, digest: v.sha256, ...(from.length ? { from } : {}) });
+    });
+    return { list, bad: raw.length - list.length };
+  }
+  // Count lines in the stored source. The cleaned preview can omit controls and shift line numbers.
+  const docs = new Map();
+  function readDoc(repo, plan, v, done) {
+    const url = `plan/mockup?repo=${encodeURIComponent(repo)}&id=${encodeURIComponent(plan.id)}&name=${encodeURIComponent(v.name)}&sha256=${v.digest}&source=1`;
+    const was = docs.get(url);
+    if (was && !(was.failed && was.plan !== plan)) return was;
+    const doc = { plan };
+    docs.set(url, doc);
+    window.fetch(url).then((res) => {
+      if (!res.ok) throw new Error(`the server answered ${res.status}`);
+      const type = res.headers?.get('Content-Type') || '';
+      if (type.split(';')[0].trim() !== 'text/plain') throw new Error(`the server gave ${type || 'no type'}, not the source as text/plain: restart the Board's server`);
+      return res.text();
+    }).then((text) => { doc.text = text; }).catch((e) => { doc.failed = e.message || String(e); }).finally(done);
+    return doc;
+  }
+  // The mockup version of the control map of a plan whose versions are vs (versionsOf's list, oldest first)
   // and whose batch list (batchOf's) names a mockup or none: {v} the version the batch names, as the filing checks the
   // batch against it, else the newest; {why} when the batch names one the plan does not list, or one whose digest is
   // not the batch's (batchMockupSha: a filing froze it, then the mockup was saved again under that name); {} when the
@@ -464,15 +493,15 @@
     return mockupOf(vs, b.list);
   }
   // The Mockup control map of plan p and its batch b (batchOf's), built like decisionsEl: a row a control line of the
-  // mockup version mapOf picks, its source as PLAN_MOCKUP.readDoc reads it (once a version; api.paint draws it once
+  // mockup version mapOf picks, its source as readDoc reads it (once a version; api.paint draws it once
   // read). Each refusal shows through the shared text part, so a value in backticks is a code span.
   function controlsEl(h, ctx, api, b) {
-    const p = api.plan, card = h('div', 'why-block plan-file-controls'), m = mapOf(window.PLAN_MOCKUP.versionsOf(p).list, b);
+    const p = api.plan, card = h('div', 'why-block plan-file-controls'), m = mapOf(versionsOf(p).list, b);
     const bad = (s) => { const c = ctx.chip('', 'bad'); fill(ctx, c.lastChild, s); return c; };
     card.append(h('strong', 'why-label', 'Mockup control map (verified MOCKUPCTL)'));
     if (m.why) { card.append(bad(m.why)); return card; }
     if (!m.v) { card.append(h('span', 'why-line board-from', 'The plan has no mockup.')); return card; }
-    const doc = window.PLAN_MOCKUP.readDoc(api.repo, p, m.v, api.paint, true);
+    const doc = readDoc(api.repo, p, m.v, api.paint);
     if (doc.failed) { card.append(bad(`The mockup could not be read: ${doc.failed}`)); return card; }
     if (typeof doc.text !== 'string') { card.append(h('span', 'why-line board-from', 'Reading the mockup')); return card; }
     const rs = controlRows(doc.text, b.list);
@@ -493,22 +522,27 @@
     why.append(h('strong', 'why-label', 'First refusal from the batch validator:'));
     fill(ctx, why, text);
     const fixes = h('div', 'plan-bar-row');
-    fixes.append(api.button(h, 'Ask for a fix', 'btn', 'plan-file-fix', false, api.showChat),
-      api.button(h, 'Draft again', 'btn', 'plan-file-draft',
-        api.busy || Boolean(window.PLAN_REVIEW.draftWhy(p)) || window.CT_SHELL.planAtCap(p), () => api.draft(p)));
+    fixes.append(api.button(h, 'Draft again', 'btn', 'plan-file-draft',
+      api.busy || Boolean(window.PLAN_REVIEW.draftWhy(p)) || window.CT_SHELL.planAtCap(p), () => api.draft(p)));
     why.append(fixes);
     return why;
   }
   function el(h, ctx, api) {
     const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
     const box = h('section', 'plan-stage plan-file plan-file-preview'), head = h('div', 'plan-bar-row');
-    box.dataset.stage = '5';
+    const section = h('section', 'plan-stage');
+    section.id = 'plan-document-view';
+    section.append(h('h2', 'board-head', 'Plan'));
+    if (p.batch == null && !p.filing) {
+      section.append(h('p', 'board-from', 'No draft yet.'));
+      return section;
+    }
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
     head.append(h('h2', 'board-head', 'Issues'), ctx.chip(`rev ${p.planRev}`, 'info'),
-      api.button(h, 'Review', 'btn', 'plan-file-review', false, () => api.pick(4)));
+      api.button(h, 'Review', 'btn', 'plan-file-review', false, api.review));
     box.append(head);
     [error, f.error].filter(Boolean).forEach((e) => box.append(ctx.chip(e, 'bad')));
-    const result = st.pre && st.pre.key === preKey(p) ? st.pre : null;
+    const result = currentPreflight(p, st.pre);
     if (result && !result.ok && !filing) box.append(refusalEl(h, ctx, api, result.text));
     const g = gate(p, st), pre = h('div', 'plan-file-pre');
     pre.append(api.button(h, result?.ok ? '✓ Preflight passed' : 'Run preflight', 'btn', 'plan-preflight',
@@ -519,12 +553,13 @@
     if (filing) box.append(receiptEl(h, ctx, api, filing, list));
     if (list.length) {
       const read = readSource(api, st, list.length);
-      box.append(planSource(h, ctx, api, read));
+      section.append(planSource(h, ctx, api, read));
       list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1])));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
-    else if (!error) box.append(h('p', 'board-from', 'Open Review to draft the issues.'));
+    else if (!error) section.append(h('p', 'board-from', 'No draft yet.'));
     box.append(decisionsEl(h, ctx, p, api, list.length), controlsEl(h, ctx, api, b));
-    return box;
+    section.append(box);
+    return section;
   }
-  window.PLAN_FILE = { sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, preKey, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
+  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, preKey, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
 })();

@@ -287,39 +287,29 @@ button, input { font: inherit; color: inherit; }
 .onboard-done { color: var(--ok); }
 /* A checklist step not open yet (Plan's Decisions list, parts/plan-decisions.js) is shown but cannot be picked. */
 .onboard-steps .onboard-step:disabled { opacity: .5; cursor: not-allowed; }
-/* Plan's stepper (parts/plan-page.js, the mockup's .stepper-head): the head (title and chips, stages met and its bar)
-   over one row of 5 stage buttons, 2 rows at 550px and below; a stage not open yet (the stage before has no saved artifact)
-   is shown but cannot be picked; a done stage out of view has a tick on green. The stage in view is under it; its foot
-   (.plan-foot, after .onboard-foot below) has Previous, the line and Next across the row. */
+/* Plan views and Planner seat */
 .plan-studio { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; overflow-wrap: anywhere; }
 .plan-studio .onboard-line { margin: 0; }
-.plan-stepper { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); background: var(--surface);
-  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-.plan-stepper-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.plan-studio .subbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 9px 24px; }
+.subbar-inner, .plan-tools, .inline-seat-bar, .subtabs, .run-banner { display: flex; align-items: center; flex-wrap: wrap; }
+.subbar-inner { max-width: 1080px; margin: 0 auto; justify-content: space-between; gap: 12px; }
+.subtabs { gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 9px; border: 1px solid var(--border); }
+.subtab { border: 0; background: transparent; padding: 5px 13px; border-radius: 7px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); cursor: pointer; }
+@media (max-width: 959px) { .subtab { min-height: 44px; } }
+.subtab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.subtab:disabled { opacity: .5; cursor: not-allowed; }
+.inline-seat-bar { gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
+.inline-seat-bar .plan-seat-name { min-width: 0; }
+.inline-seat-bar select.field { font-family: inherit; max-width: 100%; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); font-size: var(--fs-xs); font-weight: 600; }
+.inline-seat-bar .cli-tag { padding: 2px 7px; border-radius: 5px; font-size: .68rem; font-weight: 800; text-transform: uppercase; }
+.subbar + .run-banner { margin-top: calc(-1 * var(--sp-3)); }
+.run-banner { padding: 11px 16px; border-radius: 10px; background: var(--info-bg); border: 1px solid var(--accent); gap: 10px; font-size: var(--fs-sm); }
+.plan-spinner { width: 15px; height: 15px; border-radius: 50%; border: 2.5px solid var(--border); border-top-color: var(--accent); flex: none; }
+@media (prefers-reduced-motion: no-preference) { .plan-spinner { animation: plan-spin .8s linear infinite; } }
+@keyframes plan-spin { to { transform: rotate(360deg); } }
+.plan-tools { gap: var(--sp-2); }
 .plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
 .plan-title { font-size: 1.05em; overflow-wrap: anywhere; }
-.plan-met { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
-.plan-met-bar { width: 90px; accent-color: var(--accent); }
-.plan-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-2); }
-.plan-step { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm);
-  border: 1px solid var(--border); background: var(--bg); color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
-.plan-step:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
-.plan-step:disabled { opacity: .45; cursor: not-allowed; }
-.plan-step[aria-current="step"] { border-color: var(--accent); background: color-mix(in srgb, var(--info-bg) 55%, var(--surface)); color: var(--text); font-weight: 700; }
-.plan-step-done { border-color: var(--ok); color: var(--text); }
-@media (max-width: 959px) {
-  .plan-studio :is(button, .field, summary) { min-height: 44px; }
-  .plan-studio .chip, .plan-studio button { white-space: normal; }
-  .plan-steps { gap: 5px; }
-  .plan-step { flex-direction: column; gap: 2px; padding: 7px 2px; text-align: center; font-size: var(--fs-sm); }
-}
-@media (max-width: 550px) { .plan-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.plan-step-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
-  font-family: var(--mono); font-size: var(--fs-xs); font-weight: 800; background: var(--surface-2); border: 1px solid var(--border); }
-.plan-step[aria-current="step"] .plan-step-num { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-.plan-step-done .plan-step-num { background: var(--ok); color: var(--on-accent); border-color: var(--ok); }
-.plan-step-text { display: flex; flex-direction: column; min-width: 0; max-width: 100%; overflow-wrap: break-word; }
-.plan-step-count { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .plan-stage { display: flex; flex-direction: column; gap: var(--sp-2); }
 .plan-resume { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .plan-resume h1 { flex: 1 1 150px; font-size: var(--fs-xl); line-height: 1.25; letter-spacing: -.025em; }
@@ -352,7 +342,7 @@ button, input { font: inherit; color: inherit; }
   .plan-resume h1 { flex-basis: 100%; font-size: 1.23rem; }
   .plan-resume .panel-head select.field { flex: 1; }
   .plan-filters .ct-seg button { padding-inline: clamp(3px, 10vw - 36px, 7px); }
-  .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 10px; }
+/* New plan sources and review seats. */
   .plan-resume-row .btn { padding-inline: 7px; }
 }
 /* New plan's sources, planner and cap. Review has its own seats. */
@@ -360,7 +350,6 @@ button, input { font: inherit; color: inherit; }
 .plan-sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
 .plan-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1); text-align: left; }
 .plan-source[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); font-weight: 700; }
-.plan-cap { width: 10ch; }
 .plan-ground-steps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); }
 .plan-brief { min-height: 6rem; resize: vertical; font-family: var(--mono); }
@@ -368,7 +357,7 @@ button, input { font: inherit; color: inherit; }
 .plan-seat, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-seat-name { min-width: 6rem; }
 .plan-seat .field.plan-seat-other { flex: 1 1 14ch; }
-.plan-start-foot, .mock-pins-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.plan-start-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .plan-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1.5px solid var(--warn);
   border-radius: var(--radius-sm); background: var(--warn-bg); }
 .plan-bar-what { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; }
@@ -434,20 +423,7 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .plan-dec-main summary { cursor: pointer; }
 .cmp-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .cmp-table th, .cmp-table td { padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); text-align: left; vertical-align: top; }
-.cmp-table .chosen-cell { background: var(--ok-bg); font-weight: 700; }
-.plan-dec-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-/* Plan chat keeps the live log in the dialog. */
-dialog.plan-chat:not([open]) { display: none; }
-dialog.plan-chat { padding: 18px; gap: 14px; overflow: auto; overflow-wrap: anywhere; }
-.plan-chat .cli-log { max-height: 42vh; flex-shrink: 0; }
-.plan-chat .cli-title { flex: 1; font-family: inherit; }
-.cli-head, .cli-quick, .cli-msg-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.cli-title { font-family: var(--mono); }
-.cli-log { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 20rem; overflow-y: auto; }
-.cli-msg { padding: var(--sp-1) var(--sp-2); border-left: 3px solid var(--border); background: var(--surface); }
-.cli-msg.you { border-left-color: var(--accent); }
-.cli-msg.planner { border-left-color: var(--ok); }
-.cli-msg.error { border-left-color: var(--bad); background: var(--bad-bg); }
+/* The Plan document uses the Board's table and code styles. */
 .cli-msg-body { font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The planner's answer as Markdown (parts/plan-md.js): its blocks one under the other in the chat's monospace font,
    its tables in the Board's table look (.cmp-table), its code blocks on the surface the console has. */
@@ -468,52 +444,6 @@ h4.plan-md-h { color: var(--muted); }
   font-family: var(--mono); white-space: pre; overflow-x: auto; }
 .plan-md .cmp-table { font-family: var(--mono); white-space: normal; }
 .plan-md .cmp-table th { background: var(--surface-2); }
-.cli-chip { padding: 0 var(--sp-2); border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: inherit;
-  font: inherit; font-family: var(--mono); font-size: var(--fs-xs); cursor: pointer; }
-.cli-input-bar { display: flex; align-items: flex-end; gap: var(--sp-2); }
-.cli-sigil { font-family: var(--mono); font-weight: 700; }
-.cli-input { flex: 1 1 auto; min-width: 0; resize: vertical; font-family: var(--mono); }
-/* Plan's Mockup lab (stage 3, parts/plan-mockup.js): the toolbar, the mockup's frame of a fixed height at the width
-   picked in a scroll box of the page, the pin layer over it, and the pins beside it; Compare's panes. */
-.mock-toolbar, .mock-pick, .mock-foot, .mock-diff-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.mock-foot { justify-content: space-between; }
-.mock-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 20rem); gap: var(--sp-3); align-items: start; }
-.mock-canvas { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.mock-scroll { height: 640px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
-.mock-scroll.fit { overflow-x: hidden; }
-.mock-stage { position: relative; height: 900px; transform-origin: top left; }
-.mock-stage[data-vp="desktop"] { width: 1280px; }
-.mock-stage[data-vp="mobile"] { width: 390px; }
-.mock-stage[data-vp="tablet"] { width: 768px; }
-.mock-frame { display: block; width: 100%; height: 100%; border: 0; }
-.mock-frame[data-theme="dark"] { color-scheme: dark; }
-.mock-frame[data-theme="light"] { color-scheme: light; }
-.mock-layer { position: absolute; inset: 0; cursor: crosshair; }
-.mock-layer[data-tool="browse"] { pointer-events: none; cursor: default; }
-.mock-layer:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.mock-mark { display: none; position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; }
-.mock-layer:focus .mock-mark { display: block; }
-.mock-pin, .mock-box { position: absolute; padding: 0; font: inherit; font-size: var(--fs-xs); font-weight: 700; cursor: pointer; }
-.mock-pin { width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); color: var(--on-accent); }
-.mock-box { display: flex; align-items: flex-start; border: 2px dashed var(--accent); border-radius: 2px; background: transparent; color: var(--accent); }
-.mock-pin.active, .mock-box.active { box-shadow: 0 0 0 3px var(--focus); }
-.mock-pin.draft, .mock-box.draft { opacity: .6; pointer-events: none; }
-.mock-pins { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-.mock-pin-card, .mock-composer { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--border);
-  border-radius: var(--radius-sm); background: var(--surface); }
-.mock-pin-card.active { border-color: var(--accent); }
-.mock-note, .mock-reply { overflow-wrap: anywhere; }
-.mock-reply { padding-left: var(--sp-2); border-left: 2px solid var(--border); color: var(--muted); }
-.mock-text { resize: vertical; }
-.mock-compare { display: flex; flex-direction: column; gap: var(--sp-2); }
-.mock-compare .sheet-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.mock-compare .mock-scroll { height: 60vh; }
-.mock-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
-.mock-pane { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.mock-curtain > .mock-clip { position: absolute; inset: 0; }
-.mock-curtain > .mock-frame { position: absolute; inset: 0; }
-.mock-diff { display: flex; flex-direction: column; gap: var(--sp-2); }
-@media (max-width: 900px) { .mock-grid, .mock-two { grid-template-columns: minmax(0, 1fr); } }
 .plan-file-preview { min-width: 0; }
 .plan-file-pre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-file-issue { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2);
@@ -540,8 +470,6 @@ h4.plan-md-h { color: var(--muted); }
 .onboard-default { font-size: var(--fs-xs); }
 .onboard-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); border-top: 1px solid var(--surface-2); padding-top: var(--sp-3); }
 .onboard-count { margin-right: auto; font-size: var(--fs-sm); color: var(--muted); }
-/* Plan's foot: after .onboard-foot, and more specific, so its end-of-row default does not win. */
-.onboard-foot.plan-foot { justify-content: space-between; }
 
 /* ---- words a phone can open (app.js, tip): a tap on an item with hover words opens them under it ---- */
 [data-tip] { cursor: help; }
@@ -836,9 +764,12 @@ h4.plan-md-h { color: var(--muted); }
 .tl-item > .tl-meta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-1); min-width: 0; }
 .tl-meta > .chip { max-width: 100%; }
 .tl-meta code { font: inherit; font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.chip.cli-claude { background: var(--cli-claude-bg); color: var(--cli-claude); border: 1px solid var(--cli-claude-line); }
-.chip.cli-codex { background: var(--cli-codex-bg); color: var(--cli-codex); border: 1px solid var(--cli-codex-line); }
-.chip.cli-gemini { background: var(--cli-gemini-bg); color: var(--cli-gemini); border: 1px solid var(--cli-gemini-line); }
+.chip.cli-claude, .cli-tag.cli-claude { background: var(--cli-claude-bg); color: var(--cli-claude); }
+.chip.cli-claude { border: 1px solid var(--cli-claude-line); }
+.chip.cli-codex, .cli-tag.cli-codex { background: var(--cli-codex-bg); color: var(--cli-codex); }
+.chip.cli-codex { border: 1px solid var(--cli-codex-line); }
+.chip.cli-gemini, .cli-tag.cli-gemini { background: var(--cli-gemini-bg); color: var(--cli-gemini); }
+.chip.cli-gemini { border: 1px solid var(--cli-gemini-line); }
 .chip.eff-medium { background: var(--eff-med-bg); color: var(--eff-med); }
 .chip.tl-cost { background: none; color: var(--text); border: 1px solid var(--border); }
 @media (max-width: 700px) {

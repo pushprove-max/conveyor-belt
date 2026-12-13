@@ -3,7 +3,7 @@
 // destination's address, the panels each view shows, the parts of the Tests panel each Tests view draws, the
 // destinations' badges, the views' figures, the weekly meter, the project the steering bar steers, the KPI tiles'
 // links, the Needs you count in Scope, the command palette's entries and matches, the Action Dock's filters and
-// sections and its fold on Plan, the destination each key opens, the Plan stepper's stages, Start plan's sources, seats, body and armed confirmation, a role's model roster (the Rules picker's too), and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+// sections and its fold on Plan, the destination each key opens, the Plan workflow's stages, Start plan's sources, seats, body and armed confirmation, a role's model roster (the Rules picker's too), and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -280,7 +280,7 @@
       return { key, title, tone, n: c ? own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0) : null, groups: own };
     }).filter((s) => s.groups.length);
   }
-  // The destinations that fold the Action Dock away on entry (Plan: its stepper takes the page's width).
+  // The destinations that fold the Action Dock away on entry (Plan: its workspace takes the page's width).
   const DOCK_FOLDS = new Set(['plan']);
   // The dock after a move to destination to: dock is {open, kept, at} (at: the destination it was last set for; kept:
   // whether it was open on the entry to a folding destination, else null). The entry closes it and keeps its state, a
@@ -290,53 +290,6 @@
     if (!from && into) return { open: false, kept: dock.open, at: to };
     if (from && !into) return { open: typeof dock.kept === 'boolean' ? dock.kept : dock.open, kept: null, at: to };
     return { open: dock.open, kept: dock.kept, at: to };
-  }
-  // The Plan stepper's stages (the mockup's M2291-2297), each [number, name, line, the artifact that completes it]:
-  // plan (the plan's saved record, plan.json), decision and mockup (its artifacts), review (a review round done and
-  // not stale) and filed (its held issues filed).
-  const PLAN_STAGES = Object.freeze([[1, 'Start plan', 'Brief and seats', 'plan'], [2, 'Decisions', 'Choose options', 'decision'],
-    [3, 'Mockup lab', 'Pin and compare', 'mockup'], [4, 'Review plan', 'Reviewers and judge', 'review'], [5, 'File held issues', 'Preflight and batch', 'filed']]);
-  // The stages from saved ({artifact: true} for each artifact the plan has saved) at stage at: each {n, name, line,
-  // done, open}. Done comes from the saved artifact alone, never from a click; a stage is open when each stage before it
-  // is done, so the way forward stays shut until the stage before has its artifact. Stage 3 is open too while the plan
-  // has a saved mockup (saved.mockup): a mockup version opens in the Mockup lab while a decision has no pick. A saved
-  // mockup with version false (no version listed, as a batch that needs none saves it: PLAN_MOCKUP.savedOf) does not
-  // open it, as the lab would have no version to show. Stage 4 is open too while the Decisions tick is (saved.decision):
-  // a plan that needs no mockup gets the Mockup lab tick only from a batch drafted with none, and Review plan is the
-  // Board's way to draft it (bug: such a plan could never reach Review plan). Stage 5 is
-  // open too while the plan has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub
-  // holds, after its review went stale; and while it has a batch (saved.batch, PLAN_MOCKUP.savedOf): the drafted
-  // issues show while their review runs or after it fails (File stays gated by a preflight, which checks the review).
-  // at: the stage asked for, cut to the last open stage (an unknown one is 1). met: the count done.
-  function planStages(saved, want) {
-    const s = obj(saved) || {};
-    let open = true;
-    const stages = PLAN_STAGES.map(([n, name, line, art]) => {
-      const kept = (art === 'mockup' && s.mockup === true && s.version !== false) || (art === 'review' && s.decision === true)
-        || (art === 'filed' && (s.filing === true || s.batch === true));
-      const st = { n, name, line, done: s[art] === true, open: open || kept };
-      open = open && st.done;
-      return st;
-    });
-    const asked = Number.isInteger(want) && want >= 1 && want <= stages.length ? want : 1;
-    const at = stages.filter((x) => x.open && x.n <= asked).pop().n;
-    return { stages, at, met: stages.filter((x) => x.done).length };
-  }
-  // Stage s's button (the mockup's M2340-2347) with stage at in view: num, a tick when s is done and not in view, else
-  // its number. A saved plan shows a short count and keeps the full line for the tooltip.
-  function planStepLine(s, at, c) {
-    const num = s.done && s.n !== at ? '✓' : String(s.n);
-    if (!obj(c)) return { num, line: s.line };
-    if (s.n === ({ start: 1, chat: 2, mockup: 3, review: 4 })[c.kind]) return { num, count: 'running', line: 'running' };
-    if (s.n === 1) return { num, count: c.spend, line: s.line };
-    if (s.n === 2) {
-      const count = `${c.decided}/${c.decisions}`;
-      return { num, count, line: `${count} decided` };
-    }
-    if (s.n === 3) return { num, count: c.version || 'Optional', line: `${c.version || 'No version yet'} · ${c.pins} open pins` };
-    if (s.n === 4) return { num, count: c.review, line: `${c.findings} findings · ${c.open} open` };
-    const line = c.issues === null ? 'Batch refused' : `${c.issues} issues`;
-    return { num, count: c.held ? 'Held' : c.issues === 0 ? 'No draft' : line, line };
   }
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
   // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),
@@ -352,18 +305,17 @@
     const review = window.PLAN_REVIEW.roundOf(p);
     return review.bad || review.left || review.round?.stale || review.round?.findings.some((f) => !window.PLAN_REVIEW.dispOf(f));
   }
-  // Ready opens File for preflight. Only File can decide whether the batch may be filed.
   function planDestination(p) {
     if (p.deletedAt) return ['Trash', null];
     const saved = planSaved(p);
-    if (saved.filed) return ['Filed', 5];
-    if (planBusy([p])) return ['Running', p.filing?.running ? 5 : p.round?.state === 'running' ? 4 : 2];
-    if (saved.filing) return ['Needs you', 5];
+    if (saved.filed) return ['Filed', 'document'];
+    if (planBusy([p])) return ['Running', 2];
+    if (saved.filing) return ['Needs you', 'document'];
     const D = window.PLAN_DEC, { list, bad } = D.decisionsOf(p);
     if (planResumable(p) || !saved.decision || bad || D.decidedOf(list, D.revisitOf(p)) < list.length) return ['Needs you', 2];
-    if (planReviewNeedsWork(p)) return ['Needs you', 4];
-    if (saved.review && p.batchFresh === true && window.PLAN_FILE.batchOf(p).list.length) return ['Ready', 5];
-    return ['Needs you', p.round || p.batch ? 4 : saved.mockup ? 3 : 2];
+    if (planReviewNeedsWork(p)) return ['Needs you', 2];
+    if (saved.review && p.batchFresh === true && window.PLAN_FILE.batchOf(p).list.length) return ['Ready', 'document'];
+    return ['Needs you', 2];
   }
   const PLAN_QUERY_MAX = 128;
   function planList(list, { q, filter, sort }) {
@@ -374,7 +326,7 @@
       counts[status]++;
       if (status !== 'Trash') counts.All++;
       if (filter === 'All' ? status === 'Trash' : status !== filter) continue;
-      const title = window.PLAN_STEPPER.titleOf(p);
+      const title = window.PLAN_ACTIONS.titleOf(p);
       if (!title.toLowerCase().includes(query) && !p.id.toLowerCase().includes(query)) continue;
       const time = Date.parse(sort === 'Newest' ? p.created : p.updated);
       rows.push({ p, title, stage, time: Number.isFinite(time) ? time : -Infinity });
@@ -601,7 +553,6 @@
     return armed;
   }
   const planAtCap = (p) => Number.isFinite(p?.planusd) && p.planusd > 0 && Number.isFinite(p.spent) && p.spent >= p.planusd;
-  const planCheckReview = (p) => ['failed', 'stopped'].includes(p?.round?.state);
   // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planrun.sh). A
   // run that ended done saved its answer (planfinish()). A lost runner can also leave a turn unanswered.
   const PLAN_RESUMABLE = ['new', 'failed', 'refused', 'stopped', 'timed out'];
@@ -648,36 +599,6 @@
   }
   const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
   const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (copy)';
-  // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
-  // assistant or note, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on
-  // seat (in words), and the engine's note (a decision block not kept: plandecnote()) as an 'error' of conveyor plan.
-  // A planner's answer keeps mockup (planline()): the version its mockup turn saved (planmocksave()), or null for
-  // another turn; it has none when saved before the engine wrote it, or when it is of another shape. A line keeps its
-  // time (a text), and a planner's answer its usd (a number: its run's spend, planfinish()); a line saved before usd
-  // was written, or with one of another shape, has none. A message of a run in skip, and a message of another shape,
-  // is left out. Bug: a note was left out, so after a reload the owner was not told a block was not kept.
-  function planTalk(messages, id, seat, skip) {
-    const runs = Array.isArray(skip) ? skip : [];
-    const who = { user: ['you', 'you'], assistant: ['planner', seat || 'planner'], note: ['error', 'conveyor plan'] };
-    return (Array.isArray(messages) ? messages : [])
-      .filter((m) => obj(m) && Number.isInteger(m.run) && Object.hasOwn(who, m.role) && typeof m.text === 'string' && !runs.includes(m.run))
-      .map((m) => ({ role: who[m.role][0], actor: who[m.role][1], text: m.text, live: false, plan: id, run: m.run, saved: true,
-        ...(typeof m.time === 'string' && m.time ? { time: m.time } : {}),
-        ...(m.role === 'assistant' && num(m.usd) && m.usd >= 0 ? { usd: m.usd } : {}),
-        ...(m.mockup === null || (typeof m.mockup === 'string' && /^v[1-9]\d*$/.test(m.mockup)) ? { mockup: m.mockup } : {}) }));
-  }
-  // The chat of plan id, in run order: its saved talk (messages, as planTalk() reads them, on seat) and the lines the
-  // page said for it (local: a run's prompt or answer, {role: 'you' or 'planner', run}, or a note with at, the plan's
-  // last run when it was said). The saved talk is the one record of a run: a page line of run n shows only while the
-  // saved talk has no line of its role for run n (a prompt not read yet, an answer still written or never saved).
-  // At one run, the saved lines come first, then the page's in the order said.
-  function planChat(messages, local, id, seat) {
-    const saved = planTalk(messages, id, seat), has = new Set(saved.map((m) => `${m.run} ${m.role}`));
-    const mine = (Array.isArray(local) ? local : []).filter((m) => obj(m) && !(Number.isInteger(m.run) && has.has(`${m.run} ${m.role}`)));
-    const key = (m) => (Number.isInteger(m.run) ? m.run : Number.isInteger(m.at) ? m.at : 0);
-    return saved.map((m, i) => ({ m, k: key(m), s: 0, i })).concat(mine.map((m, i) => ({ m, k: key(m), s: 1, i })))
-      .sort((a, b) => a.k - b.k || a.s - b.s || a.i - b.i).map((x) => x.m);
-  }
   // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
   // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
   function navLeft(nav, btn, left) {
@@ -686,6 +607,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planCheckReview, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName, planTalk, planChat,
+    destByKey, dockMove, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName,
     planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

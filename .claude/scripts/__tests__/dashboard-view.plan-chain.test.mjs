@@ -94,7 +94,7 @@ for (const [act, name] of [['rename', 'Duplicate suggests the renamed plan inste
         return Promise.resolve({ ok: true, text: async () => r.stdout, json: async () => JSON.parse(r.stdout) });
       };
       $(w, `#plan-resume-${p.id}`).click();
-      $(w, '#plan-stage-5').click();
+      $(w, '#plan-document').click();
       await settle();
       $(w, '#plan-edit').click();
       await settle();
@@ -136,18 +136,17 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     await settle();
     assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (c) => c.dataset.opt), ['A', 'B', 'C'], 'one card for each option of the decision');
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, false, false], 'no option is chosen before a pick');
-    assert.ok($(w, '#plan-next').disabled, 'Next stays shut while the decision has no choice');
+    assert.equal($(w, '#plan-stage-2').textContent, 'Decisions (0/1)');
     const before = lists;
     $(w, '#plan-opt-B').click();
     await settle(); await settle();
     assert.deepEqual(picks, [['D-01', 'B', 0]], 'the click is stored by plan pick under the decision\'s saved name');
     assert.ok(lists > before, 'the plan list is read again after the pick');
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, true, false], 'the list read after the pick shows B as Saved');
-    $(w, '#plan-stage-3').click();
+    $(w, '#plan-document').click();
     await settle();
     const two = $(w, '#plan-stage-2');
-    assert.ok(two.classList.contains('plan-step-done'), 'the rail marks stage 2 done');
-    assert.deepEqual([two.querySelector('.plan-step-num').textContent, two.querySelector('.plan-step-count').textContent], ['✓', '1/1']);
+    assert.equal(two.textContent, 'Decisions (1/1)');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }

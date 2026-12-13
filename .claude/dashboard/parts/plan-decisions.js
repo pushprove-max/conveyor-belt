@@ -82,7 +82,7 @@
     const shas = Array.isArray(p.decisionShas) && names.size && p.decisionShas.length === p.decisionNames.length && p.decisionShas.every(text) ? p.decisionShas : null;
     if (!r || !r.shas || !shas) return out;
     const nameOf = new Map(Array.from(names, ([n, id]) => [id, n])), ids = list.map((d) => d.id), live = R.liveNames(names, r, p.planRev);
-    r.findings.filter((f) => f.disposition && f.disposition.state === 'accept').forEach((f) => R.linksOf(f, ids, [], live).decisions.forEach((id) => {
+    r.findings.filter((f) => f.disposition && f.disposition.state === 'accept').forEach((f) => R.linksOf(f, ids, live).decisions.forEach((id) => {
       const n = nameOf.get(id);
       if (n !== undefined && r.shas.get(n) === shas[p.decisionNames.indexOf(n)]) out.add(id);
     }));
@@ -101,7 +101,7 @@
   // The text of More options, with that cost, to 2 decimals (ctx.money), when a run has one.
   const moreText = (ctx, messages, p) => { const u = moreUsd(messages, p); return `More options${u === null ? '' : ` (${ctx.money(u, true)})`}`; };
   // The count of list's decisions that are decided: an option chosen and not in revisit (again, revisitOf()), as the
-  // rail's head and the stage button (countsOf in plan-stepper.js) give it.
+  // rail and the Decisions tab give it.
   const decidedOf = (list, again) => list.filter((x) => x.chosen && !again.has(x.id)).length;
   // Start after the current question and wrap to earlier gaps.
   function nextOpen(list, d, again) {
@@ -187,23 +187,20 @@
     const message = `The choices made on the Board:\n${said}`;
     const over = Array.from(message).length - window.CT_SHELL.PLAN_MESSAGE_MAX;
     if (over > 0) {
-      api.dr.note = { word: 'Too long', tone: 'bad', text: `Shorten the choices by ${over} characters or send them in separate chat messages.` };
+      api.dr.note = { word: 'Too long', tone: 'bad', text: `Shorten the choices by ${over} characters.` };
       return api.paint();
     }
-    api.turn(message, `Send choices:\n${said}`);
+    api.turn(message);
   }
-  // Stage 2 drawn from api: {plan, dr, busy, talk (the plan's saved talk lines, or null), labOpen (stage 3 is open),
-  // run(name), pick(decision, option): sent to the engine, custom(decision, text), go(decision), stage(n): stage n
-  // opened, turn(), paint()} (plan-page.js's).
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-decisions'), { list, bad } = decisionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
     sec.dataset.stage = '2';
     const head = h('div', 'onboard-line');
-    head.append(h('h2', 'grow', 'Decisions'), api.button(h, 'Open chat', 'btn', 'plan-dec-chat', false, api.showChat));
+    head.append(h('h2', 'grow', 'Decisions'));
     sec.append(head);
     if (bad) sec.append(h('p', 'board-from', `${bad} decision${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
     const d = activeOf(st, list);
-    if (!d) { sec.append(h('p', 'board-from', 'The plan has no decisions to show yet. Ask the planner in chat.')); return sec; }
+    if (!d) { sec.append(h('p', 'board-from', 'The plan has no decisions to show yet.')); return sec; }
     const main = h('div', 'plan-dec-main'), line = h('div', 'onboard-line'), grid = h('div', 'options-grid');
     if (d.category) { const cat = ctx.chip('', 'info'); ctx.text.fill(cat.lastChild, d.category, '', new Set(), 'title'); line.append(cat); }
     const question = ctx.text.fill(h('h2'), d.title, '', new Set(), 'title');
@@ -232,13 +229,11 @@
     btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !d.chosen, () => api.pick(d.id, 'none')),
       api.button(h, moreText(ctx, api.talk, api.plan), 'btn btn-cost', 'plan-more', api.busy, () => api.run('more')));
     if (gap) btns.append(api.button(h, 'Next open decision', 'btn btn-primary', 'plan-dec-next', false, () => api.go(gap.id)));
-    if (api.labOpen) btns.append(api.button(h, 'See mockup', 'btn', 'plan-dec-lab', false, () => api.stage(3)));
     const lab = h('label', 'plan-label', 'Change to this choice · sent with all choices'), f = h('textarea', 'field plan-dec-custom');
     lab.htmlFor = 'plan-dec-custom'; f.id = lab.htmlFor; f.rows = 2; f.maxLength = 800; f.value = customOf(st, d);
     f.addEventListener('input', () => api.custom(d.id, f.value));
     const ready = !bad && list.every((x) => x.chosen);
     foot.append(api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list)));
-    if (api.reviewOpen) foot.append(api.button(h, 'Draft & review →', 'btn btn-primary', 'plan-dec-review', false, () => api.stage(4)));
     main.append(compare, btns, lab, f, foot);
     const box = h('div', 'plan-dec-layout');
     box.append(rail(h, ctx, list, d, api, again), main);
