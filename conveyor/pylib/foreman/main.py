@@ -23,6 +23,7 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   command there. Both files get env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE from foreman.compactAt, or neither has it when it
   is not set. For interactive Antigravity, when agy is on PATH or ~/.gemini/config exists, setup installs
   agy-hook.sh beside the foreman.sh launcher and registers the conveyor group in ~/.gemini/config/hooks.json.
+  For interactive Codex it installs codex-hook.sh and merges the five events into CODEX_HOME/hooks.json.
 launch [--cli <name>] [--new] (`conveyor.sh foreman`): only Claude starts in the main checkout.
   Claude gets CONVEYOR_FOREMAN=1, uses those settings and resumes the marked
   session (`--resume <id>`) when its holder is gone and its transcript exists. With --new, Claude starts fresh.
@@ -172,7 +173,7 @@ def setup(_args):
         return 1
     if not _settings(fd, pct, sub) or _local(main, pct, sub) != 0:
         return 1
-    if not _agy_hooks(common._home()):
+    if not _agy_hooks(common._home()) or not _codex_hooks():
         return 1
     run.out(f"foreman: wrote the launcher's settings {fd}/settings.json, for {common.NAME}, watching {len(m)} record(s) "
             f"of {common.HOSTF}, this project's own or its group's ({n}), and no other; start it with /conveyor-belt:foreman "
@@ -188,6 +189,48 @@ def _agy_hooks(home):
         return True
     path = override or os.path.join(folder, "hooks.json")
     launcher, error = common_claim.agy_hook_launcher()
+    return _install_hooks(path, launcher, error, _agy_entries)
+
+
+def _agy_entries(groups, launcher):
+    groups["conveyor"] = {
+        event: [{"matcher": "*", "hooks": [{"type": "command", "timeout": 30,
+                                            "command": f"{shlex.quote(launcher)} {event}"}]}]
+        for event in ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
+    }
+    return True
+
+
+def _codex_hooks():
+    folder = common._env("CODEX_HOME", os.path.join(common._home(), ".codex"))
+    if not os.path.isdir(folder) and not shutil.which("codex"):
+        return True
+    path = common._env("CONVEYOR_CODEX_HOOKS", os.path.join(folder, "hooks.json"))
+    launcher, error = common_claim.codex_hook_launcher()
+    return _install_hooks(path, launcher, error, _codex_entries)
+
+
+def _codex_entries(config, launcher):
+    hooks = config.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        return False
+    for event in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"):
+        entries = hooks.setdefault(event, [])
+        if not isinstance(entries, list) or any(
+            not isinstance(group, dict) or not isinstance(group.get("hooks"), list)
+            or not all(isinstance(handler, dict) for handler in group["hooks"]) for group in entries
+        ):
+            return False
+        command = f"{shlex.quote(launcher)} {event}"
+        entry = {"hooks": [{"type": "command", "timeout": 30, "command": command}]}
+        if event == "PreToolUse":
+            entry["matcher"] = "^Bash$"
+        if entry not in entries:
+            entries.append(entry)
+    return True
+
+
+def _install_hooks(path, launcher, error, merge):
     if error:
         _err(error)
         return False
@@ -203,11 +246,9 @@ def _agy_hooks(home):
         if not isinstance(groups, dict):
             _err(f"foreman: {path} is not a JSON object. Left it unchanged.")
             return True
-        groups["conveyor"] = {
-            event: [{"matcher": "*", "hooks": [{"type": "command", "timeout": 30,
-                                                "command": f"{shlex.quote(launcher)} {event}"}]}]
-            for event in ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
-        }
+        if not merge(groups, launcher):
+            _err(f"foreman: {path} has invalid hook entries. Left it unchanged.")
+            return True
         if writeatomic(path, _pretty(groups)):
             return True
     except OSError as exc:

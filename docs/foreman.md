@@ -121,6 +121,14 @@ a worktree, or in a checkout that is not a Conveyor project.
 `foreman.sh claim <session-id>` starts the waiter as soon as the session takes the role. The watchers can run
 even when the session has no Stop hook.
 
+For an interactive Codex session, run `conveyor.sh setup --foreman` after you install `codex`.
+If `codex` is on your path or `~/.codex` exists, setup adds five hooks to `~/.codex/hooks.json`.
+If you set `CODEX_HOME`, setup uses that folder instead. It keeps your other hooks.
+In a project with an installed engine, the hooks give Codex the Foreman instructions, start the waiter
+and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
+Codex receives pending wakes at the end of a turn or on your next prompt.
+The terminal Foreman uses a private Codex profile with hooks off.
+
 For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
 `~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,

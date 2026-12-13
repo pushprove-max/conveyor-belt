@@ -68,7 +68,20 @@ def launcher():
 
 
 def agy_hook_launcher():
-    path = os.path.join(os.path.dirname(launcher_path()), "agy-hook.sh")
+    return _hook_launcher("agy-hook.sh", r'''case $1 in
+  Stop) echo '{"decision":""}' ;;
+  PreToolUse) echo '{"decision":"allow"}' ;;
+  *) echo '{}' ;;
+esac
+''')
+
+
+def codex_hook_launcher():
+    return _hook_launcher("codex-hook.sh", "echo '{}'\n")
+
+
+def _hook_launcher(name, fallback):
+    path = os.path.join(os.path.dirname(launcher_path()), name)
     text = r'''#!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 set -uo pipefail
@@ -82,13 +95,9 @@ if [ -n "$main" ] && [ -f "$pack" ]; then
 ''' + PIN + r'''
   [[ $c =~ ^[0-9a-f]{40}$ ]] && root=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$c
 fi
-[ -z "$root" ] || [ ! -f "$root/hooks/agy-hook.sh" ] || exec bash "$root/hooks/agy-hook.sh" "$@" <<<"$input"
-case $1 in
-  Stop) echo '{"decision":""}' ;;
-  PreToolUse) echo '{"decision":"allow"}' ;;
-  *) echo '{}' ;;
-esac
-'''
+hook="$root/hooks/''' + name + r'''"
+[ -z "$root" ] || [ ! -f "$hook" ] || exec bash "$hook" "$@" <<<"$input"
+''' + fallback
     return path, _install(path, text, f"foreman: could not install {path}")
 
 

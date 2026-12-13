@@ -333,6 +333,35 @@ class SubagentModel(unittest.TestCase):
         os.environ.update(HOME=self.tmp.name, XDG_DATA_HOME=self.tmp.name,
                           CONVEYOR_AGY_HOOKS=self.tmp.name + "/hooks.json")
 
+    def test_codex_hooks(self):
+        """Setup missed Codex, and repeated installs must keep other handlers without doubling ours."""
+        folder = Path(self.tmp.name, ".codex")
+        os.environ["CODEX_HOME"] = str(folder)
+        os.environ.pop("CONVEYOR_CODEX_HOOKS", None)
+        with mock.patch.object(main.shutil, "which", return_value=None):
+            self.assertEqual(self.setup(...)[0], 0)
+            self.assertFalse(folder.exists())
+        folder.mkdir()
+        hooks = folder / "custom.json"
+        os.environ["CONVEYOR_CODEX_HOOKS"] = str(hooks)
+        other = {"hooks": [{"type": "command", "command": "echo ok"}]}
+        hooks.write_text(json.dumps({"hooks": {"Stop": [other]}, "keep": True}))
+        for _ in range(2):
+            self.assertEqual(self.setup(...)[0], 0)
+        launcher = Path(self.tmp.name, "conveyor/codex-hook.sh")
+        self.assertTrue(os.access(launcher, os.X_OK))
+        config = json.loads(hooks.read_text())
+        self.assertTrue(config["keep"])
+        for event in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"):
+            entry = {"hooks": [{"type": "command", "command": f"{launcher} {event}", "timeout": 30}]}
+            if event == "PreToolUse":
+                entry["matcher"] = "^Bash$"
+            self.assertEqual(config["hooks"][event], [other, entry] if event == "Stop" else [entry])
+        for bad in ("[]", "{", '{"hooks":{"Stop":{}}}', '{"hooks":{"Stop":[null]}}'):
+            hooks.write_text(bad)
+            self.assertIn(str(hooks), self.setup(...)[1])
+            self.assertEqual(hooks.read_text(), bad)
+
     def test_interactive_hooks(self):
         # Setup left interactive Antigravity without hooks. It must also keep other groups and unreadable settings.
         hooks = Path(os.environ["CONVEYOR_AGY_HOOKS"])

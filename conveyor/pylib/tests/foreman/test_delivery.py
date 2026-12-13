@@ -63,8 +63,7 @@ class Delivery(Base):
         with mock.patch.object(common, "_out", return_value="Z"), mock.patch.object(common_claim, "waiter_matches", return_value=True):
             self.assertFalse(start.running(sid))
 
-    def test_interactive_antigravity(self):
-        """Interactive hooks missed filing checks and left wakes queued after the waiter started."""
+    def interactive_engine(self):
         os.environ.update(HOME=self.t, CLAUDE_CONFIG_DIR=self.t, CONVEYOR_FOREMAN_DIR=common.FD,
                           CLAUDE_PLUGIN_OPTION_boardAutoOpen="false")
         for key in ("CONVEYOR_FOREMAN_SESSION_PID", "CONVEYOR_CARD", "CONVEYOR_LANE"):
@@ -76,6 +75,54 @@ class Delivery(Base):
         engine = Path(self.t, "conveyor/versions", pin)
         engine.parent.mkdir(parents=True)
         engine.symlink_to(Path(common.FHERE).parents[1])
+        self.addCleanup(common_claim._waiter_stop, "")
+
+    def test_codex_outside(self):
+        """A global hook must never claim a session in a checkout without a pack."""
+        bridge = Path(common.FHERE).parents[1] / "hooks/codex-hook.sh"
+        payload = json.dumps({"session_id": "s1", "cwd": common.CONVEYOR_MAIN})
+        # Run the bridge directly so the launcher's pin check cannot mask a state write.
+        out = subprocess.check_output(["bash", bridge, "SessionStart"], input=payload, text=True,
+                                      env=dict(os.environ, CONVEYOR_FOREMAN_DIR=common.FD), timeout=10)
+        self.assertEqual(json.loads(out), {})
+        self.assertFalse(Path(common.FD).exists())
+
+    def test_interactive_codex(self):
+        """Codex lost claims, filing refusals and held wakes without a synchronous bridge."""
+        self.interactive_engine()
+        launcher, error = common_claim.codex_hook_launcher()
+        self.assertFalse(error)
+
+        # Only the installed command exercises stdin dispatch and the waiter's parent after the hook exits.
+        def hook(event, **fields):
+            payload = dict(session_id="s1", cwd=common.CONVEYOR_MAIN, transcript_path="", **fields)
+            return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
+                                                      cwd=self.t, text=True, timeout=30))
+
+        start_reply = hook("SessionStart")
+        self.assertNotIn("systemMessage", start_reply)
+        self.assertIn("Foreman", start_reply["hookSpecificOutput"]["additionalContext"])
+        claim = hook("UserPromptSubmit", prompt="Take on the Foreman role!")
+        self.assertIn("Foreman", claim["hookSpecificOutput"]["additionalContext"])
+        tool = {"tool_name": "Bash", "tool_input": {"command": "gh issue create --body text"}}
+        denial = hook("PreToolUse", **tool)["hookSpecificOutput"]
+        self.assertEqual(denial["permissionDecision"], "deny")
+        self.assertIn("--body", denial["permissionDecisionReason"])
+        self.assertEqual(common_claim._waiter_stop(""), 0)
+        self.assertEqual(hook("PostToolUse", **tool), {})
+        pid, _, parent, sid = Path(common.FD, "waiter.pid").read_text().splitlines()[0].split()
+        self.assertEqual((parent, sid), (str(os.getpid()), "s1"))
+        self.assertTrue(common_claim.waiter_matches(pid))
+        self.assertTrue(common.pending_put("wake up\n"))
+        self.assertEqual(hook("Stop", stop_hook_active=True), {})
+        self.assertEqual(hook("Stop", stop_hook_active=False), {"decision": "block", "reason": "wake up"})
+        self.assertEqual(hook("Stop", stop_hook_active=False), {})
+        self.assertTrue(common.pending_put("next prompt\n"))
+        self.assertIn("next prompt", hook("UserPromptSubmit", prompt="hello")["hookSpecificOutput"]["additionalContext"])
+
+    def test_interactive_antigravity(self):
+        """Interactive hooks missed filing checks and left wakes queued after the waiter started."""
+        self.interactive_engine()
         launcher, error = common_claim.agy_hook_launcher()
         self.assertFalse(error)
 
@@ -85,7 +132,6 @@ class Delivery(Base):
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
                                                       cwd=self.t, text=True, timeout=30))
 
-        self.addCleanup(common_claim._waiter_stop, "")
         self.assertIn("Foreman", hook("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"])
         self.assertEqual(hook("PreInvocation", invocationNum=1), {})
         self.assertIn("injectSteps", hook("PreInvocation", invocationNum=0, lastUserInput="Take on the Foreman role!"))
