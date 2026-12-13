@@ -14,17 +14,15 @@ const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opu
 const FAILED = { ...PLAN, state: 'failed', reason: 'exit 1' };
 const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.resolve(list) });
 // The page at query with the snapshot d, each project's plan list from plans ({repo: [records]}; none: no plan).
-// A POST to api/plans… (start, resume, stop) is kept in w.planPosts and answered 202 with a new plan's id. The
-// Rules has an open issue. Board has none, so a menu that reads the wrong part lists none.
+// A POST is answered 202 with a new plan's id.
 async function page(query, plans = {}, d = full(), talk) {
   d.panels.rules.data.modelSettings.builder.allowed.codex.push('gpt-6.2-sol');
-  d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
-  d.panels.board.data.open = null;
   const w = v2({ query }), fetch = w.fetch;
   w.plansReply = (url) => reply(plans[new URLSearchParams(url.split('?')[1]).get('repo')] || [])();
   if (talk) w.talkReply = () => ({ messages: talk });
   w.planPosts = [];
   w.fetch = (url, opt) => {
+    if (url === 'api/plans/issues?repo=sample') return Promise.resolve(reply({ issues: w.issues ?? ISSUES })());
     if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
     return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve('{"plan":"fedcba987654","run":1,"runId":"fedcba987654.1"}') });
@@ -134,13 +132,11 @@ test('on the live feed Plan waits for the steered project\'s Rules part, then sh
   assert.ok($(w, '.plan-resume'), 'b shows its own saved list');
 });
 
-// Bug it catches: Plan reading the Board part too (board in its reads), so on the live feed each steer asked for the
-// project's Overview part (GET part?tab=overview) for open issues that the Rules part it waits for already holds.
-test('on the live feed Plan asks for the steered project\'s Rules part alone, and lists its issues from it', async () => {
+test('on the live feed Plan asks only for Rules and loads issues for the steered project', async () => {
   const d = full(), r = d.panels.rules.data;
   d.panels.machine.data.repos = ['sample', 'b'];
   Object.assign(d.panels.board.data, { repos: ['sample', 'b'], others: {} });
-  const b = { ...JSON.parse(JSON.stringify(r)), repo: 'b', open: { count: 1, issues: [{ repo: 'b', issue: 7, title: 'Only in b', labels: [] }] } };
+  const b = { ...JSON.parse(JSON.stringify(r)), repo: 'b' };
   delete b.repos; delete b.others;
   r.repos = ['sample', 'b']; r.others = {};
   // No Needs you dock: it asks for the Overview part on every tab (app.alsoAsks), which would hide Plan's own ask.
@@ -153,8 +149,12 @@ test('on the live feed Plan asks for the steered project\'s Rules part alone, an
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle(); await settle();
   $(w, '#plan-new').click();
+  const fetch = w.fetch;
+  w.fetch = (url, opt) => url === 'api/plans/issues?repo=b'
+    ? Promise.resolve(reply({ issues: [{ number: 7, title: 'Only in b' }] })()) : fetch(url, opt);
   $(w, '#plan-src-issue').click();
-  assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Pick a record', '#7 Only in b']);
+  await settle();
+  assert.equal($(w, '#gh-list').textContent, '#7 Only in b');
   assert.deepEqual((w.partAsks || []).filter((u) => /[?&]repo=b&/.test(u)), ['part?repo=b&tab=rules'], 'no Overview part is asked for');
 });
 
@@ -389,60 +389,65 @@ test('Stage 1 draws no inline style, and a plan\'s text shows as text', async ()
   assert.ok(!p.querySelector('img') && p.textContent.includes('<img src=x>'));
   newPlan(w);
   $(w, '#plan-src-issue').click();
-  choose(w, '#plan-record', '#41');
+  await settle();
+  $(w, '[data-gh="3341"]').click();
   $(w, '#plan-src-prompt').click();
   $(w, '#plan-src-issue').click();
-  assert.equal($(w, '#plan-record').value, '', 'a new source starts with no record');
+  await settle();
+  assert.equal($(w, '#gh-loaded-box'), null, 'a new source starts with no record');
   assert.deepEqual(Array.from(p.querySelectorAll('[style]'), (e) => e.outerHTML.slice(0, 80)), []);
 });
 
 // A selected issue must survive navigation and count towards the brief limit.
 test('Back keeps the source and brief while Discard clears them without sending a plan', async () => {
-  const d = full(), w = await page('?tab=plan', {}, d);
-  d.panels.rules.data.open.issues = [{ issue: 81, title: 'Keep the queue filter' }];
-  next(w, d); await settle(); await settle();
-  for (const [key, label, record, brief] of [
-    ['prompt', 'New Idea', '', ''],
-    ['issue', 'Load GitHub Issue', '#81 Keep the queue filter', 'Plan GitHub issue #81: Keep the queue filter'],
-  ]) {
-    const b = $(w, '#plan-src-' + key);
-    assert.ok(b.textContent.includes(label));
-    b.click();
-    if (record) {
-      const options = [...$(w, '#plan-record').options];
-      for (const text of ['Pick a record', record]) choose(w, '#plan-record', options.find((o) => o.textContent === text).value);
-    }
-    assert.equal($(w, '#plan-brief').value, brief);
-    if (key === 'issue') {
-      // The source line alone can put an otherwise valid brief over the limit.
-      type(w, '#plan-brief', 'x'.repeat(19990));
-      assert.match($(w, '.plan-start').textContent, /20,014 \/ 20,000 characters/);
-    }
-  }
-  type(w, '#plan-brief', '🧰 fix');
+  const w = await page('?tab=plan');
+  w.issues = [{ number: 81, title: 'Keep the queue filter' }];
+  $(w, '#plan-src-issue').click();
+  await settle();
+  $(w, '[data-gh="81"]').click();
+  assert.equal($(w, '#gh-refine-note').value, '');
+  // The source line alone can put an otherwise valid brief over the limit.
+  type(w, '#gh-refine-note', 'x'.repeat(19990));
+  assert.match($(w, '.plan-start').textContent, /20,014 \/ 20,000 characters/);
+  type(w, '#gh-refine-note', '🧰 fix');
   const used = 'From GitHub issue #81:\n\n'.length + 5;
   assert.ok($(w, '.plan-start').textContent.includes(`${used} / 20,000 characters`));
   newPlan(w);
-  assert.equal($(w, '#plan-record').selectedOptions[0].textContent, '#81 Keep the queue filter');
-  assert.equal($(w, '#plan-brief').value, '🧰 fix');
+  assert.equal($(w, '#gh-sel-title').textContent, 'Keep the queue filter');
+  assert.equal($(w, '#gh-refine-note').value, '🧰 fix');
   $(w, '#plan-discard').click();
   $(w, '#plan-new').click();
   assert.equal($(w, '#plan-brief').value, '');
-  assert.equal($(w, '#plan-record'), null);
+  assert.equal($(w, '#composer-issue-pane'), null);
   assert.deepEqual(w.planPosts, []);
 });
 
-test('an issue pick fills the brief and Start Planning includes the issue number', async () => {
-  const w = await page('?tab=plan');
-  const options = () => Array.from($(w, '#plan-record').options, (o) => o.textContent);
-  $(w, '#plan-src-issue').click();
-  assert.equal($(w, '#plan-record').tagName, 'SELECT', 'the record is picked from a list, not typed');
-  assert.deepEqual(options(), ['Pick a record', '#41 Slow release note scan']);
-  choose(w, '#plan-record', '#41');
-  assert.equal($(w, '#plan-brief').value, 'Plan GitHub issue #41: Slow release note scan');
-  $(w, '#plan-start').click();
+test('Refine posts the reselected issue number after refresh, switching issues and Clear', async () => {
+  const w = await started();
+  const click = (text) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === text).click();
+  w.issues = [];
+  click('Load GitHub Issue');
+  await settle();
+  assert.match($(w, '#gh-list').textContent, /No open issues/);
+  w.issues = ISSUES;
+  click('Refresh Issues');
+  await settle();
+  const first = '#3341 area:board P1 Board: Surface stalled release checks in a digest strip';
+  click(first);
+  assert.equal($(w, '#gh-sel-body').textContent, ISSUES[0].body);
+  click('#3334 area:board area:engine Self-heals: show grouped batch preview before queueing');
+  assert.equal($(w, '#gh-sel-num').textContent, '#3334');
+  assert.equal($(w, '#gh-sel-title').textContent, ISSUES[1].title);
+  click('Clear');
+  assert.equal($(w, '#gh-loaded-box'), null);
+  assert.ok($(w, '#plan-start').disabled);
+  click(first);
+  click('Refine #3341 →');
   await settle(); await settle();
-  assert.equal(w.planPosts[0].body.message, 'From GitHub issue #41:\n\nPlan GitHub issue #41: Slow release note scan');
+  assert.equal(w.planPosts[0].url, 'api/plans');
+  assert.equal(w.planPosts[0].body.issue, 3341);
+  assert.ok(w.planPosts[0].body.message.trim());
+  assert.ok($(w, '.plan-decisions'));
 });
 
 // Bug it catches: Saved plans let the owner reach an older plan only by Run turn again, a paid run, and the workspace
@@ -492,7 +497,10 @@ test('Open opens an older plan in the workspace and sends nothing', async () => 
   assert.match($(w, '.plan-head').textContent, /Plan fedcba987654/, 'the read that holds it shows the new plan');
 });
 
-const ISSUES = [41, 42, 43].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, labels: [] }));
+const ISSUES = [
+  { number: 3341, title: 'Board: Surface stalled release checks in a digest strip', labels: [{ name: 'area:board' }, { name: 'P1' }], body: 'Show the failed checks.' },
+  { number: 3334, title: 'Self-heals: show grouped batch preview before queueing', labels: [{ name: 'area:board' }, { name: 'area:engine' }] },
+];
 // The page whose plan list holds the plan a start makes once the start is POSTed (the host's `plan list`, newest
 // first): REVIEWED, whose saved decision and mockup open stage 4.
 const REVIEWED = { ...PLAN, id: 'fedcba987654', seatsMax: 6, batchFresh: true, saved: { decision: true, mockup: true, review: false, filed: false } };
@@ -501,13 +509,15 @@ async function started() {
   w.fetch = (url, opt) => { if (opt && url === 'api/plans') plans.sample = [REVIEWED]; return post(url, opt); };
   return w;
 }
-test('Load GitHub Issue lists all open issues from the latest snapshot', async () => {
-  const d = full();
-  const w = await page('?tab=plan', {}, d);
-  d.panels.rules.data.open = { count: 3, issues: ISSUES };  // page() set one open issue; the next snapshot has 3
-  next(w, d); await settle();
+test('typing in issue search filters immediately and clearing it restores all open issues', async () => {
+  const w = await page('?tab=plan');
   $(w, '#plan-src-issue').click();
-  assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent).slice(1), ['#41 Issue 41', '#42 Issue 42', '#43 Issue 43']);
+  await settle();
+  type(w, '#gh-search', 'batch');
+  assert.equal($(w, '[data-gh="3341"]'), null);
+  assert.ok($(w, '[data-gh="3334"]'));
+  type(w, '#gh-search', '');
+  assert.equal(w.document.querySelectorAll('.gh-item').length, 2);
 });
 
 test('New plan must not send review seats', async () => {
@@ -557,9 +567,9 @@ test('Start Planning sends pasted and dropped images in order and leaves out the
   const click = (label) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === label).click();
   click('New Idea');
   click('Load GitHub Issue');
-  assert.ok($(w, '#plan-record'));
+  assert.ok($(w, '#composer-issue-pane'));
   click('New Idea');
-  assert.equal($(w, '#plan-record'), null);
+  assert.equal($(w, '#composer-issue-pane'), null);
   type(w, '#plan-brief', 'Show the queue');
   const file = (name) => new w.File([name], name, { type: 'image/png' });
   const input = $(w, '.shot-bar input');

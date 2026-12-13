@@ -365,18 +365,10 @@
     const usd = Number(t);
     return PLAN_USD.test(t) && usd >= PLAN_USD_MIN ? { usd } : { error: `A budget cap is a number of dollars from ${PLAN_USD_MIN}, up to 6 digits and 6 decimals, not ${t}.` };
   }
-  const RECORD_LABEL = 160;  // the most characters of a record's text in its menu entry
-  const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-  const text = (v) => (typeof v === 'string' ? v.trim() : '');
-  // Part data d's own record of project repo: d itself, or its others' entry (the Board and Rules parts); else null.
-  const partOf = (d, repo) => (obj(d) && d.repo === repo ? d : obj(d) && obj(d.others) && Object.prototype.hasOwnProperty.call(d.others, repo) ? obj(d.others[repo]) : null);
-  // The project's open issues, or null until Rules has read the list.
-  function planRecords(rules, repo) {
-    const b = partOf(rules, repo), op = b && obj(b.open), xs = op && Array.isArray(op.issues) ? op.issues : null;
-    return xs && xs.filter((x) => obj(x) && Number.isInteger(x.issue) && x.issue > 0).map((x) => {
-      const t = text(x.title), id = `#${x.issue}`, lead = text(x.lead);
-      return { id, label: cut(t ? `${id} ${t}` : id, RECORD_LABEL), brief: `${t ? `Plan GitHub issue ${id}: ${t}` : `Plan GitHub issue ${id}.`}${lead ? `\n\n${lead}` : ''}` };
-    });
+  function planRecords(issues, query = '') {
+    const q = query.trim().toLowerCase();
+    return issues.filter((x) => Number.isSafeInteger(x?.number) && x.number > 0 && x.number < 1e10 &&
+      typeof x.title === 'string' && `#${x.number} ${x.title}`.toLowerCase().includes(q));
   }
   // Plan's local choice lasts until the Board scope changes or the project leaves the host.
   function planProject(data, global, local) {
@@ -435,23 +427,24 @@
   function planStartText(d) {
     const src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
     const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
-    const message = src[2] && rec ? `From ${src[1]} ${rec}:\n\n${brief}` : brief;
+    const message = src[2] && rec ? (brief ? `From ${src[1]} ${rec}:\n\n${brief}` : `Refine ${src[1]} ${rec}.`) : brief;
     return { src, rec, brief, message, length: Array.from(message).length };
   }
   // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner, cap}), the planner's role:
-  // {body: {cli, model, effort, message, usd?}}, or {error} when the brief is blank, a source's record is not
+  // {body: {cli, model, effort, message, issue?, usd?}}, or {error} when an idea is blank, a source's record is not
   // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, the cap typed is no cap (planCap), or the
   // planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>. With no cap
   // typed, the body has no usd: the host's default cap holds.
   function planStartBody(draft, role) {
     const d = obj(draft) || {}, { src, rec, brief, message, length } = planStartText(d);
-    if (!brief) return { error: 'Write a brief before you start a plan.' };
-    if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
+    if (!src[2] && !brief) return { error: 'Write a brief before you start a plan.' };
+    if (src[2] && !/^#[1-9]\d{0,9}$/.test(rec)) return { error: `Name the ${src[1]} before you start a plan.` };
     const over = length - PLAN_MESSAGE_MAX;
     if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
     const cap = planCap(d.cap);
     if (cap.error) return cap;
     const got = planSeatSent(d.planner, role, 'Planner', 'start a plan');
+    if (!got.error && src[2]) got.seat.issue = Number(rec.slice(1));
     return got.error ? got : { body: Object.assign(got.seat, { message }, cap.usd === null ? {} : { usd: cap.usd }) };
   }
   // The brief and record of draft d once the server took the start that sent sent ({brief, record} as they were then):

@@ -4,7 +4,7 @@
   'use strict';
   const drafts = new Map();
   const reads = new Map();  // repo -> {list, failed, busy, again, at}: its plan list as last read
-  const fresh = { source: 'prompt', record: '', brief: '', planner: null };
+  const fresh = { source: 'prompt', record: '', brief: '', idea: '', issueQuery: '', issues: null, planner: null };
   const draftOf = (repo) => {
     if (!drafts.has(repo)) drafts.set(repo, { screen: 'list', sections: {}, open: null, wait: null, ...fresh, armed: null, note: null, busy: false, live: null, dec: {}, talk: {}, reseat: {} });
     return drafts.get(repo);

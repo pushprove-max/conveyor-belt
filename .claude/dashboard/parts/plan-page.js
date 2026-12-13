@@ -6,7 +6,7 @@
   const FAST_MS = 2000, SLOW_MS = 30000;  // the page's own timer reads it this often while something runs (CT_SHELL.planBusy), else
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
   const { draftOf, readOf, fresh } = window.PLAN_STATE;
-  let view = null;  // {el, ctx, repo, d, recs}: the page as drawn last, d the project's Rules part, recs its record menu's list in JSON
+  let view = null;
   const CT = () => window.CT_SHELL;
   const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the workspace shows
   const inFlight = (plan) => Boolean(plan?.live);
@@ -546,8 +546,24 @@
     return role && dr.planner;
   }
   const sourceOf = (dr) => CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];  // the draft's source
-  const recsOf = (dr) => dr.source === 'issue' ? CT().planRecords(view.d, view.repo) : null;
-  const recsKey = (dr) => JSON.stringify([view.repos, recsOf(dr)]);
+  async function loadIssues() {
+    const { repo } = view, dr = draftOf(repo);
+    const request = { loading: true };
+    dr.issues = request;
+    paint();
+    try {
+      const res = await window.fetch(`api/plans/issues?repo=${encodeURIComponent(repo)}`);
+      if (!res.ok) throw new Error((await res.text()).trim() || `The server answered ${res.status}.`);
+      const data = await res.json();
+      if (!Array.isArray(data?.issues)) throw new Error('Invalid issue list.');
+      request.rows = CT().planRecords(data.issues);
+    } catch (e) {
+      request.error = `Could not load issues. ${e.message}`;
+    }
+    if (dr.issues !== request) return;
+    request.loading = false;
+    if (dr.source === 'issue') redraw(repo);
+  }
   function plannerEl(h, ctx, dr, seat, id) {
     return window.PLAN_START.plannerEl(h, ctx, dr, seat, id, { role: roleOf(), view, select, paint });
   }
@@ -567,7 +583,7 @@
     if (id) followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : `plan-stage-${dr.sections[id]}`;
-    view.ctx.focusInto(document.getElementById(id ? tab : name === 'new' ? 'plan-brief' : 'plan-project'));
+    view.ctx.focusInto(document.getElementById(id ? tab : name === 'new' ? dr.source === 'issue' ? 'gh-search' : 'plan-brief' : 'plan-project'));
   }
   function work(h, ctx, plan, r) {
     const dr = draftOf(view.repo), right = h('div', 'onboard-work');
@@ -647,8 +663,8 @@
         }));
         studio.append(nav);
       }
-      form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, dr, seat, src: sourceOf(dr), recs: recsOf(dr),
-        blocked: !r.list || r.failed || r.readOnly, button, select, paint, edited, start, refresh: () => redraw(repo) }));
+      form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, dr, seat, src: sourceOf(dr), loadIssues,
+        blocked: !r.list || r.failed || r.readOnly, button, paint, edited, start, refresh: () => redraw(repo) }));
       if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
       studio.append(form);
       if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
@@ -669,7 +685,7 @@
       dr.open = null;
       dr.armed = null;
     }
-    view.recs = recsKey(dr);
+    view.drawnRepos = JSON.stringify(view.repos);
     const a = document.activeElement, was = el.contains(a) ? a.id : null;
     const caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
     const restoreIssues = window.PLAN_FILE.hold(el);
@@ -696,20 +712,20 @@
     const machine = host?.local ? 'local' : host?.name;
     const same = view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d;
     if (view && !same) draftOf(view.repo).armed = null;
-    const recs = same ? view.recs : null;
-    view = { el, ctx, repo, d, global, repos, machine, recs, choose: (name) => {
+    const drawnRepos = same ? view.drawnRepos : null;
+    view = { el, ctx, repo, d, global, repos, machine, drawnRepos, choose: (name) => {
       if (draftOf(repo).screen === 'new') Object.assign(draftOf(name), { screen: 'new', open: null, wait: null, armed: null });
       show(el, data, ctx, name);
     } };
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
   // again, or of a new Health part): the plan list is read again when it is READ_MS old, and the workspace drawn
-  // when the project or its list of open issues changes. Otherwise a field keeps its caret.
+  // when the project list changes. Otherwise a field keeps its caret.
   function show(el, data, ctx, choice) {
     const global = ctx.project(data)?.repo;
     if (!CT() || !global) return;
     setView(el, data, ctx, global, choice);
-    const { repo, d, recs: drawn } = view;
+    const { repo, d, drawnRepos: drawn } = view;
     if (!d) {
       const why = ctx.askRules(repo, Boolean(choice));
       el.replaceChildren(window.PLAN_LIST.picker(ctx.h, view, select),
@@ -719,7 +735,7 @@
     }
     load(repo);
     if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
-    if (!shows(el, repo) || recsKey(draftOf(repo)) !== drawn) paint();
+    if (!shows(el, repo) || JSON.stringify(view.repos) !== drawn) paint();
   }
   window.DASH_APP.panel({
     id: 'plan',

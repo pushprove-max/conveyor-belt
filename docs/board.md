@@ -752,8 +752,10 @@ Use the **Planner** menus to pick a CLI, then a model and an effort. The choices
 The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far and the cap.
 
 In **New Idea**, write what you want to build. To start from an open issue, click **Load GitHub Issue**.
-Pick an issue in **Pick a record**. The Board fills the brief with the title and the first paragraph of the issue.
-You can edit the brief. The limit is 20,000 characters including the source line.
+Search by number or title. **Refresh Issues** reads the open issues from GitHub again.
+Pick an issue to read its text. Click **Clear** to remove the selection.
+Add notes if needed, then click **Refine #3341 →** (for issue 3341) to open Decisions.
+The brief or notes can have up to 20,000 characters including the source line.
 
 Paste screenshots into the brief with **⌘V** or **Ctrl+V**, drop them on the form or click **+ Attach Image**.
 You can attach up to eight PNG, JPEG or WebP images of up to 5 MiB each. Click a thumbnail to enlarge it.

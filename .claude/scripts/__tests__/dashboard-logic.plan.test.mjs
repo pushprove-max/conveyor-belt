@@ -237,9 +237,9 @@ test('plan review: a round takes one accept', () => {
   assert.ok(RV.decideOf({ ...r, findings: [{ id: 'F1', disposition: null }, r.findings[1]] }, r.findings[1], 'accept').body, 'F1 reopened: F2 may be accepted in its place');
 });
 
-test("planRecords keeps the issue lead in the brief for a planner without GitHub access", () => {
-  const rules = { repo: 'b', open: { issues: [{ issue: 7, title: 'Slow scan', lead: ' Scan only new commits. ' }] } };
-  assert.equal(CT.planRecords(rules, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
+test('planRecords keeps the full issue body for preview even when only the title matches', () => {
+  const body = 'Scan only new commits.\n\nKeep the cache.';
+  assert.equal(CT.planRecords([{ number: 7, title: 'Slow scan', body }], 'slow')[0].body, body);
 });
 
 // Review follow-ups of 3217, F5. Bug it catches: a decision of the valid id `constructor` read the inherited function

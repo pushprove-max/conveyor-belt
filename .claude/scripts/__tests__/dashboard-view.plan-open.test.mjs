@@ -77,23 +77,25 @@ async function page(d = full(), talk = null) {
   await settle(); await settle();
   return w;
 }
-// Bug it catches: the record menu was drawn once for the project in view, so an issue closed (gone from the next
-// snapshot's Rules part) was still offered until another action drew the page again.
-test('a new snapshot redraws the record menu while Plan stays open, and keeps the brief typed', async () => {
+test('a snapshot cannot replace live issues or erase refinement notes while Plan stays open', async () => {
   const d = full();
-  d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
   const w = await page(d);
   $(w, '#plan-back').click();
   $(w, '#plan-new').click();
+  const fetch = w.fetch;
+  w.fetch = (url, opt) => url === 'api/plans/issues?repo=sample'
+    ? Promise.resolve(reply({ issues: [{ number: 41, title: 'Slow release note scan' }] })()) : fetch(url, opt);
   $(w, '#plan-src-issue').click();
-  const brief = $(w, '#plan-brief');
+  await settle();
+  $(w, '[data-gh="41"]').click();
+  const brief = $(w, '#gh-refine-note');
   brief.value = 'Half a brief'; brief.dispatchEvent(new w.Event('input', { bubbles: true }));
   const d2 = JSON.parse(JSON.stringify(d));
   d2.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 42, title: 'Flaky lock test', labels: [] }] };
   next(w, d2);
   await settle(); await settle();
-  assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Pick a record', '#42 Flaky lock test'], 'issue 41 closed, 42 opened');
-  assert.equal($(w, '#plan-brief').value, 'Half a brief');
+  assert.equal($(w, '#gh-list').textContent, '#41 Slow release note scan');
+  assert.equal($(w, '#gh-refine-note').value, 'Half a brief');
 });
 
 // ---- the plan list read again by the page itself ----

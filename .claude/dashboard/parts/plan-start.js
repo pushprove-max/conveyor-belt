@@ -32,22 +32,59 @@
     if (price && dr.screen === 'new') box.append(h('span', 'board-from plan-seat-price', price));
     return box;
   }
-  // Keep a picked issue marked if it leaves the open list.
-  function recordEl(h, api, src, recs) {
-    const { dr } = api;
-    if (!recs) return [h('p', 'board-from plan-record-none', `The Board has not read the ${src[2]} list of this project yet.`)];
-    if (!recs.length && !dr.record) return [h('p', 'board-from plan-record-none', `No ${src[2]} is listed for this project.`)];
-    const lab = h('label', 'plan-label', 'Select record'), kept = dr.record && !recs.some((x) => x.id === dr.record);
-    const s = api.select(h, 'plan-record', `${src[1]} record`, [['', 'Pick a record']].concat(recs.map((x) => [x.id, x.label]),
-      kept ? [[dr.record, `${dr.record} (no longer listed)`]] : []), dr.record);
-    lab.htmlFor = 'plan-record';
-    s.addEventListener('change', () => {
-      const rec = recs.find((x) => x.id === s.value);
-      dr.record = s.value;
-      if (rec) dr.brief = rec.brief;
-      dr.armed = null; dr.note = null; api.paint();
-    });
-    return [lab, s];
+  function pickIssue(api, record) {
+    if (record === api.dr.record) return;
+    api.dr.record = record;
+    api.dr.brief = '';
+    api.edited();
+    api.paint();
+  }
+  function issuePane(h, ctx, api, selected, brief, count) {
+    const { dr, button, loadIssues } = api, { rows = [], loading, error } = dr.issues;
+    const pane = h('div', 'gh-panel'), row = h('div', 'gh-search-row'), search = h('input'), list = h('div', 'gh-list');
+    pane.id = 'composer-issue-pane';
+    search.type = 'search';
+    search.id = 'gh-search';
+    search.placeholder = 'Filter open issues by #number or title (e.g. #3341, board, review)...';
+    search.setAttribute('aria-label', 'Search GitHub issues');
+    search.value = dr.issueQuery;
+    row.append(search, button(h, 'Refresh Issues', 'btn btn-sm', 'btn-gh-refresh', loading, loadIssues));
+    list.id = 'gh-list';
+    const fill = (el, text) => ctx.text.fill(el, text, '', new Set(), 'title');
+    const draw = () => {
+      list.replaceChildren();
+      for (const issue of CT().planRecords(rows, dr.issueQuery)) {
+        const id = `#${issue.number}`, active = issue === selected;
+        const item = button(h, '', active ? 'gh-item selected' : 'gh-item', 'gh-' + issue.number, false, () => pickIssue(api, id));
+        item.dataset.gh = issue.number;
+        item.setAttribute('aria-pressed', String(active));
+        const tags = h('div', 'gh-tags');
+        tags.append(h('span', 'issue-pill', id));
+        for (const label of Array.isArray(issue.labels) ? issue.labels : []) {
+          if (typeof label?.name === 'string') tags.append(' ', fill(h('span', 'gh-label'), label.name));
+        }
+        item.append(tags, ' ', fill(h('strong'), issue.title));
+        list.append(item);
+      }
+      if (!list.childElementCount) list.append(fill(h('p', 'board-from'), error ||
+        (loading ? 'Loading issues…' : rows.length ? 'No matching issues.' : 'No open issues.')));
+    };
+    search.addEventListener('input', () => { dr.issueQuery = search.value; draw(); });
+    draw();
+    pane.append(row, list);
+    if (!selected) return pane;
+    const box = h('div', 'gh-loaded-box'), head = h('div', 'gh-head'), name = h('div', 'gh-name');
+    const num = h('span', 'issue-pill', dr.record), title = fill(h('strong'), selected.title);
+    const body = fill(h('p'), typeof selected.body === 'string' ? selected.body : '');
+    box.id = 'gh-loaded-box';
+    num.id = 'gh-sel-num';
+    title.id = 'gh-sel-title';
+    body.id = 'gh-sel-body';
+    name.append(num, title);
+    head.append(name, button(h, 'Clear', 'btn btn-xs btn-quiet', 'btn-gh-clear', false, () => pickIssue(api, '')));
+    box.append(head, body, brief, count);
+    pane.append(box);
+    return pane;
   }
   function shotPicker(h, card, { dr, refresh }) {
     const shots = dr.shots;
@@ -137,9 +174,8 @@
     if (dr.shotError) strip.append(h('span', 'board-from', dr.shotError));
     return strip;
   }
-  function el(h, ctx, api) {
-    const { dr, src, seat } = api, card = h('section', 'plan-stage plan-start composer-card');
-    card.dataset.stage = '1';
+  function composerHead(h, api) {
+    const { dr, src } = api;
     const head = h('div', 'composer-head'), tabs = h('div', 'mode-seg');
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'New plan source');
@@ -147,38 +183,51 @@
       const active = key === src[0];
       const tab = api.button(h, label, active ? 'active' : '', 'plan-src-' + key, false, () => {
         if (active) return;
+        if (key === 'issue') dr.idea = dr.brief;
+        dr.brief = key === 'issue' ? '' : dr.idea;
         dr.record = '';
         dr.source = key;
         api.edited();
-        api.paint();
+        if (key === 'issue') api.loadIssues();
+        else api.paint();
       });
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(active));
       tabs.append(tab);
     }
     head.append(h('div', 'composer-title', '+ Start New Plan'), tabs);
-    card.append(head);
-    if (src[2]) card.append(...recordEl(h, api, src, api.recs));
+    return head;
+  }
+  function el(h, ctx, api) {
+    const { dr, src, seat } = api, card = h('section', 'plan-stage plan-start composer-card');
+    card.dataset.stage = '1';
+    card.append(composerHead(h, api));
+    const issue = src[0] === 'issue';
+    const selected = issue && dr.issues.rows?.find((x) => `#${x.number}` === dr.record);
     const brief = h('textarea', 'composer-textarea');
-    brief.id = 'plan-brief';
-    brief.setAttribute('aria-label', 'What should change?');
-    brief.placeholder = 'What do you want to build? Write it in plain English — or press ⌘V anywhere here to paste a screenshot...';
+    brief.id = issue ? 'gh-refine-note' : 'plan-brief';
+    brief.setAttribute('aria-label', issue ? 'Refinement notes' : 'What should change?');
+    brief.placeholder = issue ? 'Optional: what do you want to clarify, change, or refine in this GitHub issue? (⌘V pastes screenshots too)'
+      : 'What do you want to build? Write it in plain English — or press ⌘V anywhere here to paste a screenshot...';
     brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
     const count = h('small', 'board-from');
     const update = () => {
       const used = CT().planStartText(dr).length;
-      count.hidden = !used;
+      count.hidden = !used || (issue && !dr.brief);
       count.textContent = `${used.toLocaleString('en-US')} / ${brief.maxLength.toLocaleString('en-US')} characters`;
     };
     update();
     brief.addEventListener('input', () => { dr.brief = brief.value; update(); api.edited(); });
     const foot = h('div', 'composer-foot'), summary = h('div', 'shot-hint');
-    card.append(brief, count, screenshots(h, card, api));
+    if (issue) card.append(issuePane(h, ctx, api, selected, brief, count));
+    else card.append(brief, count);
+    card.append(screenshots(h, card, api));
     if (seat) summary.append(h('span', null, `Uses ${seat.cli} · ${seat.model} (${seat.effort})`));
     const n = dr.shots.length;
     if (n) summary.append(h('strong', 'shot-count', `· ${n} screenshot${n === 1 ? '' : 's'} attached`));
-    foot.append(summary, api.button(h, 'Start Planning →', 'btn btn-primary', 'plan-start',
-      api.blocked || dr.busy || dr.shots.some((shot) => !shot.src), api.start));
+    const label = selected ? `Refine ${dr.record} →` : 'Start Planning →';
+    foot.append(summary, api.button(h, label, 'btn btn-primary', 'plan-start',
+      (issue && !selected) || api.blocked || dr.busy || dr.shots.some((shot) => !shot.src), api.start));
     card.append(foot);
     return card;
   }

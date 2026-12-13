@@ -126,15 +126,15 @@ test('planArmedLive and planStartBody: a start is bound to the newest plan; a so
   const planner = CT.planSeatMove(ROLE, CT.planSeatOf(ROLE), { cli: 'opencode' });
   assert.match(CT.planStartBody({ source: 'issue', record: ' ', brief: 'x', planner }, ROLE).error, /Name the GitHub issue/);
   assert.deepEqual(plain(CT.planStartBody({ source: 'issue', record: '#12', brief: 'x', planner }, ROLE).body),
-    { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', message: 'From GitHub issue #12:\n\nx' });
+    { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', issue: 12, message: 'From GitHub issue #12:\n\nx' });
   // A cached custom model must not start a paid plan after it leaves the host roster.
   assert.match(CT.planStartBody({ brief: 'x', planner: { ...planner, model: 'prov/gone', other: true } }, ROLE).error, /listed model/);
 });
 
-test('planRecords lists only the selected project’s issues and distinguishes an unread list', () => {
-  const steered = { repo: 'a', open: { issues: [{ issue: 1, title: 'A one' }] }, others: { b: { repo: 'b', open: { issues: [{ issue: 7, title: ' B seven ' }, { issue: 'x' }] } } } };
-  assert.deepEqual(plain(CT.planRecords(steered, 'b')), [{ id: '#7', label: '#7 B seven', brief: 'Plan GitHub issue #7: B seven' }]);
-  assert.equal(CT.planRecords({}, 'b'), null);
+test('planRecords filters the live list by title or number without offering invalid issue links', () => {
+  const rows = [{ number: 12, title: 'Queue' }, { number: 7, title: 'Board' }, { number: '7', title: 'Board' }];
+  assert.deepEqual(plain(CT.planRecords(rows, ' BOARD ')), [rows[1]]);
+  assert.deepEqual(plain(CT.planRecords(rows, '#12')), [rows[0]]);
 });
 
 test('planProject never uses another project’s settings while waiting for Rules or after removal', () => {
