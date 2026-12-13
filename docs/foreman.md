@@ -935,7 +935,8 @@ shows the card under `FOREMAN HAS IT`, with the note and its age, in place of th
 `NEEDS YOU`. On the Board, the card shows the note and its age, marked `Foreman has it`, after the cards that wait
 for you, in Overview's Needs you panel. A card that waits for your answer to the
 Foreman's picker gets `foreman.sh note <card> --ask <the question>`: it stays under Needs you, with
-`waits for your answer` and the note. Only the Foreman's own session can write a note, and only on a card that is
+`waits for your answer` and the note. In Antigravity, run the command from a shell that the Foreman's session
+started. Only the Foreman's own session can write a note, and only on a card that is
 blocked: on a card that was retried, landed or was shut, the command fails and says so. It also fails on a card that
 waits for your yes (a visible change or a lint policy change), as Needs you shows that card already. A new note on the same card
 replaces the one before.
