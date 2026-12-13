@@ -757,11 +757,14 @@ idlerule() {
 }
 # No issue of IDLEOPEN waits to be picked, as the control record has it now.
 idlequeue() { upnext "$IDLEOPEN" 2>/dev/null | jq -e 'length == 0' > /dev/null; }
+idlecard() {
+  stdb ask lines cards | jq -rs 'map(select(.step == "landed")) | last // empty | "\(.card) \(.issue)"'
+}
 idleone() {
   local sha c n x
   sha=$(pushed) && [ -n "$sha" ] && jq -e --arg s "$sha" '.merged == null and .closed == null and (.merge.result == "refused" and .merge.sha == $s | not)' "$LANDPR" > /dev/null 2>&1 || return 0
   ! owed > /dev/null && ! checkheld || return 0
-  read -r c n < <(stdb ask lines cards 2>/dev/null | jq -rs 'map(select(.step == "landed")) | last // empty | "\(.card) \(.issue)"')
+  read -r c n < <(idlecard 2>/dev/null)
   [ -n "$c" ] || return 0
   x=$(prfetch) || { echo "conveyor: Merge PR idle: $x" >&2; return 1; }
   PUSHTESTED=$PUSHED.prtested pushtests "$c" "$n" "$sha" "$x" || return 1
@@ -816,20 +819,44 @@ atorigin() { # <sha>
 # The commit release-prep's suite runs on (commands/release-prep.sh), after the remote's branch and tags are fetched:
 # the remote's head of the pack's branch; with Land as pr and Merge PR release (prmergerule()), the head of LANDING
 # while a pull request from it is open and it holds a commit the branch lacks, as `release` merges that pull request
-# before it tags (one closed unmerged is not merged: the branch is released). Fails when the remote's branch, or then
-# the open pull request, cannot be read.
-relhead() {
-  local sha out
+# before it tags. Merge PR release falls back to the branch if it cannot fetch LANDING.
+# Only prep holds the release hold. With Land as pr and Merge PR idle, prep tries to merge first. With button,
+# the owner merges. In either mode, prep returns 1 on a read error or prints the stop line and returns 2 if
+# the branch still lacks landed commits.
+relhead() { # [prep]
+  local sha out rule n head count card c i rc=0
   git fetch -q "$REMOTE" "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 'refs/tags/v*:refs/tags/v*' < /dev/null \
-    && sha=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}") || return 1
-  [ "$(prmergerule 2>/dev/null)" = release ] && [ "$(landas 2>/dev/null)" = pr ] || { echo "$sha"; return 0; }
+    && sha=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}") \
+    || { echo "conveyor: release-prep: $REMOTE/$BRANCH could not be read; nothing run" >&2; return 1; }
+  rule=$(prmergerule 2>/dev/null) || rule=''
+  { [ "$rule" = release ] || [ "${1:-}" = prep ]; } && [ "$(landas 2>/dev/null)" = pr ] || { echo "$sha"; return 0; }
   out=$(landingprs) || { echo "conveyor: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
-  if [ "$(jq -r '.[0].number // ""' <<<"$out" 2>/dev/null)" != "" ] \
-    && git fetch -q "$REMOTE" "+refs/heads/$LANDING:refs/remotes/$REMOTE/$LANDING" < /dev/null 2>/dev/null \
-    && out=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$LANDING^{commit}") && ! git merge-base --is-ancestor "$out" "$sha"; then
-    sha=$out
+  n=$(jq -er 'if length == 0 then 0 else .[0].number | numbers end' <<<"$out") \
+    || { echo "conveyor: release-prep: the pull request number for $LANDING could not be read; nothing run" >&2; return 1; }
+  [ "$n" != 0 ] || { echo "$sha"; return 0; }
+  if [ "$rule" = release ]; then
+    if git fetch -q "$REMOTE" "+refs/heads/$LANDING:refs/remotes/$REMOTE/$LANDING" < /dev/null 2>/dev/null \
+      && out=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$LANDING^{commit}") && ! git merge-base --is-ancestor "$out" "$sha"; then
+      sha=$out
+    fi
+    echo "$sha"; return 0
   fi
-  echo "$sha"
+  head=$(remotefetch "$LANDING") \
+    || { echo "conveyor: release-prep: $REMOTE/$LANDING could not be read; nothing run" >&2; return 1; }
+  count=$(git rev-list --count "$sha..$head") \
+    || { echo "conveyor: release-prep: could not count the commits in pull request #$n; nothing run" >&2; return 1; }
+  [ "$count" != 0 ] || { echo "$sha"; return 0; }
+  if [ "$rule" = idle ]; then
+    if card=$(idlecard) && read -r c i <<<"$card" && idlenow \
+      && PUSHTESTED=$PUSHED.prtested pushtests "$c" "$i" "$head" "$sha" >&2 && idlenow; then
+      prmerge idle "$n" >&2 || rc=$?
+      if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && sha=$(prfetch) && git merge-base --is-ancestor "$head" "$sha"; then
+        echo "$sha"; return 0
+      fi
+    fi
+  fi
+  echo "conveyor: release-prep: the landing pull request #$n holds $count landed commits that $BRANCH on GitHub lacks; merge it (conveyor.sh pr merge) and run release-prep again" >&2
+  return 2
 }
 # The release hold (issue 1076): from the start of release-prep to the end of release, a release run holds RELHOLD
 # alone (relhold()), and while it does no card lands on main (land(), lib/claim.sh) and nothing is pushed (push(),

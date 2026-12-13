@@ -258,7 +258,20 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    output goes at the end of the release's last line and into the Foreman's report of the release. When the command
    fails, both say so, and the release stays made.
 
-With Land as `pr` and the rule Merge PR set to `release` ([Merge PR](configuration.md#merge-pr)), the cards wait in
+With Land as `pr` and [Merge PR](configuration.md#merge-pr) set to `idle` or `button`, step 4 tests the head of
+`main` on GitHub. The log gives the branch and commit ID. Before the suite, `release-prep` checks whether an open
+pull request from `conveyor/landing` holds commits that `main` lacks. If it cannot read the pull request or
+either branch, it names what it could not read and stops before the suite.
+
+- With `idle`, Conveyor runs the linked test files if the push check calls for them, then tries to merge the pull
+  request. It reads `main` from GitHub again and starts the suite only when `main` holds those commits.
+- With `button`, Conveyor leaves the merge to you.
+
+If the merge is refused or left to you, `release-prep` stops before the suite. It gives the pull request number,
+the number of commits missing from the default branch and the branch name. Run `conveyor.sh pr merge`, then run
+`conveyor.sh release-prep <version>` again.
+
+With Land as `pr` and the rule Merge PR set to `release`, the cards wait in
 the pull request from `conveyor/landing`. While that pull request is open, step 4 runs the suite on the head of
 `conveyor/landing`. When no pull request from it is open, step 4 runs the suite on `main` on GitHub. In step 5,
 while that pull request is open, the checkout must be on your local `main` branch, at the head of `conveyor/landing`,
@@ -362,8 +375,8 @@ version in the files of any project. With Merge PR `release`, step 5 also merges
 When `conveyor.sh release-run` runs the two commands, this is also true between them. Thus `main` does not move
 while the suite runs, and the release does not stop because `main` moved. Cards continue to build, get reviews and run
 their tests. A card that gets to its land step waits there, and the Board shows it as "waiting for the release". A
-branch that you land with `conveyor.sh land-branch` waits in the same way. Merge PR `idle` does not merge the pull
-request. On the Board, **Push now** and **Push anyway** push nothing and say that a release run is under way.
+branch that you land with `conveyor.sh land-branch` waits in the same way. With Merge PR `idle`, only
+`release-prep` can merge the pull request during the run. On the Board, **Push now** and **Push anyway** push nothing and say that a release run is under way.
 When **Push landed** finds the commit green, Conveyor does not push it, and the result gives the same reason. A run that starts while a card lands or a push runs waits until that card or push is done.
 
 When the run ends, the waiting cards land in their usual order. This is true when the release goes out, and also when

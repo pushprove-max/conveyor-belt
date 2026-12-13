@@ -92,6 +92,7 @@
 . "$HERE/lib/issues.sh" && . "$HERE/lib/pick.sh" && . "$HERE/lib/session.sh" || exit 1
 . "$HERE/lib/testrun.sh" || exit 1
 . "$HERE/lib/push.sh" || exit 1
+. "$HERE/lib/lane.sh" || exit 1 # offlanded() for the idle merge's queue check
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
@@ -593,9 +594,12 @@ releaseprep() { # <version>
   relother release-prep "$v" && rellock release-prep "$v" || return $? # relother: before the lock and its hold (a push under way); relstart() checks again
   relstart release-prep "$v" || return 1
   # The commit `release` releases is the remote's head of the branch, and the tags are the remote's; with Merge PR release, the head of LANDING (relhead(), lib/push.sh), which relfixes() (lib/fulltest.sh) reads too.
-  sha=$(relhead) || { echo "conveyor: release-prep: $REMOTE/$BRANCH could not be read; nothing run" >&2; return 1; }
-  [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ] \
-    || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
+  sha=$(relhead prep) || return 1
+  if [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ]; then
+    echo "conveyor: release-prep: the suite runs on $REMOTE/$BRANCH (${sha:0:12})"
+  else
+    echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
+  fi
   last=$(lasttag); out=$(relscan "$sha" "$last") && relrec --slurpfile w <(printf '%s' "$out") "$RELREV"' .patternWarnings = ($w[0] + {rev: rev(.patternWarnings.rev?)})' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run; on jq's input, not as an argument, whose size the system limits
   d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop (with rules.docsweeps on) or `heals docs` files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
   out=$(relstyle "$sha") || { echo "conveyor: release-prep: $out, so no draft is written and the suite is not run" >&2; return 1; } # release.notesStyle (lib/relstyle.sh): refused before the draft and the suite
