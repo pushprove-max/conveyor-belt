@@ -16,12 +16,19 @@ same_process_holder() {
   local pid spid owner
   read -r pid _ spid owner 2>/dev/null < "$FD/waiter.pid" || return 1
   [ -n "$owner" ] && [ "$owner" != "$sid" ] && [ "$spid" = "$CONVEYOR_FOREMAN_SESSION_PID" ] || return 1
+  if [ -n "${AGY_WORKER_PID:-}" ]; then
+    [ "$(cat "$FD/agy.pid" 2>/dev/null)" = "$AGY_WORKER_PID $owner" ] || return 1
+  fi
   waiter_matches "$pid" || return 1
 }
 
 check() (
   local pid owner parent relay script CODEX_BIN
   if foreman "$sid"; then
+    # Tabs share a host. Refresh the holder's worker after an idle restart.
+    if [ -n "${AGY_WORKER_PID:-}" ]; then
+      printf '%s %s\n' "$AGY_WORKER_PID" "$sid" > "$FD/agy.pid.$$" && mv -f "$FD/agy.pid.$$" "$FD/agy.pid"
+    fi
     if [ -f "${ORCA_CLI_COMMAND:-}" ] && [ -x "$ORCA_CLI_COMMAND" ] &&
       [ -n "${ORCA_AGENT_SESSION_ID:-}${ORCA_TERMINAL_HANDLE:-}" ]; then
       script=$here/../../hooks/orca-relay.sh
@@ -50,13 +57,17 @@ check() (
 )
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
 
-# A Stop waiter relays its own wakes. A held waiter leaves them for this hook.
+# A Stop waiter relays its own wakes. A held waiter leaves them here unless agy resumes.
 drain() (
   local pid owner name
   foreman "$sid" && [ -d "$PENDING" ] || return 0
   exec 9>>"$FD/claim.lock" && lockturn || return 0
   trap lockfree EXIT
   foreman "$sid" || return 0
+  # A background resume keeps its wakes pending until agy accepts them.
+  if [ -f "$FD/agy-send.lock" ]; then
+    exec 8>>"$FD/agy-send.lock" && flock -n 8 || return 0
+  fi
   if read -r pid _ _ owner 2>/dev/null < "$FD/waiter.pid" && [ "$owner" = "$sid" ] &&
     waiter_matches "$pid" && ! held "$pid"; then return 0; fi
   while IFS= read -r -d '' name; do

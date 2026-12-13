@@ -122,9 +122,10 @@
     if (journalError) return no(journalError);
     if (error || !list.length) return no('The plan has no batch the Board can read: store one as its decision batch.');
     if (filing || answer?.resolution) return continueGate(filing, answer, no);
-    if (!st.pre || st.pre.rev !== p.planRev) return no(`Run Preflight on rev ${p.planRev} first.`);
-    if (st.pre.key !== preKey(p)) return no(CHANGED);
-    if (!st.pre.ok) return no('The preflight refused the batch: fix it, then run Preflight again.');
+    const check = (why) => ({ ...no(why), preflight: true });
+    if (!st.pre || st.pre.rev !== p.planRev) return check(`File Held Issues runs Preflight on rev ${p.planRev} first.`);
+    if (st.pre.key !== preKey(p)) return check(CHANGED);
+    if (!st.pre.ok) return check('The preflight refused the batch: fix it, then run Preflight again.');
     const ask = list.find((x) => !['none', 'yes'].includes(visibleNeed(x, st.yes[x.at]).need));
     if (ask) return no(`Approve the visible change of ${ask.pos} first.`);
     return { ok: true, why: '', label, count: `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
@@ -537,7 +538,8 @@
       actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
         api.busy || !list.length || !p.batchFresh, api.update));
     }
-    if (!draft.primary) actions.append(api.button(h, filing ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file', api.busy || !g.ok, api.file));
+    if (!draft.primary) actions.append(api.button(h, filing ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file',
+      api.busy || !(g.ok || g.preflight), () => api.file(g.preflight)));
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     const planner = [p.cli, p.model].filter(Boolean).join(' · ');
     if (planner) title.append(fill(ctx, h('span', 'plan-credit'), `Planned with ${planner}${p.effort ? ' (' + p.effort + ')' : ''}`));

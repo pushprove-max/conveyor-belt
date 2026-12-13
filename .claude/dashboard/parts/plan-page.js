@@ -445,7 +445,7 @@
     const st = window.PLAN_FILE.stateOf(dr, p.id), rev = p.planRev, before = window.PLAN_FILE.preKey(p);
     dr.busy = true; dr.note = null;
     paint();
-    ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo })
+    return ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo })
       .then((res) => res.text().then((t) => {
         const text = String(t || '').trim() || `The server answered ${res.status}.`;
         st.pre = null;
@@ -456,7 +456,7 @@
           const kept = !r.failed && now === rev && key === before;
           if (kept) st.pre = { rev, key, ok: res.ok, text };
           else if (!r.failed && now === rev) st.pre = { rev };
-          if (kept) return;
+          if (kept) return res.ok && latest;
           const why = r.failed ? `The Board could not read the plans again, so it kept no answer of the preflight (${r.failed}).`
             : now === rev ? 'The plan or review changed while Preflight ran. Run it again.'
             : `The plan changed from rev ${rev} to rev ${now} while Preflight ran, so its answer is not kept: run it again.`;
@@ -551,13 +551,25 @@
         review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
         update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
         resolve: (body, label) => armOn('file', plan, label, body),
-        file: () => armOn('file', plan, plan.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${plan.id}`) });
+        file: async (check) => {
+          if (check) {
+            const latest = await preflight();
+            if (!latest || view?.repo !== repo || planOf(repo) !== latest || dr.sections[plan.id] !== 'document'
+              || latest.filing || inFlight(latest) || !window.PLAN_FILE.gate(latest, window.PLAN_FILE.stateOf(dr, plan.id)).ok) return;
+          }
+          armOn('file', plan, plan.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${plan.id}`);
+        } });
       body = [file];
       if (dr.reviewOpen) body.push(reviewDrawer(h, ctx, api));
     } else {
       readTalk(view.repo, plan);
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, busy, talk: dr.talk[plan.id]?.messages,
-        document: () => screen('work', plan.id, 'document'), run: more, pick: decide, custom: customize, turn, paint, go: (id) => {
+        document: () => {
+          screen('work', plan.id, 'document');
+          if (plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
+            send(view.repo, { act: 'draft', id: plan.id, body: { rev: plan.planRev } });
+          }
+        }, run: more, pick: decide, custom: customize, turn, paint, go: (id) => {
           window.PLAN_DEC.stateOf(dr, plan.id).active = id;
           paint();
           ctx.focusInto(document.getElementById('plan-question'));

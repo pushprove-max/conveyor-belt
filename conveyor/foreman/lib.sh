@@ -171,16 +171,48 @@ lockfree() { printf '%s\n' "$BASHPID $EPOCHREALTIME" > "$FD/claim.turn"; exec 9>
 # ended_line <line>: 0 for a waiter.log end line, "<time> <pid> ended: <why>" (waiter.sh's, or waiter_state's for a
 # waiter killed with no time to say why), as common_wake._ended reads it.
 ended_line() { case ${1#* * } in 'ended: '*) return 0 ;; esac; return 1; }
-# The session's process: the nearest process above this one that is no shell (the shim and the hook's command line
-# are), found once, by the hook, and passed on to the waiters it starts.
+# Orca can keep running after the last tab for a chat closes.
+agy_chat() {
+  [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ] && [ -n "${ORCA_AGENT_SESSION_ID:-}" ] &&
+    [ -f "${ORCA_CLI_COMMAND:-}" ] && [ -x "$ORCA_CLI_COMMAND" ]
+}
+agy_chat_closed() {
+  agy_chat || return 1
+  local reply
+  # A failed lookup is not evidence that the last tab closed.
+  reply=$(timeout -k 1 5 env -u ORCA_AGENT_SESSION_ID -u ORCA_AGENT_SESSION_SPAWN_TOKEN -u ORCA_STRUCTURED_SESSION \
+    "$ORCA_CLI_COMMAND" agent show "orca_session_id:$ORCA_AGENT_SESSION_ID" --json 2>/dev/null) || :
+  jq -e '(.ok == true and .result.places == []) or (.ok == false and .error.code == "agent_unknown")' \
+    <<<"$reply" >/dev/null 2>&1
+}
+# Skip the hook's shells. In a terminal the waiter must end when agy quits.
 session_pid() {
-  local p c
+  local p c host parent
+  AGY_WORKER_PID=
   [ -z "${CONVEYOR_FOREMAN_SESSION_PID:-}" ] || return 0
   # Skip the short-lived Python claim command when it starts the check.
   p=${CONVEYOR_CLAIM_PARENT:-$PPID}
   while [ "${p:-1}" -gt 1 ]; do
     c=$(ps -o comm= -p "$p" 2>/dev/null) || break
-    case ${c##*/} in bash | sh | dash | zsh | -bash | -sh | -zsh) p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') ;; *) break ;; esac
+    case ${c##*/} in
+      bash | sh | dash | zsh | -bash | -sh | -zsh) p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') ;;
+      agy)
+        [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ] || break
+        host=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+        [ "${host:-1}" -gt 1 ] || break
+        if ! agy_chat; then
+          # A terminal belongs to the shell, not to the conversation. Follow only a detached application host.
+          [ -z "${ORCA_TERMINAL_HANDLE:-}${ORCA_AGENT_SESSION_ID:-}" ] || break
+          parent=$(ps -o comm= -p "$host" 2>/dev/null) || break
+          case ${parent##*/} in *sh | nu) break ;; esac
+          case $(ps -o tty= -p "$p" 2>/dev/null | tr -d ' ') in '?' | '??') ;; *) break ;; esac
+        fi
+        # hooks/interactive.sh compares this worker across chats that share the same host.
+        export AGY_WORKER_PID=$p
+        p=$host
+        break ;;
+      *) break ;;
+    esac
   done
   export CONVEYOR_FOREMAN_SESSION_PID=${p:-1}
 }
