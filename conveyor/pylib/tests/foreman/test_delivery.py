@@ -295,6 +295,15 @@ fi
     def test_interactive_antigravity(self):
         """Interactive hooks missed filing checks and left wakes queued after the waiter started."""
         self.interactive_engine()
+        # stub: observe the detached resume without opening a real conversation.
+        cli = Path(self.t, "agy")
+        cli.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$HOME/args" && echo done > "$HOME/resume"\n')
+        cli.chmod(0o755)
+        os.environ["PATH"] = self.t + os.pathsep + os.environ["PATH"]
+        fifo = Path(self.t, "resume")
+        os.mkfifo(fifo)
+        resumed = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        self.addCleanup(os.close, resumed)
         launcher, error = common_claim.agy_hook_launcher()
         self.assertFalse(error)
 
@@ -326,14 +335,7 @@ fi
         pid, _, parent, sid = Path(common.FD, "waiter.pid").read_text().splitlines()[0].split()
         self.assertEqual((parent, sid), (str(os.getpid()), "s1"))
         self.assertTrue(common_claim.waiter_matches(pid))
-        stop = {"continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
-        self.assertTrue(common.pending_put("wake up\n"))
-        self.assertEqual(hook("Stop", continuationActive=True, terminationReason="NO_TOOL_CALL"), {"decision": ""})
-        self.assertEqual(hook("Stop", **stop), {"decision": "continue", "reason": "wake up"})
-        self.assertEqual(hook("Stop", **stop), {"decision": ""})
-        self.assertTrue(common.pending_put("next prompt\n"))
-        prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
-        self.assertIn("next prompt", prompt["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.check_antigravity_wakes(hook, resumed)
 
         # Without child metadata a second conversation could steal the role or get the Take-Over picker.
         started = Path(common.FD, "started")
@@ -373,6 +375,34 @@ fi
             Path(self.t, "sessions/30.json").write_text('{"sessionId":"other"}')
             self.assertEqual(note.main(args), 1, "nested Claude session must take precedence")
             ask.assert_called_once()
+
+    def check_antigravity_wakes(self, hook, resumed):
+        stop = {"continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
+        self.assertTrue(common.pending_put("wake up\n"))
+        self.assertEqual(hook("Stop", continuationActive=True, terminationReason="NO_TOOL_CALL"), {"decision": ""})
+        self.assertEqual(hook("Stop", **stop), {"decision": "continue", "reason": "wake up"})
+        self.assertEqual(hook("Stop", **stop), {"decision": ""})
+        # A held waiter used to need another prompt even after a clean Stop.
+        self.assertTrue(common.pending_put("idle wake\n"))
+        self.assertTrue(select.select([resumed], [], [], 6)[0], "no idle resume")
+        self.assertEqual(os.read(resumed, 4096), b"done\n")
+        self.assertEqual(Path(self.t, "args").read_text().splitlines(), ["--conversation", "s1", "--print", "idle wake"])
+        hook("PreInvocation", invocationNum=0, lastUserInput="hello")
+        # A picker inside a turn must leave delivery to the next hook.
+        hook("PreToolUse", toolCall={"name": "ask_user"})
+        self.assertTrue(common.pending_put("next prompt\n"))
+        self.assertFalse(select.select([resumed], [], [], 2)[0], "resumed during picker")
+        prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
+        self.assertIn("next prompt", prompt["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+        # A previous holder's idle waiter must not resume after a takeover.
+        self.assertEqual(hook("Stop", **stop), {"decision": ""})
+        Path(common.MARK).write_text("other\n")
+        self.assertTrue(common.pending_put("new holder\n"))
+        self.assertFalse(select.select([resumed], [], [], 2)[0], "resumed after takeover")
+        hook("PreToolUse", toolCall={"name": "ask_user"})
+        Path(common.MARK).write_text("s1\n")
+        self.assertEqual(hook("Stop", **stop), {"decision": "continue", "reason": "new holder"})
 
     def test_interactive_waiter_owns_delivery(self):
         """A synchronous Stop must not take the pending wake of a live non-held waiter."""

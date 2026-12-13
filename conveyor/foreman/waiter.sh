@@ -7,8 +7,9 @@
 # session. It never blocks a turn: a stop while it is alive passes.
 # The hook ends to deliver a wake, so before it exits it starts a waiter that listens while the turn it woke runs
 # (--held, on this waiter's own lock, so no other waiter can start between the two): its watchers run, and what they
-# find stays in pending. It cannot wake the session; the next stop takes over from it (stops it, then takes the lock)
+# find stays in pending during a turn. For Claude Code the next stop takes over from it (stops it, then takes the lock)
 # and delivers what is pending at once, so a wake seen during a turn reaches the session once that turn ends, once.
+# For interactive Antigravity the held waiter can resume the conversation between turns (agy_send).
 # --check is every other hook of the Foreman session (UserPromptSubmit, PostToolUse): when nothing holds waiter.lock
 # (the waiter died, or its hook was ended at its timeout) it starts a --held waiter; when a waiter runs it does
 # nothing. shim.sh ends that hook before this runs when it can tell at once that it has nothing to do (waitercheck),
@@ -410,6 +411,32 @@ notify_pending() {
   done 2>/dev/null < "$newest"
 }
 
+# Run outside the watcher loop. Keep claim.lock only through the launch, never through the turn.
+agy_send() {
+  local idle=$FD/agy-idle holder="$CONVEYOR_FOREMAN_SESSION_PID $SID" text child
+  local -a names
+  exec 9>>"$FD/claim.lock" && lockturn || return
+  trap lockfree EXIT
+  exec 8>>"$FD/agy-send.lock" && flock -n 8 || return
+  [ "$(marked)" = "$SID" ] && [ -f "$idle" ] && [ "$(<"$idle")" = "$holder" ] || return
+  pending_check
+  mapfile -d '' -t names < <(pending_run '' "$CHECKED")
+  (( ${#names[@]} )) || return
+  names=("${names[@]/#/"$PENDING/"}")
+  text=$(cat -- "${names[@]}") || return
+  [ -n "$text" ] && kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" && [ "$(marked)" = "$SID" ] &&
+    [ -f "$idle" ] && [ "$(<"$idle")" = "$holder" ] || return
+  CONVEYOR_AGY_RESUME=1 agy --conversation "$SID" --print "$text" 8>&- 9>&- &
+  child=$!
+  trap - EXIT
+  lockfree
+  if wait "$child"; then
+    rm -f -- "${names[@]}"
+  else
+    log "agy could not resume $SID; wake left pending"
+  fi
+}
+
 # The terminal keeps the held waiter's watchers across turns and reads pending itself.
 [ -z "$terminal" ] || MODE=--held
 [ "$MODE" = --held ] || ! deliver || { rm -f "$ACK"; handoff; exit 2; }
@@ -482,6 +509,10 @@ while :; do
   [ -z "$terminal" ] || terminal_ready
   if [ "$MODE" = --held ]; then
     left=$look
+    if [ -z "$terminal" ] && [ -f "$FD/agy-idle" ] &&
+      compgen -G "$PENDING/*.wake" >/dev/null; then
+      agy_send 7>&- </dev/null >/dev/null 2>&1 &
+    fi
   elif [ "$left" -le 0 ]; then
     echo "Renew: $((renew / 3600)) hours with nothing to report. When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures \"Findings that repeat\" and follow it; else no action needed. Reply: Idle" | pending_put
     deliver; why="$why (the renew)"; stop_all; handoff; exit 2
@@ -524,7 +555,7 @@ while :; do
       start "$w"
       continue
     fi
-    # A held waiter's watcher that put a wake is started again: the wake waits in pending for the next stop. It is
+    # A held waiter's watcher that put a wake is started again: the wake waits in pending for delivery. It is
     # told by its own exit (0: a watcher exits 0 once it put a wake), not by the count of pending wakes, which another
     # watcher's wake or one put before the start makes grow (R210). So is the watcher of a stop's waiter that exited 0
     # while a wake the freshness check took out is not yet set against an exit (PENDING_DROPPED): it put a wake, and did

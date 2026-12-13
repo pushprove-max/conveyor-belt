@@ -143,7 +143,9 @@ The terminal Foreman keeps its private OpenCode profile.
 For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
 `~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,
-check commands that file issues and deliver wakes on the next prompt or when the turn ends.
+check commands that file issues and deliver wakes. While the session is idle, Conveyor runs
+`agy --conversation <id> --print` to send the wake to the same conversation. During a turn or
+while you answer a picker, the wake waits for the turn to end or for your next prompt.
 Interactive Antigravity subagents leave the Foreman role with their parent session.
 The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
 

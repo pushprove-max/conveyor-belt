@@ -50,13 +50,17 @@ check() (
 )
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
 
-# A Stop waiter relays its own wakes. A held waiter leaves them for this hook.
+# A Stop waiter relays its own wakes. A held waiter leaves them here unless agy resumes.
 drain() (
   local pid owner name
   foreman "$sid" && [ -d "$PENDING" ] || return 0
   exec 9>>"$FD/claim.lock" && lockturn || return 0
   trap lockfree EXIT
   foreman "$sid" || return 0
+  # A background resume keeps its wakes pending until agy accepts them.
+  if [ -f "$FD/agy-send.lock" ]; then
+    exec 8>>"$FD/agy-send.lock" && flock -n 8 || return 0
+  fi
   if read -r pid _ _ owner 2>/dev/null < "$FD/waiter.pid" && [ "$owner" = "$sid" ] &&
     waiter_matches "$pid" && ! held "$pid"; then return 0; fi
   while IFS= read -r -d '' name; do
