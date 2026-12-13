@@ -337,8 +337,8 @@ Thirteen checks hold on every review:
 A problem outside the issue is one line `NEW CARD: what` and never holds the verdict. A step an operator must take,
 in order, for the change to work once deployed (a migration before the deploy, a new environment value, a flag) is
 no defect: write it as one line `ROLLOUT: <the action> | <what fails without it> | <file:line>`. It never holds the
-verdict, and a defect is always a finding, never a ROLLOUT line. Write no other line: any other
-line is read as a finding, except the two that end the review. Second to last line, exactly: `USER-VISIBLE: no`, or
+verdict, and a defect is always a finding, never a ROLLOUT line. Start the review without a `Status:` line or
+any other preamble. Write only the specified lines. Second to last line, exactly: `USER-VISIBLE: no`, or
 `USER-VISIBLE: yes: <one sentence: what a customer or staff member would see or do differently>`. Answer it from
 the change itself, whatever the issue says.<yes>
 Last line, exactly: `VERDICT: GO` or `VERDICT: NO-GO`.'
@@ -486,7 +486,7 @@ the change itself, whatever it touches.'
 # verdict, causes no fix round, is never filed or counted, and goes to the judge as no finding. It is kept on its own
 # (rollouts()). Only a line of exactly that shape is one (ROLLOUT, after the prefix): any other line that starts so is a finding.
 ROLLOUT='[^|]*[^|[:space:]][^|]* \| [^|]*[^|[:space:]][^|]* \| [^|[:space:]]+:[0-9]+[[:space:]]*$'
-NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|VERDICT|USER-VISIBLE|INHERITED):|^DONE-WHEN: D[0-9]+ holds[[:space:]]*$|^EARLIER: E[0-9]+ holds[[:space:]]*$|^ROLLOUT: '"$ROLLOUT"'|^[[:space:]]*$'
+NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|VERDICT|USER-VISIBLE|INHERITED):|^(Status|STATUS):[^[]*$|^DONE-WHEN: D[0-9]+ holds[[:space:]]*$|^EARLIER: E[0-9]+ holds[[:space:]]*$|^ROLLOUT: '"$ROLLOUT"'|^[[:space:]]*$'
 # The rollout actions a file names, as a JSON array of {action, fails, place} ([] when none): a review's ROLLOUT lines
 # (prefix ROLLOUT) or a card's `Rollout:` commit trailers (prefix Rollout, donewhen.sh trailerbrief()), each of the shape above.
 # They are steps in order: each is kept once, where it is first named, and never sorted (ROLLOUTONCE).

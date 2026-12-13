@@ -12,6 +12,27 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# Status prose used to invent a P1 and overturn GO. A severity tag must still hold the review.
+t_reviewstatus() {
+  setup '[]'
+  fx_in '
+    file=$ST/review
+    for line in "" "[P2] f:1 wrong value" "STATUS: [P2] f:1 wrong value"; do
+      printf "%s\n" "Status: I read the diff." "${line:-STATUS: Review complete.}" "VERDICT: GO" > "$file"
+      verdict "$file"
+      counts "$file"
+      findings "$file" | jq -r ".line"
+    done'
+  [ "$(cat "$T/$CASE/run.out")" = 'GO
+{"P0":0,"P1":0,"P2":0,"P3":0}
+NO-GO
+{"P0":0,"P1":0,"P2":1,"P3":0}
+[P2] f:1 wrong value
+NO-GO
+{"P0":0,"P1":0,"P2":1,"P3":0}
+STATUS: [P2] f:1 wrong value' ] || fail "wrong verdict, counts or findings after Status: $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs: the reviewer is not told what P0, P1, P2 and P3 mean (with no P3, it never reports a minor finding), so the same finding changes level between rounds; one
 # mistake in several places becomes several findings; a review says only that tests were not run; the card rules'
 # reply lines read as instructions to the reviewer; the lines about user-visible changes and the approved scope
@@ -90,8 +111,8 @@ t_reviewprompt() {
 A problem outside the issue is one line `NEW CARD: what` and never holds the verdict. A step an operator must take,
 in order, for the change to work once deployed (a migration before the deploy, a new environment value, a flag) is
 no defect: write it as one line `ROLLOUT: <the action> | <what fails without it> | <file:line>`. It never holds the
-verdict, and a defect is always a finding, never a ROLLOUT line. Write no other line: any other
-line is read as a finding, except the two that end the review. Second to last line, exactly: `USER-VISIBLE: no`, or
+verdict, and a defect is always a finding, never a ROLLOUT line. Start the review without a `Status:` line or
+any other preamble. Write only the specified lines. Second to last line, exactly: `USER-VISIBLE: no`, or
 `USER-VISIBLE: yes: <one sentence: what a customer or staff member would see or do differently>`. Answer it from
 the change itself, whatever the issue says. A line in the issue starting `Visible change approved:` is the
 owner's yes to such a change: the answer is still yes, and a condition in that line that the change does not meet
