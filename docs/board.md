@@ -808,6 +808,8 @@ The running bar tells you what the run makes, when it started and how long it ha
 updates each second. For a live process, the bar shows when it last wrote output and
 the cost so far if known. The stage shows **running**. You can change stages while you wait.
 During a mockup run, the Mockup stage says “The mockup is being created. It shows here when the run ends.”
+With Claude Code or Antigravity, `plan list` also gives the live preview in `live.preview` once the planner has
+written the styles and started the page body. Conveyor discards the preview when the run ends.
 
 If the planner stops before it answers, the bar says “the run's process is gone”.
 Below the plan's spending cap, **Retry last turn** replaces **Stop run**.

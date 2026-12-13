@@ -1,6 +1,28 @@
 # SPDX-License-Identifier: Apache-2.0
 PLANMOCKUPS=10           # the mockup versions a plan keeps (planmocksave())
 
+# Keep draining the CLI pipe even if the preview process exits early.
+planpreview() {
+  . "$HERE/commands/mockup.sh" || { cat; return; }
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.planpreview "$1" "$MOCKUP_MAX" || :
+  cat
+}
+
+# Run numbers are never reused. Check the record after finding each file.
+planpreviewclean() {
+  local f d n r pid ps
+  for f in "$ST"/plans/*/runs/*.preview.{html,json}*; do
+    [ -f "$f" ] || continue
+    d=${f%/runs/*}
+    n=${f##*/}
+    n=${n%%.*}
+    [[ ${f##*/} =~ ^[0-9]+\.preview\.(html|json)(\.[0-9]+)?$ ]] || continue
+    if r=$(jq -ce --argjson n "$n" 'select(.state == "running" and .run == $n)' "$d/plan.json" 2>/dev/null) &&
+      jqget "$r" pid pid pstart ps && p_alive "$pid" "$ps"; then continue; fi
+    rm -f "$f" || :
+  done
+}
+
 # Keep all parts of the answer after the last tool call. Earlier progress can itself mention HTML.
 planmocktext() {
   jq -Rnrj 'reduce inputs as $line ([];

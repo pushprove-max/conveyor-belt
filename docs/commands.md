@@ -1012,7 +1012,9 @@ Plans:
   to include Trash and read the revision for a restore.
   While a run or review is in progress, `live` gives its number (`run`), `kind` (`start`, `chat`, `mockup` or
   `review`) and start time (`startedAt`). `alive` is false if the runner has gone. `lastOutputAt` gives the last
-  write to the output file. `usd` gives the cost so far. Each is `null` until Conveyor can read it.
+  output from the planner, including partial mockup text. `usd` gives the cost so far. Each is `null` until Conveyor can read it.
+  Once Claude Code or Antigravity has drawn a mockup preview, `live.preview` gives its sequence number (`seq`),
+  SHA-256 hash (`sha256`), size (`bytes`) and time (`at`). A tool call clears the preview and sets `bytes` to 0.
   A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
   the first line of the first message you sent to the plan, 80 characters at most. If you rename the plan,

@@ -10,6 +10,81 @@
 # pl_setup: a main with no issue and the stand-in for the four CLIs.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 
+pl_delta() {
+  jq -cn --arg t "$2" --arg cli "$1" 'if $cli == "claude" then
+    {type:"stream_event", event:{type:"content_block_delta", delta:{type:"text_delta",text:$t}}}
+    else {event:"step_update",step_update:{step_type:"agent_response",text_delta:$t}} end'
+}
+
+# A saved page alone cannot show a torn snapshot or partial text counted a second time.
+pl_preview() {
+  local id d base fd seq doc first='<html><style>p{color:red}</style><body><p>'
+  doc="${first}one</p><p>two</p></body></html>"
+  pl_setup
+  id=$(loop plan start --cli "$1" --model "$2" --effort high "$STUB/pl-msg") || fail "start $1"
+  pl_wait "$id" 'done'
+  d=$ST/plans/$id
+  base=$d/runs/3.preview
+  ! grep -q -- --include-partial-messages "$STUB/pl-args" || fail "partials on a plain turn"
+  touch "$STUB/pl-read"
+  printf '<!-- From: a.txt -->\n%s' "$doc" > "$STUB/pl-answer"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "baseline"
+  pl_wait "$id" 'done'
+  grep -qF 'one <style> block first' "$STUB/pl-prompt" || fail "missing page order"
+  if [ "$1" = claude ]; then grep -q -- --include-partial-messages "$STUB/pl-args" || fail "no partials"; fi
+  mkfifo "$STUB/pl-stream"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "stream"
+  exec {fd}>"$STUB/pl-stream"
+  pl_delta "$1" "${first}one</p" >&"$fd"
+  for seq in 1 2; do
+    # Only the asynchronous writer knows when the descriptor is visible during the pause.
+    wait_until "jq -e '.seq == $seq' '$base.json' >/dev/null 2>&1" || fail "no preview $seq"
+    [ "$(cat "$base.html")" = "$first" ] || fail "unsafe preview $seq"
+    loop plan list | jq -e --slurpfile m "$base.json" '.[0].live |
+      .preview == ($m[0] | del(.run)) and $m[0].run == 3 and .lastOutputAt > "2001"' >/dev/null || fail "missing preview or stale output at $seq"
+    if [ "$seq" = 1 ]; then
+      # The next delta alone must refresh the bar even when the watcher gets no usage.
+      touch -t 200001010000 "$d/runs/3.out" || fail "age output"
+      first+='one</p><p>'
+      pl_delta "$1" '><p>two</p' >&"$fd"
+    fi
+  done
+  exec {fd}>&-
+  pl_wait "$id" 'done'
+  [ ! -e "$base.html" ] && [ ! -e "$base.json" ] && [ "$(cat "$d/artifacts/mockup/v2")" = "$doc" ] || fail "preview survived or replaced the answer"
+  jq -se 'def result($n): map(select(.run == $n and (.kind == "text" or .kind == "end")) | [.text,.usd]);
+    result(2) == result(3) and (result(3) | length > 1 and last[1] > 0)' "$d/events.jsonl" >/dev/null || fail "different text or cost"
+}
+t_planpreviewclaude() { pl_preview claude claude-sonnet-5-5; }
+t_planpreviewagy() { pl_preview antigravity gemini-4-neon; }
+
+# A tool invalidates progress immediately. Stop must also remove the empty descriptor and page.
+t_planpreviewstop() {
+  local id base fd
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "start"
+  pl_wait "$id" 'done'
+  base=$ST/plans/$id/runs/2.preview
+  mkfifo "$STUB/pl-stream"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "mockup"
+  exec {fd}>"$STUB/pl-stream"
+  # A tool after introductory prose must leave sequence 1 for the first drawable page.
+  pl_delta claude 'I will read the page first.' >&"$fd"
+  echo '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use"}}}' >&"$fd"
+  pl_delta claude '<html><style></style><body>' >&"$fd"
+  # Stop must land while the filter is still reading the CLI, after each rename.
+  wait_until "[ -s '$base.html' ] && [ -s '$base.json' ]" || fail "no preview"
+  jq -e '.seq == 1 and .bytes > 0' "$base.json" >/dev/null || fail "tool published before the page"
+  touch "$ST/plans/$id/runs/1.preview.html"
+  fx_in '. "$HERE/lib/planmock.sh" && planpreviewclean'
+  [ ! -e "$ST/plans/$id/runs/1.preview.html" ] && [ -s "$base.html" ] || fail "wrong orphan cleanup"
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}' >&"$fd"
+  wait_until "jq -e '.seq == 2 and .bytes == 0' '$base.json' >/dev/null 2>&1" && [ ! -s "$base.html" ] || fail "tool left a preview"
+  loop plan stop "$id" || fail "stop"
+  exec {fd}>&-
+  [ ! -e "$base.html" ] && [ ! -e "$base.json" ] || fail "stopped preview remains"
+}
+
 # A plausible page must not survive two attempts without a checkout read or a source comment.
 pl_refused() {
   local id

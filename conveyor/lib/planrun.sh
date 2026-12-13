@@ -29,10 +29,10 @@
 #                       {run, kind: note, time, level: error, text} for its decision blocks (plandecsave()),
 #                       {run, kind: end, time, state, reason, usd} (no usd on an event written before it was added). A
 #                       reader keeps the count of lines it has read as its cursor and reads on from there.
-#   <id>/runs/<n>.out   run n's CLI output as it came, and <n>.err its errors; <n>.cap when the run was cut at the
+#   <id>/runs/<n>.out   run n's CLI output less mockup deltas, and <n>.err its errors; <n>.cap when the run was cut at the
 #                       plan's cap (planwatch()); <n>.prompt its prompt from its start (plango()) until it ends;
 #                       <n>.cli the pid of its CLI and its start (planrun(), planclilive()); <n>.wt once its worktree
-#                       is made (planrun(), plangrounded()).
+#                       is made (planrun(), plangrounded()). A live mockup can have <n>.preview.html and <n>.preview.json.
 # A run reads only: it works in a detached worktree of main ($CARDS/plans/<id>.<n>) that no one may write, with the
 # CLI's read-only tools (planexec()), and is sent the whole talk each time, so no CLI resumes a session for it. A plan's
 # runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
@@ -62,7 +62,8 @@ PLANMOCKASK="Make the mockup from the plan's current decisions.
 3. Show the page as it is today with only the plan's change. Keep its layout, class names, colours, fonts and texts. Copy the styles it needs from the project's stylesheets into the page.
 4. Start with one comment <!-- From: <file>, <file> --> naming each file you copied from, relative to the checkout.
 5. For a new screen, start from the nearest existing page of the same product. Add , nearest page at the end of that comment.
-6. Return one HTML page with nothing before or after it."
+6. Return one HTML page with nothing before or after it.
+7. Put all styles in one <style> block first. Write the visible page from top to bottom, then hidden parts such as dialogs and menus last. Do not use a script to build the page."
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
 # The owner's message of a draft turn (`plan draft`, plancmd() and plango()), whose answer the engine saves as the plan
 # and its batch: the form of the answer. The rules of form that the filing's checks apply (pfdraftcheck(),
@@ -407,7 +408,7 @@ planbatchfresh() {
   x=$(plandraftof "$1") || return 1
   if [ "$x" = "$o" ]; then echo true; else echo false; fi
 }
-# <cli> <model> <effort> <worktree>: the CLI run read-only in the worktree, its prompt on stdin and its events on
+# <cli> <model> <effort> <worktree> [kind]: the CLI run read-only in the worktree, its prompt on stdin and its events on
 # stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this
 # subshell becomes, the leader of a process group with the CLI and all it starts. No run keeps a Claude transcript
 # (each is sent the whole talk). A Codex run keeps its session file, where its usage is read (rollout()): as it runs
@@ -415,12 +416,13 @@ planbatchfresh() {
 # seat's file is removed once it is priced, before another seat starts (prvgroup() of lib/planreview.sh). Bug: a seat
 # run with --ephemeral that timed out left no usage, so its spend had no price and the plan ran nothing more.
 planexec() {
-  local d a
+  local d a partial=()
+  if [ "${5:-}" = mockup ]; then partial=(--include-partial-messages); fi
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
   case $1 in
     claude) a=$(planacct) && a=${a%%$'\n'*} && d=$(acctenv "$a") || { echo "${d:-$a}" >&2; exit 1; }; claudedyn
       cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$PLANLIMIT" claude -p --model "$2" --effort "$3" --permission-mode default \
-        --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
+        --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${partial[@]}" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
       cd "$4" && codexargs && codexsb read-only && exec timeout --kill-after=30 "$PLANLIMIT" codex exec --json --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$d" \
         -c "model_reasoning_effort=\"$3\"" -c 'web_search="disabled"' - ;;
@@ -552,6 +554,7 @@ PLANNOSAVE="its answer could not be saved in the plan's folder"
 # state: the fifth argument when given (failed, from a runner whose worktree could not be made), else complete when
 # the plan holds 1 or more decisions (plandecnames()) after the answer is saved, else failed.
 planfinish() {
+  rm -f "$PLANS/$1/runs/$2.preview."{json,html} || :
   local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a rc usd gr
   r=$(<"$d/plan.json") && jq -e --argjson n "$n" '.state == "running" and .run == $n' <<<"$r" > /dev/null || return 0
   jqget "$r" cli cli model model effort effort || return 1
@@ -656,8 +659,13 @@ planrun() {
     # The mark goes in before the check, under no lock: a decision saved before the check is seen by it, and one
     # saved after it sees the mark (plangrounded()).
     : > "$d/runs/$n.wt" && planlocked "$id" plangrounded "$id" || :
-    exec {tx}> >(planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me"); txp=$!
-    ( planexec "$cli" "$model" "$effort" "$wt" ) < "$d/runs/$n.prompt" 1>&"$tx" 2>> "$d/runs/$n.err" & tp=$!
+    if [[ $5 = mockup && ( $cli = claude || $cli = antigravity ) ]]; then
+      exec {tx}> >(planpreview "$d/runs/$n" 2>> "$d/runs/$n.err" | planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me")
+    else
+      exec {tx}> >(planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me")
+    fi
+    txp=$!
+    ( planexec "$cli" "$model" "$effort" "$wt" "$5" ) < "$d/runs/$n.prompt" 1>&"$tx" 2>> "$d/runs/$n.err" & tp=$!
     printf '%s %s\n' "$tp" "$(p_started "$tp")" > "$d/runs/$n.cli"
     [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
     if [ -n "$stopped" ]; then trap '' TERM; kill -TERM -- "-$tp" "$tp" 2>/dev/null; wait "$tp" 2>/dev/null; rc=$?; fi
