@@ -3,7 +3,7 @@
 # the Foreman takes it without asking (and, for review-followup, the engine: followups(), lib/followups.sh). The
 # Foreman's watcher takes review-retry in its place (foreman/watch-conveyor.sh reviewretry()), and so does the engine's
 # loop while auto is on (lib/needsask.sh needsretry()). Each kind
-# is off until the owner turns it on: setup writes the list empty, and the Board's Rules tab turns a kind on or off
+# is off until the owner turns it on: setup writes the list empty, and the owner turns a kind on or off
 # (`conveyor.sh auto standing <kind> on|off`). The Foreman is told the kinds that are on, with their limits, at its
 # start (foreman.sh asks each of its records for `conveyor.sh auto standing`, on the host that has the record). Each act under a kind is one row of the
 # ruling log, source "standing", with its kind (standinglog); the Foreman then tells the owner in one line (a
@@ -12,7 +12,7 @@
 # Sourced by commands/auto.sh and lib/followups.sh, after lib/prompts.sh (packget), and by lib/views.sh for HELDIN and
 # automode alone. The Foreman's Python reads HELDIN from here (pylib/foreman/common_wake.py heldin).
 # Test seam: CONVEYOR_RULING_LOG (the ruling log).
-STANDING_KINDS=(asked-fix review-followup release-check fixed-block review-retry)
+STANDING_KINDS=(asked-fix review-followup release-check fixed-block review-retry shut-on-main first-test-retry)
 # How the decision of a card blocked by its review, after review-retry gave its issue back once, says so
 # (needsask(), lib/needsask.sh): auto decide leaves such a decision to the owner (commands/auto.sh). While auto is on
 # (full), the engine lands such a card before it is asked (needsland(), lib/needsask.sh).
@@ -135,6 +135,8 @@ EOF
       release-check) echo "- release-check: a check fails in a release the owner asked for (a false privacy hit, a red test file). File its fix cards as \`auto standing release-check how\` says, and release them. Then do what \`auto standing release-check how\` prints." ;;
       fixed-block) echo "- fixed-block: a landed fix removed a blocked card's cause. Add \`Depends on: #<fix>\` to its issue, then run \`retry <issue> --fresh\`." ;;
       review-retry) echo "- review-retry: a card blocked by its review (\"the fix for <finding> did not hold after <n> rounds\"). The watcher retries it once per issue and logs it: you take no step for it, log nothing and tell the owner nothing of it. On a wake for such a card, do what \`auto standing review-retry how\` prints." ;;
+      shut-on-main) echo "- shut-on-main: when Needs You says the change is already on main, run \`shut <card> --done\` for a split part so dependent parts can start. For any other card, run \`shut <card>\`." ;;
+      first-test-retry) echo '- first-test-retry: the first time tests block a card, run `gh-write issue comment <issue> --body "<failure>"`, then `retry <issue>` once. For a card without an issue, run `retry <card>` once. In either case, log the retry with `auto act first-test-retry "Retried <card> after <failure>"`.' ;;
     esac
   done
 }

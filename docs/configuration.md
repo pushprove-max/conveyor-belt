@@ -84,9 +84,9 @@ Some pack settings that this site names:
   fix you asked for is filed and queued at once), `review-followup` (a follow-up that only finishes or corrects the
   change of a card you approved is queued), `release-check` (a failed check in a release you asked for gets its fix
   cards, with the cards of failed test files bundled by area, then the release goes on), `fixed-block` (a card blocked by a cause that a landed fix removed waits on that
-  fix and is tried again) and `review-retry` (a card blocked by its review is tried again, one time for each issue, with no wake
-  of the Foreman). Setup writes the list empty, so each kind is off until you turn it on in the Rules tab
-  ([Foreman](foreman.md#standing-yes)).
+  fix and is tried again), `review-retry` (a card blocked by its review is tried again, one time for each issue, with no wake
+  of the Foreman), `shut-on-main` (shut a card whose change is already on main) and `first-test-retry` (log the failure and
+  retry once when tests first block a card). Each kind starts off. See [Standing yes](foreman.md#standing-yes).
 - `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. The loop runs it only while the control rule `rules.nightly` is on, and that rule is off by default ([The control record](#the-control-record)). `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the test-speed survey, `"weekly"` or `"monthly"` (`true` is `"monthly"`); unset or `false`, it is off.
   `test.firstSurvey`: whether setup filed a first test-speed survey. Setup asks for a survey only when you give
   `--survey`. Without it, setup files no survey. It keeps a saved answer, and writes `false` when there is none. Setup does not write `test.main` or `test.rules`,

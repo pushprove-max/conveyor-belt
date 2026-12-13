@@ -53,6 +53,27 @@ t_needsaskreadsboth() {
   [[ $q != *'blocked by its review again'* ]] || fail "a review-retry between needsask's two reads made card $c its own earlier block: $q"
 }
 
+# A missing standing kind can be refused, left out of the Foreman's rules or lost when another kind changes.
+t_needsstanding() {
+  setup '[]'
+  local out kind
+  for kind in shut-on-main first-test-retry; do
+    loop auto standing "$kind" on >/dev/null || fail "could not enable $kind"
+  done
+  out=$(loop auto standing) || fail "could not list standing rules"
+  # Plain shut strands dependent parts. A retry needs a separate comment command and the right target.
+  [[ $out == *'- shut-on-main:'*'`shut <card> --done`'*'`shut <card>`'* ]] || fail "wrong split or ordinary shut: $out"
+  # Retry ends a card note, so the ruling log must keep the failure even without an issue.
+  [[ $out == *'- first-test-retry:'*'`gh-write issue comment <issue> --body "<failure>"`'*'`retry <issue>`'* \
+    && $out == *'`retry <card>`'*'`auto act first-test-retry "Retried <card> after <failure>"`'* ]] || fail "missing comment, retry or failure log: $out"
+  loop auto standing shut-on-main off >/dev/null || fail "could not disable shut-on-main"
+  out=$(loop auto standing) || fail "could not list remaining rules"
+  [[ $out != *'- shut-on-main:'* && $out == *'- first-test-retry:'* ]] || fail "wrong remaining rules: $out"
+  loop auto standing first-test-retry off >/dev/null || fail "could not disable first-test-retry"
+  out=$(loop auto standing) || fail "could not list disabled rules"
+  [ -z "$out" ] || fail "rules still on: $out"
+}
+
 # Self-heals entry h499bc4b1b477. Bug it catches: the rest of the review-retry rule told the Foreman to log a retry with
 # a bare `auto act review-retry`, which auto refuses (it names no <what>), while the rule says to log nothing.
 t_reviewretryhow() {

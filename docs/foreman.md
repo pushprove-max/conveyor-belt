@@ -1175,8 +1175,9 @@ asks the host about the record over ssh. Open decisions for that record come fro
 ## Standing yes
 
 Some routine steps get the same yes from you each time. You can give that yes once, kind by kind. The Foreman then
-takes those steps without asking. Each kind is off until you turn it on in the Rules tab of the Board ("... without
-asking"). The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt:auto` is on or off.
+takes those steps without asking. Each kind starts off. Run `conveyor.sh auto standing <kind> on` to turn one on
+or replace `on` with `off` to turn it off. You can also use the Board for kinds shown in the Rules tab.
+The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt:auto` is on or off.
 
 - `asked-fix`: you report a problem or ask for a fix. The Foreman files the issue and queues it at once.
 - `review-followup`: the review of a card you approved files a follow-up. The Foreman queues the follow-up when it
@@ -1212,6 +1213,10 @@ asking"). The pack keeps the list as `auto.standing`. A kind works whether `/con
   Board refuses an answer to that decision, also while it still shows the question. A review block of another form,
   such as "review <n> is NO-GO with no finding to fix", is not one that `review-retry` acts on. It gets the usual
   decision, and auto can answer it with a retry.
+- `shut-on-main`: when Needs You says a change is already on main, the Foreman shuts the card. For a split part,
+  it uses `shut <card> --done` so the parts that depend on it can start.
+- `first-test-retry`: the first time tests block a card, the Foreman retries it once and records the failure in the
+  ruling log. If the card has an issue, the Foreman also comments on it before the retry.
 
 Some steps always go to you, whatever kinds are on: new engine behaviour that you did not ask for, a design choice, a
 release that you did not ask for, and anything that `auto.reserved` holds.
