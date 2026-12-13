@@ -360,7 +360,7 @@ test('All Plans keeps phone padding and Decisions highlights the saved column an
     assert.ok(parseFloat(css(`#plan-${id}`).minHeight) >= 44, id);
   }
   $(w, '#plan-stage-2').click();
-  $(w, '#plan-dec-compare').click();
+  assert.ok($(w, '.compare-wrap'));
   const row = w.getComputedStyle($(w, '#plan-clear').parentElement);
   const chosen = css('.cmp-table td');
   assert.deepEqual(padding, ['10px', '10px', '10px']);
@@ -379,17 +379,17 @@ test('long names and four choices wrap without losing the comparison, note or re
     { id: 'C', name: 'Beside the count', summary: 'Shows why the count changed.', cons: 'Wraps on a phone.' },
     { id: 'D', name: 'Below the list', summary: 'Keeps the header short.', cons: 'Needs a scroll.' },
   ];
-  const second = { id: 'D2', title: 'Where should Clear filter go?', chosen: 'B', options };
+  const second = { id: 'D2', title: 'Where should Clear filter go?', chosen: 'B', options, comparison: [['Tradeoff', ...options.map((o) => o.cons)]] };
   const p = { ...PLAN, name: 'W'.repeat(80), saved: { ...SAVED, decision: true }, decisionNames: ['D1', 'D2'],
     decisions: [{ ...DECIDED.decisions[0], id: 'D1' }, second] };
   const w = await onPlan([p], TALK), style = w.document.createElement('style'), fetch = w.fetch;
   w.document.head.append(style);
   const click = (sel, label) => {
     const b = $(w, sel);
-    assert.equal(b.textContent.trim(), label);
+    assert.equal((b.closest('.opt-card') || b).textContent.trim(), label);
     b.focus(); b.click();
   };
-  const labels = options.map((o) => `${o.id} · ${o.name} ${o.summary} ${o.cons}`);
+  const labels = options.map((o) => `Option ${o.id} ${o.name} ${o.summary} Watch out for ${o.cons}`);
   const posts = [];
   w.fetch = (url, opt) => {
     if (!opt || url !== `api/plans/${p.id}/pick`) return fetch(url, opt);
@@ -422,26 +422,25 @@ test('long names and four choices wrap without losing the comparison, note or re
     assert.equal($(w, '.plan-head .plan-title').textContent, p.name);
     assert.equal(css('.plan-head .plan-title').overflowWrap, 'anywhere');
     if (width < 960) assert.equal(css('#plan-back').minHeight, '44px');
-    click('#plan-dec-1', 'D1 · A');
+    click('#plan-dec-1', '✓ Store');
     assert.equal($(w, '#plan-question').textContent, 'Store');
-    click('#plan-dec-2', `D2 · ${second.chosen}`);
+    click('#plan-dec-2', `✓ ${second.title}`);
     assert.equal($(w, '#plan-question').textContent, second.title);
     await pick(`#plan-opt-${choice}`, labels[options.findIndex((o) => o.id === choice)]);
     assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (b) => b.textContent.trim()),
-      labels.map((label, i) => label + (options[i].id === choice ? ' ✓ Saved' : '')));
+      labels.map((label, i) => options[i].id === choice ? label.replace(options[i].name, options[i].name + ' Chosen') : label));
     assert.equal(css('.opt-card').whiteSpace, 'normal');
     assert.equal(css('.plan-studio').overflowWrap, 'anywhere');
   }
-  await pick('#plan-opt-C', labels[2] + ' ✓ Saved');
-  click('#plan-dec-compare', 'Compare options');
-  const comparison = () => $(w, '#plan-dec-compare').parentElement;
-  assert.match(comparison().textContent, /Tradeoff · Wraps on a phone\./);
+  await pick('#plan-opt-C', labels[2].replace(options[2].name, options[2].name + ' Chosen'));
+  const comparison = () => $(w, '.compare-wrap');
+  assert.match(comparison().textContent, /Wraps on a phone\./);
   comparison().scrollLeft = 35;
   const note = $(w, '#plan-dec-custom');
   note.focus(); note.value = 'Keep it visible.'; note.setSelectionRange(2, 6);
   note.dispatchEvent(new w.Event('input', { bubbles: true }));
   advance(w, 30000); await settle(); await settle();
-  assert.ok(comparison().open);
+  assert.equal(comparison().querySelector('td.chosen-cell').textContent, options[2].cons);
   assert.equal(comparison().scrollLeft, 35);
   const kept = w.document.activeElement;
   assert.deepEqual([kept.id, kept.value, kept.selectionStart, kept.selectionEnd], ['plan-dec-custom', 'Keep it visible.', 2, 6]);
@@ -453,7 +452,7 @@ test('long names and four choices wrap without losing the comparison, note or re
   assert.ok($(w, '#plan-document-view'));
   $(w, '#plan-stage-2').click();
   await pick('#plan-clear', 'Clear pick');
-  assert.equal($(w, '.opt-card[aria-pressed="true"]'), null);
+  assert.equal($(w, '.opt-card button[aria-pressed="true"]'), null);
   assert.deepEqual(posts, [['D2', 'C'], ['D2', 'D'], ['D2', 'C'], ['D2', 'none']]);
 });
 
@@ -517,10 +516,10 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
   await settle(); await settle();
   assert.equal($(w, '.plan-head .plan-title').textContent, title + ' (copy)');
   assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'page');
-  assert.match($(w, '#plan-dec-2').textContent, /D2 .* A$/);
+  assert.match($(w, '#plan-dec-2').textContent, /✓ Where should Clear filter go/);
   $(w, '#plan-dec-2').click();
   assert.match($(w, '.plan-dec-main').textContent, /Where should Clear filter go/);
-  assert.match($(w, '#plan-opt-A').textContent, /Above the list.*The active filter stays visible.*Uses one row.*Recommended/);
+  assert.match($(w, '#plan-opt-A').closest('.opt-card').textContent, /Above the list.*Recommended.*The active filter stays visible.*Uses one row/);
   $(w, '#plan-opt-A').click();
   await settle(); await settle();
   assert.equal($(w, '#plan-opt-A').getAttribute('aria-pressed'), 'true');
@@ -733,13 +732,13 @@ test('Saved plans sorts independently of feed order, preserves ID input and clea
 test('stage 2 shows the category chip, revisit and open rows, the cost of More options', async () => {
   const w = await onPlan([DECIDED], TALK);
   $(w, '#plan-stage-2').click(); await settle();
-  const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail li'), (li) => li.textContent);
-  assert.deepEqual(Array.from(sec.querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
-  assert.deepEqual(rows, ['! D-01 · Data revisit', 'D-02 · Open']);
-  assert.equal($(w, '#plan-more').textContent, 'More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
+  const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail button'), (li) => li.textContent);
+  assert.deepEqual(Array.from(sec.querySelectorAll('.cat-pill'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
+  assert.deepEqual(rows, ['! revisit Store', '2 Pager']);
+  assert.equal($(w, '#plan-more').title, 'More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
   $(w, '#plan-dec-2').click();
-  assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Layout']);
+  assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.cat-pill'), (c) => c.textContent), ['Layout']);
   $(w, '#plan-more').click();
-  assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-02/);
+  assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 4 more visual options of D-02/);
   $(w, '#plan-cancel').click();
 });

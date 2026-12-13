@@ -818,25 +818,23 @@ While you can see the Plan page, it reads the plan list again by itself. It read
 plan, a review or a filing runs, and every 30 seconds when nothing runs. It also reads the list when a run ends, so
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
 
-In **Decisions**, each question shows its ID and the saved letter or **Open**.
+In **Decisions**, click a question to open it. A check mark means you picked an option.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
-It does not count as decided. **Next open decision** skips saved answers and goes back to earlier gaps.
+It does not count as decided. **Next Decision →** opens the next question. On the last question, **View Plan →** opens the plan.
 Each question has 2 to 8 option cards. A card can show a preview, when the option works well and what to watch for.
-Open **Compare options** to see the benefits, tradeoffs and any comparison
-table. On a narrow window the cards are in one column. Click a card, or press `Alt+1` to `Alt+8`, to pick an option. The keys use the place of the
+**How They Compare** shows the comparison rows the planner supplied. On a narrow window the cards are in one column.
+Click a card or its letter in the bottom bar, or press `Alt+1` to `Alt+8`, to pick an option. The keys use the place of the
 key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
 open over the page. The Board keeps each pick on the plan at once, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
-shows **✓ Saved** and the table highlights the saved column in bold. **Clear pick** removes the pick.
-On narrow screens the buttons wrap to the next line.
-**Compare options** stays open when the Board reads
-the same question again. Use **All Plans** above the sections to return to the list.
+shows **Chosen** and the table highlights the saved column in bold. **Clear pick** removes the pick.
+On narrow screens the buttons wrap to the next line. Use **All Plans** above the sections to return to the list.
 If the plan changed after the Board read it, the host refuses the pick. The bar shows the reason.
-A changed pick needs a fresh draft and review. Type up to 800 characters in the field below each choice.
+A changed pick needs a fresh draft and review. Type up to 800 characters in the bottom bar. Click **Apply** and confirm to send that change to the planner.
 Picks and unsent notes cost nothing. When all decisions have a pick, **Send choices** asks you to confirm
 a paid message with the choices and notes. If the Board cannot read the plans after a pick, wait for a
-successful read before you send. **More options** asks the planner for 2 more options after you confirm.
-It shows the mean cost of the plan's runs so far when a run has a price. The planner gives each
+successful read before you send. **+ 4 More** asks for four more visual options after you confirm, up to eight in all.
+Point to the button to see the mean cost of the plan's runs so far when a run has a price. The planner gives each
 decision as a decision block in its answer. When the turn ends, the engine saves each block that it can read as a decision of the plan
 (`conveyor.sh plan step`), and the next read of the plans shows it here. The engine does not save a block that is too
 long, not of the correct form, or over the limit of blocks in one turn or of decisions in one plan.

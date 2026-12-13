@@ -274,12 +274,11 @@ test('PLAN_DEC: pickOf() gives the pick route\'s body under the saved name and p
   assert.match(D.pickOf({ ...p, decisionNames: undefined }, 'D-01', 'B').cannot, /no saved name .*Pick it with `conveyor\.sh plan pick`/);
 });
 
-// A gap before the active question was unreachable from the last question.
-test('Next open decision wraps past saved picks and includes revisit', () => {
-  const D = rvCtx.window.PLAN_DEC, list = [{ id: 'a', chosen: 'A' }, { id: 'b' }, { id: 'c', chosen: 'B' }];
-  assert.equal(D.nextOpen(list, list[2], new Set()), list[1]);
-  assert.equal(D.nextOpen(list, list[2], new Set(['a'])), list[0]);
-  assert.equal(D.nextOpen(list, list[1], new Set()), undefined);
+test('Next Decision includes saved questions and stops at the Plan instead of wrapping', () => {
+  const D = rvCtx.window.PLAN_DEC, list = [{ id: 'a' }, { id: 'b', chosen: 'A' }, { id: 'c', chosen: 'B' }];
+  assert.equal(D.nextOf(list, list[0]), list[1]);
+  assert.equal(D.nextOf(list, list[1]), list[2]);
+  assert.equal(D.nextOf(list, list[2]), undefined);
 });
 
 // Stage 5's rules (parts/plan-file.js, window.PLAN_FILE), loaded on their own: they reach no page until el() draws.
