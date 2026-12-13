@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# <id> <run> <answer> <usd of the run, JSON> <last issue number>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
+# jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup
+# name the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
+# decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
+# of, the artifacts as the turn started) in the record and the answer in the talk, with that usd. Its decision blocks and any page are
+# not saved. Exit 3, with the reason printed and nothing saved (no talk line either, so `plan resume` runs the draft
+# again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON,
+# pfbatch() refuses the batch, or a check of the filing refuses the plan and batch, with the reason a preflight gives
+# (pfdraftcheck(), commands/plan-file.sh). The caller holds the plan's lock.
+plandraftsave() {
+  local d=$PLANS/$1 m x v o b p why rc
+  m=$(planmarked "$3") || return 1
+  o=$(jq -r '.draftFrom.of // ""' "$d/plan.json") && v=$(jq -r '.draftFrom.mockup // ""' "$d/plan.json") || return 1
+  [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 3; }
+  x=$(jq -Rsc --arg v "$v" "$PLANDECJQ"'def one($w): fenceblocks($w) | if length == 0 then {why: "the answer has no \($w) block"}
+      elif length > 1 then {why: "the answer has \(length) \($w) blocks, not one"}
+      elif .[0] == null then {why: "its \($w) block has no closing line of three backticks"} else {t: .[0]} end;
+    one("plan") as $p | one("issues") as $i
+    | if $p.why != null then $p elif $i.why != null then $i elif ($p.t | test("\\S") | not) then {why: "its plan block is empty"}
+      else (try {v: ($i.t | fromjson)} catch {why: "its issues block is not JSON"}) as $j
+        | if $j.why != null then $j
+          else {plan: $p.t, batch: {plan: "plan", mockup: (if $v == "" then null else $v end), issues: $j.v}} end end' <<<"$m") \
+    && why=$(jq -r '.why // empty' <<<"$x") || return 1
+  [ -z "$why" ] || { printf '%s\n' "$why"; return 3; }
+  b=$(jq -c .batch <<<"$x") || return 1
+  b=$(pfbatch <(printf '%s\n' "$b")) || b=''
+  [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
+  p=$(jq -r .plan <<<"$x") || return 1
+  why=$(pfdraftcheck "$1" "$p" "$b" "$5") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
+  prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
+    && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl"
+}
+# <id>: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
+# decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).
+plandraftof() {
+  local m
+  m=$(prvmanifest "$PLANS/$1/artifacts") && m=$(jq -c 'map(select(.artifact | IN("decision/batch", "decision/plan") | not))' <<<"$m") && p_sha256 <<<"$m"
+}
+# <id>: batchFresh of `plan list`, true when the plan has a decision batch drafted from its decisions and mockups as
+# they are now (its draftOf is plandraftof() now), or one stored by hand (plan artifact) with no draftOf; false with no
+# batch, or one drafted from others (a pick, a decision or a mockup saved since its draft turn started, while it ran
+# too: draftOf is the hash from that start, plango()). `plan review` needs it true (prvfreeze()).
+planbatchfresh() {
+  local o x
+  [ -f "$PLANS/$1/artifacts/decision/batch" ] || { echo false; return 0; }
+  o=$(jq -r '.draftOf // empty' "$PLANS/$1/plan.json") || return 1
+  [ -n "$o" ] || { echo true; return 0; }
+  x=$(plandraftof "$1") || return 1
+  if [ "$x" = "$o" ]; then echo true; else echo false; fi
+}

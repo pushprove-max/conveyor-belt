@@ -970,7 +970,9 @@ Plans:
   `title` and `body`. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
   decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
-  `batch`, with the newest mockup version when the turn started, or `null` when the plan had none. The batch is kept only when `plan file`
+  `batch`, with the newest mockup version when the turn started. If there is no numbered version, each draft
+  combines the previews (`visualHtml`) of your chosen options into one mockup named `decisions`. The batch names
+  that mockup, or uses `null` if none of your choices has a preview. The batch is kept only when `plan file`
   can read it (2 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
   each item of the plan is in a body, each control of the mockup is in a `Mockup lines:` range and on a `## Controls`
   bullet, the sections and lines of each body, and the size of each issue under the split settings (`split-limits`).

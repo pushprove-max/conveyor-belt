@@ -23,7 +23,7 @@
 #                       finding, severity, title, reason, time}.
 # A seat runs as a plan's run does (planexec()), read-only, in a detached worktree of the packet's commit, and its spend
 # goes to the planning ledger (planspend()). A round starts only when the plan has some of its cap left and a batch
-# drafted from its decisions and mockups as they are (`plan draft`, planbatchfresh() of lib/planrun.sh); its seats
+# drafted from its decisions and mockups as they are (`plan draft`, planbatchfresh() of lib/plandraft.sh); its seats
 # are not cut at the cap. Sourced by commands/plan.sh after lib/planrun.sh.
 PRVSEATS=6 # the most reviewer seats a round takes; the Judge is not one of them
 PRVSEV='["P0","P1","P2","P3"]'
@@ -128,7 +128,7 @@ prvseats() {
 }
 # <id> <seats>: the next round's packet frozen, read-only, and its round.json written (running, this command's pid);
 # prints the round's number. Refused (exit 2) while a run of the plan or a round lives, when the plan has no batch or
-# one drafted from other decisions and mockups (planbatchfresh(), lib/planrun.sh), or when the plan has spent its
+# one drafted from other decisions and mockups (planbatchfresh(), lib/plandraft.sh), or when the plan has spent its
 # cap or a run's spend has no price. The caller holds the plan's lock, so no pick lands between the check and the packet.
 prvfreeze() {
   local id=$1 d=$PLANS/$1 r state pid ps cap s n sha p m key

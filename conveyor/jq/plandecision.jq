@@ -32,7 +32,7 @@ def decwhy:
 # of letters), in order: the lines of each block whose opening fence is three backticks and the word, not in another
 # block (a block quoted in a longer fence is an example), each up to its closing line of backticks. A block that ends
 # with no such line (the end of the answer, or a list item's end) gives null. decblocks: its decision blocks; a draft
-# turn's plan and issues blocks are read here too (plandraftsave(), lib/planrun.sh).
+# turn's plan and issues blocks are read here too (plandraftsave(), lib/plandraft.sh).
 def fenceblocks($w):
   reduce split("\n")[] as $x ({b: [], c: null};
     (if .c == null then .

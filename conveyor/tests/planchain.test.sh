@@ -31,7 +31,7 @@ pc_setup() {
       comparison: [["Files on disk", "many", "one"]], recommended: "A"}'
     printf '```\n'
   done > "$STUB/pl-ans-decision" || fail "the decision answer could not be written"
-  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$PFB3" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')" "$STUB/pl-ans-draft"
+  pc_answer "$PFB3"
   # stub: the answer of the stand-in CLI (helpers/plan.sh) by the kind of run, from its prompt; the stand-in alone
   # gives one fixed answer to each run
   cat > "$STUB/pl-answerer" <<'EOF'
@@ -56,9 +56,11 @@ EOF
   echo 'Draw it again, with the plan.' > "$STUB/pl-draw2"
   echo 'Thanks, that is all.' > "$STUB/pl-thanks"
 }
-# <pick: 1 to pick each decision, "" for none>: start, step and the picks (or none), then two mockup turns. Sets
-# PCID to the plan's id.
-pc_front() {
+pc_answer() {
+  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$1" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')" "$STUB/pl-ans-draft"
+}
+# <pick: 1 to pick each decision, "" for none>: start, step and the picks. Sets PCID to the plan's id.
+pc_choices() {
   PCID=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$PCID" 'done'
   loop plan step "$PCID" "$STUB/pl-choices" || fail "plan step failed"
@@ -68,6 +70,9 @@ pc_front() {
   if [ -n "$1" ]; then
     loop plan pick "$PCID" D-01 B > /dev/null && loop plan pick "$PCID" D-02 A > /dev/null || fail "plan pick failed"
   fi
+}
+pc_front() {
+  pc_choices "$1"
   loop plan mockup "$PCID" "$STUB/pl-draw1" || fail "plan mockup failed"
   pl_wait "$PCID" 'done'
   loop plan mockup "$PCID" "$STUB/pl-draw2" || fail "plan mockup failed"
@@ -111,6 +116,55 @@ t_planchainnopick() {
   [ "$rc" = 2 ] && [[ $out == *"each decision needs a choice first"*"(plan pick)"* ]] && [ "$(jq .run "$ST/plans/$PCID/plan.json")" = "$n" ] \
     && [ "$(pc_list "$PCID" | jq -c '[.batch, .batchFresh]')" = '[null,false]' ] \
     || fail "a draft with no pick was not refused with the text that asks for a choice, or ran (exit $rc): $out"
+}
+# A draft lost the chosen previews without a numbered mockup. A new pick must replace the old page before the batch is hashed.
+t_planchaindecmock() {
+  local d f out
+  pc_setup
+  pc_choices 1
+  d=$ST/plans/$PCID
+  f=$d/artifacts/mockup/decisions
+  jq '.options[].visualHtml = "<button>Start</button>" | .options[1].visualHtml += "<p>SQLite &amp; files</p>"' "$d/artifacts/decision/D-01" \
+    | loop plan artifact "$PCID" decision D-01 - > /dev/null || fail "could not add the button previews"
+  jq '.options[0].visualHtml = "<p>Files</p>"' "$d/artifacts/decision/D-02" \
+    | loop plan artifact "$PCID" decision D-02 - > /dev/null || fail "could not add the second preview"
+  loop plan draft "$PCID" || fail "draft with chosen previews failed"
+  pl_wait "$PCID" 'done'
+  grep -qF 'data-decision="D-01" data-option="B"' "$f" && grep -qxF '<button>Start</button><p>SQLite &amp; files</p>' "$f" \
+    && grep -qxF '<p>Files</p>' "$f" && ! grep -qxF '<button>Start</button>' "$f" || fail "wrong previews in the combined mockup"
+  grep -qxF '### mockup/decisions' "$STUB/pl-prompt" && grep -qxF '<button>Start</button><p>SQLite &amp; files</p>' "$STUB/pl-prompt" \
+    || fail "the draft prompt missed the combined mockup"
+  [ "$(pl_rec "$PCID" .draftFrom.mockup)" = decisions ] && jq -e '.mockup == "decisions"' "$d/artifacts/decision/batch" > /dev/null \
+    || fail "draft or batch lost the chosen mockup"
+  loop plan pick "$PCID" D-01 A > /dev/null && loop plan draft "$PCID" || fail "redraft after pick failed"
+  pl_wait "$PCID" 'done'
+  grep -qxF '<button>Start</button>' "$f" && ! grep -qF SQLite "$f" || fail "the new pick kept the old mockup"
+  loop plan review "$PCID" --seat claude,claude-sonnet-5-5,high,arch --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 \
+    || fail "review of the new batch failed: $(cat "$T/$CASE/out")"
+  out=$(loop plan preflight "$PCID" 2>&1) || fail "preflight after pick failed: $out"
+}
+# A missing mockup or a trailing invalid version made draft exit 1 before it started its runner.
+t_planchaindraftnomock() {
+  local d v
+  pc_setup
+  pc_choices 1
+  d=$ST/plans/$PCID
+  PFID=$PCID pf_plain
+  cat "$T/$CASE/plain.md" > "$T/$CASE/plan.md" || fail "could not prepare the plain draft"
+  pc_answer "$PFB3N"
+  loop plan draft "$PCID" || fail "plan draft failed without a mockup"
+  pl_wait "$PCID" 'done'
+  jq -e '.draftFrom | has("mockup") and .mockup == null' "$d/plan.json" > /dev/null \
+    && jq -e 'has("mockup") and .mockup == null' "$d/artifacts/decision/batch" > /dev/null \
+    || fail "the draft and batch did not both record a null mockup"
+  pf_bodies
+  pc_answer "$PFB3"
+  for v in v1 v9bad; do
+    loop plan artifact "$PCID" mockup "$v" "$T/$CASE/ui.html" > /dev/null || fail "could not store $v"
+  done
+  loop plan draft "$PCID" || fail "plan draft failed with v9bad beside v1"
+  pl_wait "$PCID" 'done'
+  [ "$(pl_rec "$PCID" .draftFrom.mockup)" = v1 ] || fail "draft did not use v1 beside v9bad"
 }
 # <id> started (plan start, its first turn done), then the given mockup files stored as v1, v2, ... (plan artifact).
 pc_mocks() {

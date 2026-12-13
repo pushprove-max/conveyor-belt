@@ -42,7 +42,8 @@ planmockcheck() {
 planmockvs() {
   local f
   for f in "$1"/artifacts/mockup/v*; do
-    [[ -f $f && ${f##*/} =~ ^v[1-9][0-9]*$ ]] && printf '%s\n' "${f##*/v}"
+    [[ -f $f && ${f##*/} =~ ^v[1-9][0-9]*$ ]] || continue
+    printf '%s\n' "${f##*/v}"
   done | sort -n
 }
 # <id> <run> <answer> <usd of the run, JSON> <sources, JSON>: the HTML document of a mockup turn's answer, from its first `<!doctype html` or `<html` (any
