@@ -262,6 +262,13 @@
   // dash) or failed (a cross, and why); never colour alone. The join before a step fills once the card has reached
   // it, so the track reads as one bar of progress from left to right, by steps, never by time.
   const STEP_NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
+  const AT = { brief: 0, build: 0, review: 1, fix: 2, tests: 3, waiting: 4, landing: 4, push: 5, issue: 5 };
+  const stepAt = step => Object.hasOwn(AT, step) ? AT[step] : undefined;
+  function currentFile(f) {
+    const file = f?.now?.file;
+    return typeof file === 'string' && file && num(f.run) && num(f.of)
+      ? { file, number: Math.min(f.run + 1, f.of) } : null;
+  }
 
   // ---- one guard rule for every button that changes real work ----
   // A change easily undone (hold, queue, move, pause, a rule) acts on one click, and the line that confirms it carries
@@ -772,6 +779,6 @@
     sending(by, repo) { const n = (ctlOut.get(repo) || 0) + by; if (n > 0) ctlOut.set(repo, n); else ctlOut.delete(repo); },
     out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, partData: (id) => app.partData(id), get overlay() { return overlay; },
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, partData: (id) => app.partData(id), get overlay() { return overlay; },
     get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

@@ -246,9 +246,9 @@
   function more() {
     const p = planOf(view.repo), D = window.PLAN_DEC;
     const d = D.activeOf(D.stateOf(draftOf(view.repo), p.id), D.decisionsOf(p).list);
-    armNewest('step', { message: `Give 2 more options for decision ${d.id}: ${d.title}.` }, `Ask the planner for 2 more options of ${d.id}`);
+    armNewest('step', { message: `Give 4 more visual options for decision ${d.id}, up to 8 total. Keep the existing options and update the comparison rows.` }, `Ask the planner for 4 more visual options of ${d.id}`);
   }
-  function turn(text) {
+  function turn(text, title) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo), why = turnCannot(p, dr);
     if (why) { say(repo, 'error', why); return paint(); }
     const s = dr.reseat[p.id], body = { message: text };
@@ -260,7 +260,7 @@
       if (got.error) { say(repo, 'error', got.error); return paint(); }
       body.seat = got.seat;
     }
-    armNewest('step', body, `Send on ${seatWords(s || p)}?`, { choices: true, reseat: s });
+    armNewest('step', body, `Send on ${seatWords(s || p)}?`, { choices: true, title, reseat: s });
   }
   // Why a planner turn cannot be sent to plan p now (draft dr), else null.
   const turnCannot = (p, dr) => (!p ? 'Start or resume a plan first: a question goes to its planner.'
@@ -324,7 +324,7 @@
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
         dr.talk[id] = { at, messages: j.messages, failed: false };
         const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
-        if (more) more.textContent = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
+        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
       })
       .catch((e) => {
         if (dr.talk[id] !== token) return;
@@ -576,10 +576,10 @@
     dr.armed = { act: 'start', id: null, rev: CT().planRevOf(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
     confirm();
   }
-  function screen(name, id = null, stage = 2) {
+  function screen(name, id = null, stage) {
     const dr = draftOf(view.repo);
     Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, missing: null, listNotice: null });
-    if (id) { dr.last = id; dr.sections[id] ??= stage; }
+    if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : `plan-stage-${dr.sections[id]}`;
@@ -611,7 +611,7 @@
     } else {
       readTalk(view.repo, plan);
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, busy, talk: dr.talk[plan.id]?.messages,
-        run: more, pick: decide, custom: customize, turn, paint, go: (id) => {
+        document: () => screen('work', plan.id, 'document'), run: more, pick: decide, custom: customize, turn, paint, go: (id) => {
           window.PLAN_DEC.stateOf(dr, plan.id).active = id;
           paint();
           ctx.focusInto(document.getElementById('plan-question'));
@@ -637,7 +637,7 @@
     const h = ctx.h;
     const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
-    const api = { button, seatWords, select, screen, inFlight, retry: () => { r.at = 0; load(repo); } };
+    const api = { button, seatWords, select, screen, inFlight, repo, reread, refresh: () => redraw(repo), retry: () => { r.at = 0; load(repo); } };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -667,7 +667,7 @@
         blocked: !r.list || r.failed || r.readOnly, button, paint, edited, start, refresh: () => redraw(repo) }));
       if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
       studio.append(form);
-      if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
+      if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr));
       else if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
     } else {
       studio.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r));
@@ -690,10 +690,9 @@
     const caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
     const restoreIssues = window.PLAN_FILE.hold(el);
     const studio = studioEl(ctx, repo, dr, r, plan);
-    const previous = el.querySelector('details[data-choice]'), comparison = studio.querySelector('details[data-choice]');
+    const previous = el.querySelector('[data-choice]'), comparison = studio.querySelector('[data-choice]');
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
     const left = same && previous.scrollLeft;
-    if (same) comparison.open = previous.open;
     el.replaceChildren(studio);
     restoreIssues();
     if (same) comparison.scrollLeft = left;

@@ -22,7 +22,7 @@ async function page(plan) {
   };
   deliver(w, full());
   await settle(); await settle();
-  $(w, '.plan-resume-row .btn').click();
+  $(w, '.saved-card .btn-primary').click();
   return w;
 }
 test('a live mockup must count up without a refresh and block conflicting actions only until it ends', async () => {

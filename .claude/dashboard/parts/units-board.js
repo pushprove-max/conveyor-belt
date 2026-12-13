@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: Apache-2.0
+(() => {
+  'use strict';
+  let h, clock, money, ago, STEP_NAMES;
+  window.DASH_APP.core(app => {
+    ({ h, clock, money, ago, STEP_NAMES } = app);
+    return {};
+  });
+  const { text } = window.DASH_APP;
+  const { id, join } = window.UNITS;
+  const open = new Set();
+  let selected, bugs = false;
+  function part(cls, value) {
+    return text.fill(h('span', cls), String(value ?? ''), null, new Set(), 'title');
+  }
+  function line(cls, ...children) {
+    const el = h('div', cls);
+    el.append(...children);
+    return el;
+  }
+  const row = (...children) => line('row', ...children);
+  const dim = s => part('muted', s);
+  const band = (name, right) => line('band', part('band-title', name), dim(right));
+  const cost = c => part('mono cost', c.push || (Number.isFinite(c.usd) ? money(c.usd, c.estimate) : '–'));
+  const label = c => part('mono ident', (c.followup ? 'fu ' : '') + id(c));
+  const title = c => part('grow', c.title || c.name);
+  function meter(done, of, caption) {
+    const el = h('progress');
+    el.max = of;
+    el.value = done;
+    el.setAttribute('aria-label', caption);
+    return line('inline grow', el, part('mono', caption));
+  }
+  function machineDetails(machine, v) {
+    machine.replaceChildren();
+    const field = (name, content) => machine.append(dim(name), content);
+    for (const f of v.foremen) {
+      const w = f.waiter;
+      field('Foreman', part('mono', join('Foreman of ' + f.projects.join(', '), f.session)));
+      field('Waiter', dim(join(w?.state || 'State not read', w?.pid && 'pid ' + w.pid, w?.commit)));
+      field('Watchers', dim(f.watchers?.map(x => x.name + ' watcher · ' + x.state).join(' · ') || 'Not read'));
+    }
+    for (const g of v.groups) field('Test map', part('', join(v.groups.length > 1 && g.repo, g.map || 'Not read')));
+    const l = v.limit;
+    const left = l?.resetsAt ? secondsLeft(l.resetsAt) : l?.timeLeftSec;
+    const reset = Number.isFinite(left) ? ago(left * 1000) : '—';
+    field('Weekly', Number.isFinite(l?.usedPct) ? meter(l.usedPct, 100, join(l.usedPct + '%', reset)) : dim('Not read'));
+    machine.title = v.details;
+  }
+  function secondsLeft(iso) {
+    return Math.max(0, Math.floor((Date.parse(iso) - Date.now()) / 1000));
+  }
+  function status(out, v) {
+    const strip = line('row strip');
+    const info = line('inline grow');
+    if (!v.foremen.length) info.append(dim('No Foreman data'));
+    for (const f of v.foremen) {
+      info.append(f.why ? part('tag warn', 'Foreman not listening') : part('tag ok', 'Foreman listening'));
+      if (f.why) info.append(dim(f.why));
+      if (v.foremen.length > 1) info.append(dim(f.projects.join(', ')));
+    }
+    for (const g of v.groups) {
+      if (g.paused) info.append(part('tag warn', g.repo + ' paused'));
+      const f = g.follow;
+      if (f.total) info.append(dim('follow-ups ' + f.total + ' (' + join(f.belt + ' belt', f.next + ' q', f.held + ' held') + ')'));
+    }
+    strip.append(info);
+    out.append(strip);
+    bugNotes(out, strip, v.foremen);
+  }
+  function bugNotes(out, strip, foremen) {
+    const n = foremen.reduce((sum, f) => sum + (f.pluginBugs || 0), 0);
+    if (!n) return;
+    const button = h('button', 'tag warn', '! ' + n + (n === 1 ? ' bug' : ' bugs'));
+    const drawer = line('bugs');
+    for (const f of foremen) for (const note of f.pluginNotes || []) drawer.append(row(part('', note.text || note.line)));
+    if (!drawer.childElementCount) drawer.append(row(dim('Notes not read')));
+    drawer.hidden = !bugs;
+    button.setAttribute('aria-expanded', String(bugs));
+    button.onclick = () => {
+      bugs = !bugs;
+      drawer.hidden = !bugs;
+      button.setAttribute('aria-expanded', String(bugs));
+    };
+    strip.append(button);
+    out.append(drawer);
+  }
+
+  function needs(out, v, select, summary) {
+    out.append(band('Needs you', v.needs.length + ' open'));
+    for (const c of v.needs) {
+      const button = h(summary ? 'div' : 'button', 'stack accent-' + c.tone);
+      if (summary) {
+        button.setAttribute('role', 'link');
+        button.tabIndex = 0;
+        button.onkeydown = event => {
+          if (event.key === 'Enter') button.click();
+        };
+      }
+      button.append(line('inline', part('tag ' + c.tone, c.label), label(c), title(c), dim(c.age)));
+      const expanded = selected === c.key;
+      if (summary || expanded) button.append(dim(join(v.groups.length > 1 && c.repo, c.note)));
+      if (expanded && !summary) {
+        button.id = 'selected-need';
+        if (c.tail) button.append(part('mono', c.tail));
+      }
+      if (!summary) button.setAttribute('aria-expanded', String(expanded));
+      button.onclick = () => {
+        selected = !summary && expanded ? null : c.key;
+        select('needs');
+        document.getElementById('selected-need')?.scrollIntoView?.({ block: 'nearest' });
+      };
+      out.append(button);
+    }
+    const has = v.groups.flatMap(g => g.has);
+    if (has.length) out.append(band('Foreman has it', has.length));
+    for (const c of has) out.append(line('row owned', label(c), part('grow', c.note), dim(c.age)));
+  }
+
+  function bars(card) {
+    const el = h('span', 'stepper');
+    for (const b of card.bars) {
+      const bar = h('span', 'st-bar ' + b.state);
+      bar.title = b.name + ': ' + b.state;
+      el.append(bar);
+    }
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', card.bars.map(b => b.name + ': ' + b.state).join(', '));
+    return el;
+  }
+  function activity(c, compact) {
+    const p = c.progress;
+    if (p) {
+      const count = p.file ? `file ${p.number} of ${p.of}` : p.done + '/' + p.of;
+      const bar = meter(p.done, p.of, count + (p.failed ? ' (' + p.failed + ' failed)' : ''));
+      if (p.file) bar.title = p.file;
+      if (p.failed) bar.classList.add('warn');
+      return bar;
+    }
+    return part('mono grow muted', (!compact && c.tool ? c.tool + ': ' : '') + (c.command || '—'));
+  }
+  function detail(c, belt) {
+    const box = line(belt ? 'stack' : 'mx-detail');
+    if (c.warning) box.classList.add('accent-warn');
+    if (belt) box.append(line('inline', label(c), title(c), cost(c)));
+    const start = dim(c.start && 'started ' + clock(c.start) + (belt ? ' (' + c.age + ')' : ''));
+    box.append(line('inline', part(c.warning ? 'warn grow' : 'grow', c.stepText), belt ? bars(c) : start));
+    box.append(belt ? line('inline', activity(c), start) : activity(c));
+    return box;
+  }
+  function matrix(out, g) {
+    const header = line('stepper mono', ...STEP_NAMES.map(n => dim(n[0])));
+    out.append(line('mx-row head', dim('ID'), header, part('col-age', 'Age'), dim('Cost'), dim('Title')));
+    for (const c of g.belt) {
+      const entry = h('label', 'mx-row' + (c.warning ? ' accent-warn' : ''));
+      const toggle = h('input');
+      toggle.type = 'checkbox';
+      toggle.checked = open.has(c.key);
+      toggle.setAttribute('aria-label', 'Show live step detail for ' + id(c));
+      entry.append(label(c), bars(c), part('mono muted col-age', c.age), cost(c), title(c), toggle);
+      toggle.onchange = () => {
+        if (toggle.checked) {
+          open.add(c.key);
+          entry.after(detail(c, false));
+        } else {
+          open.delete(c.key);
+          entry.nextElementSibling.remove();
+        }
+      };
+      out.append(entry);
+      if (toggle.checked) entry.after(detail(c, false));
+    }
+    out.append(row(dim('Click any row for live step detail')));
+  }
+  function builds(out, v, belt) {
+    for (const g of v.groups) {
+      const slots = g.slots + (belt ? ' slots' : '') + (g.paused ? ' (paused)' : '');
+      if (!g.belt.length) {
+        out.append(row(dim(g.repo), dim(slots)));
+        continue;
+      }
+      if (belt) {
+        out.append(band(g.repo, join(slots, g.follow.belt && g.follow.belt + ' follow-up')));
+        for (const c of g.belt) out.append(detail(c, true));
+      } else {
+        out.append(band('Build matrix', join(g.repo, slots, g.waits?.length && g.waits.length + ' wait')));
+        matrix(out, g);
+      }
+    }
+    if (belt) return;
+    out.append(band('Worker activity', v.belt.length + ' active'));
+    for (const c of v.belt) out.append(row(label(c), activity(c, true), part('tag subdued', c.tool), dim(c.since && clock(c.since))));
+  }
+
+  function picks(out, v) {
+    for (const g of v.groups) {
+      const head = band('Pick order', join(v.groups.length > 1 && g.repo, g.queueCount));
+      if (g === v.groups[0]) head.id = 'pick';
+      out.append(head);
+      if (!g.queue) out.append(row(dim('Queue not read')));
+      g.ready.forEach((c, i) => out.append(row(dim((i + 1) + '.'), label(c), title(c),
+        part('tag subdued', c.retried ? 'retried' : ''), part(c.priority === 'P1' ? 'tag warn' : 'tag subdued', c.priority))));
+      for (const c of g.follow.cards) out.append(row(dim('Follow-up'), label(c), title(c)));
+      for (const c of g.parents) out.append(row(part('tag info', 'Parent'), label(c),
+        part('grow', join(c.done + '/' + c.all + ' done', c.inFlight?.map(n => '#' + n).join(', ')))));
+      for (const c of g.waits || []) out.append(row(dim('Wait'), label(c),
+        part('grow', '← ' + (c.waitsFor?.map(n => '#' + n).join(', ') || c.title || '—'))));
+      const info = join(g.follow.total && 'follow-ups: ' + g.follow.next + ' next · ' + g.follow.held + ' held', g.held && 'held back: ' + g.held);
+      if (info) out.append(row(dim(info)));
+      if (g.push) out.append(row(part('mono', g.push)));
+    }
+  }
+  function landings(out, v, full) {
+    const list = full ? v.landed : v.landed.slice(0, 5);
+    out.append(band('Landed today · ' + v.total, full ? v.spend : list.length + ' of ' + v.total));
+    for (const c of list) out.append(row(dim(c.time && clock(c.time)), part('ok', '✓'), label(c), title(c),
+      part(c.verdict.startsWith('NO-GO') ? 'tag warn' : 'tag ok', c.verdict), cost(c)));
+    if (full && v.total > list.length) out.append(row(dim('+' + (v.total - list.length) + ' more landed earlier today')));
+  }
+  window.UNITS.draw = (body, machine, v, tab, select) => {
+    const out = document.createDocumentFragment();
+    machineDetails(machine, v);
+    if (tab === 'board') status(out, v);
+    out.append(machine);
+    if (tab === 'needs' || tab === 'board') needs(out, v, select, tab === 'board');
+    if (tab === 'belt' || tab === 'board') builds(out, v, tab === 'belt');
+    if (tab === 'board') picks(out, v);
+    if (tab === 'landed' || tab === 'board') landings(out, v, tab === 'landed');
+    if (tab === 'board') lanes(out, v);
+    for (const [name, cards] of v.views[tab] || []) {
+      out.append(band(name, v.repo));
+      if (!cards?.length) out.append(row(dim(cards ? 'None' : 'No data')));
+      for (const c of cards || []) out.append(row(label(c), title(c), dim(c.step)));
+    }
+    body.replaceChildren(out);
+  };
+  function lanes(out, v) {
+    for (const g of v.groups) {
+      out.append(band('Lanes', v.groups.length > 1 ? g.repo : ''));
+      for (const [name, value] of g.lanes) out.append(row(part(name === 'Fast' ? 'tag info' : 'tag ok', name), part('grow', value)));
+    }
+  }
+})();

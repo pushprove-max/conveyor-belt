@@ -253,8 +253,8 @@
   }
   // runSaid's line for a run of one file at a time: "file N of M: <file>", or null when files.now names no file.
   function fileSaid(c, f) {
-    const on = f && f.now && typeof f.now === 'object' && typeof f.now.file === 'string' && f.now.file ? f.now.file : null;
-    return on && num(f.run) && num(f.of) ? `file ${Math.min(f.run + 1, f.of)} of ${f.of}: ${on}${failedSaid(c)}` : null;
+    const on = window.DASH_APP.currentFile(f);
+    return on ? `file ${on.number} of ${f.of}: ${on.file}${failedSaid(c)}` : null;
   }
   // " · N failed" when the cases c say some failed, else ''.
   function failedSaid(c) {

@@ -305,34 +305,36 @@
     const review = window.PLAN_REVIEW.roundOf(p);
     return review.bad || review.left || review.round?.stale || review.round?.findings.some((f) => !window.PLAN_REVIEW.dispOf(f));
   }
-  function planDestination(p) {
-    if (p.deletedAt) return ['Trash', null];
-    const saved = planSaved(p);
-    if (saved.filed) return ['Filed', 'document'];
-    if (planBusy([p])) return ['Running', 2];
-    if (saved.filing) return ['Needs you', 'document'];
+  function planProgress(p) {
     const D = window.PLAN_DEC, { list, bad } = D.decisionsOf(p);
-    if (planResumable(p) || !saved.decision || bad || D.decidedOf(list, D.revisitOf(p)) < list.length) return ['Needs you', 2];
-    if (planReviewNeedsWork(p)) return ['Needs you', 2];
-    if (saved.review && p.batchFresh === true && window.PLAN_FILE.batchOf(p).list.length) return ['Ready', 'document'];
-    return ['Needs you', 2];
+    if (bad) return 'Unreadable';
+    const done = D.decidedOf(list, D.revisitOf(p));
+    if (done === list.length && planSaved(p).review && !planReviewNeedsWork(p)) return 'Reviewed';
+    return `${done} / ${list.length}`;
+  }
+  function planCard(p, title, status) {
+    const badge = status === 'Active' ? planProgress(p) : status;
+    const time = Date.parse(p.updated);
+    return { p, title, badge, time: Number.isFinite(time) ? time : -Infinity,
+      tone: status !== 'Active' ? 'bad' : badge === 'Reviewed' ? 'ok' : 'info',
+      when: p.deletedAt || p.archivedAt || p.updated,
+      label: p.deletedAt ? 'Deleted' : p.archivedAt ? 'Archived' : 'Updated',
+      locked: Boolean(p.live || planBusy([p]) || (p.filing && p.filing.state !== 'done')),
+      shots: Array.isArray(p.shots) ? p.shots.length : 0 };
   }
   const PLAN_QUERY_MAX = 128;
-  function planList(list, { q, filter, sort }) {
-    const counts = { All: 0, 'Needs you': 0, Running: 0, Ready: 0, Filed: 0, Trash: 0 }, rows = [];
+  function planList(list, { q, filter }) {
+    const counts = { Active: 0, Archived: 0, Trash: 0 }, rows = [];
     const query = q.slice(0, PLAN_QUERY_MAX).trim().toLowerCase();
     for (const p of list) {
-      const [status, stage] = planDestination(p);
+      const status = p.deletedAt ? 'Trash' : p.archivedAt ? 'Archived' : 'Active';
       counts[status]++;
-      if (status !== 'Trash') counts.All++;
-      if (filter === 'All' ? status === 'Trash' : status !== filter) continue;
+      if (status !== filter) continue;
       const title = window.PLAN_ACTIONS.titleOf(p);
-      if (!title.toLowerCase().includes(query) && !p.id.toLowerCase().includes(query)) continue;
-      const time = Date.parse(sort === 'Newest' ? p.created : p.updated);
-      rows.push({ p, title, stage, time: Number.isFinite(time) ? time : -Infinity });
+      if (![title, p.id, p.description].some((v) => typeof v === 'string' && v.toLowerCase().includes(query))) continue;
+      rows.push(planCard(p, title, status));
     }
-    rows.sort((a, b) => (sort === 'Name' ? a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }) : b.time - a.time)
-      || a.p.id.localeCompare(b.p.id));
+    rows.sort((a, b) => b.time - a.time || a.p.id.localeCompare(b.p.id));
     return { counts, rows };
   }
   // A GitHub issue adds its number before the brief. A new idea needs only the brief.

@@ -26,6 +26,7 @@
       return sec;
     }
     row.append(ctx.text.fill(h('strong', 'plan-title'), titleOf(plan), '', new Set(), 'title'), ctx.chip(plan.id, 'quiet'));
+    if (plan.issueNum) row.append(h('span', 'issue-pill', `Refining #${plan.issueNum}`));
     if (api.seatWords(plan)) row.append(ctx.chip(api.seatWords(plan), 'info'));
     window.PLAN_LIST.actions(row, api, plan);
     sec.append(ctx.text.measure('Plan spend', spendOf(ctx, plan)));
@@ -36,7 +37,7 @@
   function confirmation(h, ctx, repo, plan, dr, api) {
     const a = dr.armed;
     const file = a.act === 'file' && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), a.body);
-    const titles = { draft: 'Draft issues', review: 'Review', file: file?.label, start: 'Start plan', resume: 'Planner', step: a.choices ? 'Send choices' : 'More options' };
+    const titles = { draft: 'Draft issues', review: 'Review', file: file?.label, start: 'Start plan', resume: 'Planner', step: a.title || (a.choices ? 'Send choices' : 'More options') };
     const dialog = h('section', 'plan-confirm'), head = h('div', 'plan-start-foot');
     dialog.setAttribute('aria-labelledby', 'plan-confirm-title');
     const title = h('h2', null, titles[a.act]);

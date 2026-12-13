@@ -147,7 +147,8 @@ The hooks run only when the project selects an installed engine version. The ter
 In Orca, Conveyor can send wakes to an idle Codex, OpenCode or Antigravity session.
 You can keep typing while the waiter runs in the background. If `ORCA_CLI_COMMAND` points to an
 executable, Conveyor sends wakes to the chat in `ORCA_AGENT_SESSION_ID` or, if that is empty,
-to the terminal in `ORCA_TERMINAL_HANDLE`. If all three attempts fail, the wake goes back in the queue.
+to the terminal in `ORCA_TERMINAL_HANDLE`. If all three attempts fail, Conveyor queues the wake
+for your next prompt and pauses Orca sends until the wake leaves the queue.
 
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.
 When a live session holds it, the new session asks you whether to take it over (`conveyor/README.md`, Foreman).

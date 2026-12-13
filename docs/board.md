@@ -5,8 +5,20 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
-Open `/units` or `/units/` to see each Foreman and the state of its waiter and watchers.
-Open `/units?project=sample` to see the Foreman for `sample` after you sign in. Reload the page to update the list.
+For a narrow pane beside your CLI, open `/units` or `/units/`. When the Board is 1100 pixels wide or less,
+you can also choose **Menu → Open /units side view**.
+The pane shows all projects. The controls act on the primary project unless you select a project.
+On **Board**, choose the bug count to read the Foreman's notes. Open **Machine** to check the waiter,
+watchers, test map and weekly limit. Choose a **Needs you** row to open the card in **Needs**.
+Choose a **Build matrix** row for the live command or test count. When tests run one file at a time,
+the bar counts finished files and the label shows the current file number. The six bars show Build, Review, Fix,
+Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
+**Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
+In card titles and section headings, the pane shows text between backticks as code.
+Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
+Press **1** through **5** to change tabs and **m** to show or hide Machine.
+Choose **Ready** or **Wait** to see Pick order. You can undo Pause or Resume. To push now, press **Push**
+twice within five seconds. The pane reads `data.js` every 15 seconds if the live feed stops.
 
 ## Install the Board
 
@@ -696,8 +708,8 @@ One popover, modal or drawer shows at a time: the one you open closes the one be
 is open, `Tab` stays in it, the page behind it does not take a click, and the keys of the page do nothing. A popover
 under a button of the strip does not do this. `Esc` closes what is open, and the focus goes back to the button that
 opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
-**Preferences**, the keys and the user guide, and **Restart feed** during a feed fault. Menu stays open after the
-first click on **Restart feed**, so you can give the second click.
+**Preferences**, **Open /units side view**, the keys and the user guide, and **Restart feed** during a feed fault.
+Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
 The **Needs you** dock is on the right of each view, and it is open when the page opens. With `dock=closed` in the
 page's address (`index.html?dock=closed`), the page opens with the dock closed; `dock=open` opens it as usual. The
@@ -715,31 +727,31 @@ pixels wide. Under 560 pixels wide, it starts under the line of tiles while that
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
-**Plan** opens on **All Plans**. Pick a project beside the count. This changes only Plan. Each row shows the
-name, when the plan last changed, its spend and cap, its id and its revision. A plan with no name shows
-the first line of the brief or, if that is empty, **Plan** and the id.
-Click **Rename** here or in the open plan. Enter 1 to 80 characters on one line and click **Save name**.
+**Plan** opens on **All Plans**. Pick a project beside the count. This changes only Plan.
+Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id or
+description. The most recently changed plan comes first. **Clear filters** clears the search and shows active plans.
+
+Each card shows the name, description, progress and time of the last change. It also shows the issue number
+and screenshot count when present. A plan with no name shows the first line of the brief or **Plan** and the id.
+Click **Open →** to read **Decisions** for free. **All Plans** keeps your search and filter.
+If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
+
+Click **Edit** to change the title or description. Enter 1 to 80 characters on one line for the title.
+Click **Save Changes** or **Cancel**. In an open plan, use **Rename** and **Save name**.
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
-After the planner replies, click **Duplicate** here or in the open plan. Wait for any run, review or filing to
-finish first. Check the name and click **Duplicate** again. The copy opens on **Decisions** with the same
-conversation, picks, mockups, pins, planner and cap. It starts at $0. Drafts, reviews and issues stay with
-the original. You can change a pick in the copy without changing the original.
 
-Search by name or id. **Last changed** puts recent changes first. Choose **Newest** for creation order or
-**Name** for alphabetical order. The counts appear when the list first loads and cover the whole project.
-**All** leaves out **Trash**.
-Choose **Needs you** for unfinished choices, **Running** for work in progress, **Ready** for plans
-with a reviewed draft, or **Filed** for plans with filed issues. If nothing matches, **Clear filters**
-clears the search and shows all active plans.
+After the planner replies, click **Clone** to add a copy to **Active**. Wait for any run, review or filing to
+finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
+The copy keeps the conversation, picks, mockups, pins, planner and cap. It starts at $0.
+Drafts, reviews and issues stay with the original.
 
-Click **Delete**, then **Move to Trash**. Conveyor keeps the files, costs and GitHub issues indefinitely.
-To bring a plan back, choose **Trash**, click **Restore** and confirm with **Restore**. Both actions
-return you to **All**. **Cancel** or **Close** leaves the plan as it was.
+**Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**.
+**Delete** moves a plan to **Trash**. In an open plan, confirm with **Move to Trash**.
+After you archive or delete a card, you have 5 seconds to click **Undo**.
+In **Trash**, click **Restore** to return the plan to its previous list.
+**Delete Forever** removes the plan and its screenshots permanently.
 
-Click the title or **Open →** to read the plan for free. When you return to the plan, it
-opens at the section you last read. **All Plans** keeps your search, filter and sort order. If the plan
-disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 Use **+ Start New Plan** above the saved plans. To open the draft on its own, click **+ New plan** or,
 on an empty list, **New plan**. If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
@@ -806,25 +818,23 @@ While you can see the Plan page, it reads the plan list again by itself. It read
 plan, a review or a filing runs, and every 30 seconds when nothing runs. It also reads the list when a run ends, so
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
 
-In **Decisions**, each question shows its ID and the saved letter or **Open**.
+In **Decisions**, click a question to open it. A check mark means you picked an option.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
-It does not count as decided. **Next open decision** skips saved answers and goes back to earlier gaps.
+It does not count as decided. **Next Decision →** opens the next question. On the last question, **View Plan →** opens the plan.
 Each question has 2 to 8 option cards. A card can show a preview, when the option works well and what to watch for.
-Open **Compare options** to see the benefits, tradeoffs and any comparison
-table. On a narrow window the cards are in one column. Click a card, or press `Alt+1` to `Alt+8`, to pick an option. The keys use the place of the
+**How They Compare** shows the comparison rows the planner supplied. On a narrow window the cards are in one column.
+Click a card or its letter in the bottom bar, or press `Alt+1` to `Alt+8`, to pick an option. The keys use the place of the
 key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
 open over the page. The Board keeps each pick on the plan at once, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
-shows **✓ Saved** and the table highlights the saved column in bold. **Clear pick** removes the pick.
-On narrow screens the buttons wrap to the next line.
-**Compare options** stays open when the Board reads
-the same question again. Use **All Plans** above the sections to return to the list.
+shows **Chosen** and the table highlights the saved column in bold. **Clear pick** removes the pick.
+On narrow screens the buttons wrap to the next line. Use **All Plans** above the sections to return to the list.
 If the plan changed after the Board read it, the host refuses the pick. The bar shows the reason.
-A changed pick needs a fresh draft and review. Type up to 800 characters in the field below each choice.
+A changed pick needs a fresh draft and review. Type up to 800 characters in the bottom bar. Click **Apply** and confirm to send that change to the planner.
 Picks and unsent notes cost nothing. When all decisions have a pick, **Send choices** asks you to confirm
 a paid message with the choices and notes. If the Board cannot read the plans after a pick, wait for a
-successful read before you send. **More options** asks the planner for 2 more options after you confirm.
-It shows the mean cost of the plan's runs so far when a run has a price. The planner gives each
+successful read before you send. **+ 4 More** asks for four more visual options after you confirm, up to eight in all.
+Point to the button to see the mean cost of the plan's runs so far when a run has a price. The planner gives each
 decision as a decision block in its answer. When the turn ends, the engine saves each block that it can read as a decision of the plan
 (`conveyor.sh plan step`), and the next read of the plans shows it here. The engine does not save a block that is too
 long, not of the correct form, or over the limit of blocks in one turn or of decisions in one plan.

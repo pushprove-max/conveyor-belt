@@ -47,13 +47,13 @@ async function page(plans = [PLAN], talk = undefined, d = full()) {
   deliver(w, d);
   await settle(); await settle();
   if (plans.length) {
-    $(w, '.plan-resume-row .btn').click();
+    $(w, '.saved-card .btn-primary').click();
     await settle(); await settle();
   } else $(w, '#plan-new').click();
   return w;
 }
 const barText = (w) => $(w, '#plan-bar').textContent;
-const pressed = (w) => Array.from(w.document.querySelectorAll('.opt-card[aria-pressed="true"]'), (b) => b.dataset.opt);
+const pressed = (w) => Array.from(w.document.querySelectorAll('.opt-card button[aria-pressed="true"]'), (b) => b.dataset.opt);
 const chosenCol = (w) => Array.from(w.document.querySelectorAll('.cmp-table .chosen-cell'), (c) => c.textContent);
 const alt = (w, n, target = w.document.body) => key(w, '¡', target, { altKey: true, code: `Digit${n}` });  // key: what a layout types; code: the place
 const stale = (w) => /Review stale/.test($(w, '.plan-decisions').textContent);
@@ -62,10 +62,10 @@ const stale = (w) => /Review stale/.test($(w, '.plan-decisions').textContent);
 const picks = (w) => w.planPosts.filter((p) => /\/pick$/.test(p.url)).map((p) => [p.body.decision, p.body.option, p.body.rev]);
 // The plan list the host gives once it stored option o of D-01 (one more planRev).
 const chosen = (o) => () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 2, decisions: [{ ...DECISIONS[0], chosen: o }, DECISIONS[1], null] }]) });
-const chip = (w, o) => /Saved/.test($(w, `#plan-opt-${o}`).textContent);
+const chip = (w, o) => /Chosen/.test($(w, `#plan-opt-${o}`).closest('.opt-card').textContent);
 
 // Saved marks could get ahead of the reread, or a note could follow the screen position to another question.
-test('Decisions rereads each pick and clear, focuses gaps and keeps unsent notes out of paid turns', async () => {
+test('Decisions rereads each pick and clear, focuses questions and keeps unsent notes out of paid turns', async () => {
   const decisions = [
     { id: 'D1', title: 'How long should a filter last?', recommended: 'A', options: [
       { id: 'A', name: 'Only this tab', summary: 'Clears when the tab closes.', cons: 'No shared settings.' },
@@ -78,7 +78,7 @@ test('Decisions rereads each pick and clear, focuses gaps and keeps unsent notes
   $(w, '#plan-stage-2').click();
   const click = (label) => {
     const b = Array.from(w.document.querySelectorAll('.plan-decisions button, .plan-decisions summary'))
-      .find((el) => el.textContent.trim() === label);
+      .find((el) => (el.closest('.opt-card') || el).textContent.trim() === label);
     assert.ok(b && !b.disabled, label);
     b.click();
   };
@@ -101,30 +101,25 @@ test('Decisions rereads each pick and clear, focuses gaps and keeps unsent notes
     if (!same) assert.deepEqual(picks(w).at(-1), [plan.decisionNames[i], option || 'none', n + 1]);
     assert.deepEqual(pressed(w), option ? [option] : []);
   };
-  focus('D2 · Open', 1);
-  click('Compare options');
-  const details = $(w, '.plan-decisions details');
-  assert.ok(details.open);
-  assert.match(details.textContent, /Benefit · Leaves room for more cards.*Tradeoff · A filter can be easy to miss/);
-  click('Compare options');
-  assert.ok(!details.open);
-  focus('D1 · Open', 0);
-  await save('A · Only this tab Clears when the tab closes. No shared settings. Recommended', 0, 'A');
+  focus('2 Where should Clear filter go?', 1);
+  assert.match($(w, '#plan-opt-B').closest('.opt-card').textContent, /Leaves room for more cards.*Watch out for A filter can be easy to miss/);
+  focus('1 How long should a filter last?', 0);
+  await save('Option A Only this tab Recommended Clears when the tab closes. Watch out for No shared settings.', 0, 'A');
   assert.ok($(w, '#plan-send-choices').disabled);
-  focus('Next open decision', 1);
-  const menu = 'B · In a menu Leaves room for more cards. A filter can be easy to miss.';
+  focus('Next Decision →', 1);
+  const menu = 'Option B In a menu Leaves room for more cards. Watch out for A filter can be easy to miss.';
   await save(menu, 1, 'B');
   const f = $(w, '#plan-dec-custom');
   assert.equal(f.maxLength, 800);
   f.value = 'Keep it visible.'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
-  focus('D1 · A', 0);
+  focus('✓ How long should a filter last?', 0);
   assert.equal($(w, '#plan-dec-custom').value, '');
-  await save('B · This device Keeps the filter after a restart. Other users here see it.', 0, 'B');
-  focus('D2 · B', 1);
+  await save('Option B This device Keeps the filter after a restart. Watch out for Other users here see it.', 0, 'B');
+  focus('✓ Where should Clear filter go?', 1);
   assert.equal($(w, '#plan-dec-custom').value, 'Keep it visible.');
-  await save(menu + ' ✓ Saved', 1, 'B');
-  click('More options');
-  assert.match(barText(w), /Ask the planner for 2 more options of D2/);
+  await save(menu.replace('menu', 'menu Chosen'), 1, 'B');
+  click('+ 4 More');
+  assert.match(barText(w), /Ask the planner for 4 more visual options of D2/);
   assert.match(barText(w), /Final cost unknown/);
   $(w, '#plan-cancel').click();
   click('Send choices');
@@ -133,7 +128,63 @@ test('Decisions rereads each pick and clear, focuses gaps and keeps unsent notes
   $(w, '#plan-cancel').click();
   assert.equal(w.planPosts.length, picks(w).length, 'no paid request');
   await save('Clear pick', 1, undefined);
-  await save('A · Above the list The active filter stays visible. Uses one row. Recommended', 1, 'A');
+  await save('Option A Above the list Recommended The active filter stays visible. Watch out for Uses one row.', 1, 'A');
+});
+
+test('Quick picks target the visible decision and planner steps replace stale previews and comparison rows', async () => {
+  const titles = ['Live Update Transport', 'Alert Card Style', 'Triage & Acknowledge Flow', 'Navigation Placement', 'History Retention'];
+  const decisions = titles.map((title, i) => ({ ...DECISIONS[0], title, id: 'D' + (i + 1), chosen: i === 2 ? '' : 'A' }));
+  const plan = { ...PLAN, issueNum: 42, decisions, decisionNames: decisions.map((d) => d.id) };
+  const w = await page([structuredClone(plan)]);
+  const click = (label) => {
+    const b = Array.from(w.document.querySelectorAll('.plan-decisions button')).find((x) => x.textContent === label);
+    assert.ok(b && !b.disabled, label);
+    b.click();
+  };
+  assert.equal($(w, '.plan-head .issue-pill').textContent, 'Refining #42');
+  titles.forEach((title, i) => {
+    click((i === 2 ? '3 ' : '✓ ') + title);
+    assert.equal($(w, '#plan-question').textContent, title);
+    assert.equal($(w, '.eyebrow').textContent, `DECISION ${i + 1} OF 5`);
+  });
+  click('View Plan →');
+  assert.ok($(w, '#plan-document-view'));
+  $(w, '#plan-stage-2').click();
+  click('3 ' + titles[2]);
+  const d = decisions[2];
+  w.plansReply = () => ({ ok: true, json: async () => [structuredClone(plan)] });
+  for (const id of 'ABCD') {
+    click(id);
+    d.chosen = id;
+    plan.planRev++;
+    await settle(); await settle();
+    assert.deepEqual(picks(w).at(-1), ['D3', id, plan.planRev - 1]);
+    assert.equal($(w, '.qp-btn[aria-pressed=true]').textContent, id);
+  }
+  const input = $(w, '#plan-dec-custom');
+  input.value = 'Snooze one hour';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  for (const [label, message, ids] of [['Apply', /D3.*Option D.*Snooze one hour/, 'ABCD'], ['+ 4 More', /4 more visual options.*D3/, 'ABCDEFGH']]) {
+    click(label);
+    w.logReply = { events: [], cursor: plan.planRev, more: false };
+    $(w, '#plan-confirm').click();
+    await settle(); await settle();
+    const post = w.planPosts.at(-1);
+    assert.equal(post.url, `api/plans/${plan.id}/step`);
+    assert.match(post.body.message, message);
+    d.options = Array.from(ids, (id) => ({ id, name: id, visualHtml: `<b onclick="bad()">${label}</b><script>bad()</script>` }));
+    d.comparison = [['Flow', ...Array.from(ids, (id) => label + id)]];
+    plan.planRev++;
+    w.logReply = { events: [{ run: 2, kind: 'end', state: 'done' }], cursor: plan.planRev, more: false };
+    advance(w, 2000);
+    await settle(); await settle();
+    assert.equal($(w, '.quick-picks').textContent, ids);
+    assert.ok($(w, '.opt-preview iframe').srcdoc.endsWith(`<b>${label}</b>`));
+    assert.equal($(w, '.cmp-table td:last-child').textContent, label + ids.at(-1));
+  }
+  assert.ok($(w, '#plan-more').disabled);
+  click('Next Decision →');
+  assert.equal($(w, '#plan-question').textContent, titles[3]);
 });
 
 test('Send choices refuses a combined turn over the message limit before confirmation', async () => {
@@ -147,15 +198,15 @@ test('Send choices refuses a combined turn over the message limit before confirm
 
 test('More options must show the isolated preview and tradeoffs and let Alt+8 pick the last card', async () => {
   const options = Array.from('ABCDEFGH', (id) => ({ id, name: id }));
-  const visualHtml = '<section>Stack</section>';
+  const visualHtml = '<section>Stack</section><svg viewBox="0 0 20 20"><circle r="5"></circle></svg>';
   Object.assign(options[7], { visualHtml, worksWellWhen: ['Small', 'Narrow'], watchOutFor: ['Scrolling'] });
   const w = await page([{ ...PLAN, decisions: [{ ...DECISIONS[1], options }], decisionNames: ['d2'] }]);
   $(w, '#plan-stage-2').click();
-  const frame = $(w, '#plan-opt-H iframe');
+  const frame = $(w, '#plan-opt-H').closest('.opt-card').querySelector('iframe');
   assert.equal(frame.getAttribute('sandbox'), '');
   assert.ok(frame.srcdoc.includes(visualHtml));
-  assert.match($(w, '#plan-opt-H .opt-pro').textContent, /Small.*Narrow/);
-  assert.match($(w, '#plan-opt-H .opt-con').textContent, /Scrolling/);
+  assert.match($(w, '#plan-opt-H').closest('.opt-card').querySelector('.opt-pro').textContent, /Small.*Narrow/);
+  assert.match($(w, '#plan-opt-H').closest('.opt-card').querySelector('.opt-con').textContent, /Scrolling/);
   alt(w, 8);
   assert.deepEqual(picks(w), [['d2', 'H', 1]]);
   await settle();
@@ -168,17 +219,17 @@ test('More options must show the isolated preview and tradeoffs and let Alt+8 pi
 // new pick (or a click on the option already chosen sent as a pick); a card with no picture of its option's layout
 // (the mockup's, between its head and its summary), or one whose picture is an empty frame, with none of its layout's
 // blocks; and a decision saved as text (null in the plan list) shown, or dropped with no word.
-test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Saved from the list read after it', async () => {
+test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Chosen from the list read after it', async () => {
   const w = await page();
   $(w, '#plan-stage-2').click();
   assert.match($(w, '.plan-decisions').textContent, /1 decision of the plan could not be read, so it is not shown\./);
-  assert.deepEqual([pressed(w), chosenCol(w)], [['A'], ['A: Files', 'none']], 'the record\'s choice');
+  assert.deepEqual([pressed(w), chosenCol(w)], [['A'], ['Option A: Files', 'none']], 'the record\'s choice');
   // [visual, the picture's class, its blocks]: table 4 bars; split 2 panes of 3 and 2 blocks; grid 4 panes.
   assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (c) => {
     const pic = c.children[1], mini = pic.firstElementChild;
     return [pic.dataset.visual, mini && mini.className, mini ? mini.querySelectorAll('span').length : 0];
   }), [['table', 'mini mini-table', 4], ['split', 'mini mini-split', 7], ['grid', 'mini mini-grid', 4], ['grid', 'mini mini-grid', 4]]);
-  assert.ok($(w, '#plan-opt-A .opt-preview + .opt-what'), 'the picture sits before the summary');
+  assert.ok($(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview + .opt-what'), 'the picture sits before the summary');
   $(w, '#plan-opt-A').click();
   await settle();
   assert.deepEqual([picks(w), stale(w)], [[], false], 'the option already chosen sends nothing');
@@ -188,7 +239,7 @@ test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Saved fro
     'the pick goes to the engine under the decision\'s saved name, on the planRev shown');
   assert.deepEqual([pressed(w), chip(w, 'B')], [['A'], false], 'no Saved until the list says so');
   await settle(); await settle();
-  assert.deepEqual([pressed(w), chosenCol(w), chip(w, 'B'), chip(w, 'A')], [['B'], ['B: SQLite', 'one file'], true, false], 'the list read after the pick gives B');
+  assert.deepEqual([pressed(w), chosenCol(w), chip(w, 'B'), chip(w, 'A')], [['B'], ['Option B: SQLite', 'one file'], true, false], 'the list read after the pick gives B');
   assert.ok(stale(w), 'a new pick marks the review stale');
   w.plansReply = () => chosen(picks(w).pop()[1])();  // the list gives the option the last pick stored, so each Alt+n is a new pick
   for (const n of [1, 4, 3, 2]) { alt(w, n); await settle(); await settle(); }

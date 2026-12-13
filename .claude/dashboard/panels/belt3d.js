@@ -30,8 +30,6 @@
   'use strict';
   const NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
   const STATES = ['done', 'now', 'skipped', 'failed', 'todo'];
-  // The step of a belt card's `step`, when its track does not say.
-  const AT = { brief: 0, build: 0, review: 1, fix: 2, tests: 3, waiting: 4, landing: 4, push: 5, issue: 5 };
   const KIND = { run: 'Running', blocked: 'Stuck', waiting: 'Waiting on a card', held: 'Held', queued: 'Queued', landed: 'Landed' };
   // landed counts the newest landed cards the snapshot keeps, not the day's count (Landed today): so "Just landed", as its bay.
   const HEAD = { run: 'Running', blocked: 'Stuck', waiting: 'Waiting', held: 'Held', queued: 'Queued', landed: 'Just landed' };
@@ -106,7 +104,7 @@
       // still to go through, keeps its lane.
       if (x.landed === true && landedKeys.has(`${x.repo}:${x.card}`)) return;
       const t = x.track && typeof x.track === 'object' ? x.track : null;
-      const at = t && num(t.at) && t.at >= 0 && t.at < 6 ? t.at : Object.hasOwn(AT, x.step) ? AT[x.step] : x.landed === true ? 5 : 0;
+      const at = t && num(t.at) && t.at >= 0 && t.at < 6 ? t.at : window.DASH_APP.stepAt(x.step) ?? (x.landed === true ? 5 : 0);
       // The card it waits on by its issue, or a main-red fix card (issue 0) by its name (a string, said as it is).
       const w = x.waitsOn && typeof x.waitsOn === 'object' && num(x.waitsOn.issue) ? str(x.waitsOn.name) || x.waitsOn.issue : null;
       const steps = sixOf(t, at, 'run'), seq = trail(t, at);
@@ -148,12 +146,12 @@
   // (#433: the cases of the files that ended are no total, so they are not shown); else its cases, else its files.
   function progress(c) {
     if (c.kind !== 'run' || c.at !== 3) return null;
-    const f = c.files, on = f && f.now && typeof f.now === 'object' && str(f.now.file) ? f.now : null;
+    const f = c.files, on = window.DASH_APP.currentFile(f);
     if (on) {
-      const at = Date.parse(on.at), failed = c.tests && num(c.tests.failed) ? c.tests.failed : 0;
+      const at = Date.parse(f.now.at), failed = c.tests && num(c.tests.failed) ? c.tests.failed : 0;
       const t = Number.isNaN(at) ? '' : `, ${view.ctx.took(Math.max(0, (Date.now() - at) / 1000))}`;
       // The lane has room for the file's name; the tooltip and the details have its whole path (`whole`).
-      const line = (file) => `file ${Math.min(f.run + 1, f.of)} of ${f.of}: ${file}${t}${failed ? `, ${failed} failed` : ''}`;
+      const line = (file) => `file ${on.number} of ${f.of}: ${file}${t}${failed ? `, ${failed} failed` : ''}`;
       return { text: line(on.file.split('/').pop() || on.file), whole: line(on.file), share: f.run / f.of, failed: failed > 0 };
     }
     if (c.tests) return { text: `Test ${c.tests.done}/${c.tests.of}${num(c.tests.failed) && c.tests.failed ? `, ${c.tests.failed} failed` : ''}`, share: c.tests.done / c.tests.of, failed: num(c.tests.failed) && c.tests.failed > 0 };

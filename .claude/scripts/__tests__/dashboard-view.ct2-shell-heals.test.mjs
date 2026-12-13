@@ -8,6 +8,14 @@ import { v2, live, two, showAt, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
+test('Menu opens the standalone /units page without replacing the full Board', () => {
+  const w = v2();
+  $(w, '#btn-mobile-menu').click();
+  const link = $(w, '#menu-pop a[href="units.html"]');
+  assert.equal(link.textContent, 'Open /units side view');
+  assert.equal(link.target, '_blank');
+});
+
 // Bug it catches: the ribbon read the Board's part with app.project(), which gives the host's own part while the
 // project picked is not in the snapshot yet, so Push & Checks counted sample's unpushed landing on widgetshop.
 test('Push & Checks counts no other project\'s landings while the project shown loads', () => {

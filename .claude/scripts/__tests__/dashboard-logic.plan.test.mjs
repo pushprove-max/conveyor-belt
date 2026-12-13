@@ -274,12 +274,11 @@ test('PLAN_DEC: pickOf() gives the pick route\'s body under the saved name and p
   assert.match(D.pickOf({ ...p, decisionNames: undefined }, 'D-01', 'B').cannot, /no saved name .*Pick it with `conveyor\.sh plan pick`/);
 });
 
-// A gap before the active question was unreachable from the last question.
-test('Next open decision wraps past saved picks and includes revisit', () => {
-  const D = rvCtx.window.PLAN_DEC, list = [{ id: 'a', chosen: 'A' }, { id: 'b' }, { id: 'c', chosen: 'B' }];
-  assert.equal(D.nextOpen(list, list[2], new Set()), list[1]);
-  assert.equal(D.nextOpen(list, list[2], new Set(['a'])), list[0]);
-  assert.equal(D.nextOpen(list, list[1], new Set()), undefined);
+test('Next Decision includes saved questions and stops at the Plan instead of wrapping', () => {
+  const D = rvCtx.window.PLAN_DEC, list = [{ id: 'a' }, { id: 'b', chosen: 'A' }, { id: 'c', chosen: 'B' }];
+  assert.equal(D.nextOf(list, list[0]), list[1]);
+  assert.equal(D.nextOf(list, list[1]), list[2]);
+  assert.equal(D.nextOf(list, list[2]), undefined);
 });
 
 // Stage 5's rules (parts/plan-file.js, window.PLAN_FILE), loaded on their own: they reach no page until el() draws.
@@ -338,19 +337,25 @@ test('Review counts only open P0s in completed rounds and never reports zero for
 test('equal saved names remain searchable as separate plans and blank names fall back to the brief', () => {
   const p = { id: 'bbbbbbbbbbbb', name: 'Queue filters', title: 'Remember' };
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa' }, { ...p, id: 'cccccccccccc', name: ' ' }];
-  const rows = (q) => plain(CT.planList(feed, { filter: 'All', q, sort: 'Name' }).rows.map((r) => [r.p.id, r.title]));
+  const rows = (q) => plain(CT.planList(feed, { filter: 'Active', q }).rows.map((r) => [r.p.id, r.title]));
   assert.deepEqual(rows('queue'), [['aaaaaaaaaaaa', p.name], [p.id, p.name]]);
   assert.deepEqual(rows('remember'), [['cccccccccccc', p.title]]);
 });
 
-test('Saved plans breaks ties by ID without reordering the feed or sending a stale review to File', () => {
-  const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: false, filed: false } };
+test('Saved plans breaks ties by ID without reordering the feed or marking a stale review as Reviewed', () => {
+  const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: true, filed: false } };
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa', round: { round: 1, state: 'done', stale: true, seats: [], key: { planRev: 1 } } }];
-  for (const sort of ['Last changed', 'Newest', 'Name']) {
-    const { rows } = CT.planList(feed, { filter: 'Needs you', q: p.title + 'y', sort });
-    assert.deepEqual(plain(rows.map((r) => [r.p.id, r.stage])), [['aaaaaaaaaaaa', 2], ['bbbbbbbbbbbb', 2]]);
-    assert.equal(feed[0], p);
-  }
+  const { rows } = CT.planList(feed, { filter: 'Active', q: p.title + 'y' });
+  assert.deepEqual(plain(rows.map((r) => [r.p.id, r.badge])), [['aaaaaaaaaaaa', '0 / 0'], ['bbbbbbbbbbbb', 'Reviewed']]);
+  assert.equal(feed[0], p);
+});
+
+test('Trash takes precedence over archive and a description search does not shrink the counts', () => {
+  const p = { id: 'aaaaaaaaaaaa', archivedAt: 'today', description: 'Add `filters`' };
+  const feed = [p, { ...p, id: 'bbbbbbbbbbbb', deletedAt: 'today' }, { id: 'cccccccccccc' }];
+  const { counts, rows } = CT.planList(feed, { filter: 'Archived', q: 'FILTERS' });
+  assert.deepEqual(plain(counts), { Active: 1, Archived: 1, Trash: 1 });
+  assert.deepEqual(plain(rows.map((r) => r.p.id)), [p.id]);
 });
 
 test('a confirmed absence expires on a journal change even when the same position stays ambiguous', () => {

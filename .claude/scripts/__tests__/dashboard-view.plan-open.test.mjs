@@ -73,7 +73,7 @@ async function page(d = full(), talk = null) {
   };
   deliver(w, d);
   await settle(); await settle();
-  $(w, '.plan-resume-row .btn').click();
+  $(w, '.saved-card .btn-primary').click();
   await settle(); await settle();
   return w;
 }
@@ -109,7 +109,7 @@ async function onPlan(list, talk = null) {
   w.plansReply = () => reply(w.listNow)();
   deliver(w, d);
   await settle(); await settle();
-  $(w, '.plan-resume-row .btn').click();
+  $(w, '.saved-card .btn-primary').click();
   await settle(); await settle();
   return w;
 }
@@ -201,7 +201,7 @@ test('a failed read after a pick blocks another pick and sending stale choices',
   assert.ok($(w, '#plan-send-choices').disabled);
 });
 
-test('Saved plans isolates projects and opens each title, Open and both blank forms without a write', async () => {
+test('Saved plans isolates projects and opens each saved plan and both blank forms without a write', async () => {
   const d = full(), rules = d.panels.rules.data, w = v2({ query: '?tab=plan' });
   const names = ['Remember queue filters', 'Show why a card waits', 'Group the build log by step', 'Keep the last search',
     'Fit the queue on a phone', 'Clear the queue filter', 'Keep filters between visits'];
@@ -243,13 +243,11 @@ test('Saved plans isolates projects and opens each title, Open and both blank fo
     assert.equal($(w, '#plan-resume-name').textContent, `Saved plans ${rows[repo].length}`);
     assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-resume-row .plan-title'), (b) => b.textContent), rows[repo].map((p) => p.title));
     for (const p of rows[repo]) {
-      for (const label of p.title === names[0] ? [p.title, 'Open →'] : [p.title]) {
-        click(label);
-        assert.equal($(w, '.plan-head .plan-title').textContent, p.title);
-        assert.ok($(w, '.plan-head').textContent.includes(p.id));
-        assert.ok($(w, '.plan-decisions'));
-        $(w, '#plan-back').click();
-      }
+      $(w, `#plan-resume-${p.id}`).click();
+      assert.equal($(w, '.plan-head .plan-title').textContent, p.title);
+      assert.ok($(w, '.plan-head').textContent.includes(p.id));
+      assert.ok($(w, '.plan-decisions'));
+      $(w, '#plan-back').click();
     }
     if (repo === 'Studio') continue;
     click(rows[repo].length ? '+ New plan' : 'New plan');
@@ -266,8 +264,8 @@ test('Retry list reads rows again after failure, never reporting an empty projec
   w.plansReply = () => ({ ok: false, status: 503, text: async () => 'unavailable' });
   deliver(w, full());
   assert.match($(w, '.plan-resume').textContent, /Reading plans…/);
-  const all = () => $(w, '#plan-filter-All').textContent;
-  assert.equal(all(), 'All', 'a pending first read showed a false zero');
+  const all = () => $(w, '#plan-filter-Active').textContent;
+  assert.equal(all(), 'Active', 'a pending first read showed a false zero');
   await settle(); await settle();
   const failed = () => {
     assert.match($(w, '.plan-resume').textContent, /Could not read plans/);
@@ -276,7 +274,7 @@ test('Retry list reads rows again after failure, never reporting an empty projec
     assert.ok($(w, '#plan-start').disabled, 'a failed list read must block the inline paid start');
   };
   failed();
-  assert.equal(all(), 'All', 'a failed first read showed a false zero');
+  assert.equal(all(), 'Active', 'a failed first read showed a false zero');
   $(w, '#plan-brief').value = 'Keep this idea';
   $(w, '#plan-brief').dispatchEvent(new w.Event('input'));
   w.plansReply = reply([PLAN]);
@@ -289,7 +287,7 @@ test('Retry list reads rows again after failure, never reporting an empty projec
   w.plansReply = reply(null);
   advance(w, 30000); await settle(); await settle();
   failed();
-  assert.equal(all(), 'All 1', 'a failed refresh keeps the last known count');
+  assert.equal(all(), 'Active (1)', 'a failed refresh keeps the last known count');
   assert.ok($(w, `#plan-resume-${PLAN.id}`));
   w.plansReply = () => ({ ...reply([DECIDED])(), headers: new Map([['X-Plan-Access', 'read']]) });
   $(w, '#plan-retry').click();
@@ -357,8 +355,12 @@ test('All Plans keeps phone padding and Decisions highlights the saved column an
   const css = (sel) => w.getComputedStyle($(w, sel));
   $(w, '#plan-back').click();
   const padding = ['.plan-resume-row', '.plan-resume .panel-head', '.plan-filters'].map((s) => css(s).padding);
+  // Custom filters lost the shared phone touch target.
+  for (const id of ['filter-Active', 'filter-Archived', 'filter-Trash', 'query']) {
+    assert.ok(parseFloat(css(`#plan-${id}`).minHeight) >= 44, id);
+  }
   $(w, '#plan-stage-2').click();
-  $(w, '#plan-dec-compare').click();
+  assert.ok($(w, '.compare-wrap'));
   const row = w.getComputedStyle($(w, '#plan-clear').parentElement);
   const chosen = css('.cmp-table td');
   assert.deepEqual(padding, ['10px', '10px', '10px']);
@@ -377,17 +379,17 @@ test('long names and four choices wrap without losing the comparison, note or re
     { id: 'C', name: 'Beside the count', summary: 'Shows why the count changed.', cons: 'Wraps on a phone.' },
     { id: 'D', name: 'Below the list', summary: 'Keeps the header short.', cons: 'Needs a scroll.' },
   ];
-  const second = { id: 'D2', title: 'Where should Clear filter go?', chosen: 'B', options };
+  const second = { id: 'D2', title: 'Where should Clear filter go?', chosen: 'B', options, comparison: [['Tradeoff', ...options.map((o) => o.cons)]] };
   const p = { ...PLAN, name: 'W'.repeat(80), saved: { ...SAVED, decision: true }, decisionNames: ['D1', 'D2'],
     decisions: [{ ...DECIDED.decisions[0], id: 'D1' }, second] };
   const w = await onPlan([p], TALK), style = w.document.createElement('style'), fetch = w.fetch;
   w.document.head.append(style);
   const click = (sel, label) => {
     const b = $(w, sel);
-    assert.equal(b.textContent.trim(), label);
+    assert.equal((b.closest('.opt-card') || b).textContent.trim(), label);
     b.focus(); b.click();
   };
-  const labels = options.map((o) => `${o.id} · ${o.name} ${o.summary} ${o.cons}`);
+  const labels = options.map((o) => `Option ${o.id} ${o.name} ${o.summary} Watch out for ${o.cons}`);
   const posts = [];
   w.fetch = (url, opt) => {
     if (!opt || url !== `api/plans/${p.id}/pick`) return fetch(url, opt);
@@ -413,33 +415,32 @@ test('long names and four choices wrap without losing the comparison, note or re
     assert.equal(w.document.activeElement.id, 'plan-project');
     assert.equal($(w, '.plan-title').textContent, p.name);
     assert.equal(css('.plan-title').overflowWrap, 'anywhere');
-    assert.equal(css('.plan-list-info').flexBasis, width < 960 ? '100%' : '375px');
+    assert.equal(css('.plan-list-info').minWidth, '0px');
     assert.ok($(w, '#plan-brief'), 'All Plans includes the new idea composer');
-    $(w, '.plan-title').click();
+    $(w, '.saved-card .btn-primary').click();
     $(w, '#plan-stage-2').click();
     assert.equal($(w, '.plan-head .plan-title').textContent, p.name);
     assert.equal(css('.plan-head .plan-title').overflowWrap, 'anywhere');
     if (width < 960) assert.equal(css('#plan-back').minHeight, '44px');
-    click('#plan-dec-1', 'D1 · A');
+    click('#plan-dec-1', '✓ Store');
     assert.equal($(w, '#plan-question').textContent, 'Store');
-    click('#plan-dec-2', `D2 · ${second.chosen}`);
+    click('#plan-dec-2', `✓ ${second.title}`);
     assert.equal($(w, '#plan-question').textContent, second.title);
     await pick(`#plan-opt-${choice}`, labels[options.findIndex((o) => o.id === choice)]);
     assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (b) => b.textContent.trim()),
-      labels.map((label, i) => label + (options[i].id === choice ? ' ✓ Saved' : '')));
+      labels.map((label, i) => options[i].id === choice ? label.replace(options[i].name, options[i].name + ' Chosen') : label));
     assert.equal(css('.opt-card').whiteSpace, 'normal');
     assert.equal(css('.plan-studio').overflowWrap, 'anywhere');
   }
-  await pick('#plan-opt-C', labels[2] + ' ✓ Saved');
-  click('#plan-dec-compare', 'Compare options');
-  const comparison = () => $(w, '#plan-dec-compare').parentElement;
-  assert.match(comparison().textContent, /Tradeoff · Wraps on a phone\./);
+  await pick('#plan-opt-C', labels[2].replace(options[2].name, options[2].name + ' Chosen'));
+  const comparison = () => $(w, '.compare-wrap');
+  assert.match(comparison().textContent, /Wraps on a phone\./);
   comparison().scrollLeft = 35;
   const note = $(w, '#plan-dec-custom');
   note.focus(); note.value = 'Keep it visible.'; note.setSelectionRange(2, 6);
   note.dispatchEvent(new w.Event('input', { bubbles: true }));
   advance(w, 30000); await settle(); await settle();
-  assert.ok(comparison().open);
+  assert.equal(comparison().querySelector('td.chosen-cell').textContent, options[2].cons);
   assert.equal(comparison().scrollLeft, 35);
   const kept = w.document.activeElement;
   assert.deepEqual([kept.id, kept.value, kept.selectionStart, kept.selectionEnd], ['plan-dec-custom', 'Keep it visible.', 2, 6]);
@@ -451,7 +452,7 @@ test('long names and four choices wrap without losing the comparison, note or re
   assert.ok($(w, '#plan-document-view'));
   $(w, '#plan-stage-2').click();
   await pick('#plan-clear', 'Clear pick');
-  assert.equal($(w, '.opt-card[aria-pressed="true"]'), null);
+  assert.equal($(w, '.opt-card button[aria-pressed="true"]'), null);
   assert.deepEqual(posts, [['D2', 'C'], ['D2', 'D'], ['D2', 'C'], ['D2', 'none']]);
 });
 
@@ -509,17 +510,16 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
     assert.equal(w.document.querySelector('dialog[open]'), null);
   }
   assert.deepEqual(posts, []);
-  $(w, '#plan-back').click();
   duplicate();
   assert.equal($(w, '#plan-save-name').textContent, 'Duplicate');
   $(w, '#plan-save-name').click();
   await settle(); await settle();
   assert.equal($(w, '.plan-head .plan-title').textContent, title + ' (copy)');
   assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'page');
-  assert.match($(w, '#plan-dec-2').textContent, /D2 .* A$/);
+  assert.match($(w, '#plan-dec-2').textContent, /✓ Where should Clear filter go/);
   $(w, '#plan-dec-2').click();
   assert.match($(w, '.plan-dec-main').textContent, /Where should Clear filter go/);
-  assert.match($(w, '#plan-opt-A').textContent, /Above the list.*The active filter stays visible.*Uses one row.*Recommended/);
+  assert.match($(w, '#plan-opt-A').closest('.opt-card').textContent, /Above the list.*Recommended.*The active filter stays visible.*Uses one row/);
   $(w, '#plan-opt-A').click();
   await settle(); await settle();
   assert.equal($(w, '#plan-opt-A').getAttribute('aria-pressed'), 'true');
@@ -545,7 +545,6 @@ test('Rename dismissals send nothing, refusal keeps input and saved names reopen
   rename();
   assert.equal($(w, 'dialog input').value, p.title);
   $(w, '#plan-close').click();
-  $(w, '#plan-back').click();
   rename();
   $(w, '#plan-cancel').click();
   assert.equal(w.document.querySelector('dialog'), null);
@@ -561,7 +560,7 @@ test('Rename dismissals send nothing, refusal keeps input and saved names reopen
   assert.equal($(w, 'dialog input').value, long);
   assert.match($(w, 'dialog [role=alert]').textContent, /Refused/);
   await save(long);
-  const title = () => $(w, `#plan-title-${p.id}`);
+  const title = () => $(w, '.plan-head .plan-title');
   assert.equal(title().textContent, long);
   rename();
   assert.equal($(w, 'dialog input').value, long);
@@ -569,7 +568,8 @@ test('Rename dismissals send nothing, refusal keeps input and saved names reopen
   assert.equal(title().textContent, 'Queue filters');
   assert.deepEqual(posts.map(([url, b]) => [url, b.rev, b.name]), [long, long, 'Queue filters'].map((name, i) =>
     [`api/plans/${p.id}/rename`, i === 2 ? 2 : 1, name]));
-  title().click();
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${p.id}`).click();
   assert.equal($(w, '.plan-head .plan-title').textContent, 'Queue filters');
   assert.ok($(w, `#plan-rename-${p.id}`));
 });
@@ -584,7 +584,6 @@ test('Delete dismissals never write and Restore reopens the same plan with its o
     w.listNow = [{ ...p, planRev: body.rev + 1, deletedAt: url.endsWith('/delete') ? p.updated : null }];
     return Promise.resolve({ ok: true, status: 200 });
   };
-  click('plan-back');
   for (const dismiss of ['plan-cancel', 'plan-close']) {
     click('plan-delete-' + p.id);
     click(dismiss);
@@ -601,60 +600,107 @@ test('Delete dismissals never write and Restore reopens the same plan with its o
   assert.match($(w, '.plan-trash-status').textContent, /Moved to Trash/);
   assert.equal(w.document.querySelector('.plan-resume-row'), null);
   click('plan-filter-Trash');
-  assert.match($(w, '.plan-resume-row').textContent, /Restore to open.*\$0\.32.*rev 9/);
+  assert.equal($(w, '.plan-resume-row .plan-title').textContent, p.title);
   click('plan-restore-' + p.id);
-  assert.equal($(w, '#plan-confirm-trash').textContent, 'Restore');
-  assert.equal(posts.length, 1);
-  click('plan-confirm-trash'); await settle(); await settle();
+  await settle(); await settle();
   assert.deepEqual(posts, [[`api/plans/${p.id}/delete`, 8], [`api/plans/${p.id}/restore`, 9]]);
-  assert.equal($(w, '#plan-filter-All').getAttribute('aria-pressed'), 'true');
-  assert.match($(w, '.plan-resume-row').textContent, /\$0\.32.*rev 10/);
-  click('plan-title-' + p.id);
+  assert.equal($(w, '.plan-trash-status'), null, 'Restore still says to restore the plan');
+  assert.equal($(w, '.plan-list-status h2').textContent, 'Trash is empty');
+  click('plan-filter-Active');
+  click('plan-resume-' + p.id);
+  assert.match($(w, '.plan-tools').textContent, /\$0\.32/);
   assert.equal($(w, '.plan-head .plan-title').textContent, p.title);
 });
 
-// A done turn with one choice left disappeared from Needs you. Counts also have to follow reads, not the visible subset.
-test('Saved plans filters keep unfinished choices and recount active and trashed rows after refresh', async () => {
-  const batch = [1, 2].map((at) => ({ at, title: 'Part', body: 'Work', ui: false, mockupLines: null, mockupRanges: null,
-    batchMockup: null, seen: 'none', section: null, approved: true, benefit: 'ok' }));
-  const ready = { saved: { ...SAVED, decision: true, review: true, mockup: true }, batch, batchFresh: true };
-  const trash = { deletedAt: PLAN.updated };
-  const items = [{ ...ready, decisions: DECIDED.decisions }, {}, {}, {}, RUNNING, ready, { saved: { ...SAVED, filed: true } }, trash]
-    .map((p, i) => ({ ...PLAN, ...p, id: 'abcdef00000' + i, title: 'Plan ' + i }));
-  const w = await onPlan(items);
+// A successful write left stale counts and the old revision on the next action, including Undo.
+test('Saved Plans rereads after each lifecycle POST and Undo uses the changed revision for five seconds', async () => {
+  const p = { ...PLAN, title: 'Digest', description: 'Alerts', issueNum: 12 };
+  const w = await onPlan([p, OLDER, { ...RUNNING, id: 'cccccccccccc' },
+    { ...PLAN, id: 'aaaaaaaaaaaa', archivedAt: PLAN.updated }, { ...PLAN, id: 'bbbbbbbbbbbb', deletedAt: PLAN.updated }]);
   $(w, '#plan-back').click();
-  const labels = () => Array.from(w.document.querySelectorAll('.plan-filters button'), (b) => b.textContent);
-  const check = (counts, groups) => {
-    const names = ['All', 'Needs you', 'Running', 'Ready', 'Filed', 'Trash'].map((name, i) => name + ' ' + counts[i]);
-    for (const [i, ids] of groups.entries()) {
-      if (ids === null) continue;
-      const button = Array.from(w.document.querySelectorAll('.plan-filters button')).find((b) => b.textContent === names[i]);
-      button.click();
-      assert.deepEqual(labels(), names);
-      assert.equal($(w, '.plan-filters [aria-pressed=true]').textContent, names[i]);
-      assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-title'), (b) => b.textContent), ids.map((id) => items[id].title), names[i]);
+  const fetch = w.fetch, posts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    posts.push([opt.method, url, JSON.parse(opt.body)]);
+    return Promise.resolve({ ok: true, status: 200, text: async () => 'dddddddddddd' });
+  };
+  const click = (label, root = '.plan-resume') => {
+    const buttons = $(w, root).querySelectorAll('button');
+    const b = [...buttons].find((el) => el.textContent === label);
+    assert.ok(b && !b.disabled, label);
+    b.click();
+  };
+  const card = `.saved-card:has(#plan-title-${p.id})`;
+  click('Archived (1)');
+  assert.ok($(w, '#plan-unarchive-aaaaaaaaaaaa'));
+  click('Trash (1)');
+  assert.ok($(w, '#plan-purge-bbbbbbbbbbbb'));
+  click('Active (3)');
+  assert.equal($(w, card + ' .issue-pill').textContent, 'Refining #12');
+  assert.ok($(w, '#plan-archive-cccccccccccc').disabled);
+  click('Edit', card);
+  assert.equal($(w, '.edit-form input').value, p.title);
+  assert.equal($(w, '.edit-form textarea').value, 'Alerts');
+  // A background refresh must not silently apply the open edit to a newer revision.
+  w.listNow = [{ ...p, planRev: 2 }, ...w.listNow.slice(1)];
+  advance(w, 2000); await settle(); await settle();
+  assert.ok($(w, `#plan-save-${p.id}`).disabled);
+  click('Cancel');
+  assert.equal($(w, '.edit-form'), null);
+  click('Edit', card);
+  const fields = { name: 'Release', description: 'Send alerts' };
+  for (const [key, value] of Object.entries(fields)) {
+    const field = $(w, `#plan-${key}-${p.id}`);
+    field.value = value;
+    field.dispatchEvent(new w.Event('input'));
+  }
+  assert.deepEqual(posts, []);
+  let current = w.listNow[0];
+  const write = async (label, act, changes, body = {}) => {
+    const before = reads(w), rev = current.planRev;
+    if (act === 'copy') w.listNow = [...w.listNow, { ...current, id: 'dddddddddddd', name: body.name }];
+    else {
+      current = { ...current, ...changes, planRev: rev + 1 };
+      w.listNow = w.listNow.filter((x) => x.id !== p.id);
+      if (act !== 'purge') w.listNow.push(current);
     }
+    click(label, label === 'Undo' ? '.toast-stack' : label === 'Save Changes' ? '.edit-form'
+      : ['restore', 'purge'].includes(act) ? `.saved-card:has(#plan-restore-${p.id})` : card);
+    await settle(); await settle();
+    assert.deepEqual(posts.splice(0), [['POST', `api/plans/${p.id}/${act}`, { repo: 'sample', rev, ...body }]], label);
+    assert.equal(reads(w), before + 1, label);
+    assert.match(w.plansAsks.at(-1), /includeTrash=1/);
   };
-  const refresh = async (list) => {
-    w.listNow = list;
-    advance(w, 30000); await settle(); await settle();
-  };
-  check([7, 4, 1, 1, 1, 1], [[0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3], [4], [5], [6], [7]]);
-  $(w, '#plan-filter-Ready').click();
-  $(w, '.plan-resume-row .btn').click();
-  assert.ok($(w, '#plan-document-view'));
-  assert.equal($(w, '#plan-document').getAttribute('aria-current'), 'page');
-  $(w, '#plan-back').click();
-  await refresh([...items.slice(0, 7), { ...items[7], deletedAt: null }]);
-  check([8, 5, 1, 1, 1, 0], [[0, 1, 2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 7], null, null, null, []]);
-  assert.equal($(w, '.plan-list-status h2').textContent, 'Trash is empty');
-  await refresh(items.slice(0, 1));
-  check([1, 1, 0, 0, 0, 0], [[0], [0], [], [], []]);
-  await refresh([]);
-  check([0, 0, 0, 0, 0, 0], [[], []]);
-  await refresh(items.map((p, i) => i === 3 ? { ...p, ...trash } : p));
-  check([6, 3, 1, 1, 1, 2], [[0, 1, 2, 4, 5, 6], [0, 1, 2], null, null, null, [3, 7]]);
+  await write('Save Changes', 'rename', fields, fields);
+  assert.equal($(w, card + ' p').textContent, fields.description);
+  await write('Clone', 'copy', {}, { name: 'Release (copy)' });
+  assert.equal($(w, '#plan-title-dddddddddddd').textContent, 'Release (copy)');
+  await write('Archive', 'archive', { archivedAt: p.updated });
+  await write('Undo', 'unarchive', { archivedAt: null });
+  await write('Archive', 'archive', { archivedAt: p.updated });
+  advance(w, 4999);
+  assert.ok($(w, '.toast-stack button'));
+  advance(w, 1);
+  assert.equal($(w, '.toast-stack button'), null);
+  click('Archived (2)');
+  await write('Unarchive', 'unarchive', { archivedAt: null });
+  click('Active (4)');
+  await write('Delete', 'delete', { deletedAt: p.updated });
+  await write('Undo', 'restore', { deletedAt: null });
+  await write('Delete', 'delete', { deletedAt: p.updated });
+  click('Trash (2)');
+  await write('Restore', 'restore', { deletedAt: null });
+  click('Active (4)');
+  await write('Delete', 'delete', { deletedAt: p.updated });
+  click('Trash (2)');
+  await write('Delete Forever', 'purge', {});
+  assert.equal($(w, `#plan-restore-${p.id}`), null);
+  click('Active (3)');
+  click('Open →', '.saved-card:has(#plan-title-dddddddddddd)');
+  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'page');
+  assert.equal($(w, '.plan-head .plan-title').textContent, 'Release (copy)');
 });
+
 
 test('Saved plans sorts independently of feed order, preserves ID input and clears a zero-match search and status', async () => {
   const w = await onPlan([{ ...OLDER, title: 'Alpha', updated: '2026-12-09T00:00:00Z' }, { ...PLAN, title: 'Zulu' },
@@ -667,21 +713,18 @@ test('Saved plans sorts independently of feed order, preserves ID input and clea
     field.value = value;
     field.dispatchEvent(new w.Event(event, { bubbles: true }));
   };
-  for (const [sort, expected] of [['Newest', ['Beta', 'Zulu', 'Alpha']], ['Last changed', ['Alpha', 'Zulu', 'Beta']], ['Name', ['Alpha', 'Beta', 'Zulu']]]) {
-    change('#plan-sort', sort, 'change');
-    assert.deepEqual(titles(), expected);
-  }
+  assert.deepEqual(titles(), ['Alpha', 'Zulu', 'Beta']);
   const id = ' ' + PLAN.id.toUpperCase() + ' ';
   change('#plan-query', id, 'input');
   assert.equal($(w, '#plan-query').value, id);
   assert.deepEqual(titles(), ['Zulu']);
   change('#plan-query', 'alp', 'input');
   assert.deepEqual(titles(), ['Alpha']);
-  $(w, '#plan-filter-Filed').click();
+  $(w, '#plan-filter-Archived').click();
   assert.equal($(w, '.plan-list-status h2').textContent, 'No matching plans');
   $(w, '#plan-clear').click();
   assert.equal($(w, '#plan-query').value, '');
-  assert.deepEqual(titles(), ['Alpha', 'Beta', 'Zulu']);
+  assert.deepEqual(titles(), ['Alpha', 'Zulu', 'Beta']);
 });
 
 // Bug it catches: stage 2 drew no category chip and a rail row of the title, marked an accepted finding's decision
@@ -689,13 +732,13 @@ test('Saved plans sorts independently of feed order, preserves ID input and clea
 test('stage 2 shows the category chip, revisit and open rows, the cost of More options', async () => {
   const w = await onPlan([DECIDED], TALK);
   $(w, '#plan-stage-2').click(); await settle();
-  const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail li'), (li) => li.textContent);
-  assert.deepEqual(Array.from(sec.querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
-  assert.deepEqual(rows, ['! D-01 · Data revisit', 'D-02 · Open']);
-  assert.equal($(w, '#plan-more').textContent, 'More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
+  const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail button'), (li) => li.textContent);
+  assert.deepEqual(Array.from(sec.querySelectorAll('.cat-pill'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
+  assert.deepEqual(rows, ['! revisit Store', '2 Pager']);
+  assert.equal($(w, '#plan-more').title, 'More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
   $(w, '#plan-dec-2').click();
-  assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Layout']);
+  assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.cat-pill'), (c) => c.textContent), ['Layout']);
   $(w, '#plan-more').click();
-  assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-02/);
+  assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 4 more visual options of D-02/);
   $(w, '#plan-cancel').click();
 });

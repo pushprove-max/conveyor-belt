@@ -31,7 +31,7 @@ async function page(query, plans = {}, d = full(), talk) {
   await settle(); await settle();
   if (query === '?tab=plan') {
     if (plans.sample?.length) {
-      $(w, '.plan-resume-row .btn').click();
+      $(w, '.saved-card .btn-primary').click();
     } else $(w, '#plan-new').click();
   }
   return w;
@@ -122,7 +122,7 @@ test('on the live feed Plan waits for the steered project\'s Rules part, then sh
   const es = w.sources[0];
   es.readyState = 1; es.emit('open'); es.emit('snapshot', d);
   await settle(); await settle();
-  $(w, '.plan-resume-row .btn').click();
+  $(w, '.saved-card .btn-primary').click();
   assert.equal(at(w), '2');
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle();
@@ -201,7 +201,7 @@ test('Start plan makes a new plan from a fresh draft, apart from Run turn again 
   newPlan(w);
   assert.equal($(w, '#plan-brief').value, '', 'the draft is fresh after the start');
   $(w, '#plan-back').click();
-  $(w, '.plan-resume-row .btn').click();
+  $(w, '.saved-card .btn-primary').click();
   $(w, `#plan-rerun-${PLAN.id}`).click();
   $(w, '#plan-confirm').click();
   await settle(); await settle();
@@ -542,10 +542,8 @@ test('Start plan with a brief that the server takes opens stage 2 of the new pla
   assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
 });
 
-// Issue 3267. Bug it catches: Saved plans showed "Plan <id>" alone, with no title and no spend, so the owner could
-// not tell saved plans apart (M1836-1845); and a title changed in the plan list stayed old until the page reloaded.
-test('Saved plans shows titles, revisions, updated times and spend, and reads a renamed title on refresh', async () => {
-  const older = { ...PLAN, id: 'ba9876543210', title: 'Retry list', spent: 1.25 };
+test('Saved cards keep fallback titles, timestamps and screenshot counts when a rename refreshes the list', async () => {
+  const older = { ...PLAN, id: 'ba9876543210', title: 'Retry list', shots: [{}, {}] };
   const plans = { sample: [{ ...PLAN, title: 'Settings layout' }, older, { ...PLAN, id: 'aaaaaaaaaaaa', title: '', spent: null, updated: PLAN.created }] };
   const w = await page('?tab=plan', plans);
   $(w, '#plan-back').click();
@@ -553,9 +551,11 @@ test('Saved plans shows titles, revisions, updated times and spend, and reads a 
   const named = w.document.getElementById($(w, '.plan-resume').getAttribute('aria-labelledby'));
   assert.equal(named.textContent, 'Saved plans 3');
   assert.deepEqual(rows().map((r) => r.querySelector('.plan-title').textContent), ['Settings layout', 'Retry list', 'Plan aaaaaaaaaaaa']);
-  assert.deepEqual(rows().map((r) => r.querySelector('.num').textContent), plans.sample.map((p) => `${p.id} · rev ${p.planRev}`));
-  assert.match(rows()[1].textContent, /2026.*\$1\.25 of \$5\.00/);
-  assert.match(rows()[2].textContent, /not priced/, 'a spend with no price says so');
+  assert.equal(rows()[1].querySelector('time').dateTime, older.updated);
+  assert.match(rows()[1].textContent, /2 screenshots/);
+  assert.doesNotMatch(rows()[2].textContent, /screenshots/);
+  $(w, '#plan-edit-aaaaaaaaaaaa').click();
+  assert.equal($(w, '.edit-form input').value, 'Plan aaaaaaaaaaaa', 'Edit dropped the fallback title prefix');
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plans.sample[0], { ...older, title: 'Retry list, renamed' }, plans.sample[2]]) });
   advance(w, 30000); await settle(); await settle();  // the page's own 30 s list read, while no plan runs
   assert.equal(rows()[1].querySelector('.plan-title').textContent, 'Retry list, renamed', 'the second draw shows the new title');
@@ -629,7 +629,7 @@ test('the workspace shows the plan in view\'s spend of its cap, and the new spen
   const read = async (spent) => { plans.sample = [{ ...PLAN, spent }]; advance(w, 30000); await settle(); await settle(); };
   await read(1.25);
   $(w, '#plan-back').click();
-  $(w, '.plan-resume-row .btn').click();
+  $(w, '.saved-card .btn-primary').click();
   assert.equal(value(), '$1.25 / $5.00');
   await read(2.5);
   assert.equal(value(), '$2.50 / $5.00', 'the next list read shows the new spend');

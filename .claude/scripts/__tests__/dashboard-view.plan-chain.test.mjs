@@ -67,7 +67,7 @@ const engine = (dir, ...args) => spawnSync('bash', ['-c', ENGINE, 'bash', dir, .
 const OPTIONS = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }, { id: 'C', name: 'Postgres' }];
 const DECISION = `\`\`\`decision\n${JSON.stringify({ id: 'D-01', title: 'Store', summary: 'Where the plan keeps it.', category: 'data', options: OPTIONS,
   comparison: [['Setup', 'none', 'one file', 'a server']], recommended: 'A' })}\n\`\`\`\n`;
-const chip = (w, o) => /Saved/.test($(w, `#plan-opt-${o}`).textContent);
+const chip = (w, o) => /Chosen/.test($(w, `#plan-opt-${o}`).closest('.opt-card').textContent);
 
 for (const [act, name] of [['rename', 'Duplicate suggests the renamed plan instead of its old title'], ['draft', 'Edit draft keeps dependency positions instead of preview text']]) {
   test(name, async () => {
@@ -82,6 +82,7 @@ for (const [act, name] of [['rename', 'Duplicate suggests the renamed plan inste
       deliver(w, full());
       await settle(); await settle();
       if (act === 'rename') {
+        $(w, `#plan-resume-${p.id}`).click();
         $(w, `#plan-copy-${p.id}`).click();
         assert.equal($(w, 'dialog[open] input').value, title + ' (copy)');
         return;
@@ -107,8 +108,8 @@ for (const [act, name] of [['rename', 'Duplicate suggests the renamed plan inste
 
 // Issue 3224. Bug it catches: a Plan section whose parts each pass on plan lists typed by hand and whose whole stops at
 // stage 2, as the owner found at first use: here stage 2 draws the decision the engine saved from a step, a click
-// sends the pick to the engine, and Saved and the done stage come from the engine's next list alone.
-test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is stored by `plan pick` and shown as Saved', async () => {
+// sends the pick to the engine, and Chosen and the done stage come from the engine's next list alone.
+test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is stored by `plan pick` and shown as Chosen', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-chain-'));
   try {
     const made = engine(dir, 'setup', DECISION);
@@ -132,9 +133,9 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     };
     deliver(w, d);
     await settle(); await settle();
-    $(w, '.plan-resume-row .btn').click();
+    $(w, '.saved-card .btn-primary').click();
     await settle();
-    assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (c) => c.dataset.opt), ['A', 'B', 'C'], 'one card for each option of the decision');
+    assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card button'), (c) => c.dataset.opt), ['A', 'B', 'C'], 'one card for each option of the decision');
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, false, false], 'no option is chosen before a pick');
     assert.equal($(w, '#plan-stage-2').textContent, 'Decisions (0/1)');
     const before = lists;
@@ -142,7 +143,7 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     await settle(); await settle();
     assert.deepEqual(picks, [['D-01', 'B', 0]], 'the click is stored by plan pick under the decision\'s saved name');
     assert.ok(lists > before, 'the plan list is read again after the pick');
-    assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, true, false], 'the list read after the pick shows B as Saved');
+    assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, true, false], 'the list read after the pick shows B as Chosen');
     $(w, '#plan-document').click();
     await settle();
     const two = $(w, '#plan-stage-2');

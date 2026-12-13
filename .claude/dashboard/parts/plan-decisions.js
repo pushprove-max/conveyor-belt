@@ -15,7 +15,8 @@
       && (o.visualHtml === undefined || typeof o.visualHtml === 'string')
       && [o.worksWellWhen, o.watchOutFor].every((v) => v === undefined || (Array.isArray(v) && v.every((s) => typeof s === 'string')))
       ? { id: o.id, name: o.name, summary: opt(o.summary), visual: opt(o.visual), visualHtml: opt(o.visualHtml),
-        pros: o.worksWellWhen?.join(' · ') || opt(o.pros), cons: o.watchOutFor?.join(' · ') || opt(o.cons) } : null));
+        pros: o.worksWellWhen?.length ? o.worksWellWhen : [opt(o.pros)],
+        cons: o.watchOutFor?.length ? o.watchOutFor : [opt(o.cons)] } : null));
     const cmp = d.comparison === undefined ? [] : d.comparison, n = options.length;
     if (options.includes(null) || typeof opt(d.summary) !== 'string') return null;
     if (!Array.isArray(cmp) || !cmp.every((r) => Array.isArray(r) && r.length === n + 1 && r.every((c) => typeof c === 'string'))) return null;
@@ -88,7 +89,7 @@
     }));
     return out;
   }
-  // The cost More options shows, the mean usd of the plan's runs so far: plan record p's runUsd (`plan list`,
+  // The + 4 More tooltip shows the mean cost in USD of the plan's runs so far from p's runUsd (`plan list`,
   // planrunusd() of lib/planrun.sh: of its spend ledger's priced run lines, a run that saved no answer too; null with
   // none). A record with no runUsd (an older engine's) takes it from messages, the plan's saved talk: of its planner
   // lines (each run's answer, planline()), those with a usd of 0 or more. null when none has one.
@@ -98,33 +99,27 @@
     const u = (Array.isArray(messages) ? messages : []).filter((m) => obj(m) && m.role === 'assistant' && usd(m.usd));
     return u.length ? u.reduce((a, m) => a + m.usd, 0) / u.length : null;
   }
-  // The text of More options, with that cost, to 2 decimals (ctx.money), when a run has one.
+  // The + 4 More tooltip includes the cost to two decimals when available.
   const moreText = (ctx, messages, p) => { const u = moreUsd(messages, p); return `More options${u === null ? '' : ` (${ctx.money(u, true)})`}`; };
-  // The count of list's decisions that are decided: an option chosen and not in revisit (again, revisitOf()), as the
-  // rail and the Decisions tab give it.
+  // The Decisions tab counts chosen options except on decisions marked for revisit.
   const decidedOf = (list, again) => list.filter((x) => x.chosen && !again.has(x.id)).length;
-  // Start after the current question and wrap to earlier gaps.
-  function nextOpen(list, d, again) {
+  const nextOf = (list, d) => {
     const at = list.indexOf(d);
-    return list.slice(at + 1).concat(list.slice(0, at)).find((x) => !x.chosen || again.has(x.id));
-  }
+    return at < 0 ? undefined : list[at + 1];
+  };
   function rail(h, ctx, list, d, api, again) {
-    const nav = h('nav', 'plan-dec-rail'), ol = h('ol', 'onboard-steps ct-seg');
+    const nav = h('nav', 'plan-dec-rail step-pills');
     nav.setAttribute('aria-label', 'Decisions');
     list.forEach((x, i) => {
-      const c = x.chosen, r = again.has(x.id), li = h('li', c && !r ? 'onboard-done' : null);
-      const b = h('button', 'onboard-step plan-dec-row'), what = h('span', null, `${r ? '! ' : ''}${x.id} ·`);
-      if (r) ctx.text.fill(what, ' ' + (x.category || x.title), '', new Set(), 'title');
-      b.setAttribute('aria-pressed', String(x === d));
-      b.type = 'button'; b.id = `plan-dec-${i + 1}`;
+      const revisit = again.has(x.id), done = x.chosen && !revisit;
+      const b = api.button(h, '', 'step-pill plan-dec-row', `plan-dec-${i + 1}`, false, () => api.go(x.id));
+      b.append(h('span', null, revisit ? '! revisit' : done ? '✓' : String(i + 1)), ' ',
+        ctx.text.fill(h('span'), x.title, '', new Set(), 'title'));
+      b.title = x.id + (x.chosen ? ' · ' + x.chosen : '');
+      if (done) b.classList.add('done');
       if (x === d) { b.setAttribute('aria-current', 'step'); b.classList.add('active'); }
-      b.addEventListener('click', () => api.go(x.id));
-      // The space between is the row's text alone: the flex row draws no space of white text.
-      b.append(what, ' ', h('span', 'onboard-step-count', r ? 'revisit' : c || 'Open'));
-      li.append(b);
-      ol.append(li);
+      nav.append(b);
     });
-    nav.append(h('strong', null, `${decidedOf(list, again)} of ${list.length} saved`), ol);
     return nav;
   }
   // The small picture of an option's layout (its visual: split, table or swim; any other, or none, a grid of 4), as
@@ -142,7 +137,20 @@
       const frame = h('iframe');
       frame.setAttribute('sandbox', '');
       frame.setAttribute('inert', '');
-      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'">${visualHtml}`;
+      // Parse in an inert template. Only static diagram elements and their presentation reach the frame.
+      const template = h('template');
+      template.innerHTML = visualHtml;
+      for (const node of template.content.querySelectorAll('*')) {
+        const html = /^(DIV|SPAN|P|SECTION|ARTICLE|HEADER|FOOTER|STRONG|EM|B|I|SMALL|BR|HR|UL|OL|LI|TABLE|THEAD|TBODY|TR|TH|TD|PRE|CODE|H[1-6])$/.test(node.tagName);
+        const svg = /^(svg|g|rect|circle|ellipse|line|polyline|polygon|path|text|tspan|title|desc)$/.test(node.tagName);
+        if (!html && !svg) { node.remove(); continue; }
+        for (const attr of [...node.attributes]) {
+          if (attr.name === 'class') continue;
+          if (svg && /^(viewBox|width|height|x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|d|points|transform|fill|stroke|stroke-width|font-size|text-anchor)$/.test(attr.name)) continue;
+          node.removeAttribute(attr.name);
+        }
+      }
+      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'"><link rel="stylesheet" href="ct-shell.css"><body class="plan-diagram">${template.innerHTML}`;
       box.append(frame);
       return box;
     }
@@ -153,29 +161,40 @@
     return box;
   }
   function card(h, ctx, d, o, i, api) {
-    const on = d.chosen === o.id, b = h('button', `opt-card${on ? ' chosen' : ''}`), top = h('span', 'opt-head');
-    b.type = 'button'; b.id = `plan-opt-${o.id}`; b.dataset.opt = o.id;
+    const on = d.chosen === o.id, article = h('article', `opt-card${on ? ' chosen' : ''}`), top = h('div', 'opt-head');
+    const b = api.button(h, '', 'opt-pick', 'plan-opt-' + o.id, api.busy, () => api.pick(d.id, o.id));
+    top.id = 'opt-head-' + o.id;
+    b.dataset.opt = o.id;
+    b.setAttribute('aria-labelledby', top.id);
     b.setAttribute('aria-pressed', String(on));
-    b.disabled = api.busy;
-    top.append(h('span', 'opt-letter', o.id), ' · ', ctx.text.fill(h('strong'), o.name, '', new Set(), 'title'));
-    b.append(top, preview(h, o));
-    if (o.summary) b.append(' ', ctx.text.fill(h('span', 'opt-what'), o.summary, '', new Set(), 'why'));
-    if (o.pros) b.append(' ', ctx.text.fill(h('span', 'opt-pro'), o.pros, '', new Set(), 'why'));
-    if (o.cons) b.append(' ', ctx.text.fill(h('small', 'opt-con'), o.cons, '', new Set(), 'why'));
-    if (d.recommended === o.id) b.append(' ', ctx.chip('Recommended', 'info'));
-    if (on) b.append(' ', ctx.chip('✓ Saved', 'ok'));
+    const name = h('span'), badges = h('span', 'opt-badges');
+    name.append(h('span', 'opt-label', 'Option ' + o.id), ' ', ctx.text.fill(h('strong', 'opt-title'), o.name, '', new Set(), 'title'));
+    if (d.recommended === o.id) badges.append(' ', h('span', 'badge-rec', 'Recommended'));
+    if (on) badges.append(' ', h('span', 'badge-chosen', 'Chosen'));
+    top.append(name, badges);
+    article.append(top, preview(h, o));
+    if (o.summary) article.append(' ', ctx.text.fill(h('span', 'opt-what'), o.summary, '', new Set(), 'title'));
+    const trade = h('div', 'tradeoffs');
+    for (const [cls, label, items] of [['opt-pro', 'Works well when', o.pros], ['opt-con', 'Watch out for', o.cons]]) {
+      const col = h('div', cls);
+      col.append(h('h4', null, label));
+      for (const item of items) if (item) col.append(' ', ctx.text.fill(h('span'), item, '', new Set(), 'title'));
+      if (col.children.length > 1) trade.append(' ', col);
+    }
+    if (trade.children.length) article.append(trade);
     b.title = `Shortcut: Alt+${i + 1}`;
-    b.addEventListener('click', () => api.pick(d.id, o.id));
-    return b;
+    article.append(b);
+    return article;
   }
-  function table(h, d) {
-    const t = h('table', 'cmp-table'), head = h('tr'), body = h('tbody'), c = d.chosen, thead = h('thead');
-    head.append(h('th', null, 'Comparison'), ...d.options.map((o) => h('th', o.id === c ? 'chosen-cell' : null, `${o.id}: ${o.name}`)));
+  function table(h, ctx, d) {
+    const t = h('table', 'cmp-table'), head = h('tr'), body = h('tbody'), thead = h('thead');
+    const cell = (tag, value, option) => ctx.text.fill(h(tag, option?.id === d.chosen ? 'chosen-cell' : null), value, '', new Set(), 'title');
+    head.append(h('th'), ...d.options.map((o) => cell('th', `Option ${o.id}: ${o.name}`, o)));
     thead.append(head);
     d.comparison.forEach((r) => {
-      const tr = h('tr'), th = h('th', null, r[0]);
+      const tr = h('tr'), th = cell('th', r[0]);
       th.scope = 'row';
-      tr.append(th, ...r.slice(1).map((x, i) => h('td', d.options[i].id === c ? 'chosen-cell' : null, x)));
+      tr.append(th, ...r.slice(1).map((x, i) => cell('td', x, d.options[i])));
       body.append(tr);
     });
     t.append(thead, body);
@@ -192,53 +211,60 @@
     }
     api.turn(message);
   }
+  function quickPick(h, api, d, o) {
+    const pick = api.button(h, o.id, 'qp-btn', 'quick-' + o.id, api.busy, () => api.pick(d.id, o.id));
+    pick.title = 'Choose Option ' + o.id;
+    pick.setAttribute('aria-pressed', String(o.id === d.chosen));
+    return pick;
+  }
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-decisions'), { list, bad } = decisionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
     sec.dataset.stage = '2';
-    const head = h('div', 'onboard-line');
-    head.append(h('h2', 'grow', 'Decisions'));
-    sec.append(head);
+    if (!list.length) sec.append(h('h2', null, 'Decisions'));
     if (bad) sec.append(h('p', 'board-from', `${bad} decision${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
     const d = activeOf(st, list);
     if (!d) { sec.append(h('p', 'board-from', 'The plan has no decisions to show yet.')); return sec; }
-    const main = h('div', 'plan-dec-main'), line = h('div', 'onboard-line'), grid = h('div', 'options-grid');
-    if (d.category) { const cat = ctx.chip('', 'info'); ctx.text.fill(cat.lastChild, d.category, '', new Set(), 'title'); line.append(cat); }
-    const question = ctx.text.fill(h('h2'), d.title, '', new Set(), 'title');
+    const at = list.indexOf(d), next = nextOf(list, d);
+    const main = h('div', 'plan-dec-main'), line = h('header', 'doc-header'), grid = h('div', 'options-grid');
+    const question = ctx.text.fill(h('h1'), d.title, '', new Set(), 'title');
     question.id = 'plan-question'; question.tabIndex = -1;
+    line.append(h('div', 'eyebrow', `DECISION ${at + 1} OF ${list.length}`), question);
+    if (d.category) line.append(ctx.text.fill(h('span', 'cat-pill'), d.category, '', new Set(), 'title'));
+    if (d.summary) line.append(ctx.text.fill(h('p', 'doc-desc'), d.summary, '', new Set(), 'title'));
     if (st.stale) line.append(ctx.chip('Review stale. Update the draft and review it again.', 'warn'));
-    main.append(line, question, h('small', 'board-from', 'Pick to save immediately. A changed pick needs a fresh draft and review.'));
-    if (d.summary) main.append(ctx.text.fill(h('p', 'board-from'), d.summary, '', new Set(), 'why'));
     grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', `Options of ${d.id}`);
-    d.options.forEach((o, i) => grid.append(card(h, ctx, d, o, i, api)));
-    main.append(grid);
-    const compare = h('details');
-    const summary = h('summary', null, 'Compare options');
-    summary.id = 'plan-dec-compare';
-    compare.dataset.choice = JSON.stringify([api.plan.id, d.id]);
-    compare.append(summary);
-    for (const o of d.options) {
-      const row = h('div', 'bcard');
-      row.append(ctx.text.fill(h('strong'), `${o.id} · ${o.name}`, '', new Set(), 'title'));
-      if (o.pros || o.summary) row.append(ctx.text.fill(h('div'), `Benefit · ${o.pros || o.summary}`, '', new Set(), 'why'));
-      if (o.cons) row.append(ctx.text.fill(h('div'), `Tradeoff · ${o.cons}`, '', new Set(), 'why'));
-      compare.append(row);
+    const dock = h('div', 'float-dock'), picks = h('div', 'quick-picks');
+    d.options.forEach((o, i) => {
+      grid.append(card(h, ctx, d, o, i, api));
+      picks.append(quickPick(h, api, d, o));
+    });
+    main.append(line, grid);
+    if (d.comparison.length) {
+      const compare = h('div', 'compare-wrap');
+      compare.dataset.choice = JSON.stringify([api.plan.id, d.id]);
+      compare.append(table(h, ctx, d));
+      main.append(h('h2', null, 'How They Compare'), compare);
     }
-    if (d.comparison.length) compare.append(table(h, d));
-    const again = revisitOf(api.plan), gap = nextOpen(list, d, again);
-    const btns = h('div', 'plan-dec-btns'), foot = h('div', 'plan-dec-btns');
+    const btns = h('div', 'plan-dec-btns'), ready = !bad && list.every((x) => x.chosen);
     btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !d.chosen, () => api.pick(d.id, 'none')),
-      api.button(h, moreText(ctx, api.talk, api.plan), 'btn btn-cost', 'plan-more', api.busy, () => api.run('more')));
-    if (gap) btns.append(api.button(h, 'Next open decision', 'btn btn-primary', 'plan-dec-next', false, () => api.go(gap.id)));
-    const lab = h('label', 'plan-label', 'Change to this choice · sent with all choices'), f = h('textarea', 'field plan-dec-custom');
-    lab.htmlFor = 'plan-dec-custom'; f.id = lab.htmlFor; f.rows = 2; f.maxLength = 800; f.value = customOf(st, d);
-    f.addEventListener('input', () => api.custom(d.id, f.value));
-    const ready = !bad && list.every((x) => x.chosen);
-    foot.append(api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list)));
-    main.append(compare, btns, lab, f, foot);
-    const box = h('div', 'plan-dec-layout');
-    box.append(rail(h, ctx, list, d, api, again), main);
-    sec.append(box);
+      api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list)));
+    const f = h('input', 'field plan-dec-custom');
+    f.id = 'plan-dec-custom'; f.maxLength = 800; f.value = customOf(st, d);
+    f.placeholder = 'Customize chosen option, e.g. "Option A, but make Snooze 1 hour"...';
+    f.setAttribute('aria-label', 'Customize chosen option');
+    const apply = api.button(h, 'Apply', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
+      () => api.turn(`Customize decision ${d.id}${d.chosen ? ', Option ' + d.chosen : ''}: ${f.value.trim()}`, 'Apply'));
+    f.addEventListener('input', () => {
+      apply.disabled = api.busy || !f.value.trim();
+      api.custom(d.id, f.value);
+    });
+    const more = api.button(h, '+ 4 More', 'btn btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
+    more.title = moreText(ctx, api.talk, api.plan);
+    dock.append(picks, f, apply, more, api.button(h, next ? 'Next Decision →' : 'View Plan →', 'btn btn-ok btn-sm', 'plan-dec-next', false,
+      () => next ? api.go(next.id) : api.document()));
+    main.append(dock, btns);
+    sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan)), main);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, pickOf, custom, choices, revisitOf, moreUsd, moreText, decidedOf, nextOpen, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, pickOf, custom, choices, revisitOf, moreUsd, moreText, decidedOf, nextOf, el };
 })();
