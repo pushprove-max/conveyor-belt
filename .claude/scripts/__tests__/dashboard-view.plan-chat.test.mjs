@@ -49,7 +49,7 @@ async function page(plans = [PLAN], talk = undefined, d = full()) {
   if (plans.length) {
     $(w, '.saved-card .btn-primary').click();
     await settle(); await settle();
-  } else $(w, '#plan-new').click();
+  }
   return w;
 }
 const barText = (w) => $(w, '#plan-bar').textContent;
@@ -430,7 +430,6 @@ test('a running plan opened while another plan\'s run is followed has its own lo
 test('a timed list read keeps the caret where it was in the brief', async () => {
   const w = await page([{ ...PLAN, state: 'running', run: 2 }]);
   $(w, '#plan-back').click();
-  $(w, '#plan-new').click();
   const id = '#plan-brief';
   const f = $(w, id);
   assert.ok(f, `${id} is on the page`);

@@ -105,7 +105,7 @@
       () => armOn('resume', plan, `Run the last turn of plan ${plan.id} again`));
     if (plan && CT().planAtCap(plan)) {
       box.append(h('strong', null, 'Run refused'), h('span', null, 'This plan reached its cap. Start a new plan with a new budget.'),
-        button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('new')));
+        button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list')));
     } else if (CT().planResumable(plan)) box.append(retry());
     if (dr.note) {
       const row = h('div', 'plan-bar-row');

@@ -509,7 +509,7 @@
     if (id) followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : `plan-stage-${dr.sections[id]}`;
-    view.ctx.focusInto(document.getElementById(id ? tab : name === 'new' ? dr.source === 'issue' ? 'gh-search' : 'plan-brief' : 'plan-project'));
+    view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : 'plan-brief'));
   }
   function reviewDrawer(h, ctx, api) {
     const { dr } = api;
@@ -591,20 +591,15 @@
     if (dr.screen !== 'work') {
       const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
       header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or edit, clone, archive, and manage saved plans.'));
-      if (dr.screen === 'new') {
-        const nav = h('div', 'row');
-        nav.append(window.PLAN_LIST.picker(h, view, select), button(h, 'Discard draft', 'btn', 'plan-discard', dr.busy, () => {
-          Object.assign(dr, fresh, { shots: [], shotError: '' });
-          screen('list');
-        }));
-        canvas.append(nav);
-      }
-      form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, dr, seat, src: sourceOf(dr), loadIssues,
+      if (view.repos.length > 1) header.append(window.PLAN_LIST.picker(h, view, select));
+      const discard = button(h, 'Discard draft', 'btn', 'plan-discard', dr.busy, () => {
+        Object.assign(dr, fresh, { shots: [], shotError: '' });
+        screen('list');
+      });
+      form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues,
         blocked: !r.list || r.failed || r.readOnly, button, paint, edited, start, refresh: () => redraw(repo) }));
       if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
-      canvas.append(form);
-      if (dr.screen === 'list') canvas.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr));
-      else if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
+      canvas.append(form, window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
       canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
@@ -651,10 +646,7 @@
     const same = view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d;
     if (view && !same) draftOf(view.repo).armed = null;
     const drawnRepos = same ? view.drawnRepos : null;
-    view = { el, ctx, repo, d, global, repos, machine, drawnRepos, choose: (name) => {
-      if (draftOf(repo).screen === 'new') Object.assign(draftOf(name), { screen: 'new', open: null, wait: null, armed: null });
-      show(el, data, ctx, name);
-    } };
+    view = { el, ctx, repo, d, global, repos, machine, drawnRepos, choose: (name) => show(el, data, ctx, name) };
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
   // again, or of a new Health part): the plan list is read again when it is READ_MS old, and the workspace drawn

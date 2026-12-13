@@ -29,18 +29,12 @@ async function page(query, plans = {}, d = full(), talk) {
   };
   deliver(w, d);
   await settle(); await settle();
-  if (query === '?tab=plan') {
-    if (plans.sample?.length) {
-      $(w, '.saved-card .btn-primary').click();
-    } else $(w, '#plan-new').click();
+  if (query === '?tab=plan' && plans.sample?.length) {
+    $(w, '.saved-card .btn-primary').click();
   }
   return w;
 }
 const step = (w, n) => $(w, `#plan-stage-${n}`);
-function newPlan(w) {
-  $(w, '#plan-back').click();
-  $(w, '#plan-new').click();
-}
 const at = (w) => $(w, '.onboard-work .plan-stage').dataset.stage;
 
 // Bug it catches: the strip drawn out of the owner's order, or a key that opens a destination other than the one at
@@ -148,7 +142,6 @@ test('on the live feed Plan asks only for Rules and loads issues for the steered
   await settle();
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle(); await settle();
-  $(w, '#plan-new').click();
   const fetch = w.fetch;
   w.fetch = (url, opt) => url === 'api/plans/issues?repo=b'
     ? Promise.resolve(reply({ issues: [{ number: 7, title: 'Only in b' }] })()) : fetch(url, opt);
@@ -190,7 +183,7 @@ test('Start plan refuses a blank brief: the bar says why and nothing is armed or
 // and the brief kept after a start, so the next plan starts from the last one's draft.
 test('Start plan makes a new plan from a fresh draft, apart from Run turn again of a saved one', async () => {
   const w = await page('?tab=plan', { sample: [FAILED] });
-  newPlan(w);
+  $(w, '#plan-back').click();
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
   await settle(); await settle();
@@ -198,7 +191,7 @@ test('Start plan makes a new plan from a fresh draft, apart from Run turn again 
     body: { repo: 'sample', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Add a retry list' } }]);
   assert.match(barText(w), /Started plan fedcba987654, run 1/);
   assert.equal($(w, '#plan-start'), null, 'waiting for the returned ID cannot offer another paid start');
-  newPlan(w);
+  $(w, '#plan-back').click();
   assert.equal($(w, '#plan-brief').value, '', 'the draft is fresh after the start');
   $(w, '#plan-back').click();
   $(w, '.saved-card .btn-primary').click();
@@ -212,7 +205,7 @@ test('Start plan makes a new plan from a fresh draft, apart from Run turn again 
 // the start was in flight was lost with no word. The start's answer is held on a promise until the text is typed.
 test('a brief edited while Start plan is in flight keeps the edit when the start is taken', async () => {
   const w = await page('?tab=plan', { sample: [FAILED] }), post = w.fetch;
-  newPlan(w);
+  $(w, '#plan-back').click();
   let go;
   const held = new Promise((r) => { go = r; });
   w.fetch = (url, opt) => (opt && url === 'api/plans' ? held.then(() => post(url, opt)) : post(url, opt));
@@ -223,7 +216,7 @@ test('a brief edited while Start plan is in flight keeps the edit when the start
   go();
   await settle(); await settle();
   assert.equal(w.planPosts.length, 1, 'the start was sent');
-  newPlan(w);
+  $(w, '#plan-back').click();
   assert.equal($(w, '#plan-brief').value, 'Add a retry list, and its backoff', 'the edit made in flight is kept');
 });
 
@@ -279,7 +272,7 @@ test('an armed confirmation ends when the plan\'s planRev changes, and nothing i
 // while a run was live still started a paid run once that run had ended (a new planRev) inside that window.
 test('Start Planning reads the plan list again and sends nothing once the rev changed there', async () => {
   const w = await page('?tab=plan', { sample: [{ ...PLAN, state: 'running', planRev: 2 }] });
-  newPlan(w);
+  $(w, '#plan-back').click();
   type(w, '#plan-brief', 'Add a retry list');
   w.plansReply = () => reply([{ ...PLAN, planRev: 3 }])();  // the run ended: no list refresh, no clock move
   $(w, '#plan-start').click();
@@ -387,7 +380,7 @@ test('Stage 1 draws no inline style, and a plan\'s text shows as text', async ()
   const w = await page('?tab=plan', { sample: [{ ...PLAN, title: '<img src=x>' }] });
   const p = $(w, '#panel-plan');
   assert.ok(!p.querySelector('img') && p.textContent.includes('<img src=x>'));
-  newPlan(w);
+  $(w, '#plan-back').click();
   $(w, '#plan-src-issue').click();
   await settle();
   $(w, '[data-gh="3341"]').click();
@@ -412,11 +405,10 @@ test('Back keeps the source and brief while Discard clears them without sending 
   type(w, '#gh-refine-note', '🧰 fix');
   const used = 'From GitHub issue #81:\n\n'.length + 5;
   assert.ok($(w, '.plan-start').textContent.includes(`${used} / 20,000 characters`));
-  newPlan(w);
+  $(w, '#plan-back').click();
   assert.equal($(w, '#gh-sel-title').textContent, 'Keep the queue filter');
   assert.equal($(w, '#gh-refine-note').value, '🧰 fix');
   $(w, '#plan-discard').click();
-  $(w, '#plan-new').click();
   assert.equal($(w, '#plan-brief').value, '');
   assert.equal($(w, '#composer-issue-pane'), null);
   assert.deepEqual(w.planPosts, []);
@@ -470,7 +462,6 @@ test('Open opens an older plan in the workspace and sends nothing', async () => 
   assert.deepEqual(w.planPosts, [], 'opening a plan runs nothing');
   // A start opens the plan it made: the workspace must not stay on the older one opened before it. The host's list
   // holds the new plan once it is started (`plan list`, newest first).
-  $(w, '#plan-new').click();
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
   // The list read after the start waits for the test (gate), so the page is seen before it ends. Confirm and run's
@@ -513,6 +504,8 @@ test('typing in issue search filters immediately and clearing it restores all op
   const w = await page('?tab=plan');
   $(w, '#plan-src-issue').click();
   await settle();
+  assert.equal($(w, '#plan-start').textContent, 'Load & Refine Issue →');
+  assert.ok($(w, '#plan-start').disabled);
   type(w, '#gh-search', 'batch');
   assert.equal($(w, '[data-gh="3341"]'), null);
   assert.ok($(w, '[data-gh="3334"]'));
@@ -548,8 +541,7 @@ test('Saved cards keep fallback titles, timestamps and screenshot counts when a 
   const w = await page('?tab=plan', plans);
   $(w, '#plan-back').click();
   const rows = () => [...w.document.querySelectorAll('.plan-resume-row')];
-  const named = w.document.getElementById($(w, '.plan-resume').getAttribute('aria-labelledby'));
-  assert.equal(named.textContent, 'Saved plans 3');
+  assert.equal($(w, '.plan-resume').getAttribute('aria-label'), 'Saved plans');
   assert.deepEqual(rows().map((r) => r.querySelector('.plan-title').textContent), ['Settings layout', 'Retry list', 'Plan aaaaaaaaaaaa']);
   assert.equal(rows()[1].querySelector('time').dateTime, older.updated);
   assert.match(rows()[1].textContent, /2 screenshots/);

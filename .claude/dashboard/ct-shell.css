@@ -325,8 +325,6 @@ button, input { font: inherit; color: inherit; }
 .plan-title { font-size: 1.05em; overflow-wrap: anywhere; }
 .plan-stage { display: flex; flex-direction: column; gap: var(--sp-2); }
 .plan-resume { overflow-wrap: anywhere; }
-.plan-resume h1 { flex: 1 1 150px; font-size: var(--fs-xl); line-height: 1.25; letter-spacing: -.025em; }
-.plan-resume select.field { flex: 0 1 auto; font-size: var(--fs-sm); }
 .plan-filters { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 14px 0; }
 .filter-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .filter-pill { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: var(--fs-xs); font-weight: 700; color: var(--muted); cursor: pointer; }
@@ -352,12 +350,10 @@ button, input { font: inherit; color: inherit; }
 .edit-form strong { font-size: var(--fs-xs); color: var(--accent); text-transform: uppercase; }
 .edit-form .field { width: 100%; padding: 7px 10px; border-radius: 7px; background: var(--bg); font-size: var(--fs-sm); }
 @media (max-width: 700px) {
-  .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 12px; }
+  .plan-resume-row, .plan-filters { padding: 12px; }
 }
 @media (max-width: 550px) {
-  .plan-resume h1 { flex-basis: 100%; font-size: 1.23rem; }
-  .plan-resume .panel-head select.field { flex: 1; }
-  .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 10px; }
+  .plan-resume-row, .plan-filters { padding: 10px; }
 }
 /* New plan composer and Planner seat. */
 .plan-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }

@@ -31,16 +31,15 @@ test('Start plan opens the plan the server says it started, not the list\'s newe
   };
   deliver(w, d);
   await settle(); await settle();
-  $(w, '#plan-new').click();
   const choose = (id, label) => {
     const menu = $(w, id);
     menu.value = [...menu.options].find((o) => o.textContent === label).value;
     menu.dispatchEvent(new w.Event('change', { bubbles: true }));
   };
-  choose('#plan-project', 'Studio');
+  choose('#plan-scope', 'Studio');
   await settle(); await settle();
   assert.equal($(w, '#plan-brief').value, '', 'the other project has its own form');
-  choose('#plan-project', 'Workshop');
+  choose('#plan-scope', 'Workshop');
   await settle(); await settle();
   choose('#plan-planner-model', 'claude-opus-5-5');
   choose('#plan-planner-effort', 'medium');
@@ -81,7 +80,6 @@ test('a snapshot cannot replace live issues or erase refinement notes while Plan
   const d = full();
   const w = await page(d);
   $(w, '#plan-back').click();
-  $(w, '#plan-new').click();
   const fetch = w.fetch;
   w.fetch = (url, opt) => url === 'api/plans/issues?repo=sample'
     ? Promise.resolve(reply({ issues: [{ number: 41, title: 'Slow release note scan' }] })()) : fetch(url, opt);
@@ -201,7 +199,7 @@ test('a failed read after a pick blocks another pick and sending stale choices',
   assert.ok($(w, '#plan-send-choices').disabled);
 });
 
-test('Saved plans isolates projects and opens each saved plan and both blank forms without a write', async () => {
+test('Saved plans isolates projects and opens each saved plan and the inline draft without a write', async () => {
   const d = full(), rules = d.panels.rules.data, w = v2({ query: '?tab=plan' });
   const names = ['Remember queue filters', 'Show why a card waits', 'Group the build log by step', 'Keep the last search',
     'Fit the queue on a phone', 'Clear the queue filter', 'Keep filters between visits'];
@@ -225,22 +223,27 @@ test('Saved plans isolates projects and opens each saved plan and both blank for
   deliver(w, d);
   await settle(); await settle();
   const address = w.location.href;
-  const click = (label) => [...w.document.querySelectorAll('.plan-resume button')].find((b) => b.textContent === label).click();
   // A failed Rules read must not strand the user in Studio.
   for (const repo of ['Studio', 'Workshop', 'Studio', 'Empty project']) {
-    const project = $(w, '#plan-project');
+    const project = $(w, '#plan-scope');
     project.value = repo;
     project.dispatchEvent(new w.Event('change', { bubbles: true }));
     await settle(); await settle();
     if (repo === 'Studio') assert.ok(w.partAsks.includes('part?repo=Studio&tab=rules'));
     assert.equal(w.location.href, address, 'the global filter stays put');
-    assert.equal($(w, '#plan-project').value, repo);
+    const pickers = w.document.querySelectorAll('select[aria-label="Plan project"]');
+    assert.equal(pickers.length, 1, 'Saved Plans must not repeat the project picker');
+    assert.equal(pickers[0].value, repo);
     if (!available) {
       assert.equal($(w, '#plan-retry').textContent, 'Retry list');
       available = true;
       continue;
     }
-    assert.equal($(w, '#plan-resume-name').textContent, `Saved plans ${rows[repo].length}`);
+    assert.ok(pickers[0].closest('.plan-intro'));
+    const layout = w.document.querySelectorAll('.composer-card, .plans-toolbar, .plans-grid');
+    assert.deepEqual(Array.from(layout, (el) => el.matches('.composer-card') ? 'composer' : el.matches('.plans-toolbar') ? 'toolbar' : 'grid'),
+      ['composer', 'toolbar', 'grid']);
+    assert.equal($(w, '.plan-resume h1, #plan-new, #plan-empty-new'), null);
     assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-resume-row .plan-title'), (b) => b.textContent), rows[repo].map((p) => p.title));
     for (const p of rows[repo]) {
       $(w, `#plan-resume-${p.id}`).click();
@@ -250,7 +253,6 @@ test('Saved plans isolates projects and opens each saved plan and both blank for
       $(w, '#plan-back').click();
     }
     if (repo === 'Studio') continue;
-    click(rows[repo].length ? '+ New plan' : 'New plan');
     assert.equal($(w, '#plan-brief').value, '');
     assert.ok(!$(w, '.plan-decisions'));
     $(w, '#plan-back').click();
@@ -270,7 +272,6 @@ test('Retry list reads rows again after failure, never reporting an empty projec
   const failed = () => {
     assert.match($(w, '.plan-resume').textContent, /Could not read plans/);
     assert.doesNotMatch($(w, '.plan-resume').textContent, /No saved plans yet/);
-    assert.ok($(w, '#plan-new').disabled);
     assert.ok($(w, '#plan-start').disabled, 'a failed list read must block the inline paid start');
   };
   failed();
@@ -293,7 +294,7 @@ test('Retry list reads rows again after failure, never reporting an empty projec
   $(w, '#plan-retry').click();
   await settle(); await settle();
   assert.match($(w, '.plan-resume').textContent, /Read only/);
-  assert.ok($(w, '#plan-new').disabled);
+  assert.ok($(w, '#plan-start').disabled);
   $(w, `#plan-resume-${DECIDED.id}`).click();
   $(w, '#plan-dec-2').click();
   assert.equal($(w, '#plan-dec-2').getAttribute('aria-current'), 'step');
@@ -382,7 +383,7 @@ test('All Plans keeps phone padding and Decisions highlights the saved column an
   w.document.head.append(style);
   const css = (sel) => w.getComputedStyle($(w, sel));
   $(w, '#plan-back').click();
-  const padding = ['.plan-resume-row', '.plan-resume .panel-head', '.plan-filters'].map((s) => css(s).padding);
+  const padding = ['.plan-resume-row', '.plan-filters'].map((s) => css(s).padding);
   // Custom filters lost the shared phone touch target.
   for (const id of ['filter-Active', 'filter-Archived', 'filter-Trash', 'query']) {
     assert.ok(parseFloat(css(`#plan-${id}`).minHeight) >= 44, id);
@@ -391,7 +392,7 @@ test('All Plans keeps phone padding and Decisions highlights the saved column an
   assert.ok($(w, '.compare-wrap'));
   const row = w.getComputedStyle($(w, '#plan-clear').parentElement);
   const chosen = css('.cmp-table td');
-  assert.deepEqual(padding, ['10px', '10px', '10px']);
+  assert.deepEqual(padding, ['10px', '10px']);
   assert.notEqual(chosen.backgroundColor, css('.cmp-table td:last-child').backgroundColor);
   assert.equal(chosen.fontWeight, '700');
   assert.deepEqual([row.display, row.flexWrap, row.gap], ['flex', 'wrap', row.getPropertyValue('--sp-2').trim()]);
@@ -440,7 +441,7 @@ test('long names and four choices wrap without losing the comparison, note or re
     assert.equal(css('.topbar').display, 'flex');
     assert.equal($(w, '#plan-back').tabIndex, 0);
     click('#plan-back', 'All Plans');
-    assert.equal(w.document.activeElement.id, 'plan-project');
+    assert.equal(w.document.activeElement.id, 'plan-brief');
     assert.equal($(w, '.plan-title').textContent, p.name);
     assert.equal(css('.plan-title').overflowWrap, 'anywhere');
     assert.equal(css('.plan-list-info').minWidth, '0px');
@@ -532,7 +533,7 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
   for (const action of ['close', 'cancel']) {
     duplicate();
     assert.equal($(w, 'dialog[open] strong').textContent, title);
-    assert.equal($(w, 'dialog[open] input').value, title + ' (copy)');
+    assert.equal($(w, 'dialog[open] input').value, title + ' (Copy)');
     assert.match($(w, 'dialog[open]').textContent, /Drafts, reviews and issues stay here/);
     $(w, `#plan-${action}`).click();
     assert.equal(w.document.querySelector('dialog[open]'), null);
@@ -542,7 +543,7 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
   assert.equal($(w, '#plan-save-name').textContent, 'Duplicate');
   $(w, '#plan-save-name').click();
   await settle(); await settle();
-  assert.equal($(w, '.plan-head .plan-title').textContent, title + ' (copy)');
+  assert.equal($(w, '.plan-head .plan-title').textContent, title + ' (Copy)');
   assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'page');
   assert.match($(w, '#plan-dec-2').textContent, /✓ Where should Clear filter go/);
   $(w, '#plan-dec-2').click();
@@ -555,7 +556,7 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
   await settle(); await settle();
   assert.equal($(w, '#plan-opt-B').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(posts.map(([url, b]) => [url, b.rev, b.name || b.decision, b.option]), [
-    [`api/plans/${p.id}/copy`, 34, title + ' (copy)', undefined], [`api/plans/${id}/pick`, 1, 'd2', 'B']]);
+    [`api/plans/${p.id}/copy`, 34, title + ' (Copy)', undefined], [`api/plans/${id}/pick`, 1, 'd2', 'B']]);
 });
 
 // A refused rename could lose the typed name before the user can retry.
@@ -701,8 +702,8 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   };
   await write('Save Changes', 'rename', fields, fields);
   assert.equal($(w, card + ' p').textContent, fields.description);
-  await write('Clone', 'copy', {}, { name: 'Release (copy)' });
-  assert.equal($(w, '#plan-title-dddddddddddd').textContent, 'Release (copy)');
+  await write('Clone', 'copy', {}, { name: 'Release (Copy)' });
+  assert.equal($(w, '#plan-title-dddddddddddd').textContent, 'Release (Copy)');
   await write('Archive', 'archive', { archivedAt: p.updated });
   await write('Undo', 'unarchive', { archivedAt: null });
   await write('Archive', 'archive', { archivedAt: p.updated });
@@ -726,7 +727,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   click('Active (3)');
   click('Open →', '.saved-card:has(#plan-title-dddddddddddd)');
   assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'page');
-  assert.equal($(w, '.plan-head .plan-title').textContent, 'Release (copy)');
+  assert.equal($(w, '.plan-head .plan-title').textContent, 'Release (Copy)');
 });
 
 

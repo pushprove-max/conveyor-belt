@@ -165,7 +165,7 @@ for (const [act, name] of [['rename', 'Duplicate suggests the renamed plan inste
       if (act === 'rename') {
         $(w, `#plan-resume-${p.id}`).click();
         $(w, `#plan-copy-${p.id}`).click();
-        assert.equal($(w, 'dialog[open] input').value, title + ' (copy)');
+        assert.equal($(w, 'dialog[open] input').value, title + ' (Copy)');
         return;
       }
       $(w, `#plan-resume-${p.id}`).click();

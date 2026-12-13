@@ -38,7 +38,12 @@ test('a live run cancels conflicting confirmations even at the same revision', (
 
 test('Duplicate leaves room for the suffix without splitting a Unicode character', () => {
   const prefix = 'x'.repeat(72) + '🐈';
-  assert.equal(CT.planCopyName(prefix + 'tail'), prefix + ' (copy)');
+  assert.equal(CT.planCopyName(prefix + 'tail'), prefix + ' (Copy)');
+});
+
+test('issue search finds a later label even when the title misses and other issues have no labels', () => {
+  const issue = { number: 7, title: 'Slow scan', labels: [{ name: 'bug' }, { name: 'Board' }] };
+  assert.deepEqual(plain(CT.planRecords([{ number: 8, title: 'Slow scan' }, issue], 'board')), [issue]);
 });
 
 test('Duplicate needs an answered turn and accepts only finished filings', () => {
@@ -278,10 +283,11 @@ test('Review counts only open P0s in completed rounds and never reports zero for
 
 test('equal saved names remain searchable as separate plans and blank names fall back to the brief', () => {
   const p = { id: 'bbbbbbbbbbbb', name: 'Queue filters', title: 'Remember' };
-  const feed = [p, { ...p, id: 'aaaaaaaaaaaa' }, { ...p, id: 'cccccccccccc', name: ' ' }];
+  const feed = [p, { ...p, id: 'aaaaaaaaaaaa', issueNum: 42 }, { ...p, id: 'cccccccccccc', name: ' ' }];
   const rows = (q) => plain(CT.planList(feed, { filter: 'Active', q }).rows.map((r) => [r.p.id, r.title]));
   assert.deepEqual(rows('queue'), [['aaaaaaaaaaaa', p.name], [p.id, p.name]]);
   assert.deepEqual(rows('remember'), [['cccccccccccc', p.title]]);
+  assert.deepEqual(rows('#42'), [['aaaaaaaaaaaa', p.name]]);
 });
 
 test('Saved plans breaks ties by ID without reordering the feed or marking a stale review as Reviewed', () => {

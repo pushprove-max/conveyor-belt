@@ -45,7 +45,6 @@ test('a live mockup must count up without a refresh and block conflicting action
     for (const act of ['rename', 'copy', 'delete']) check(`#plan-${act}-${PLAN.id}`, locked);
     check('#plan-dec-custom', locked);
     $(w, '#plan-back').click();
-    $(w, '#plan-new').click();
     check('#plan-start', locked);
   };
   controls(true);

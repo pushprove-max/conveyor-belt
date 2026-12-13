@@ -29,7 +29,7 @@
     menu('effort', 'effort', ro.efforts, seat?.effort);
     if (!seat) return box;
     const price = seatPriceText(view.d, seat);
-    if (price && dr.screen === 'new') box.append(h('span', 'board-from plan-seat-price', price));
+    if (price && dr.screen === 'list') box.append(h('span', 'board-from plan-seat-price', price));
     return box;
   }
   function pickIssue(api, record) {
@@ -45,7 +45,7 @@
     pane.id = 'composer-issue-pane';
     search.type = 'search';
     search.id = 'gh-search';
-    search.placeholder = 'Filter open issues by #number or title (e.g. #3341, board, review)...';
+    search.placeholder = 'Filter open issues by number, title or label...';
     search.setAttribute('aria-label', 'Search GitHub issues');
     search.value = dr.issueQuery;
     row.append(search, button(h, 'Refresh Issues', 'btn btn-sm', 'btn-gh-refresh', loading, loadIssues));
@@ -234,8 +234,8 @@
     if (seat) summary.append(h('span', null, `Uses ${seat.cli} · ${seat.model} (${seat.effort})`));
     const n = dr.shots.length;
     if (n) summary.append(h('strong', 'shot-count', `· ${n} screenshot${n === 1 ? '' : 's'} attached`));
-    const label = selected ? `Refine ${dr.record} →` : 'Start Planning →';
-    foot.append(summary, api.button(h, label, 'btn btn-primary', 'plan-start',
+    const label = selected ? `Refine ${dr.record} →` : issue ? 'Load & Refine Issue →' : 'Start Planning →';
+    foot.append(summary, api.discard, api.button(h, label, 'btn btn-primary', 'plan-start',
       (issue && !selected) || api.blocked || dr.busy || dr.shots.some((shot) => !shot.src), api.start));
     card.append(foot);
     return card;
