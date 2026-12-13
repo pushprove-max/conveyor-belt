@@ -762,7 +762,7 @@ From the command line, send the name without a final newline to `conveyor.sh pla
 
 After the planner replies, click **Clone** to add a copy to **Active**. Wait for any run, review or filing to
 finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
-The copy keeps the conversation, picks, mockups, pins, planner and cap. It starts at $0.
+The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
 Drafts, reviews and issues stay with the original.
 
 **Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**.

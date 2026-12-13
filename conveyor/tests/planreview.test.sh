@@ -471,9 +471,7 @@ t_planreviewtalk() {
   loop plan preflight "$PRID" > "$T/$CASE/pre" 2>&1
   grep -q "plan $PRID may be filed: review round 1" "$T/$CASE/pre" || fail "a pick alone blocked the gate: $(cat "$T/$CASE/pre")"
 }
-# Bug it catches: plan list gave the plan's record alone, so the Board's Plan stepper (parts/ct-shell-rules.js
-# planSaved) read no saved decision, mockup, review or filing and kept Decisions and each stage after it shut; or a
-# stale review still read as done.
+# Bug it catches: plan list lost saved work or reported a stale review as done.
 t_planlistsaved() {
   local s
   pr_setup
@@ -546,9 +544,7 @@ t_planlistroundids() {
   s=$(loop plan list | jq -c '.[0].runUsd')
   jq -e '. != null and ((. - 0.08) | fabs) < 1e-9' <<<"$s" > /dev/null || fail "plan list gave no runUsd of 0.08 for runs of 0.06 and 0.10: $s"
 }
-# Bug it catches: plan list gave no mockups, so the Board's Mockup lab (parts/plan-mockup.js versionsOf) found no
-# version and never showed a saved mockup; or it kept a changed mockup's old sha256 (its pins stayed on the new text),
-# or did not put the one changed last at the end (the lab shows the last).
+# Bug it catches: plan list omitted mockups, kept an old digest or put the newest version first.
 t_planlistmockups() {
   local m d s1 s2
   pr_setup

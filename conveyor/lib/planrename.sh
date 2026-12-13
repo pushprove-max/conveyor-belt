@@ -34,7 +34,7 @@ planrenamesave() {
 # Both locks stay held until the complete plan becomes visible to plan list.
 plancopysave() (
   local src=$PLANS/$1 id stage kind f name decisions=0 versions=0
-  for f in "$src/"{plan.json,messages.jsonl,pins.json,artifacts,artifacts/decision,artifacts/mockup,filing,filing/journal.json,reviews}; do
+  for f in "$src/"{plan.json,messages.jsonl,artifacts,artifacts/decision,artifacts/mockup,filing,filing/journal.json,reviews}; do
     [ ! -L "$f" ] || { plandie "Cannot duplicate a plan through a link."; return; }
   done
   planidle "$1" || return
@@ -50,10 +50,6 @@ plancopysave() (
   stage=$(mktemp -d "$PLANS/.copy.XXXXXXXX") || return 1
   trap 'rm -rf "$stage"' EXIT
   cp "$src/messages.jsonl" "$stage/" || return 1
-  if [ -e "$src/pins.json" ]; then
-    [ -f "$src/pins.json" ] && jq -se --argjson k "$PLANPINS" 'length == 1 and (.[0] | type == "array" and length <= $k and all(.[]; type == "object"))' "$src/pins.json" >/dev/null \
-      && cp "$src/pins.json" "$stage/" || { plandie "Cannot copy these pins. Check the limit of $PLANPINS pins."; return; }
-  fi
   for kind in decision mockup; do
     mkdir -p "$stage/artifacts/$kind" || return 1
     for f in "$src/artifacts/$kind/"*; do

@@ -3,7 +3,7 @@
 // destination's address, the panels each view shows, the parts of the Tests panel each Tests view draws, the
 // destinations' badges, the views' figures, the weekly meter, the project the steering bar steers, the KPI tiles'
 // links, the Needs you count in Scope, the command palette's entries and matches, the Action Dock's filters and
-// sections and its fold on Plan, the destination each key opens, the Plan workflow's stages, Start plan's sources, seats, body and armed confirmation, a role's model roster (the Rules picker's too), and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+// sections and its fold on Plan, the destination each key opens, the plan list, Start plan's sources, seats, body and armed confirmation, a role's model roster (the Rules picker's too), and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -356,17 +356,6 @@
     if (pf === 'unknown' || rf === 'unknown') return { text: 'Unknown family', tone: 'quiet' };
     return pf === rf ? { text: 'Same family', tone: 'warn' } : { text: 'Other family', tone: 'ok' };
   }
-  // A plan's cap in dollars as `plan start --usd` takes it: PLAN_USD of dashboard_server_plans.py, from PLAN_USD_MIN.
-  const PLAN_USD = /^[0-9]{1,6}(\.[0-9]{1,6})?$/;
-  // The least cap: the route checks Python's str() of the number sent, which is in e-notation below 0.0001 (1e-05).
-  const PLAN_USD_MIN = 0.0001;
-  // The cap typed (text), as {usd} (null when none is typed: the host's default) or {error}.
-  function planCap(text) {
-    const t = typeof text === 'string' ? text.trim() : '';
-    if (!t) return { usd: null };
-    const usd = Number(t);
-    return PLAN_USD.test(t) && usd >= PLAN_USD_MIN ? { usd } : { error: `A budget cap is a number of dollars from ${PLAN_USD_MIN}, up to 6 digits and 6 decimals, not ${t}.` };
-  }
   function planRecords(issues, query = '') {
     const q = query.trim().toLowerCase();
     return issues.filter((x) => Number.isSafeInteger(x?.number) && x.number > 0 && x.number < 1e10 &&
@@ -432,22 +421,17 @@
     const message = src[2] && rec ? (brief ? `From ${src[1]} ${rec}:\n\n${brief}` : `Refine ${src[1]} ${rec}.`) : brief;
     return { src, rec, brief, message, length: Array.from(message).length };
   }
-  // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner, cap}), the planner's role:
-  // {body: {cli, model, effort, message, issue?, usd?}}, or {error} when an idea is blank, a source's record is not
-  // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, the cap typed is no cap (planCap), or the
-  // planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>. With no cap
-  // typed, the body has no usd: the host's default cap holds.
+  // The body of POST api/plans (without repo) from the draft and planner role. The host sets the cap.
+  // Refuse a blank idea, a missing source record, an overlong message or an invalid planner seat.
   function planStartBody(draft, role) {
     const d = obj(draft) || {}, { src, rec, brief, message, length } = planStartText(d);
     if (!src[2] && !brief) return { error: 'Write a brief before you start a plan.' };
     if (src[2] && !/^#[1-9]\d{0,9}$/.test(rec)) return { error: `Name the ${src[1]} before you start a plan.` };
     const over = length - PLAN_MESSAGE_MAX;
     if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
-    const cap = planCap(d.cap);
-    if (cap.error) return cap;
     const got = planSeatSent(d.planner, role, 'Planner', 'start a plan');
     if (!got.error && src[2]) got.seat.issue = Number(rec.slice(1));
-    return got.error ? got : { body: Object.assign(got.seat, { message }, cap.usd === null ? {} : { usd: cap.usd }) };
+    return got.error ? got : { body: { ...got.seat, message } };
   }
   // The brief and record of draft d once the server took the start that sent sent ({brief, record} as they were then):
   // both cleared for a fresh draft, or both kept when either was changed while the start was in flight (bug: text
@@ -497,9 +481,6 @@
   // run that ended done saved its answer (planfinish()). A lost runner can also leave a turn unanswered.
   const PLAN_RESUMABLE = ['new', 'failed', 'refused', 'stopped', 'timed out'];
   const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
-  // The run a stop of plan record p names: the run of p whose answer the chat follows (live, {id, run}), never one of
-  // another plan; with none, the run the plan list says runs; else null (no run of p runs).
-  const planStopRun = (live, p) => (obj(live) && obj(p) && live.id === p.id ? live.run : obj(p) && p.state === 'running' ? p.run : null);
   // The review round a stop of plan record p ends: its latest round, when that round runs, a planner turn of p live or
   // not (`plan stop <id> --round <n>` stops that round alone, planstop() in lib/planrun.sh); else null.
   const planStopRound = (p) => (obj(p) && obj(p.round) && p.round.state === 'running'
@@ -547,6 +528,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planCap, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName,
+    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
     planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

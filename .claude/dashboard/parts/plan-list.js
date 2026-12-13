@@ -259,7 +259,7 @@
       h('small', 'board-from', `${repo} · ${p.id} · rev ${p.planRev}`));
     if (named) dialog.append(label);
     dialog.append(h('div', remove ? 'plan-bar plan-delete-info' : 'plan-bar plan-name-info',
-      copy ? 'Copy the conversation, picks, mockups and pins. Start at $0 with the same cap. Drafts, reviews and issues stay here.'
+      copy ? 'Copy the conversation, picks and mockups. Start at $0 with the same cap. Drafts, reviews and issues stay here.'
         : named ? 'Only the name changes. The brief stays as written.'
         : 'Move to Trash. Restore any time. This keeps all files, costs and GitHub issues. No automatic purge.'), actions, error);
     document.body.append(dialog);

@@ -224,8 +224,7 @@ t_planchainform() {
   [ "$(pl_rec "$PCID" .state)" = 'done' ] && [ -f "$ST/plans/$PCID/artifacts/decision/batch" ] \
     || fail "a draft written by the example of the rules of form did not pass the filing's checks: $(pl_rec "$PCID" .)"
 }
-# Issue 3241, W4. Bug it catches: Update mockup from the open pins of v1 (the Board's message, parts/plan-mockup.js),
-# with v2 saved, gave the planner v2's page, so it updated a page the pins were not put on.
+# Bug it catches: Update mockup v1 gave the planner the newer v2 page instead.
 t_planchainmockpick() {
   pl_setup
   printf '<html><body><p>page %s</p></body></html>\n' one > "$T/$CASE/v1" && printf '<html><body><p>page %s</p></body></html>\n' two > "$T/$CASE/v2" \

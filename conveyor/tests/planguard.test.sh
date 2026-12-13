@@ -34,17 +34,16 @@ t_plancopy() {
   ln -s "$d/plan.json" "$d/artifacts/mockup/link"
   printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "copied a link"
   unlink "$d/artifacts/mockup/link"
-  jq -n '[range(201) | {}]' > "$d/pins.json"
-  printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "copied excess pins"
+  # Legacy annotations must neither block a copy nor appear in the new plan.
   echo '[{"x":1}]' > "$d/pins.json"
   id=$(printf ' New ' | loop plan copy "$PFID" --rev "$rev" -) || fail "filed plan refused"
   ! compgen -G "$ST/plans/.copy.*" >/dev/null || fail "copy left a private staging directory behind"
   dst=$ST/plans/$id
   loop plan list | jq -e --arg id "$id" 'length == 2 and (map(select(.id == $id))[0] |
     .name == "New" and .title == "Brief" and .planRev == 1 and .spent == 0 and .state == "done"
-    and .saved.mockup and .pins == [{x:1}] and .filing == null and .round == null and .batch == null)' >/dev/null \
+    and .saved.mockup and (has("pins") | not) and .filing == null and .round == null and .batch == null)' >/dev/null \
     || fail "copy lost its title or context, or carried over filed work"
-  [[ ! -e $dst/events.jsonl && ! -e $dst/runs && ! -e $dst/artifacts/decision/plan && ! -e $dst/artifacts/decision/batch ]] \
+  [[ ! -e $dst/pins.json && ! -e $dst/events.jsonl && ! -e $dst/runs && ! -e $dst/artifacts/decision/plan && ! -e $dst/artifacts/decision/batch ]] \
     || fail "copy kept events, runs or draft artifacts"
   cmp "$d/artifacts/mockup/ui" "$dst/artifacts/mockup/ui" || fail "mockup changed"
 }
