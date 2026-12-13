@@ -3592,7 +3592,15 @@ finding: accepted, it is a finding of the card's change; declined, it goes to th
 
 `conveyor.sh snapshot` prints one JSON record of everything the Board's live views show: what needs you, the belt,
 the queue and the open issues, health, the day's and the week's totals of cost and metrics, and the newest of the
-history. `metrics.rates` gives cards and dollars for each running hour: an hour in which a card landed or a model step
+history. Each item in `needsYou` has a `triage` record. It gives the cause, a step to take and other choices.
+For a question, `ruling` shows a past answer that shares words with it. Check the answer before you use it.
+`guardrail` says why a step needs you. A step with `safe: false` needs your review. `alwaysRule` names a standing
+rule you can turn on. The snapshot takes no step for you.
+
+`autopilot` shows whether auto is on, its scope, the count of decisions and standing acts today, the standing
+rules and reserved words from the pack, and up to 20 recent rulings, newest first.
+
+`metrics.rates` gives cards and dollars for each running hour: an hour in which a card landed or a model step
 or a test ran. A card that only waits does not make an hour running, and nor does a test's wait for a test slot. `metrics.rates` covers the last 24 hours, the last
 7 days and the period before each, and a 7-day map by hour. `metrics.projection` gives the hours until the queue is
 empty and the day's dollars at midnight at the rates of the last 24 hours. It is null when its rate is null.
