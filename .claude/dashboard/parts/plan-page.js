@@ -571,7 +571,7 @@
   }
   function studioEl(ctx, repo, dr, r, plan) {
     const h = ctx.h;
-    const studio = h('div', 'plan-studio');
+    const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
     const api = { button, seatWords, select, screen, inFlight, repo, reread, refresh: () => redraw(repo), retry: () => { r.at = 0; load(repo); } };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
@@ -582,12 +582,12 @@
     const selected = current || (!dr.wait && window.PLAN_STATE.selected(dr, r.list));
     const seat = current ? dr.reseat[current.id] || current : plannerSeat(dr);
     const planner = plannerEl(h, ctx, dr, seat, current?.id);
-    studio.append(window.PLAN_STATE.subbar(h, dr, selected, planner, button, screen));
+    studio.append(window.PLAN_STATE.subbar(h, dr, selected, planner, button, screen), canvas);
     const stop = (p, s) => {
       dr.armed = { act: 'stop', id: p.id, rev: CT().planRevOf(r.list, p.id), label: `Stop plan ${p.id}, ${s.what}`, body: { ...s.body, rev: p.planRev } };
       confirm();
     };
-    studio.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop }));
+    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop }));
     if (dr.screen !== 'work') {
       const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
       header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or edit, clone, archive, and manage saved plans.'));
@@ -597,17 +597,17 @@
           Object.assign(dr, fresh, { shots: [], shotError: '' });
           screen('list');
         }));
-        studio.append(nav);
+        canvas.append(nav);
       }
       form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, dr, seat, src: sourceOf(dr), loadIssues,
         blocked: !r.list || r.failed || r.readOnly, button, paint, edited, start, refresh: () => redraw(repo) }));
       if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
-      studio.append(form);
-      if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr));
-      else if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
+      canvas.append(form);
+      if (dr.screen === 'list') canvas.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr));
+      else if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
     } else {
-      studio.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r));
-      if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
+      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r));
+      if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;
   }

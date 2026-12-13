@@ -217,6 +217,18 @@
     pick.setAttribute('aria-pressed', String(o.id === d.chosen));
     return pick;
   }
+  const categories = new Map([
+    ['tech', 'cat-tech'], ['technical', 'cat-tech'],
+    ['visual', 'cat-visual'], ['visual design', 'cat-visual'],
+    ['ia', 'cat-ia'], ['information architecture', 'cat-ia'],
+    ['int', 'cat-int'], ['interaction', 'cat-int'], ['interaction design', 'cat-int'],
+  ]);
+  function categoryPill(h, ctx, category) {
+    const pill = h('span', 'cat-pill');
+    const tone = categories.get(category.toLowerCase());
+    if (tone) pill.classList.add(tone);
+    return ctx.text.fill(pill, category, '', new Set(), 'title');
+  }
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-decisions'), { list, bad } = decisionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
     sec.dataset.stage = '2';
@@ -229,7 +241,7 @@
     const question = ctx.text.fill(h('h1'), d.title, '', new Set(), 'title');
     question.id = 'plan-question'; question.tabIndex = -1;
     line.append(h('div', 'eyebrow', `DECISION ${at + 1} OF ${list.length}`), question);
-    if (d.category) line.append(ctx.text.fill(h('span', 'cat-pill'), d.category, '', new Set(), 'title'));
+    if (d.category) line.append(categoryPill(h, ctx, d.category));
     if (d.summary) line.append(ctx.text.fill(h('p', 'doc-desc'), d.summary, '', new Set(), 'title'));
     if (st.stale) line.append(ctx.chip('Review stale. Update the draft and review it again.', 'warn'));
     grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', `Options of ${d.id}`);

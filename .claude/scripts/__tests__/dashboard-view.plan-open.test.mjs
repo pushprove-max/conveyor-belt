@@ -345,6 +345,34 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
   round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], decisionIds: { d1: 'D-01', d2: 'D-02' },
     manifest: [{ artifact: 'decision/d1', sha256: sha('a') }, { artifact: 'decision/d2', sha256: sha('b') }],
     findings: [{ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state: 'accept' } }] } };
+test('the panel frees the fixed dock, the canvas excludes the subbar and decision categories keep distinct pills', async () => {
+  const labels = ['Technical', 'Visual', 'Information Architecture', 'Interaction', 'Other'];
+  const decisions = labels.map((category, i) => ({ ...DECIDED.decisions[1], id: 'D-0' + (i + 1), category }));
+  const w = await onPlan([{ ...PLAN, cli: 'antigravity', decisions }]);
+  $(w, '#plan-stage-2').click();
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(1440);
+  w.document.head.append(style);
+  const canvas = $(w, '.plan-studio > .subbar + .plan-canvas');
+  assert.equal(w.getComputedStyle(canvas).maxWidth, '1080px');
+  assert.equal(w.getComputedStyle(canvas.closest('.panel')).contain, 'none');
+  assert.equal(w.getComputedStyle(canvas.querySelector('.float-dock')).position, 'fixed');
+  const cli = $(w, '.subbar .cli-antigravity');
+  const other = cli.cloneNode(false);
+  other.classList.replace('cli-antigravity', 'cli-opencode');
+  cli.after(other);
+  const backgrounds = [cli, other].map((el) => w.getComputedStyle(el).backgroundColor);
+  assert.equal(new Set(backgrounds).size, 2);
+  assert.ok(!backgrounds.includes('rgba(0, 0, 0, 0)'));
+  const tones = labels.map((label, i) => {
+    $(w, '#plan-dec-' + (i + 1)).click();
+    const pill = $(w, '.plan-decisions .cat-pill');
+    assert.equal(pill.textContent, label);
+    assert.equal(pill.className, ['cat-pill cat-tech', 'cat-pill cat-visual', 'cat-pill cat-ia', 'cat-pill cat-int', 'cat-pill'][i]);
+    return w.getComputedStyle(pill).color;
+  });
+  assert.equal(new Set(tones).size, labels.length);
+});
 test('All Plans keeps phone padding and Decisions highlights the saved column and wraps Clear pick', async () => {
   const choice = { ...DECIDED.decisions[0], comparison: [['Storage', 'Directory', 'Database']] };
   const w = await onPlan([{ ...PLAN, decisions: [choice] }]);

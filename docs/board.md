@@ -844,6 +844,8 @@ plan, a review or a filing runs, and every 30 seconds when nothing runs. It also
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
 
 In **Decisions**, click a question to open it. A check mark means you picked an option.
+If the planner gives a category, its label appears below the question. Technical, visual,
+information architecture and interaction decisions each have their own color.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
 It does not count as decided.
 
@@ -851,7 +853,8 @@ Each question has 2 to 8 cards, labelled **A** through **H** in order. Four card
 In a narrow window, the cards form one column. A card can show a visual preview, when the option works well and what to watch for.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
 
-To pick an option, click its card or its letter in the bottom dock. You can also press `Alt+1` to `Alt+8`.
+The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.
+You can also press `Alt+1` to `Alt+8`.
 The shortcuts use the same key positions on every keyboard layout.
 They do nothing while you type in a field or while a window is open over the page.
 The Board keeps each pick on the plan at once, as
