@@ -137,12 +137,17 @@
       const frame = h('iframe');
       frame.setAttribute('sandbox', '');
       frame.setAttribute('inert', '');
-      const ink = window.getComputedStyle(document.documentElement).color;
+      const root = document.documentElement;
+      const theme = root.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      const ink = window.getComputedStyle(root).color;
       frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+<meta name="color-scheme" content="${theme}">
 <style>
 * { box-sizing:border-box }
-body { margin:0; min-height:100vh; background:transparent; color:${ink}; font:13px system-ui,sans-serif;
+html,body { margin:0; background:transparent; color-scheme:${theme} }
+body { min-height:100vh; color:${ink}; font:13px system-ui,sans-serif;
   display:flex; align-items:center; justify-content:center }
+body>* { max-width:100% }
 </style>${visualHtml}`;
       box.append(frame);
       return box;

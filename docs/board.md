@@ -851,6 +851,7 @@ It does not count as decided.
 
 Each question has 2 to 8 cards, labelled **A** through **H** in order. Four cards form a 2 × 2 grid.
 In a narrow window, the cards form one column. A card can show a visual preview, when the option works well and what to watch for.
+The preview uses the Board’s light or dark theme and keeps the styles the planner supplied.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
 
 The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.

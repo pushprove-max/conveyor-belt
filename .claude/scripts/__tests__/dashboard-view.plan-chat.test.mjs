@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Decision cards, saved choices and planner runs.
 import assert from 'node:assert/strict';
-import { deliver, settle, later, advance, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { deliver, settle, later, advance, full, cases, $, cssRule } from './dashboard-view.helpers.mjs';
 import { v2, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -202,12 +202,21 @@ test('More options must show the isolated preview and tradeoffs and let Alt+8 pi
   const visualHtml = '<style>button{color:red}</style><button style="padding:2px">Stack</button><svg viewBox="0 0 20 20"><circle r="5"/></svg>';
   Object.assign(options[7], { visualHtml, worksWellWhen: ['Small', 'Narrow'], watchOutFor: ['Scrolling'] });
   const w = await page([{ ...PLAN, decisions: [{ ...DECISIONS[1], options }], decisionNames: ['d2'] }]);
+  w.document.documentElement.dataset.theme = 'dark';
   $(w, '#plan-stage-2').click();
   const frame = $(w, '#plan-opt-H').closest('.opt-card').querySelector('iframe');
+  // jsdom enforces neither the inherited CSP that blocked styles nor the layout that clipped tall cards.
+  const policy = $(w, 'meta[http-equiv="Content-Security-Policy"]').content.split(';').map(s => s.trim());
+  assert.ok(policy.includes("style-src 'self' 'unsafe-inline'"));
+  assert.ok(policy.includes("script-src 'self'"));
+  assert.equal(cssRule('.opt-preview iframe').height, '232px');
   assert.equal(frame.getAttribute('sandbox'), '');
   assert.equal(frame.getAttribute('inert'), '');
   assert.ok(frame.srcdoc.endsWith(visualHtml));
   const base = frame.srcdoc.slice(0, -visualHtml.length);
+  // A light canvas behind a dark preview hid the Board's light text.
+  const preview = new w.DOMParser().parseFromString(base, 'text/html');
+  assert.equal(preview.querySelector('meta[name="color-scheme"]')?.content, 'dark');
   assert.ok(base.startsWith(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">`));
   assert.match(base, /<style>[^<]*background:transparent/);
   assert.doesNotMatch(base, /ct-shell\.css/);
