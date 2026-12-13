@@ -185,6 +185,38 @@ function needsWalkRow(ctx, btn, again, g) {
   li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
   return li;
 }
+// Keep successful controls out of the next batch while the snapshot still lists their cards.
+function drawBatch(el, ctx, controls) {
+  let bar = el.querySelector('.batch-bar');
+  if (!bar) {
+    bar = ctx.h('div', 'batch-bar');
+    bar.sent = new Set();
+    const run = ctx.h('button', 'btn btn-sm');
+    run.type = 'button';
+    run.id = 'btn-run-safe';
+    const note = ctx.h('span', 'hint');
+    note.setAttribute('role', 'status');
+    bar.append(run, note);
+    el.prepend(bar);
+    run.addEventListener('click', async () => {
+      run.disabled = true;
+      note.replaceChildren();
+      for (const [key, body] of bar.controls) {
+        if (!bar.isConnected) break;
+        if (bar.sent.has(key) || !bar.controls.has(key)) continue;
+        const result = await controlSaid(ctx, body);
+        if (result.taken) bar.sent.add(key);
+        if (!result.ok) ctx.text.fill(note, result.said);
+      }
+      run.disabled = false;
+      if (bar.isConnected) drawBatch(el, ctx, bar.controls);
+    });
+  }
+  bar.controls = controls;
+  for (const key of bar.sent) if (!controls.has(key)) bar.sent.delete(key);
+  bar.firstElementChild.textContent = `Run ${controls.size - bar.sent.size} Safe Recommended`;
+  bar.hidden = controls.size === bar.sent.size;
+}
 const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }];
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
   : (d.entries && Array.isArray(d.entries[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
@@ -264,6 +296,7 @@ window.DASH_APP.panel({
     const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     keyOf.pushes = keyOf.blocked;
     const items = itemsOf(d);
+    drawBatch(el, ctx, window.CT_SHELL.safeControls(items, isGiven));
     // An entry of a kind with no row of its own (entryRow) keeps its row while its key stays; its new title and reason show in it (show).
     for (const key of Object.keys(items)) if (!Object.hasOwn(keyOf, key)) keyOf[key] = (x) => `${key}:${x.repo}#${x.issue}:${x.card}:${x.since}`;
     const isNew = new Set(ctx.fresh(Object.keys(items).flatMap((k) => items[k].map(keyOf[k]))));

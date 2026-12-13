@@ -2962,6 +2962,8 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 #btn-autopilot-drawer { margin-left: auto; border-radius: 999px; border: 1px solid var(--border); }
 #btn-autopilot-drawer.active { color: var(--info); border-color: var(--info); background: var(--info-bg); }
 .needs-hero { flex-wrap: wrap; }
+.batch-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--ok-bg); }
+#btn-run-safe { color: var(--ok); border-color: var(--ok-line); background: var(--surface); }
 .needs-hero .dock-title { flex-wrap: wrap; min-width: min(100%, 160px); }
 .needs-hero .dock-name { font-size: var(--fs-lg); }
 .action-dock[hidden] { display: none; }

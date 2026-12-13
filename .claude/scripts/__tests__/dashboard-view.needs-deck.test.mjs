@@ -1,9 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, full } from './dashboard-view.helpers.mjs';
+import { cases, full, settle } from './dashboard-view.helpers.mjs';
 import { live, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar after sending', async () => {
+  const d = full(), part = d.panels.needs, cards = part.data.cards.blocked;
+  const w = live({ open: ['needs'] }, d);
+  const bar = $(w, '.needs-deck-canvas .batch-bar');
+  assert.ok(bar.hidden, 'no triage in the snapshot');
+  const add = (issue, action, args, flags = {}) => cards.push({
+    ...cards[0], issue, card: `c3-${issue}`, push: action === 'push-now',
+    triage: { safe: true, recommended: { action, args }, ...flags },
+  });
+  add(14, 'shut', ['c3-14']);
+  add(15, 'retry', [15], { guardrail: 'Security check' });
+  add(16, 'comment-retry', [16, 'Tests failed']);
+  add(17, 'retry', [17], { safe: false });
+  add(18, 'push-now', []);
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  const run = $(w, '#btn-run-safe');
+  assert.equal(bar.hidden, false);
+  assert.equal(run.textContent, 'Run 3 Safe Recommended');
+  run.click();
+  await settle();
+  assert.deepEqual(w.posts, [
+    { url: 'control', body: { repo: 'sample', action: 'shut', args: ['c3-14'] } },
+    { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['16', 'Tests failed'] } },
+    { url: 'control', body: { repo: 'sample', action: 'push-now', args: [] } },
+  ]);
+  assert.ok(bar.hidden);
+});
 
 test('Needs You keeps untriaged cards, separates push failures and refreshes the selected deck on a panel event', () => {
   const d = full(), part = d.panels.needs, data = part.data;

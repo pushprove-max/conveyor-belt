@@ -749,6 +749,8 @@ wider, and **Compact** makes it narrow again. **Close**, the **Needs you** butto
 **Blocked** for blocked cards or **Questions** for asks and decisions. **Ops & Deps** includes push failures,
 dependencies and system alerts. **Held Intake** shows approvals, held pipeline changes and issues from others.
 The filters stay in view as you scroll. **Autopilot** shows whether it is on and how many items it handled today.
+**Run 3 Safe Recommended** runs the safe actions across all categories in the current project scope.
+The number changes with the list. Conveyor skips items with a guardrail and hides the green bar when no safe actions remain.
 On a phone or a narrow window, the dock is over the page, at most 440
 pixels wide. Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and

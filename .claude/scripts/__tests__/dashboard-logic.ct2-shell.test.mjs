@@ -11,6 +11,11 @@ const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', impo
 const ctx = { window: { DASH_BENCH_PAGES: [] }, URL };  // the Benchmarks views come from panels/index.js, loaded before it
 vm.runInNewContext(src, ctx);
 const CT = ctx.window.CT_SHELL;
+test('safe controls exclude stale retries, malformed recommendations and truthy safe strings', () => {
+  const row = (card, safe, args) => ({ repo: 'sample', card, triage: { safe, recommended: { action: 'retry', args } } });
+  const blocked = [row('a', true, [1]), row('b', true, [null]), row('c', 'true', [3]), row('d', true, [4])];
+  assert.deepEqual([...CT.safeControls({ blocked }, (x) => x.card === 'a').values()].map((x) => x.args[0]), ['4']);
+});
 // Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const PLAN = { id: '0123456789ab', planRev: 3, state: 'done' };

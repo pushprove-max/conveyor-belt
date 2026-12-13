@@ -246,6 +246,19 @@
   const DOCK_FILTERS = Object.freeze([['all', 'All'], ['blocked', 'Blocked'], ['asks', 'Questions'], ['alerts', 'Ops & Deps'], ['held', 'Held Intake']]);
   const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'held', before: 'held', pipeline: 'held', blocked: 'blocked', opened: 'held' });
   const dockFilterOf = (group) => (Object.prototype.hasOwnProperty.call(DOCK_OF, group) ? DOCK_OF[group] : 'alerts');
+  function safeControls(items, isGiven) {
+    const controls = new Map();
+    for (const row of Object.values(items).flat()) {
+      const { repo, card, triage } = row;
+      if (triage?.safe !== true || triage.guardrail != null || isGiven(row)) continue;
+      const { action, args } = triage.recommended || {};
+      if (!repo || typeof action !== 'string' || !action || !Array.isArray(args)
+          || !args.every((a) => typeof a === 'string' || Number.isSafeInteger(a))) continue;
+      const body = { repo, action, args: args.map(String) };
+      controls.set(JSON.stringify([card, body]), body);
+    }
+    return controls;
+  }
   function autopilotLabel(a) {
     if (typeof a?.on !== 'boolean') return 'Autopilot unavailable';
     const n = Number.isSafeInteger(a.handledToday) && a.handledToday >= 0 ? a.handledToday : '—';
@@ -530,7 +543,7 @@
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
-    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
     planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();
