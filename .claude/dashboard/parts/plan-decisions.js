@@ -137,20 +137,13 @@
       const frame = h('iframe');
       frame.setAttribute('sandbox', '');
       frame.setAttribute('inert', '');
-      // Parse in an inert template. Only static diagram elements and their presentation reach the frame.
-      const template = h('template');
-      template.innerHTML = visualHtml;
-      for (const node of template.content.querySelectorAll('*')) {
-        const html = /^(DIV|SPAN|P|SECTION|ARTICLE|HEADER|FOOTER|STRONG|EM|B|I|SMALL|BR|HR|UL|OL|LI|TABLE|THEAD|TBODY|TR|TH|TD|PRE|CODE|H[1-6])$/.test(node.tagName);
-        const svg = /^(svg|g|rect|circle|ellipse|line|polyline|polygon|path|text|tspan|title|desc)$/.test(node.tagName);
-        if (!html && !svg) { node.remove(); continue; }
-        for (const attr of [...node.attributes]) {
-          if (attr.name === 'class') continue;
-          if (svg && /^(viewBox|width|height|x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|d|points|transform|fill|stroke|stroke-width|font-size|text-anchor)$/.test(attr.name)) continue;
-          node.removeAttribute(attr.name);
-        }
-      }
-      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'"><link rel="stylesheet" href="ct-shell.css"><body class="plan-diagram">${template.innerHTML}`;
+      const ink = window.getComputedStyle(document.documentElement).color;
+      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+<style>
+* { box-sizing:border-box }
+body { margin:0; min-height:100vh; background:transparent; color:${ink}; font:13px system-ui,sans-serif;
+  display:flex; align-items:center; justify-content:center }
+</style>${visualHtml}`;
       box.append(frame);
       return box;
     }

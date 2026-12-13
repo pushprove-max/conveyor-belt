@@ -179,7 +179,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
     advance(w, 2000);
     await settle(); await settle();
     assert.equal($(w, '.quick-picks').textContent, ids);
-    assert.ok($(w, '.opt-preview iframe').srcdoc.endsWith(`<b>${label}</b>`));
+    assert.ok($(w, '.opt-preview iframe').srcdoc.endsWith(d.options[0].visualHtml));
     assert.equal($(w, '.cmp-table td:last-child').textContent, label + ids.at(-1));
   }
   assert.ok($(w, '#plan-more').disabled);
@@ -198,13 +198,19 @@ test('Send choices refuses a combined turn over the message limit before confirm
 
 test('More options must show the isolated preview and tradeoffs and let Alt+8 pick the last card', async () => {
   const options = Array.from('ABCDEFGH', (id) => ({ id, name: id }));
-  const visualHtml = '<section>Stack</section><svg viewBox="0 0 20 20"><circle r="5"></circle></svg>';
+  // Rewriting the mockup used to strip its styles and controls.
+  const visualHtml = '<style>button{color:red}</style><button style="padding:2px">Stack</button><svg viewBox="0 0 20 20"><circle r="5"/></svg>';
   Object.assign(options[7], { visualHtml, worksWellWhen: ['Small', 'Narrow'], watchOutFor: ['Scrolling'] });
   const w = await page([{ ...PLAN, decisions: [{ ...DECISIONS[1], options }], decisionNames: ['d2'] }]);
   $(w, '#plan-stage-2').click();
   const frame = $(w, '#plan-opt-H').closest('.opt-card').querySelector('iframe');
   assert.equal(frame.getAttribute('sandbox'), '');
-  assert.ok(frame.srcdoc.includes(visualHtml));
+  assert.equal(frame.getAttribute('inert'), '');
+  assert.ok(frame.srcdoc.endsWith(visualHtml));
+  const base = frame.srcdoc.slice(0, -visualHtml.length);
+  assert.ok(base.startsWith(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">`));
+  assert.match(base, /<style>[^<]*background:transparent/);
+  assert.doesNotMatch(base, /ct-shell\.css/);
   assert.match($(w, '#plan-opt-H').closest('.opt-card').querySelector('.opt-pro').textContent, /Small.*Narrow/);
   assert.match($(w, '#plan-opt-H').closest('.opt-card').querySelector('.opt-con').textContent, /Scrolling/);
   alt(w, 8);
