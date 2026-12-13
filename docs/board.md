@@ -988,6 +988,14 @@ When the data does not come, they say why.
 
 ## Needs you
 
+Through `POST /control`, you can retry a card from scratch, set a retry limit of $1 to $10,000,
+or retry without a decision. With `comment-retry`, the Board posts your note on the issue first.
+If the comment fails, the card stays put. A note or a written decision can have up to 500 characters on one line.
+A number alone selects an option. Send it with `--asked` and the time of the question.
+You can also shut a card, skip its tests to land or fix it, or switch a standing rule on or off.
+Give `undo-auto` the ID of a ruling such as `release 42` to hold that issue again. For `hold 42`, it releases the issue.
+The Board records each successful action in the ruling log.
+
 - **A card whose title is a finding.** When a card's title is a review finding, such as `[P1] lib/claim.sh:99 A claim
   is lost.`, the card shows the level (P0 to P3) as a chip, then the finding's ID (E1, E2 and so on) as a chip when the
   title has one, then the sentence, then the file and line as code. This
