@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The filing of a plan: `conveyor.sh plan preflight <id> | plan file <id>` (plancmd(), lib/planrun.sh). A plan's batch
-# is its decision artifact `batch` (a draft turn's, plandraftsave() of lib/planrun.sh, or plan artifact <id> decision
+# is its decision artifact `batch` (a draft turn's, plandraftsave() of lib/plandraft.sh, or plan artifact <id> decision
 # batch <file>), so a review covers it with the rest. It is one JSON object, read as an allowlist (PFOK):
 #   {"plan": "<a decision of the plan: its Markdown>", "mockup": "<a mockup of the plan: its approved HTML>" (or null, or
 #   no such key), "issues": [{"title": "...", "body": "..."}, ...]}
@@ -36,7 +36,7 @@ def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["i
 # nothing. Read whole (-s): a second JSON value after the object, or text that is no JSON, refuses the batch, not
 # dropped unread. The filing (pffreeze) and the plan list's preview (planbatch, lib/planrun.sh) both read it here.
 pfbatch() { jq -cs "$PFOK"'if length == 1 and (.[0] | batchok) then .[0] else empty end' "$1" 2> /dev/null; }
-# What a batch that pfbatch refuses is not, as the filing (pffreeze) and a draft turn (plandraftsave, lib/planrun.sh) say it.
+# What a batch that pfbatch refuses is not, as the filing (pffreeze) and a draft turn (plandraftsave, lib/plandraft.sh) say it.
 PFARGMAX=131071 # the most bytes of one argument of a command on Linux (128 KiB with its end): pfplanissues()
 PFBATCHFORM='one JSON object {"plan": "<decision>", "mockup": "<mockup>", "issues": [{"title": "...", "body": "..."}, ...]} with 2 to 40 issues'
 # <batch json>: the ats (1 to N), a JSON array, of the batch's issues whose body has a `Mockup lines:` line outside
@@ -196,7 +196,7 @@ pfready() {
   pfsplitsize "$1" "$2"
 }
 # <id> <plan markdown> <batch json> <last issue number or 0>: the checks of pfready() that a draft turn's plan and batch take before they are
-# saved (plandraftsave(), lib/planrun.sh), with the same reasons: the batch frozen (pffreeze()) from a temporary copy
+# saved (plandraftsave(), lib/plandraft.sh), with the same reasons: the batch frozen (pffreeze()) from a temporary copy
 # of the artifacts that holds the draft's plan and batch and the plan's mockup the batch names, then planissues
 # --check (pfplanissues()), then each child's size (pfsplitsize()). Only filing and preflight check the review gate.
 # The size takes the last number GitHub gave (pflastnumber()); when GitHub cannot be read,

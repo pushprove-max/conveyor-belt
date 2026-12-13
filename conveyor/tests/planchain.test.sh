@@ -117,6 +117,32 @@ t_planchainnopick() {
     && [ "$(pc_list "$PCID" | jq -c '[.batch, .batchFresh]')" = '[null,false]' ] \
     || fail "a draft with no pick was not refused with the text that asks for a choice, or ran (exit $rc): $out"
 }
+# A draft lost the chosen previews without a numbered mockup. A new pick must replace the old page before the batch is hashed.
+t_planchaindecmock() {
+  local d f out
+  pc_setup
+  pc_choices 1
+  d=$ST/plans/$PCID
+  f=$d/artifacts/mockup/decisions
+  jq '.options[].visualHtml = "<button>Start</button>" | .options[1].visualHtml += "<p>SQLite &amp; files</p>"' "$d/artifacts/decision/D-01" \
+    | loop plan artifact "$PCID" decision D-01 - > /dev/null || fail "could not add the button previews"
+  jq '.options[0].visualHtml = "<p>Files</p>"' "$d/artifacts/decision/D-02" \
+    | loop plan artifact "$PCID" decision D-02 - > /dev/null || fail "could not add the second preview"
+  loop plan draft "$PCID" || fail "draft with chosen previews failed"
+  pl_wait "$PCID" 'done'
+  grep -qF 'data-decision="D-01" data-option="B"' "$f" && grep -qxF '<button>Start</button><p>SQLite &amp; files</p>' "$f" \
+    && grep -qxF '<p>Files</p>' "$f" && ! grep -qxF '<button>Start</button>' "$f" || fail "wrong previews in the combined mockup"
+  grep -qxF '### mockup/decisions' "$STUB/pl-prompt" && grep -qxF '<button>Start</button><p>SQLite &amp; files</p>' "$STUB/pl-prompt" \
+    || fail "the draft prompt missed the combined mockup"
+  [ "$(pl_rec "$PCID" .draftFrom.mockup)" = decisions ] && jq -e '.mockup == "decisions"' "$d/artifacts/decision/batch" > /dev/null \
+    || fail "draft or batch lost the chosen mockup"
+  loop plan pick "$PCID" D-01 A > /dev/null && loop plan draft "$PCID" || fail "redraft after pick failed"
+  pl_wait "$PCID" 'done'
+  grep -qxF '<button>Start</button>' "$f" && ! grep -qF SQLite "$f" || fail "the new pick kept the old mockup"
+  loop plan review "$PCID" --seat claude,claude-sonnet-5-5,high,arch --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 \
+    || fail "review of the new batch failed: $(cat "$T/$CASE/out")"
+  out=$(loop plan preflight "$PCID" 2>&1) || fail "preflight after pick failed: $out"
+}
 # A missing mockup or a trailing invalid version made draft exit 1 before it started its runner.
 t_planchaindraftnomock() {
   local d v

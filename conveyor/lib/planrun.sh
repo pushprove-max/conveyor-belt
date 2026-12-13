@@ -13,7 +13,7 @@
 #                       done, stopped, failed, refused or timed out), run (the number of its last run), pid and pstart (its live
 #                       runner), kind and startedAt of that run, created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
 #                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
-#                       mockup: the newest mockup version or null}, at the start of that turn, before its prompt is
+#                       mockup: the newest version, decisions or null}, at the start of that turn, before its prompt is
 #                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
 #                       and ground, the grounding state of its runs once one has started: running (set as a run
 #                       starts, before its worktree is made), complete (its worktree made and the plan holds 1 or
@@ -230,7 +230,20 @@ plango() {
     # What the draft is given, taken under the lock before its prompt is read: an artifact saved while it runs makes
     # its batch stale (draftOf), and its batch names this mockup. Bug: the save hashed and named the artifacts as they
     # were at its end, so a mockup stored during the turn gave a fresh batch of a version the planner never read.
-    df=$(plandraftof "$id") && dv=$(planmockvs "$d" | tail -n 1) || return 1
+    dv=$(planmockvs "$d" | tail -n 1) || return 1
+    if [ -n "$dv" ]; then
+      dv=v$dv
+    else
+      local mh
+      mh=$(planmockfromdec "$id") || return 1
+      if [ -n "$mh" ]; then
+        dv=decisions
+        prvput "$id" mockup "$dv" "$mh" > /dev/null || return 1
+      else
+        rm -f "$d/artifacts/mockup/decisions" || return 1
+      fi
+    fi
+    df=$(plandraftof "$id") || return 1
   fi
   s=$(planspent "$id") || return 1
   [ "$s" != null ] || { plandie "the spend of a run of plan $id has no price, so its cap of \$$cap cannot be held; nothing started"; return; }
@@ -278,7 +291,7 @@ plango() {
   ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" "$retry" "$mk" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
   p=$!; ps=$(p_started "$p")
   plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, kind: $kind, startedAt: $started, reason: null}
-    + (if $k == "mockup" then {mockupRun: $n} elif $k == "draft" then {draftRun: $n, draftFrom: {of: $of, mockup: (if $v == "" then null else "v\($v)" end)}} else {} end)' \
+    + (if $k == "mockup" then {mockupRun: $n} elif $k == "draft" then {draftRun: $n, draftFrom: {of: $of, mockup: (if $v == "" then null else $v end)}} else {} end)' \
     --arg kind "$kind" --arg started "$started" --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" --arg of "${df:-}" --arg v "${dv:-}" || return 1
 }
 # The Claude account a plan's run uses, "" for the default login, else why there is none (exit 1). Through a proxy
@@ -318,13 +331,25 @@ plandecnames() {
     printf '%s\n' "${f##*/}"
   done
 }
+# <id>: combine the chosen previews in decision order, leaving their HTML intact.
+planmockfromdec() {
+  local ds
+  ds=$(plandecisions "$1") || return 1
+  jq -r '[[.decisions, .names] | transpose[] | .[1] as $name
+    | .[0] | .chosen as $c | .options[]? | select(.id == $c)
+    | .visualHtml // "" | select(test("\\S"))
+    | "<!-- decision/\($name): \($c) --><div data-decision=\"\($name | @html)\" data-option=\"\($c | @html)\">\n\(.)\n</div>"]
+    | select(length > 0)
+    | "<!doctype html><html><head><meta charset=\"utf-8\"><title>Decision mockups</title></head><body>", .[], "</body></html>"' <<<"$ds"
+}
 # <id>: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
 # as plango() starts the run, under the plan's lock), so a decision saved after the last turn reaches it, then the
 # findings of each review round that the owner accepted into the plan after the planner's last answer, so no turn of it
 # has had them (prvset(), lib/planreview.sh: each with its round, severity, title and detail; bug: an accept reached no
 # later turn, so the owner had to say the finding again, and then a new round hid an accept of the round before), then
 # one mockup, whole up to PLANMOCKUPBYTES, else a line that it is too large: the one that the owner's last message
-# names with `Update mockup <name> ` if the plan has it, else its newest version (planmockvs()).
+# names with `Update mockup <name> ` if the plan has it, else the newest numbered version (planmockvs()).
+# With neither, use the saved mockup from the chosen options if it exists.
 planprompt() {
   local x hd='' f s n w r h t k
   printf '%s\n\n' "$PLANASK"
@@ -345,69 +370,23 @@ planprompt() {
   for ((k = 1; k <= r; k++)); do [ ! -f "$PLANS/$1/reviews/$k/round.json" ] || cat "$PLANS/$1/reviews/$k/round.json"; done \
     | jq -rs --arg t "$t" '[.[] | .round as $n | .findings[]? | select(.disposition.state? == "accept" and (.disposition.time // "") >= $t) | {n: $n} + .]
       | if length > 0 then "## The review findings the owner accepted into the plan\n", (.[] | "### Round \(.n), \(.id) (\(.severity)): \(.title)\n\n\(.detail // "")\n") else empty end' 2> /dev/null
-  n=$(planmockvs "$PLANS/$1" | tail -n 1) x=v$n
+  n=$(planmockvs "$PLANS/$1" | tail -n 1)
+  x=${n:+v$n}
+  if [ -z "$x" ] && [ -f "$PLANS/$1/artifacts/mockup/decisions" ]; then x=decisions; fi
   w=$(jq -rs 'map(select(.role == "user")) | last | .text // ""' "$PLANS/$1/messages.jsonl" | sed -n '1s/^Update mockup \([A-Za-z0-9][A-Za-z0-9._-]*\) .*/\1/p')
   [ -z "$w" ] || [ ! -f "$PLANS/$1/artifacts/mockup/$w" ] || x=$w
   f=$PLANS/$1/artifacts/mockup/$x
   # $((s - 1)): the page's bytes, less the newline prvput() adds after it (and macOS pads the count with spaces).
   # Bug: the newline was counted, so a page of exactly PLANMOCKUPBYTES was called too large.
-  { [ -n "$n" ] || [ "$x" = "$w" ]; } && s=$(wc -c < "$f" 2> /dev/null) && s=$((s - 1)) || return 0
-  if [ "$x" = "v$n" ]; then h='The newest mockup of the plan'; else h="The mockup of the plan that the owner's last message names${n:+ (the newest is v$n)}"; fi
+  [ -n "$x" ] && s=$(wc -c < "$f" 2> /dev/null) && s=$((s - 1)) || return 0
+  if [ "$x" = decisions ]; then h='The mockup from the chosen options'
+  elif [ "$x" = "v$n" ]; then h='The newest mockup of the plan'; else h="The mockup of the plan that the owner's last message names${n:+ (the newest is v$n)}"; fi
   printf '## %s\n\n### mockup/%s\n\n' "$h" "$x"
   if [ "$s" -le "$PLANMOCKUPBYTES" ]; then printf '%s\n' "$(<"$f")"
   else printf 'It is %s bytes, over the %s a prompt gives: too large to give.\n' "$s" "$PLANMOCKUPBYTES"; fi
 }
 . "$HERE/lib/planmock.sh" || exit 1
-# <id> <run> <answer> <usd of the run, JSON> <last issue number>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
-# jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup
-# version the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
-# decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
-# of, the artifacts as the turn started) in the record and the answer in the talk, with that usd. Its decision blocks and any page are
-# not saved. Exit 3, with the reason printed and nothing saved (no talk line either, so `plan resume` runs the draft
-# again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON,
-# pfbatch() refuses the batch, or a check of the filing refuses the plan and batch, with the reason a preflight gives
-# (pfdraftcheck(), commands/plan-file.sh). The caller holds the plan's lock.
-plandraftsave() {
-  local d=$PLANS/$1 m x v o b p why rc
-  m=$(planmarked "$3") || return 1
-  o=$(jq -r '.draftFrom.of // ""' "$d/plan.json") && v=$(jq -r '.draftFrom.mockup // ""' "$d/plan.json") || return 1
-  [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 3; }
-  x=$(jq -Rsc --arg v "$v" "$PLANDECJQ"'def one($w): fenceblocks($w) | if length == 0 then {why: "the answer has no \($w) block"}
-      elif length > 1 then {why: "the answer has \(length) \($w) blocks, not one"}
-      elif .[0] == null then {why: "its \($w) block has no closing line of three backticks"} else {t: .[0]} end;
-    one("plan") as $p | one("issues") as $i
-    | if $p.why != null then $p elif $i.why != null then $i elif ($p.t | test("\\S") | not) then {why: "its plan block is empty"}
-      else (try {v: ($i.t | fromjson)} catch {why: "its issues block is not JSON"}) as $j
-        | if $j.why != null then $j
-          else {plan: $p.t, batch: {plan: "plan", mockup: (if $v == "" then null else $v end), issues: $j.v}} end end' <<<"$m") \
-    && why=$(jq -r '.why // empty' <<<"$x") || return 1
-  [ -z "$why" ] || { printf '%s\n' "$why"; return 3; }
-  b=$(jq -c .batch <<<"$x") || return 1
-  b=$(pfbatch <(printf '%s\n' "$b")) || b=''
-  [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
-  p=$(jq -r .plan <<<"$x") || return 1
-  why=$(pfdraftcheck "$1" "$p" "$b" "$5") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
-  prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
-    && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl"
-}
-# <id>: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
-# decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).
-plandraftof() {
-  local m
-  m=$(prvmanifest "$PLANS/$1/artifacts") && m=$(jq -c 'map(select(.artifact | IN("decision/batch", "decision/plan") | not))' <<<"$m") && p_sha256 <<<"$m"
-}
-# <id>: batchFresh of `plan list`, true when the plan has a decision batch drafted from its decisions and mockups as
-# they are now (its draftOf is plandraftof() now), or one stored by hand (plan artifact) with no draftOf; false with no
-# batch, or one drafted from others (a pick, a decision or a mockup saved since its draft turn started, while it ran
-# too: draftOf is the hash from that start, plango()). `plan review` needs it true (prvfreeze()).
-planbatchfresh() {
-  local o x
-  [ -f "$PLANS/$1/artifacts/decision/batch" ] || { echo false; return 0; }
-  o=$(jq -r '.draftOf // empty' "$PLANS/$1/plan.json") || return 1
-  [ -n "$o" ] || { echo true; return 0; }
-  x=$(plandraftof "$1") || return 1
-  if [ "$x" = "$o" ]; then echo true; else echo false; fi
-}
+. "$HERE/lib/plandraft.sh" || exit 1
 . "$HERE/lib/planexec.sh" || exit 1
 # <cli> <model> <effort> <output>: the run's usage as a step line {step, model, usage, tokens or stats, time, cli},
 # read by its CLI's own reader (SESSIONREAD, CODEXREAD, OPENCODEREAD, AGYREAD), with unread when it could not be read.
