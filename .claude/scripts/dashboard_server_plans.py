@@ -2,19 +2,19 @@
 # A part of dashboard_server.py, run in its namespace (run_part()) after the pages part, not a module of its own: the
 # planner's routes, `conveyor.sh plan` (commands/plan.sh) of one record of conveyor/host.json, run on the Conveyor host
 # over ssh, or here on one machine. Handler (dashboard_server_handler.py) takes them from Plans. Every route needs a
-# login (401 with none). A POST or PUT is taken from the Board's own page only (own_page(), 403), and only from an admin (403
+# login (401 with none). A POST or DELETE is taken from the Board's own page only (own_page(), 403), and only from an admin (403
 # for a member): each starts a model's run or a review, stops one, stores a pick, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, the
 # saved talk, a mockup) is any logged-in user's, and needs no own_page(): a browser sends it with no JSON type.
 #   GET  /api/plans?repo=<repo>[&includeTrash=1]         the plans, newest first (`plan list`)
 #   GET  /api/plans/<id>/log?repo=<repo>&cursor=<n>      the plan's events after its first n lines (events.jsonl)
 #   GET  /api/plans/<id>/talk?repo=<repo>                the plan's saved talk, {messages} (messages.jsonl)
-#   POST /api/plans {repo, cli, model, effort, message[, usd]}   `plan start`, the message on stdin
+#   POST /api/plans {repo, cli, model, effort, message[, usd, issue, shots]}   `plan start`, the message on stdin
 #   POST /api/plans/<id>/step {repo, message[, seat]}    `plan step [--cli --model --effort]`, the message on stdin
-#   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
+#   GET  /api/plans/issues?repo=<repo>                   open GitHub issues
 #   POST /api/plans/<id>/draft {repo, rev}               `plan draft --rev <rev>`: the batch of issues drafted again
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
 #   POST /api/plans/<id>/edit {repo, rev, markdown, issues}       `plan edit <id> --rev <rev> -`
-#   POST /api/plans/<id>/rename or /copy {repo, rev, name}        `plan rename | copy <id> --rev <rev> -`
+#   POST /api/plans/<id>/rename or /copy {repo, rev, name}        `plan rename | copy <id> --rev <rev> -` (rename also takes description)
 #   POST /api/plans/<id>/stop {repo, rev, run | round}   `plan stop --rev <rev>` requires exactly one target,
 #                                                        a run number or a review round (`--round <round>`)
 #   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
@@ -26,35 +26,24 @@
 #   POST /api/plans/<id>/decide {repo, finding, how, round[, decided][, reason]}   `plan decide ... --round <round>
 #                                                        [--decided <decided>]`, the reason on stdin
 #   POST /api/plans/<id>/pick {repo, decision, option, rev}   `plan pick <id> <decision> <option> --rev <rev>`
-#   PUT  /api/plans/<id>/pins {repo, pins, base}         `plan pins <id> -`, {pins, base} on stdin, each a JSON array of
-#                                                        objects: the Mockup lab's pins and boxes (plan-mockup.js), kept
-#                                                        only while the host's pins are still base (the list the lab last
-#                                                        read), with the checks of a POST (plans_post())
+#   POST /api/plans/<id>/{archive,unarchive,purge,update-issue} {repo, rev}
+#   POST /api/plans/<id>/shots {repo, name, data}        one screenshot, data in base64. A start takes a list of these without repo.
+#   GET /api/plans/<id>/shots/<shotId>?repo=<repo>       DELETE takes {repo}
 #   GET  /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>
 #                                                        the plan's mockup <name> (`plan artifact <id> mockup`) while
 #                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
-#                                                        mockup_clean(), with PLAN_MOCKUP_CSP; with &frame=<token>
-#                                                        (PLAN_FRAME), the token is noted once the version is served
-#                                                        (plan_frame_note(): in memory and in PLAN_FRAMES_FILE); with
-#                                                        &source=1 (no frame), its text as stored, as text/plain under
-#                                                        the same CSP, for stage 5's Mockup control map (plan-file.js)
-#   GET  /plan/mockup-seen?frame=<token>                 200 when the same user's GET of /plan/mockup with that token
-#                                                        was served the version, before a restart of the Board too, 404
-#                                                        if not (or not yet), for Save of a pin or box put on that
-#                                                        frame (plan-mockup.js)
-# A start, step, mockup, draft or resume starts the run in the background on the host and returns: the reply is 202 {plan, run,
+#                                                        mockup_clean(), with PLAN_MOCKUP_CSP; &source=1 gives plain text
+# A start, step, draft or resume starts the run in the background on the host and returns: the reply is 202 {plan, run,
 # runId} once the host has the run, within PLAN_LAUNCH_LIMIT, before the handler's own timeout. The page then reads
 # the run's output by its log route, from the cursor each reply gives.
-import contextlib  # plan_frame_busy()
+import base64
 import html  # the mockup's text and attribute values escaped again (mockup_clean())
 import html.parser
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
-import os  # already in the namespace run_part() gives, as json above
 import re  # already in the namespace run_part() gives, as json above
 import shlex  # already in the namespace run_part() gives, as json above
 import subprocess  # already in the namespace run_part() gives, as json above
 import sys  # already in the namespace run_part() gives, as json above
-import threading  # PLAN_FRAMES is written by each request's thread
 import urllib.parse  # already in the namespace run_part() gives, as json above
 
 PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.sh) takes it
@@ -63,9 +52,9 @@ PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, 
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
 PLAN_DRAFT = re.compile(r'/api/plans/([^/]*)/draft')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick)')
-PLAN_PINS = re.compile(r'/api/plans/([^/]*)/(pins)')  # the one PUT route: a POST of pins is no route (404)
-PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, draft, resume or review may take on the host: under the handler's timeout of 30
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|shots|archive|unarchive|purge|update-issue|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick)')
+PLAN_SHOT = re.compile(r'/api/plans/([^/]*)/shots/([^/]*)')
+PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, draft, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
 PLAN_LENS = re.compile(r'[a-z][a-z0-9-]{0,31}')  # a reviewer's lens, as prvseats() (lib/planreview.sh) takes it
 PLAN_FINDING = re.compile(r'F[1-9][0-9]{0,5}')  # a finding's id, as prvreview() names it
@@ -77,12 +66,6 @@ PLAN_FILE_LIMIT = 300  # a filing makes each issue of the plan on GitHub
 PLAN_LOG_LINES = 200  # the most events one log read gives; the page reads on from the cursor it is given
 PLAN_ARTIFACT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an artifact's name, as prvartifact() (lib/planreview.sh) takes it
 PLAN_SHA = re.compile(r'[0-9a-f]{64}')  # a mockup version's sha256, as planmockups() (lib/planrun.sh) gives it
-PLAN_FRAME = re.compile(r'[0-9a-f]{32}')  # a lab frame's token, as plan-mockup.js makes one for each frame it draws
-PLAN_FRAMES, PLAN_FRAMES_LOCK, PLAN_FRAMES_MAX = {}, threading.Lock(), 4096  # (user, token) of each frame served, oldest first
-PLAN_FRAMES_BUSY = {}  # (user, token) -> a threading.Event for each GET plan/mockup of that frame not yet ended
-# Each frame served as a [user, token] JSON line (mode 0600), beside the login store, so a restart of the Board keeps
-# them: a pin put on a frame served before `dashboard.sh --restart` is still saved (plan_frame_seen()).
-PLAN_FRAMES_FILE = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-frames.jsonl')
 PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; script-src 'none'; "
                    "connect-src 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'; sandbox")
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
@@ -90,25 +73,28 @@ PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
 # control character's \u001f escape, or a character out of the BMP as an escaped surrogate pair, 😀, as
 # Python's default json.dumps writes it), and room for the rest of the body.
 PLAN_BODY = 12 * PLAN_MESSAGE_MAX + 4096
-# The most bytes of a pins PUT's body read: a bound of the transport alone, above the host's own limit of the pins file
-# (PLANPINSB, lib/planpins.sh), whose refusal names it.
-PLAN_PINS_BODY = 1 << 20
-PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, {'seat'}),
-             'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
+PLAN_SHOT_MAX = 5 << 20
+PLAN_SHOT_COUNT = 8
+PLAN_SHOT_BODY = 4 * ((PLAN_SHOT_MAX + 2) // 3) + 4096
+PLAN_CHANGES = ('archive', 'unarchive', 'purge', 'update-issue')
+PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'issue', 'shots'}), 'step': ({'repo', 'message'}, {'seat'}),
+             'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
              'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()),
              'file': ({'repo', 'rev'}, {'journalSha', 'at', 'resolution', 'url'}),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
              'delete': ({'repo', 'rev'}, set()), 'restore': ({'repo', 'rev'}, set()),
-             'rename': ({'repo', 'rev', 'name'}, set()),
+             'rename': ({'repo', 'rev', 'name'}, {'description'}),
              'edit': ({'repo', 'rev', 'markdown', 'issues'}, set()),
              'copy': ({'repo', 'rev', 'name'}, set()),
-             'pick': ({'repo', 'decision', 'option', 'rev'}, set()), 'pins': ({'repo', 'pins', 'base'}, set())}
+             'pick': ({'repo', 'decision', 'option', 'rev'}, set()),
+             **{act: ({'repo', 'rev'}, set()) for act in PLAN_CHANGES},
+             'shots': ({'repo', 'name', 'data'}, set()), 'remove': ({'repo'}, set())}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume|draft|file --rev` takes (plancmd(), lib/planrun.sh)
-PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
+PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'edit': PLAN_PREFLIGHT_LIMIT, 'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT, 'rename': PLAN_READ_LIMIT, 'copy': PLAN_READ_LIMIT, 'delete': PLAN_READ_LIMIT, 'restore': PLAN_READ_LIMIT,
-               'pick': PLAN_READ_LIMIT, 'pins': PLAN_READ_LIMIT}
-PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'delete', 'restore', 'pick', 'pins')  # the acts whose reply is the host's answer, with no run started
+               'pick': PLAN_READ_LIMIT, 'shots': PLAN_READ_LIMIT, 'remove': PLAN_READ_LIMIT, **dict.fromkeys(PLAN_CHANGES, PLAN_READ_LIMIT)}
+PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'delete', 'restore', 'pick', 'shots', 'remove', *PLAN_CHANGES)  # the acts whose reply is the host's answer, with no run started
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
@@ -172,16 +158,41 @@ def plan_file_ok(body):
             and re.fullmatch(r'https://[\w.-]+(?::[0-9]+)?/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*', url, re.ASCII) is not None)
 
 
+def plan_image(data):
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        return None
+    if len(raw) <= PLAN_SHOT_MAX:
+        if raw.startswith(b'\x89PNG\r\n\x1a\n'):
+            return 'png', raw
+        if raw.startswith(b'\xff\xd8\xff'):
+            return 'jpg', raw
+        if raw.startswith(b'RIFF') and raw[8:12] == b'WEBP':
+            return 'webp', raw
+    return None
+
+
+def plan_shot_ok(shot):
+    return (isinstance(shot, dict) and shot.keys() == {'name', 'data'}
+            and isinstance(shot['name'], str) and 1 <= len(shot['name']) <= 255
+            and not re.search(r'[\x00-\x1f\ud800-\udfff]', shot['name'])
+            and isinstance(shot['data'], str) and plan_image(shot['data']) is not None)
+
+
 def plan_body_ok(act, body):
     """Whether body is the JSON object act takes (PLAN_KEYS): each key it needs, no other, each value of its shape. A
     review's count of seats is the host's to check (prvseats()): the cap is its PRVSEATS."""
-    g = globals()  # REPO, SEAT_CLIS, MODEL and EFFORTS: the base part's, run in this namespace
     if (not plan_keys_ok(act, body) or (act == 'edit' and not plan_edit_ok(body))
             or (act == 'file' and not plan_file_ok(body))):
         return False
+    if act == 'shots':
+        return plan_shot_ok({'name': body['name'], 'data': body['data']})
     if act in ('rename', 'copy'):
         name = body['name']
-        return (isinstance(name, str) and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]', name)
+        desc = body.get('description', '')
+        return (isinstance(desc, str) and not re.search(r'[\x00\ud800-\udfff]', desc)
+                and isinstance(name, str) and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]', name)
                 and 1 <= len(name.strip()) <= 80)
     if act == 'stop':
         return plan_stop_ok(body)
@@ -196,13 +207,19 @@ def plan_body_ok(act, body):
         return (isinstance(f, str) and PLAN_FINDING.fullmatch(f) is not None and how in ('accept', 'defer', 'decline', 'open')
                 and type(n) is int and 1 <= n <= PLAN_ROUND_MAX and type(k) is int and 0 <= k <= PLAN_ROUND_MAX
                 and (why is None if how != 'decline' else plan_message_ok(why)))
-    if act == 'pins':  # two arrays of objects; their count and bytes are the host's to check (planpinsput())
-        return all(isinstance(body[k], list) and all(isinstance(x, dict) for x in body[k]) for k in ('pins', 'base'))
     if act == 'pick':  # a decision's saved name, and an option or the engine's clear command
         d = body['decision']
         return isinstance(d, str) and PLAN_ARTIFACT.fullmatch(d) is not None and body['option'] in (*'ABCDEFGH', 'none')
-    if act != 'start':
-        return True
+    return act != 'start' or plan_start_ok(body)
+
+
+def plan_start_ok(body):
+    g = globals()
+    shots = body.get('shots', [])
+    if not isinstance(shots, list) or len(shots) > PLAN_SHOT_COUNT or not all(map(plan_shot_ok, shots)):
+        return False
+    if 'issue' in body and not (type(body['issue']) is int and 0 < body['issue'] < 10**10):
+        return False
     usd, cli, model, effort = body.get('usd', 1), body['cli'], body['model'], body['effort']
     return (all(isinstance(x, str) for x in (cli, model, effort)) and cli in g['SEAT_CLIS'] and g['MODEL'].fullmatch(model) is not None
             and effort in g['EFFORTS'] and type(usd) in (int, float) and usd > 0 and PLAN_USD.fullmatch(str(usd)) is not None)
@@ -216,9 +233,33 @@ def plan_rev_args(act, body):
     return rev + (' -' if act in ('edit', 'rename', 'copy') else '')
 
 
+def plan_upload_script(act, conv, plan, body):
+    q = shlex.quote
+    shots = [body] if act == 'shots' else body.get('shots', [])
+    prep = ''
+    if shots:
+        # Keep image bytes off argv and stage them on the host, including over SSH.
+        unpack = """import base64, pathlib, sys
+for i in range(int(sys.argv[2])):
+    (pathlib.Path(sys.argv[1]) / str(i)).write_bytes(base64.b64decode(sys.stdin.buffer.readline()))
+(pathlib.Path(sys.argv[1]) / 'message').write_bytes(sys.stdin.buffer.read())
+"""
+        prep = ('t=$(mktemp -d) || exit 1; trap \'rm -rf "$t"\' EXIT; '
+                f'python3 -c {q(unpack)} "$t" {len(shots)} || exit 1; ')
+    if act == 'shots':
+        return prep + f'{conv} plan shots add {plan} {q(body["name"])} "$t/0"'
+    args = f' --usd {q(str(body["usd"]))}' if 'usd' in body else ''
+    if 'issue' in body:
+        args += f' --issue {body["issue"]}'
+    for i, shot in enumerate(shots):
+        args += f' --shot {q(shot["name"])} "$t/{i}"'
+    msg = '"$t/message"' if shots else '-'
+    return prep + f'id=$({conv} plan start --cli {q(body["cli"])} --model {q(body["model"])} --effort {q(body["effort"])}{args} {msg}) || exit'
+
+
 def plan_script(act, conv, plan, body):
     """The host's command for a checked act of the plan (None for a start). conv is the record's conveyor.sh. A start,
-    step, mockup, draft or resume then prints the plan's id and the number of the run it started, from the plan's record in the
+    step, draft or resume then prints the plan's id and the number of the run it started, from the plan's record in the
     state folder (`conveyor.sh state-dir`, lib/planrun.sh's PLANS)."""
     q = shlex.quote
     if act == 'stop':
@@ -226,24 +267,31 @@ def plan_script(act, conv, plan, body):
                 + (f' --round {int(body["round"])}' if 'round' in body else ''))
     if act == 'preflight':
         return f'{conv} plan preflight {q(plan)}'
-    if act in ('file', 'edit', 'rename', 'copy', 'delete', 'restore'):  # on the planRev the owner confirmed
-        return f'{conv} plan {act} {q(plan)} {plan_rev_args(act, body)}'
+    if act in ('file', 'edit', 'rename', 'copy', 'delete', 'restore', *PLAN_CHANGES):  # on the planRev the owner confirmed
+        desc = f' --description {q(body["description"])}' if 'description' in body else ''
+        return f'{conv} plan {act} {q(plan)} {plan_rev_args(act, body)}{desc}'
     if act == 'decide':
         # The reason file `-` only with a reason to give on stdin: a null reason of an accept or a defer has none, and
         # `plan decide` read stdin the server never gave it.
         return (f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if body.get("reason") is not None else ""} --round {body["round"]}'
                 + (f' --decided {body["decided"]}' if 'decided' in body else ''))
-    if act == 'pins':
-        return f'{conv} plan pins {q(plan)} -'
+    if act == 'remove':
+        return f'{conv} plan shots remove {plan} {body["shotId"]}'
     if act == 'pick':
         return f'{conv} plan pick {q(plan)} {q(body["decision"])} {q(body["option"])} --rev {int(body["rev"])}'
     if act == 'review':
         return plan_review_script(conv, plan, body)
-    if act == 'start':
-        usd = f' --usd {q(str(body["usd"]))}' if 'usd' in body else ''
-        head = f'id=$({conv} plan start --cli {q(body["cli"])} --model {q(body["model"])} --effort {q(body["effort"])}{usd} -) || exit'
+    return plan_launch_script(act, conv, plan, body)
+
+
+def plan_launch_script(act, conv, plan, body):
+    q = shlex.quote
+    if act in ('start', 'shots'):
+        head = plan_upload_script(act, conv, plan, body)
+        if act == 'shots':
+            return head
     else:
-        arg = ' -' if act in ('step', 'mockup') else f' --rev {int(body["rev"])}'
+        arg = ' -' if act == 'step' else f' --rev {int(body["rev"])}'
         if 'seat' in body:  # a step's (plan_body_ok())
             arg = f' --cli {q(body["seat"]["cli"])} --model {q(body["seat"]["model"])} --effort {q(body["seat"]["effort"])}{arg}'
         head = f'{conv} plan {act} {q(plan)}{arg} || exit; id={q(plan)}'
@@ -608,86 +656,6 @@ def mockup_attrs(tag, attrs):
     return ''.join(out)
 
 
-def plan_frame_note(user, token, seq=None):
-    """Note that user's lab frame of token was served its version: in PLAN_FRAMES, and as a line of PLAN_FRAMES_FILE,
-    which is cut to its last PLAN_FRAMES_MAX lines once it holds twice as many. A file that cannot be written leaves
-    the note in memory alone, and says so."""
-    with PLAN_FRAMES_LOCK:
-        key = (user, token, 'preview') if seq else (user, token)
-        PLAN_FRAMES[key] = seq or True
-        while len(PLAN_FRAMES) > PLAN_FRAMES_MAX:
-            del PLAN_FRAMES[next(iter(PLAN_FRAMES))]
-        if seq:  # A disposable preview never counts as a saved version or goes to disk.
-            return
-        line = json.dumps([user, token]) + '\n'
-        try:
-            with os.fdopen(os.open(PLAN_FRAMES_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), 'a', encoding='utf-8') as f:
-                f.write(line)
-                big = f.tell() > 2 * PLAN_FRAMES_MAX * len(line)
-            if big:
-                with open(PLAN_FRAMES_FILE, encoding='utf-8') as f:
-                    keep = f.readlines()[-PLAN_FRAMES_MAX:]
-                tmp = PLAN_FRAMES_FILE + '.tmp'
-                with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
-                    f.writelines(keep)
-                os.replace(tmp, PLAN_FRAMES_FILE)
-        except OSError as e:
-            print(f'dashboard: {PLAN_FRAMES_FILE}: {e}; a restart of the Board forgets this frame', file=sys.stderr)
-
-
-@contextlib.contextmanager
-def plan_frame_busy(user, token):
-    """While user's GET plan/mockup of the frame of token runs: plan_frame_wait() waits for it to end, noted or not."""
-    done = threading.Event()
-    with PLAN_FRAMES_LOCK:
-        PLAN_FRAMES_BUSY.setdefault((user, token), []).append(done)
-    try:
-        yield
-    finally:
-        with PLAN_FRAMES_LOCK:
-            busy = PLAN_FRAMES_BUSY.get((user, token), [])
-            busy.remove(done)
-            if not busy:
-                del PLAN_FRAMES_BUSY[(user, token)]
-        done.set()
-
-
-def plan_frame_wait(user, token):
-    """Wait for each active GET of this frame to finish. The body can take longer than the host read limit. The
-    browser has the whole page before that GET notes the frame (plan_frame_note()), so a frame's load, or a Save on a
-    frame that still loads, could ask plan/mockup-seen first. Bug: it then got 404 and the Board drew a good frame new."""
-    with PLAN_FRAMES_LOCK:
-        busy = list(PLAN_FRAMES_BUSY.get((user, token), ()))
-    for done in busy:
-        done.wait()
-
-
-def plan_frame_seen(user, token):
-    """Whether user's lab frame of token was served its version: noted in PLAN_FRAMES, or on a line of
-    PLAN_FRAMES_FILE (noted before a restart). Only a [user, token] line counts: a line of any other shape is
-    refused, with its line number said."""
-    with PLAN_FRAMES_LOCK:
-        if (user, token) in PLAN_FRAMES:
-            return True
-        try:
-            with open(PLAN_FRAMES_FILE, encoding='utf-8') as f:
-                for n, line in enumerate(f, 1):
-                    try:
-                        got = json.loads(line)
-                    except ValueError:
-                        got = None
-                    if not (isinstance(got, list) and len(got) == 2 and all(isinstance(x, str) for x in got)
-                            and PLAN_FRAME.fullmatch(got[1])):
-                        print(f'dashboard: {PLAN_FRAMES_FILE}:{n} is not a [user, token] line; refused', file=sys.stderr)
-                    elif got == [user, token]:
-                        return True
-        except FileNotFoundError:
-            return False
-        except (OSError, UnicodeDecodeError) as e:
-            print(f'dashboard: {PLAN_FRAMES_FILE}: {e}; no frame of it is taken as served', file=sys.stderr)
-    return False
-
-
 def mockup_clean(text):
     """The mockup's HTML written out again by MockupClean: a <style> or tag left open at the end is closed."""
     p = MockupClean()
@@ -713,8 +681,6 @@ class Plans:
             return self.plan_mockup()
         if path == '/plan/mockup-live':
             return self.plan_preview()
-        if path == '/plan/mockup-seen':
-            return self.plan_mockup_seen()
         return super().do_GET()
 
     def do_POST(self):
@@ -724,13 +690,13 @@ class Plans:
         return self.send_error(403)
 
     def do_PUT(self):
-        path = urllib.parse.urlsplit(self.path).path
-        if PLAN_PINS.fullmatch(path):
-            return self.plans_post(path, put=True)
         return self.send_error(404)
 
+    def do_DELETE(self):
+        return self.plans_post(urllib.parse.urlsplit(self.path).path, delete=True)
+
     def plan_record(self, repo):
-        """(host, ssh target, the record's conveyor.sh command, the host's Conveyor checkout) for repo, or None when the
+        """(host, ssh target, the record's conveyor.sh command, the host's Conveyor checkout, project checkout) for repo, or None when the
         reply has been sent."""
         try:
             host, target, main, records = globals()['conveyor_host']()  # the control part's
@@ -739,7 +705,7 @@ class Plans:
         if repo not in records:
             return self.reply(409, f'conveyor/host.json has no record {repo}; nothing changed')
         q = shlex.quote
-        return host, target, f'CONVEYOR_MAIN={q(records[repo])} bash {q(main + "/conveyor/conveyor.sh")}', main
+        return host, target, f'CONVEYOR_MAIN={q(records[repo])} bash {q(main + "/conveyor/conveyor.sh")}', main, records[repo]
 
     def plan_host(self, host, target, script, limit, stdin=None):
         """The host's run of script (host_argv(), run_script(), bounded by limit): the run, or None when the reply has
@@ -764,9 +730,37 @@ class Plans:
             return self.reply(404 if run.returncode == 4 else 409, why)
         return run
 
+    def plan_shot(self, rec, plan, shot):
+        script = plan_dir_script(rec[2], plan) + (
+            'a="$p/attachments"; [[ ! -L $d/plans && ! -L $p && ! -L $a ]] || exit 4; '
+            f'for f in "$a/{shot}".*; do [[ -f $f && ! -L $f ]] || continue; '
+            f'head -c {PLAN_SHOT_MAX + 1} "$f" | base64; exit; done; exit 4')
+        run = self.plan_host(rec[0], rec[1], script, PLAN_READ_LIMIT)
+        if run is None:
+            return
+        image = plan_image(''.join(run.stdout.split()))
+        if not image:
+            return self.reply(400, 'Use a PNG, JPEG or WebP screenshot.')
+        ext, data = image
+        self.wfile.write(self.reply_head(200, globals()['SHOT_TYPES'][ext], data,
+                                         {'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store'}))
+
+    def plan_issues(self, rec):
+        script = (f'cd -- {shlex.quote(rec[4])} && . {shlex.quote(rec[3] + "/conveyor/lib/grow.sh")} '
+                  '&& ghissues open number,title,labels,body')
+        run = self.plan_host(rec[0], rec[1], script, 15)
+        if run is None:
+            return
+        try:
+            rows = json.loads(run.stdout)
+            if not isinstance(rows, list):
+                raise TypeError
+        except (TypeError, ValueError):
+            return self.reply(502, 'GitHub gave no issue list')
+        return self.json_reply(200, {'issues': rows}, {'Cache-Control': 'no-store'})
+
     def plans_get(self, path):
-        """GET /api/plans (the list), GET /api/plans/<id>/log (a run's events from the cursor) and GET
-        /api/plans/<id>/talk (the saved talk) or /api/plans/<id>/draft (saved Markdown): any logged-in user's."""
+        """Read a list, issues, a screenshot, log, talk or draft for a logged-in user."""
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to see the plans')
@@ -774,14 +768,21 @@ class Plans:
         repo, cursor = (query.get('repo') or [''])[0], (query.get('cursor') or [''])[0]
         log, talk = PLAN_LOG.fullmatch(path), PLAN_TALK.fullmatch(path)
         draft = PLAN_DRAFT.fullmatch(path)
-        if path != '/api/plans' and not log and not talk and not draft:
+        shot = PLAN_SHOT.fullmatch(path)
+        issues = path == '/api/plans/issues'
+        if path != '/api/plans' and not (issues or shot or log or talk or draft):
             return self.send_error(404)
         if (not globals()['REPO'].fullmatch(repo) or log and not (PLAN_ID.fullmatch(log.group(1)) and PLAN_CURSOR.fullmatch(cursor))
+                or shot and not all(PLAN_ID.fullmatch(key) for key in shot.groups())
                 or talk and not PLAN_ID.fullmatch(talk.group(1)) or draft and not PLAN_ID.fullmatch(draft.group(1))):
             return self.reply(400, 'no repo, plan id or cursor of the shape the Board names')
         rec = self.plan_record(repo)
         if rec is None:
             return None
+        if shot:
+            return self.plan_shot(rec, *shot.groups())
+        if issues:
+            return self.plan_issues(rec)
         script = (plan_log_script(rec[2], log.group(1), cursor) if log else plan_talk_script(rec[2], talk.group(1)) if talk
                   else f'{rec[2]} plan read-draft {draft.group(1)}' if draft
                   else f'{rec[2]} plan list' + (' --all' if query.get('includeTrash') == ['1'] else ''))
@@ -792,10 +793,24 @@ class Plans:
             return self.json_reply(200, plan_events(run.stdout, int(cursor)), {'Cache-Control': 'no-store'})
         if talk:  # each whole line of messages.jsonl, as a log read gives its events
             return self.json_reply(200, {'messages': plan_events(run.stdout, 0)['events']}, {'Cache-Control': 'no-store'})
+        return self.plan_list_reply(run.stdout, draft, user)
+
+    def plan_list_reply(self, text, draft, user):
         try:
-            plans = json.loads(run.stdout)
+            plans = json.loads(text)
         except ValueError:
             return self.reply(502, 'the host gave no draft' if draft else 'the host gave no list of plans')
+        if not draft:
+            try:
+                for plan in plans:
+                    for decision in plan.get('decisions', []):
+                        if decision is None:  # plandecread returns null for a plain Markdown artifact.
+                            continue
+                        for option in decision.get('options', []):
+                            if 'visualHtml' in option:
+                                option['visualHtml'] = mockup_clean(option['visualHtml'])
+            except (TypeError, AttributeError, ValueError):
+                return self.reply(502, 'the host gave an invalid plan list')
         return self.json_reply(200, plans, {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if globals()['is_admin'](user) else 'read'})
 
     def plan_preview(self):
@@ -804,20 +819,15 @@ class Plans:
             return self.reply(401, 'log in to see the mockup')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         repo, plan, run, seq = (query[k][0] if len(query.get(k, [])) == 1 else '' for k in ('repo', 'id', 'run', 'seq'))
-        frame = query.get('frame')
         if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan)
-                and (frame is None or len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0]))
                 and all(PLAN_CURSOR.fullmatch(n) and n != '0' for n in (run, seq))):
-            return self.reply(400, 'check the project, plan, run, frame and preview number')
+            return self.reply(400, 'check the project, plan, run and preview number')
         rec = self.plan_record(repo)
         if rec is None:
             return
-        with plan_frame_busy(user, frame[0]) if frame else contextlib.nullcontext():
-            page = self.plan_host(rec[0], rec[1], plan_preview_script(rec[2], rec[3], plan, run, seq), PLAN_READ_LIMIT)
-            if page is not None:
-                self.mockup_reply(page.stdout, seq=seq)
-                if frame:
-                    plan_frame_note(user, frame[0], seq)
+        page = self.plan_host(rec[0], rec[1], plan_preview_script(rec[2], rec[3], plan, run, seq), PLAN_READ_LIMIT)
+        if page is not None:
+            self.mockup_reply(page.stdout, seq=seq)
 
     def plan_mockup(self):
         """GET /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>: any logged-in user's, and no own_page(),
@@ -830,27 +840,17 @@ class Plans:
             return self.reply(401, 'log in to see the plan\'s mockup')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, plan, name, sha = ((query.get(k) or [''])[0] for k in ('repo', 'id', 'name', 'sha256'))
-        frame, source = query.get('frame'), query.get('source')
+        source = query.get('source')
         if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)
-                and PLAN_SHA.fullmatch(sha) and (frame is None or len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0]))
-                and (source is None or source == ['1'] and frame is None)):
-            return self.reply(400, 'no repo, plan id, mockup name, sha256, frame token or source=1 of the shape the Board names')
-        with plan_frame_busy(user, frame[0]) if frame else contextlib.nullcontext():
-            self.plan_mockup_serve(user, repo, plan, name, sha, frame, source is not None)
-
-    def plan_mockup_serve(self, user, repo, plan, name, sha, frame, source=False):
-        """plan_mockup() once its query is checked: the page of the version, and then the frame's token noted; with
-        source, the version's text as it is stored, as text/plain: stage 5's Mockup control map counts the lines of the
-        source, as the filing does (a line that draws a control can be in a script mockup_clean() drops)."""
+                and PLAN_SHA.fullmatch(sha) and (source is None or source == ['1'] and 'frame' not in query)):
+            return self.reply(400, 'check the project, plan, mockup name, sha256 and source')
         rec = self.plan_record(repo)
         if rec is None:
             return
         run = self.plan_host(rec[0], rec[1], plan_mockup_script(rec[2], rec[3], plan, name, sha), PLAN_READ_LIMIT)
         if run is None:
             return
-        self.mockup_reply(run.stdout, source)
-        if frame:  # noted only once served: a frame refused (409) or cut off is never taken as showing the version
-            plan_frame_note(user, frame[0])
+        self.mockup_reply(run.stdout, source is not None)
 
     def mockup_reply(self, text, source=False, seq=None):
         body = (text if source else mockup_clean(text)).encode()
@@ -864,32 +864,8 @@ class Plans:
         self.end_headers()
         self.wfile.write(body)
 
-    def plan_mockup_seen(self):
-        """GET /plan/mockup-seen?frame=<token>: 200 when this user's lab frame of that token was served its version
-        (plan_mockup()), 404 when not; a GET plan/mockup of it that still runs is waited for (plan_frame_wait()). The Board cannot read a sandboxed frame, and a read of the version
-        apart from it can see the version back at its sha256 after the frame got the 409 of another; so Save of a pin
-        asks this of the frame the pin was put on. Bug: Save kept a pin put on the 409 page."""
-        user = self.authed()
-        if not user:
-            return self.reply(401, 'log in to see the plan\'s mockup')
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-        frame = query.get('frame')
-        if not (frame and len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0])):
-            return self.reply(400, 'no frame token of the shape the Board names')
-        plan_frame_wait(user, frame[0])
-        if query.get('preview') == ['1']:
-            with PLAN_FRAMES_LOCK:
-                seq = PLAN_FRAMES.get((user, frame[0], 'preview'))
-            if not seq:
-                return self.reply(404, 'that frame was not served its preview')
-            return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store', 'X-Preview-Seq': seq})
-        if not plan_frame_seen(user, frame[0]):
-            return self.reply(404, 'that frame was not served its version')
-        return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})
-
-    def plans_post(self, path, put=False):
-        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick>,
-        and with put, PUT /api/plans/<id>/pins: an admin's, from the Board's page."""
+    def plans_post(self, path, delete=False):
+        """Plan writes require an admin on the Board's own page."""
         if not self.own_page():
             return self.send_error(403)
         user = self.authed()
@@ -897,33 +873,43 @@ class Plans:
             return self.reply(401, 'log in to plan')
         if not globals()['is_admin'](user):  # the auth part's
             return self.reply(403, 'only an admin starts, stops or files a plan')
-        m = PLAN_PINS.fullmatch(path) if put else None if path == '/api/plans' else PLAN_ACT.fullmatch(path)
-        if path != '/api/plans' and not m:
+        m = PLAN_SHOT.fullmatch(path) if delete else PLAN_ACT.fullmatch(path)
+        if not m and (delete or path != '/api/plans'):
             return self.send_error(404)
-        act, plan = (m.group(2), m.group(1)) if m else ('start', None)
-        if plan is not None and not PLAN_ID.fullmatch(plan):
-            return self.reply(400, 'no plan id of the shape the Board names')
-        body = self.json_body(16 << 20 if act == 'edit' else PLAN_PINS_BODY if put else 4096 if act in ('rename', 'copy', 'delete', 'restore') else PLAN_BODY)
+        act, plan = (('remove' if delete else m.group(2)), m.group(1)) if m else ('start', None)
+        if (delete and not PLAN_ID.fullmatch(m.group(2))) or (plan is not None and not PLAN_ID.fullmatch(plan)):
+            return self.reply(400, 'check the plan and screenshot ids')
+        limits = {'edit': 16 << 20, 'start': PLAN_BODY + PLAN_SHOT_COUNT * PLAN_SHOT_BODY, 'shots': PLAN_SHOT_BODY,
+                  'rename': 4096, 'copy': 4096, 'delete': 4096, 'restore': 4096}
+        body = self.json_body(limits.get(act, PLAN_BODY))
         if body is None:
             return None
         body = plan_review_body(act, body)
         if not plan_body_ok(act, body):
             return self.send_error(400)
+        return self.plan_write(act, plan, body, user, m.group(2) if delete else None)
+
+    def plan_write(self, act, plan, body, user, shot):
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
             return self.reply(401, 'log in to plan')
         if not globals()['is_admin'](user):  # made a member while the body was on its way: a trusted device still lets them in
             return self.reply(403, 'only an admin starts, stops or files a plan')
+        if shot:
+            body['shotId'] = shot
         return self.plan_act(act, plan, body, user)
 
     def plan_act(self, act, plan, body, user):
-        """The checked act run on the host: a launch's (a start's, a step's, a mockup's, a draft's or a resume's) 202 {plan, run,
+        """The checked act run on the host: a launch's (a start's, a step's, a draft's or a resume's) 202 {plan, run,
         runId}; a review's 202 with its round when known; a stop's, a preflight's, a decision's or a filing's 200
         with the host's answer."""
         rec = self.plan_record(body['repo'])
         if rec is None:
             return None
         print(f'dashboard: plan {act} {plan or "new"} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
-        given = json.dumps({'pins': body['pins'], 'base': body['base']}, separators=(',', ':'), ensure_ascii=False) if act == 'pins' else body.get('message', body.get('reason', body.get('name')))
+        given = body.get('message', body.get('reason', body.get('name')))
+        if act == 'shots' or body.get('shots'):
+            shots = [body] if act == 'shots' else body['shots']
+            given = ''.join(shot['data'] + '\n' for shot in shots) + body.get('message', '')
         if act == 'edit':
             given = json.dumps({k: body[k] for k in ('markdown', 'issues')}, separators=(',', ':'), ensure_ascii=False)
         run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], given)

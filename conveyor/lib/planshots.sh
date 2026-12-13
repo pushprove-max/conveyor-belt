@@ -1,4 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
+# Save references under the launch lock before the first prompt reads them.
+planfirst() {
+  local id=$1 message=$2
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    planshotchange add "$id" "$1" "$2" >/dev/null || return
+    shift 2
+  done
+  plango "$id" "$message" "" seated
+}
 planshots() {
   case ${1-}:$# in
     add:4|list:2|remove:3) ;;

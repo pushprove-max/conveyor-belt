@@ -16,6 +16,17 @@
 pl_under() { local c; pgrep -x "$2" -P "$1" > /dev/null && return 0; for c in $(pgrep -P "$1"); do pl_under "$c" "$2" && return 0; done; return 1; }
 # <id>: a `plan stop <id>` waits for the runner to end (taend()'s sleep runs under it).
 pl_stopwaits() { local p; for p in $(pgrep -f "conveyor.sh plan stop $1"); do pl_under "$p" sleep && return 0; done; return 1; }
+# Adding a shot after launch misses the first prompt and fails while the plan is busy.
+t_planstartshot() {
+  local id path
+  pl_setup
+  printf '\211PNG\r\n\032\n' > "$STUB/screen"
+  id=$(loop plan start --shot screen "$STUB/screen" --cli claude --model claude-sonnet-5-5 --effort high - <<< "Explain") || fail "start with screenshot"
+  pl_wait "$id" 'done' # Only the background runner delivers the first prompt.
+  path=$(pl_rec "$id" '.shots[0].path')
+  [ -f "$path" ] && grep -Fq "Reference screenshot: $path" "$STUB/pl-prompt" || fail "first prompt lost screenshot"
+}
+
 # A stale revision must never edit #42, and a changed gh default must not send the plan elsewhere.
 t_planissue() {
   local id rev

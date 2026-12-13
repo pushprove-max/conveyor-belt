@@ -1004,6 +1004,7 @@ Plans:
   and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner
   prompt includes their paths. Run `plan shots list <id>` for each screenshot's id, name and path.
   Use `plan shots remove <id> <shotId>` to delete a screenshot.
+  To include screenshots in the first message, add `--shot <name> <file>` to `plan start` for each one.
 - `plan rename <id> --rev <planRev> - [--description <text>]` reads the name from standard input.
   Omit `--description` to keep the description or pass `--description ""` to clear it.
   Send the name on one line without a final newline

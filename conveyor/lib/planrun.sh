@@ -724,16 +724,19 @@ planpick() {
   [ "$y" != "$x" ] || { echo "conveyor: plan $id: the decision $dec has the choice $opt already; nothing changed"; return 0; }
   prvput "$id" decision "$dec" "$y"
 }
-# --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->: a new plan, its first run
+# --cli <cli> --model <model> --effort <effort> [--usd <dollars>] [--shot <name> <file>]... <message file | ->: a new plan, its first run
 # started; prints its id.
 planstart() {
   local cli='' model='' effort='' cap=$PLANUSD0 m id issue='' link='{}' repo
+  local -a shots=()
   while [ $# -gt 1 ]; do
     case $1 in
       --cli) cli=$2 ;; --model) model=$2 ;; --effort) effort=$2 ;; --usd) cap=$2 ;;
       --issue) [[ $2 =~ ^[1-9][0-9]{0,9}$ && -z $issue ]] || { plandie "Give one positive issue number after --issue."; return; }
         issue=$2 ;;
-      *) plandie "plan start takes --cli, --model, --effort, --issue and --usd, then the message file, not $1; nothing started"; return ;;
+      --shot) [[ $# -ge 4 && ${#shots[@]} -lt 16 ]] || { plandie "Give up to eight screenshot names and files."; return; }
+        shots+=("$2" "$3"); shift ;;
+      *) plandie "plan start takes --cli, --model, --effort, --issue, --shot and --usd, then the message file, not $1; nothing started"; return ;;
     esac
     shift 2
   done
@@ -756,7 +759,7 @@ planstart() {
     && jq -c --arg id "$id" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson u "$cap" --arg now "$(clock)" \
       '. + {id: $id, planRev: 0, cli: $c, model: $m, effort: $e, planusd: $u, state: "new", run: 0, pid: null, pstart: null, created: $now, updated: $now, reason: null}' <<<"$link" > "$PLANS/$id/plan.json" ) \
     || { plandie "the plan's folder could not be made; nothing started" 1; return; }
-  planlocked "$id" plango "$id" "$m" "" seated || return
+  planlocked "$id" planfirst "$id" "$m" "${shots[@]}" || return
   echo "$id"
 }
 # <id>: what the plan has saved after its record, as the Board's Plan stepper reads it

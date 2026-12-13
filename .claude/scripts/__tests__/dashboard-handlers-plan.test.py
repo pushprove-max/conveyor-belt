@@ -3,12 +3,12 @@
 (dashboard_handlers.py), on the test host over the ssh stub: every route needs a login, a POST is an admin's from the
 Board's own page, a cursor GET is any user's from anywhere, an id of another shape runs nothing, a log read gives the
 whole lines after its cursor, and a launch answers 202 while its run goes on."""
+import base64
 import contextlib
 import hashlib
 import json
 import os
 import signal
-import threading
 import unittest
 from unittest import mock
 
@@ -25,8 +25,12 @@ PLAN_STUB = r'''#!/usr/bin/env bash
 printf '%s %s\n' "CONVEYOR_MAIN=$CONVEYOR_MAIN" "$*" >> "F/conveyor-calls"
 [ "$1" != state-dir ] || { echo "F/state"; exit 0; }
 case $2 in
-  start|step|mockup|draft|resume)
-    [ "$2" = resume ] || [ "$2" = draft ] || cat > "F/plan-stdin"
+  start|step|draft|resume)
+    if [[ $2 = start && ${!#} != - ]]; then
+      cat "${!#}" > "F/plan-stdin"
+      ( while [[ $1 != --shot ]]; do shift || exit 1; done
+        cat "$3" > "F/start-image" ) || exit 1
+    elif [[ $2 != resume && $2 != draft ]]; then cat > "F/plan-stdin"; fi
     [ ! -e "F/plan-hang" ] || exec sleep 30
     if [ "$2" = start ]; then id=0123456789ab; rm -f "F/state/plans/$id/plan.json"; else id=$3; fi
     p="F/state/plans/$id"; mkdir -p "$p"
@@ -47,7 +51,11 @@ case $2 in
   edit) cat > "F/plan-stdin"; echo 'Draft saved · rev 4' ;;
   copy) cat > "F/plan-stdin"; echo fedcba987654 ;;
   pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
-  pins) [ "$4" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: pins stored; planRev unchanged" ;;
+  shots)
+    d="F/state/plans/$4/attachments"
+    if [[ $3 = add ]]; then
+      mkdir -p "$d" && cat "$6" > "$d/fedcba987654.png" && echo fedcba987654
+    elif [[ $3 = remove ]]; then rm "$d/$5.png"; else exit 1; fi ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
   preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: mockup line 3: <button>Start</button>" >&2; echo "conveyor: planissues: 1 line(s) of the mockup ui draw a control" >&2; exit 1; }
     echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
@@ -58,7 +66,7 @@ esac
 '''
 START = {'repo': 'sample', 'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high', 'usd': 2.5, 'message': 'Plan the login page.'}
 POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}),
-         (f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}), (f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 3}),
+         (f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 3}),
          (f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}), (f'/api/plans/{ID}/preflight', {'repo': 'sample'}),
          (f'/api/plans/{ID}/file', {'repo': 'sample', 'rev': 3}))
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
@@ -379,17 +387,11 @@ class PlanRoutes(unittest.TestCase):
         self.assertIn(f'plan step {ID} --cli codex --model gpt-6.2-sol --effort low -', calls(), 'step_seat_command')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'Why B?', 'step_seat_message_on_stdin')
 
-    def test_a_mockup_and_a_stop_of_one_run_reach_their_commands(self):
-        # Bug it catches: the mockup sent as a plain planner turn, which saves no mockup; a Stop that names no run, so
-        # it stops a run started since; or a run of another shape put into the host's command.
+    def test_stop_names_only_the_requested_run(self):
         for run in ('2', True, 0, 2.0):
             r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': run}, self.adm)
             self.assertEqual(r.status, 400, f'bad_run_refused: POST stop with run {run!r} answered {r!r}')
         self.assert_nothing_ran('bad_bodies_run_nothing')
-        r = dh.post(f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}, self.adm)
-        self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'mockup_202: POST mockup answered {r!r}')
-        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'Draw it.', 'mockup_message_on_stdin')
-        self.assertIn(f'plan mockup {ID} -', calls(), 'mockup_command')
         r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}, self.adm)
         self.assertEqual(r.status, 200, f'stop_run_200: POST stop with run 2 answered {r!r}')
         self.assertTrue(calls().endswith(f'plan stop {ID} --rev 3 2'), f'stop_names_its_run: the host was asked {calls()!r}')
@@ -504,31 +506,86 @@ class PlanRoutes(unittest.TestCase):
         r = dh.post(f'/api/plans/{ID}/step', body, self.adm)
         self.assertEqual(r.status, 202, f'step_of_20000_escaped_astral_characters_202: POST step answered {r!r}')
 
-    def test_a_pins_put_runs_plan_pins_with_the_checks_of_a_post(self):
-        # Bug it catches: the Mockup lab's pins kept nowhere (no PUT route), or kept from a member, another site's page
-        # or a body of another shape; or kept with no base (the list the lab last read), so a tab that had not read
-        # another tab's pin erased it.
-        pins = {'repo': 'sample', 'pins': [{'id': 'pin-1', 'note': 'Bigger Save, «green»'}], 'base': [{'id': 'pin-2'}]}
-        put = f'/api/plans/{ID}/pins'
-        dh.cli_add('ana', PW2)
-        ana = dh.login(user='ana', password=PW2)[1]
-        refused = ((dh.page(), ana, pins, 403), (dh.page(origin='https://evil.example.com'), self.adm, pins, 403),
-                   (dh.page(), self.adm, dict(pins, pins=[1]), 400), (dh.page(), self.adm, dict(pins, pins={}), 400),
-                   (dh.page(), self.adm, dict(pins, rev=1), 400), (dh.page(), self.adm, dict(pins, repo='../x'), 400),
-                   (dh.page(), self.adm, {'repo': 'sample', 'pins': []}, 400), (dh.page(), self.adm, dict(pins, base=[1]), 400))
-        for head, jar, body, status in refused:
-            r = dh.call('PUT', put, body, head, jar)
-            self.assertEqual(r.status, status, f'pins_refused: PUT {put} {body} with {head} answered {r!r}')
-            # A refusal can come before the body is read: the rest of it must not be read as the next request.
-            self.assertEqual(r.headers.get('Connection'), 'close', f'pins_refused_closes: PUT {put} {body} with {head} answered {r!r}')
-        r = dh.post(put, pins, self.adm)
-        self.assertEqual(r.status, 404, f'pins_post_no_route: POST {put} answered {r!r}')
-        self.assert_nothing_ran('pins_refused_runs_nothing')
-        r = dh.call('PUT', put, pins, dh.page(), self.adm)
-        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: pins stored; planRev unchanged'), f'pins_put: PUT {put} {pins} answered {r!r}')
-        self.assertEqual(calls().split(' ', 1)[1], f'plan pins {ID} -', f'pins_put_command: PUT {put} asked the host {calls()!r}')
-        self.assertEqual(json.loads(dh.read(os.path.join(F, 'plan-stdin'))), {'pins': pins['pins'], 'base': pins['base']},
-                         f'pins_on_stdin: PUT {put} gave the host another body')
+    def test_retired_lab_writes_and_frame_tracking_return_404(self):
+        path = f'/api/plans/{ID}'
+        pins = {'repo': 'sample', 'pins': [], 'base': []}
+        self.assertEqual(dh.call('PUT', path + '/pins', pins, dh.page(), self.adm).status, 404)
+        self.assertEqual(dh.post(path + '/mockup', {'repo': 'sample', 'message': 'Draw'}, self.adm).status, 404)
+        self.assertEqual(dh.get('/plan/mockup-seen?frame=' + 'a' * 32, self.adm).status, 404)
+        self.assert_nothing_ran('retired routes')
+
+    def test_issues_include_open_records_beyond_the_default_30(self):
+        pylib = os.path.join(HM, 'conveyor', 'pylib')  # grow.sh resolves the issue form reader here.
+        os.symlink(os.path.join(dh.ROOT, 'conveyor', 'pylib'), pylib)
+        self.addCleanup(os.unlink, pylib)
+        rows = [{'number': n, 'title': 'Queue', 'labels': [{'name': 'bug'}], 'body': 'Order'} for n in range(1, 32)]
+        dh.write(os.path.join(F, 'issues'), json.dumps(rows))
+        gh = os.path.join(dh.BIN, 'gh')
+        stub = dh.read(gh)
+        self.addCleanup(dh.write, gh, stub, 0o755)
+        # stub: the shared gh records calls but does not model issue list's default limit.
+        dh.write(gh, stub + r'''
+[[ $* =~ --limit\ ([0-9]+) ]]
+jq ".[:${BASH_REMATCH[1]:-30}]" "F/issues"
+'''.replace('"F/', f'"{F}/'), 0o755)
+        asked = self.launch_limits()
+        r = dh.get('/api/plans/issues?repo=sample', self.adm)
+        self.assertEqual(r.status, 200, r.body)
+        self.assertEqual(r.json(), {'issues': rows})
+        self.assertEqual(asked, [15])
+        self.assertEqual(dh.lines(os.path.join(F, 'gh-pwd')), [HM])
+        self.assertRegex(dh.read(os.path.join(F, 'gh-calls')), r'^issue list --state open .*--json number,title,labels,body')
+
+    def test_null_decision_does_not_hide_plans_or_prevent_option_cleanup(self):
+        options = [{'visualHtml': '<p onclick="bad()">Go</p>'}, {'visualHtml': '<script>bad()</script><b>B</b>'}]
+        dh.write(os.path.join(F, 'live'), json.dumps([{'decisions': [None, {'options': options}]}]))
+        r = dh.get('/api/plans?repo=sample', self.adm)
+        self.assertEqual(r.status, 200)
+        self.assertEqual(r.json()[0]['decisions'], [None, {'options': [{'visualHtml': '<p>Go</p>'}, {'visualHtml': '<b>B</b>'}]}])
+
+    def test_archive_and_issue_writes_require_the_confirmed_revision(self):
+        body = {'repo': 'sample', 'rev': 4}
+        for act in ('archive', 'unarchive', 'purge', 'update-issue'):
+            url = f'/api/plans/{ID}/{act}'
+            self.assertEqual(dh.post(url, {'repo': 'sample'}, self.adm).status, 400)
+            self.assertEqual(dh.post(url, body, self.adm).status, 200)
+            self.assertTrue(calls().endswith(f'plan {act} {ID} --rev 4'), calls())
+        rename = dict(body, name='Queue', description="It's $(echo safe)")
+        self.assertEqual(dh.post(f'/api/plans/{ID}/rename', rename, self.adm).status, 200)
+        self.assertTrue(calls().endswith(' --description ' + rename['description']), calls())
+
+    def test_start_sends_issue_and_image_without_overwriting_message(self):
+        shot = {'name': 'screen', 'data': '/9j/'}
+        for bad in (dict(START, issue=True), dict(START, shots=[shot] * 9)):
+            self.assertEqual(dh.post('/api/plans', bad, self.adm).status, 400)
+        self.assert_nothing_ran('invalid start')
+        r = dh.post('/api/plans', dict(START, issue=7, shots=[shot]), self.adm)
+        self.assertEqual(r.status, 202, repr(r))
+        self.assertIn('--issue 7 --shot screen ', calls())
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), START['message'])
+        with open(os.path.join(F, 'start-image'), 'rb') as image:
+            self.assertEqual(image.read(), base64.b64decode(shot['data']))
+
+    def test_shots_round_trip_only_bounded_images_and_delete_the_requested_id(self):
+        path = f'/api/plans/{ID}/shots'
+        body = {'repo': 'sample', 'name': 'screen'}
+        png = b'\x89PNG\r\n\x1a\n'
+        for bad in (b'<svg/>', png.ljust(5242881, b'x')):
+            r = dh.post(path, dict(body, data=base64.b64encode(bad).decode()), self.adm)
+            self.assertEqual(r.status, 400)
+        self.assert_nothing_ran('invalid image')
+        r = dh.post(path, dict(body, data=base64.b64encode(png).decode()), self.adm)
+        self.assertEqual((r.status, r.text), (200, 'fedcba987654'))
+        url = path + '/' + r.text
+        get = url + '?repo=sample'
+        self.assertEqual(dh.get(get).status, 401)
+        r = dh.get(get, self.adm)
+        self.assertEqual((r.status, r.body, r.headers['Content-Type']), (200, png, 'image/png'))
+        self.assertEqual(r.headers['X-Content-Type-Options'], 'nosniff')
+        dh.write(os.path.join(F, 'state', 'plans', ID, 'attachments', 'fedcba987654.png'), '<svg/>')
+        self.assertEqual(dh.get(get, self.adm).status, 400)
+        self.assertEqual(dh.call('DELETE', url, {'repo': 'sample'}, dh.page(), self.adm).status, 200)
+        self.assertEqual(dh.get(get, self.adm).status, 404)
 
     def test_an_admin_made_a_member_mid_request_runs_nothing(self):
         # Bug it catches: is_admin() read only before the body, so a user on a trusted device (whose cookie a role change
@@ -559,22 +616,16 @@ class PlanRoutes(unittest.TestCase):
         dh.write(base + '.html', page)
         dh.write(MOCKUP, page)
         self.assertEqual(dh.get(url).status, 401)
-        # A sandboxed navigation needs proof of the exact frame served under the mockup's own policy.
-        token = '1' * 32
-        seen = '/plan/mockup-seen?frame=' + token
-        r = dh.get(url + '&frame=' + token, self.adm)
+        r = dh.get(url, self.adm)
         self.assertEqual(r.status, 200, repr(r))
         self.assertEqual(r.text, styled)
         self.assertIn("style-src 'unsafe-inline'", r.headers['Content-Security-Policy'])
         self.assertIn('img-src data:', r.headers['Content-Security-Policy'])
-        self.assertEqual(dh.get(seen + '&preview=1', self.adm).headers['X-Preview-Seq'], '3')
-        self.assertEqual(dh.get(seen, self.adm).status, 404)
         self.assertEqual(r.headers['X-Preview-Seq'], '3')
         saved = dh.get(mockup_get(page), self.adm)
         for key in ('Content-Security-Policy', 'X-Content-Type-Options', 'Referrer-Policy', 'Cache-Control', 'Content-Type'):
             self.assertEqual(r.headers[key], saved.headers[key], key)
-        self.assertEqual(dh.get(url[:-1] + '2&frame=' + '2' * 32, self.adm).status, 409)
-        self.assertEqual(dh.get('/plan/mockup-seen?frame=' + '2' * 32 + '&preview=1', self.adm).status, 404)
+        self.assertEqual(dh.get(url[:-1] + '2', self.adm).status, 409)
         other = '123456789abc'
         for suffix in ('.html', '.json'):
             dh.write(base.replace(ID, other) + suffix, page)
@@ -634,93 +685,6 @@ class PlanRoutes(unittest.TestCase):
         r = dh.get(mockup_get('<p>new</p>'), self.adm)
         self.assertEqual((r.status, r.text), (200, '<p>new</p>'), f'mockup_new_sha_served: GET by the new sha256 answered {r!r}')
 
-    def test_mockup_frame_token_is_noted_only_when_served(self):
-        # Bug it catches: Save of a pin put on a frame that got the 409 of a version saved again, kept once the version
-        # was restored to its sha256, as only reads apart from the frame were asked; plan/mockup-seen must answer by the
-        # frame's own GET: 200 only when that user's frame of the token was served, 404 for a 409 or another user's.
-        dh.write(MOCKUP, '<p>old</p>')
-        old = mockup_get('<p>old</p>')
-        dh.write(MOCKUP, '<p>new</p>')
-        refused, served = old + '&frame=' + 'a' * 32, mockup_get('<p>new</p>') + '&frame=' + 'b' * 32
-        self.assertEqual(dh.get(refused, self.adm).status, 409, f'frame_409: GET {refused} after page.html was saved again')
-        self.assertEqual(dh.get(served, self.adm).status, 200, f'frame_200: GET {served}')
-        dh.write(MOCKUP, '<p>old</p>')  # restored: a read of old now passes, but the frame of token a got the 409
-        r = dh.get('/plan/mockup-seen?frame=' + 'a' * 32, self.adm)
-        self.assertEqual(r.status, 404, f'seen_409_frame: GET plan/mockup-seen of the refused frame answered {r!r}')
-        r = dh.get('/plan/mockup-seen?frame=' + 'b' * 32, self.adm)
-        self.assertEqual((r.status, r.json()), (200, {'served': True}), f'seen_served_frame: GET plan/mockup-seen of the served frame answered {r!r}')
-        dh.cli_add('ana', PW2)
-        r = dh.get('/plan/mockup-seen?frame=' + 'b' * 32, dh.login(user='ana', password=PW2)[1])
-        self.assertEqual(r.status, 404, f'seen_other_user: GET plan/mockup-seen of another user\'s frame answered {r!r}')
-        for bad in (old + '&frame=' + 'A' * 32, old + '&frame=x', '/plan/mockup-seen?frame=x', '/plan/mockup-seen'):
-            r = dh.get(bad, self.adm)
-            self.assertEqual(r.status, 400, f'frame_bad_shape: GET {bad} answered {r!r}')
-
-    def test_mockup_seen_waits_for_a_frame_still_served(self):
-        # Bug it catches: GET plan/mockup-seen answered 404 for a frame whose page was written but whose token was not
-        # yet noted (the frame's load, or a Save on a frame that still loads, asked first), so the Board marked a good
-        # frame bad and drew it new, back at the top. The frame's GET is held just before it notes its token, and
-        # plan/mockup-seen is asked then from another thread, as a second request of the server. The frame's GET goes on
-        # only once plan/mockup-seen is blocked on the frame's event (the server's real wait) or has answered: with no
-        # wait it answers while the token is still not noted, so the case fails every run, not by the threads' order.
-        dh.write(MOCKUP, '<p>slow</p>')
-        token = 'd' * 32
-        at_note, go, asked, out = threading.Event(), threading.Event(), threading.Event(), {}
-        real_note, real_threading = ds.plan_frame_note, ds.threading
-
-        def held_note(user, t):
-            at_note.set()
-            go.wait(10)
-            real_note(user, t)
-
-        class SpyEvent(threading.Event):
-            def wait(self, timeout=None):
-                if threading.current_thread() is asker:
-                    if timeout is not None:
-                        return False  # A slow transfer outlasts the read deadline while its token is still pending.
-                    asked.set()  # plan/mockup-seen is blocked on the frame's event: the frame's GET may go on
-                return super().wait(timeout)
-
-        class SpyThreading:  # the server's threading, with each Event it makes a SpyEvent
-            Event = SpyEvent
-
-            def __getattr__(self, name):
-                return getattr(real_threading, name)
-
-        def seen():
-            out['seen'] = dh.get('/plan/mockup-seen?frame=' + token, self.adm)
-            asked.set()  # it answered with no wait
-
-        url = mockup_get('<p>slow</p>') + '&frame=' + token
-        asker = threading.Thread(target=seen)
-        with mock.patch.object(ds, 'plan_frame_note', held_note), mock.patch.object(ds, 'threading', SpyThreading()):
-            frame = threading.Thread(target=lambda: out.__setitem__('frame', dh.get(url, self.adm)))
-            frame.start()
-            self.assertTrue(at_note.wait(10), f'frame_held: GET {url} never came to note its token')
-            asker.start()
-            asked.wait(10)
-            go.set()
-            frame.join(10)
-            asker.join(10)
-        self.assertEqual(out['frame'].status, 200, f'frame_served: GET {url} answered {out["frame"]!r}')
-        r = out.get('seen')
-        self.assertEqual(r and (r.status, r.text), (200, '{"served": true}'),
-                         f'seen_while_noting: GET plan/mockup-seen?frame={token} while the frame\'s GET noted its token answered {r!r}')
-
-    def test_mockup_frame_token_outlives_a_restart(self):
-        # Bug it catches: the frames served were noted in the server's memory alone, so after `dashboard.sh --restart`
-        # Save of a pin put on a frame served before it got 404, and a good pin was refused.
-        dh.write(MOCKUP, '<p>kept</p>')
-        served = mockup_get('<p>kept</p>') + '&frame=' + 'c' * 32
-        self.assertEqual(dh.get(served, self.adm).status, 200, f'frame_served: GET {served}')
-        with ds.PLAN_FRAMES_LOCK:
-            ds.PLAN_FRAMES.clear()  # a restart: a new server starts with no frame in memory
-        r = dh.get('/plan/mockup-seen?frame=' + 'c' * 32, self.adm)
-        self.assertEqual((r.status, r.text), (200, '{"served": true}'), f'seen_after_restart: GET plan/mockup-seen of a frame served before the restart answered {r!r}')
-        dh.cli_add('ana', PW2)
-        r = dh.get('/plan/mockup-seen?frame=' + 'c' * 32, dh.login(user='ana', password=PW2)[1])
-        self.assertEqual(r.status, 404, f'seen_other_user_after_restart: GET plan/mockup-seen of another user\'s frame answered {r!r}')
-
     def test_mockup_goes_out_cleaned_under_the_sandbox_csp(self):
         # Bug it catches: the model-written mockup served as it is, so its script, event handler or outside URL runs or
         # loads in the Board's origin, or served with any CSP but the exact sandbox one, a sniffable type or a Referer.
@@ -739,7 +703,7 @@ class PlanRoutes(unittest.TestCase):
     def test_mockup_source_goes_out_whole_as_plain_text(self):
         # Bug it catches: stage 5's Mockup control map counted the lines of the cleaned page, so a control in a script
         # mockup_clean() drops was lost and each later control got the line of another; or the source went out as a
-        # page a browser runs, or with a frame token, which only the lab's frame may note.
+        # page a browser runs, or with an invalid source query.
         page = '<html><body>\n<script>v.innerHTML = "<button>Theme</button>"</script>\n<button>Go</button>\n</body></html>'
         dh.write(MOCKUP, page)
         url = mockup_get(page) + '&source=1'
