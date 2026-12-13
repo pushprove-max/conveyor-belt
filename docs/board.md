@@ -794,7 +794,7 @@ Add notes if needed, then click **Refine #3341 →** (for issue 3341) to open De
 The brief or notes can have up to 20,000 characters including the source line.
 
 On **All Plans**, click **+ Attach Image** to add a screenshot to the brief.
-You can also drop screenshots on the form or paste them with **⌘V** or **Ctrl+V**.
+You can also drop screenshots on the form or paste them anywhere on **All Plans** with **⌘V** or **Ctrl+V**.
 You can attach up to eight PNG, JPEG or WebP images of up to 5 MiB each. Click a thumbnail to enlarge it.
 Click **×** to remove it. **All Plans** keeps the draft. **Discard draft** clears the brief and images.
 
@@ -882,16 +882,17 @@ If the Board cannot read a decision, it tells you how many it left out.
 Once you have picked an option for every question, open the **Plan** tab.
 Click **Draft issues** for the first draft or **Draft again** for a new one.
 Check the cost and confirm. The draft shows your attached screenshots, settled decisions and numbered tasks.
-Click a screenshot to enlarge it.
+**Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
 to replace the issue body with the decisions and draft.
 
 For a second opinion, click **Review with Another Model**. The review drawer slides over the **Plan** tab.
-Choose a CLI, model and effort. Click **Run Optional Review**. When the findings appear in the drawer,
-hover over a finding to highlight the tasks it quotes.
+Before the first review, a dashed box shows where the findings will appear.
+Choose a CLI, model and effort. Click **Run Optional Review**.
+P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to highlight the tasks it quotes.
 
 **Dismiss** records a decline with the reason “Dismissed in Plan”. **Apply to Plan** records your acceptance.
-Click **Close** to return to the draft. If you accepted a finding, edit the draft yourself.
+Click **Close** or click outside the drawer to return to the draft. If you accepted a finding, edit the draft yourself.
 After you change the draft, run the review again before you decide on another finding.
 
 Click **Run preflight** to check the batch without filing it. Click **Approve wording** for each
