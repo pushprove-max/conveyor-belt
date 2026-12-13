@@ -241,15 +241,17 @@
   const TOGGLES = { theme: ['dark', 'light'], density: ['comfortable', 'compact'] };
   const toggled = (name, now) => { const [a, b] = TOGGLES[name]; return now === a ? b : a; };
   // The Needs you Action Dock (the mockup's: M7350-7367): the panel it holds on every view (DOCKED: in no view's list)
-  // and its filters, each [key, label]. Each group of the panel (its data-group: a kind of
-  // .claude/scripts/dashboard_needs.json, decisions or opened) is under one filter: asks and decisions under Asks &
-  // Decisions; waiting, before and pipeline under Approvals; blocked under Blocked; opened under External; each other
-  // kind, one added to that list later too, under Alerts.
+  // and its filters, each [key, label]. Operations include push failures split from blocked cards by the panel.
   const DOCKED = 'needs';
-  const DOCK_FILTERS = Object.freeze([['all', 'All'], ['asks', 'Asks & Decisions'], ['approvals', 'Approvals'], ['blocked', 'Blocked'], ['external', 'External'], ['alerts', 'Alerts']]);
-  const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'approvals', before: 'approvals', pipeline: 'approvals', blocked: 'blocked', opened: 'external' });
+  const DOCK_FILTERS = Object.freeze([['all', 'All'], ['blocked', 'Blocked'], ['asks', 'Questions'], ['alerts', 'Ops & Deps'], ['held', 'Held Intake']]);
+  const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'held', before: 'held', pipeline: 'held', blocked: 'blocked', opened: 'held' });
   const dockFilterOf = (group) => (Object.prototype.hasOwnProperty.call(DOCK_OF, group) ? DOCK_OF[group] : 'alerts');
-  // Each filter's count ({all, asks, approvals, blocked, external, alerts}) of counts ({group: n}, panels/needs.js
+  function autopilotLabel(a) {
+    if (typeof a?.on !== 'boolean') return 'Autopilot unavailable';
+    const n = Number.isSafeInteger(a.handledToday) && a.handledToday >= 0 ? a.handledToday : '—';
+    return `Autopilot ${a.on ? 'ON' : 'OFF'} · ${n} auto-handled · Rules`;
+  }
+  // Each filter's count of counts ({group: n}, panels/needs.js
   // counts()). A count that is not a whole number above 0 counts nothing; counts not read (null) give null.
   function dockCounts(counts) {
     if (!obj(counts)) return null;
@@ -528,7 +530,7 @@
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
-    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
     planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

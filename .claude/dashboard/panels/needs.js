@@ -113,7 +113,8 @@ const foremanOf = (c) => (c && c.foreman && typeof c.foreman === 'object' && typ
 const foremanHas = (c) => { const f = foremanOf(c); return !!f && f.ask !== true; };
 const kindsOf = (d) => (Array.isArray(d.kinds) ? d.kinds.filter((k) => k && typeof k.kind === 'string' && typeof k.title === 'string') : []);
 const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, unserved: unservedOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
-  waiting: (d) => (d.cards ? d.cards.waiting : []), blocked: (d) => (d.cards ? d.cards.blocked : []), asks: (d) => window.DASH_APP.asksOf(d) };
+  waiting: (d) => (d.cards ? d.cards.waiting : []), blocked: (d) => (d.cards?.blocked || []).filter((x) => !x.push),
+  pushes: (d) => (d.cards?.blocked || []).filter((x) => x.push), asks: (d) => window.DASH_APP.asksOf(d) };
 // The held issues a collaborator or someone outside the project opened (cards.opened, dashboard_panels.sh): one item a project, "N issues from collaborators
 // wait for your yes", with Read them and Later (the item leaves the panel until the issues waiting change; the top band still counts it). Read them walks
 // through them one issue at a time, each with Queue #N (POST /control release of that one issue), Next and Stop. An address with walk
@@ -184,7 +185,8 @@ function needsWalkRow(ctx, btn, again, g) {
   li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
   return li;
 }
-const itemsOf = (d) => Object.fromEntries([...kindsOf(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
+const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }];
+const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
   : (d.entries && Array.isArray(d.entries[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
 window.DASH_APP.panel({
   id: 'needs',
@@ -231,7 +233,7 @@ window.DASH_APP.panel({
   render(el, d, ctx) {
     const h = ctx.h;
     const groupOf = (key) => Array.from(el.children).find((g) => g.dataset.group === key);
-    for (const { kind: key, title } of [...kindsOf(d), { kind: 'decisions', title: 'Open decisions' }]) {
+    for (const { kind: key, title } of [...deckKinds(d), { kind: 'decisions', title: 'Open decisions' }]) {
       if (groupOf(key)) continue;
       const group = h('section', 'group'), decisions = groupOf('decisions'); group.dataset.group = key;
       group.append(h('h3', 'group-title', title), h('p', 'warn-note'), h('ul', 'rows'));
@@ -260,6 +262,7 @@ window.DASH_APP.panel({
       new Set(Array.from(el.querySelectorAll('details.track-detail[open]:not(.tl-earlier)[data-card]'), (x) => x.dataset.card))];
     let opened = new Set(), stepsOpen = new Set();
     const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
+    keyOf.pushes = keyOf.blocked;
     const items = itemsOf(d);
     // An entry of a kind with no row of its own (entryRow) keeps its row while its key stays; its new title and reason show in it (show).
     for (const key of Object.keys(items)) if (!Object.hasOwn(keyOf, key)) keyOf[key] = (x) => `${key}:${x.repo}#${x.issue}:${x.card}:${x.since}`;
@@ -762,6 +765,7 @@ window.DASH_APP.panel({
       return li;
     };
     const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), asks: (x) => window.DASH_APP.use('needs-ask', {}).askRow(x, ctx, cardLink(x), controlSaid), decisions: decisionRow };
+    make.pushes = make.blocked;
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
     for (const key of Object.keys(items)) {
       const g = el.querySelector(`[data-group="${key}"]`), warn = g.querySelector('.warn-note');
@@ -796,8 +800,9 @@ window.DASH_APP.panel({
           const before = li.querySelector(':scope > details.block-more > details.output');
           if (li.fresh) li.fresh = false; else ctx.renew(li, make[key](x));
           li.card = x; ctx.toggle(li, 'is-new', isNew.has(keyOf[key](x)));
-          if (key === 'blocked') { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x, before); onMainOf(li, x); } else if (key === 'waiting') shotsIn(li, x);
-          if (key === 'blocked' || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
+          const block = key === 'blocked' || key === 'pushes';
+          if (block) { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x, before); onMainOf(li, x); } else if (key === 'waiting') shotsIn(li, x);
+          if (block || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
         });
         recs.forEach((was, k) => {
           const now = was.isConnected ? null : Array.from(rows.children).find((n) => n.dataset.key && idOf(n) === k);

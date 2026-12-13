@@ -576,7 +576,7 @@
   }
   // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
-  // its count, Expand (420px to min(760px, 68vw): ct-shell.css) and Close. It opens at the start (not at ?dock=closed); Close, the Needs you
+  // its count, Expand (420px to 1080px at most: ct-shell.css) and Close. It opens at the start (not at ?dock=closed); Close, the Needs you
   // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it; Plan folds it away and
   // a move out of Plan puts it back as it was (CT.dockMove, apply()). Its filters show the panel's groups of one kind
   // (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its groups, rows and answers as on index.html.
@@ -587,13 +587,20 @@
     const p = docked(), el = byId('action-dock');
     if (!p || !el) return; dock.open = app.param('dock') !== 'closed';  // ?dock=closed: read once, never written back
     const btn = (id, fn) => { const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.id = id; b.addEventListener('click', fn); return b; };
-    const head = h('div', 'dock-head'), title = h('div', 'dock-title'), acts = h('div', 'dock-acts'), body = h('div', 'dock-body');
+    const head = h('div', 'dock-head needs-hero'), title = h('div', 'dock-title'), acts = h('div', 'dock-acts'), body = h('div', 'dock-body');
     const close = btn('dock-close-btn', () => showDock(false));
     close.title = 'Close Needs You dock'; close.setAttribute('aria-label', 'Close Needs You dock');
     close.append(app.icon('close'), ' Close');
-    title.append(h('span', 'dock-name', 'Needs you'), h('span', 'dock-count'), h('span', 'dock-scope'));
+    title.append(h('span', 'dock-name', 'Needs You'), h('span', 'dock-count'), h('span', 'dock-scope'));
     acts.append(btn('dock-expand-btn', () => { dock.wide = !dock.wide; drawDock(); }), close);
     head.append(title, acts);
+    const canvas = h('div', 'needs-deck-canvas'), subbar = h('div', 'needs-subbar');
+    const pilot = btn('btn-autopilot-drawer', () => {
+      pilot.classList.add('active');
+      pilot.setAttribute('aria-expanded', 'true');
+      pilot.dispatchEvent(new window.CustomEvent('open-drawer', { bubbles: true }));
+    });
+    pilot.setAttribute('aria-expanded', 'false');
     const filters = h('div', 'dock-filters');
     filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Filter Needs You categories');
     filters.addEventListener('click', (e) => {
@@ -601,7 +608,7 @@
       if (!b) return;
       dock.filter = b.dataset.dockFilter;
       drawDock();
-      body.scrollTop = 0;
+      canvas.scrollTop = 0;
     });
     // The dock's head is the panel's head. A layout index.html keeps can have the panel collapsed; the dock has no
     // collapse, so the panel opens here.
@@ -610,7 +617,9 @@
     if (p.dirty) app.draw(p, p.later, true);
     p.body.hidden = false;
     body.append(p.el);
-    el.replaceChildren(head, filters, body);
+    subbar.append(filters, pilot);
+    canvas.append(subbar, head, body);
+    el.replaceChildren(canvas);
     // The panel calls it at the end of each of its draws, and after a walk-through's step (Read them, Later, Next, Stop),
     // which draws its group alone: the dock's count, filters and sections follow at once.
     DA.needsDrawn = drawDockState;
@@ -625,29 +634,36 @@
   function drawDockHead(el, c) {
     const n = c ? c.all : null, count = el.querySelector('.dock-count'), wide = el.querySelector('#dock-expand-btn');
     const scope = el.querySelector('.dock-scope'), one = app.projectOnly();
-    if (keyed(count, [n])) count.replaceChildren(app.chip(fig(n), n === null ? 'quiet' : n ? 'bad' : 'ok'));
+    if (keyed(count, [n])) count.replaceChildren(app.chip(`${fig(n)} open`, n === null ? 'quiet' : n ? 'bad' : 'ok'));
     if (keyed(scope, [one])) scope.replaceChildren(...(one ? [app.tag(one)] : []));
     if (keyed(wide, [dock.wide])) {
-      wide.title = dock.wide ? 'Switch to 420px compact dock' : 'Expand to 760px triage view';
+      wide.title = dock.wide ? 'Switch to 420px compact dock' : 'Expand Needs You to 1080px at most';
       wide.setAttribute('aria-label', dock.wide ? 'Compact dock' : 'Expand dock');
       wide.replaceChildren(app.icon(dock.wide ? 'shrink' : 'expand'), dock.wide ? ' Compact' : ' Expand');
     }
   }
-  // All, then each filter that counts something; none while nothing needs you. The focus stays on the filter it was on;
+  // Keep all five counts together. The focus stays on the filter it was on;
   // when that filter is gone (its last item answered), on the filter shown now (All), and with no filter, on the panel.
   function drawFilters(el, c) {
-    const box = el.querySelector('.dock-filters'), on = CT.DOCK_FILTERS.filter(([k]) => c && c.all > 0 && (k === 'all' || c[k] > 0));
+    const pilot = el.querySelector('#btn-autopilot-drawer'), a = app.partData(CT.DOCKED)?.autopilot;
+    const label = CT.autopilotLabel(a);
+    if (keyed(pilot, [label])) {
+      pilot.textContent = label;
+      pilot.disabled = typeof a?.on !== 'boolean';
+    }
+    const box = el.querySelector('.dock-filters'), on = c?.all ? CT.DOCK_FILTERS : [];
     app.setHidden(box, !on.length);
     if (!keyed(box, [on, c, dock.filter])) return;
     const was = box.contains(document.activeElement) ? document.activeElement.dataset.dockFilter : null;
     box.replaceChildren(...on.map(([k, label]) => {
-      const b = h('button', `dock-fbtn${dock.filter === k ? ' active' : ''}`);
+      const b = h('button', `tab dock-fbtn${dock.filter === k ? ' active' : ''}`);
       b.type = 'button'; b.dataset.dockFilter = k; b.setAttribute('aria-pressed', String(dock.filter === k));
-      b.append(h('span', null, label), h('span', 'ct-mono', String(c[k])));
+      b.disabled = !c[k];
+      b.append(h('span', null, label), h('span', 'ct-mono', ` (${c[k]})`));
       return b;
     }));
     if (!was) return;
-    const again = box.querySelector(`[data-dock-filter="${was}"]`) || box.querySelector('[aria-pressed="true"]');
+    const again = box.querySelector(`[data-dock-filter="${was}"]:enabled`) || box.querySelector('[aria-pressed="true"]');
     if (again) DASH_FOCUS.focusQuiet(again); else { const p = docked(); p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); }
   }
   // The panel's groups under the mockup's sections (CT.dockSections, M6850-6862): each section's head, its title and

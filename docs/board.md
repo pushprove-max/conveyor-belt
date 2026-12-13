@@ -745,9 +745,11 @@ panel, with the same rows and buttons. Its sections are **Issues from others**, 
 count shows a dash. Each section has a border around its head and its groups.
 **System & Queue Alerts** holds each other kind, each under its own title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
-**Needs you** tile and `n` hide the dock and show it again. Under the head, the filters **All**, **Asks &
-Decisions**, **Approvals**, **Blocked**, **External** and **Alerts** each show their count and the groups of that
-kind. A filter shows only when it has something. On a phone or a narrow window, the dock is over the page, at most 440
+**Needs you** tile and `n` hide the dock and show it again. The **Needs You** heading shows how many items are open. Choose **All** to see them all,
+**Blocked** for blocked cards or **Questions** for asks and decisions. **Ops & Deps** includes push failures,
+dependencies and system alerts. **Held Intake** shows approvals, held pipeline changes and issues from others.
+The filters stay in view as you scroll. **Autopilot** shows whether it is on and how many items it handled today.
+On a phone or a narrow window, the dock is over the page, at most 440
 pixels wide. Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.

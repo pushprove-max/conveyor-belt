@@ -14,6 +14,17 @@ const CT = ctx.window.CT_SHELL;
 // Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const PLAN = { id: '0123456789ab', planRev: 3, state: 'done' };
+
+test('Needs You counts both question sources and falls back to All when the selected filter is empty', () => {
+  const counts = CT.dockCounts({ asks: 2, decisions: 1, pipeline: 1, opened: 2, farDeps: 1, engines: 1 });
+  assert.deepEqual(plain(counts), { all: 8, blocked: 0, asks: 3, held: 3, alerts: 2 });
+  assert.equal(CT.dockFilter('blocked', counts), 'all');
+});
+
+test('missing Autopilot data cannot claim OFF or zero handled', () => {
+  assert.equal(CT.autopilotLabel(null), 'Autopilot unavailable');
+  assert.equal(CT.autopilotLabel({ on: false }), 'Autopilot OFF · — auto-handled · Rules');
+});
 const SAVED = (o = {}) => ({ decision: false, mockup: false, review: false, filed: false, ...o });
 
 // Bug it catches: DESTS out of the owner's order moves a shortcut (4 not Plan, 9 not Benchmarks), or 0 and other keys
