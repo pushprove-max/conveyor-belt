@@ -5,9 +5,18 @@ what landed, the Declined findings and why, what each card cost, and the loop's 
 the machine, it shows the machine's one Conveyor on every tab, each project in its own section of the Rules tab, each
 Foreman, and a filter and a sort by project on every list.
 
+## The Dashboard side pane
+
 For a narrow pane beside your CLI, open `/units` or `/units/`. When the Board is 1100 pixels wide or less,
 you can also choose **Menu → Open /units side view**.
 The pane shows all projects. The controls act on the primary project unless you select a project.
+Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
+
+The header shows the cost and the work rate. The strip below it counts cards on the belt, ready,
+waiting and in need of your help. Press **1** for **Board**, **2** for the actions tab,
+**3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
+To open or close the machine details, press **m** or choose **Machine** at the bottom of the pane.
+
 On **Board**, choose the bug count to read the Foreman's notes. Open **Machine** to check the waiter,
 watchers, test map and weekly limit. Choose a **Needs you** row to open the card in **Needs**.
 Choose a **Build matrix** row for the live command or test count. When tests run one file at a time,
@@ -15,8 +24,6 @@ the bar counts finished files and the label shows the current file number. The s
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
 In card titles and section headings, the pane shows text between backticks as code.
-Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
-Press **1** through **5** to change tabs and **m** to show or hide Machine.
 Choose **Ready** or **Wait** to see Pick order. You can undo Pause or resume a paused project and undo that.
 You cannot undo Resume on a stopped project. To push now, press **Push**
 twice within five seconds. The pane reads `data.js` every 15 seconds if the live feed stops.
@@ -28,7 +35,8 @@ When a button asks you to confirm, press it again within five seconds. Press **u
 
 On **Needs**, choose a card to open or fold it. With focus on that card, press **a** to approve,
 **d** to decline, **r** to retry, **f** to fix, **h** to hold or **c** to close it.
-Choose a file, test, log or finding to read the saved lines. Choose **Before** or **After** to enlarge
+Choose a changed file, test, log or finding to open the evidence drawer in the pane.
+Read the saved lines. For a file, choose **Copy Path** to copy its path. Choose **Before** or **After** to enlarge
 a screenshot. Choose **Close** or press **Esc** to return to the card.
 
 ## Install the Board
