@@ -82,6 +82,7 @@ for (const [act, name] of [['rename', 'Duplicate suggests the renamed plan inste
       deliver(w, full());
       await settle(); await settle();
       if (act === 'rename') {
+        $(w, `#plan-resume-${p.id}`).click();
         $(w, `#plan-copy-${p.id}`).click();
         assert.equal($(w, 'dialog[open] input').value, title + ' (copy)');
         return;
@@ -132,7 +133,7 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     };
     deliver(w, d);
     await settle(); await settle();
-    $(w, '.plan-resume-row .btn').click();
+    $(w, '.saved-card .btn-primary').click();
     await settle();
     assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (c) => c.dataset.opt), ['A', 'B', 'C'], 'one card for each option of the decision');
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, false, false], 'no option is chosen before a pick');

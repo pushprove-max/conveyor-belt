@@ -338,19 +338,25 @@ test('Review counts only open P0s in completed rounds and never reports zero for
 test('equal saved names remain searchable as separate plans and blank names fall back to the brief', () => {
   const p = { id: 'bbbbbbbbbbbb', name: 'Queue filters', title: 'Remember' };
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa' }, { ...p, id: 'cccccccccccc', name: ' ' }];
-  const rows = (q) => plain(CT.planList(feed, { filter: 'All', q, sort: 'Name' }).rows.map((r) => [r.p.id, r.title]));
+  const rows = (q) => plain(CT.planList(feed, { filter: 'Active', q }).rows.map((r) => [r.p.id, r.title]));
   assert.deepEqual(rows('queue'), [['aaaaaaaaaaaa', p.name], [p.id, p.name]]);
   assert.deepEqual(rows('remember'), [['cccccccccccc', p.title]]);
 });
 
-test('Saved plans breaks ties by ID without reordering the feed or sending a stale review to File', () => {
-  const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: false, filed: false } };
+test('Saved plans breaks ties by ID without reordering the feed or marking a stale review as Reviewed', () => {
+  const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: true, filed: false } };
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa', round: { round: 1, state: 'done', stale: true, seats: [], key: { planRev: 1 } } }];
-  for (const sort of ['Last changed', 'Newest', 'Name']) {
-    const { rows } = CT.planList(feed, { filter: 'Needs you', q: p.title + 'y', sort });
-    assert.deepEqual(plain(rows.map((r) => [r.p.id, r.stage])), [['aaaaaaaaaaaa', 2], ['bbbbbbbbbbbb', 2]]);
-    assert.equal(feed[0], p);
-  }
+  const { rows } = CT.planList(feed, { filter: 'Active', q: p.title + 'y' });
+  assert.deepEqual(plain(rows.map((r) => [r.p.id, r.badge])), [['aaaaaaaaaaaa', '0 / 0'], ['bbbbbbbbbbbb', 'Reviewed']]);
+  assert.equal(feed[0], p);
+});
+
+test('Trash takes precedence over archive and a description search does not shrink the counts', () => {
+  const p = { id: 'aaaaaaaaaaaa', archivedAt: 'today', description: 'Add `filters`' };
+  const feed = [p, { ...p, id: 'bbbbbbbbbbbb', deletedAt: 'today' }, { id: 'cccccccccccc' }];
+  const { counts, rows } = CT.planList(feed, { filter: 'Archived', q: 'FILTERS' });
+  assert.deepEqual(plain(counts), { Active: 1, Archived: 1, Trash: 1 });
+  assert.deepEqual(plain(rows.map((r) => r.p.id)), [p.id]);
 });
 
 test('a confirmed absence expires on a journal change even when the same position stays ambiguous', () => {

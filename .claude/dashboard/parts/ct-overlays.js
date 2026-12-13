@@ -150,8 +150,8 @@
     toast(`${said}: ${to[0].toUpperCase()}${to.slice(1)}`);
   }
   // A toast at the bottom right, under the ones before it; text: a text, or a node text.fill drew; undo: its Undo
-  // button's action. It goes after TOAST_MS, or UNDO_MS with Undo.
-  function toast(text, tone = 'ok', undo = null) {
+  // button's action. It goes after TOAST_MS, or by default UNDO_MS with Undo.
+  function toast(text, tone = 'ok', undo = null, duration = undo ? UNDO_MS : TOAST_MS) {
     const stack = byId('toast-stack'), h = env.app.h;
     if (!stack) return null;
     const el = h('div', `toast ${tone}`);
@@ -163,7 +163,7 @@
       el.append(b);
     }
     stack.append(el);
-    window.setTimeout(() => { if (el.isConnected) el.remove(); }, undo ? UNDO_MS : TOAST_MS);
+    window.setTimeout(() => { if (el.isConnected) el.remove(); }, duration);
     return el;
   }
 

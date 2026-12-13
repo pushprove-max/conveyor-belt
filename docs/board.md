@@ -721,31 +721,31 @@ pixels wide. Under 560 pixels wide, it starts under the line of tiles while that
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
-**Plan** opens on **All Plans**. Pick a project beside the count. This changes only Plan. Each row shows the
-name, when the plan last changed, its spend and cap, its id and its revision. A plan with no name shows
-the first line of the brief or, if that is empty, **Plan** and the id.
-Click **Rename** here or in the open plan. Enter 1 to 80 characters on one line and click **Save name**.
+**Plan** opens on **All Plans**. Pick a project beside the count. This changes only Plan.
+Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id or
+description. The most recently changed plan comes first. **Clear filters** clears the search and shows active plans.
+
+Each card shows the name, description, progress and time of the last change. It also shows the issue number
+and screenshot count when present. A plan with no name shows the first line of the brief or **Plan** and the id.
+Click **Open →** to read **Decisions** for free. **All Plans** keeps your search and filter.
+If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
+
+Click **Edit** to change the title or description. Enter 1 to 80 characters on one line for the title.
+Click **Save Changes** or **Cancel**. In an open plan, use **Rename** and **Save name**.
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
-After the planner replies, click **Duplicate** here or in the open plan. Wait for any run, review or filing to
-finish first. Check the name and click **Duplicate** again. The copy opens on **Decisions** with the same
-conversation, picks, mockups, pins, planner and cap. It starts at $0. Drafts, reviews and issues stay with
-the original. You can change a pick in the copy without changing the original.
 
-Search by name or id. **Last changed** puts recent changes first. Choose **Newest** for creation order or
-**Name** for alphabetical order. The counts appear when the list first loads and cover the whole project.
-**All** leaves out **Trash**.
-Choose **Needs you** for unfinished choices, **Running** for work in progress, **Ready** for plans
-with a reviewed draft, or **Filed** for plans with filed issues. If nothing matches, **Clear filters**
-clears the search and shows all active plans.
+After the planner replies, click **Clone** to add a copy to **Active**. Wait for any run, review or filing to
+finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
+The copy keeps the conversation, picks, mockups, pins, planner and cap. It starts at $0.
+Drafts, reviews and issues stay with the original.
 
-Click **Delete**, then **Move to Trash**. Conveyor keeps the files, costs and GitHub issues indefinitely.
-To bring a plan back, choose **Trash**, click **Restore** and confirm with **Restore**. Both actions
-return you to **All**. **Cancel** or **Close** leaves the plan as it was.
+**Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**.
+**Delete** moves a plan to **Trash**. In an open plan, confirm with **Move to Trash**.
+After you archive or delete a card, you have 5 seconds to click **Undo**.
+In **Trash**, click **Restore** to return the plan to its previous list.
+**Delete Forever** removes the plan and its screenshots permanently.
 
-Click the title or **Open →** to read the plan for free. When you return to the plan, it
-opens at the section you last read. **All Plans** keeps your search, filter and sort order. If the plan
-disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 Use **+ Start New Plan** above the saved plans. To open the draft on its own, click **+ New plan** or,
 on an empty list, **New plan**. If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.

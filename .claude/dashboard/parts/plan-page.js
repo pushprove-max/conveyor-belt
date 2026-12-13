@@ -576,10 +576,10 @@
     dr.armed = { act: 'start', id: null, rev: CT().planRevOf(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
     confirm();
   }
-  function screen(name, id = null, stage = 2) {
+  function screen(name, id = null, stage) {
     const dr = draftOf(view.repo);
     Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, missing: null, listNotice: null });
-    if (id) { dr.last = id; dr.sections[id] ??= stage; }
+    if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : `plan-stage-${dr.sections[id]}`;
@@ -637,7 +637,7 @@
     const h = ctx.h;
     const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
-    const api = { button, seatWords, select, screen, inFlight, retry: () => { r.at = 0; load(repo); } };
+    const api = { button, seatWords, select, screen, inFlight, repo, reread, refresh: () => redraw(repo), retry: () => { r.at = 0; load(repo); } };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -667,7 +667,7 @@
         blocked: !r.list || r.failed || r.readOnly, button, paint, edited, start, refresh: () => redraw(repo) }));
       if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
       studio.append(form);
-      if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
+      if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr));
       else if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
     } else {
       studio.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r));

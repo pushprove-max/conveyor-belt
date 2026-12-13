@@ -43,7 +43,7 @@ async function page(plan) {
   };
   deliver(w, full());
   await settle(); await settle();
-  $(w, '.plan-resume-row .btn').click();
+  $(w, '.saved-card .btn-primary').click();
   $(w, '#plan-document').click();
   await settle();
   return w;
@@ -135,6 +135,25 @@ test('a frozen draft stays readable without reopening the editor', async () => {
   const w = await page({ ...PLAN, batchFresh: true, frozen: true });
   assert.equal($(w, '#plan-document-view .plan-md').textContent, 'Saved');
   assert.equal($(w, '#plan-edit'), null);
+});
+
+test('saving unchanged fields through Rename and inline Edit keeps a valid Preflight', async () => {
+  const w = await page({ ...PLAN, name: 'Saved', description: 'Details' });
+  $(w, '#plan-preflight').click();
+  await settle(); await settle();
+  $(w, `#plan-rename-${ID}`).click();
+  $(w, '#plan-save-name').click();
+  await settle();
+  $(w, '#plan-back').click();
+  $(w, `#plan-edit-${ID}`).click();
+  $(w, `#plan-save-${ID}`).click();
+  await settle();
+  $(w, `#plan-resume-${ID}`).click();
+  $(w, '#plan-document').click();
+  await settle();
+  assert.deepEqual(w.planPosts.map(({ url }) => url.split('/').pop()), ['preflight', 'rename', 'rename']);
+  $(w, '#plan-file-yes-2').click();
+  assert.equal($(w, '#plan-file').disabled, false);
 });
 
 test('Plan files held issues only after preflight, visible wording approval and confirmation', async () => {

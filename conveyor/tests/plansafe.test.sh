@@ -77,18 +77,18 @@ t_mockupdiffplanlist() {
     || fail "mockup-diff.mjs --inert with --data did not name the command with no --inert (rc $rc): $out"
 }
 
-# Only a CLI comparison reads the snapshot and serves each mockup source to the page by digest.
+# The snapshot must serve each mockup source to the page by digest.
 # A single text shared by both versions would put the wrong control on the page.
 t_mockupdiffplanmockup() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
-  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$SRC/../.claude/dashboard/index.html out rc page
+  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$SRC/../.claude/dashboard/index.html
   local mock=$SRC/../.claude/scripts/__tests__/plan-views.html
   if ! node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null; then
     [ ! -d "$SRC/../node_modules/jsdom" ] || fail "installed jsdom does not resolve from ${md%/*}"
     echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2
     return 0
   fi
-  # Open takes a Ready plan to the Plan tab. Only the batch version has a control on M2 for the @2 chip.
+  # Open lands on Decisions. Choose Plan to check that only the batch version has a control on M2 for the @2 chip.
   jq -n --rawfile source "$mock" '
     ("a" * 64) as $a | ("b" * 64) as $b |
     {panels: {rules: {error: null, data: {repo: "sample", repos: ["sample"]}}},
@@ -101,15 +101,25 @@ t_mockupdiffplanmockup() {
     {at: 2, title: "Plan view", body: "## What customers or staff will see\nA view.\n\nMockup lines: M2-2\n\n## Done when\n- It shows.",
     ui: true, mockupRanges: [[2, 2]], batchMockup: "v1", batchMockupSha: $a, mockupLines: "Mockup lines: M2-2",
     seen: "change", section: "A view.", approved: false, benefit: "ok"}]}]}}' > "$d/snap.json" || fail "the Plan snapshot"
-  rc=0; out=$(node "$md" "$mock" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
-    --mockup-click '3 Mockup lab' --page-click 'Open →' 2>&1) || rc=$?
-  [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan tab did not exit 1 for its extra controls (rc $rc): $out"
-  local mine
-  mine=$(sed '/^page /,$d' <<<"$out")
-  grep -qx '  button Save mockup' <<<"$mine" && grep -qx '  chip @2' <<<"$mine" || fail "clicks did not reach Mockup lab: $out"
-  page=$(sed -n '/^page /,$p' <<<"$out")
-  grep -qx '  chip @2' <<<"$page" && ! grep -qx 'only in mockup: chip @2' <<<"$out" \
-    || fail "missing control map chip @2 from the v1 plan/mockup source at M2: $out"
+  # The CLI cannot distinguish the two Plan buttons. Click the visible subtab by id after Open.
+  node --input-type=module -e '
+    import assert from "node:assert/strict";
+    const [mock, md, board, snap] = process.argv.slice(1);
+    const { ran, snapshotOf, load, click, items, frame, compare } = await import(md);
+    const expected = ran(mock, undefined, ["Open example", "3 Mockup lab"]);
+    const { text, api } = snapshotOf(snap);
+    const { window } = await load(board, text, undefined, api);
+    try {
+      await click(window, ["Open →"], "--page-click", board);
+      window.document.getElementById("plan-document").click();
+      await frame(window);
+      const page = items(window.document);
+      assert.ok(expected.some(x => x.kind === "button" && x.text === "Save mockup"));
+      for (const list of [expected, page]) assert.ok(list.some(x => x.kind === "chip" && x.text === "@2"));
+      const diff = compare(expected, page);
+      assert.ok(diff.length && !diff.includes("only in mockup: chip @2"));
+    } finally { window.close(); }
+  ' "$mock" "$md" "$b?tab=plan" "$d/snap.json" || fail "missing control map chip @2 from the v1 plan/mockup source at M2"
 }
 
 # Comparing the initial screens would miss the new plan form that only opens on a click.

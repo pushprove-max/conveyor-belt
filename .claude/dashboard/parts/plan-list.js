@@ -31,61 +31,110 @@
     return project;
   }
   function filters(h, api, state, counts, showCounts, paint) {
-    const controls = h('div', 'plan-filters'), fields = h('div', 'plan-search'), search = h('input', 'field');
+    const controls = h('div', 'plan-filters plans-toolbar'), search = h('input', 'plans-search');
     search.id = 'plan-query';
     search.type = 'search';
     search.maxLength = window.CT_SHELL.PLAN_QUERY_MAX;
-    search.setAttribute('aria-label', 'Find a plan');
-    search.placeholder = 'Find by name or ID';
+    search.setAttribute('aria-label', 'Filter saved plans');
+    search.placeholder = 'Filter plans...';
     search.value = state.q;
     search.addEventListener('input', () => { state.q = search.value.slice(0, search.maxLength); paint(); });
-    const sort = api.select(h, 'plan-sort', 'Sort plans', ['Last changed', 'Newest', 'Name'].map((s) => [s, s]), state.sort);
-    sort.addEventListener('change', () => { state.sort = sort.value; paint(); });
-    fields.append(search, sort);
-    const group = h('div', 'ct-seg');
+    const group = h('div', 'filter-pills');
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', 'Plan status');
     for (const [name, count] of Object.entries(counts)) {
       const active = state.filter === name;
-      const b = api.button(h, showCounts ? `${name} ${count}` : name, active ? 'active' : '', `plan-filter-${name.replace(' ', '-')}`, false,
+      const b = api.button(h, name, active ? 'filter-pill active' : 'filter-pill', `plan-filter-${name}`, false,
         () => { state.filter = name; paint(); });
+      if (showCounts) b.append(' (', h('span', null, String(count)), ')');
       b.setAttribute('aria-pressed', String(active));
       group.append(b);
     }
-    controls.append(fields, group);
+    controls.append(group, search);
     return controls;
   }
   function actions(row, api, p) {
-    if (p.deletedAt) row.append(api.manage(p, 'restore', 'Restore', 'btn'));
-    else row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
+    row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
       api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
     if (api.inFlight(p)) lockRun(row);
   }
-  function planRow(h, ctx, api, { p, title, stage }) {
-    const row = h('article', 'plan-resume-row'), info = h('div', 'plan-list-info'), open = () => api.screen('work', p.id, stage);
-    const name = stage ? api.button(h, '', 'plan-title', `plan-title-${p.id}`, false, open) : h('span', 'plan-title');
-    const ms = Date.parse(p.updated), when = Number.isFinite(ms) ? ctx.stamp(ms, { date: true }) : 'Time unknown';
-    const meta = h('span', 'board-from');
-    if (!stage) meta.append(h('strong', null, 'Restore to open'), ' · ');
-    meta.append(`${when} · ${window.PLAN_ACTIONS.spendOf(ctx, p, ' of ')}`);
-    ctx.text.fill(name, title, '', new Set(), 'title');
-    const titleRow = stage ? name : h('div', 'plan-bar-row');
-    if (!stage) titleRow.append(ctx.chip('Trash', 'quiet'), name);
-    info.append(titleRow, meta,
-      h('span', 'board-from num', `${p.id} · rev ${p.planRev ?? '—'}`));
-    row.append(info);
-    if (stage) row.append(api.button(h, 'Open →', 'btn btn-primary', `plan-resume-${p.id}`, false, open));
-    actions(row, api, p);
+  function editForm(h, api, p, edit, off, cancel, save) {
+    const form = h('div', 'edit-form'), buttons = h('div', 'plan-name-actions');
+    form.append(h('strong', null, 'Editing Plan'));
+    for (const [key, label] of [['name', 'Plan title'], ['description', 'Plan description']]) {
+      const field = h(key === 'name' ? 'input' : 'textarea', 'field');
+      field.id = `plan-${key}-${p.id}`;
+      field.setAttribute('aria-label', label);
+      if (key === 'description') field.rows = 3;
+      field.value = edit[key];
+      field.disabled = edit.saving;
+      field.addEventListener('input', () => { edit[key] = field.value; });
+      form.append(field);
+    }
+    buttons.append(api.button(h, 'Cancel', 'btn btn-xs', `plan-cancel-${p.id}`, edit.saving, cancel),
+      api.button(h, 'Save Changes', 'btn btn-xs btn-primary', `plan-save-${p.id}`, off, save));
+    form.append(buttons);
+    if (edit.rev !== p.planRev) form.append(h('p', 'board-danger', 'This plan changed. Cancel and edit the latest version.'));
+    return form;
+  }
+  function planRow(h, ctx, api, { p, title, badge, shots, tone, label, when, locked }, state, change, blocked) {
+    const row = h('article', 'plan-resume-row saved-card' + (p.archivedAt && !p.deletedAt ? ' archived' : ''));
+    const off = blocked || locked;
+    const edit = state.edits.get(p.id);
+    if (edit && !p.deletedAt) {
+      row.append(editForm(h, api, p, edit, off || edit.rev !== p.planRev, () => {
+        state.edits.delete(p.id);
+        api.refresh();
+        ctx.focusQuiet(document.getElementById(`plan-edit-${p.id}`));
+      }, () => change(p, 'rename', { name: edit.name, description: edit.description })));
+      return row;
+    }
+    const head = h('div', 'saved-card-head'), info = h('div', 'plan-list-info');
+    const open = () => api.screen('work', p.id, 2);
+    const name = h('strong', 'plan-title');
+    name.id = `plan-title-${p.id}`;
+    info.append(ctx.text.fill(name, title, '', new Set(), 'title'));
+    if (p.issueNum) info.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
+    head.append(info, h('span', `cat-pill chip-${tone}`, badge));
+    row.append(head);
+    if (typeof p.description === 'string' && p.description) row.append(ctx.text.fill(h('p'), p.description, '', new Set(), 'reason'));
+    const meta = h('div', 'saved-card-meta'), foot = h('div', 'saved-card-foot'), acts = h('div', 'card-icon-acts');
+    meta.append(label, ctx.since(when, ' ago'));
+    if (shots) meta.append(h('span', null, `· 🖼 ${shots} screenshot${shots === 1 ? '' : 's'}`));
+    foot.append(acts);
+    const action = (act, label, fn = () => change(p, act)) => {
+      const danger = act === 'delete' || act === 'purge';
+      acts.append(api.button(h, label, 'btn btn-xs' + (danger ? ' board-danger' : ''), `plan-${act}-${p.id}`,
+        off || (act === 'copy' && !window.CT_SHELL.planCopyReady(p)), fn));
+    };
+    if (p.deletedAt) {
+      action('restore', 'Restore');
+      action('purge', 'Delete Forever');
+    } else {
+      action('edit', 'Edit', () => {
+        state.edits.set(p.id, { rev: p.planRev, name: title, description: p.description || '' });
+        api.refresh();
+        ctx.focusQuiet(document.getElementById(`plan-name-${p.id}`));
+      });
+      action('copy', 'Clone', () => change(p, 'copy', { name: window.CT_SHELL.planCopyName(title) }));
+      if (p.archivedAt) action('unarchive', 'Unarchive');
+      else action('archive', 'Archive');
+      action('delete', 'Delete');
+      foot.append(api.button(h, 'Open →', 'btn btn-primary btn-xs', `plan-resume-${p.id}`, false, open));
+    }
+    row.append(meta, foot);
     return row;
   }
-  function renderList(h, ctx, view, r, api, draft, paint) {
-    const state = draft.list ??= { q: '', filter: 'All', sort: 'Last changed' };
+  function renderList(h, ctx, view, r, api, draft) {
+    const paint = api.refresh;
+    const state = draft.list ??= { q: '', filter: 'Active', edits: new Map() };
     const { counts, rows } = window.CT_SHELL.planList(r.list || [], state);
     const box = h('section', 'plan-resume'), head = h('div', 'panel-head'), heading = h('h1', null, 'Saved plans ');
     heading.id = 'plan-resume-name';
     box.setAttribute('aria-labelledby', heading.id);
-    if (r.list) heading.append(h('span', 'panel-count', String(counts.All)));
-    const start = (label, id) => api.button(h, label, 'btn btn-primary', id, Boolean(!r.list || r.failed || r.readOnly), () => api.screen('new'));
+    if (r.list) heading.append(h('span', 'panel-count', String(counts.Active + counts.Archived)));
+    const blocked = Boolean(!r.list || r.failed || r.readOnly);
+    const start = (label, id) => api.button(h, label, 'btn btn-primary', id, blocked, () => api.screen('new'));
     head.append(heading, picker(h, view, api.select), start('+ New plan', 'plan-new'));
     if (draft.listNotice) {
       const status = h('div', 'plan-bar plan-trash-status', draft.listNotice);
@@ -94,44 +143,79 @@
     }
     box.append(head, filters(h, api, state, counts, Boolean(r.list), paint));
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
-    if (r.failed || r.readOnly || !r.list) {
+    if (blocked) {
       const status = h('div', 'plan-list-status');
       notice(h, status, r, api);
       if (!r.failed && !r.list) status.append(h('h2', null, 'Reading plans…'), h('p', null, 'No plans loaded. Your drafts are safe.'));
       box.append(status);
     }
     if (!r.failed && r.list && !rows.length) {
-      const blank = h('div', 'plan-list-status');
-      if (!r.list.length && state.filter === 'All' && !state.q.trim()) {
-        blank.append(h('h2', null, 'No saved plans yet'), h('p', 'board-from', 'Start with a brief above.'), start('New plan', 'plan-empty-new'));
-      } else {
-        blank.append(h('h2', null, state.filter === 'Trash' && !counts.Trash ? 'Trash is empty' : 'No matching plans'),
-          h('p', 'board-from', 'Try another filter.'), api.button(h, 'Clear filters', 'btn', 'plan-clear', false, () => {
-            state.q = '';
-            state.filter = 'All';
-            paint();
-            ctx.focusQuiet(document.getElementById('plan-query'));
-          }));
-      }
-      box.append(blank);
+      box.append(emptyList(h, ctx, api, state, counts, start));
     }
-    for (const row of rows) box.append(planRow(h, ctx, api, row));
+    const change = (p, act, fields) => changePlan(h, ctx, api, r, draft, p, act, fields);
+    const grid = h('div', 'plans-grid');
+    for (const row of rows) grid.append(planRow(h, ctx, api, row, state, change, draft.busy || blocked));
+    box.append(grid);
     return box;
   }
-  async function saveChange(ctx, repo, dr, p, act, name) {
-    const named = act === 'rename' || act === 'copy';
-    const body = { repo, rev: p.planRev };
-    if (named) body.name = name;
+  function emptyList(h, ctx, api, state, counts, start) {
+    const blank = h('div', 'plan-list-status');
+    if (!counts.Active && !counts.Archived && !counts.Trash && state.filter === 'Active' && !state.q.trim()) {
+      blank.append(h('h2', null, 'No saved plans yet'), h('p', 'board-from', 'Start with a brief above.'), start('New plan', 'plan-empty-new'));
+    } else {
+      blank.append(h('h2', null, state.filter === 'Trash' && !counts.Trash ? 'Trash is empty' : 'No matching plans'),
+        h('p', 'board-from', 'Try another filter.'), api.button(h, 'Clear filters', 'btn', 'plan-clear', false, () => {
+          state.q = '';
+          state.filter = 'Active';
+          api.refresh();
+          ctx.focusQuiet(document.getElementById('plan-query'));
+        }));
+    }
+    return blank;
+  }
+  async function changePlan(h, ctx, api, r, draft, p, act, fields) {
+    const state = draft.list;
+    if (draft.busy || r.failed || r.readOnly) {
+      window.CT_OVERLAYS.toast('Cannot change this plan now. Check the plan list.', 'bad');
+      return;
+    }
+    const edit = state.edits.get(p.id);
+    draft.busy = true;
+    if (edit) edit.saving = true;
+    api.refresh();
+    try {
+      await saveChange(ctx, api.repo, draft, p, act, fields);
+      draft.listNotice = null;
+      state.edits.delete(p.id);
+      if (act === 'copy') Object.assign(state, { filter: 'Active', q: '' });
+      await api.reread(api.repo);
+      if (act === 'archive' || act === 'delete') {
+        // Only undo this write. A later read can already hold someone else's change.
+        const changed = r.list.find((x) => x.id === p.id && x.planRev === p.planRev + 1);
+        if (r.failed || !changed) return;
+        const archive = act === 'archive', title = window.PLAN_ACTIONS.titleOf(p);
+        const message = archive ? `Archived "${title}"` : `Moved "${title}" to Trash`;
+        window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), message, '', new Set(), 'title'), 'ok', () => {
+          changePlan(h, ctx, api, r, draft, changed, archive ? 'unarchive' : 'restore');
+        }, 5000);
+      }
+    } catch (err) {
+      window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), err.message, '', new Set(), 'reason'), 'bad');
+    } finally {
+      draft.busy = false;
+      if (edit) edit.saving = false;
+      api.refresh();
+    }
+  }
+  async function saveChange(ctx, repo, dr, p, act, fields) {
+    const body = { repo, rev: p.planRev, ...fields };
     const res = await ctx.post(`api/plans/${encodeURIComponent(p.id)}/${act}`, body);
-    if (named && res.status === 400) throw new Error('Use one line of 1 to 80 characters.');
+    if (fields && res.status === 400) throw new Error('Use one line of 1 to 80 characters.');
     if (!res.ok) throw new Error(await res.text() || `The server answered ${res.status}.`);
     if (act === 'copy') return res.text();
-    if (!named || p.name !== name.trim()) window.PLAN_FILE.stateOf(dr, p.id).pre = null;
-    if (!named) {
-      Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null,
-        listNotice: act === 'delete' ? 'Moved to Trash. Use Trash to restore this plan.' : 'Plan restored.' });
-      if (dr.list) Object.assign(dr.list, { filter: 'All', q: '' });
-    }
+    if (act === 'rename' && fields.name.trim() === p.name &&
+        (fields.description === undefined || fields.description === p.description)) return;
+    window.PLAN_FILE.stateOf(dr, p.id).pre = null;
   }
   function confirm(h, ctx, button, repo, dr, p, reread, from, act, openPlan) {
     const copy = act === 'copy', named = copy || act === 'rename', remove = act === 'delete';
@@ -149,11 +233,12 @@
     }
     const dismiss = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
     const cancel = button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
-    const save = button(h, copy ? 'Duplicate' : named ? 'Save name' : remove ? 'Move to Trash' : 'Restore',
+    const save = button(h, copy ? 'Duplicate' : named ? 'Save name' : 'Move to Trash',
       remove ? 'btn btn-final' : 'btn btn-primary', named ? 'plan-save-name' : 'plan-confirm-trash', false, async () => {
       save.disabled = cancel.disabled = dismiss.disabled = field.disabled = true;
       try {
-        const id = await saveChange(ctx, repo, dr, p, act, field.value);
+        const id = await saveChange(ctx, repo, dr, p, act, named ? { name: field.value } : undefined);
+        if (remove) Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null, listNotice: 'Moved to Trash. Use Trash to restore this plan.' });
         await reread(repo);
         close();
         if (copy) openPlan(id);
@@ -175,9 +260,8 @@
     if (named) dialog.append(label);
     dialog.append(h('div', remove ? 'plan-bar plan-delete-info' : 'plan-bar plan-name-info',
       copy ? 'Copy the conversation, picks, mockups and pins. Start at $0 with the same cap. Drafts, reviews and issues stay here.'
-        : named ? 'Only the name changes. The brief stays as written.' : remove
-        ? 'Move to Trash. Restore any time. This keeps all files, costs and GitHub issues. No automatic purge.'
-        : 'Return this plan to Saved plans.'), actions, error);
+        : named ? 'Only the name changes. The brief stays as written.'
+        : 'Move to Trash. Restore any time. This keeps all files, costs and GitHub issues. No automatic purge.'), actions, error);
     document.body.append(dialog);
     if (dialog.showModal) dialog.showModal();
     else dialog.open = true;

@@ -295,7 +295,9 @@ button, input { font: inherit; color: inherit; }
 .subbar-inner { max-width: 1080px; margin: 0 auto; justify-content: space-between; gap: 12px; }
 .subtabs { gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 9px; border: 1px solid var(--border); }
 .subtab { border: 0; background: transparent; padding: 5px 13px; border-radius: 7px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); cursor: pointer; }
-@media (max-width: 959px) { .subtab { min-height: 44px; } }
+@media (max-width: 959px) {
+  .subtab, .filter-pill, .plans-search { min-height: 44px; }
+}
 .subtab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 .subtab:disabled { opacity: .5; cursor: not-allowed; }
 .inline-seat-bar { gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
@@ -311,39 +313,40 @@ button, input { font: inherit; color: inherit; }
 .plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
 .plan-title { font-size: 1.05em; overflow-wrap: anywhere; }
 .plan-stage { display: flex; flex-direction: column; gap: var(--sp-2); }
-.plan-resume { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.plan-resume { margin-inline: calc(-1 * var(--sp-4)); overflow-wrap: anywhere; }
 .plan-resume h1 { flex: 1 1 150px; font-size: var(--fs-xl); line-height: 1.25; letter-spacing: -.025em; }
 .plan-resume select.field { flex: 0 1 auto; font-size: var(--fs-sm); }
-.plan-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 38%, transparent); }
-.plan-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.plan-search input.field { flex: 1 1 160px; }
-.plan-filters .ct-seg { flex-wrap: wrap; max-width: 100%; }
-.plan-filters .ct-seg button { min-height: 34px; font-size: var(--fs-sm); }
-@media (min-width: 960px) { .plan-filters { grid-template-columns: minmax(300px, 1fr) auto; align-items: center; } }
+.plan-filters { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 14px 0; }
+.filter-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.filter-pill { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: var(--fs-xs); font-weight: 700; color: var(--muted); cursor: pointer; }
+.filter-pill.active { background: var(--text); color: var(--surface); border-color: var(--text); }
+.plans-search { padding: 6px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: var(--fs-sm); min-width: min(210px, 100%); max-width: 100%; }
 .plan-list-status { display: grid; gap: 12px; padding: 36px 15px; text-align: center; justify-items: center; }
 .plan-list-status h2 { font-size: var(--fs-lg); }
-.plan-resume-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
-.plan-resume-row:last-child { border-bottom: 0; }
-.plan-resume-row:hover, .plan-resume-row:focus-within { background: color-mix(in srgb, var(--surface-2) 54%, transparent); }
-.plan-list-info { display: grid; flex: 1 1 375px; gap: 6px; min-width: 0; }
-.plan-list-info .plan-title { justify-self: start; max-width: 100%; border: 0; background: none; font-weight: 650; color: var(--text); padding: 0; text-align: left; line-height: 1.4; font-size: 1rem; }
-.plan-list-info .plan-title:hover { text-decoration: underline; }
-.plan-resume-row .btn { padding-inline: 10px; }
-@media (max-width: 959px) {
-  .plan-filters .ct-seg button, .plan-search .field { min-height: 44px; }
-  .plan-list-info { flex-basis: 100%; }
-  .plan-list-info .plan-title { min-height: 44px; }
-}
+.plans-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(305px, 100%), 1fr)); gap: 16px; }
+.saved-card { background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
+.saved-card:hover, .saved-card:focus-within { border-color: var(--muted); }
+.saved-card.archived { opacity: .82; background: var(--surface-2); }
+.saved-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.plan-list-info { display: grid; justify-items: start; gap: 4px; min-width: 0; }
+.saved-card .plan-title { font-size: 1rem; }
+.saved-card .cat-pill { flex: none; padding: 2px 9px; border-radius: 999px; font-size: .68rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.saved-card p { margin: 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.5; }
+.saved-card-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--muted); }
+.saved-card-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.card-icon-acts { display: flex; gap: 4px; flex-wrap: wrap; }
+.saved-card .btn-xs { min-height: 26px; padding: 2px 8px; font-size: .72rem; }
+.saved-card .btn-xs:not(.btn-primary) { background: var(--surface); border-color: var(--border); }
+.edit-form { display: flex; flex-direction: column; gap: 8px; }
+.edit-form strong { font-size: var(--fs-xs); color: var(--accent); text-transform: uppercase; }
+.edit-form .field { width: 100%; padding: 7px 10px; border-radius: 7px; background: var(--bg); font-size: var(--fs-sm); }
 @media (max-width: 700px) {
   .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 12px; }
-  .plan-resume-row .btn { padding-inline: 9px; }
 }
 @media (max-width: 550px) {
   .plan-resume h1 { flex-basis: 100%; font-size: 1.23rem; }
   .plan-resume .panel-head select.field { flex: 1; }
-  .plan-filters .ct-seg button { padding-inline: clamp(3px, 10vw - 36px, 7px); }
   .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 10px; }
-  .plan-resume-row .btn { padding-inline: 7px; }
 }
 /* New plan composer and Planner seat. */
 .plan-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }

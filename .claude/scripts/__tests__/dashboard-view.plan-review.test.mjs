@@ -48,7 +48,7 @@ async function page(plan) {
   };
   deliver(w, d);
   await settle(); await settle();
-  $(w, '.plan-resume-row .btn').click();
+  $(w, '.saved-card .btn-primary').click();
   return w;
 }
 // Bug it catches: a plan whose review round ran had no Stop, as the bar offered one for a running planner turn alone,

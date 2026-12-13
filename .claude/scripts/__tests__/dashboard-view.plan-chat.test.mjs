@@ -47,7 +47,7 @@ async function page(plans = [PLAN], talk = undefined, d = full()) {
   deliver(w, d);
   await settle(); await settle();
   if (plans.length) {
-    $(w, '.plan-resume-row .btn').click();
+    $(w, '.saved-card .btn-primary').click();
     await settle(); await settle();
   } else $(w, '#plan-new').click();
   return w;
