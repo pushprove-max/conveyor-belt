@@ -141,7 +141,7 @@ For an interactive Antigravity session, run `conveyor.sh setup --foreman` after 
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
 `~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,
 check commands that file issues and deliver wakes on the next prompt or when the turn ends.
-When Antigravity identifies a subagent, the hooks leave the Foreman role with the parent session.
+Interactive Antigravity subagents leave the Foreman role with their parent session.
 The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
 
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.

@@ -28,7 +28,11 @@ hook=$(jq -c '{session_id:.conversationId, cwd, transcript_path:.transcriptPath,
 case $event in
   SessionStart | PreInvocation)
     action=start
-    [ "$event" = SessionStart ] || action=words
+    if [ "$event" = SessionStart ]; then
+      same_process_holder && pass
+    else
+      action=words
+    fi
     context "$action" | jq -Rs 'rtrimstr("\n") | if length > 0 then {injectSteps:[{systemMessage:{systemMessage:.}}]} else {} end'
     ;;
   PreToolUse | PostToolUse)

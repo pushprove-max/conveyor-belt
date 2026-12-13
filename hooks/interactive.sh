@@ -12,6 +12,13 @@ export CONVEYOR_MAIN=$main CONVEYOR_HOOK=1 CLAUDE_PROJECT_DIR=$main
 . "$here/lib.sh"
 session_pid
 
+same_process_holder() {
+  local pid spid owner
+  read -r pid _ spid owner 2>/dev/null < "$FD/waiter.pid" || return 1
+  [ -n "$owner" ] && [ "$owner" != "$sid" ] && [ "$spid" = "$CONVEYOR_FOREMAN_SESSION_PID" ] || return 1
+  waiter_matches "$pid" || return 1
+}
+
 check() { bash "$here/waiter.sh" --check <<<"$hook" >/dev/null 2>&1; }
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
 

@@ -195,6 +195,21 @@ class Delivery(Base):
         prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
         self.assertIn("next prompt", prompt["injectSteps"][0]["systemMessage"]["systemMessage"])
 
+        # Without child metadata a second conversation could steal the role or get the Take-Over picker.
+        started = Path(common.FD, "started")
+        mark = Path(common.MARK).read_bytes()
+        self.assertEqual(hook("SessionStart", sid="child"), {})
+        self.assertEqual(Path(common.MARK).read_bytes(), mark)
+        self.assertEqual(started.read_text().strip(), "s1")
+        # A different process and a stale waiter must still reach Foreman startup.
+        with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_SESSION_PID=str(os.getppid())):
+            hook("SessionStart", sid="fresh")
+        self.assertEqual(started.read_text().strip(), "fresh")
+        self.assertEqual(common_claim._waiter_stop(""), 0)
+        Path(common.FD, "waiter.pid").write_text(f"{pid} x {parent} s1\n")
+        hook("SessionStart", sid="restart")
+        self.assertEqual(started.read_text().strip(), "restart")
+
     def test_interactive_waiter_owns_delivery(self):
         """A synchronous Stop must not take the pending wake of a live non-held waiter."""
         pack = Path(common.CONVEYOR_MAIN, ".conveyor/project.json")
