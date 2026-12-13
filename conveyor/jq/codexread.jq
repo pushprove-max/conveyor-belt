@@ -7,8 +7,10 @@
 # and $run is taken instead. tokens is the fresh ones (input and output) under codex, as a Codex review's. usage is the
 # split as a Claude session's: Codex reports no cache writes (write and write1h 0). turns are the items it completed
 # (its messages, commands and file changes; not the notices Codex gives as error items), tools its commands, file
-# changes and other calls by kind, cacheHit the share of input read from the cache (null when no input). ok: a turn completed, and no turn failed and no error event came.
+# changes and other calls by kind, cacheHit the share of input read from the cache (null when no input).
+# ok requires a completed turn with usage and no failed turn. Only reconnect errors before the last completion are allowed.
 [inputs | fromjson? // empty | objects] as $all
+  | ([range(0; $all | length) as $i | select($all[$i].type == "turn.completed") | $i] | last) as $lastDone
   | ($all | map(select(.type == "turn.completed") | .usage | objects)) as $t
   | (if ($t | length) > 0 then $t elif ($run | type) == "object" then [$run] else [] end) as $u
   | ([$all[] | select(.type == "item.completed") | .item.type // "item" | tostring | select(. != "error")]) as $it
@@ -39,4 +41,6 @@
        else $k | {tokens: {codex: (.input + .output)}, usage: {input, write: 0, write1h: 0, read, output}} end)
     + {stats: {turns: ($it | length), tools: ($it | map(select(IN("agent_message", "reasoning", "item") | not)) | group_by(.) | map({key: .[0], value: length}) | from_entries),
          cacheHit: (if $k != null and ($k.input + $k.read) > 0 then $k.read / ($k.input + $k.read) * 1000 | round / 1000 else null end)},
-       ok: (($t | length) > 0 and all($all[]; .type != "turn.failed" and .type != "error"))}
+       ok: (($t | length) > 0 and all($all[]; .type != "turn.failed")
+         and all(range(0; $all | length); . as $i | $all[$i]
+           | .type != "error" or ($i < $lastDone and ((.message // "") | type == "string" and test("^Reconnecting\\.\\.\\. [0-9]+/[0-9]+")))))}
