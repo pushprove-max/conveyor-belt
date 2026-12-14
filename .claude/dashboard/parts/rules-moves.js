@@ -227,6 +227,11 @@
   // The setup (ONB) has its own line, in its footer, and the Undo bar (BAR) its own, under its line Last change here.
   const tabLine = (where = S.from) => (where === ONB ? (OB.box && OB.box.querySelector('.rules-note'))
     : where === BAR ? document.querySelector('#rules-undo-bar > .rules-note') : S.at.has(where) ? S.at.get(where).el.querySelector('.rules-note') : null);
+  function answeredAt(r) {
+    const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
+    return Number.isFinite(at) && at > 0 ? at * 1000 : null;
+  }
+  window.DASH_APP.answeredAt = answeredAt;
   // One action to the page's host, for the project named: {ok, said, rec, at}. at: when the page's host had the
   // answer (X-Answered-At: its clock, in whole seconds rounded up), in ms, or null. setup: an action of the Setup box,
   // sent with setup: true, which the host refuses when it changes a rule the record confirmed before (setup_rules(),
@@ -241,9 +246,8 @@
       const [said, body] = two.length === 2 ? two : [whole, whole];
       let rec;
       try { rec = JSON.parse(body); } catch { rec = null; }
-      const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
       return { ok: r.ok, moved: r.status === 412, said: said || `the host answered ${r.status}`, rec: rec && typeof rec === 'object' && typeof rec.mode === 'string' ? rec : null,
-        at: Number.isFinite(at) && at > 0 ? at * 1000 : null };
+        at: answeredAt(r) };
     }));
   }
   // undo: the one [action, args] that undoes this change; without one, it is read from the record shown before it is

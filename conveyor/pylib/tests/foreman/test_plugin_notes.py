@@ -4,6 +4,7 @@ note_lines(), the one call the stop hook makes (stop.py): what a line notes, and
 Run by conveyor/unit/unit.sh when pylib/foreman/plugin_notes.py changes: PYTHONPATH=conveyor python3 -S -m unittest,
 or alone, as the Test step runs it: python3 conveyor/pylib/tests/foreman/test_plugin_notes.py."""
 # unit: conveyor/pylib/foreman/plugin_notes.py
+# unit: conveyor/pylib/foreman/history.py
 import importlib
 import os
 import shutil
@@ -17,6 +18,7 @@ CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.r
 if CODE not in sys.path:
     sys.path.insert(0, CODE)
 common = importlib.import_module("pylib.foreman.common")
+history = importlib.import_module("pylib.foreman.history")
 plugin_notes = importlib.import_module("pylib.foreman.plugin_notes")
 
 LINE = "Plugin problem (for the conveyor-belt repo): "
@@ -35,6 +37,67 @@ class Notes(unittest.TestCase):
     def text(self):
         with open(self.t + "/plugin-bugs.md", encoding="utf-8") as f:
             return f.read()
+
+    def test_reworded_filing_does_not_leave_the_refused_note_unfiled(self):
+        plugin_notes.note_lines(LINE + "watch hangs", self.notes, "u1")
+        plugin_notes.note_lines(LINE + "idle timer never fires, filed as #5", self.notes, "u1")
+        self.assertEqual(self.text(), plugin_notes.NOTE_HEAD)
+
+    def test_partial_filing_keeps_omitted_problem_even_with_a_new_report(self):
+        for extra in ("", "board shows stale data"):
+            with self.subTest(extra=extra):
+                plugin_notes.note_lines(LINE + "watch hangs\n" + LINE + "list stalls", self.notes, "u1")
+                reply = LINE + "watch hangs, filed as #5"
+                if extra:
+                    reply += "\n" + LINE + extra
+                plugin_notes.note_lines(reply, self.notes, "u1")
+                self.assertEqual([line.split(" · ")[2] for line in self.text().splitlines() if line.startswith("- ")],
+                                 ["list stalls", extra] if extra else ["list stalls"])
+
+    def test_terminal_correction_replaces_reworded_problem(self):
+        turn = history.History("fm-codex-" + "a" * 32)
+        with mock.patch.object(turn, "current", return_value=True), \
+                mock.patch.object(history.stop, "state_reason", return_value=""), \
+                mock.patch.object(common, "plugin_home", return_value=True):
+            turn._open_turn("", None)
+            for problem in ("watch hangs", "idle timer never fires"):
+                self.assertIn("Not filed: " + problem, turn.dispatch(None, {"reply": LINE + problem}))
+            self.assertIsNone(turn._stop("Done."))
+        self.assertFalse(os.path.exists(self.notes.tracking))
+        self.assertIn("idle timer never fires", self.text())
+        self.assertNotIn("watch hangs", self.text())
+
+    def test_identical_reports_on_different_cards_do_not_hide_each_other(self):
+        cards = ["c20260101T000000-x", "c20260101T000000-y"]
+        for card in cards:
+            self.notes.put("setup fails", f"setup fails, card {card}")
+        self.assertEqual([x.split(" · ")[1] for x in self.text().splitlines() if x.startswith("- ")],
+                         [f"card {card}" for card in cards])
+
+    def test_longer_and_shorter_rewrites_replace_in_place_and_keep_other_turns(self):
+        tail = "cause not checked: stale cache, card -"
+        short = f"setup fails, {tail}"
+        other = "build fails, card -"
+        plugin_notes.note_lines(LINE + short, self.notes)
+        plugin_notes.note_lines(LINE + other, self.notes)
+        for report in (f"setup fails, exits early, {tail}", short):
+            plugin_notes.note_lines(LINE + report, self.notes)
+            self.assertEqual([x.split(" · ")[2] for x in self.text().splitlines() if x.startswith("- ")],
+                             [report, other])
+
+    def test_rewrite_leaves_filed_note_and_replaces_private_file_atomically(self):
+        filed = "- earlier · card - · setup fails, filed as #5 · evidence: -"
+        with open(self.notes.path, "w", encoding="utf-8") as f:
+            f.write(filed)
+        os.chmod(self.notes.path, 0o600)
+        plugin_notes.note_lines(LINE + "setup fails, old result", self.notes)
+        with open(self.notes.path, encoding="utf-8") as before:
+            plugin_notes.note_lines(LINE + "setup fails, new result, evidence ~/new.log", self.notes)
+            self.assertIn("old result", before.read())
+        self.assertEqual(os.stat(self.notes.path).st_mode & 0o777, 0o600)
+        first, second = self.text().splitlines()
+        self.assertEqual(first, filed)
+        self.assertIn("new result, evidence ~/new.log · evidence: ~/new.log", second)
 
     def test_evidence_is_the_log_not_the_commands_path(self):
         # Bug caught: the note took the first path of the line, the one in its command (conveyor/conveyor.sh), as its

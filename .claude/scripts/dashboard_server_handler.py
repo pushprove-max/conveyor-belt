@@ -179,17 +179,19 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         # asked when a preset is picked, before any Apply. Nor is a read of the record (record).
         if (action == 'heals' and args[:1] == ['batch'] and args[2:3] == ['--count']) or (action == 'preset' and args[:1] == ['diff']) or action == 'record':
             return self.reply(200, answer)
-        try:  # the ruling row names the Board user who did it, as /answer's does
-            log_ruling('Board control: %s' % ' '.join([action] + args), said, user)
-        except OSError:
-            return self.reply(500, '%s; ruling NOT logged' % said)
         # When the host's answer was in, by this machine's clock in whole seconds rounded up. The collector on
         # this machine stamps a snapshot (updatedAt) before it reads the host, and each record the live feed's
         # snapshot of it (readAt) when that snapshot began, so one stamped at or after this time read the record after
         # the change; the Board keeps the answer until such a snapshot comes.
+        g = globals()
+        answered = {'X-Answered-At': str(g['math'].ceil(g['time'].time()))}
+        try:  # the ruling row names the Board user who did it, as /answer's does
+            g['log_ruling']('Board control: ' + ' '.join([action] + args), said, user)
+        except OSError:
+            return self.reply(500, f'{said}; ruling NOT logged', answered)
         if results is not None:
-            return self.json_reply(200, {'results': results}, {'X-Answered-At': str(math.ceil(time.time()))})
-        self.reply(200, answer, {'X-Answered-At': str(math.ceil(time.time()))})
+            return self.json_reply(200, {'results': results}, answered)
+        self.reply(200, answer, answered)
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path

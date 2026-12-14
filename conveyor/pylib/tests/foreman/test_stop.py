@@ -4,6 +4,7 @@ unreported() (pylib/foreman/unreported.py) still holds when the build host does 
 when stop.py or unreported.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone:
 python3 conveyor/pylib/tests/foreman/test_stop.py."""
 # unit: conveyor/pylib/foreman/stop.py
+# unit: conveyor/pylib/foreman/plugin_notes.py
 # unit: conveyor/pylib/foreman/history.py
 # unit: conveyor/pylib/foreman/step.py
 # unit: conveyor/pylib/foreman/unreported.py
@@ -178,6 +179,39 @@ class HostDown(unittest.TestCase):
         with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
             f.write(json.dumps({"health": {"blocked": []}}) + "\n")
         self.turn = {"meta": True, "opening": WAKE, "asks": []}
+
+    def test_rewritten_stop_replaces_only_this_turns_refused_notes(self):
+        path = self.t + "/t.jsonl"
+        hook = stop.Hook(json.dumps({"transcript_path": path}))
+        hook.block = mock.Mock(side_effect=SystemExit)
+        tracking = self.t + "/plugin-bugs-turn.json"
+        prefix = "Plugin problem (for the conveyor-belt repo): "
+
+        def reply(uuid, *problems):
+            text = "\n".join(prefix + p for p in problems) or "Idle"
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "user", "uuid": uuid, "message": {"content": "status?"}}) + "\n"
+                        + json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}) + "\n")
+            return stop.reply(hook)
+
+        with mock.patch.object(common, "plugin_home", return_value=False), \
+                mock.patch.object(stop, "unreported", side_effect=["missing", "missing", "", "missing", "missing"]):
+            with self.assertRaises(SystemExit):
+                reply("u1", "setup fails")
+            with self.assertRaises(SystemExit):
+                reply("u2", "watch hangs", "list stalls")
+            self.assertEqual(reply("u2", "board shows stale data"), 0)
+            saved = common._read(self.t + "/plugin-bugs.md", whole=True)
+            self.assertEqual([line.split(" · ")[2] for line in saved.splitlines() if " · card " in line],
+                             ["setup fails", "board shows stale data"])
+            self.assertFalse(os.path.exists(tracking))
+            with self.assertRaises(SystemExit):
+                reply("u3", "release fails")
+            with open(tracking, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["uuid"], "u3")
+            with self.assertRaises(SystemExit):
+                reply("u4")
+            self.assertFalse(os.path.exists(tracking))
 
     def run_at(self, snap_after_wake):
         os.utime(self.t + "/last-wake.txt", (1796083000, 1796083000))

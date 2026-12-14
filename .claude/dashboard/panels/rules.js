@@ -87,6 +87,7 @@
     ['fixed-block', 'Fixed block', 'a card blocked by a cause that a landed fix removed waits on that fix and is tried again'],
     ['review-retry', 'Auto-retry review findings', 'Land cards and turn review findings into follow-ups instead of blocking. Retry older review-blocked cards once without waking the Foreman.'],
   ];
+  window.DASH_APP.part('standing-names', () => new Map(STANDING));
   // The name and what it does of each rule the Rules tab and the Presets editor both show in full, by its row's data-rule: the one source of both.
   const ROWCOPY = { 'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from your allowed lists. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'A card gets at most this many reviews: a choice, or any whole number from 1 to 50 in Custom. Default 3.'], reviewsmin: ['Least reviews per card', 'A card with findings gets at least this many reviews: until then, minor findings do not end the reviews, and the card fixes them and is reviewed again. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On: once the card has had Least reviews per card, a review that finds only P2 or P3 problems ends the reviews. The card lands, and each finding becomes a follow-up card. Off: the card fixes them in the same card and is reviewed again, up to the most reviews.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."],
     batchsize: ['Batch card size', 'The most entries one batch card of the Self-heals list holds.'],
@@ -388,11 +389,7 @@
         const [view, viewRead] = repo === S.d.repo ? [S.d, S.read] : sentFrom ? [sentFrom.d, sentFrom.read] : [null, null];
         if (action === 'prices' && view) S.priceSaved.set(repo, { repo, for: view.prices, at: res.at, over: applied(pricesShown(view, viewRead), list(args)) });
         // A standing kind saved shows at once too, as long.
-        if (action === 'standing' && view) {
-          const [k, o] = list(args);
-          S.standingSaved.set(repo, { repo, for: view.standing, at: res.at,
-            over: list(standingShown(view, viewRead)).filter((x) => x !== k).concat(o === 'on' ? [k] : []) });
-        }
+        if (action === 'standing' && view) saveStanding(view, viewRead, list(args), res.at);
         // A seat's pick list saved shows at once too, as long (`pick models`: set or clear one seat's; each model's
         // word is <model>[=<min>-<max>], either bound empty for none).
         if (action === 'pick-models' && view) {
@@ -802,6 +799,21 @@
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
     presetsPanel, presetHeard, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 
+  function saveStanding(view, read, [kind, value], at) {
+    const over = list(standingShown(view, read)).filter((x) => x !== kind);
+    if (value === 'on') over.push(kind);
+    S.standingSaved.set(view.repo, { repo: view.repo, for: view.standing, at, over });
+  }
+  window.DASH_APP.part('drawer-standing', ({ ctx, board, standing }) => {
+    const view = { repo: board?.repo, standing }, read = readOf(board, ctx);
+    return {
+      standing: standingShown(view, read),
+      save(args, at) {
+        saveStanding(view, read, args, at);
+        if (S.d?.repo === view.repo) draw();
+      },
+    };
+  });
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js).
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
   function bareOf(d) {

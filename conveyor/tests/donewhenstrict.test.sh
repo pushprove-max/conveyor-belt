@@ -38,6 +38,39 @@ t_dwunmet() {
     || fail "expected a block for the still-unmet item after a fix (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Accepted items used to ask for another fix and another review hold.
+t_dwaccepted() {
+  local c=c20261101T000000-belt-7
+  setup "[$(issue 7 2026-01-01)]"
+  fx_wt 'echo new > page.md' page.md old
+  mkdir -p "$ST/kept/$c"
+  echo '{"question":"Which?","options":["One","Two"]}' > "$ST/kept/$c/decision.json"
+  fx_in "record $c 7 picked ok && record $c 7 blocked fail"
+  [ "$RC" = 0 ] || fail "pick: $(cat "$T/$CASE/run.out")"
+  loop decide "$c" --accept-unmet D2 "later" || fail "could not accept D2"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'lastreply() { cat "$1"; }
+    ownerwait() { :; }
+    record() { if [ "$3" = decision ]; then echo 2 > "$FXWT.decided"; else echo "$5"; fi; }
+    began() { :; }
+    session() { [ -n "${ASKRESUME:-}" ] && echo "{\"model\":\"m\",\"sec\":2}"; }
+    block() { echo "unexpected block: $4"; }
+    mkdir -p "$FXWT/.conveyor"
+    echo "{\"question\":\"Which?\",\"options\":[\"Leave D1 not met\",\"Leave D3 not met\"]}" > "$FXWT/$ASKFILE"
+    echo "{\"id\":\"s-1\",\"model\":\"m\",\"step\":\"build\"}" > "$FXWT.claudelast"
+    askowner c7 7 "$FXWT" "{\"model\":\"m\",\"sec\":1}" || exit 1
+    issue="{\"number\":7,\"body\":\"## Done when\\n- Page\\n- Link\\n- Image\\n- F4: Test\\n~~~\\n## Owner decisions\\nLeave D1 not met\\n~~~\\n## Owner decisions\\nF4 stays not met\\n## Notes\\nLeave D1 not met\"}"
+    [[ $(decidedpart "$issue") == *"Accepted not met: D2 — later"* ]] || exit 2
+    printf "## Done when\nD1 met: page.md\nD2 not met: link\nD3 not met: image\nD4 not met: test\n" > "$FXWT.out"
+    dwchecked c7 7 "$FXWT" "$issue" Build build "{}" || exit 3
+    active=$(reviewactive "$issue") && [ "$active" = "[1]" ] || exit 4
+    [[ $(withdrawnpart "$issue") == *"accepted as not met by the owner."*"- Link"*"- Image"*"- F4: Test"* ]] || exit 5
+    printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nVERDICT: GO\n" > "$FXWT.review"
+    [ "$(reviewverdict "$FXWT.review" "$active")" = GO ]'
+  [ "$RC" = 0 ] && grep -q "D2 met: withdrawn: accepted as not met by the owner" "$T/$CASE/run.out" \
+    || fail "accepted items still required (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
 # A GO could omit D3 or count withdrawn D2 in its place, even on a kept review.
 t_dwreviewholds() {

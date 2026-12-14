@@ -26,6 +26,24 @@ test('Needs You counts both question sources and falls back to All when the sele
   assert.equal(CT.dockFilter('blocked', counts), 'all');
 });
 
+test('Autopilot cannot undo an invalid ruling ID or a command beyond one hold or release', () => {
+  const r = { id: 'r-20261214-090000-s-abc123', answer: 'hold 42' };
+  assert.ok(CT.canUndoAuto(r));
+  assert.ok(CT.canUndoAuto({ ...r, answer: 'release #42' }));
+  for (const change of [{ id: 'bad' }, { void: true }, { answer: 'release 42 43' }, { answer: 'retry 42' }]) {
+    assert.equal(CT.canUndoAuto({ ...r, ...change }), false);
+  }
+});
+
+test('Handled today excludes asks and older actions without losing the count beyond recent rulings', () => {
+  const action = { source: 'standing', time: '2026-12-14 21:00:00 EST', utc: '2026-12-15T02:00:00Z', answer: 'Retried' };
+  const log = CT.autopilotLog({ handledToday: 4, standing: ['push-retry'], recentRulings: [
+    action, { ...action, source: 'ask' }, { ...action, time: '2026-12-13 23:59:00 EST', utc: '2026-12-14T04:59:00Z' },
+  ] }, '2026-12-14', new Map());
+  assert.equal(log.count, 4);
+  assert.deepEqual(plain(log.today), [action]);
+  assert.deepEqual(plain(log.standing.filter((r) => r.on)), [{ label: 'push-retry', on: true }]);
+});
 test('missing Autopilot data cannot claim OFF or zero handled', () => {
   assert.equal(CT.autopilotLabel(null), 'Autopilot unavailable');
   assert.equal(CT.autopilotLabel({ on: false }), 'Autopilot OFF · — auto-handled · Rules');

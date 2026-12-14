@@ -333,8 +333,9 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   # files nothing, so the card could land without the issue its answer asked for.
   f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")" "$(jq -c --arg a "$a" '.filings[$a] // empty' <<<"$q")") || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "$f"; return 1; }
   # ch: who chose which option, in the resumed session's message and in the decision kept for the card's later sessions.
+  # Keep the choice first: dwaccepted reads only that line, as the session can put any lines in the question or option.
   ch=$(jq -rn --arg a "$a" --arg o "$o" --arg w "$who" '"\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)"') \
-    && f=$(answerkeep "$c" "$2" "$(jq -r '"The build session asked: \(.question)"' <<<"$q")"$'\n'"$ch" 2>&1) \
+    && f=$(answerkeep "$c" "$2" "$ch"$'\n'"$(jq -r '"The build session asked: \(.question)"' <<<"$q")" 2>&1) \
     || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
   t=$t$'\n'${f##*$'\n'}
   # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields

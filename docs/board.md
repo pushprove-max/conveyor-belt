@@ -739,42 +739,85 @@ opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the
 **Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
+**Needs You Command Deck**
+
 The **Needs you** dock is on the right of each view, and it is open when the page opens. With `dock=closed` in the
 page's address (`index.html?dock=closed`), the page opens with the dock closed; `dock=open` opens it as usual. The
 page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
 **System & Queue Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
-count shows a dash. **System & Queue Alerts** holds the other kinds. When the only alerts are failed pushes
-or shut dependencies, each card has its own heading in place of the section heading.
+count shows a dash. **System & Queue Alerts** holds the other kinds. When all alerts have their own card
+headings, the Board hides the section heading.
+The Board also hides **Blocked cards** when every blocked change is already on main.
 When every held pipeline change has the **NEW · AUTO-FILED** badge, the Board shows each card's heading
 and hides the **Pipeline changes held for you** heading and count.
 The dock header shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
-**Needs you** tile and `n` hide the dock and show it again. The **Needs You** heading shows how many items are open. Choose **All** to see them all,
-**Blocked** for blocked cards or **Questions** for asks and decisions. **Ops & Deps** includes push failures,
-dependencies and system alerts. **Held Intake** shows approvals, held pipeline changes and issues from others.
+**Needs you** tile and `n` hide the dock and show it again.
 The dock and its push and dependency cards use the Board's light or dark theme.
+
+The **Needs You** heading shows how many items are open. The tabs stay in view as you scroll.
+
+| Tab | What you see |
+| --- | --- |
+| **All** | All open items |
+| **Blocked** | Blocked cards |
+| **Questions** | Asks and decisions |
+| **Ops & Deps** | Push failures, dependencies and system alerts |
+| **Held Intake** | Approvals, held pipeline changes and issues from others |
+
+**Act on one card**
+
+Read the diagnosis to see what stopped the card. When Conveyor recommends an action, it shows the reason
+and any earlier answer it used. Choose **Inspect diag & logs** for details. If the card has a log, choose
+**Show output** to read it. Choose **Inspect diag & logs** again to close the details.
+
+Choose the green **Recommended** button or another action on the card. If the button opens an answer field,
+type your answer and choose **Run**.
+**Handled** means the build machine accepted the action. The card can still block again.
+
 For a failed push, choose **Push now** or merge the open landing pull request.
 **Always do this** saves `push-retry` so the Foreman can retry a safe push once per failed head.
 For a shut dependency, you can close the waiting issue. If its `Depends on:` line names the shut issue,
 you can also remove that dependency and release the waiting issue.
 Conveyor waits for the removal to succeed before it sends the release.
-The filters stay in view as you scroll. **Autopilot** shows whether it is on and how many items it handled today.
-When Conveyor suggests an action for a blocked card, question or decision, it shows the reason and any
-earlier answer it used. Choose the green **Recommended** button or one of the other actions.
-Choose **Custom…** to type up to 500 characters. For a blocked card, **Run** posts your comment on the issue
+If another card landed your change on main, choose **Shut card** to close the blocked card.
+If a whole-feature review failed, follow the issue number to the parent issue. **Dismiss** hides that
+failure until you reload the Board. A new failure appears even if you dismissed the last one.
+
+**Custom instructions**
+
+Choose **Custom…**, type up to 500 characters and choose **Run**. For a blocked card, **Run** posts your comment on the issue
 and retries the card. Blocked cards without an issue have no **Custom…** button.
 For a question or decision, **Run** sends your text as the answer. Choose **Custom…** again to hide the field.
 For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
-When Conveyor offers **Always do this**, choose it to turn on the standing rule for this project.
-You can still act on the current card.
-Choose **Inspect diag & logs** to see why Conveyor recommends the action. If the card has a log, choose
-**Show output** to read it. Choose **Inspect diag & logs** again to close the details.
-**Handled** means the build machine accepted the action. The card can still block again.
-**Run 3 Safe Recommended** runs the safe actions across all categories in the current project scope.
+
+**Safe Recommended batch bar**
+
+The green bar counts safe actions across all tabs for the projects in **Show**. Conveyor skips items with a guardrail.
+To review the whole batch, choose **All**. If the button reads **Run 3 Safe Recommended**, one click runs all three
+actions, even if the current tab shows only one.
 The count drops when you send an action on a card. If the build machine refuses it, the count goes back up.
-Conveyor skips items with a guardrail and hides the green bar when no safe actions remain.
+The bar disappears when no safe actions remain.
+
+**Autopilot Log & Rulings drawer**
+
+**Autopilot** shows whether it is on and how many items it handled today. Choose **Autopilot** to open the drawer.
+
+- Under **Handled Today Without Asking**, choose **Undo** to reverse a hold or release on one issue.
+  When the change succeeds, that button reads **Undone** until you reload the page.
+- Under **Standing-Yes Rules**, select or clear a checkbox to change a rule. If the change fails,
+  the checkbox returns to its previous setting.
+- **Always Ask Me (Hard Guardrails)** lists the topics in the project pack's `auto.reserved` setting.
+  Conveyor never decides on these topics for you. You cannot change a **Locked** guardrail in the drawer.
+  Choose the **Questions** tab to see open questions and decisions.
+- **Recent Rulings Memory** shows the last 20 rulings.
+
+When a card offers **Always do this**, choose it to save a standing rule for this project.
+The drawer opens. You still choose what to do on the current card.
+Choose **Close**, press **Escape** or click outside the drawer to close it.
+
 On a phone or a narrow window, the dock is over the page. It fills the width when it shows only failed pushes
 or shut dependencies. Otherwise it is at most 440 pixels wide.
 Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
@@ -1160,8 +1203,8 @@ The Board records each successful action in the ruling log.
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
   it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
-- **Held Intake.** For a pipeline change that Conveyor filed, click **Release** with the issue number to queue it,
-  **Keep held** to leave it on hold or **Close as stale noise** to close it. Each takes one click. Only that row
+- **Held Intake.** For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
+  **Release #N** to queue issue #N or **Keep held** to leave it on hold. Each takes one click. Only that row
   shows **Handled**. Older snapshots without triage show **Queue** and **Close**.
 - **Dependencies that cannot land.** An issue that waits for another issue whose card was shut shows here. No card
   builds that issue, so the wait does not end. The line says who shut the card and what to do: run
@@ -1175,7 +1218,7 @@ The Board records each successful action in the ruling log.
   each price ([Models](configuration.md#models)).
 - **Nightly run off.** One line shows when the loop starts for the first time in a project whose pack sets
   `test.main` and whose control record has no `rules.nightly`. It says that the whole test on main runs only when you
-  start it, and gives the command that turns the rule on. The line goes when you set the rule, on or off, with
+  start it. Choose **Enable nightly** to turn the rule on. The line goes when you set the rule, on or off, with
   `conveyor.sh control rules nightly=on|off` or on the Rules tab, or when the pack no longer sets `test.main`. It shows
   one time for a project.
 - **Kinds no lane takes.** One line for each kind of queued card that no lane takes, with a **No lane** chip and the
@@ -1185,6 +1228,7 @@ The Board records each successful action in the ruling log.
 - **Engine stopped.** When a stop signal has held a project's engine for more than a minute (state T in `ps`), the
   engine starts no card. One line says so and gives the command that resumes the engine and each stopped process
   under it: `kill -CONT` with their process IDs. Run it on the machine where the engine runs.
+  **Resume loop** clears the loop's pause. It cannot clear a stop signal.
 
 ## Health and Lanes
 

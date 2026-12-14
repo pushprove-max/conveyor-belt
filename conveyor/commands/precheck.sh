@@ -15,6 +15,7 @@
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/lint.sh" || exit 1
 . "$HERE/lib/donewhen.sh" || exit 1
+. "$HERE/lib/decision.sh" || exit 1 # decidedpart(), the decisions dwform() reads
 . "$HERE/lib/outsidehold.sh" || exit 1 # outsidebad(): what the reply's DONE-OUTSIDE line names that its review cannot read
 # The rule Mutation checks (mutwhen()) and the owner's decisions heading (DECIDEHEAD), so dwform() withdraws the items
 # donewhen() withdraws.
