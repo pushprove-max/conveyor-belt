@@ -751,6 +751,10 @@ dependencies and system alerts. **Held Intake** shows approvals, held pipeline c
 The filters stay in view as you scroll. **Autopilot** shows whether it is on and how many items it handled today.
 When Conveyor suggests an action for a blocked card, question or decision, it shows the reason and any
 earlier answer it used. Choose the green **Recommended** button or one of the other actions.
+Choose **Custom…** to type up to 500 characters. For a blocked card, **Run** posts your comment on the issue
+and retries the card. Blocked cards without an issue have no **Custom…** button.
+For a question or decision, **Run** sends your text as the answer. Choose **Custom…** again to hide the field.
+For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
 **Handled** means the build machine accepted the action. The card can still block again.
 **Run 3 Safe Recommended** runs the safe actions across all categories in the current project scope.
 The count drops when you send an action on a card. If the build machine refuses it, the count goes back up.

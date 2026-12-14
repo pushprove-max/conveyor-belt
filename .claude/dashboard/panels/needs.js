@@ -759,7 +759,11 @@ window.DASH_APP.panel({
           if (ok) return { ok: true, msg: 'Answered: it leaves Needs you in about a minute.' };
           return { ok: false, msg: status >= 500 ? said : `Not recorded: ${said}` };
         }), () => ({ ok: false, msg: 'Not recorded: the build machine did not answer. Make sure that it is on. Then try again.' }))
-        .then(({ ok, msg }) => { if (!ok) lock(false); note.textContent = msg; });
+        .then(({ ok, msg }) => {
+          if (!ok) lock(false);
+          if (ok && note.closest('.triage')) note.replaceChildren(ctx.chip('Handled', 'ok'));
+          else note.textContent = msg;
+        });
     };
     const decisionRow = (x) => {
       const li = h('li', 'row'), head = h('div', 'row-main');
@@ -769,23 +773,25 @@ window.DASH_APP.panel({
       if (x.repo) meta.append(ctx.tag(x.repo));
       meta.append(h('span', null, x.id), ctx.since(x.askedAt, ' ago'));
       li.append(head, meta);
-      const triage = askPart.triageRow(x, 'decisions', ctx, sendChoice);
-      if (triage) {
-        li.append(triage);
-        if (!['answer', 'review'].includes(x.triage.recommended.action)) return li;
+      const draft = draftOf(x), was = ctx.kept('draft', draft);
+      const answer = typeof was === 'string' ? was : '';
+      const triage = askPart.triageRow(x, 'decisions', ctx, sendChoice, !!answer);
+      const form = triage?.querySelector('.answer') || h('div', 'answer');
+      const note = triage?.querySelector('.answer-note') || h('p', 'answer-note');
+      const field = triage?.querySelector('.field') || h('input', 'field');
+      const typed = triage?.querySelector('.btn-primary') || h('button', 'btn btn-primary', 'Answer');
+      const controls = triage ? [...triage.querySelectorAll('button, input')] : [field, typed];
+      if (!triage) {
+        note.setAttribute('aria-live', 'polite');
+        field.type = 'text'; field.maxLength = 500; field.placeholder = x.proposedDefault || 'Your answer';
       }
-      const form = h('div', 'answer'), note = h('p', 'answer-note');
-      note.setAttribute('aria-live', 'polite');
-      const field = h('input', 'field');
-      field.type = 'text'; field.maxLength = 500; field.placeholder = x.proposedDefault || 'Your answer';
       field.setAttribute('aria-label', `Answer to ${x.id}`);
       // The answer typed and not yet sent is kept through a reload of the page, by the decision.
-      const draft = draftOf(x), was = ctx.kept('draft', draft);
-      if (typeof was === 'string') field.value = was;
+      field.value = answer;
       field.addEventListener('input', () => ctx.keep('draft', draft, field.value));
       let options = Array.isArray(x.options) ? x.options : [];
       if (!options.length && x.proposedDefault) options = [x.proposedDefault];
-      const typed = h('button', 'btn btn-primary', 'Answer'), controls = [field, typed];
+      if (triage && !['answer', 'review'].includes(x.triage.recommended.action)) options = [];
       // An option's text is one span (its sentences run on and wrap). Two answers that differ only in spaces must look apart: a code span keeps its padding, and a space at an end, which a button does not show, is drawn as ␣.
       const ends = (s) => (s ? [h('span', 'option-space', s.replace(/\s/g, '␣'))] : []), part = (o) => /^(\s*)([\s\S]*?)(\s*)$/.exec(o);
       options.forEach((o, i) => { // The default has a chip: a text mark can be another option's own text.
@@ -796,8 +802,11 @@ window.DASH_APP.panel({
       typed.type = 'button';
       typed.addEventListener('click', () => send(x, field.value.trim(), note, controls));
       field.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(x, field.value.trim(), note, controls); });
-      form.append(field, typed);
-      li.append(form, note);
+      if (triage) li.append(triage);
+      else {
+        form.append(field, typed);
+        li.append(form, note);
+      }
       return li;
     };
     // A blocked card's output, drawn at each refresh: a longer one replaces it, and "Show output" opened stays open.

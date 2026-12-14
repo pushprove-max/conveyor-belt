@@ -10,11 +10,11 @@ test('Triage sends the clicked action for its own card and question, then marks 
   const bump = 'Bump to $30 & retry kept · ~$2 to land';
   const options = ['Per-IP + route (60/min)', 'Global pool (300/min)'];
   const since = '2026-11-09T10:00:00Z';
-  cards.blocked = [13, 14, 15].map((issue) => ({
+  cards.blocked = [13, 14, 15, 20].map((issue) => ({
     ...cards.blocked[0], issue, card: `c2-${issue}`,
     triage: { diag: 'Reached the `USD` cap.', recommended: { label: bump, action: 'retry', args: [issue, '--usd', 30] } },
   }));
-  cards.asks = [16, 17, 18].map((issue) => ({
+  cards.asks = [16, 17, 18, 22, 21].map((issue) => ({
     repo: 'sample', issue, card: `c3-${issue}`, question: 'Which rate limit?', options, since,
     triage: {
       diag: 'Choose a limit.', ruling: { question: 'Limit by route?', answer: 'Yes' },
@@ -34,6 +34,14 @@ test('Triage sends the clicked action for its own card and question, then marks 
   assert.equal(decision.querySelector('.diag-strip').textContent, 'Choose a release.');
   decision.querySelector('.rec-btn').click();
   assert.equal(w.document.activeElement, decision.querySelector('.field'));
+  // Reload must show the restored draft without another click on Custom.
+  const input = decision.querySelector('.field');
+  input.value = 'Still checking';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const reload = live({ open: ['needs'], session: w.sessionStorage }, d);
+  const restored = $(reload, '[data-group="decisions"] .custom-wrap');
+  assert.equal(restored.querySelector('input').value, input.value);
+  assert.equal(restored.hidden, false);
   async function click(group, index, label, action, args) {
     const row = deck.querySelectorAll(`[data-group="${group}"] .triage`)[index];
     const button = [...row.querySelectorAll(index ? '.alt-btn' : '.rec-btn')]
@@ -51,12 +59,50 @@ test('Triage sends the clicked action for its own card and question, then marks 
   await click('asks', 0, 'Option 1: Per-IP + route (60/min) · Isolates noisy IPs', 'decide', ['c3-16', '1', '--asked', since]);
   await click('asks', 1, 'Option 2: Global pool (300/min)', 'decide', ['c3-17', '2', '--asked', since]);
   await click('asks', 2, 'Shut card', 'shut', ['c3-18']);
-  // A refusal must leave the other choices available without a false Handled badge.
+  // Custom must send the typed text to the right endpoint, never the recommended option.
+  async function custom(group, text, expected, index = -1) {
+    const row = [...deck.querySelectorAll(`[data-group="${group}"] .triage`)].at(index);
+    const toggle = [...row.querySelectorAll('button')].find((b) => b.textContent === 'Custom…');
+    const wrap = row.querySelector('.custom-wrap');
+    if (group === 'decisions') toggle.click(); // Recommended already opened the answer field.
+    assert.equal(wrap.hidden, true);
+    toggle.click();
+    assert.equal(wrap.hidden, false);
+    const field = wrap.querySelector('input');
+    assert.equal(field.placeholder, 'Type custom instruction, scope comment, or decision answer...');
+    assert.equal(field.maxLength, 500);
+    field.value = text;
+    field.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const run = wrap.querySelector('button');
+    assert.equal(run.textContent, 'Run');
+    run.click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0), [expected]);
+    assert.equal(row.querySelector('.answer-note .chip').textContent, 'Handled');
+    assert.equal(row.querySelector('.rec-btn').disabled, true);
+  }
+  await custom('blocked', 'Only fix tests', { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['20', 'Only fix tests'] } });
+  await custom('asks', 'Per user', { url: 'control', body: { repo: 'sample', action: 'decide', args: ['c3-21', 'Per user'] } });
+  // The server refuses a typed option number without the question time.
+  await custom('asks', '2', { url: 'control', body: { repo: 'sample', action: 'decide', args: ['c3-22', '2', '--asked', since] } }, -2);
+  const { id, askedAt, repo } = decisions[0];
+  await custom('decisions', 'Ship tomorrow', { url: 'answer', body: { id, askedAt, repo, answer: 'Ship tomorrow' } });
+  // A slice without an issue can retry by card, but cannot post a custom comment.
+  cards.blocked.push({ ...cards.blocked[0], card: 'c4-0', issue: 0,
+    triage: { recommended: { action: 'retry', label: 'Retry', args: ['c4-0'] } } });
+  cards.blocked.shift(); // Keep both new cards on the first page of five.
   cards.blocked.push({ ...cards.blocked[0], card: 'c4-19', issue: 19,
     triage: { safe: true, diag: 'Tests failed.', recommended: { action: 'retry', label: 'Retry', args: [19] } } });
   w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  const slice = [...deck.querySelectorAll('[data-group="blocked"] .triage')].at(-2);
+  assert.doesNotMatch(slice.textContent, /Custom…/);
+  assert.equal(slice.querySelector('.custom-wrap'), null);
+  slice.querySelector('.rec-btn').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo: 'sample', action: 'retry', args: ['c4-0'] } }]);
+  // A refusal must leave the other choices available without a false Handled badge.
   w.replies = { control: { ok: false, status: 409, text: async () => 'Already queued' } };
-  const retry = deck.querySelectorAll('[data-group="blocked"] .rec-btn')[3];
+  const retry = [...deck.querySelectorAll('[data-group="blocked"] .rec-btn')].at(-1);
   retry.click();
   await settle();
   assert.equal(retry.disabled, false);
