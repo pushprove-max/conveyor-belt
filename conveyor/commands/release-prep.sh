@@ -27,8 +27,9 @@
 # - the checkout is on the default branch, at the remote's head of it, with no uncommitted change to a tracked file;
 # - there are release notes (relnonotes(), lib/relskip.sh): those saved in <state>/release/<version>.md, else (none saved) docs/releases/<version>.md on that commit; not empty, and they pass the notes style check (tools/notes-check.sh);
 # - the privacy check (privacy/check.sh, with the host file's terms file, as gh_write() runs it) finds nothing in the
-#   tracked files, nor in the changes since the newest tag: each commit's message and added lines, so a hit a later
-#   commit removed is still one (a sign-off or co-author trailer's email that is the commit's own is not: relmessage), nor in notes saved in the state folder. It runs only when the repository is public on GitHub (privmode()): in a private one nothing is checked, notes included.
+#   tracked files, nor in the changes since the newest tag: each commit's message and the lines it adds outside
+#   compressed media files, so a hit a later commit removed is still one (a sign-off or co-author trailer's email
+#   that is the commit's own is not: relmessage), nor in notes saved in the state folder. It runs only when the repository is public on GitHub (privmode()): in a private one nothing is checked, notes included.
 #   With --allow-commit <sha> (any number) --by <who>, the owner's choice: a hit in a named commit already on the
 #   remote's default branch is passed over (printed before the release; the record's allowed is {by, commits}); a
 #   named commit not on it is refused;
@@ -699,7 +700,8 @@ release() { # <version>
       || why+=("the privacy check finds something in the tracked files, or cannot read one: $(head -n 5 <<<"$out" | paste -sd ';' -)")
     if [ -n "$last" ]; then
       while read -r c; do # cut -c2-: the diff's "+" is no part of the line ("+@contextlib" read as an email); grep -a: a binary file's diff holds a NUL, and grep would print "binary file matches" (stderr: the record's reason, relend()), not its lines
-        { relmessage "$c"; git show --format= --no-color --no-ext-diff --text -U0 --diff-merges=first-parent "$c" | grep -a '^+' | grep -avE '^\+\+\+ (b/|/dev/null)' | LC_ALL=C cut -c2-; } \
+        { relmessage "$c"; git show --format= --no-color --no-ext-diff --text -U0 --diff-merges=first-parent "$c" -- \
+            ':(icase,glob,exclude)**/*.'{gif,mp4,png,jpg,jpeg,webm,webp} | grep -a '^+' | grep -avE '^\+\+\+ (b/|/dev/null)' | LC_ALL=C cut -c2-; } \
           | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - > /dev/null; rc=${PIPESTATUS[1]} # the check's own: grep finding no added line is no hit
         if [ "$rc" = 1 ] && [[ " ${allow[*]} " == *" $c "* ]]; then passed+=("$c"); continue; fi
         [ "$rc" = 0 ] || hits+=("${c:0:12}$([ "$rc" = 1 ] || echo ' (the check failed)')")

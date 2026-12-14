@@ -11,6 +11,17 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
 
+# A forced text diff exposed compressed bytes as terms. Only the mixed commit's text and the message should hit.
+t_relmedia() {
+  local msg; export XDG_CONFIG_HOME=$T/$CASE/config; cutsetup true
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo 'case:Zed' > "$STUB/terms" && jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && echo PUBLIC > "$STUB/visibility" && printf '\0Zed\n' > "$R/docs/a.PNG" && git -C "$R" add -A && git -C "$R" commit -qm 'add image' \
+    && git -C "$R" commit --allow-empty -qm 'mention Zed' && msg=$(git -C "$R" rev-parse HEAD) \
+    && printf '\0pixels\n' > "$R/docs/a.PNG" && echo Zed > "$R/new.txt" && git -C "$R" add -A && git -C "$R" commit -qm 'update image and text' \
+    && git -C "$R" push -q origin main && O=$(git -C "$R" rev-parse HEAD) || fail "the media fixture could not be made"
+  cutrefused 1.1.0 "commits since v1.0.0: ${O:0:12} ${msg:0:12} [(]run"
+}
+
 # Bug (#1956): in a private repository, the release ran the privacy check over every tracked file and each commit
 # since the last tag. Bug (#2814): it still checked the release notes and the coverage map there, so a private
 # repository whose notes hold a host term could not be released, and its release went out without the map, though
