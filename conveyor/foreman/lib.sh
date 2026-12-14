@@ -199,6 +199,15 @@ session_pid() {
       agy)
         [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ] || break
         host=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+        # Orca recycles the provider with agy. Linux can cut comm to 15 bytes.
+        while [ "${host:-1}" -gt 1 ]; do
+          parent=$(ps -o comm= -p "$host" 2>/dev/null) || break
+          if [ "${parent##*/}" = orca-provider-e ]; then
+            IFS= read -r -d '' parent < <(p_argv "$host") || break
+          fi
+          [ "${parent##*/}" = orca-provider-exec ] || break
+          host=$(ps -o ppid= -p "$host" 2>/dev/null | tr -d ' ')
+        done
         [ "${host:-1}" -gt 1 ] || break
         if ! agy_chat; then
           # A terminal belongs to the shell, not to the conversation. Follow only a detached application host.

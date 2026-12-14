@@ -53,6 +53,7 @@ check() (
     [[ $(ps -ww -o args= -p "$pid" 2>/dev/null) == *"/hooks/$relay "* ]]; then return 0; fi
   # The relay inherits claim.lock until its PID is visible to the next hook.
   trap - EXIT
+  unset ORCA_PROVIDER_TREE
   p_execsid bash "$script" "$sid" </dev/null >/dev/null 2>&1 &
 )
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }

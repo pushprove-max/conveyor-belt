@@ -77,6 +77,7 @@
 # CONVEYOR_FOREMAN_PAUSE (seconds before a watcher that exited is started again, 5),
 # CONVEYOR_FOREMAN_SESSION_PID (the session's process), CONVEYOR_FOREMAN_REVIVE (seconds between two looks of --revive, 30).
 set -u
+unset ORCA_PROVIDER_TREE
 watchers() {
   local names='conveyor limit alerts idle'
   [ "$1" != terminal ] || names=${names% idle}
