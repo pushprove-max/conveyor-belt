@@ -755,6 +755,10 @@ Choose **Custom…** to type up to 500 characters. For a blocked card, **Run** p
 and retries the card. Blocked cards without an issue have no **Custom…** button.
 For a question or decision, **Run** sends your text as the answer. Choose **Custom…** again to hide the field.
 For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
+When Conveyor offers **Always do this**, choose it to turn on the standing rule for this project.
+You can still act on the current card.
+Choose **Inspect diag & logs** to see why Conveyor recommends the action. If the card has a log, choose
+**Show output** to read it. Choose **Inspect diag & logs** again to close the details.
 **Handled** means the build machine accepted the action. The card can still block again.
 **Run 3 Safe Recommended** runs the safe actions across all categories in the current project scope.
 The count drops when you send an action on a card. If the build machine refuses it, the count goes back up.
@@ -1032,7 +1036,8 @@ The Board records each successful action in the ruling log.
   code, with an **N more** button that shows the other names in the line); the first finding of its
   review, the first failed test file with its first failure line, or, when a run of the project's checks failed before
   any test ran, the output of those checks; the next step; what **Fix** does, when it has Fix; then its
-  buttons. Under the buttons, open **The full reason and every step** to read the other findings and
+  buttons. Under the buttons, open **Inspect diag & logs** (or **The full reason and every step** on a card
+  without a recommendation) to read the other findings and
   their full proof, what Retry does, the card's output, the step where it failed, its track, every step and its
   reviews. It stays open or closed as you left it when the Board reads Conveyor again. A card that the project's
   checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in

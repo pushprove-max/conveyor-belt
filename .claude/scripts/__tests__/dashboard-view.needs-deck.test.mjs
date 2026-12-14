@@ -26,6 +26,7 @@ test('Triage sends the clicked action for its own card and question, then marks 
     },
   }));
   decisions[0].triage = { diag: 'Choose a release.', recommended: { label: 'Answer', action: 'answer', args: [decisions[0].id] } };
+  decisions[0].triage.alwaysRule = { kind: 'first-test-retry' };
   const w = live({ open: ['needs'] }, d);
   const deck = $(w, '.needs-deck-canvas');
   assert.equal(deck.querySelector('[data-group="blocked"] .diag-strip code').textContent, 'USD');
@@ -86,6 +87,12 @@ test('Triage sends the clicked action for its own card and question, then marks 
   // The server refuses a typed option number without the question time.
   await custom('asks', '2', { url: 'control', body: { repo: 'sample', action: 'decide', args: ['c3-22', '2', '--asked', since] } }, -2);
   const { id, askedAt, repo } = decisions[0];
+  // A disabled save button must not block the decision answer.
+  const save = decision.querySelector('.save-rule');
+  save.click();
+  await settle();
+  assert.ok(save.disabled);
+  w.posts.splice(0);
   await custom('decisions', 'Ship tomorrow', { url: 'answer', body: { id, askedAt, repo, answer: 'Ship tomorrow' } });
   // A slice without an issue can retry by card, but cannot post a custom comment.
   cards.blocked.push({ ...cards.blocked[0], card: 'c4-0', issue: 0,
@@ -108,6 +115,44 @@ test('Triage sends the clicked action for its own card and question, then marks 
   assert.equal(retry.disabled, false);
   assert.equal(retry.closest('.triage').querySelector('.answer-note').textContent, 'Not done: Already queued');
   assert.equal(deck.querySelector('.batch-bar').hidden, false);
+});
+
+test('Saving a standing rule emits open-drawer without handling the card or leaving stale diagnostics after SSE', async () => {
+  const d = full(), part = d.panels.needs, card = part.data.cards.blocked[0];
+  card.tail = 'step two failed';
+  card.triage = {
+    safe: true, diag: 'Tests failed.', alwaysRule: { kind: 'first-test-retry' },
+    recommended: { action: 'comment-retry', args: [card.issue, card.tail], label: 'Retry', why: 'Check `step two`.' },
+  };
+  const w = live({ open: ['needs'] }, d);
+  const row = () => $(w, '.needs-deck-canvas [data-group="blocked"] .triage').closest('li');
+  const save = [...row().querySelectorAll('button')].find((b) => b.textContent === 'Always do this');
+  let trigger;
+  w.addEventListener('open-drawer', (e) => { trigger = e.target; }, { once: true });
+  save.click();
+  await settle();
+  assert.deepEqual(w.posts, [{ url: 'control', body: { repo: card.repo, action: 'standing', args: ['first-test-retry', 'on'] } }]);
+  assert.equal(trigger, save);
+  assert.equal(row().querySelector('.rec-btn').disabled, false);
+  // A refused retry must not allow a second POST for the saved rule.
+  w.replies = { control: { ok: false, status: 409, text: async () => 'Already queued' } };
+  row().querySelector('.rec-btn').click();
+  await settle();
+  assert.match(row().querySelector('.answer-note').textContent, /Already queued/);
+  assert.ok(save.disabled);
+  const more = row().querySelector('.block-more'), summary = more.querySelector('summary');
+  assert.equal(summary.textContent, 'Inspect diag & logs');
+  summary.click();
+  assert.ok(more.open);
+  assert.equal(more.querySelector('.why-block code').textContent, 'step two');
+  assert.match(more.querySelector('.output').textContent, /step two failed/);
+  summary.click();
+  assert.equal(more.open, false);
+  card.triage.diag = 'Tests failed again.';
+  card.triage.alwaysRule = null;
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  assert.equal(row().querySelector('.diag-strip').textContent, card.triage.diag);
+  assert.doesNotMatch(row().textContent, /Always do this/);
 });
 
 test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar after sending', async () => {

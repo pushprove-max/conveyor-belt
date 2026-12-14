@@ -39,6 +39,7 @@
     if (choice.action === 'unblock' && args[1] === '--hold') return [args[0]];
     return args;
   }
+  const actionControls = 'button:not(.save-rule), input';
   function triageControls(x, kind, ctx, sent, box, fill) {
     const { h } = ctx, note = h('div', 'answer-note');
     note.setAttribute('role', 'status');
@@ -56,7 +57,7 @@
     };
     toggle.addEventListener('click', () => show(wrap.hidden));
     const submit = async (action, args, option) => {
-      const lock = (on) => { for (const b of box.querySelectorAll('button, input')) b.disabled = on; };
+      const lock = (on) => { for (const b of box.querySelectorAll(actionControls)) b.disabled = on; };
       lock(true);
       note.textContent = 'Sending…';
       const result = await sent(ctx, { repo: x.repo, action, args }, x);
@@ -105,9 +106,9 @@
         const row = b.closest('li');
         if (action === 'review' || action === 'answer') {
           if (kind === 'decisions') return show(true);
-          const more = row.querySelector('.block-more');
+          const more = row.querySelector(':scope > .block-more');
           if (more) { more.hidden = false; more.open = true; }
-          const target = row.querySelector('.block-more summary, .rec-btn[data-option]');
+          const target = row.querySelector(':scope > .block-more summary, .rec-btn[data-option]');
           if (target) ctx.focusInto(target);
           else show(true);
           return;
@@ -123,8 +124,46 @@
       form.append(toggle);
       box.append(wrap);
     }
-    box.append(note);
+    standingControls(x, ctx, sent, form, fill);
+    box.append(note, triageDetails(x, kind, ctx, fill));
     return box;
+  }
+  function standingControls(x, ctx, sent, form, fill) {
+    const { h } = ctx, { alwaysRule } = x.triage;
+    if (typeof alwaysRule?.kind === 'string' && alwaysRule.kind) {
+      const save = fill(h('button', 'btn save-rule'), 'Always do this');
+      const status = h('span', 'hint');
+      status.setAttribute('role', 'status');
+      const args = [alwaysRule.kind, 'on'];
+      save.type = 'button';
+      save.title = alwaysRule.label || alwaysRule.kind;
+      save.dataset.act = JSON.stringify([x.repo, 'standing', args]);
+      save.addEventListener('click', async () => {
+        save.disabled = true;
+        status.replaceChildren();
+        save.dispatchEvent(new window.CustomEvent('open-drawer', { bubbles: true }));
+        // Saving a rule leaves the card available for its own action.
+        const result = await sent(ctx, { repo: x.repo, action: 'standing', args });
+        if (result.ok) fill(status, 'Rule saved');
+        else {
+          save.disabled = false;
+          fill(status, `Not done: ${result.said}`);
+        }
+      });
+      form.append(save, status);
+    }
+  }
+  function triageDetails(x, kind, ctx, fill) {
+    const { h } = ctx, { diag, recommended } = x.triage;
+    const more = h('details', 'block-more');
+    more.append(fill(h('summary'), 'Inspect diag & logs'));
+    const why = recommended.why || diag || recommended.label;
+    if (why) more.append(fill(h('div', 'why-block'), why));
+    if (kind !== 'blocked' && x.tail) {
+      const output = ctx.output(x.tail, x.card, null, null, ctx.text.repoOf(x), x.repo);
+      if (output) more.append(output);
+    }
+    return more;
   }
   // The row of card x; link: the card's link, as Needs you draws it for its other cards; sent: Needs you's POST
   // /control, read as {ok, said} (controlSaid, panels/needs.js).
@@ -171,5 +210,5 @@
   function sentNote(i) {
     return `Sent option ${i + 1}. The card goes on with it, unless its dollar limit is spent: then it blocks. The Board shows which in about a minute.`;
   }
-  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow }));
+  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, actionControls }));
 })();

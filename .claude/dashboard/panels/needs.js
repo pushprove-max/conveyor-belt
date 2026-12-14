@@ -410,8 +410,8 @@ window.DASH_APP.panel({
       li.append(lead);
       const triage = !again && askPart.triageRow(c, 'blocked', ctx, sendChoice);
       if (triage) li.append(triage);
-      const more = h('details', 'block-more');
-      more.append(h('summary', null, 'The full reason and every step'));
+      const more = triage ? triage.querySelector('.block-more') : h('details', 'block-more');
+      if (!triage) more.append(h('summary', null, 'The full reason and every step'));
       if (rest) more.append(rest);
       if (acts && (!triage || c.triage.recommended.action === 'review')) {
         const fix = fixOf(c);
@@ -780,7 +780,7 @@ window.DASH_APP.panel({
       const note = triage?.querySelector('.answer-note') || h('p', 'answer-note');
       const field = triage?.querySelector('.field') || h('input', 'field');
       const typed = triage?.querySelector('.btn-primary') || h('button', 'btn btn-primary', 'Answer');
-      const controls = triage ? [...triage.querySelectorAll('button, input')] : [field, typed];
+      const controls = triage ? [...triage.querySelectorAll(askPart.actionControls)] : [field, typed];
       if (!triage) {
         note.setAttribute('aria-live', 'polite');
         field.type = 'text'; field.maxLength = 500; field.placeholder = x.proposedDefault || 'Your answer';
@@ -811,7 +811,7 @@ window.DASH_APP.panel({
     };
     // A blocked card's output, drawn at each refresh: a longer one replaces it, and "Show output" opened stays open.
     // Its findings' places open the lines its last review kept (the time of that review's record).
-    // before: the output the row had before ctx.renew, which draws a changed "The full reason and every step" anew
+    // before: the output the row had before ctx.renew, which draws changed details anew
     // without it (a new Time): its "Show output" opened stays open.
     const outputOf = (li, c, before) => {
       const rv = c.track && Array.isArray(c.track.records) ? c.track.records.filter((s) => s && /^review \d/.test(s.name)).pop() : null;
@@ -819,7 +819,7 @@ window.DASH_APP.panel({
       const was = more.querySelector(':scope > details.output') || before || null, out = ctx.output(c.tail, c.card, null, was, ctx.text.repoOf(c), c.repo, rv ? rv.at : null);
       // The same output (out is was) stays where it is: taken out and put back, it lost the focus in it.
       if (was && was !== out) was.remove();
-      // In "The full reason and every step", after the explanation and what Retry does, before where it stopped.
+      // After the explanation and what Retry does, before where it stopped.
       if (out && out.parentNode !== more) more.insertBefore(out, more.querySelector(':scope > .stopped, :scope > .track6, :scope > .track-detail, :scope > .reviews'));
       more.hidden = more.children.length < 2;
     };
