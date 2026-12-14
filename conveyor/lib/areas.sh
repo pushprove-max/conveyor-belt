@@ -46,7 +46,7 @@ areafor() { # <text> [filing]
   local m
   m=$(areamap) || return 1
   [ "$m" != null ] || return 0
-  jq -rn --arg t "$1" --arg c "${CARDS:-}" --argjson m "$m" --arg f "${2:-}" "$AREAJQ"'$t | if $f == "" then areatext($m; $c) else filingarea($m; $c) end // empty'
+  printf '%s' "$1" | jq -Rrs --arg c "${CARDS:-}" --argjson m "$m" --arg f "${2:-}" "$AREAJQ"'if $f == "" then areatext($m; $c) else filingarea($m; $c) end // empty'
 }
 # The area of a list entry (healsadd(), lib/followups.sh): that of the file its finding names, else <area label> (its
 # issue's, or none). The issue's label is used only when the finding names no file.

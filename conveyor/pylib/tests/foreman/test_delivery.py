@@ -344,7 +344,7 @@ fi
         def invoke(event="PostToolUse", sid="s1"):
             subprocess.run([worker, "-c", '"$0" "$1"; exit $?', launcher, event], check=True,
                            input=json.dumps({"conversationId": sid, "cwd": common.CONVEYOR_MAIN}),
-                           cwd=self.t, text=True, timeout=10)
+                           cwd=self.t, start_new_session=True, text=True, timeout=10)
             return record.read_text().splitlines()[0].split()
 
         first = invoke()

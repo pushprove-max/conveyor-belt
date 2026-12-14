@@ -241,8 +241,9 @@ t_healscheckclis() {
   hcr_check
   [ "$(jq -c '[.state, .counts.open, .models.first.open, .models.second.entries, .models.second.open]' "$ST/healscheck.json")" = '["done",3,1,2,2]' ] \
     || fail "the Codex and OpenCode verdicts were not read (h-1 open by the first, h-2 and h-3 by the second): $(cat "$ST/healscheck.json")"
-  [ "$(grep -c -- '-s read-only .*-m gpt-6.1-sol -c model_reasoning_effort="medium"' "$STUB/codex-args")" = 3 ] \
-    || fail "codex was not called 3 times, read-only, with gpt-6.1-sol at medium: $(cat "$STUB/codex-args")"
+  # Bug: read-only heals checks omitted the automatic approval reviewer.
+  [ "$(grep -c -- '-s read-only -c approvals_reviewer="auto_review" .*-m gpt-6.1-sol -c model_reasoning_effort="medium"' "$STUB/codex-args")" = 3 ] \
+    || fail "expected 3 read-only Codex calls with automatic approval review and gpt-6.1-sol at medium: $(cat "$STUB/codex-args")"
   [ "$(grep -c '^run .*-m prov/mod-1$' "$STUB/sessions")" = 2 ] && ! grep -q -- '--model' "$STUB/sessions" \
     || fail "opencode was not called 2 times with prov/mod-1, or claude was called: $(cat "$STUB/sessions")"
   jq -e '[.models.first.usd, .models.second.usd] | all(type == "number" and . > 0)' "$ST/healscheck.json" > /dev/null \

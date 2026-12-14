@@ -913,7 +913,7 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
       # The model id a family name resolved to, for a caller that records the call by the model it ran on (pickcall()); the schema, as the Codex can take it.
       printf '%s\n' "$model" > "$d/model"; codexcaps; [ -z "${6:-}" ] || [[ " $CODEX_CAPS " != *" schema "* ]] || { jq -c "$CXSTRICT" <<<"$6" > "$d/schema.json" && js=(--output-schema "$d/schema.json"); } || { echo "the JSON schema could not be written for Codex"; return 1; }
       # --json: its events go to err, the usage of each turn among them (codexread.jq), for a caller that records the call (pickcall()).
-      (cd "$d" && codexargs && exec timeout --kill-after=10 "$2" codex exec --json --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$3\"" \
+      (cd "$d" && codexargs && codexsb read-only sandbox && exec timeout --kill-after=10 "$2" codex exec --json --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$3\"" \
         -c 'web_search="disabled"' "${js[@]}" -o "$d/answer" - <<<"$p" > "$d/err" 2>&1 8>&- 9>&-); rc=$? ;;
     opencode) (REVIEW_TIMEOUT=$2 ocrun "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
       [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;

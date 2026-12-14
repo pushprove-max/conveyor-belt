@@ -589,20 +589,23 @@ prvset() {
   echo "conveyor: plan $id: finding $2 of review round $n: $3"
 }
 # <id>: only a completed review replaces the previous verdict, even after a stop or failure.
-prvblockers() {
+prvcompleted() {
   jq -nc 'reduce (inputs | select(.state == "done")) as $r ({round:0, findings:[]};
-      if $r.round > .round then $r else . end)
-    | .round as $n | [.findings[] | select(.severity == "P0" and .disposition == null)
-      | {round: $n, id, title}]' "$PLANS/$1"/reviews/*/round.json
+      if $r.round > .round then $r else . end)' "$PLANS/$1"/reviews/*/round.json
+}
+prvblockers() {
+  jq -c '.round as $n | [.findings[] | select(.severity == "P0" and .disposition == null)
+      | {round: $n, id, title}]'
 }
 # <id>: review is optional. An open P0 in the last completed round stops filing.
 prvgate() {
-  local id=$1 n open why
-  n=$(prvlast "$id")
+  local id=$1 n open why round
+  [ "$(prvlast "$id")" -gt 0 ] || return 0
+  round=$(prvcompleted "$id") && n=$(jq -r .round <<<"$round") || return 1
   [ "$n" -gt 0 ] || return 0
-  open=$(prvblockers "$id") || return 1
+  open=$(prvblockers <<<"$round") || return 1
   why=$(jq -r '.[0] | select(.) | "the P0 finding \(.id) of review round \(.round) is open: \(.title)"' <<<"$open") || return 1
   [ -z "$why" ] || { plandie "plan $id may not be filed: $why. Complete a new review (plan review) or record a decision on a current finding (plan decide)."; return; }
   echo "conveyor: plan $id may be filed: review round $n"
-  jq -r '.findings[] | select(.disposition.state == "decline") | "conveyor: exception: \(.id) (\(.severity)) declined: \(.disposition.reason)"' "$PLANS/$id/reviews/$n/round.json"
+  jq -r '.findings[] | select(.disposition.state == "decline") | "conveyor: exception: \(.id) (\(.severity)) declined: \(.disposition.reason)"' <<<"$round"
 }

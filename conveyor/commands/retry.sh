@@ -355,7 +355,7 @@ refiling() { # <issue | card id>
   l=$(refrecs "$1") || return 1
   IFS=$'\t' read -r c n f k < <(jq -rs --arg r "$ASKEDUNREAD" "$REFOUND" <<<"$l" 2>/dev/null | tail -n 1)
   [ -n "${c:-}" ] || return 2
-  for o in "$CARDS/$c.outside" "$ST/kept/$c/outside"; do
+  for o in "$CARDS/$c.outside" "$ST/kept/$c/$c.outside"; do
     [ ! -s "$o" ] || { echo "conveyor: card $c landed, but the findings outside its change in $o were not filed either, so retry does not end it; file them by hand, remove that file and retry it again; nothing changed" >&2; return 1; }
   done
   [ -z "$FRESH$USDRAISE" ] || { echo "conveyor: card $c landed and is blocked only as its filed list could not be read, so there is no card to give back: --fresh and --usd do not apply; retry it without them; nothing changed" >&2; return 1; }

@@ -178,7 +178,9 @@ t_fitlockdecided() {
 # lock's t.test.sh, so both files stay locked, as before. And that the issue's own text unlocked a file: its body has an
 # example of the owner's decisions in a fence, with a decision heading later than the block that quotes o.test.sh.
 t_fitlocknodecided() {
-  declock 'Add the missing case to tests/t.test.sh.' 'true' fix '' $'```\n## Owner decisions\n\n'"### The owner's decision of 2999-01-01T00:00:00Z"$'\n\n> Unlock o.test.sh.\n```'
+  local scope
+  scope=$(. "$SRC/lib/lane.sh" && printf '%s' "$DECIDECARD") || fail "decision scope"
+  declock 'Add the missing case to tests/t.test.sh.' 'true' fix '' $'```\n## Owner decisions\n\n'"$scope"$'\n\n'"### The owner's decision of 2999-01-01T00:00:00Z"$'\n\n> Unlock o.test.sh.\n```'
   [ "$(tr '\n' , < "$STUB/hook" 2>/dev/null)" = "t.test.sh 2,o.test.sh 2," ] \
     || fail "the hook did not refuse both locked files, though the answer names neither (file and hook exit): $(cat "$STUB/hook" 2>&1); $(cat "$T/$CASE/run.out")"
 }

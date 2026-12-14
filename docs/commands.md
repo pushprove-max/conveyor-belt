@@ -1113,7 +1113,7 @@ Plans:
 - `plan gate <id>` exits 0 if you skip review. It exits 2 if the last completed round has an open P0 finding.
   Use `plan decide` to accept, defer or decline each P0. If the round is stale or a later review stopped or
   failed, run `plan review` again. A completed review replaces the previous result. When the gate passes,
-  it lists the findings you declined in the latest round.
+  it names the last completed round and lists the findings you declined in that round.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`

@@ -748,7 +748,7 @@ planround() {
   n=$(prvlast "$1") d=$PLANS/$1/reviews/$n
   [ "$n" -gt 0 ] && r=$(jq -ce 'objects' "$d/round.json" 2> /dev/null) || { echo null; return 0; }
   if ! jq -e '.state == "done"' <<<"$r" > /dev/null; then
-    open=$(prvblockers "$1") || return 1
+    open=$(prvcompleted "$1" | prvblockers) || return 1
     r=$(jq -c --argjson count "$(jq length <<<"$open")" '.previousP0 = $count' <<<"$r") || return 1
   fi
   while IFS= read -r x; do

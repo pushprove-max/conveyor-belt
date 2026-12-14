@@ -62,11 +62,11 @@ t_askedfiledretryland() {
     || fail "retry 7 --fresh of c7, landed and blocked on its filed list, was not refused with c7 left blocked: $(cat "$T/$CASE/retry.out")"
   # Review E1. Bug: findings outside its change, moved to its kept folder by block(), were left unfiled as the retry
   # ended c7 landed. With them kept, the retry is refused, naming that file, and c7 stays blocked with no filed line.
-  echo '[P3] a.txt:1 wrong word' > "$ST/kept/c7/outside" || fail "the kept outside findings could not be written"
-  ! loop retry 7 > "$T/$CASE/retry.out" 2>&1 && grep -qF "outside its change in $ST/kept/c7/outside were not filed" "$T/$CASE/retry.out" \
+  echo '[P3] a.txt:1 wrong word' > "$ST/kept/c7/c7.outside" || fail "the kept outside findings could not be written"
+  ! loop retry 7 > "$T/$CASE/retry.out" 2>&1 && grep -qF "outside its change in $ST/kept/c7/c7.outside were not filed" "$T/$CASE/retry.out" \
     && [ "$(st 'select(.card == "c7" and (.step | IN("filed", "blocked"))) | [.step]' | jq -sc .)" = '[["blocked"]]' ] \
     || fail "retry 7 of c7 with findings outside its change kept was not refused with c7 left blocked: $(cat "$T/$CASE/retry.out")"
-  rm -f "$ST/kept/c7/outside"
+  rm -f "$ST/kept/c7/c7.outside"
   loop retry 7 > "$T/$CASE/retry.out" 2>&1 || fail "retry 7 failed: $(cat "$T/$CASE/retry.out")"
   l=$(st 'select(.card == "c7" and (.step | IN("picked", "build", "landed", "filed", "blocked"))) | [.step, .asked]' | jq -sc .)
   [ "$l" = "[[\"picked\",null],[\"build\",null],[\"landed\",null],[\"filed\",[\"$fu\"]]]" ] \

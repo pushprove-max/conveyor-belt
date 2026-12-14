@@ -429,6 +429,9 @@ t_planreviewdecide() {
   ! loop plan decide "$PRID" F1 open --round 2 --decided 1 2> "$T/$CASE/err" && grep -q 'finding F1 of review round 2 of plan [0-9a-f]* was decided again after you read it' "$T/$CASE/err" \
     && [ "$(pr_round 2 '[.findings[0] | .disposition.state, .disposition.reason, .decided]')" = '["decline","the owner takes the risk",3]' ] && [ "$(jq -sc 'length' "$x")" = 1 ] && pr_gate \
     || fail "an open made on an old read cleared the newer decline: $(cat "$T/$CASE/err") $(pr_round 2 .findings) $(cat "$x" "$T/$CASE/gate")"
+  mkdir "$ST/plans/$PRID/reviews/3" && pr_round 2 '. + {round:3,state:"stopped",findings:[]}' > "$ST/plans/$PRID/reviews/3/round.json" || fail "stopped round"
+  pr_gate && grep -q 'review round 2$' "$T/$CASE/gate" && grep -qF 'exception: F1 (P0) declined: the owner takes the risk' "$T/$CASE/gate" \
+    || fail "the stopped round hid the deciding round or its exception: $(cat "$T/$CASE/gate")"
 }
 # Bug it catches: a changed artifact did not mark the review stale, or staleness alone blocked filing.
 t_planreviewstale() {

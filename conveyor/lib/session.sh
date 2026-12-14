@@ -962,7 +962,7 @@ startcheck() { # <{seat, cli, model, account[, effort]}>
   case $cli in
     claude) (cd "$d" && a=$(acctenv "$a") && proxyenv && cacheenv && acctrun "$a" bare && claudebare "$d" \
       && exec timeout --kill-after=10 120 claude -p --model "$m" "${CLAUDE_ARGS[@]}" --no-session-persistence <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
-    codex) (cd "$d" && codexargs && exec timeout --kill-after=10 120 codex exec --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$m" - <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
+    codex) (cd "$d" && codexargs && codexsb read-only sandbox && exec timeout --kill-after=10 120 codex exec --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$m" - <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     opencode) (REVIEW_TIMEOUT=120 ocrun "$d" "$m" "$e" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-); rc=$?; ocpurge "$d"; (exit "$rc") ;;
     antigravity) agyready "$d" readonly >/dev/null && (REVIEW_TIMEOUT=120 agyro "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     *) false ;;

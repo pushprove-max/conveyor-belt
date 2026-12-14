@@ -1204,9 +1204,9 @@ codexmcpnames() { # <file>
 # run, bench/swe_arms.sh swe_trial()): there Codex's Linux sandbox cannot start a command, and the container, with only
 # the task mounted, is the sandbox, so the session runs without Codex's (a review's or judge's worktree is put back
 # after it, codexreview() and judgecall()).
-codexsb() { # <sandbox mode: read-only or workspace-write>
+codexsb() { # <sandbox mode: read-only or workspace-write> [sandbox: keep it even in a benchmark]
   # shellcheck disable=SC2034 # read by lib/review.sh and lib/session.sh
-  if [ -n "${CONVEYOR_BENCH_BOX:-}" ]; then CODEX_SB=(--dangerously-bypass-approvals-and-sandbox); else CODEX_SB=(-s "$1" -c 'approvals_reviewer="auto_review"'); fi
+  if [ -z "${2:-}" ] && [ -n "${CONVEYOR_BENCH_BOX:-}" ]; then CODEX_SB=(--dangerously-bypass-approvals-and-sandbox); else CODEX_SB=(-s "$1" -c 'approvals_reviewer="auto_review"'); fi
 }
 # Codex's -c settings of the provider conveyor-proxy at <base URL> on the Responses API, in CODEX_PX, its env_key the
 # variable named when one is.
@@ -1240,7 +1240,8 @@ routecall() { # <claude|codex> <model, or "" for the CLI's own default> [<route 
     CODEX_PX=()
     if [ -n "${3:-}" ]; then { [ -n "$k" ] && [ -n "$v" ] && export "$k=$v"; } || k=''; codexpx "$(jq -r '.baseUrl | strings' <<<"$3")" "$k"; fi
     codexiso # apart from the user's Codex setup, as a session (codexargs())
-    exec timeout --kill-after=10 120 codex exec --skip-git-repo-check -s read-only "${CODEX_PX[@]}" ${2:+-m "$2"} - <<<"Reply with the one word OK." 2>&1); rc=$?
+    codexsb read-only sandbox
+    exec timeout --kill-after=10 120 codex exec --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" ${2:+-m "$2"} - <<<"Reply with the one word OK." 2>&1); rc=$?
   rm -rf "$d"
   if [ "$1" = claude ]; then
     # Claude's call streams as a session does (stream-json): a stream whose answers all report usage 0 gives a card

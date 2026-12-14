@@ -544,7 +544,7 @@ psprivate() { # <title> <text>
 # closed at all, so the record keeps its null, when a stop came while its text was read and the text reads). A scan that ended another way keeps what its text gives, or none when it does not read. A done one
 # whose text does not read, or whose store cannot be written, prints why and fails: tarun() fails it, and the
 # watermark does not pass commits that no scan read. tarun() runs it in its own shell, so a stop (its TERM trap sets
-# its stopped) that came while psparse() read and counted the text is seen before the store is written: then nothing
+# its stopped) during parsing or while waiting for the store lock is seen before the store is written: then nothing
 # is kept, and it prints what the text gives (none when it does not read) and returns 3, so tarun() saves the scan stopped.
 psend() { # <text file> <the record> <state>
   local hv ok=1 cl='[]' none='{"patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [], "clusterBatches": [], "closed": []}'
@@ -554,7 +554,10 @@ psend() { # <text file> <the record> <state>
     [ "$3" = "done" ] || { echo "$none"; return 0; }
     echo "the text of the scan could not be read"; return 1
   fi
-  [ "$3" != "done" ] || cl=$(psstore "$2" "$hv") || { echo "the patterns of the scan could not be kept in $TESTACTS/$PSSTORE"; return 1; }
+  if [ "$3" = "done" ]; then
+    psstore "$2" "$hv" || { echo "the patterns of the scan could not be kept in $TESTACTS/$PSSTORE"; return 1; }
+    [ -n "$cl" ] || { jq -c 'del(.gone, .fenceRefused)' <<<"$hv"; return 3; }
+  fi
   jq -c --argjson c "$cl" '. + {closed: $c} | del(.gone, .fenceRefused)' <<<"$hv"
 }
 
@@ -583,8 +586,8 @@ psend() { # <text file> <the record> <state>
 # source that read the whole history (since all), each of the known list its prompt got (<id>.known, psfacts(); reason "the newest scan did not find it
 # again"), each not one the scan gives
 # again, is set closed, with closedReason
-# and closedAt this write's time (a filed, landed or dismissed one keeps its status), and psstore() prints what it
-# closed, [{id, reason}]. A store that does not read (PSSTOREOK) is left as it is, and nothing is written (return 1).
+# and closedAt this write's time (a filed, landed or dismissed one keeps its status). Set psend's cl to what it
+# closed, [{id, reason}], or empty on stop. Leave an unreadable store (PSSTOREOK) alone and return 1.
 psstore() { # <the record> <its proposals>
   local id f=$TESTACTS/$PSSTORE lock cur new head rng from='' old adv='' eff lost said stale kn told seen now scope rc=1
   id=$(jq -r '.id | strings' <<<"$1") || return 1
@@ -646,7 +649,7 @@ psstore() { # <the record> <its proposals>
     fi
     # A measure is kept only on a pattern that is still landed at the commit it was measured from (a pattern landed again
     # while the scan ran keeps its own).
-    new=$(jq -c --argjson p "$2" --arg id "$id" --arg t "$now" --arg w "$adv" --argjson eff "$eff" --argjson lost "$lost" --argjson area "$(jq -c '.area | if type == "string" then . else null end' <<<"$1" 2>/dev/null || echo null)" \
+    if new=$(jq -c --argjson p "$2" --arg id "$id" --arg t "$now" --arg w "$adv" --argjson eff "$eff" --argjson lost "$lost" --argjson area "$(jq -c '.area | if type == "string" then . else null end' <<<"$1" 2>/dev/null || echo null)" \
       "$PSENTRY"'.lastScanId = $id | .lastScanAt = $t | (if $w != "" then .watermarkSha = $w else . end)
       | reduce $p.patterns[] as $n (.; (.patterns | map(.id) | index($n.id)) as $i
           | ($n | psentry($area) | .writtenAt = $t) as $x
@@ -654,11 +657,12 @@ psstore() { # <the record> <its proposals>
       | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .before = $e.before | .after = $e.after
         | .outcome = $e.outcome | .signatureKnown = (($e.outcome | type) == "string") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))
       | .patterns |= map(.id as $i | (first($lost[] | select(.id == $i)) // null) as $l
-          | if $l == null or .status != "proposed" then . else .status = "closed" | .closedReason = $l.reason | .closedAt = $t end)' <<<"$cur") \
-      && taput "$f" "$new" && rc=0
+          | if $l == null or .status != "proposed" then . else .status = "closed" | .closedReason = $l.reason | .closedAt = $t end)' <<<"$cur"); then
+      if [ -n "${stopped:-}" ]; then cl='' rc=0
+      elif taput "$f" "$new"; then cl=$lost rc=0; fi
+    fi
   fi
   exec {lock}>&-
-  [ "$rc" != 0 ] || printf '%s\n' "$lost"
   return "$rc"
 }
 
