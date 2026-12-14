@@ -311,7 +311,7 @@ down_since() {
 # and its arguments, space-separated) set (the tests' seam).
 # A card or testissue, an issue the Foreman files, is refused (exit 2, nothing filed) when its body (the last argument)
 # has no line `Benefit: <text>` or `Guards: <text>` (benefit_line): the benefit hold reads why the issue is worth building.
-# A split, `parts <parent> --new <title> <body>...`, or a plan's issues, `planissues <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body>...`, is
+# A split, `parts <parent> --new <title> <body>...`, or a plan's issues, `planissues <plan file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...] | --check] <title> <body>...`, is
 # refused so when any of its bodies has none. Each of those bodies is
 # then refused so when it has no `## Done when` section with a `- <text>` bullet (issueform, lib/issueform.sh).
 host_ssh() { # the host file's ssh target, empty when it names none (or one that is not a plain host name)
@@ -328,21 +328,25 @@ ask() {
   [ -z "${CONVEYOR_REVIEWRETRY:-}" ] || fm+="CONVEYOR_REVIEWRETRY=$(printf %q "$CONVEYOR_REVIEWRETRY") "
   [ "$3" != retry ] || fm+='CONVEYOR_RETRYBY=foreman '
   if [ -n "${CONVEYOR_FOREMAN_ASK:-}" ]; then CONVEYOR_REPO=$1 CONVEYOR_MAIN=$2 CONVEYOR_CMD="${*:3}" bash -c "$CONVEYOR_FOREMAN_ASK" < "${ASK_IN:-/dev/null}"; return; fi
-  local i k=0 w
+  local i k=0 w plan=1
   # issueform's own text says why: no Done-when section, or a line the fence reader refuses (it names the line).
   case $3 in card | testissue) benefit_line "${@: -1}" || return 2; w=$(issueform "${@: -1}") || { echo "foreman: not filed: $w" >&2; return 2; } ;; esac
   if [ "$3" = parts ] && [ "${5:-}" = --new ]; then # parts <parent> --new <title> <body>...: each body is an issue's
     for ((i = 7; i <= $#; i += 2)); do k=$((k + 1)); benefit_line "${!i}" "part $k: " || return 2; w=$(issueform "${!i}") || { echo "foreman: not filed: part $k: $w" >&2; return 2; }; done
   fi
-  if [ "$3" = planissues ]; then # planissues <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body>...
+  if [ "$3" = planissues ]; then # planissues <plan file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...] | --check] <title> <body>...
     # The first title comes after the options, read in the order commands/parts.sh planissues() reads them.
     i=5; [ "${!i:-}" != --mockup ] || i=$((i + 2))
+    if [ "${!i:-}" = --umbrella ]; then
+      i=$((i + 1))
+      [ "${!i:-}" = --check ] || plan=umbrella
+    fi
     case ${!i:-} in --check) i=$((i + 1)) ;; --filed) i=$((i + 2)) ;; esac
     for ((i += 1; i <= $#; i += 2)); do k=$((k + 1)); benefit_line "${!i}" "issue $k: " || return 2; w=$(issueform "${!i}") || { echo "foreman: not filed: issue $k: $w" >&2; return 2; }; done
   fi
   printf -v cmd '%s && %sCONVEYOR_MAIN=%q bash "$e"' "$(engine_at "$2")" "$fm" "$2"
   printf -v cmd '%s%s' "$cmd" "$(printf ' %q' "${@:3}")"
-  [ "$k" = 0 ] || [ "$3" != planissues ] || { ASKPARTS=$k ASKPLAN=1 askfiling "$1" "$cmd"; return; }
+  [ "$k" = 0 ] || [ "$3" != planissues ] || { ASKPARTS=$k ASKPLAN=$plan askfiling "$1" "$cmd"; return; }
   [ "$k" = 0 ] || { ASKPARTS=$k askfiling "$1" "$cmd"; return; }
   case $3 in card | testissue) askfiling "$1" "$cmd"; return ;; esac
   # Any other command stopped at the limit says so (askfiling's words), so an empty answer is not taken for a full one.
@@ -387,17 +391,20 @@ askrun() { # <command>: run where the record is, stopped at the ask limit (exit 
 # line "Card queued with no GitHub issue: <title>" (printed once the card is in the record), it says the card is queued
 # and ends 0, so the Foreman does not order it again. Stopped, or the connection lost, before either, it says to look
 # for the issue before it is filed again. A split (`parts <parent> --new`, ASKPARTS its number of parts) has GHWAIT
-# more for each of each part's GHWRITES_PART gh calls (also its attach to the parent: attachparts(), lib/slices.sh,
+# more for each of each part's gh calls (also its attach to the parent: attachparts(), lib/slices.sh,
 # which reads the part's id and then writes), and failed, it names the parts it filed and ends with the command's
 # exit: the split is not done.
 # A plan's filing (`planissues`, ASKPARTS its number of issues and ASKPLAN set) is the same, in a plan's words, with
-# GHWRITES for each issue (no attach).
-GHWAIT=60 GHWRITES=2 GHWRITES_PART=4
+# GHWRITES for each issue and GHATTACH for each child of an --umbrella plan.
+GHWAIT=60 GHWRITES=2 GHATTACH=2
 # fnclash: allow askfiling: the Foreman's own shell: an engine file sources this file only in a bash -c of its own (auto.sh)
 askfiling() { # <repo> <command>
-  local out rc u how w=$GHWRITES lim
-  [ -z "${ASKPARTS:-}" ] || [ -n "${ASKPLAN:-}" ] || w=$GHWRITES_PART
-  lim=$((${ASK_LIMIT:-45} + GHWAIT * w * ${ASKPARTS:-1}))
+  local out rc u how children=0 lim
+  case ${ASKPLAN:-} in
+    '') children=${ASKPARTS:-0} ;;
+    umbrella) children=$((ASKPARTS - 1)) ;;
+  esac
+  lim=$((${ASK_LIMIT:-45} + GHWAIT * (GHWRITES * ${ASKPARTS:-1} + GHATTACH * children)))
   out=$(ASK_LIMIT=$lim askrun "$2"); rc=$?
   [ -z "$out" ] || printf '%s\n' "$out"
   [ "$rc" != 0 ] || return 0
@@ -405,6 +412,7 @@ askfiling() { # <repo> <command>
   # The issues a split or a plan filed, "#<n> " each.
   [ -z "${ASKPARTS:-}" ] || u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | sed 's|.*/|#|' | tr '\n' ' ')
   if [ -n "${ASKPARTS:-}" ] && [ -n "${ASKPLAN:-}" ]; then # `planissues`: the issues filed before it stopped stay
+    [ "$ASKPLAN" != umbrella ] || echo "foreman: check the umbrella and attach any missing children with foreman.sh ask $1 parts <parent> <issue>..." >&2
     [ -z "$u" ] || echo "foreman: the plan's filing $how after it filed ${u% }: do not file those again. Check each is held, and tell the owner which issues of the plan are not filed: a second planissues run checks the plan against its own bodies only" >&2
     [ -n "$u" ] || case $rc in 124 | 137 | 255) echo "foreman: the plan's filing $how before it printed an issue link: look for its issues in $1 before you file them again" >&2 ;; esac
     return "$rc"

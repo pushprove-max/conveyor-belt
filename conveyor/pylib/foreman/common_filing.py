@@ -10,17 +10,25 @@ import sys
 import time
 
 from ..snapshot.jqv import todate
-from . import common, filing_actions, filing_data, filing_plan, plugin_issue, run
+from . import (
+    common,
+    filing_actions,
+    filing_data,
+    filing_plan,
+    plan_options,
+    plugin_issue,
+    run,
+)
 from .filing_donewhen import issueform
 
 SF: str = ""  # the folder of filings, beside the host file
 TID: str = ""  # the Bash call a filing or filed hook is for
 GHWAIT = 60  # gh_write()'s own limit on gh (lib/issues.sh): a filing ask's limit is the ask limit and this more
 # for each gh_write() of each issue it files: its create and the edit that takes its built label off at its hold
-# (cardnew(), testissue(), lib/testaction.sh; heldissues(), commands/parts.sh), and a split's part also its attach to
+# (cardnew(), testissue(), lib/testaction.sh; heldissues(), commands/parts.sh), and each child also its attach to
 # the parent (attachparts(), lib/slices.sh): the read of its id, then the write, each with the same limit on gh
 GHWRITES = 2
-GHWRITES_PART = 4
+GHATTACH = 2
 LINK = re.compile(r"[^\s]*/issues/[0-9]+")
 
 
@@ -67,7 +75,7 @@ def _bodies(args, main):
     check (filing_actions.issue_no_actions; issueform has read the body's fences) and the Data check
     (filing_data.issue_no_data, read in the main checkout main, None when it is on the build host, filing_data.here; a body of `parts` or `planissues` may name another part
     of the same ask as a writer). The number of a split's parts (`parts <parent> --new <title> <body>...`) or of a
-    plan's issues (`planissues <plan file> [<options>] <title> <body>...`, _first_title), 0 for one issue; None, said on stderr, when one fails."""
+    plan's issues (`planissues <plan file> [<options>] <title> <body>...`), 0 for one issue; None, said on stderr, when one fails."""
     if args[0] not in ("parts", "planissues"):
         if not benefit_line(args[-1]):
             return None
@@ -78,7 +86,7 @@ def _bodies(args, main):
             return None
         return 0
     k, w = 0, "part" if args[0] == "parts" else "issue"
-    bodies = args[4::2] if args[0] == "parts" else args[_first_title(args) + 1::2]
+    bodies = args[4::2] if args[0] == "parts" else args[plan_options.first_title(args[1:]) + 2::2]
     for b in bodies:
         k += 1
         if not benefit_line(b, f"{w} {k}: "):
@@ -89,19 +97,6 @@ def _bodies(args, main):
             print(f"foreman: not filed: {w} {k}: {why}", file=sys.stderr)
             return None
     return k
-
-
-def _first_title(args):
-    """The place in args of a planissues' first title, after its options as commands/parts.sh planissues reads them:
-    `planissues <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body>...`."""
-    i = 2
-    if args[i:i + 1] == ("--mockup",):
-        i += 2
-    if args[i:i + 1] == ("--check",):
-        i += 1
-    elif args[i:i + 1] == ("--filed",):
-        i += 2
-    return i
 
 
 def _drawn(text, main, part, parts):
@@ -143,12 +138,20 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     cmd = common.ask_line(repo, main, args, e)
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
         return common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True)
-    return askfiling(repo, cmd, lim, k, infile, args[0] == "planissues", host=host), ""
+    plan = args[0] == "planissues"
+    umbrella = False
+    if plan:
+        mode, has_umbrella = plan_options.options(args[1:])
+        umbrella = has_umbrella and args[mode + 1] != "--check"
+    return askfiling(repo, cmd, lim, k, infile, plan, umbrella=umbrella, host=host), ""
 
 
-def _planfailed(repo, how, rc, u):
+def _planfailed(repo, how, rc, u, umbrella):
     """askfiling of a `planissues` that failed (rc): the issues filed before it stopped (u, "#<n>" by spaces) stay,
     and only the rest are owed. Says which were filed, or, stopped or cut off before a link, to look for them; rc."""
+    if umbrella:
+        print(f"foreman: check the umbrella and attach any missing children with "
+              f"foreman.sh ask {repo} parts <parent> <issue>...", file=sys.stderr)
     if u:
         print(f"foreman: the plan's filing {how} after it filed {u}: do not file those again. Check each is held, "
               "and tell the owner which issues of the plan are not filed: a second planissues run checks the plan "
@@ -159,12 +162,13 @@ def _planfailed(repo, how, rc, u):
     return rc
 
 
-def askfiling(repo, cmd, limit, parts, infile, plan=False, *, host=None):
-    """lib.sh askfiling: a filing ask, stopped at the ask limit and GHWAIT more for each gh_write() of each issue it
-    files (GHWRITES, or GHWRITES_PART for a split's part; parts: a split's number of parts, or a plan's number of
-    issues with plan, 0 for one issue). It prints the command's output; failed after the issue's link (or a split's
+def askfiling(repo, cmd, limit, parts, infile, plan=False, *, umbrella=False, host=None):
+    """lib.sh askfiling: allow GHWAIT for each gh call to file issues and attach children
+    (parts: a split's number of parts, a plan's number of issues, or 0 for one issue).
+    It prints the command's output; failed after the issue's link (or a split's
     parts, or a plan's issues), it says what was filed and must not be filed again."""
-    lim = limit + GHWAIT * (GHWRITES_PART if parts and not plan else GHWRITES) * (parts or 1)
+    children = (parts - 1 if umbrella else 0) if plan else parts
+    lim = limit + GHWAIT * (GHWRITES * (parts or 1) + GHATTACH * children)
     rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=infile, host=host, merge=host is not None)
     out = out.rstrip("\n")
     if out:
@@ -178,7 +182,7 @@ def askfiling(repo, cmd, limit, parts, infile, plan=False, *, host=None):
            255: "lost its connection to the host"}.get(rc, f"ended {rc}")
     u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)  # the issues a split or a plan filed, "#<n>" each
     if parts and plan:
-        return _planfailed(repo, how, rc, u)
+        return _planfailed(repo, how, rc, u, umbrella)
     if parts:  # `parts --new`: the parts filed before it stopped stay; only the rest are owed
         if u:
             print(f"foreman: the split {how} after it filed {u}: do not file those again. Check each is attached to the "
