@@ -261,9 +261,9 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }
-# The prompt of a review with no full shell (claudereview, opencodereview): its instructions, then where to read what a
+# The prompt of a review with no full shell: its instructions, then where to read what a
 # shell would show it, put in a folder beside the worktree (<worktree>.rv) given to it alone: the staged change, and
-# the port's difference and the fix rounds when the brief names them; then the worktree's AGENTS.md (Codex reads it by
+# the mockup, frames, screenshots, plan, port's difference and any fix rounds the brief names; then the worktree's AGENTS.md (Codex reads it by
 # itself), opened once and read from that open file, whose path must resolve in the worktree and which must itself be a regular file of the worktree (its device and inode, read from the open file itself with `stat -` as macOS's /dev/fd/N gives another device, found there by a walk that follows no link: a compare by path follows links again and can be raced). Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
 noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   local p a='' fd='' k d
@@ -271,6 +271,14 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   p=$3$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   [ ! -e "$1.port" ] || { cp "$1.port" "$1.rv/port.diff" && p+=" The difference the review of a port reads (the file $1.port) is the file $1.rv/port.diff: read it there."; } \
     || { echo "the port's difference could not be written for the review"; return 1; }
+  [ ! -f "$1.mockup.html" ] || { cp "$1.mockup.html" "$1.rv/mockup.html" && p+=" The approved mockup ($1.mockup.html) is at $1.rv/mockup.html: read it there."; } \
+    || { echo "the approved mockup could not be written for the review"; return 1; }
+  [ ! -f "$1.mockup.frames.txt" ] || { cp "$1.mockup.frames.txt" "$1.rv/mockup.frames.txt" && p+=" The mockup frames ($1.mockup.frames.txt) are at $1.rv/mockup.frames.txt: read them there."; } \
+    || { echo "the mockup frames could not be written for the review"; return 1; }
+  [ ! -d "$1.shots" ] || { cp -R "$1.shots" "$1.rv/shots" && p+=" The screenshots in $1.shots are in $1.rv/shots: read them there."; } \
+    || { echo "the screenshots could not be written for the review"; return 1; }
+  [ ! -f "$1.plan.md" ] || { cp "$1.plan.md" "$1.rv/plan.md" && p+=" The approved plan ($1.plan.md) is at $1.rv/plan.md: read it there."; } \
+    || { echo "the approved plan could not be written for the review"; return 1; }
   # A review after a fix of review findings names that fix's diff in the card's fix rounds (donewhen.sh rereview()).
   [[ $2 != *"$1.rounds/"* ]] || { cp -R "$1.rounds" "$1.rv/rounds" && p+=" The files of the folder $1.rounds this review names are in the folder $1.rv/rounds: read them there."; } \
     || { echo "the fix rounds could not be written for the review"; return 1; }; case ${5:-} in '' | noagents) ;; *) echo "noshell: unknown flag $5 (it takes noagents)"; return 1 ;; esac
