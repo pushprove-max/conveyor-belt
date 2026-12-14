@@ -1907,8 +1907,8 @@ tells you why it did nothing.
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
 will see stops until its issue has a `Visible change approved:` line, or a parent issue that it inherits the yes from
 (follow-ups and split slices) has one and the review says that the change is part of the change approved there. A card with no GitHub issue stops until its card has that line, or until it inherits a parent's yes as above. Approve in
-Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the tab says "off: visible changes land
-without your yes".
+Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the reviewer still checks
+the visible change the issue describes and any conditions on your approval. A difference stops the card for your yes.
 
 **Send landed cards to** is **Main** or **Pull request**. Until you set it, it shows the pack's `push.landAs`. Main pushes the
 landed cards to the default branch. Pull request pushes them to the branch `conveyor/landing`, and one pull request

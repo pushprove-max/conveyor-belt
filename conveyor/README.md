@@ -81,9 +81,10 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   a card whose change touches product code and that its reviewer says is visible stops for a
   `Visible change approved:` line on its issue, or on a parent issue that it inherits the yes from (follow-ups and split
   slices), and an issue whose `## What customers or staff will see` section names a change is
-  not picked without one. Off, no card or issue waits for that line: the build brief and the review do not ask for it,
-  the build brief of a follow-up still gives the line of the parent issue that it inherits the yes from, the reviewer still answers the USER-VISIBLE line (kept on the card's review line), and the card lands as any other.
-  A visible change landed while it is off was never approved; the Board says so beside the switch.
+  not picked without one. Off, the build can start without that line. The reviewer still checks any change the
+  section names and any condition on a `Visible change approved:` line. An unmet condition is a finding.
+  If the change to product code differs from what the issue specifies, the card stops for the owner.
+  A follow-up still carries the parent issue's approval in its build brief. Every review gives a USER-VISIBLE line.
   A card that stops for this yes, or for the yes to a lint policy change, is also an open decision, `yes-<card>`,
   once. Its recommended option is "Approve and retry": the loop does what the Board's Approve does. A card with no
   GitHub issue gets `conveyor.sh cardyes <card> "Visible change approved: ..."`, then `retry <card>`. A card of a

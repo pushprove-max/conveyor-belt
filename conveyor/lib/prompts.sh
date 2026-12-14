@@ -345,7 +345,7 @@ any other preamble. Write only the specified lines. Second to last line, exactly
 the change itself, whatever the issue says.<yes>
 Last line, exactly: `VERDICT: GO` or `VERDICT: NO-GO`.'
 # What REVIEW says in its <yes> place while the control record's rule "visible changes need the owner's yes" is on
-# (yesrule(); REVIEW), and while it is off (REVIEWOFF: no approval line is asked for or held to).
+# (yesrule(); REVIEW), and while it is off (REVIEWOFF: no approval line is required).
 YESREVIEW=' A line in the issue starting `Visible change approved:` is the
 owner'"'"'s yes to such a change: the answer is still yes, and a condition in that line that the change does not meet
 is a finding. A missing approval line is not a finding: report a visible change on the USER-VISIBLE line only.
@@ -359,7 +359,8 @@ no less: for a card that touches product code, the reviewer answers on the USER-
 shows matches it. A match lands with no second ask; any difference (more, less or other, wording included) stops the
 card with its patch kept, and the ask names the difference only. An issue with no section, or whose section says
 nothing visible changes, stops after review for <owner>'"'"'s yes when its change is visible, as before.'
-NOYESREVIEW=' Every review gives the line, whatever the change touches.'
+NOYESREVIEW=' Every review gives the line, whatever the change touches.
+A condition in Visible change approved: that the change does not meet is a finding.'
 # What the review prompt says in its <real proof> place when the pack's review.proof is real (names()); with any,
 # the default, it says nothing there.
 REALPROOF=' A finding'"'"'s proof must happen with what the project really runs (its real config, commands and
@@ -470,13 +471,20 @@ SEE='def section: [.body // "" | splits("\r?\n")] as $l
 # few the pack declares: the control record's rules use it.
 LEVEL='def rank($l; $prio): [range($prio | length) as $i | select($prio[$i] | IN($l[])) | $i] | first // ($prio | length);
   def level($l; $prio): rank($l; $prio) as $r | if $r == ($prio | length) then "P3" else [$r, 3] | min | "P\(.)" end;'
-# What the reviewer of a card held to an approved section is asked, after REVIEW.
-HELD='The owner approved, before the build, what this change is to show customers or staff: the part of the brief
-headed `# The approved visible change` gives that section and the approval line. On this review the second to last
+# What the reviewer checks against the issue's section or approval conditions.
+HELD='Check the section or conditions under `# The approved visible change`. On this review the second to last
 line answers whether the change matches it, in place of no or yes, exactly: `USER-VISIBLE: matches` when what the
-change shows customers or staff is what that section says, no more and no less, or `USER-VISIBLE: differs: <one
+change meets every condition and shows customers or staff exactly what the section specifies, or, with no
+section, when it meets every condition. Otherwise write `USER-VISIBLE: differs: <one
 sentence: only how it differs: more, less or other, wording included>` when it differs in any way. Answer it from
 the change itself, whatever it touches.'
+# Add the issue's requirements to cardopen's shared brief and review instructions.
+heldbrief() { # <issue json> <section> <approval count>
+  b+=$'\n\n# The approved visible change\nBuild exactly what the issue specifies below. The reviewer checks the wording too.\n'"$2"
+  [ "$3" = 0 ] || b+=$'\n'"$(jq -r "${YESLINES}[]" <<<"$1")"
+  ! conditional "$1" || b+=$'\nThat yes gives a condition: build it, and hold the change to it.'
+  rv+=$'\n\n'$HELD
+}
 # The only lines of a review that are not findings. Every other line is one, whatever its shape, and holds a GO.
 # An UNPROVEN line is a problem the reviewer could not prove: it never holds the verdict, is never filed or
 # carried, and is not counted. A `DONE-WHEN: D<n> holds` line is the reviewer's word that a Done-when line's evidence

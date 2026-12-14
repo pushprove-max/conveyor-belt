@@ -888,9 +888,9 @@ lands when it makes the same policy change. A different policy change stops for 
 
 A yes gives a condition in one form only: `condition:`, in any case, with the condition after it, as in
 `Visible change approved: <owner>, <date>; condition: <text>`. **Approve with this condition** on the Board writes
-this form. All other words in the line are notes, and they change nothing. When the rule "visible changes need the
-owner's yes" is on, a yes with a condition has the kept patch reviewed against the condition, with no build, before
-it lands. A yes with no condition lands the kept patch with no build and no review.
+this form. All other words in the line are notes, and they change nothing. Even with **Approve visible changes**
+off, the reviewer checks the kept patch against any approval conditions before it lands, with no build.
+With no conditions, your yes lets the kept patch land with no build and no review.
 
 When a kept patch that you approved no longer applies to main, one session brings it onto main. Then one review reads
 that port alone, the tests run, and the card lands. The card goes through the full review loop instead when the issue
@@ -1600,8 +1600,8 @@ test that fails again gets a test fix session and a review, as in any card. The 
 review gave a verdict and the issue text is the text that review read. When the issue text has changed, the card runs one
 session and a review. A card blocked in a fix session also runs one session and a review. When the kept patch no longer
 applies to main, one session brings it onto main, and a review follows. When the issue's section `## What customers or
-staff will see` has changed since that review, the card is built from nothing. When the rule "visible changes need the
-owner's yes" is on, and a `Visible change approved:` line with a condition has come or been edited since that review,
+staff will see` has changed since that review, the card is built from nothing. If you added or edited a
+`Visible change approved:` line with a condition since that review,
 the card first runs one review of the kept patch, with no build session. This is so only when the rest of the issue
 text is the text that review read. When the issue text has changed outside the approval lines too, the card runs one
 session and then a review.

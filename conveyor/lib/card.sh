@@ -347,9 +347,7 @@ cardopen() {
   # Its issue's retried lines, read by prior() and carried(), kept in this shell (stdb, lib/records.sh).
   [ "$n" = 0 ] || stdb ask issue retried "$n" >/dev/null 2>&1 || :
   local ierr irc; issue=$(cardissueof "$c" "$n" "$br" "$tip" 2>"$wt.issueerr"); irc=$?; ierr=$(cat -- "$wt.issueerr" 2>/dev/null); rm -f -- "$wt.issueerr"; [ -z "$ierr" ] || printf '%s\n' "$ierr" >&2; [ "$irc" = 0 ] && ierr='' || { [ "$irc" != 3 ] || ! ghback "$c" "$n" "$wt" || return 0; issue=''; ierr=$(grep -E "^conveyor: #$n([: ]|\$)" <<<"$ierr" | tail -n 1 | sed 's/^conveyor: //'); } # 3: GitHub's limit refused the read: the card is given back, not blocked (ghback(), lib/ghlimit.sh)
-  # The control record's rule "visible changes need the owner's yes" (yesrule()), as the card starts. Off, nothing below
-  # waits for or asks for a `Visible change approved:` line: no condition, section or inherited yes is held to, the
-  # brief and the review leave the approval out (but for a follow-up's inherited yes, below), and a visible change lands as any change does.
+  # With approval off, the issue's own section and conditions still bind the review (visplan).
   yesrule "${CARDCTL:-}" || { vrule=off; rv=$REVIEWOFF; }
   # The test file of a speed-up or Optimize card (a bug card whose issue speedproof.sh speedfile() names): its build is told the
   # target (speedproof.sh speedbrief()).
@@ -415,13 +413,7 @@ cardopen() {
   # A follow-up whose parent (or an issue up its chain) has the owner's yes: the brief says so, and the reviewer
   # is asked whether this change stays inside that yes.
   [ -z "$inh$ib" ] || b+=$'\n\n'"$(inherited_brief "$inh$ib")"; [ -z "$inh" ] || rv=$REVIEW$'\n\n'$INHERIT
-  # Held to the section approved before the build: the build, fix and review briefs carry it and the approval
-  # line, and the reviewer answers matches or differs.
-  if [ -n "$heldto" ]; then
-    b+=$'\n\n# The approved visible change\nThe owner approved, before this build, what customers or staff will see. Build that visible change, no more and no less: the review holds the change to it, and a change that shows more, less or other than it, wording included, stops for the owner again. The section, as approved:\n'"$sect"$'\nThe approval line:\n'"$(grep -m 1 '^Visible change approved:' <<<"$(jq -r '.body // ""' <<<"$issue")" | tr -d '\r')"
-    ! conditional "$issue" || b+=$'\nThat yes gives a condition: build it, and hold the change to it.'
-    rv+=$'\n\n'$HELD
-  fi
+  [ -z "$heldto" ] || heldbrief "$issue" "$sect" "$nyes"
   # The finding kinds the judge always accepts: the reviewer tags a finding of one with its kind (KINDS).
   old=$(judgeon) || old='[]'
   [ "$old" = '[]' ] || rv+=$'\n\n'${KINDS//'<kinds>'/"$(jq -r 'join(", ")' <<<"$old")"}
@@ -702,7 +694,7 @@ cardfix() {
 # A card blocked in its Test step (testkept(), lib/issues.sh) starts at its tests from the kept patch.
 # A patch that no longer applies is still used: git merges it three ways first (keptmerge(), lib/claim.sh), once; where that leaves a conflict, a session brings it onto main. A clean merge for a card that would go on to a session goes on as a patch that applied; one for a card that would land with no review, or whose review loop had finished, gets no session and one review of the merged change (mode merge: the port's one review, fin), then its tests and landing: a merge git made alone never lands unreviewed. Only one git cannot parse is given up, or one whose
 # issue's section of what customers or staff will see changed since its review (keptway() build, below): that card is built from nothing.
-# It reads card()'s n, br, wt, issue, vrule, heldto and inh, and sets its from, fromk, was, mode (land, review,
+# It reads card()'s n, br, wt, issue, heldto and inh, and sets its from, fromk, was, mode (land, review,
 # session, port, merge, stale, or none: built from nothing), note, fin, finend, pro, rounds and tland (a Test-step block's kept patch), and the files
 # beside the worktree that come with the kept patch (review, rerun, keptat, linted for an owner's yes, trailers, covered, stabilised, assumed, bugproved, outside, effects, rounds). It fails, with the
 # reason in err, when the card must block: a kept patch it could not take out again, or retried lines it could not read (cardtree() has checked the new worktree holds no staged change).
@@ -752,7 +744,7 @@ resumeplan() {
   fi
   # The owner's yes with a condition: the kept review was written before that line was, so nothing has held the change
   # against the condition. The reviewer does (an unmet condition is a finding, and its fix session builds it). Not so for a card blocked in its Test step on the issue as its review read it, approval lines word for word (tland, keptway() wait, sameyes()): that review came after the line and held the change to it.
-  [ "$mode" != land ] || [ -z "$issue" ] || [ "$vrule" = off ] || { [ -n "${tland:-}" ] && [ "$kw" = wait ] && sameyes "$d" "$issue"; } || ! conditional "$issue" \
+  [ "$mode" != land ] || [ -z "$issue" ] || { [ -n "${tland:-}" ] && [ "$kw" = wait ] && sameyes "$d" "$issue"; } || ! conditional "$issue" \
     || { mode=review; note="reviewing the kept patch of card $from against the condition of $OWNER's yes: no build"; }
   # Held to the section approved before the build (heldto): a kept review that did not say the change matches it was
   # not asked (or said it differs, and no second yes has come since), so the kept patch is reviewed against it: no build.
@@ -765,7 +757,7 @@ resumeplan() {
   # have grown to cover the change; only a kept "part" lands unreviewed.
   [ "$mode" != land ] || [ -z "$inh" ] || [ "$(inheritance "$wt.review")" = part ] \
     || { mode=review; note="reviewing the kept patch of card $from: is its visible change part of the yes of #$(jq -r .from <<<"$inh")? No build"; }
-  [ "$mode" != port ] || [ -z "$yk" ] || [ -z "$fin" ] || { [ "$kw" != review ] && { [ -z "$issue" ] || [ "$vrule" = off ] || ! conditional "$issue"; } && { [ -z "$heldto" ] || [ "$(visible "$wt.review" any)" = matches ]; } && { [ -z "$inh" ] || [ "$(inheritance "$wt.review")" = part ]; }; } || { fin='' finend='{}'; note="the kept patch of card $from no longer applies to main: one session brings it onto main, then review"; } # The port of an approved kept patch (yk) has one review of it alone only where that patch would land unreviewed: a body changed since its review (keptway() review), a yes with a condition, a held section the kept review did not match or an inherited yes with no kept "part" (as above) give it the full loop (fin empty).
+  [ "$mode" != port ] || [ -z "$yk" ] || [ -z "$fin" ] || { [ "$kw" != review ] && { [ -z "$issue" ] || ! conditional "$issue"; } && { [ -z "$heldto" ] || [ "$(visible "$wt.review" any)" = matches ]; } && { [ -z "$inh" ] || [ "$(inheritance "$wt.review")" = part ]; }; } || { fin='' finend='{}'; note="the kept patch of card $from no longer applies to main: one session brings it onto main, then review"; } # The port of an approved kept patch (yk) has one review of it alone only where that patch would land unreviewed: a body changed since its review (keptway() review), a yes with a condition, a held section the kept review did not match or an inherited yes with no kept "part" (as above) give it the full loop (fin empty).
   [ -z "$mg" ] || if [ "$mode" = land ]; then mode=merge; tland=''; note="merged the kept patch of card $from onto main: no session, one review of the merged change"; elif [ "$mode" != merge ]; then fin='' finend='{}'; fi # a kept patch merged three ways (mg) never lands unreviewed: one still land after the checks above gets the one review of the merged change (merge), then its tests (not tland: no start at the tests); one sent to a review or a session by them, or built from nothing, goes round the full loop (no fin)
   if [ -n "${rland:-}" ] && [[ $mode =~ ^(land|port|merge|review|session)$ ]]; then rlrev=$(cat "$wt.review") || rlrev=''; rlfind=${was#the fix for }; rlfind=${rlfind% did not hold after *}; else rland=''; fi # A retry by review-land that carries its kept patch keeps the kept review (rlrev, afterreview()) and the finding its block names (rlfind, "the fix for <finding> did not hold after ...": followups() files it released); one built from nothing is no such retry.
   # pro: the rollout actions of the retried cards whose kept patch this card carries ($from, the one whose kept patch that one resumed, and so on back to one built from nothing):
@@ -814,17 +806,26 @@ resumeplan() {
 # It reads card()'s n, c, br, issue and vrule, and sets its seen, nyes, sect, ybase, heldto, vmode and yfile.
 visplan() {
   local p v from='' fromk='' # p, from, fromk: prior()'s line and the card whose kept body lintkept() reads, as resumeplan() reads them; v: the visible-change yeses (visyes())
-  if [ -n "$issue" ] && [ "$vrule" = on ]; then
+  if [ -n "$issue" ]; then
     seen=$(jq -r "$SEE"' seen' <<<"$issue" 2>/dev/null) || seen=none
     nyes=$(jq -r "$SEE"' approvals' <<<"$issue" 2>/dev/null) || nyes=0
     sect=$(jq -r "$SEE"' section // ""' <<<"$issue" 2>/dev/null) || sect=''
   fi
+  local minimum=1
   ybase=$nyes
-  if [ "$seen" = nothing ]; then
+  if [ "$vrule" = off ]; then
+    vmode=any
+    [ "$seen" = change ] || { [ "$nyes" != 0 ] && conditional "$issue"; } || return 0
+    minimum=0 # An explicit section binds even before the first yes.
+  elif [ "$seen" = nothing ]; then
     ybase=$(yesbase "$n"); [[ $ybase =~ ^[0-9]{1,3}$ ]] || ybase=$nyes
     yfile=1
-  elif [ "$seen" = change ] && [[ $nyes =~ ^[0-9]+$ ]] && [ "$nyes" -ge 1 ] && { [ -n "${br:-}" ] || ! p=$(prior "$n" "$([ "$n" != 0 ] || testcardwas "$c")") || [ -z "$p" ] || { from=$(jq -r .card <<<"$p"); fromk=$(jq -r .kept <<<"$p"); }; } \
-    && v=$(visyes "$(lintkept)" "$issue") && [ "${v:-$nyes}" -ge 1 ]; then
+    return 0
+  elif [ "$seen" != change ]; then
+    return 0
+  fi
+  if [[ $nyes =~ ^[0-9]+$ ]] && [ "$nyes" -ge "$minimum" ] && { [ -n "${br:-}" ] || ! p=$(prior "$n" "$([ "$n" != 0 ] || testcardwas "$c")") || [ -z "$p" ] || { from=$(jq -r .card <<<"$p"); fromk=$(jq -r .kept <<<"$p"); }; } \
+    && v=$(visyes "$(lintkept)" "$issue") && [ "${v:-$nyes}" -ge "$minimum" ]; then
     ybase=$(yesbase "$n")
     if [[ $ybase =~ ^[0-9]{1,3}$ ]]; then yfile=1; else ybase=''; fi
     [ -n "$ybase" ] && [ "${v:-$nyes}" -gt "$ybase" ] || { heldto=1; vmode=held; }

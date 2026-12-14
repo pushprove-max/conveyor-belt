@@ -473,15 +473,13 @@
     cOn.disabled = cOff.disabled = !checkKnown;
     el.append(row('push-check', 'Test before a push', 'the test files linked to the landings run before each push, and one that fails holds the push',
       seg('Test before a push', cOn, cOff), checkKnown ? offLine(checkOn, r.pushbatch === true ? 'Batch pushes after combined tests is On, so its tests still run before each push' : 'a push runs no test first') : newer(checkKnown)));
-    // Approve visible changes: On stops a card whose change customers or staff will see until its
-    // issue, or a parent issue it inherits the yes from (follow-ups and split slices), has a `Visible change approved:` line; Off (the default) lets it land without one, and says so beside the switch, so a
-    // landed visible change is not read as approved.
+    // Off still holds the review to the issue's visible change and approval conditions.
     const yesOn = r.visible !== false, yesKnown = typeof r.visible === 'boolean';
     const yOn = choice('On', 'visible-on', 'Approve visible changes: on', yesOn, () => { if (!yesOn) send('rules', ['visible=on'], null, ['rules', ['visible=off']]); });
     const yOff = choice('Off', 'visible-off', 'Approve visible changes: off', !yesOn, () => { if (yesOn) send('rules', ['visible=off'], null, ['rules', ['visible=on']]); });
     yOn.disabled = yOff.disabled = !yesKnown;
     el.append(row('visible', 'Approve visible changes', 'a change customers or staff will see waits for your yes',
-      seg('Approve visible changes', yOn, yOff), yesKnown ? offLine(yesOn, 'visible changes land without your yes, and nobody approves them') : newer(yesKnown)));
+      seg('Approve visible changes', yOn, yOff), yesKnown ? offLine(yesOn, 'a change still waits for your yes if it differs from what the issue or your approval specifies') : newer(yesKnown)));
   }
   function rulesLint(el, r) {
     const h = S.ctx.h;
