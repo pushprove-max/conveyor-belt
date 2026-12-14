@@ -25,7 +25,9 @@ class Base(unittest.TestCase):
         send = mock.patch("pylib.foreman.stop._run", return_value=(0, ""))
         send.start()
         self.addCleanup(send.stop)
-        for k in ("CONVEYOR_FOREMAN_ASK", "CONVEYOR_REVIEWRETRY", "CONVEYOR_FOREMAN_LOCK_WAIT", "CONVEYOR_FOREMAN_DIR", "CONVEYOR_FOREMAN_FILED"):
+        # An inherited card would wrap the Foreman's guarded pitfalls command in test_group_start.
+        for k in ("CONVEYOR_CARD", "CONVEYOR_FOREMAN_ASK", "CONVEYOR_REVIEWRETRY", "CONVEYOR_FOREMAN_LOCK_WAIT",
+                  "CONVEYOR_FOREMAN_DIR", "CONVEYOR_FOREMAN_FILED"):
             os.environ.pop(k, None)
         common.HOSTF = self.t + "/host.json"
         common.FD = self.t + "/fd"

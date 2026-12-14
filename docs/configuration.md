@@ -1318,6 +1318,10 @@ or shellcheck. Conveyor runs it in the card's worktree after each build, fix and
 the card's Test step. A release also runs it on your checkout when `release.versionCommand` changed a file, before
 the release commit ([Releases](releases.md), step 6). Exit 0 means that the checks pass.
 
+`conveyor precheck` gives the check command a temporary folder in `TMPDIR`. For Node commands that inherit
+`NODE_OPTIONS`, Conveyor redirects TypeScript build information and Vite's default caches under `node_modules`
+to that folder. Conveyor removes the folder when the command ends.
+
 When the checks fail after a session, the card goes to a fix session before any review or test. The fix session
 gets the output of the checks. When the checks fail again after that fix session, the card is blocked.
 

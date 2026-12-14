@@ -144,6 +144,7 @@ PROBLEM = (
     ("prices:m\t", snap(needsYou={"prices": {"models": ["m"]}})),
     ("unserved:x\t", snap(queue={"next": [], "unserved": [{"kind": "x", "count": 1}]})),
     ("pipeline:7\t", snap(needsYou={"pipeline": [{"issue": 7, "title": "t"}]})),
+    ("heldCards:c1\theld card, not released", snap(needsYou={"heldCards": [{"card": "c1", "title": "t"}]})),
     ("farDeps:7:o/r#1\t", snap(needsYou={"farDeps": [{"issue": 7, "ref": "o/r#1", "reason": "r"}]})),
     ("shutDeps:7\t", snap(needsYou={"shutDeps": [{"issue": 7, "reason": "r"}]})),
     ("whole:7\t", snap(needsYou={"whole": [{"issue": 7, "title": "The whole-feature review of #7 did not run: r"}]})),
@@ -157,10 +158,10 @@ RUN = r'''PROBLEMS=$1
 [ -n "${PROBLEMS:-}" ] || exit 8
 kinds=$2 idletext=$3; shift 3
 while [ $# -gt 0 ]; do
-  v=$1 s=$2; shift 2
+  v=$1 key=$2 s=$3; shift 3
   rows=$(jq -r --argjson push 600 --argjson now "$NOW" --argjson poll 60 --argjson await '[[7, "a"], [8, "b"]]' \
     --argjson kept '[]' --argjson owed '[[7, "OWED: check the list beside #7", "123"]]' --slurpfile hist <(echo null) \
-    --argjson idle "$v" --arg idlekey idle --arg idletext "$idletext" \
+    --argjson idle "$v" --arg idlekey "$key" --arg idletext "$idletext" \
     --slurpfile kinds "$kinds" "$PROBLEMS" <<<"$s" 2>&1 | cut -f1,2 | tr '\t\n' '\036\037')
   printf '%s\n' "$rows"
 done
@@ -174,6 +175,14 @@ ARGS = ("--argjson", "push", "600", "--argjson", "now", str(NOW), "--argjson", "
 
 
 class Idle(unittest.TestCase):
+    def test_idle_counts_only_cards_and_issues_waiting_for_owner_release(self):
+        from pylib.foreman import idle_fresh
+        issues = [{"issue": 7, "reasons": [{"kind": "you"}]}, {"issue": 8, "reasons": [{"kind": "split"}]}]
+        line = idle.idleline(snap(needsYou={"heldCards": [{"card": "c1"}]}, open={"held": issues}))
+        self.assertEqual(line, idle.IDLETEXT + "; 2 held card(s) waiting for release")
+        self.assertEqual(idle_fresh.lineof(f"acme: {line}"), ("acme", line))
+        self.assertEqual(idle.idleline(snap(needsYou={"heldCards": []}, open={"held": issues[1:]})), idle.IDLETEXT)
+
     def test_verdict_of_each_snapshot(self):
         # Bug it catches: idle.py's verdict not jq's on a snapshot of SNAPS (IDLE_NAMES), or the same for all.
         for name, s in SNAPS:
@@ -185,7 +194,7 @@ class Idle(unittest.TestCase):
         # Runs the watcher's PROBLEMS in jq, with idle.py's verdict as $idle, as the watcher gives it.
         snaps = tuple((f"problem {e!r}", s) for e, s in PROBLEM)
         r = subprocess.run(["bash", "-c", RUN, "_", watch_jq.problems(), KINDS, idle.IDLETEXT,
-                            *(x for _, s in snaps for x in (json.dumps(idle.idle(s)), s))],
+                            *(x for _, s in snaps for x in (json.dumps(idle.idle(s)), (idle.idlerow(json.loads(s)) or ("", ""))[0], s))],
                            capture_output=True, text=True, check=False, env=dict(os.environ, NOW=str(NOW)))
         self.assertEqual(r.returncode, 0, f"PROBLEMS of watch_jq.py did not run: {r.stderr}")
         head, _, problems = r.stdout.partition("\x1d\n")

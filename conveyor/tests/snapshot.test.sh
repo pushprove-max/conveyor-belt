@@ -12,6 +12,36 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # utcat(), keptsnap(), keptline(), keptread()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapwriter.sh"
 
+# Held cards without issues vanished from Needs you. Only the snapshot sees both the queue and its triage actions.
+t_snapheldcards() {
+  setup '[]'
+  local a=c20261210T182707-belt-0 b=c20261210T182708-belt-0 s
+  mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg b "$b" \
+    '{cards: [[$a,$b][] | {id:., title:"Fix it", body:"b", held:true, label:"Review follow-up of #7", time:"2026-01-01T00:00:00Z"}]}' \
+    > "$ST/testactions/cards.json" || fail "write held cards"
+  s=$(loop snapshot --fresh | jq -c '.needsYou.heldCards')
+  jq -e --arg a "$a" --arg b "$b" 'map(.card) == [$a,$b] and all(.[];
+    .title == "Fix it" and .label == "Review follow-up of #7" and .kind != null and .created == "2026-01-01T00:00:00Z"
+    and (.reason | contains("held")) and .triage.safe == false
+    and .triage.recommended.action == "release" and .triage.recommended.args == [.card]
+    and .triage.alternatives[0].action == "shut" and .triage.alternatives[0].args == [.card])' <<< "$s" >/dev/null \
+    || fail "missing held cards or actions: $s"
+  loop control release "$a" && loop shut "$b" || fail "release and shut waiting cards"
+  s=$(loop snapshot --fresh | jq -c '.needsYou.heldCards')
+  [ "$s" = '[]' ] || fail "released or shut cards still need the owner: $s"
+}
+
+# The live Board kept offering actions for released and shut cards until the next snapshot build.
+t_snapkeptheldcards() {
+  setup '[]'
+  local s
+  keptsnap '{"needsYou":{"heldCards":[{"card":"released"},{"card":"shut"},{"card":"waiting"}]}}'
+  mkdir -p "$ST/testactions" && jq -cn '{cards:[{id:"released"},{id:"waiting",held:true}]}' > "$ST/testactions/cards.json" \
+    || fail "write current cards"
+  s=$(keptread | jq -c '.needsYou.heldCards | map(.card)')
+  [ "$s" = '["waiting"]' ] || fail "held cards after release and shut: $s"
+}
+
 # Board 3D's deck shows the machine's free test slots (issue 393): the snapshot's testSlots must be the pool's own
 # count, read as a test run reads it (the host file's testSlots and testSlotsDir), and change as a slot is taken and
 # given back; a count of the card cap or a fixed figure would show slots free while every test run waits for one.

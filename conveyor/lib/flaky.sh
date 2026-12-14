@@ -179,6 +179,22 @@ flakydwline() { printf -- '- `%s` fails no more for the cause found, and a case 
 # The Done-when line of the case an issue was filed for (flakyfile()), which names no case: its body opens with
 # "The test case `<case>` failed".
 FLAKYDWFIRST='- The case fails no more for the cause found, and a case forces that cause.'
+# Only plain lines in the first Done-when section belong to the bundle. Keep examples verbatim.
+flakyedit() { # <case> <body> <add or remove>
+  local marked
+  marked=$(unfenced 0 "" "$2" 1) || { echo "$marked" >&2; return 1; }
+  printf '%s' "$2" | jq -Rrs --arg c "$1" --arg l "$(flakydwline "$1")" --arg f "$FLAKYDWFIRST" --arg op "$3" \
+    --rawfile m <(printf '%s' "$marked") "$DWSECT"'. as $b | split("\n") as $s | ($m | split("\n")) as $v
+    | dwat($v; false) as $i
+    | if $i == null then if $op == "add" then $b + "\n\n## Done when\n" + $l else $b end
+      else (first(range($i + 1; $v | length) | select($v[.] | test("^\\s*#{1,6}\\s"))) // ($v | length)) as $e
+        | [$i, (range($i + 1; $e) | select($v[.] | test("^[\u0001\u0002]|^\\s*$") | not))] as $r
+        | if $op == "remove" then ($b | startswith("The test case `" + $c + "` failed")) as $first
+            | $s | del(.[ $r[] | select($v[.] == $l or ($first and $v[.] == $f)) ]) | join("\n")
+          elif any($r[]; $v[.] == $l) then $b
+          else (first(range($i + 1; $e) | select($v[.] | startswith("\u0002"))) // $e) as $example
+            | ([$r[] | select(. < $example)] | last + 1) as $k | $s[:$k] + [$l] + $s[$k:] | join("\n") end end'
+}
 # The Done-when line of <case> taken out of the body of <issue>: flakybundle()'s line of it, and FLAKYDWFIRST when the
 # issue was filed for <case>. For a case flakyprune() drops while the issue stays open for its other cases (bugs: the
 # line stayed, and the builder was asked to make a removed case reliable; the first case's line, with no name, stayed),
@@ -187,8 +203,7 @@ FLAKYDWFIRST='- The case fails no more for the cause found, and a case forces th
 flakyunline() { # <case> <issue>
   local ob nb out
   ob=$(timeout 20 gh issue view "$2" --json body 2>/dev/null </dev/null | jq -er '.body | strings' 2>/dev/null) || { echo "its body could not be read"; return 1; }
-  nb=$(printf '%s' "$ob" | jq -Rrs --arg c "$1" --arg l "$(flakydwline "$1")" --arg f "$FLAKYDWFIRST" '. as $b | ($b | startswith("The test case `" + $c + "` failed")) as $first
-    | [$b | splits("\n") | select(. != $l and ($first and . == $f | not))] | join("\n")') || return 1
+  nb=$(flakyedit "$1" "$ob" remove) || return 1
   [ "$nb" = "$ob" ] || out=$(printf '%s\n' "$nb" | gh_write issue edit "$2" --body-file - 2>&1 >/dev/null) || { echo "${out:0:300}"; return 1; }
 }
 # One issue for a case whose entries come from FLAKY_SOURCES different sources within FLAKY_DAYS days, unless the one
@@ -258,13 +273,7 @@ flakybundle() { # <case> <issue> <area> <the entries, a Markdown list> <the reco
   local out nb ob
   ob=$(timeout 20 gh issue view "$2" --json body 2>/dev/null </dev/null | jq -er '.body | strings' 2>/dev/null) \
     || { echo "conveyor: flaky test $1: #$2's body could not be read; not added to it, asked again at the next entry" >&2; return 1; }
-  nb=$(printf '%s' "$ob" | jq -Rrs --arg l "$(flakydwline "$1")" "$DWSECT"'. as $b | [$b | splits("\n")] as $s
-    | dwat($s; false) as $i
-    | if $i == null then $b + "\n\n## Done when\n" + $l
-      elif any($s[]; . == $l) then $b
-      else ([range($i + 1; $s | length) | select($s[.] | test("^\\s*#{1,6}\\s"))] | first // ($s | length)) as $e
-        | ([range($i; $e) | select($s[.] | test("\\S"))] | last) as $k
-        | $s[:$k + 1] + [$l] + $s[$k + 1:] | join("\n") end') || return 1
+  nb=$(flakyedit "$1" "$ob" add) || return 1
   [ "$nb" = "$ob" ] || out=$(printf '%s\n' "$nb" | gh_write issue edit "$2" --body-file - 2>&1 >/dev/null) \
     || { echo "conveyor: flaky test $1: #$2's body could not be written: ${out:0:300}; not added to it, asked again at the next entry" >&2; return 1; }
   out=$(gh_write issue comment "$2" --body "The test case \`$1\` of the area $3 failed and then passed, from $FLAKY_SOURCES or more different sources within $FLAKY_DAYS days. It is added to this issue: until this issue is closed, card test steps are told to keep the case off.

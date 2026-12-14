@@ -230,7 +230,7 @@ right-aligned and the title is what gives way.
   `issue open` when GitHub did not close it); beneath, when it was picked up, its overall time to the landing and the
   follow-ups it filed, with those a `FILE: ` answer filed last. A follow-up card with no GitHub issue shows as its card
   ID (`↳ 3 follow-ups: #13 #14 c20261208T171000-bookstore-0`). A list too wide for one line goes on lines of its own,
-  so a card ID is never broken across lines. A cost with a gap that has no room on its line shows as
+  so a card ID stays whole if it fits the pane. A cost with a gap that has no room on its line shows as
   `$4.10+`, with the dollars and the gap on a line under it. A text in place of the cost (such as
   `Landed, waiting for Push landed`) that has no room beside the issue is left out, so the issue stays on its row.
 - **The measurements of a card**, in `/pulse` under each card that needs you, the same fields as the Board's per-card
@@ -519,6 +519,8 @@ NEEDS YOU
 - **PUSH AND TESTS · bookstore**, for the session's own project: the count of landed cards not pushed, with
   `[ Push landed ]` and `[ Push now ]` when the count is above 0. Then `[ Run full test suite ]` with the state of
   the suite that started last, including a release suite. If a full test has no start time, Conveyor uses its end time.
+  The age starts when the run ends. For a pass the release kept, the age starts when that suite began.
+  A stop while Conveyor drafts release notes leaves the last suite result in view.
   Push landed and Run full test suite show only when the project has a full test suite and no
   full run is going on. Then `[ Merge the pull request ]`, only while the rule Land as `pr` has an open pull request.
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,

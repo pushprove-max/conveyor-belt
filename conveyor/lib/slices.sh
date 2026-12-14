@@ -289,7 +289,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   x=$(jq -r --rawfile s <(printf '%s' "$size") --arg w "$x" '($s | fromjson) as $s | "Conveyor split this issue under the rule Split large issues. Its follow-ups below \($w); then Conveyor closes it.\n\nEach Done-when item and the follow-up that covers it:\n"
     + ([(.cards // (.filed | map("#\(.)"))) as $f | .slices | to_entries[] | .key as $k | .value.covers[] | {d: ., n: $f[$k]}] | sort_by(.d)
        | map("- D\(.d) (\($s.doneWhen[.d - 1] | .[0:160])): \(.n)") | join("\n"))' <<<"$split")
-  gh_write issue comment "$2" --body "$x" >/dev/null 2>&1 || echo "conveyor: card $1: #$2 was split; no comment could be added to it" >&2
+  printf '%s' "$x" | gh_write issue comment "$2" --body-file - >/dev/null 2>&1 || echo "conveyor: card $1: #$2 was split; no comment could be added to it" >&2
   record "$1" "$2" closed ok "$(jq -c '{followups: .filed, reason: "split into \((.cards // (.filed | map("#\(.)"))) | join(", ")) under the rule Split large issues: this issue is their umbrella, held, and Conveyor closes it when each of them lands or is already done on main\(if .cards then ", or has its current card shut by you (a slice cut from a grown slice must land)" else "" end)"}' <<<"$split")"
   return 1
 }
@@ -359,7 +359,7 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
         end
         + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))' <<<"$2") \
       && { [ -n "$pa" ] || sa=$(filearea "" "${t:-$body}") || sa=''; } \
-      && out=$(GHGATE=splitsent gh_write issue create --title "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" --label "$FOLLOWUP" "${more[@]}" ${sa:+--label "$sa"} --body "$body" 2>&1) \
+      && out=$(printf '%s' "$body" | GHGATE=splitsent gh_write issue create --title "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" --label "$FOLLOWUP" "${more[@]}" ${sa:+--label "$sa"} --body-file - 2>&1) \
       && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] \
       || { if [[ $out != *"$SPLITSENT"* ]]; then lost='' w=''
            elif ! lost=$(splitlost "$1" "$n" "$((i + 1))"); then lost='' w=". Whether GitHub saved slice $((i + 1)) all the same could not be read: it may be open" r=2

@@ -5,11 +5,11 @@
 # tip squash-merged into main (branchrange()), so a file of the branch that main holds already gives none (the map's
 # other when that file has no area; nothing with no map: filearea(), lib/areas.sh), the area the review reads (judged(),
 # lib/review.sh). With <no area> set (a caller that reads only the title and the body, or takes the area of a kept
-# patch), no label, and no squash merge to find one. With <landed commit> (a card that landed already: main holds its
-# change, so the squash merge finds no file), the area of the first file that commit changed, as its landing read it.
-branchissue() { # <branch> <tip> [no area] [landed commit]
+# patch), no label, and no squash merge to find one. Retry uses the original branch tip against the base of the pick,
+# so files added in review cannot change the area.
+branchissue() { # <branch> <tip> [no area] [base]
   local a='' r=''
-  if [ -n "${4:-}" ]; then r="$4^ $4"; elif [ -z "${3:-}" ]; then r=$(branchrange "$2") || r=''; fi
+  if [ -z "${3:-}" ]; then r=$(branchrange "$2" "${4:-}") || return 1; fi
   [ -z "$r" ] || a=$(filearea "" "$(head -n 1 <(git diff --name-only "${r% *}" "${r#* }"))") || a=''
   # The subject and the messages go to jq as files: Linux refuses an argument over 128 KiB.
   jq -cn --arg a "$a" --rawfile t <(git log --reverse --format=%s "refs/heads/$BRANCH..$2" | head -n 1) --arg b "$1" --rawfile m <(git log --reverse --format='%B' "refs/heads/$BRANCH..$2") \
@@ -370,10 +370,10 @@ branchrebody() { # <card> <branch> <issue> [non-empty: the patch was made again 
 # The change land-branch squash-merges, as "<from> <to>": from main to the tip merged into main, so a patch of it
 # applies to main as it is now. A tip that no longer merges: its change against the commit it forked from, which the
 # next card ports. Fails when the tip shares no commit with main.
-branchrange() { # <tip>
-  local mt b
-  if mt=$(git merge-tree --write-tree "refs/heads/$BRANCH" "$1" 2>/dev/null); then echo "refs/heads/$BRANCH $(head -n 1 <<<"$mt")"
-  else b=$(git merge-base "refs/heads/$BRANCH" "$1") && echo "$b $1"; fi
+branchrange() { # <tip> [base]
+  local mt b base=${2:-refs/heads/$BRANCH}
+  if mt=$(git merge-tree --write-tree "$base" "$1" 2>/dev/null); then echo "$base $(head -n 1 <<<"$mt")"
+  else b=$(git merge-base "$base" "$1") && echo "$b $1"; fi
 }
 # A jq filter: a line less each field retry()'s MOVETAG (lib/issues.sh) can add to a blocked line it moves, as
 # cardrecords() (commands/history.sh) reads a line and its moved copy as one. A field MOVETAG gains goes here too.

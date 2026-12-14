@@ -193,18 +193,32 @@ def judgedline(lines):
     return out
 
 
-def archrows(archat, c, live):
-    """(the archived rows, their pushes, their judged lines); ([], [], []) with no archive. live: the copy's lines
-    (archived())."""
+def archrows(archat, c, live, current):
+    """Return the joined rows, archived pushes and archived judged lines.
+
+    live holds the copy's record lines. current holds the live rows included in the
+    result and is returned unchanged when there is no archive.
+    """
     if not archat:
-        return [], [], []
+        return current, [], []
     lines = archived(archat, live)
-    return rows(lines, c), archpush(lines), judgedline(lines)
+    return archjoin(lines, live, current, c), archpush(lines), judgedline(lines)
 
 
-def archjoin(arch, live):
+def archjoin(lines, records, live, c):
     """ARCHJOIN: [the archived cards' rows, the live rows] as one list, the archived ones first; a split part shut as
     done on main after its lines went to the archive is one row."""
+    # A whole review may be the first live line of an archived parent. Fold it after the landing so its
+    # time, usage and log are the same as if both lines were still live.
+    whole = {r["card"] for r in live if r.get("step") == "whole"}
+    if whole:
+        archived_lines = views.records("\n".join(lines).encode())
+        whole.intersection_update(x.get("card") for x in archived_lines)
+        if whole:
+            archived_lines.extend(x for x in views.records("\n".join(records).encode()) if x.get("card") in whole)
+        arch = rowsview.rows(archived_lines, c)
+    else:
+        arch = rows(lines, c)
     dm = {r["card"]: r for r in live if r.get("step") == "landed" and r.get("sha") == ""}
     ac = {r["card"] for r in arch}
     out = []
@@ -217,7 +231,7 @@ def archjoin(arch, live):
             x["log"] = (x.get("log") or []) + alt(g(v, "x", "log"), [])
             r["x"] = x
         out.append(r)
-    return out + [r for r in live if not (r.get("step") == "landed" and r.get("sha") == "" and r["card"] in ac)]
+    return out + [r for r in live if r["card"] not in whole and not (r["card"] in dm and r["card"] in ac)]
 
 
 LIVEKEYS = ("step", "at", "turns", "last", "usage", "files", "tests", "list", "action", "waits", "before", "cli", "waitFor")

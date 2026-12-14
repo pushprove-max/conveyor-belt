@@ -114,4 +114,5 @@ lang == "sh" && /^#[ \t]*timeout:[ \t]*[0-9]/ {
 lang ~ /^(sh|py|yml)$/ && /^[ \t]*(#|$)/ { if (keep) print "\001"; next }
 lang ~ /^(js|css)$/ && blk("/*", "*/") { if (keep) print "\001"; next }
 lang == "html" && blk("<!--", "-->") { if (keep) print "\001"; next }
+END { if (lit && lang == "js" && inb) exit 1 }
 { scan($0); out(lang == "py", inlit()) }

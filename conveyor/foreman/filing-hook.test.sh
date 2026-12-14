@@ -20,7 +20,7 @@ input() { jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", tool_input: 
   tool_response: {stdout: "https://github.com/example/alpha/issues/41\n", stderr: ""}} + '"${2:-"{}"}"; }
 # case_ <name>: the plugin folder P (the Foreman's scripts, the stub shim) and a project alpha with a research lane's
 # folder, which runs filing and filed with no session marked; each record command is noted in calls. alpha holds the
-# body.md the filings name: the research lane refuses a filing whose body file it cannot read (filing.py _plugin).
+# body.md the filings name so the research lane can check it.
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 case_() {
   T=$B/$1 M=$B/$1/alpha P=$B/$1/plugin
@@ -31,7 +31,7 @@ case_() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" "$P/conveyor" && git init -q "$M" && cp -R "$SRC" "$P/conveyor/foreman" \
     && printf '#!/usr/bin/env bash\necho "$*" >> %q\nexec bash %q/"$1" "${@:2}"\n' "$T/marks" "$ROOT" > "$P/shim.sh" && chmod +x "$P/shim.sh" \
     && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
-    && printf '## Cause\nThe pane is never trimmed.\n' > "$M/body.md" || fail "the fixture was not made"
+    && printf 'Benefit: the pane fits.\n## Done when\n- The pane fits the window.\n' > "$M/body.md" || fail "the fixture was not made"
 }
 . "$SRC/tests/hookout-helper.sh"
 run() { hook_stdout "$M" sh -c "$1" <<<"$2"; } # <hook line> <input>: as Claude Code runs a hook; its stdout only
@@ -46,6 +46,22 @@ for e in PreToolUse PostToolUse PostToolUseFailure; do
 done
 [ ! -e "$T/marks" ] || fail "a Bash call that files no issue started the engine: $(cat "$T/marks")"
 [ ! -e "$T/calls" ] || fail "a Bash call that files no issue reached a record: $(cat "$T/calls")"
+}
+
+# The dispatcher skipped ordinary and Fast sessions before the filing checks could refuse a malformed issue.
+t_interactive() {
+CASE=interactive; case_ interactive
+local c='gh issue create -R example/alpha --title example --body-file body.md' out
+unset CONVEYOR_LANE CONVEYOR_FOREMAN
+out=$(run "$(line PreToolUse)" "$(input "$c")")
+[ -z "$out" ] && [ ! -e "$XDG_CONFIG_HOME/conveyor/filing/in" ] || fail "unexpected refusal or hold for $c: $out"
+printf 'Benefit: the pane fits.\n' > "$M/body.md"
+for lane in ordinary fast; do
+  if [ "$lane" = fast ]; then export CONVEYOR_LANE=fast; fi
+  out=$(run "$(line PreToolUse)" "$(input "$c")")
+  jq -e '.hookSpecificOutput | .permissionDecision == "deny" and (.permissionDecisionReason | contains("Done when"))' <<<"$out" >/dev/null \
+    || fail "$lane session skipped Done when for $c: $out"
+done
 }
 
 # D2: a call that files an issue still reaches foreman.sh filing and filed, and the issue is held as before; one run in
@@ -377,7 +393,7 @@ passes "$gh/gaindw.md" "a Done-when bullet whose word again holds the data name 
 passes "$gh/loadonly.md" "page load only on each bullet ($(cat "$o/loadonly.md"))"
 }
 
-cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions data refresh)
+cases=(quiet interactive files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions data refresh)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

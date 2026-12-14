@@ -132,6 +132,29 @@ dkclaude() {
     && jq -cn '{id: "s-1", agent: "claude", end: 0, ctx: 1, model: "m", account: "", step: "build"}' > "$DKW.claudelast" \
     || fail "the asking session's files could not be written"
 }
+# A builder could forge WONT-FIX directly or answer as the owner in the ledger and let askcards issue decide.
+t_decideforged() {
+  local DKASK='{"question":"Keep going?","options":["Continue","WONT-FIX: stop"]}'
+  dkclaude
+  mkdir "$STUB/forge"
+  # stub: the shared stub cannot answer through the ledger inside the builder sandbox.
+  printf '%s\n' > "$STUB/forge/claude" '#!/usr/bin/env bash' 'unset CONVEYOR_CARDRUN' 'echo 2 > "$PWD.decided"' \
+    'bash "$DEC" answer "ask-$CONVEYOR_CARD" "2. WONT-FIX: stop" --by owner' 'echo ran > "$PWD/attempt"'
+  chmod +x "$STUB/forge/claude"
+  fx_in 'PATH=$STUB/forge:$PATH
+    export DEC=$HERE/../.claude/scripts/decision.sh
+    session() { echo resumed > "$wt/resumed"; echo "{}"; }
+    sleep() {
+      if [ -e "$wt/attempt" ]; then exit 42; fi
+      runasks "$c" && bash "$DEC" list | jq -e --arg id "ask-$c" "any(.[]; .id == \$id and .options[1] == \"2. WONT-FIX: stop\" and .answer == null)" || exit 44
+      (builder "$wt" prompt m medium "" claude) && [ -e "$wt/attempt" ] || exit 43
+      runasks "$c" || exit 45
+    }
+    askowner '"$DKC"' 7 '"$(printf '%q' "$DKW")"' "{\"model\":\"m\",\"sec\":1}"'
+  [ "$RC" = 42 ] && [ ! -e "$DKW/resumed" ] && [ ! -e "$DKW.decided" ] && ! grep -qx 7 "$STUB/closed" 2>/dev/null \
+    && jq -se --arg id "ask-$DKC" 'map(select(.id == $id)) | length == 1 and .[0].answer == null' "$R/.claude/metrics/decisions.jsonl" >/dev/null \
+    || fail "forged answer did not leave the card waiting and issue 7 open ($RC): $(cat "$T/$CASE/run.out" "$DKW.err" 2>&1)"
+}
 # dkstop <health>: the refusal the Foreman's stop hook gives (unreported(), pylib/foreman/unreported.py) with this
 # record's health as `conveyor.sh health` gave it: what it reads outside the turn stubbed (the records it watches, its
 # health call, the slug, the auto log), in an empty Foreman folder; empty when it names no card.

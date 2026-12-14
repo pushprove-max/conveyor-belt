@@ -10,8 +10,8 @@ list and rules name; it builds nothing itself. Claude Code runs the plugin's hoo
 through the shim): start and waiter.sh --start (asyncRewake, run as CONVEYOR_WAITER_START=1) at SessionStart; stop.sh
 state, stop.sh reply and waiter.sh (asyncRewake) at Stop; waiter.sh --check after each prompt and each tool call, which
 starts the waiter again when none runs; filing before a Bash call and filed after it, failed or not (each through
-filing-hook.sh, which ends at once, with no shim, for a command that files no issue). Each stands down in any session
-but the Foreman's (common.foreman).
+filing-hook.sh, which ends at once, with no shim, for a command that files no issue). Filing checks apply in both
+lanes and in every session that files in a Conveyor project.
 setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main checkout): checks the host file's
   records, makes this project's Foreman's folder ($FD: `foreman` in its state folder, a group's in its first
   project's) with an empty state.md when it has none, and writes $FD/settings.json, the launcher's settings: its
@@ -38,8 +38,9 @@ claim <session id> [observed holder] (the picker checks its answer against that 
 words (UserPromptSubmit): the owner asks for the role in words, a prompt that is only "start your role" or "you are
   the Foreman" (any case, a closing . or !): in a session in a project's main checkout (one with a pack,
   .conveyor/project.json; never a worktree, as a card's), it claims the role as claim does, and tells the session to
-  reply with the claim's first line (and its line on a prompt cache time other than 1h). Any other prompt, or the
-  words anywhere else, claims nothing; but the first other prompt of a Foreman session that start did not name (one
+  reply with the claim's first line (and its line on a prompt cache time other than 1h). Other prompts in the main
+  checkout warn a displaced Foreman once about a live holder or reclaim after the holder and its waiter end.
+  The first other prompt of a Foreman session that start did not name (one
   that took the role by claim, a Bash command) names it "<project> - foreman" (sessionTitle, see start.title), once.
 start (SessionStart): in the launcher's session (CONVEYOR_FOREMAN=1), at its first start, fresh or resumed, first
   asks before replacing a live holder, otherwise marks it the Foreman. A resumed session given a new id whose
@@ -72,7 +73,7 @@ rules (SessionStart, a hook of its own): in the Foreman session only, this proje
 live: the live summary (live.py), at most 1500 bytes of whole lines, apart from unavailable lines, which always print.
 filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): an issue the Foreman files (a command
   holding `issue create` or `issue new`: gh's, or the engine's gh-write) starts held, so nothing it files is built
-  before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. The Foreman's
+  before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. The
   filing command is read by an allowlist (pylib/foreman/filing_cause.py filing_read): one plain `gh
   issue create ... --body-file <path>` or `foreman.sh ask <project> testissue ...`; any other (a pipe, a command list,
   a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. A fix
@@ -715,15 +716,21 @@ def _usage(argv):
     return None
 
 
-def _passes(cmd):
-    """filing and filed are the Foreman's, and the research lane's (CONVEYOR_LANE=research): whether this run passes
-    as another session's, but for filed of a call with a filing in flight ($SF/in), which ends it though the role has
-    moved on."""
-    if cmd not in ("filing", "filed") or os.environ.get("CONVEYOR_LANE") == "research" or common.foreman(run.SID):
-        return False
+def _filing_hook(cmd):
+    """Only the Foreman and research lane start holds. A filed hook still ends its hold after a role change."""
+    hold = os.environ.get("CONVEYOR_LANE") == "research" or common.foreman(run.SID)
+    if cmd == "filing":
+        if hold:
+            return filing.filing()
+        filing.admit(check_only=True)
+        return 0
+    if hold:
+        return filing.filed()
     k = f"{run.SID}\t{common.FD}\t{common_filing.TID}"
     rows = common._read(common_filing.SF + "/in").split("\n")
-    return not (cmd == "filed" and run.SID and any("\t".join(x.split("\t")[:3]) == k for x in rows))
+    if run.SID and any("\t".join(x.split("\t")[:3]) == k for x in rows):
+        return filing.filed()
+    return 0
 
 
 def main(argv):
@@ -746,8 +753,8 @@ def main(argv):
     common_filing.TID = run.field("tool_use_id") if cmd in ("filing", "filed") else ""
     common_filing.SF = os.path.dirname(common.HOSTF) + "/filing"
     run.MAIN = common.CONVEYOR_MAIN
-    if _passes(cmd):
-        return 0
+    if cmd in ("filing", "filed"):
+        return _filing_hook(cmd)
     if cmd == "start":
         run.RULES_APART = "--rules-apart" in argv[1:]
         run.STATE_APART = "--state-apart" in argv[1:]
@@ -756,8 +763,7 @@ def main(argv):
                  "launch": launch, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:
         return with_args[cmd](argv[1:])
-    return {"start": start.start, "words": start.words, "rules": context.rules, "state": context.state,
-            "filing": filing.filing, "filed": filing.filed}[cmd]()
+    return {"start": start.start, "words": start.words, "rules": context.rules, "state": context.state}[cmd]()
 
 
 def _live(_args):

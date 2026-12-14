@@ -529,21 +529,22 @@ pickbeyond() { # <retried or ""> <the open issues, as asked() gives them>; in pi
 }
 # The issues the split lines name as filed (split.filed), of the card records, the retried file and the ended list
 # (endedrecs(), lib/records.sh: a split card the archive moved), as a JSON list for cardorigin($fu; $filed)
-# (lib/cardlanes.sh); read only when <issue> of <the open issues> opens with a slice's first line and has no follow-up
+# (lib/cardlanes.sh); read only when <issue> of <the open issues> contains a slice note, even without a follow-up
 # label, so a slice whose label an owner took off keeps its origin (split-slice). [] for any other issue.
 pickslices() { # <issue> <the open issues>
-  jq -e --argjson n "$1" --arg fu "$FOLLOWUP" "$GROWSLICE"'map(select(.number == $n))[0] | ((.labels // []) | map(if type == "object" then .name else . end) | index($fu)) == null
-    and (.body // "" | tostring | split("\n")[0:1] | sliceby("[0-9]+")) != null' <<<"$2" >/dev/null 2>&1 || { echo '[]'; return 0; }
+  jq -e --argjson n "$1" "$GROWSLICE"'map(select(.number == $n))[0] |
+    (.body // "" | tostring | split("\n") | sliceby("[0-9]+")) != null' <<<"$2" >/dev/null 2>&1 || { echo '[]'; return 0; }
   { endedrecs; recs; olds; } 2>/dev/null | jq -cRn '[inputs | fromjson? | objects | select(.step == "split") | .split.filed? | arrays | .[] | numbers] | unique'
 }
 # The fields of <issue>'s picked line (pickrun()), from <the open issues>: its title, created time, origin
 # (cardorigin(), with the slices pickslices() reads), what it depends on, beyond the cap why (BEYOND), and with the
 # lanes (LANEOF) its kind and lane. Fails when they do not read as JSON.
 pickfields() { # <issue> <the open issues>
-  local sp
-  sp=$(pickslices "$1" "$2") || sp='[]'
-  jq -c --argjson n "$1" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" --argjson sp "${sp:-[]}" "$DEPS$CARDKIND"'map(select(.number == $n))[0] | cardkind($fu) as $k
-    | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu; $sp), dependsOn: ('"$DEPSON"' | unique)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$2" 2>/dev/null
+  local sp is
+  is=$(jq -c --argjson n "$1" 'map(select(.number == $n))' <<<"$2") && is=$(ownbodied "$is") || return 1
+  sp=$(pickslices "$1" "$is") || sp='[]'
+  jq -c --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" --argjson sp "${sp:-[]}" "$DEPS$CARDKIND"'.[0] | cardkind($fu) as $k
+    | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu; $sp), dependsOn: ('"$DEPSON"' | unique)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$is" 2>/dev/null
 }
 pickjudged() { # <issue> <the control record>
   [ -z "${JUDGED:-}" ] || jq -e --argjson n "$1" --argjson q "$JUDGED" '(.now // []) as $w | $n | IN($q[]) or IN($w[])' <<<"$2" > /dev/null 2>&1 \
@@ -912,7 +913,7 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
       # The model id a family name resolved to, for a caller that records the call by the model it ran on (pickcall()); the schema, as the Codex can take it.
       printf '%s\n' "$model" > "$d/model"; codexcaps; [ -z "${6:-}" ] || [[ " $CODEX_CAPS " != *" schema "* ]] || { jq -c "$CXSTRICT" <<<"$6" > "$d/schema.json" && js=(--output-schema "$d/schema.json"); } || { echo "the JSON schema could not be written for Codex"; return 1; }
       # --json: its events go to err, the usage of each turn among them (codexread.jq), for a caller that records the call (pickcall()).
-      (cd "$d" && codexargs && exec timeout --kill-after=10 "$2" codex exec --json --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$3\"" \
+      (cd "$d" && codexargs && codexsb read-only sandbox && exec timeout --kill-after=10 "$2" codex exec --json --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$3\"" \
         -c 'web_search="disabled"' "${js[@]}" -o "$d/answer" - <<<"$p" > "$d/err" 2>&1 8>&- 9>&-); rc=$? ;;
     opencode) (REVIEW_TIMEOUT=$2 ocrun "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
       [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;

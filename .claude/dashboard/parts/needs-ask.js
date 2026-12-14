@@ -145,7 +145,7 @@
       diag.append(fill(h('div'), `Cost to every card: ${x.cost}`));
     } else diag.append(fill(h('div'), reason || x.reason || x.tail || ''));
     const why = kind === 'pipeline' && guardrail ? `Guardrail: ${guardrail}` : guardrail || recommended?.why;
-    if (why) diag.append(fill(h('div', 'ruling-line'), why));
+    if (why && why !== reason) diag.append(fill(h('div', 'ruling-line'), why));
     return diag;
   }
   function pushControls(x, ctx, head, fill, button) {
@@ -155,6 +155,11 @@
     head.append(ctx.chip('PUSH BLOCKED', 'bad'), fill(ctx.h('span'), n ? `${title} (${n} landed ${commits} waiting)` : title));
     button(n ? `Push now · Pushes ${n} ${commits}` : 'Push now', 'push-now', [], 'rec-btn btn-ok');
     if (merge) button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
+  }
+  function heldCardControls(x, h, head, fill, button) {
+    head.append(fill(h('span'), x.title), fill(h('span', 'hint'), x.label));
+    button('Release', 'release', [x.card], 'rec-btn btn-ok');
+    button('Shut', 'shut', [x.card], 'alt-btn');
   }
   function opsRow(x, ctx, sent, kind, dismiss) {
     const { h } = ctx, { push, issue, dependency, triage } = x;
@@ -183,6 +188,8 @@
       head.append(ctx.chip('ALREADY ON MAIN', 'ok'), ctx.cardLink(x), fill(h('span'), x.title || x.card));
       button('Shut card', 'shut', [x.card], 'rec-btn btn-ok');
       if (triage) standingControls(x, ctx, sent, form, fill);
+    } else if (kind === 'heldCards') {
+      heldCardControls(x, h, head, fill, button);
     } else if (kind === 'pipeline') {
       const badge = ctx.chip('NEW · AUTO-FILED', 'quiet');
       badge.classList.add('auto-filed');

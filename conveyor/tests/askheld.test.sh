@@ -166,12 +166,13 @@ t_askheldissuestop() {
 # Self-heals list hf5a089b89a28. Bug it catches: the pick's filedheld (OPENEDBY, lib/paths.sh) read the line HELDLINE
 # writes anywhere in a follow-up's body, so the owner's follow-up #5, which quotes that line in a fenced example, was
 # held with no hold saved. #6, older, ends with the line, as askfiled() files it: it stays held, so the pick takes #5.
+# Stripping the trailing example must not make the line above it a hold.
 t_askheldquoted() {
   setup '[]'; local fu c line='Filed held: it names the path conveyor/lib/. It starts once the owner releases it.'
   fx_in 'printf %s "$FOLLOWUP"'; fu=$(cat "$T/$CASE/run.out")
   [ -n "$fu" ] || fail "the pack's follow-up label could not be read"
   jq -cn --arg fu "$fu" --arg l "$line" '[{number: 6, title: "held", body: "Split b.txt\n\n\($l)\n", createdAt: "2026-01-01"},
-      {number: 5, title: "quoted", body: "Example:\n```\n\($l)\n```\nFix a.txt.", createdAt: "2026-01-02"}]
+      {number: 5, title: "quoted", body: "Example:\n```\n\($l)\n```\nFix a.txt.\n\($l)\n~~~\necho ok\n~~~", createdAt: "2026-01-02"}]
     | map(. + {milestone: null, labels: [{name: $fu}], authorAssociation: "OWNER"})' > "$STUB/issues.json" || fail "the issues could not be written"
   fx_in 'locked pick "" "" "$(cat "$STUB/issues.json")"'; c=$(cut -d' ' -f1 "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [ "${c##*-}" = 5 ] \

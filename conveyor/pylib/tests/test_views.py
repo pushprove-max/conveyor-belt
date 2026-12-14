@@ -134,6 +134,21 @@ class Steps(unittest.TestCase):
 
 
 class Rows(unittest.TestCase):
+    def test_whole_after_archive_keeps_one_landing(self):
+        """A whole review written after archival gave the same parent two endings."""
+        rowsio = importlib.import_module("pylib.snapshot.rowsio")
+        arch = [line("picked"), line("landed", sha="a" * 40)]
+        live = [line("whole", time="2026-11-01T06:03:00Z", result="kept", followups=[], tokens={"claude": 9, "codex": 0}),
+                line("whole", card="whole-8", issue=8, result="none")]
+
+        def read(lines):
+            code, out, err = run("rows", *ROWARGS, data="\n".join(lines))
+            self.assertEqual(code, 0, err)
+            return json.loads(out)
+
+        c = dict(zip(("max", "nodeps", "yes", "lintyes", "shut"), (3, *ROWARGS[1:4], ROWARGS[4:])))
+        self.assertEqual(json.loads(jqv.enc(rowsio.archjoin(arch, live, read(live), c))), read(arch + live))
+
     LINES = (line("picked", time="2026-11-01T06:00:00Z", title="t"),
              line("build", time="2026-11-01T06:01:00Z", tokens={"claude": 2.5, "codex": 0}).replace('"claude":2.5', '"claude":2.50'),
              line("newerstep", time="2026-11-01T06:02:00Z"),

@@ -3,10 +3,23 @@
 // drag onto the Queue under a sort, the parents' rows on Umbrellas after a count was pressed, and the lanes of a check
 // run. Shared setup: dashboard-view.helpers.mjs (full(): the page's data) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { cases, full, next, settle, bcard, column, inCol, dragTo, clone, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
+import { cases, full, queueCards, next, settle, bcard, column, inCol, dragTo, clone, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
 import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+test('Board: Builds Next keeps pick order without repeating or counting held follow-ups', () => {
+  const d = queueCards(full(), ['later', 'paused', 'first']), data = d.panels.board.data;
+  data.control.order = ['paused', 'first'];
+  data.cards[0].cardKind = data.cards[1].cardKind = 'followup';
+  data.cards[1].held = true;
+  const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
+  const queue = column(w, 'queue');
+  assert.deepEqual(Array.from(queue.querySelectorAll('.queue-group [data-card]'), (el) => el.dataset.card), ['first', 'later']);
+  assert.doesNotMatch(queue.textContent, /Held follow-up cards|paused/);
+  assert.equal(queue.querySelector('.board-head > .chip').textContent, '2 follow-ups', 'the queued issue and the unheld follow-up card');
+  assert.equal(column(w, 'held').querySelector('[data-card="paused"] .chip').textContent, 'Waiting for release');
+});
 
 // Drawing the row from the control record or filtering by the belt lost the split's reason.
 test('Board: a split stays out of Held by you and has no release action', () => {

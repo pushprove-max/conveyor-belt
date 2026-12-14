@@ -65,6 +65,8 @@ def diagnose($group;$rows):
        (any($prior[]; testblock and (.card == $c.card or ($c.issue > 0 and .issue == $c.issue))) | not) then
        ["Tests blocked the card for the first time.", if .issue > 0 then choice("Comment and retry";"comment-retry";[.issue,.reason])
          else choice("Retry";"retry";[.card]) end, [$review],true,{kind:"first-test-retry",label:"Retry the first test failure"}]
+     elif $group == "heldCards" then
+       [$why, choice("Release";"release";[.card]), [choice("Shut";"shut";[.card])]]
      elif $group == "shutDeps" and .direct == true then
        ["A dependency has a shut card.", choice("Remove dependency";"depends";["remove",.issue,.dependency]),
         [choice("Release";"release";[.dependency])]]

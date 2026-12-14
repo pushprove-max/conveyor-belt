@@ -1697,6 +1697,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
           <li>For a shut dependency, close the waiting issue, or remove the shut issue from <code>Depends on:</code> and release the waiting issue in order.</li>
           <li>When another card already landed your change on <code>main</code>, click <strong>Shut card</strong> to close the blocked card (when every blocked change is already on <code>main</code>, the Board hides the <strong>Blocked cards</strong> heading).</li>
           <li>When a whole-feature review fails, follow the issue number link to open the parent issue, or click <strong>Dismiss</strong> to hide that failure until you reload the Board (any newer failure still appears).</li>
+          <li>Each held card with no GitHub issue adds one to <strong>Needs you</strong>. Open <strong>Held Intake</strong> to see its title, where it came from and why it waits. Click <strong>Release</strong> to queue it or <strong>Shut</strong> to drop it.</li>
           <li>In <strong>Held Intake</strong>, auto-filed pipeline changes offer one-click <strong>Close as stale noise</strong>, <strong>Release #N</strong> or <strong>Keep held</strong>. Issues from others offer <strong>Read them</strong> (with <strong>Queue #N</strong>, <strong>Next</strong> and <strong>Stop</strong>).</li>
         </ul>
       </li>

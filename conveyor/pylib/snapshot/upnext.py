@@ -77,8 +77,9 @@ def filedheld(x, fu):
     space after it allowed) in its text without code (ownbody(), as ownbodied() gives the pick), not that line quoted
     further up, nor in a code fence opened before it and never closed."""
     b = x.get("body")
-    return fu in [y.get("name") for y in x.get("labels") or []] and isinstance(b, str) and "Filed held: it names " in b \
-        and re.search(r"(?:^|\n)Filed held: it names [^\n]*\s*\Z", ownbody(b)) is not None
+    notice = r"(?:^|\n)Filed held: it names [^\n]*\s*\Z"
+    return fu in [y.get("name") for y in x.get("labels") or []] and isinstance(b, str) and re.search(notice, b) is not None \
+        and re.search(notice, ownbody(b)) is not None
 
 
 def rank(ls, prio):

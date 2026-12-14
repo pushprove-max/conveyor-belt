@@ -145,7 +145,7 @@ t_tadebug() {
   jq -e --arg g "$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)" '.sandbox | .enabled == true and .failIfUnavailable == true and .autoAllowBashIfSandboxed == true and .allowUnsandboxedCommands == false
     and (.filesystem.allowWrite | index("/tmp")) and .filesystem.denyWrite == [$g]' <<<"$out" > /dev/null \
     || fail "the claude debugger's commands do not run in a sandbox that holds them in its worktree, with main's Git folder denied: $(cat "$STUB/td-args.$a")"
-  grep -q -- '-s workspace-write .*-m x-debug1 -c model_reasoning_effort="medium"' "$STUB/td-args.$b" || fail "the codex debugger was not started on its model and effort in a sandbox it may write: $(cat "$STUB/td-args.$b")"
+  grep -q -- '-s workspace-write -c approvals_reviewer="auto_review" .*-m x-debug1 -c model_reasoning_effort="medium"' "$STUB/td-args.$b" || fail "the codex debugger lost its automatic reviewer, sandbox, model or effort: $(cat "$STUB/td-args.$b")"
   # The brief asks for the report's headings in their order, in at most 80 lines, and names the case.
   out=$(cat "$STUB/td-prompt.$a")
   [ "$(grep -oE '^(Cause|Evidence|Fault|Runs|Fix):' <<<"$out" | paste -sd ' ')" = 'Cause: Evidence: Fault: Runs: Fix:' ] && grep -qF 'at most 80 lines' <<<"$out" \

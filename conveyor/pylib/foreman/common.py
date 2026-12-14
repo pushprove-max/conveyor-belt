@@ -147,8 +147,8 @@ def records(quiet=False, *, require_record=False):
     """Every record of the host file, [(repo, main)]; with no records key, or no host file (as the engine's projects() in
     lib/machine.sh reads it), the main checkout this runs for, named for its folder, any name with no tab or line break
     (OWNREPO_RE: a space too; a host record's name matches REPO_RE), its path any that starts with / (a host record's
-    main matches MAIN_RE); [] for an empty records list (the last project removed), which the filing
-    hook refuses (filing._targets). None, with the reason on stderr, when the records are not understood (or a host
+    main matches MAIN_RE); [] for an empty records list (the last project removed), which the filing hook
+    refuses only for holds (filing._targets). None, with the reason on stderr, when the records are not understood (or a host
     file that is there does not read)."""
     try:
         recs = _field(_hostjson(), "records")

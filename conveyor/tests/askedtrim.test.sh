@@ -16,13 +16,15 @@
 # newest 200. A real tcadd() trims while c2's last end line is landed and drops e0. Then c2's blocked line is written,
 # with the reason landfile() gives it (ASKEDUNREAD), and `retry <c2>` must write one filed line naming both issues.
 t_askedtrimrace() {
-  local c1=c20261101T000000-belt-0 c2=c20261102T000000-belt-0 l
+  local c1=c20261101T000000-belt-0 c2=c20261102T000000-belt-0 l table
   setup "[]"
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   for l in "$c1 picked" "$c1 blocked" "$c2 picked" "$c2 landed"; do
+    table=cards
+    [[ $l != "$c1 "* ]] || table=retried
     jq -cn --arg c "${l% *}" --arg s "${l#* }" \
       '{card: $c, issue: 0, step: $s, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: (if $s == "landed" then "abc" else "" end), reason: ""}
-      + (if $s == "picked" then {entry: "e0"} elif $s == "landed" then {product: true} else {} end)' >> "$ST/cards.jsonl"
+      + (if $s == "picked" then {entry: "e0"} elif $s == "landed" then {product: true} else {} end)' >> "$ST/$table.jsonl"
   done
   mkdir -p "$ST/kept/$c1" "$ST/kept/$c2" && printf '%064d\t#100101\n' 1 > "$ST/kept/$c1/filed" && printf '%064d\t#100102\n' 2 > "$ST/kept/$c2/filed" \
     || fail "the kept filed lists could not be written"

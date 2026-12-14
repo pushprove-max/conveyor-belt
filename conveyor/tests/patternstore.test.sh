@@ -52,6 +52,21 @@ t_patternstorestop() {
     || fail "the scan stopped while its text was read did not end stopped with no patterns kept (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$ta/patterns.json" 2>&1)"
 }
 
+# A stop delivered as the store lock becomes available must still prevent the scan from writing.
+t_patternstoplock() {
+  setup '[]'
+  local ta=$ST/testactions r='{"id":"0000000000c3","action":"pattern-scan","cli":"opencode","model":"m","effort":"low","mode":"diff","state":"running"}'
+  mkdir -p "$ta" "$T/$CASE/wt" || fail "scan folders"
+  fx_in 'ocrun() { cat > /dev/null; }
+    flock() {
+      command flock "$@" || return
+      if [ "${1:-}" = "${lock:-none}" ] && [ -n "${hv:-}" ]; then kill -TERM "$me"; fi
+    }
+    tarun '"$(printf '%q' "$r")"' "'"$T/$CASE/wt"'" prompt; jq -r .state "$TESTACTS/0000000000c3.json"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = stopped ] && [ ! -e "$ta/patterns.json" ] \
+    || fail "scan wrote after stop at the store lock: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (issue 3258): a proposed pattern stayed proposed for good, though its target file was gone from main,
 # and `pattern-scan file` still filed its card. The scan ends through the real tarun() (its session a stand-in,
 # ocrun(), that gives no text): the store's proposed g1, whose target main's head lacks, must be closed with the reason

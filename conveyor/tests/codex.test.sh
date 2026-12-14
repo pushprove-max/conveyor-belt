@@ -342,6 +342,8 @@ argcheck() {
     || fail "$1 did not start codex with -c $s: $(tr '\n' ' ' < "$STUB/mcp-args" 2>&1) $(cat "$T/$CASE/run.out")"; done
 }
 CXNOWEB='web_search="disabled"' CXCOMPACT=model_auto_compact_token_limit=240000
+# Bug: the route, seat and pick calls started read-only Codex without its automatic approval reviewer.
+CXREVIEWER='approvals_reviewer="auto_review"'
 # Bug (#1824): a Codex review loaded every MCP server of the user's Codex config (a slow or broken one held up each
 # review), as Codex has no --strict-mcp-config. Each server the config names is turned off, also with a comment after
 # its header (bug: such a server stayed on), a sub-table is no server, and a project config there but unreadable (a
@@ -352,8 +354,13 @@ t_codexmcpoff() {
   mcpcheck "codexreview <worktree> brief instructions m low" node_repl serena web
   grep -qxF "codex config not read: $T/$CASE/cards/c7-7/.codex/config.toml" "$T/$CASE/run.out" \
     || fail "a review whose worktree's .codex/config.toml cannot be read (a folder) did not log it: $(cat "$T/$CASE/run.out")"
+  rm -f "$STUB/mcp-args"
   engine_once 'routecall codex ""' > "$T/$CASE/run.out" 2>&1
   mcpcheck 'routecall codex ""' node_repl serena web
+  argcheck 'routecall codex ""' "$CXREVIEWER"
+  rm -f "$STUB/mcp-args"
+  engine_once 'startcheck "{\"seat\":\"builder\",\"cli\":\"codex\",\"model\":\"m\",\"account\":\"\"}"' > "$T/$CASE/run.out" 2>&1
+  argcheck 'startcheck on Codex' "$CXREVIEWER"
 }
 # Bug (#1824): with no Codex config file, a session must get no mcp_servers setting (and no log line).
 t_codexmcpnone() {
@@ -379,7 +386,7 @@ t_codexmcpjudge() {
   echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1; rm -f "$STUB/mcp-args"
   engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question' > "$T/$CASE/run.out" 2>&1
   mcpcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' node_repl serena web
-  argcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' "$CXNOWEB"
+  argcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' "$CXNOWEB" "$CXREVIEWER"
 }
 # Bug (#1824): a session through the Codex proxy (codexProxy, kind proxy) keeps the proxy's provider settings and gets
 # the same MCP shutoff after them (bug: the proxy route could drop it while every login-route case passed).

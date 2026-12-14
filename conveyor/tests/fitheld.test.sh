@@ -103,7 +103,16 @@ t_fitheldpagelater() {
 # after it; main that holds "The card text." but still has "Old text.", the line the card deletes, after it passed the
 # check, and the card closed. It is blocked as lost, naming docs.md, and not closed.
 t_fitheldpagekept() {
-  fhpage $'The card text.\nOld text.' 'Later text.' 'Other text.'
+  fhkept $'The card text.\nOld text.'
+}
+
+# A new blank line can match the trailing context while main keeps the deleted line.
+t_fitheldpagekeptblank() {
+  fhkept $'The card text.\n\nOld text.'
+}
+
+fhkept() {
+  fhpage "$1" 'Later text.' 'Other text.'
   [[ $(st 'select(.card == "c7" and .step == "blocked") | .reason') == "fix: the session that brought the card's change onto main lost the change"*"its page docs.md does not hold the card's change"* ]] \
     && [ -z "$(st 'select(.card == "c7" and .step == "closed")')" ] && [ ! -e "$STUB/closed" ] \
     || fail "settle on c7 (main's docs.md keeps the line Old text. that the card deletes) did not block it as the change lost, naming docs.md, or closed it: $(cat "$T/$CASE/run.out") $(fhlines)"
@@ -172,6 +181,18 @@ t_fitheldskipother() {
   [[ $(st 'select(.card == "c7" and .step == "closed") | .reason') == "Main already holds the card's change:"*test_n.py* ]] \
     && [ -z "$(st 'select(.card == "c7" and .step == "blocked")')" ] && grep -qx 7 "$STUB/closed" \
     || fail "settle on c7 (test_n.py's case Pid.test_card runs and passes on main; Other.test_other is skipped) did not close it: $(cat "$T/$CASE/run.out") $(fhlines)"
+}
+
+# A body edit must select the regression even when its unchanged header and unrelated passing cases are on main.
+t_fitheldbody() {
+  setup '[]'
+  printf '%s\n' 'class Cases:' '    def test_edit(self):' '        assert True' '    def test_other(self):' '        pass' > "$R/test_n.py"
+  printf '%s\n' 'test("edit", () => {' '  check();' '});' 'test("other", () => {});' > "$R/n.test.mjs"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'cd "$R" && git add test_n.py n.test.mjs && tree=$(git write-tree) || exit 1
+    fitcases "$R" HEAD "$tree" test_n.py "$(printf "%s\n" "@@ -3 +3 @@" "-        pass" "+        assert True")" "$T/$CASE"
+    fitcases "$R" HEAD "$tree" n.test.mjs "$(printf "%s\n" "@@ -2 +2 @@" "-  old();" "+  check();")" "$T/$CASE"'
+  [ "$(cat "$T/$CASE/run.out")" = $'Cases::test_edit\nedit' ] || fail "wrong edited cases: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the card's JavaScript case test('the owner\'s case') was named "the owner\" (the name cut at its

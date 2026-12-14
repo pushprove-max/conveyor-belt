@@ -14,7 +14,30 @@ case $event in
   SessionStart | UserPromptSubmit)
     action=start
     if [ "$event" = SessionStart ]; then
-      hook=$(jq -c '.source //= "startup"' <<<"$hook") || pass
+      hook=$(jq -ce '.source //= "startup" |
+        select(.agent_id == null and .parent_session_id == null and
+          (.source | IN("startup", "resume", "clear", "compact")))' <<<"$hook") || pass
+      # The hook reads a pipe even when the Codex session owns a terminal.
+      read -r tty cli args < <(ps -ww -o tty= -o args= -p "$CONVEYOR_FOREMAN_SESSION_PID") || pass
+      case ${cli##*/} in
+        codex | codex-*)
+          # Stop at the first positional word so prompt text cannot become a subcommand.
+          read -ra words <<<"$args"
+          for ((i=0; i<${#words[@]}; i++)); do
+            case ${words[i]} in
+              exec | e | --non-interactive) pass ;;
+              -- | -) break ;;
+              -c | --config | --enable | --disable | --remote | --remote-auth-token-env | --env | \
+              -i | --image | -m | --model | --local-provider | -p | --profile | -s | --sandbox | \
+              -C | --cd | --add-dir | -a | --ask-for-approval) ((++i)) ;;
+              -*) ;;
+              *) break ;;
+            esac
+          done
+          # IDE and desktop sessions use app-server without a terminal.
+          case $tty in '?' | '??') [[ ${words[i]:-} == app-server ]] || pass ;; esac
+          ;;
+      esac
     else
       action=words
     fi

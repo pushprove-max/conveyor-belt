@@ -31,10 +31,10 @@ askstub() {
 export -f askstub
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 # case_ <name>: a group of two projects, alpha and beta, each a main checkout whose origin is example/<name>, both
-# starting new issues in the queue with no filing mark; the filing hooks run from alpha's main (cwd) as a research lane,
-# which refuses a filing whose body file it cannot read (filing.py _plugin), so alpha holds the body.md the filings name.
+# starting new issues in the queue with no filing mark. The research lane runs both hooks from alpha's main.
 case_() {
-  T=$B/$1 ST=$B/$1/st; export ST XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_ASK=askstub
+  T=$B/$1 ST=$B/$1/st; export ST XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_ASK=askstub
+  export CONVEYOR_LANE=research
   local p
   mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" "$ST" || fail "the fixture was not made"
   for p in alpha beta; do
@@ -42,7 +42,7 @@ case_() {
       || fail "the fixture was not made"
   done
   jq -n --arg a "$T/alpha" --arg b "$T/beta" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}], foreman: {groups: [["alpha", "beta"]]}}' \
-    > "$XDG_CONFIG_HOME/conveyor/host.json" && printf '## Cause\nThe pane is never trimmed.\n' > "$T/alpha/body.md" \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" && printf 'Benefit: the pane fits.\n## Done when\n- The pane fits the window.\n' > "$T/alpha/body.md" \
     || fail "the fixture was not made"
 }
 # hook <filing|filed> <command> [<issue link>]: runs that hook in alpha's main for the command, as Claude Code gives it.
@@ -84,6 +84,7 @@ out=$(hook filing "$c"); [ -z "$out" ] || fail "a filing in a repository with no
 # refused, and no record gets a command. Bug: a cd that was not read marked alpha's record for an issue filed in beta.
 t_cdfirst() {
 CASE=cdfirst; case_ cdfirst
+unset CONVEYOR_LANE  # An ordinary session resolves the target before body checks.
 local c='cd ../beta && gh issue create --title example --body-file body.md' out
 out=$(hook filing "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("could not be read (a command list (&&)"))' <<<"$out" >/dev/null \
@@ -95,6 +96,7 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput
 # api filing that was not read marked every record.
 t_api() {
 CASE=api; case_ api
+unset CONVEYOR_LANE
 local c='gh api repos/example/beta/issues -f title=example -f body=example' out
 out=$(hook filing "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("not gh issue create (gh api"))' <<<"$out" >/dev/null \
@@ -107,7 +109,7 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput
 t_title() {
 CASE=title; case_ title
 local c
-# The last command's body file is example/beta, in alpha (the research lane refuses one it cannot read).
+# The last command's body file is example/beta, in alpha.
 mkdir -m 755 "$T/alpha/example" && cp "$T/alpha/body.md" "$T/alpha/example/beta" || fail "the body file example/beta was not made"
 for c in 'gh issue create --title "-Rexample/beta" --body-file body.md' 'gh issue create --title --repo=example/beta --body-file body.md' \
   'gh issue create -t --repo --body-file example/beta'; do
@@ -133,6 +135,7 @@ grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls
 # this group of two it is refused, saying what was not read, and no record gets a command. Bug: it marked every record.
 t_unread() {
 CASE=unread; case_ unread
+unset CONVEYOR_LANE
 local c='gh issue create -R "$repo" --title example --body-file body.md' out r
 out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out")
 [[ $r == *'could not be read (an expansion ($), in: gh issue create -R "$repo"'* ]] \
@@ -149,7 +152,7 @@ local c='gh issue create -R example/shop --title example --body-file body.md' ou
 mkdir -p "$T/bin" && printf '#!/bin/sh\nexit 255\n' > "$T/bin/ssh" && chmod +x "$T/bin/ssh" \
   && jq --arg s "$T/build/shop" '.ssh = "build" | .records += [{repo: "shop-build", main: $s}] | .foreman.groups = [["alpha", "beta", "shop-build"]]' \
     "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json" \
-  && printf '## Cause\nThe pane is never trimmed.\n## Data\n- decisions: written by lib/no-writer.sh:store_put\n' > "$T/alpha/body.md" \
+  && printf '## Data\n- decisions: written by lib/no-writer.sh:store_put\n' >> "$T/alpha/body.md" \
   || fail "the fixture was not made"
 out=$(PATH=$T/bin:$PATH hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out")
 [[ $r == *'could not be read ('*'shop-build'* ]] \
@@ -162,6 +165,7 @@ out=$(PATH=$T/bin:$PATH hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permis
 # marked and held beta (a one-record fallback after filing_targets).
 t_onerecord() {
 CASE=onerecord; case_ onerecord
+unset CONVEYOR_LANE
 local c='sub=create; gh issue --repo example/alpha "$sub" --title example' out
 jq --arg b "$T/beta" '.records = [{repo: "beta", main: $b}] | .foreman.groups = [["beta"]]' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" \
   && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"

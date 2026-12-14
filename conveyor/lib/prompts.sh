@@ -295,7 +295,7 @@ FIXREVIEW='Review the fix of the last review'"'"'s findings, not the whole stage
 its earlier review. The fix'"'"'s diff and the findings it was told to fix are under `# This review follows a fix`
 below. The staged change (`git diff --cached`) and the issue below are context for the fix only.'
 REVIEWT=$REVIEWHEAD' Do not run tests or
-builds. Do not write that tests or builds were not run. The card rules, under `# Rules` below when a card has them,
+builds. Do not write that tests or builds were not run. The card rules, under `# Rules` above when a card has them,
 are the builder'"'"'s standard: hold the change to them. Their lines about how to write a reply are for the builder only.
 Report only what is wrong with this change for this issue, one line each: `[P0|P1|P2|P3] file:line what.
 Proof: <proof>`. The levels:
@@ -545,7 +545,9 @@ makes the whole kind impossible, and delete the point guards it replaces. Do not
 DWFIX='# The Done-when check failed: fix these items, and end your reply with the whole `## Done when` section, every item, not only the failed ones
 Each item of the issue'"'"'s `## Done when` section (each bullet), or of its `Done when:` line (each part between `; `), needs a line `D<n> met: <evidence>` or `D<n> not met: <why>`, in order; a tag such as
 [uncertain] goes after the colon. Evidence names something checkable: a test (file and case name), a file and line, or a command and its result. Every TODO
-or [VERIFY] marker the change adds is named in the reply, on a line with its file.'
+or [VERIFY] marker the change adds is named in the reply, on a line with its file.
+If only the sandbox blocks the runner (such as `systemd-run --user`) and Conveyor will run that test outside it, inspect the changed code and test assertions.
+If they support the test-passing item, report `D<n> met: [likely] <test file:case> (sandbox blocked runner, pending Conveyor Test)`. Actual failures and unmet requirements stay `not met`.'
 # The docs check (donewhen.sh docschecked()): what the one fix session is told, after the brief; the hits follow it.
 # shellcheck disable=SC2034 # used in lib/donewhen.sh
 DOCSFIX='# Docs lines that name a changed name

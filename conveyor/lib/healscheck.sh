@@ -313,14 +313,20 @@ healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wa
 # CLI's own output. A TERM (healscheckkill()) is passed to the CLI, and the files are still left. Exits with the CLI's
 # exit (124: its timeout).
 healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
-  local agent model effort d p='' term='' rc tools=Read,Grep,Glob pm=default sb=(-s read-only)
+  local agent model effort d p='' term='' rc tools=Read,Grep,Glob pm=default sb=()
   exec > "$3.out" 2> "$3.err" < /dev/null
   [ -z "${HCLOCK:-}" ] || exec {HCLOCK}>&-
   [ -z "${HFLOCK:-}" ] || exec {HFLOCK}>&-
   rm -f "$3.ans" "$3.use"
   jqget "$1" agent agent model model effort effort || exit 1
-  [ "${6:-}" != write ] || { tools=Read,Grep,Glob,Edit pm=acceptEdits; codexsb workspace-write
-    sb=("${CODEX_SB[@]}" -c sandbox_workspace_write.exclude_slash_tmp=true -c sandbox_workspace_write.exclude_tmpdir_env_var=true); }
+  if [ "${6:-}" != write ]; then
+    codexsb read-only sandbox
+    sb=("${CODEX_SB[@]}")
+  else
+    tools=Read,Grep,Glob,Edit pm=acceptEdits
+    codexsb workspace-write
+    sb=("${CODEX_SB[@]}" -c sandbox_workspace_write.exclude_slash_tmp=true -c sandbox_workspace_write.exclude_tmpdir_env_var=true)
+  fi
   [ "${5:-0}" = 0 ] || sleep "$5"
   trap 'term=1; [ -z "$p" ] || kill -TERM "$p" 2>/dev/null' TERM
   case $agent in

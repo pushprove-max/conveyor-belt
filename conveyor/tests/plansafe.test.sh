@@ -118,6 +118,10 @@ t_mockupdiffplanmockup() {
       for (const list of [expected, page]) assert.ok(list.some(x => x.kind === "chip" && x.text === "@2"));
       const diff = compare(expected, page);
       assert.ok(diff.length && !diff.includes("only in mockup: chip @2"));
+      // A saved version without a source map must give Stage 5 a 404, not throw on the missing map.
+      delete api["plan/mockup"];
+      const missing = await window.fetch("/plan/mockup?source=1&sha256=" + "a".repeat(64));
+      assert.equal(missing.status, 404);
     } finally { window.close(); }
   ' "$mock" "$md" "$b?tab=plan" "$d/snap.json" || fail "missing control map chip @2 from the v1 plan/mockup source at M2"
 }

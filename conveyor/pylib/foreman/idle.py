@@ -9,7 +9,7 @@ holds the count, so a pause after an idle wake, or a new count, wakes again. Whi
 (relheld.py), HELD takes the place of IDLETEXT and PAUSEDHELD that of PAUSED, and names them. IDLERE matches the end of
 a wake's line of any form, which the waiter (waiter.sh) reads at its start by `idle-fresh.sh --text` for pending_run (lib.sh).
 conveyor/pylib/tests/foreman/test_idle.py runs it on each form of snapshot."""
-from ..rowsview import g
+from ..rowsview import each, g
 from ..snapshot.acts import values
 
 # The idle row's text, "<repo>: " before it in a wake.
@@ -21,10 +21,12 @@ HELDPART = "{} released card(s) are held: {}"
 # The idle row's text in place of IDLETEXT, and in place of PAUSED, while released-but-held parts are there.
 HELD = "Conveyor is idle, but " + HELDPART
 PAUSEDHELD = PAUSED + ", and " + HELDPART
+WAITING = "; {} held card(s) waiting for release"
 # The end of a wake's idle line ("<repo>: " and the text of any form), in a form both Python's re and `grep -E` read:
 # IDLETEXT has no character either reads as special, the others their parentheses.
 IDLERE = ": (" + "|".join([IDLETEXT] + [x.replace("(", r"\(").replace(")", r"\)") for x in (
-    PAUSED.format("[0-9]+"), HELD.format("[0-9]+", ".+"), PAUSEDHELD.format("[0-9]+", "[0-9]+", ".+"))]) + ")$"
+    PAUSED.format("[0-9]+"), HELD.format("[0-9]+", ".+"), PAUSEDHELD.format("[0-9]+", "[0-9]+", ".+"))]) + ")"
+IDLERE += "(" + WAITING.format("[0-9]+").replace("(s)", r"\(s\)") + ")?$"
 
 
 def jq_e(text, f):
@@ -93,17 +95,31 @@ def idlerow(v, held=()):
     """(key, text) of the idle row of one snapshot value, None when it has none: ("idle:paused:<n>", PAUSED with n)
     while n released issues or cards wait on the pause alone (pausewaits()), else ("idle", IDLETEXT) when it reads idle
     (idle_of()). While held, the names of the record's released-but-held parts (relheld.names()), is not empty, the key
-    ends ":held:<names, comma-joined>" and the text is PAUSEDHELD or HELD with them, so a new set wakes again. JqError
-    where idle_of() gives one."""
+    includes ":held:<names, comma-joined>" and the text is PAUSEDHELD or HELD with them, so a new set wakes again.
+    Cards and issues waiting for owner release add their count to the key and text."""
     n = pausewaits(v)
     if not n and not idle_of(v):
         return None
     key = f"idle:paused:{n}" if n else "idle"
-    if not held:
-        return key, PAUSED.format(n) if n else IDLETEXT
-    names = ", ".join(held)
-    return (f"{key}:held:{','.join(held)}",
-            PAUSEDHELD.format(n, len(held), names) if n else HELD.format(len(held), names))
+    text = PAUSED.format(n) if n else IDLETEXT
+    if held:
+        key += f":held:{','.join(held)}"
+        names = ", ".join(held)
+        text = PAUSEDHELD.format(n, len(held), names) if n else HELD.format(len(held), names)
+    waiting = len(each(g(v, "needsYou", "heldCards"), optional=True))
+    for issue in each(g(v, "open", "held"), optional=True):
+        reasons = each(g(issue, "reasons"), optional=True)
+        # As in heldwhy, releasing a split parent would build nothing.
+        if any(g(r, "kind") == "split" for r in reasons):
+            continue
+        if (g(issue, "umbrella") or g(issue, "sliceCards")) and any(
+                g(r, "kind") == "card" and g(r, "step") == "closed" for r in reasons):
+            continue
+        if any(g(r, "kind") == "you" for r in reasons):
+            waiting += 1
+    if waiting:
+        return f"{key}:waiting:{waiting}", text + WAITING.format(waiting)
+    return key, text
 
 
 def iskey(k):

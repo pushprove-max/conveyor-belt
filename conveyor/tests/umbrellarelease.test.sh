@@ -34,10 +34,10 @@ t_umbrellarelease() {
     recln "$dc" 0 picked | jq -c --arg d "$d" '.entry = $d'
     recln "$dc" 0 closed "ALREADY-DONE: main does it"; } > "$ST/cards.jsonl"
   mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg b "$b" --arg o "$o" --arg v "$v" --arg vc "$vc" --arg d "$d" --arg dc "$dc" \
-    --arg e "$e" --arg w "$w" --arg p "$p" --arg big "$(head -c 140000 /dev/zero | tr '\0' x)" '
+    --arg e "$e" --arg w "$w" --arg p "$p" '
     {id: null, card: null, title: "t", body: "Do it.", label: "Split part of #7", parent: 7, foreman: false} as $x
     | {cards: [$x + {id: $a, held: true, filedheld: true}, $x + {id: $b, held: true, filedheld: true, body: "Do b.\n\nDepends on: \($a)"},
-        $x + {id: $o, held: true, reheld: true, body: $big}, $x + {id: $v, card: $vc}, $x + {id: $d, card: $dc},
+        $x + {id: $o, held: true, reheld: true, body: ("x" * 140000)}, $x + {id: $v, card: $vc}, $x + {id: $d, card: $dc},
         $x + {id: $e, held: true, filedheld: true, body: "Do e.\n\nDepends on: \($d)"}, $x + {id: $w, body: "Do w.\n\nDepends on: \($a)"},
         $x + {id: $p, held: true, filedheld: true, label: "Split part of #8", parent: 8}]}' > "$ST/testactions/cards.json" || fail "the parts could not be written"
   rc=0; err=$(loop control release 7 2>&1 >/dev/null) || rc=$?
@@ -104,7 +104,7 @@ t_umbrellaplain() {
 
 # Bug it catches (the owner's hold of an issue the loop has picked): `control hold 7` while a card of #7 was in flight
 # printed only "saved", which the Foreman read as a stop, though the card ran on and split. Now a line on stderr names
-# the card, says it runs on and that the hold counts for its split parts and the next card. #8, whose card landed, gets
+# the card, says it runs on and that the hold can miss its split parts but counts for the next card. #8, whose card landed, gets
 # no such line, and the hold is saved for both.
 t_holdflight() {
   setup "$(jq -cs . <(issue 7 2026-01-01) <(issue 8 2026-01-01))"
@@ -113,7 +113,7 @@ t_holdflight() {
   local rc=0 out err
   out=$(loop control hold 7 8 2>"$T/holdflight.err") || rc=$?; err=$(<"$T/holdflight.err")
   [ "$rc" = 0 ] && [ "$out" = "conveyor: control hold 7 8: saved" ] || fail "control hold 7 8 exited $rc, printing: $out $err"
-  grep -qxF "conveyor: #7 has card c20261201T000001-x-7 in flight, and the hold does not stop it: the card runs on. The hold counts for the split parts of that card and for the next card of #7" <<<"$err" \
+  grep -qxF "conveyor: #7 has card c20261201T000001-x-7 in flight, and the hold does not stop it: the card runs on. The hold counts for the next card of #7. Split parts inherit it only if the split has yet to read the hold." <<<"$err" \
     || fail "control hold 7, with card c20261201T000001-x-7 in flight, did not say that the card runs on: $err"
   ! grep -q '#8' <<<"$err" || fail "control hold 8, whose card landed, named a card in flight: $err"
   jq -e '.held | contains([7, 8])' "$ST/control.json" >/dev/null || fail "control hold 7 8 did not save both holds: $(cat "$ST/control.json")"

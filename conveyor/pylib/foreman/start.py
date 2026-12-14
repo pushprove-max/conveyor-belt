@@ -15,7 +15,7 @@ import time
 
 from ..snapshot.jqv import opt, timegm, tostring
 from ..snapshot.timesplan import bashq
-from . import common, common_claim, run, step
+from . import common, common_claim, common_wake, run, step
 from .common_claim import claim, claim_, claude_rec, told
 from .context import context
 
@@ -93,6 +93,11 @@ def written(sid):
     return n or None
 
 
+def _waiter_for(sid):
+    fields = _first(common.FD + "/waiter.pid").split()
+    return (fields[0], fields[2]) if len(fields) == 4 and fields[3] == sid else ("", "")
+
+
 def running(sid):
     """Whether the session is not gone."""
     if common.terminal(sid):
@@ -101,10 +106,7 @@ def running(sid):
         w = written(sid)
         return w is None or int(time.time()) - w <= GONE
     # Clients without Claude's session files can still have a waiter.
-    fields = _first(common.FD + "/waiter.pid").split()
-    if len(fields) != 4 or fields[3] != sid:
-        return False
-    pid, _, session, _ = fields
+    pid, session = _waiter_for(sid)
     if not _alive(session):
         return False
     stat = common._out(["ps", "-o", "stat=", "-p", session])
@@ -192,6 +194,66 @@ def _take(sid, src):
     return 0
 
 
+def _pending_notice(sid, prompt):
+    former = common._read(common.FD + "/former").splitlines()
+    if sid in former:
+        return sid
+    other = sid + (" warned" if prompt else " off")
+    return other if other in former else ""
+
+
+def _reclaim(sid, holder, pid):
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", pid) or int(pid) > 2147483647:
+        return 0
+    # A --check can start a waiter without claim.lock. Keep waiter.lock from the PID read through the claim.
+    lock = common_claim._lockfile(common.FD + "/waiter.lock", 0)
+    if lock is None:
+        return 0
+    try:
+        if _waiter_for(holder)[1] != pid:
+            return 0
+        if claim_(sid, waiter_locked=True):
+            return 1
+    finally:
+        os.close(lock)
+    common_claim.waiter_check(sid)
+    restarted = common_claim.waiter_matches(_waiter_for(sid)[0]) is True
+    result = "watchers restarted." if restarted else "could not restart the watchers. Run /conveyor-belt:foreman."
+    _say_notice("UserPromptSubmit", f"Reclaimed Foreman role from ended session {holder}. {result}")
+    return 0 if restarted else 1
+
+
+def _say_notice(event, m):
+    run.say({"systemMessage": m, "hookSpecificOutput": {"hookEventName": event, "additionalContext": "# " + m}})
+
+
+def _notice(sid, prompt):
+    # A claim or another hook can change the record while we wait for claim.lock.
+    pending = _pending_notice(sid, prompt)
+    if not pending:
+        return 0
+    if prompt:
+        holder = common.marked()
+        if not step.valid_id(holder) or holder == sid:
+            return 0
+        pid = _waiter_for(holder)[1]
+        live = common.terminal_live(holder) if common.terminal(holder) else holders(holder)
+        if not live and not common_wake._waiter_may_be_alive(pid):
+            return _reclaim(sid, holder, pid)
+        if pending != sid:
+            return 0
+        m = f"This session no longer holds the Foreman role. The role moved to live session {holder}."
+        event = "UserPromptSubmit"
+    else:
+        m = ("This session is no longer the Foreman: the role moved to another session or was turned off. "
+             "/conveyor-belt:foreman makes it the Foreman again.")
+        event = "SessionStart"
+    if told(sid):
+        return 1
+    _say_notice(event, m)
+    return 0
+
+
 def start_():
     sid, src = run.SID, run.field("source")
     taken = _take(sid, src)
@@ -204,12 +266,8 @@ def start_():
                                         "sessionTitle": title()}})
         titled(sid)
         return 0
-    if sid and sid in common._read(common.FD + "/former", whole=True).split("\n"):
-        # Plain stdout at SessionStart reaches only Claude: systemMessage shows the owner the line too.
-        m = ("This session is no longer the Foreman: the role moved to another session or was turned off. "
-             "/conveyor-belt:foreman makes it the Foreman again.")
-        run.say({"systemMessage": m, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "# " + m}})
-        return common.locked(told, sid)
+    if sid and _pending_notice(sid, False):
+        return common.locked(_notice, sid, False)
     if fastlane():
         return 0
     if (src == "startup" and step.valid_id(sid) and not os.environ.get("CONVEYOR_CARD")
@@ -239,6 +297,8 @@ def fastlane():
     run.say({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
              f"# Fast lane: send a message to the project's {common.NAME} (a finding, a question, a card to file or watch) "
              f"with {c} '<message>'. It reaches the {common.NAME} in its next wake, named as the fast lane's."
+             "\n# When filing an issue, include Benefit: or Guards: and verifiable bullets under ## Done when. "
+             "Add ## Cause for fixes and ## Design for ## What to build."
              + (f"\n{at}" if at else "")}})
     return True
 
@@ -443,11 +503,13 @@ def off(sid=None):
 def words():
     """In a project's main checkout, the owner's words for the role claim it: its reply the claim's first line and its
     cache-time line if any (a prompt hook's additionalContext), and the session's name with it; any other prompt names,
-    once, a Foreman session that start did not name (title), and says nothing else."""
+    once, a Foreman session that start did not name (title), or warns a former Foreman or reclaims from an ended one."""
     if not inmain():
         return 0
     if run.WORDS:
-        if not common.foreman(run.SID) or common._read(common.FD + "/titled") == run.SID:
+        if not common.foreman(run.SID):
+            return common.locked(_notice, run.SID, True) if _pending_notice(run.SID, True) else 0
+        if common._read(common.FD + "/titled") == run.SID:
             return 0
         titled(run.SID)
         run.say({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": title()}})

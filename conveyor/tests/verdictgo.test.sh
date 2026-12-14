@@ -66,8 +66,8 @@ t_verdictgofindings() {
       k=$(counts "$f")
       [ "$v" = NO-GO ] && jq -e "add > 0" <<<"$k" >/dev/null || { echo "$line gave $v $k"; exit 1; }
     done
-    # A listed P3 is no longer open and must not count against a GO.
-    printf "%s\n" "MINOR: [P3] a:4 typo" "VERDICT: GO" > "$f"
-    [ "$(verdict "$f")" = GO ] && counts "$f" | jq -e "add == 0" >/dev/null'
+    # A GO lost the accepted P3 along with the untagged prose.
+    printf "%s\n" "The change holds." "MINOR: [P3] a:4 typo" "VERDICT: GO" > "$f"
+    [ "$(verdict "$f")" = GO ] && counts "$f" | jq -e ". == {P0:0,P1:0,P2:0,P3:1}" >/dev/null'
   [ "$RC" = 0 ] || fail "GO with an open finding: $(cat "$T/$CASE/run.out")"
 }

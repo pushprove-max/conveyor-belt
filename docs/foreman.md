@@ -126,6 +126,7 @@ If `codex` is on your path or `~/.codex` exists, setup adds five hooks to `~/.co
 If you set `CODEX_HOME`, setup uses that folder instead. It keeps your other hooks.
 In a project with an installed engine, the hooks give Codex the Foreman instructions, start the waiter
 and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
+`codex exec`, other headless runs and subagents skip the startup instructions and leave the Foreman in place.
 Outside Orca, Conveyor runs `codex queue --resume` to wake an idle Codex thread.
 If three attempts fail, Conveyor saves the wake for your next prompt and pauses sends until you receive it.
 If Conveyor cannot run `codex`, you receive wakes at the end of a turn or on your next prompt.
@@ -489,6 +490,8 @@ seconds again:
   This wake leaves out issues the Foreman filed with `gh issue create` or `foreman.sh ask`.
   `foreman.sh ask <project> foreman status` shows only that project. Its Needs-you lines leave out those issues
   even when the project is on another machine.
+- A held card has no GitHub issue. The wake gives its ID and title. Use `conveyor.sh control release <card>`
+  to let the loop build it or `conveyor.sh shut <card>` to drop it.
 - The file of a held review follow-up card changed on main after the card was made (the part `its file changed on
   main <date>` of the `held cards:` line of `foreman status`): the wake is `check owed: the file of the held follow-up
   <card> changed on main (<commit>) after the card was made: see if its finding still holds, then release or shut
@@ -566,7 +569,8 @@ seconds again:
   `3 cards in a row blocked: #7, #8, #9`. `conveyor.sh control resume` starts the picks again
   ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)).
 - A project is idle, with nothing on the belt and nothing to pick, on two polls in a row: the wake says "Conveyor is
-  idle". When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
+  idle". If cards or issues wait for you to release them, the idle line gives their total.
+  When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
   end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A blocked card or
   a change that waits for your yes, found in the same poll, does not wait for this read: its wake comes first. A project that is
   not idle at that read, for example after a `control release` or a `shut --done`, gives no idle wake. An idle wake
@@ -1103,7 +1107,8 @@ it once.
 
 A Foreman session that Claude Code starts or resumes gets its waiter at once, when the session starts, also when no one
 types into it. That waiter can wake the session. When a waiter that can wake the session already runs, the start
-leaves it running.
+leaves it running. The waiter can still deliver and acknowledge wakes after the shell that started it
+removes its temporary folder.
 
 When the waiter stops for any other reason, the next prompt or tool call of the Foreman session starts it again. A
 check of the waiter's process runs at each of them. It starts a waiter only when none runs, and only one. A session

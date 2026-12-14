@@ -313,9 +313,9 @@ rm -f "$FD/waiter.ending"
 if [ "$MODE" = --start ]; then trap - EXIT; lockfree; else exec 9>&-; fi
 foreman "$SID" || exit 0
 [ ! -f "$LOG" ] || [ "$(wc -l < "$LOG")" -le 400 ] ||{ tail -n 200 "$LOG" > "$LOG.new" && mv "$LOG.new" "$LOG"; } 2>/dev/null
-why='' sp=''
-trap 'log "ended: ${why:-it stopped for no known reason}"' EXIT
-ACK=$(mktemp) || { why='no temporary file could be made'; exit 0; }
+why='' sp='' ACK=''
+trap 'rm -f "$ACK"; log "ended: ${why:-it stopped for no known reason}"' EXIT
+ACK=$(mktemp "$FD/ack.XXXXXX") || { why='no temporary file could be made'; exit 0; }
 # deliver: 0 when anything pending went to stderr while the session's process was alive. What it relays leaves
 # pending only then: a wake relayed to an ended process, or one stderr would not take, waits for the next stop. It is
 # kept as <wake>.sent-<session>.<session's process> until a later stop shows the session got it (below).

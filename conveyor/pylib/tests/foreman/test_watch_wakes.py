@@ -202,6 +202,26 @@ class OwedKeyOnce(Watcher):
 
 
 class NewHeldOnce(Watcher):
+    def test_held_card_without_issue_wakes_once_with_both_commands(self):
+        R.RECS = [("alpha", self.t)]
+        card = "c20261203T090000-alpha-0"
+        snap = json.dumps({"belt": [], "queue": {"next": [7]},
+                           "needsYou": {"heldCards": [{"card": card, "title": "Check logs"}]},
+                           "health": {"loop": True, "gh": True, "time": W.utc(NOW), "blocked": [],
+                                      "waiting": [], "stuck": [], "before": [], "unpushed": []}})
+        with mock.patch.object(R, "KINDS", f"{CODE}/../.claude/scripts/dashboard_needs.json"), \
+                mock.patch.object(R, "PROBLEMS", watch_jq.problems()), \
+                mock.patch.object(R, "ask", side_effect=lambda repo, main, cmd, *a, **k: (0, snap) if cmd == "snapshot" else (1, "")), \
+                mock.patch.object(W, "ended", return_value=False), mock.patch.object(R.Record, "asked", return_value=set()), \
+                mock.patch.object(common, "pending_put", return_value=True) as put:
+            W.Poll(NOW).run()
+            W.Poll(NOW + 60).run()
+        put.assert_called_once()
+        wake = put.call_args.args[0]
+        self.assertIn(f"held card, not released: {card}: Check logs", wake)
+        self.assertIn(f"control release {card}", wake)
+        self.assertIn(f"shut {card}", wake)
+
     def test_status_names_waiting_slices_instead_of_an_owner_hold(self):
         cards = ["ca", "cb"]
         held = {"issue": 7, "reasons": [{"kind": "split", "cards": cards, "waiting": 2}],

@@ -15,6 +15,11 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
   temp folder. The lane files issues only through its own filing command, and they stay held until the owner releases
   them (`conveyor/README.md`, Research lane).
 
+In either lane, give each issue a `Benefit:` or `Guards:` line. Under `## Done when`, list results you can verify,
+one per bullet. Add `## Cause` for a fix. If you include `## What to build`, add `## Design`. Conveyor checks these
+sections and any required `## Data` section before it sends the issue to GitHub. The same checks apply in any
+session that files an issue in a Conveyor project.
+
 On the Board and in Pulse, the Lanes view shows each lane's branch, commits ahead of main, uncommitted files and last
 activity. Conveyor reads the last activity from the most recently updated session in that worktree across Claude Code,
 Codex, OpenCode and Antigravity.

@@ -162,6 +162,17 @@ test('a landed card names the follow-up card id its FILE answer filed (asked), w
   assert.ok(lines.every(l => cols(l) <= 40), lines.join('\n'))
 })
 
+test('LANDED TODAY keeps a local review follow-up and fits an exact-width FILE id', () => {
+  const id = 'c20261211T013310-conveyor-belt-example-0'
+  const local = 'c20261211T013310-bakery-0'
+  const landed = [{ card: 'c20261208T170000-bakery-5', issue: 5, title: 'Landed', step: 'landed', time: ago(5), followups: [local], asked: [id] }]
+  const s = state({ landed })
+  const lines = landedModel(s, s.snap, 40, false).map(plain)
+  assert.ok(lines.includes(id), lines.join('\n'))
+  assert.ok(lines.some(l => l.includes(local)), lines.join('\n'))
+  assert.ok(lines.every(l => cols(l) <= 40), lines.join('\n'))
+})
+
 test('a landed card whose last review has no verdict says `no verdict`', () => {
   // Bug this pins (sources.ts landedVerdict): an empty verdict would draw an empty run beside the round.
   const landed = [{ card: 'c20261208T170000-bakery-5', issue: 5, title: 'Landed', step: 'landed', time: ago(5), rounds: [{ round: 1, verdict: '' }] }]
@@ -227,6 +238,14 @@ const oldFullTail = async rel => {
     suites: [{ kind: 'full test', version: null, step: 'run', state: 'failed', since: null, ended: ago(7 * 1440) }, { kind: 'release', ...rel }] }).snap, NOW)
     .flatMap(s => s.rows).find(r => r.addr === 'full-test')?.tail
 }
+test("an older release's own pass ages from its end when it saved the suite timeout list", async () => {
+  const rel = { version: '1.2.0', step: 'release', state: 'released', sha: 'a1b2c3', since: ago(31), ended: ago(1), suiteResult: 'passed', timedout: [] }
+  assert.equal(await oldFullTail(rel), 'passed 1m ago · release 1.2.0')
+})
+test('stopping an older release-prep while drafting notes preserves the earlier failure', async () => {
+  const rel = { version: '1.3.0', step: 'release-prep', state: 'stopped', sha: null, since: ago(60), ended: ago(1) }
+  assert.equal(await oldFullTail(rel), 'failed 168h 0m ago')
+})
 test("the Actions full test suite line ages an older engine's published kept pass from its suite, not the publish time", async () => {
   // Bug: a release-prep pass of 1.2.0, published by `release 1.2.0` a day later with no suite run, showed `passed 1m
   // ago`: relstart() copies the pass's since, sha and suiteResult, and the record's end is the publish time.

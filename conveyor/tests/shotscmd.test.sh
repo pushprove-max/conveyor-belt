@@ -137,6 +137,7 @@ shotstabs() { # <cdp.log>
       off: ($a | [to_entries[] | select(.value.method == "Emulation.setScriptExecutionDisabled" and .value.session == $s
         and .value.params.value == true) | .key] | first),
       fetch: ($a | pos("Fetch.enable"; $s)), nav: ($a | pos("Page.navigate"; $s)),
+      widths: [$a[] | select(.session == $s and .method == "Emulation.setDeviceMetricsOverride") | .params.width],
       evals: ([$a[] | select(.method == "Runtime.evaluate" and .session == $s)] | length),
       go: [$a[] | select(.method == "Fetch.continueRequest" and .session == $s) | .params.requestId],
       stop: [$a[] | select(.method == "Fetch.failRequest" and .session == $s) | .params.requestId]})' "$1"
@@ -166,6 +167,7 @@ t_shotscmdmockupsafe() {
   done; done
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
   jq -e 'length == 6 and (.[0:3] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/mockup\\.html$")))
+    and (.[0:3] | map(.widths) == [[1280,1280],[660,660],[390,390]])
     and (.[0:3] | all(.off != null and .fetch != null and .off < .nav and .fetch < .nav and .evals == 0
       and .go == ["own"] and .stop == ["away"]))' <<<"$tabs" >/dev/null \
     || fail "a mockup tab was not opened over 127.0.0.1 with scripts off and other hosts blocked before it loaded: $tabs"
@@ -202,6 +204,7 @@ t_shotscmdpageinert() {
     || fail "shots on a generated page given twice took no page pictures (exit $rc): $out"
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
   jq -e 'length == 6 and (.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/page\\.html$")))
+    and (.[3:6] | map(.widths) == [[1280,1280],[660,660],[390,390]])
     and all(.off != null and .fetch != null and .off < .nav and .fetch < .nav and .evals == 0
       and .go == ["own"] and .stop == ["away"])' <<<"$tabs" >/dev/null \
     || fail "a generated page given as the page was not shot inert, as the mockup is: $tabs"

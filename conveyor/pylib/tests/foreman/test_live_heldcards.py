@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import common, live, run, watch_conveyor, watch_jq
+from pylib.foreman import common, idle, live, run, watch_conveyor, watch_jq
 from pylib.foreman import watch_record as R
 from pylib.snapshot import assemble
 from pylib.tests import snapfix
@@ -139,6 +139,14 @@ class LiveSummary(unittest.TestCase):
         shown = live._capped(lines, set(), run.LIVE_CAP)
         self.assertTrue(shown[0].startswith("acme held cards: c20261101T200000-conveyor-belt-0 (followup, held 32 d, "), shown)
         self.assertEqual(shown[-1], f"[live summary cut at {run.LIVE_CAP} bytes]")
+
+
+class IdleHolds(unittest.TestCase):
+    def test_idle_counts_the_held_slice_but_excludes_split_parents_with_owner_holds(self):
+        issues = [{"issue": 7, "reasons": [{"kind": "split", "cards": ["c1"], "waiting": 1}, {"kind": "you"}]},
+                  {"issue": 8, "umbrella": [9], "reasons": [{"kind": "card", "step": "closed"}, {"kind": "you"}]}]
+        v = {"belt": [], "queue": {"next": []}, "needsYou": {"heldCards": [{"card": "c1"}]}, "open": {"held": issues}}
+        self.assertEqual(idle.idleline(json.dumps(v)), idle.IDLETEXT + "; 1 held card(s) waiting for release")
 
 
 class Line(unittest.TestCase):

@@ -186,7 +186,8 @@ Claude and OpenAI prompt caches match a prompt from its start. So cards with the
 prompt start up to the first area rule file. Cards with the lean build start have no area rule file, so they share the
 same prompt start up to the line `Conveyor card`. A new session reads the shared rules from the cache and does not
 write them to it again. A fix that continues its session from the cache gets only its new part, not the
-card prompt again.
+card prompt again. A review on any CLI gets its own instructions after the rules and before the line `Conveyor card`,
+so reviews of cards with the same rules also share the same prompt start up to the end of the rules.
 
 When the issue has a `## Chain` section, the brief has a `# Chain tests` section after the card record, with the text
 of `conveyor/rules/chain.md`: each Chain bullet is one test case that calls the real command or route. The review
@@ -715,8 +716,12 @@ yourself. `auto decide` leaves it to you. When Conveyor cannot add that decision
 reason names the option. For a card that was blocked already, `decide` keeps no decision, names the option and exits
 with status 1.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
-session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
-that writes that file, or that runs `conveyor.sh decide` with the card's mark removed from its environment.
+session's Edit, Write or MultiEdit of a `<card id>.decided` file. The build and fix sessions run in a sandbox.
+In the cards folder, a session can write only to its worktree, its briefs folder, its guard logs and its commit trailer file.
+The session can write Git objects and update its own worktree index. The rest of the main checkout and the decision
+ledger are read-only.
+The session needs Bubblewrap (`bwrap`) on Linux or `sandbox-exec` on macOS.
+If the sandbox cannot start, the session cannot start.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
 it. This is also true for a card that `conveyor.sh run` started. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and

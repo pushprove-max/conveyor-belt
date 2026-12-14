@@ -638,11 +638,9 @@ bugunlock() { # <worktree> <numbered() lines>
 # <from> (card.sh resumeplan()) reads the owner's decisions kept since <from> blocked (its last blocked line in the
 # retried records, as prior() reads them). They are the quoted lines under each DECIDEAT heading of that time or later in
 # the last section of the owner's decisions (decidesec(), DECIDESEC in lib/lane.sh: the DECIDEHEAD line, a blank line,
-# the scope line) of <issue json>'s body (a card with no GitHub issue: its entry's, carddecide(); a main-red fix card:
-# its entry's decided, redissue(); a GitHub issue: the answers `retry` kept, saidbody()) or of decidedpart() (the kept
-# decisions of `decide`): the owner's answers alone, never the question. The keepers add that section at the text's end
-# (DECIDEJQ), so a DECIDEHEAD of the issue's own text, an example in a fence or a quote too, comes before it and is not
-# read. Bug: such an example, with a later decision heading and a locked path, unlocked that path. The texts go to jq
+# the scope line) of a local card (carddecide(), redissue()) or of the kept answers (saidbody(), decidedpart()).
+# A GitHub issue can quote a complete decision section, scope line and all. Read its answers on an empty body.
+# The texts go to jq
 # on standard input, never as arguments: a process list shows those to each local account. Each line of the lock, but the lock's own
 # path, that one of them names as a whole path (exact in case; no path character before it, none after it but a full
 # stop that ends a sentence, so a file name without its folders does not match) goes to bugunlock() as a finding at
@@ -650,14 +648,15 @@ bugunlock() { # <worktree> <numbered() lines>
 # before each fix session, cardland.sh before each test-fix session: after the resumed build, whose proof locks
 # every proved file again (buglock()). A session that changes the file has the proof run again (bugcase.sh bugreproof()).
 bugdecided() { # <worktree> <issue number> <from card> <issue json>
-  local f=$1/$BUGLOCK t d l ls=()
+  local f=$1/$BUGLOCK t d l body=$4 ls=()
   [ -n "$3" ] && [ -f "$f" ] || return 0
   t=$(stdb ask issue retried "$2" 2>/dev/null | jq -rn --arg c "$3" '[inputs | objects | select(.card == $c and .step == "blocked") | .time | strings] | last // empty' 2>/dev/null)
   [ -n "$t" ] || return 0
   while IFS= read -r l || [ -n "$l" ]; do [ -z "$l" ] || [ "$l" = "$BUGLOCK" ] || ls+=("$l"); done < "$f"
   [ ${#ls[@]} != 0 ] || return 0
-  d=$(decidedpart "$4") || d=''
-  bugunlock "$1" "$({ jq -c '(.body | strings) // ""' <<<"$4"; printf '%s' "$d" | jq -Rs .; } 2>/dev/null \
+  [ "$2" = 0 ] || body=$(saidbody "$2" '{}') || return 1
+  d=$(decidedpart "$4") || { echo "conveyor: #$2: the kept decisions could not be read" >&2; return 1; }
+  bugunlock "$1" "$({ jq -c '(.body | strings) // ""' <<<"$body"; printf '%s' "$d" | jq -Rs .; } 2>/dev/null \
     | jq -rn --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg t "$t" "$DECIDESEC"'
     def esc: gsub("(?<c>[\\]\\[\\\\.^$|?*+(){}])"; "\\\(.c)");
     def lastsec: decidesec($h) as $s | if $s == null then null

@@ -34,7 +34,7 @@
   hold held, with one line for each part. A part held for another reason (a wait on another part, a hold of its
   own, or a wait for your yes to a visible change) stays held, and its line says why. A hold of an issue that has a
   card in flight does not stop that card: a line names the card and says that it runs on, and that the hold counts
-  for the split parts of that card and for the next card of the issue.
+  for the next card of the issue. Split parts start held only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` after a main-red fix card that a free lane starts, and before the queue order, with no lane or same-file check. When all slots are full, its card takes
@@ -1113,7 +1113,7 @@ Plans:
 - `plan gate <id>` exits 0 if you skip review. It exits 2 if the last completed round has an open P0 finding.
   Use `plan decide` to accept, defer or decline each P0. If the round is stale or a later review stopped or
   failed, run `plan review` again. A completed review replaces the previous result. When the gate passes,
-  it lists the findings you declined in the latest round.
+  it names the last completed round and lists the findings you declined in that round.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`

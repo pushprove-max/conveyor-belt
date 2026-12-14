@@ -358,8 +358,7 @@ def inputs(f, err):
     models = h.get("models")
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
     with procs.stage("archive"):
-        arows, apushes, ajudged = rowsio.archrows(k.archat, cst, k.cards)
-        allrows = rowsio.archjoin(arows, rows) if arows else rows
+        allrows, apushes, ajudged = rowsio.archrows(k.archat, cst, k.cards, rows)
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], livefiles.aways(f.cards), livefiles.offcaps(f.cards),
                          livefiles.redtitles(f.path("MAINRED")), f.o.get("movedout") or "")
     with procs.stage("pricing"):

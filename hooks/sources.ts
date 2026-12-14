@@ -138,7 +138,7 @@ export type Deploy = Ref & { since: number | null }
 // nothing, so no landing count counts it; closed is true for it too. notBuilt: such an umbrella whose parts were filed
 // (issues or cards with no issue), which still have to land: not already fixed (splitNotBuilt). asked: what the
 // owner's FILE answers filed, each an issue number or the card id of a follow-up card.
-export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; notBuilt: boolean; at: number | null; reviews: number; rounds: Review[]; followups: number[]; asked: (number | string)[]; pushed: boolean | null; issueOpen: boolean; parent: number | null; push: Step['state'] | null; waits: string | null; metrics: Metrics | null }
+export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; notBuilt: boolean; at: number | null; reviews: number; rounds: Review[]; followups: (number | string)[]; asked: (number | string)[]; pushed: boolean | null; issueOpen: boolean; parent: number | null; push: Step['state'] | null; waits: string | null; metrics: Metrics | null }
 // queue is null when no record's queue was read (gh did not list the issues); queueMore: a record gave its full ten,
 // so more may wait behind them; readyMore: a record's pick order has an issue pick may take whose parent (or itself) its ten do not list. todayUsd is the dollars of today's priced steps, todayLeftOut how many
 // steps of today it leaves out for having no price and todayEstimate how many of it are priced as an estimate; todayUsd is null when a record was not read or its price table
@@ -177,7 +177,7 @@ export type Loop = { repo: string; state: string; reason: string; loop: boolean 
 // reused a pass of every file (its reused.ran is empty), so no test ran. waited: a release-prep of an older engine
 // that waited on its notes card (its record's notes.card, relnoteswait(), kept when it is stopped): that run ran no test.
 export type Suite = { repo: string; kind: string; version: string; step: string; tag: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
-  coverage: string; suiteResult: string; closing: boolean; suiteStarted: number | null; reusedWhole: boolean; waited: boolean
+  coverage: string; suiteResult: string; closing: boolean; suiteStarted: number | null; reusedWhole: boolean; waited: boolean; ownPass: boolean
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
 // A project's release notes drafts in the state folder (the snapshot's release.drafts: each version with a draft, kept
@@ -238,6 +238,7 @@ export type State = { now: number; snap: Snap | null; note: string; notes: strin
 
 const time = (v: unknown) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null }
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const filedIds = (v: unknown): (number | string)[] => Array.isArray(v) ? v.filter(n => num(n) !== null || (typeof n === 'string' && n !== '')) : []
 const one = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
 
 // The fetch's answer (hooks/units-fetch.sh), one tab-separated line each: `paths <Research lane worktree> <home>
@@ -574,8 +575,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       return {
         ...card(x), ...timesOf(x), closed: x.step === 'closed', split: splitRoot(x), notBuilt: splitNotBuilt(x), at: time(x.time), ...pricedOf(x), reviews: num(x.reviews) ?? 0, rounds: reviewsOf(x.rounds),
         issueOpen: t?.steps[5].state === 'failed' && (t.reason ?? '').startsWith('GitHub did not close the issue'), push: t ? t.steps[5].state : null, waits: t && t.at === null && t.label ? t.label : null, parent: parentOf(x),
-        followups: Array.isArray(x.followups) ? x.followups.filter((n: unknown): n is number => num(n) !== null) : [],
-        asked: Array.isArray(x.asked) ? x.asked.filter((n: unknown): n is number | string => num(n) !== null || (typeof n === 'string' && n !== '')) : [], pushed: typeof x.pushed === 'boolean' ? x.pushed : null,
+        followups: filedIds(x.followups),
+        asked: filedIds(x.asked), pushed: typeof x.pushed === 'boolean' ? x.pushed : null,
         metrics: metricsOf(x.metrics),
       }
     }),
@@ -597,6 +598,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), step: one(x.step), tag: x.kind === 'release' ? one(j.release?.tag) : '', sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
         coverage: one(x.coverage), suiteResult: one(x.suiteResult), closing: x.closing === true, suiteStarted: time(x.suiteStarted),
         reusedWhole: !!x.reused && typeof x.reused === 'object' && Array.isArray(x.reused.ran) && x.reused.ran.length === 0,
+        // relsuite writes the timeout list even when empty. relstart keeps no such list from a passed prep.
+        ownPass: x.suiteResult === 'passed' && Array.isArray(x.timedout),
         waited: !!x.notes && typeof x.notes === 'object' && typeof x.notes.card === 'string' && x.notes.card !== '',
         machine: x.machine && typeof x.machine === 'object' && (x.machine.kind === 'ssh' || x.machine.kind === 'devbox') && one(x.machine.name)
           ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,
@@ -925,17 +928,20 @@ export const timelineText = (s: TimelineStep): string => {
   return parts.join(' · ')
 }
 // Parts joined with " · " (or `sep`) and wrapped at the width, never cut: a later field must not fall off a narrow
-// terminal. A wrapped line is indented two more under the first. A part wider than a line is broken at its ", ", then at
+// terminal. A wrapped line is indented two more when it fits. A part wider than a line is broken at its ", ", then at
 // its spaces (joined by a space, as in the part); a word wider than a line is broken between characters (pieces).
 const wrapParts = (parts: string[], w: number, lead: string, sep = ' · ', style: Omit<Seg, 't'> = { d: true }): Line[] => {
   const out: Line[] = []
   let cur = ''
   const add = (p: string, join: string) => {
     const next = cur ? `${cur}${join}${p}` : `${lead}${p}`
-    if (cur && cols(next) > w) { out.push([{ ...style, t: cur }]); cur = `${lead}  ${p}` } else cur = next
+    if (cur && cols(next) > w) {
+      out.push([{ ...style, t: cur }])
+      cur = cols(`${lead}  ${p}`) <= w ? `${lead}  ${p}` : `${lead}${p}`
+    } else cur = next
   }
   for (const p of parts) {
-    if (cols(`${lead}  ${p}`) <= w) add(p, sep)
+    if (cols(`${lead}${p}`) <= w) add(p, sep)
     else p.split(', ').forEach((q, i, l) => pieces(i < l.length - 1 ? `${q},` : q, w - cols(lead) - 2).forEach((x, j) => add(x, i || j ? ' ' : sep)))
   }
   if (cur) out.push([{ ...style, t: cur }])

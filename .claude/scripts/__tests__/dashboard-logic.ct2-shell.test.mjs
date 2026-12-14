@@ -20,6 +20,10 @@ test('safe controls exclude stale retries, malformed recommendations and truthy 
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const PLAN = { id: '0123456789ab', planRev: 3, state: 'done' };
 
+test('Held cards without issues count in Held Intake instead of Ops', () => {
+  assert.deepEqual(plain(CT.dockCounts({ heldCards: 2 })), { all: 2, blocked: 0, asks: 0, held: 2, alerts: 0 });
+});
+
 test('Needs You counts both question sources and falls back to All when the selected filter is empty', () => {
   const counts = CT.dockCounts({ asks: 2, decisions: 1, pipeline: 1, opened: 2, farDeps: 1, engines: 1 });
   assert.deepEqual(plain(counts), { all: 8, blocked: 0, asks: 3, held: 3, alerts: 2 });
