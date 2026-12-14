@@ -145,7 +145,7 @@ splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {rea
   p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") '($s | fromjson) as $s
     | "# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\($d)\n\n# Its Done-when items\n"
     + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)") | join("\n") | if . == "" then "(none)" else . end)' <<<"$i")
-  p+=$(splitmockup "$parent" "$1" prompt) || return 1
+  p+=$(splitmockup "$parent" prompt)
   p+=$'\n\n# The files it names, as they are on main'
   while IFS= read -r f && [ "$n" -lt "$SPLIT_FILES" ]; do
     t=$(git -C "$MAIN" show "refs/heads/$BRANCH:${f#./}" 2>/dev/null) || continue
@@ -297,16 +297,14 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
 # prints shows that a slice's create was sent and GitHub may have saved it, though gh failed.
 SPLITSENT='conveyor: the slice was sent to GitHub'
 splitsent() { echo "$SPLITSENT"; }
-splitmockup() { # <parent number> <issue json> <prompt|stored>
-  local body
-  body=$(jq -r '.body // ""' <<<"$2") || return 1
-  if [ -f "$MOCKUPS/$1.html" ] || mockupref "$body" "$3"; then
-    if [ "$3" = prompt ]; then printf '\n\n%s' "$SPLITASKMOCKUP"
+splitmockup() { # <parent number> <prompt|stored>
+  if [ -f "$MOCKUPS/$1.html" ]; then
+    if [ "$2" = prompt ]; then printf '\n\n%s' "$SPLITASKMOCKUP"
     else printf 'Mockup: stored (inherited from #%s)\n\n' "$1"; fi
-  elif [ "$?" != 1 ]; then return 1; fi
+  fi
 }
-splitfrom() { # <parent number> <issue json>
-  splitmockup "$1" "$2" stored || return 1
+splitfrom() { # <parent number>
+  splitmockup "$1" stored
   fromtext "$1"
 }
 # The slices of a split, filed as follow-ups of <issue>: its priority, area and type labels and milestone, the follow-up
@@ -327,7 +325,7 @@ splitfrom() { # <parent number> <issue json>
 splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent's place in the pick order; 0: not> [<made json>]
   local n k i out num nums=() add open='' more=() body held w r=1 pa sa t lost from
   n=$(jq -r .number <<<"$2") && k=$(jq length <<<"$3") || { echo "the slices could not be read"; return 1; }
-  from=$(splitfrom "$n" "$2") || return 1
+  from=$(splitfrom "$n") || return 1
   mapfile -t more < <(jq -r --arg a "$AREA" --arg t "$TYPE" --argjson p "$PRIOS" '(.labels // [] | map(.name)
       | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique[] | "--label", .), (.milestone.title // empty | "--milestone", .)' <<<"$2")
   pa=$(jq -r --arg a "$AREA" '.labels // [] | map(.name | select(startswith($a))) | .[0] // empty' <<<"$2")
@@ -391,7 +389,7 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
 splitcards() { # <card> <issue json> <slices json> <unused: 1 or 0, as splitfile()> [<made json>]
   local n k i body held ids=() id x labels later=() from
   n=$(jq -r .number <<<"$2") && k=$(jq length <<<"$3") || { echo "the slices could not be read"; return 1; }
-  from=$(splitfrom "$n" "$2") || return 1
+  from=$(splitfrom "$n") || return 1
   held=$(jq -r --argjson n "$n" 'if .held | index($n) != null then "held" else "" end' <<<"$(ctl 2>/dev/null)") || held=''
   labels=$(jq -c --arg a "$AREA" --arg t "$TYPE" --arg f "$FOLLOWUP" --argjson p "$PRIOS" '(.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f]' <<<"$2") \
     || { echo "the labels of #$n could not be read"; return 1; }
@@ -619,7 +617,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   grown=1
   p=${GROWASK//'<files>'/$k}; p=${p//'<limit>'/$lim}
   p+=$'\n\n'$(jq -r '"# The issue: #\(.number) \(.title // "")\n\n\(.body // "")"' <<<"$4")
-  p+=$(splitmockup "${part:-$2}" "$4" prompt) || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
+  p+=$(splitmockup "${part:-$2}" prompt)
   p+=$'\n\n# The files of the change (lines added, lines removed)\n'$(git -C "$3" diff --cached --no-renames --numstat HEAD -- . ':!*.md')
   d=$(git -C "$3" diff --cached --no-renames HEAD -- . ':!*.md')
   p+=$'\n\n# The change\n'"${d:0:$GROW_DIFF}"; [ "${#d}" -le "$GROW_DIFF" ] || p+=$'\n(the rest of the change is left out)'

@@ -294,7 +294,7 @@ growpart() { # <card>
 # why and fails, the ones made before it taken out again (splitdrop(): when one stays, the exit is 2).
 growparts() { # <card> <parent issue> <part issue json> <slices json>
   local k i body held labels ids=() id x mockup
-  mockup=$(splitmockup "$2" "$3" stored) || { echo "the mockup reference of split part $1 could not be read"; return 1; }
+  mockup=$(splitmockup "$2" stored)
   k=$(jq length <<<"$4") || { echo "the slices could not be read"; return 1; }
   held=$(jq -r --arg c "$1" 'first(.cards[]? | select(.card == $c)) | if .held == true then "held" else "" end' "$TACARDS" 2>/dev/null) || held=''
   labels=$(jq -c --arg a "$AREA" --arg t "$TYPE" --arg f "$FOLLOWUP" --argjson p "$PRIOS" '(.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f]' <<<"$3") \

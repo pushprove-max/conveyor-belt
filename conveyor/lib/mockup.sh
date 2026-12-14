@@ -1,17 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
-. "$HERE/lib/issueform.sh" || return 1
-
-mockupref() { # <body> [stored: only a Mockup: stored line]
-  local u
-  u=$(unfenced 0 "" "$1" 0 2) || return 2
-  if grep -q '^No mockup:' <<<"$u"; then return 1; fi
-  if grep -Eq '^Mockup:[[:space:]]*stored' <<<"$u"; then return 0; fi
-  [ "${2:-}" != stored ] || return 1
-  if grep -q '^Mockup lines:' <<<"$u"; then return 0; fi
-  u=$(sed -E 's/[^[:space:]]*[<>$][^[:space:]]*//g' <<<"$u") || return 2
-  local path="(^|[[:space:](\"\`='])/[^/[:space:]][^[:space:]]*"
-  grep -Eq "(mockup[^[:space:]]*|reports/[^[:space:]]+|$path)\.(html|png)([^[:alnum:]_]|$)" <<<"$u"
-}
 
 # The approved mockup of a card's issue (issue 2036): the file `conveyor.sh mockup` stored (MOCKUPS/<issue>.html,
 # commands/mockup.sh), copied to <worktree>.mockup.html, beside the worktree so no `git add` takes it (tidy(),

@@ -9,14 +9,13 @@ t_splitmockup() {
   slices on "$(jq -c --arg p "$parity" '.slices[].doneWhen += [$p]' <<<"$SPLIT2")" "[$(big 7 | jq -c '.title = "Show cards"')]"
   fx_in 'i=$(jq -c ".[0]" "$STUB/issues.json")
     s=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$i") &&
-    splitprompt "$i" "$s" > "$STUB/plain" &&
-    j=$(jq -c ".body += \"\\nMockup: stored\"" <<<"$i") &&
+    j=$(jq -c ".body += \"\\nMockup: stored\\nSee mockup.png\"" <<<"$i") &&
     splitprompt "$j" "$s" > "$STUB/ref" &&
     splitcards c1-7 "$j" "$(jq -Rsc --argjson n 3 "$SPLITREAD | .slices" "$STUB/answer")" 1'
-  [ "$RC" = 0 ] && ! grep -q "Approved mockup" "$STUB/plain" && grep -qx "# Approved mockup" "$STUB/ref" \
-    || fail "split with a stored reference and a plain issue (exit $RC): $(cat "$T/$CASE/run.out")"
-  jq -e '.cards | length == 2 and all(.[]; .body | contains("Mockup: stored (inherited from #7)"))' "$ST/testactions/cards.json" >/dev/null \
-    || fail "local slices lost the stored reference"
+  [ "$RC" = 0 ] && [ -s "$STUB/ref" ] && ! grep -qx "# Approved mockup" "$STUB/ref" \
+    || fail "prose alone added mockup criteria (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.cards | length == 2 and all(.[]; .body | contains("Mockup: stored (inherited from #7)") | not)' "$ST/testactions/cards.json" >/dev/null \
+    || fail "local slices claimed a missing mockup"
   mkdir -p "$ST/mockups" && echo '<main>Cards</main>' > "$ST/mockups/7.html" || fail "store mockup"
   fx_in 'splitcheck c1-7 7'
   [ "$RC" = 1 ] && grep -qx '# Approved mockup' "$STUB/prompt" &&
