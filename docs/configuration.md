@@ -555,10 +555,9 @@ why. Each check adds up to 21 runs of each changed test file. A card that change
   withdrawn. Such an item names mutants or mutation and sets a level, as a percent, a score, a kill rate, `at least`
   a number, or all mutants. The build brief and the review brief list it under `Withdrawn`, and the Done-when check
   counts it as met with the reason `withdrawn: the rule Mutation checks is off`. An item that the card's
-  `## Owner decisions` section names is not withdrawn. A card with no item other than withdrawn items closes by
-  itself before its build step, with no session. Its reason is `every Done-when item asks for a mutation result, and
-  the rule Mutation checks is off`. A split part closed this way counts as done for its parent, and a GitHub issue is
-  closed with that reason as a comment.
+  `## Owner decisions` section names is not withdrawn. If Conveyor withdraws every item, it blocks the card before
+  the build and leaves the issue open. Turn on mutation checks with `conveyor.sh control rules mutwhen=test` and
+  retry the card, or close the issue.
 - `test`: the Test step runs the check after the card's selected tests pass. When a file scores under the minimum, the Test step fails. Its reason
   names the file, its score and each mutant that the file did not catch, as `source:line: before -> after`. The
   card's test fix round gets that reason. This costs one check in each Test step. With **Skip the Test step** on, the

@@ -448,11 +448,15 @@ greenclose() { # <card> <issue number> <worktree>
   clean "$3"
 }
 # The build, then the checks a bug card's change must pass before its review (or, on a retry with no build, those of
-# one of the Board's fix issues: land, review, merge: a kept patch merged three ways, resumeplan()). go: '', or the card ends: blocked, closed as already fixed on main, or closed before a build from nothing when the rule Mutation checks off withdraws each Done-when item (dwallgone(), goneclose(), lib/dwgone.sh).
+# one of the Board's fix issues: land, review, merge: a kept patch merged three ways, resumeplan()). go: '', or the card ends: blocked or closed as already fixed on main.
 # shellcheck disable=SC2034 # it declares no variable of its own: mk, as the rest, is card()'s, read in lib/cardland.sh
 cardbuild() {
   if [ -z "$br" ] && [ "$mode" != land ] && [ "$mode" != review ] && [ "$mode" != merge ]; then
-    more=''; { [ -n "$mode" ] && [ "$mode" != stale ]; } || ! dwallgone "$issue" || { if err=$(locked goneclose "$c" "$n"); then clean "$wt"; else block "$c" "$n" "$wt" "build: $err"; fi; return; }
+    if dwallgone "$issue"; then
+      block "$c" "$n" "$wt" "build: $GONECLOSE. Do you want to turn on mutation checks with \`conveyor.sh control rules mutwhen=test\` and retry, or close the issue?"
+      return
+    fi
+    more=''
     [ "$mode" != session ] || more=$'\n\n# This card resumes blocked card '"$from"$'\nThe staged change in this worktree is no leftover: it is the kept work of card '"$from"$', an earlier card of this issue, applied to main as it stands. That card was blocked: '"${was:0:600}"$'\nThat change is yours now: keep, change or drop each part of it. Start from it, not from nothing: finish what the issue asks, fix the findings carried over above, and leave alone what is already right. The checks at the end (the bug-card check too) judge the whole staged change as this card\'s, that card\'s tests included.'
     if [ "$mode" = port ]; then
       base=$(git rev-parse -q --verify "$(cat "$fromk/$from.base" 2>/dev/null)^{commit}" 2>/dev/null) && base="commit $base" || base='a commit that was not recorded'
