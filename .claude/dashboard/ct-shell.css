@@ -318,8 +318,6 @@ button, input { font: inherit; color: inherit; }
 .plan-canvas > .run-banner:first-child { margin-top: calc(-1 * var(--sp-3)); }
 .run-banner { padding: 11px 16px; border-radius: 10px; background: var(--info-bg); border: 1px solid var(--accent); gap: 10px; font-size: var(--fs-sm); }
 .plan-spinner { width: 15px; height: 15px; border-radius: 50%; border: 2.5px solid var(--border); border-top-color: var(--accent); flex: none; }
-@media (prefers-reduced-motion: no-preference) { .plan-spinner { animation: plan-spin .8s linear infinite; } }
-@keyframes plan-spin { to { transform: rotate(360deg); } }
 .plan-tools { gap: var(--sp-2); }
 .plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
 .plan-title { font-size: 1.05em; overflow-wrap: anywhere; }
@@ -367,7 +365,6 @@ button, input { font: inherit; color: inherit; }
   gap: 0;
   background: var(--surface); border: 2px dashed var(--accent); border-radius: 14px;
   padding: 20px 22px; box-shadow: var(--shadow); margin-bottom: 28px;
-  transition: background var(--motion), border-color var(--motion);
 }
 .composer-card.drag-over { background: var(--info-bg); border-style: solid; }
 .composer-head {
@@ -408,7 +405,6 @@ button, input { font: inherit; color: inherit; }
 .gh-item {
   text-align: left; padding: 10px 12px; border-radius: 9px; border: 1.5px solid var(--border);
   background: var(--bg); cursor: pointer; display: flex; flex-direction: column; gap: 4px;
-  transition: border-color var(--motion), background var(--motion);
 }
 .gh-item:hover { border-color: var(--accent); background: var(--surface); }
 .gh-item.selected { border-color: var(--ok-line); background: var(--ok-bg); }
@@ -503,7 +499,7 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
   position: relative; color: inherit; padding: 0; text-align: left;
   background: var(--surface); border: 2px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; cursor: pointer;
-  transition: border-color 140ms, box-shadow 140ms, transform 140ms;
+  transition: transform 140ms;
 }
 .opt-card:hover { transform: translateY(-1px); }
 .opt-card.chosen { border-color: var(--ok-line); box-shadow: 0 0 0 1px var(--ok-line), var(--shadow-lg); }
@@ -2955,7 +2951,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .ct .panel-head .drag, .ct .panel-tools .tool.size, .ct .panel-tools .move, .ct .panel-length { display: none; }
 /* The Needs you Action Dock (the mockup's M300-318, M977-989): 420px, Expand widens it (parts/ct-shell.js). */
 .action-dock { width: 420px; flex-shrink: 0; position: sticky; top: var(--ct-top-h); z-index: 38; max-height: calc(100vh - var(--ct-top-h));
-  display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); transition: width 180ms var(--ease); }
+  display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); }
 .action-dock.expanded { width: min(1080px, 68vw); }
 .needs-deck-canvas { width: 100%; max-width: 1080px; margin-inline: auto; overflow-y: auto; }
 .needs-deck-canvas .panel:has(.ops-item) { align-self: stretch; }
@@ -3018,7 +3014,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .dock-filters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .dock-filters[hidden] { display: none; }
 .dock-fbtn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border);
-  background: transparent; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; transition: background 120ms, color 120ms, border-color 120ms; }
+  background: transparent; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
 .dock-fbtn:hover { background: var(--surface-2); color: var(--text); }
 .dock-fbtn.active { background: var(--info-bg); border-color: var(--info); color: var(--info); }
 .dock-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }

@@ -37,7 +37,7 @@
 . "${BASH_SOURCE[0]%/*}/slices.sh" || return 1 # SPLITSIZE
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which a LIMIT CONFLICT finding is read through
 . "${BASH_SOURCE[0]%/*}/patternscan.sh" || return 1 # PSSTORE and PSSTOREONE, the patterns store's name and shape
-WILLCHECK_DAYS=30 WILLCHECK_TOP=5 WILLCHECK_MAX=2000
+WILLCHECK_DAYS=30 WILLCHECK_TOP=5 WILLCHECK_MAX=2400
 WILLCHECK_HEAD='# What the review will check'
 # Each kind and the start of the REVIEWT bullet that is its rule (a leading `<label>:` of the bullet is not repeated).
 WILLCHECK_RULES='{"test": "every test the change adds", "docs": "tests and words:", "behaviour": "behaviour:"}'

@@ -401,6 +401,7 @@ footer {
   </div>
   <div class="top-links">
     <a class="theme-btn" href="index.html">Board</a>
+    <a class="theme-btn" href="pulse.html">Open Pulse</a>
     <button type="button" id="theme-toggle" class="theme-btn" aria-label="Switch color theme">Switch theme</button>
   </div>
 </header>
@@ -415,14 +416,15 @@ footer {
       <li><a href="#commands">Slash commands</a></li>
       <li><a href="#daily-loop">The daily loop</a></li>
       <li><a href="#foreman">The Foreman session</a></li>
-      <li><a href="#board-and-units">The Board and /pulse</a></li>
+      <li><a href="#board-and-units">The Board and Pulse</a></li>
+      <li><a href="#plan">Planning work on the Board</a></li>
       <li><a href="#rules-lanes-and-limits">Rules, lanes and cost limits</a></li>
       <li><a href="#holds-and-approval">Holds and your approval</a></li>
       <li><a href="#reviews-and-judge">Reviews, the judge, declined findings and follow-ups</a></li>
       <li><a href="#self-heals-and-docs">The self-heals list and the docs list</a></li>
       <li><a href="#tests-in-detail">Tests in detail</a></li>
       <li><a href="#releases">Releases</a></li>
-      <li><a href="#blocked-cards">What to do when a card is blocked</a></li>
+      <li><a href="#blocked-cards">Needs you and blocked cards</a></li>
       <li><a href="#common-mistakes">Common mistakes and the rules added because of them</a></li>
     </ol>
   </nav>
@@ -677,23 +679,38 @@ footer {
     <h2 id="starting-the-foreman">Starting the Foreman</h2>
     <div class="note">
       <span class="callout-title">Setup does not start the Foreman</span>
-      <p>The initial setup command installs Conveyor and the Board, but it does not configure or start a Foreman session. Each project keeps its own Foreman. You set up the Foreman once in a project's main checkout and then claim the role in a Claude Code session there.</p>
+      <p>The initial setup command installs Conveyor and the Board, but it does not configure or start a Foreman session. Each project keeps its own Foreman in the main checkout. Conveyor supports four CLIs for the Foreman: <strong>Claude Code</strong> (<code>claude</code>), <strong>Codex</strong> (<code>codex</code>), <strong>OpenCode</strong> (<code>opencode</code>, v2) and <strong>Antigravity</strong> (<code>antigravity</code> / <code>agy</code>).</p>
     </div>
 
-    <p>Follow these steps to start a project's Foreman:</p>
+    <h3>Interactive sessions with setup --foreman</h3>
+    <p>Follow these steps to configure interactive Foreman hooks or plugins in a project's main checkout (not a worktree):</p>
     <ol>
-      <li>Open Claude Code in the project's main checkout (not a worktree) and set up the Foreman once.</li>
+      <li>Run <code>/conveyor-belt:setup --foreman</code> in Claude Code, or run <code>conveyor.sh setup --foreman</code> from a shell in the main checkout.</li>
     </ol>
     <pre><code>/conveyor-belt:setup --foreman</code></pre>
-    <p>This configures the Foreman hooks and sets <code>CLAUDE_CODE_PROMPT_CACHE_TTL</code> to <code>1h</code> in <code>.claude/settings.local.json</code> so the Foreman keeps a 1-hour prompt cache. If your session started with a 5-minute cache, restart Claude Code once to get the 1-hour cache.</p>
+    <p>Setup configures every installed Foreman CLI it finds:</p>
+    <ul>
+      <li><strong>Claude Code:</strong> installs the Foreman hooks and sets <code>CLAUDE_CODE_PROMPT_CACHE_TTL</code> to <code>1h</code> in <code>.claude/settings.local.json</code> so the Foreman keeps a 1-hour prompt cache. If your session started with a 5-minute cache, restart Claude Code once to get the 1-hour cache.</li>
+      <li><strong>Codex:</strong> adds five hooks to <code>$HOME/.codex/hooks.json</code> (or <code>$CODEX_HOME/hooks.json</code>) while keeping your other hooks.</li>
+      <li><strong>OpenCode v2:</strong> installs the plugin <code>$HOME/.config/opencode/plugins/conveyor-foreman.js</code> (respecting <code>XDG_CONFIG_HOME</code>).</li>
+      <li><strong>Antigravity (<code>agy</code>):</strong> adds the <code>conveyor</code> group to <code>$HOME/.gemini/config/hooks.json</code> while keeping your other groups.</li>
+    </ul>
     <ol start="2">
-      <li>In a Claude Code session in the main checkout, claim the Foreman role.</li>
+      <li>Claim the Foreman role in an interactive session in the main checkout. In Claude Code, run:</li>
     </ol>
     <pre><code>/conveyor-belt:foreman</code></pre>
-    <p>The session replies with <code>This session is now the Foreman:</code> and names itself <code>&lt;project&gt; - foreman</code>. It starts its background waiter and watchers, then opens the Board in your default browser at <code>https://localhost:&lt;port&gt;/</code> (starting the Board first if needed).</p>
+    <p>In Codex, OpenCode or Antigravity (or Claude Code without the slash command), say <code>take on the Foreman role</code> or <code>start your role</code> as your whole message. The session replies with <code>This session is now the Foreman:</code>, names itself <code>&lt;project&gt; - foreman</code>, starts its background waiter and watchers, and opens the Board at <code>https://localhost:&lt;port&gt;/</code> (starting the Board first if needed).</p>
 
     <p>The session keeps the Foreman role when you continue it, resume it, or run <code>/clear</code> inside it until you end it or another session takes over. To end the Foreman role in that session, run:</p>
     <pre><code>/conveyor-belt:foreman off</code></pre>
+
+    <h3>Terminal Foreman for any of the four CLIs</h3>
+    <p>You can also run a dedicated terminal Foreman directly from a shell in the main checkout with <code>--cli</code>:</p>
+    <pre><code>conveyor.sh foreman --cli claude
+conveyor.sh foreman --cli codex
+conveyor.sh foreman --cli opencode
+conveyor.sh foreman --cli antigravity</code></pre>
+    <p>Pass <code>--new</code> to start a fresh thread, session or conversation instead of resuming the previous one. Codex, OpenCode and Antigravity terminal Foremen run with private profiles and native tools disabled so they leave your regular profile and project hooks untouched. Leave the terminal open to receive lane messages and belt wakes.</p>
 
     <h2 id="commands">Slash commands</h2>
     <p>Conveyor provides six <code>/conveyor-belt</code> slash commands and the <code>/pulse</code> view inside Claude Code.</p>
@@ -716,7 +733,7 @@ footer {
           <tr>
             <td><pre><code>/conveyor-belt:setup --foreman</code></pre></td>
             <td>Main checkout</td>
-            <td>Runs setup and configures the Foreman hooks and 1-hour prompt cache.</td>
+            <td>Runs setup and configures interactive Foreman hooks or plugins for Claude Code (with the 1-hour prompt cache), Codex, OpenCode v2 and Antigravity.</td>
           </tr>
           <tr>
             <td><pre><code>/conveyor-belt:setup --survey</code></pre></td>
@@ -823,11 +840,15 @@ footer {
     <pre><code>conveyor.sh lane fast land</code></pre>
     <pre><code>conveyor.sh lane fast reset</code></pre>
 
+    <p>In a Fast lane worktree (and in a marked Foreman session), stage only the files you changed with <code>git add -- &lt;file1&gt; &lt;file2&gt;</code>, then run <code>git commit</code>. Conveyor's Git guard blocks blanket-staging commands such as <code>git add .</code>, <code>git stage -A</code> and <code>git commit -am</code> so someone else's edits cannot slip into your commit.</p>
+
     <p>For read-only investigation with no network access, create a Research lane:</p>
     <pre><code>conveyor.sh lane research create</code></pre>
 
+    <p>On the Board's <strong>Lanes</strong> view (under Live Floor), each lane card shows commits ahead of <code>main</code>, uncommitted files, copyable lane commands and its latest session activity detected across all four CLIs: <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>OpenCode</strong> and <strong>Antigravity</strong>.</p>
+
     <h2 id="foreman">The Foreman session</h2>
-    <p>Each project keeps its own Foreman: a long-running Claude Code session in that project's main checkout. Its watchers monitor the belt in the background and wake the Foreman only when something needs attention.</p>
+    <p>Each project keeps its own Foreman: a long-running session in that project's main checkout (Claude Code by default, or Codex, OpenCode v2 or Antigravity). Its watchers monitor the belt in the background and wake the Foreman only when something needs attention.</p>
 
     <h3>What wakes the Foreman</h3>
     <ul>
@@ -838,10 +859,17 @@ footer {
       <li><code>gh</code> loses sign-in or GitHub fails to answer for three polls in a row.</li>
     </ul>
 
-    <p>Ordinary step moves (such as Build to Review) do not wake the Foreman. While the Foreman is idle, its waiter sends a short keepalive turn every 50 minutes (up to 10 times) so the 1-hour prompt cache stays warm. If a keepalive misses the cache, keepalives pause until you talk to the Foreman again.</p>
+    <p>Ordinary step moves (such as Build to Review) do not wake the Foreman. While an interactive Claude Code Foreman is idle, its waiter sends a short keepalive turn every 50 minutes (up to 10 times) so the 1-hour prompt cache stays warm. If a keepalive misses the cache, keepalives pause until you talk to the Foreman again. The waiter also pauses keepalive turns when the Foreman's Claude subscription reaches <strong>90%</strong> of either its weekly or 5-hour limit, checking saved readings once a minute without making extra Claude calls and logging the pause in <code>keepalive.log</code>. Skipped turns do not count toward the 10-turn limit, and keepalives resume after a reset or lower reading. Set <code>foreman.keepaliveMaxPct</code> in the host file to change that ceiling. API and proxy sessions skip this check.</p>
+
+    <h3>Idle wake delivery and desktop notifications</h3>
+    <ul>
+      <li><strong>In Orca:</strong> when <code>ORCA_CLI_COMMAND</code> points to an executable, Conveyor delivers wakes to an idle Codex, OpenCode or Antigravity session through <code>ORCA_AGENT_SESSION_ID</code> (or <code>ORCA_TERMINAL_HANDLE</code> when the session ID is empty). If three attempts fail, Conveyor queues the wake for your next prompt and pauses Orca sends until the wake is delivered.</li>
+      <li><strong>Outside Orca:</strong> Conveyor wakes an idle Codex thread with <code>codex queue --resume</code>, an idle OpenCode session through its plugin listener, and an idle Antigravity session with <code>agy --conversation &lt;id&gt; --print</code>. While a turn or picker is active, or after three failed sends, the wake waits for the turn to end or for your next prompt.</li>
+      <li><strong>Desktop notifications:</strong> whenever the background waiter queues a wake for your next prompt, Conveyor shows a desktop notification on macOS or on Linux with <code>notify-send</code>. It displays up to 160 characters of the first non-empty line of the newest wake, at most once a minute. You can turn off desktop notifications before starting the Foreman.</li>
+    </ul>
 
     <h3>Checking whether the Foreman is listening</h3>
-    <p>In <code>/pulse</code> and its side pane, check the Foreman line under the header (and open <strong>Projects &amp; Foremen</strong> on the Board's <strong>Telemetry</strong> to see every project's Foreman together). Green <strong>Foreman listening</strong> means this session holds the role and its waiter and four watchers (<code>conveyor</code>, <code>limit</code>, <code>alerts</code>, <code>idle</code>) are running. Amber <strong>Foreman not listening</strong> prints the reason, such as <code>not the Foreman session</code>, <code>waiter starting again</code>, <code>waiter down</code> or <code>watcher down</code>. Sending a message to the Foreman restarts a stopped waiter automatically. Check <code>waiter.log</code> and <code>conveyor-polls.log</code> in the Foreman folder when a wake arrives late.</p>
+    <p>In <code>/pulse</code>, the Pulse web pane and the Board's <strong>Projects &amp; Foremen</strong> view (under <strong>Telemetry</strong>), check the Foreman state line. Green <strong>Foreman listening</strong> means a session holds the role and its waiter and watchers (<code>conveyor</code>, <code>limit</code>, <code>alerts</code>, and <code>idle</code> on Claude Code) are running. Amber <strong>Foreman not listening</strong> prints the reason, such as <code>not the Foreman session</code>, <code>waiter starting again</code>, <code>waiter down</code> or <code>watcher down</code>. Sending a message to the Foreman restarts a stopped waiter automatically. Check <code>waiter.log</code> and <code>conveyor-polls.log</code> in the Foreman folder when a wake arrives late.</p>
 
     <h3>"Foreman has it" notes and Foreman files</h3>
     <p>When the Foreman starts investigating or fixing a blocked card, it writes a short note on that card. That moves the card out of <strong>NEEDS YOU</strong> and into <strong>FOREMAN HAS IT</strong> on both <code>/pulse</code> and the Board so you know it is already handled. When the Foreman needs your answer to a picker question, it marks the note with <code>--ask</code> so the card stays in Needs you with <code>Waits for your answer:</code>. Notes clear automatically when the card moves or within 5 minutes if the Foreman session ends.</p>
@@ -925,8 +953,8 @@ footer {
       </table>
     </div>
 
-    <h2 id="board-and-units">The Board and /pulse</h2>
-    <p>Conveyor gives you two live views of every project running on your machine: a local web page called the Board and a terminal view called <code>/pulse</code> inside Claude Code.</p>
+    <h2 id="board-and-units">The Board and Pulse</h2>
+    <p>Conveyor gives you three live views of every project running on your machine: the full local web page called the Board, the narrow <strong>Pulse</strong> web pane (<code>/pulse</code>) that sits beside any CLI, and the terminal <code>/pulse</code> view inside Claude Code.</p>
 
     <h3>Opening, navigating and pausing projects on the Board</h3>
     <p>The Board runs locally over HTTPS at <code>https://localhost:&lt;port&gt;/</code>. By default, <strong>No login on this device</strong> is On, so opening it from localhost on your computer logs you in immediately with no password. When you start a Claude Code session in a Conveyor project, the Board opens automatically once per session unless you turn <strong>Open at start</strong> Off in <strong>Preferences</strong>.</p>
@@ -953,7 +981,7 @@ footer {
     </ul>
 
     <h3>The destinations and their views</h3>
-    <p>Each destination of the top strip has views. The ribbon under the tiles shows them. The <strong>Needs you</strong> panel is not in a view: it is in the <strong>Needs you</strong> dock on every view.</p>
+    <p>The top strip has nine destinations, matching keyboard shortcuts <span class="kbd">1</span> to <span class="kbd">9</span>. Each destination has views in the ribbon under the tiles. The <strong>Needs you</strong> Command Deck stays in the right-hand dock on every view.</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -964,35 +992,39 @@ footer {
         </thead>
         <tbody>
           <tr>
-            <td><strong>Live Floor</strong></td>
-            <td><strong>On the Belt</strong> shows <strong>Pause and stop</strong> and <strong>On the belt</strong>. Pick <strong>List</strong> for a row for each card, or <strong>Stages</strong> for a column for each step. Each card shows its lane tag, steps, model and effort, and cost. <strong>Inspect</strong> opens the Card Inspector at the right of the page. In its <strong>Steps &amp; Timeline</strong>, each step that ran a model has up to three pills: the model, coloured by the CLI that ran it (orange for Claude Code, magenta for Codex, blue for Gemini, grey for another), the effort (grey for low, light blue for medium, amber for high, red for xhigh and max) and the step's cost (<code>$0.94 so far</code> for the running step). A step with no known cost has no cost pill. The line above the steps ends with the card's total cost, with "so far" while the card is in flight (a landed card waiting for Push too). <strong>Stop, keep work</strong> and <strong>Start over</strong> act on the second press. <strong>Push &amp; Checks</strong> shows <strong>Push and tests</strong> (<strong>Push landed</strong>, <strong>Push now</strong>, <strong>Run full test suite</strong>, <strong>Merge PR</strong> and the live push log). Its <strong>Full test suite</strong> line shows the newest whole-suite run of either starter, a release or <strong>Run full test suite</strong>, and under it the closed fold <strong>Earlier runs (N) ›</strong> lists up to 9 older runs, a row each with its chip, commit, starter, done and failed counts, time and age. The other views are <strong>Release</strong>, <strong>Landed Today</strong> (commits, rollout lines, <strong>File on GitHub</strong>), <strong>Declined Findings</strong> and <strong>Lanes</strong>.</td>
+            <td><strong>Live Floor</strong> (<span class="kbd">1</span>)</td>
+            <td><strong>On the Belt</strong> shows <strong>Pause and stop</strong> and <strong>On the belt</strong>. Pick <strong>List</strong> for a row for each card, or <strong>Stages</strong> for a column for each step. Each card shows its lane tag, steps, model and effort, and cost. <strong>Inspect</strong> opens the Card Inspector at the right of the page. In its <strong>Steps &amp; Timeline</strong>, each step that ran a model has up to three pills: the model, coloured by the CLI that ran it (orange for Claude Code, magenta for Codex, blue for Gemini, grey for another), the effort (grey for low, light blue for medium, amber for high, red for xhigh and max) and the step's cost (<code>$0.94 so far</code> for the running step). A step with no known cost has no cost pill. The line above the steps ends with the card's total cost, with "so far" while the card is in flight (a landed card waiting for Push too). <strong>Stop, keep work</strong> and <strong>Start over</strong> act on the second press. <strong>Push &amp; Checks</strong> shows <strong>Push and tests</strong> (<strong>Push landed</strong>, <strong>Push now</strong>, <strong>Run full test suite</strong>, <strong>Merge PR</strong> and the live push log). Its <strong>Full test suite</strong> line shows the newest whole-suite run of either starter, a release or <strong>Run full test suite</strong>, and under it the closed fold <strong>Earlier runs (N) ›</strong> lists up to 9 older runs, a row each with its chip, commit, starter, done and failed counts, time and age. The other views are <strong>Release</strong>, <strong>Landed Today</strong> (commits, rollout lines, <strong>File on GitHub</strong>), <strong>Declined Findings</strong> and <strong>Lanes</strong> (commits ahead, uncommitted files, copyable commands, and 4-CLI session activity across Claude Code, Codex, OpenCode and Antigravity).</td>
           </tr>
           <tr>
-            <td><strong>Queue</strong></td>
+            <td><strong>Queue</strong> (<span class="kbd">2</span>)</td>
             <td><strong>Held &amp; Queued</strong> shows <strong>Held and queued issues</strong> (drag ordering, <strong>Start now</strong>, <strong>Select</strong>, the <strong>Depends on…</strong> editor). <strong>All Open Issues</strong> lists every open issue. <strong>Umbrellas</strong> shows each umbrella issue with the progress of its parts. <strong>Queue Forecast</strong> shows <strong>Queue forecast</strong>.</td>
           </tr>
           <tr>
-            <td><strong>Telemetry</strong></td>
-            <td><strong>Health Status</strong>, <strong>Performance (8 charts)</strong> and <strong>Machine Tuning</strong> show the three parts of the <strong>Health</strong> panel. <strong>Health Status</strong> has the system checks, Flaky tests, Plugin problems, Lint check, Test times, Records set aside and Work now. <strong>Performance (8 charts)</strong> has live and recent readings of the machine. <strong>Metrics &amp; Projections</strong> shows <strong>Metrics</strong>. <strong>Cost &amp; Judge Replay</strong> shows <strong>Cost</strong> (spend by card group, Judge replay). <strong>Projects &amp; Foremen</strong> shows every project and every Foreman.</td>
-          </tr>
-          <tr>
-            <td><strong>3D View</strong></td>
+            <td><strong>3D View</strong> (<span class="kbd">3</span>)</td>
             <td>Draws the belt as a live 3D factory floor. Cards travel across Build, Review, Fix, Test, Land and Push tracks, with blocked cards and pending approvals in red below. Click any card to inspect its steps, review rounds, reason and cost.</td>
           </tr>
           <tr>
-            <td><strong>Rules</strong></td>
+            <td><strong>Plan</strong> (<span class="kbd">4</span>)</td>
+            <td>Interactive planning workspace for turning a brief or an open GitHub issue into settled visual decisions, a plan document and 1 to 40 held GitHub issues. Includes <strong>All Plans</strong> (Active, Archived and Trash), <strong>New Idea</strong> and <strong>Load GitHub Issue</strong>, <strong>Decisions</strong> (sandboxed option previews A to H and comparison tables), <strong>Plan</strong> (inline <strong>Modify plan</strong> chat, manual draft edit, synthesized mockups, auto-preflight and filing) and the slide-over <strong>Review with Another Model</strong> drawer. See <a href="#plan">Planning work on the Board</a>.</td>
+          </tr>
+          <tr>
+            <td><strong>Rules</strong> (<span class="kbd">5</span>)</td>
             <td>Holds everything you configure once, in six views. <strong>All projects</strong> holds the settings for every project this machine runs, such as the all-projects daily dollar limit. <strong>Rules (7 groups)</strong> holds the <strong>Rules</strong> panel across seven groups (<strong>Queue &amp; intake</strong>, <strong>Models &amp; AI</strong>, <strong>Belt &amp; lanes</strong>, <strong>Testing &amp; checks</strong>, <strong>Landing &amp; push</strong>, <strong>Spend &amp; limits</strong>, <strong>Automation &amp; Foreman</strong>). The other views are <strong>Lanes</strong>, <strong>Presets</strong> (save, diff, apply, export, import and undo rule sets), <strong>Setup Wizard</strong> (the initial repository setup) and <strong>Model Prices</strong> (built-in prices, custom overrides, aliases and added models).</td>
           </tr>
           <tr>
-            <td><strong>Tests</strong></td>
-            <td><strong>File Explorer</strong> shows the figures and the table of test files: CPU and clock times per test file against its median, status filter chips, and the Judge, Optimize and fix actions. <strong>Commit Patterns</strong> shows the Commit patterns box. <strong>Diff Scan</strong> shows what changed since the latest release. Its warnings do not stop a release: file a fix card for the real ones and dismiss the false ones. Check the real ones and click <strong>File a fix card</strong> twice to file one card for them; a warning in a card shows "in card &lt;card&gt;". <strong>Dismiss</strong> marks one a false hit, with a reason, and <strong>Keep</strong> under "N dismissed ›" brings it back. <strong>Test Map &amp; Suite Speed</strong> shows the Test map and the Suite speed box. <strong>Edits, Removed &amp; Actions</strong> shows Test edits by cards, Removed by Optimize and Recent actions. <strong>Test Settings &amp; Auto-file</strong> shows the <strong>Test settings</strong> panel.</td>
+            <td><strong>Tests</strong> (<span class="kbd">6</span>)</td>
+            <td><strong>File Explorer</strong> shows the figures and the table of test files: CPU and clock times per test file against its median, status filter chips, and the Judge, Optimize and fix actions. <strong>Commit Patterns</strong> shows the Commit patterns box. <strong>Diff Scan</strong> shows what changed since the latest release. Its warnings do not stop a release: file a fix card for the real ones and dismiss the false ones. Check the real ones and click <strong>File a fix card</strong> twice to file one card for them, where a warning in a card shows "in card &lt;card&gt;". <strong>Dismiss</strong> marks one a false hit, with a reason, and <strong>Keep</strong> under "N dismissed ›" brings it back. <strong>Test Map &amp; Suite Speed</strong> shows the Test map and the Suite speed box. <strong>Edits, Removed &amp; Actions</strong> shows Test edits by cards, Removed by Optimize and Recent actions. <strong>Suite Reset</strong> helps you move a large test suite to the Card Spine and Release Tier using <code>.conveyor/tests-reset.plan.json</code>, with report tiles, past-bug replay results, per-file Spine/Keep/Remove switches, <strong>Save plan</strong> and <strong>Review and apply</strong>. <strong>Test Settings &amp; Auto-file</strong> shows the <strong>Test settings</strong> panel.</td>
           </tr>
           <tr>
-            <td><strong>Self-heals</strong></td>
-            <td>Shows non-harm review findings grouped by area with expiry countdown rings, kind filters, a detail panel and Dropped entries. Each row of <strong>Moved up to harm</strong> shows its card's state (in flight, queued, blocked or no record); a blocked card or one with no record gets <strong>Queue again</strong> (<code>conveyor.sh heals harm --again</code>, on a second click). A Real bug row, and its detail panel, has <strong>Queue harm card</strong> (<code>conveyor.sh heals harm</code>, on a second click); with only Real bug rows checked, the selection bar reads <strong>Queue N harm cards</strong>. Two sub-tabs sit under its title: <strong>Self-heals list (N)</strong>, with the tiles, search, chips, rows and detail panel, and <strong>Docs (N)</strong>, with the Docs list alone; the address keeps the sub-tab as <code>list=docs</code>. On <strong>Docs</strong>, each row has a check box and each area head one that checks all rows of its area; with rows checked, a bar shows <strong>File docs sweep card</strong>, for the checked entries only, and <strong>Clear</strong>. It also holds the batch sheet for filing combined batch or docs sweep cards, <strong>Check which are fixed</strong> and <strong>Fix comments with Haiku</strong>.</td>
+            <td><strong>Self-heals</strong> (<span class="kbd">7</span>)</td>
+            <td>Shows non-harm review findings grouped by area with expiry countdown rings, kind filters, a detail panel and Dropped entries. Each row of <strong>Moved up to harm</strong> shows its card's state (in flight, queued, blocked or no record). A blocked card or one with no record gets <strong>Queue again</strong> (<code>conveyor.sh heals harm --again</code>, on a second click). A Real bug row, and its detail panel, has <strong>Queue harm card</strong> (<code>conveyor.sh heals harm</code>, on a second click). With only Real bug rows checked, the selection bar reads <strong>Queue N harm cards</strong>. Two sub-tabs sit under its title: <strong>Self-heals list (N)</strong>, with the tiles, search, chips, rows and detail panel, and <strong>Docs (N)</strong>, with the Docs list alone (the address keeps the sub-tab as <code>list=docs</code>). On <strong>Docs</strong>, each row has a check box and each area head one that checks all rows of its area. With rows checked, a bar shows <strong>File docs sweep card</strong>, for the checked entries only, and <strong>Clear</strong>. It also holds the batch sheet for filing combined batch or docs sweep cards, <strong>Check which are fixed</strong> and <strong>Fix comments with Haiku</strong>.</td>
           </tr>
           <tr>
-            <td><strong>Benchmarks</strong></td>
+            <td><strong>Telemetry</strong> (<span class="kbd">8</span>)</td>
+            <td><strong>Health Status</strong>, <strong>Performance (8 charts)</strong> and <strong>Machine Tuning</strong> show the three parts of the <strong>Health</strong> panel. <strong>Health Status</strong> has the system checks, Flaky tests, Plugin problems, Lint check, Test times, Records set aside and Work now. <strong>Performance (8 charts)</strong> has live and recent readings of the machine. <strong>Metrics &amp; Projections</strong> shows <strong>Metrics</strong> (including <strong>Five-hour guard windows</strong>). <strong>Cost &amp; Judge Replay</strong> shows <strong>Cost</strong> (spend by card group, Judge replay). <strong>Projects &amp; Foremen</strong> shows every project and every Foreman.</td>
+          </tr>
+          <tr>
+            <td><strong>Benchmarks</strong> (<span class="kbd">9</span>)</td>
             <td>Runs and compares SWE-bench Verified evaluations across arms and Conveyor versions. Its seven sub-pages are <strong>Scoreboard</strong>, <strong>Versions &amp; Drift</strong> (including <strong>Drift watch</strong> on your own cards), <strong>Compare</strong>, <strong>Live Run</strong>, <strong>Task</strong>, <strong>Task Map</strong> and <strong>Plan a Run</strong>.</td>
           </tr>
         </tbody>
@@ -1001,26 +1033,36 @@ footer {
 
     <h3>The top strip, the Needs you dock and the command palette</h3>
     <ul>
-      <li>The top strip has nine destinations: <strong>Live Floor</strong>, <strong>Queue</strong>, <strong>3D View</strong>, <strong>Plan</strong>, <strong>Rules</strong>, <strong>Tests</strong>, <strong>Self-heals</strong>, <strong>Telemetry</strong> and <strong>Benchmarks</strong>. Press <span class="kbd">1</span> to <span class="kbd">9</span> to open them. A badge counts what to look at there: on <strong>Live Floor</strong>, the projects that are not running (and one more while the machine is paused); on <strong>Tests</strong>, the flaky or slower test files; on <strong>Self-heals</strong>, the entries on its list; on <strong>Telemetry</strong>, the Health checks that show a fault or a warning; on <strong>Rules</strong>, what the Rules panels say needs you.</li>
+      <li>The top strip has nine destinations: <strong>Live Floor</strong>, <strong>Queue</strong>, <strong>3D View</strong>, <strong>Plan</strong>, <strong>Rules</strong>, <strong>Tests</strong>, <strong>Self-heals</strong>, <strong>Telemetry</strong> and <strong>Benchmarks</strong>. Press <span class="kbd">1</span> to <span class="kbd">9</span> to open them. A badge counts what to look at there: on <strong>Live Floor</strong>, the projects that are not running (and one more while the machine is paused), on <strong>Tests</strong>, the flaky or slower test files, on <strong>Self-heals</strong>, the entries on its list, on <strong>Telemetry</strong>, the Health checks that show a fault or a warning, and on <strong>Rules</strong>, what the Rules panels say needs you.</li>
       <li>The ribbon under the tiles holds the views of the destination, each with its count where it has one. The address keeps the destination and its view, so a reload or a link opens the same view.</li>
       <li><strong>Show</strong> filters the whole page to one project. <strong>Machine Pulse</strong> shows the machine's state, the slots in use and today's cost. Click it for <strong>Pause all projects</strong>, a <strong>Pause</strong> or <strong>Resume</strong> for each project, the all-projects daily dollar limit (<strong>Manage limit</strong>), <strong>Weekly Claude limit used (primary)</strong> and <strong>Restart feed</strong>. <strong>Restart feed</strong> asks for a second click.</li>
+      <li><strong>Open Pulse</strong> (the side-pane icon between <strong>Preferences</strong> and <strong>Keys</strong> on desktop) opens the narrow <strong>Pulse</strong> web pane (<code>/pulse</code> or <code>/pulse.html</code>) in a new browser tab so you can keep Conveyor beside any CLI.</li>
       <li>With <strong>Show</strong> at all projects, the steering bar picks the project of the panels that hold one project. The rest of the page still shows every project. <strong>Filter whole Board to</strong> sets <strong>Show</strong> to it.</li>
       <li>The alert strip under the top strip shows while the machine is paused, while the all-projects daily dollar limit holds the picks, while the page reads its data with no live feed (<strong>Polling</strong>) or has a feed fault, and when a new version waits for a reload. Click <strong>Reload</strong> to load the new version.</li>
       <li><strong>Preferences</strong> holds the theme, the density, the time, the date and <strong>Open at start</strong>. The panels have a fixed layout.</li>
       <li>A card's screenshots show as Before and After pairs: name the files <code>&lt;name&gt;.before.&lt;ext&gt;</code> and <code>&lt;name&gt;.after.&lt;ext&gt;</code>, or put them in the folders <code>before/</code> and <code>after/</code> with the same name. Click <strong>Compare</strong> or one of the two images to open the pair in a large view, with <strong>Side by side</strong> and <strong>Curtain slider</strong>.</li>
       <li><strong>Needs you</strong> counts what needs you in the project that <strong>Show</strong> filters to, or in every project when <strong>Show</strong> is at all projects.</li>
-      <li>The <strong>Needs you</strong> dock on the right of each view holds the Needs you panel. It is open when the page opens. Its sections (<strong>Issues from others</strong>, <strong>Active Asks</strong>, <strong>Open Decisions</strong>, <strong>Approve visible change</strong>, <strong>Approve before build</strong>, <strong>Blocked cards</strong>, <strong>Pipeline changes held for you</strong> and <strong>System &amp; Queue Alerts</strong>) each show their count. Its head shows the project that <strong>Show</strong> filters to. <strong>Expand</strong> makes it wider and <strong>Compact</strong> makes it narrow again. <strong>Close</strong>, the <strong>Needs you</strong> button, the <strong>Needs you</strong> tile and <span class="kbd">n</span> hide it and show it again. Its filters (<strong>All</strong>, <strong>Asks &amp; Decisions</strong>, <strong>Approvals</strong>, <strong>Blocked</strong>, <strong>External</strong> and <strong>Alerts</strong>) show the groups of one kind, each with its count.</li>
+      <li>The <strong>Needs you</strong> dock on the right of each view holds the <strong>Needs You Command Deck</strong>. It opens by default (pass <code>?dock=closed</code> to start closed, or <code>?dock=open</code> to start open). Its sticky five-tab bar filters items into <strong>All</strong>, <strong>Blocked</strong>, <strong>Questions</strong>, <strong>Ops &amp; Deps</strong> and <strong>Held Intake</strong>, with a green <strong>Safe Recommended</strong> batch bar at the top and an <strong>Autopilot</strong> button that opens the slide-over <strong>Autopilot Log &amp; Rulings</strong> drawer. <strong>Expand</strong> makes the dock wider, <strong>Compact</strong> makes it narrow again, and <strong>Close</strong>, the <strong>Needs you</strong> button, the <strong>Needs you</strong> tile or <span class="kbd">n</span> hides and shows it. Opening <strong>Plan</strong> closes the dock automatically and restores its state when you leave. See <a href="#blocked-cards">Needs you and blocked cards</a> for the full walkthrough.</li>
       <li>Press <span class="kbd">⌘K</span> or <span class="kbd">Ctrl+K</span> for the command palette: type a few words to find a view, such as <strong>Tests › Diff Scan</strong> or <strong>Rules › Lanes</strong>, a card on the belt by its # number or title, a Rules group, such as <strong>Rule Group: Belt &amp; lanes</strong>, or an action, such as the theme. Use <span class="kbd">↑</span> and <span class="kbd">↓</span> to move, and <span class="kbd">↵</span> to open. The <strong>Keyboard shortcuts</strong> button and <span class="kbd">?</span> list the keys. <span class="kbd">t</span> changes the theme and <span class="kbd">d</span> the density.</li>
       <li><strong>Account</strong> opens <strong>Account &amp; Security</strong>. <strong>Your account</strong> holds your details, <strong>Log out</strong>, your trusted devices, the authenticator codes and <strong>Change password</strong>. With the codes on, <strong>Re-enroll authenticator</strong> starts a new setup, on a second click. Your codes in use work until the new setup is verified, and <strong>Cancel</strong> keeps them. An admin also has <strong>Users (Admin)</strong> and <strong>No login on this device</strong>. On the machine the Board runs on, with no login, <strong>Users</strong> comes first. A change to another user, such as <strong>Reset password</strong> or the <strong>Revoke</strong> of one of their devices, needs a second click. A new setup link shows under <strong>Add user</strong> and under its user until the user sets a password with it, or until a newer link for that user replaces it. The last admin has no <strong>Make member</strong> and no <strong>Remove</strong>. The first click that turns <strong>No login on this device</strong> off puts the switch back on and shows a warning: click it again to turn it off.</li>
       <li>One popover, modal or drawer shows at a time. While a modal or a drawer is open, <span class="kbd">Tab</span> stays in it and the keys of the page do nothing. <span class="kbd">Esc</span> closes it, and the focus goes back to the button that opened it.</li>
-      <li>On a phone, <strong>Menu</strong> holds the command palette, <strong>Account and security</strong>, <strong>Preferences</strong>, the keys, the user guide, and <strong>Restart feed</strong> during a feed fault. Menu stays open for the second click of the restart.</li>
+      <li>On a tablet or a phone (1100 pixels wide or less), <strong>Menu</strong> holds the command palette, <strong>Account and security</strong>, <strong>Preferences</strong>, <strong>Open Pulse</strong>, the keys, the user guide, and <strong>Restart feed</strong> during a feed fault. Menu stays open for the second click of the restart.</li>
     </ul>
 
     <h3>Metrics on Telemetry and Queue forecast on Queue</h3>
     <p>The <strong>Metrics</strong> panel tracks pace, spend, cycle time and review quality across two tabs: <strong>7 days</strong> (shown first: today and the previous 6 days, by day) and <strong>24 hours</strong> (the current hour and the previous 23 hours, by hour). Every rate is per running hour, meaning a clock hour where a step ran or a card landed. Idle hours show grey in the trend charts and hourly grid.</p>
-    <p>Metrics shows six rate tiles compared against the previous period, including <strong>Passed first review</strong> (which counts <code>GO</code>, plus <code>NO-GO</code> when the judge accepted no finding). Two trend charts plot cards landed and cost per running hour. Below them come <strong>Cost by step</strong>, <strong>Time in each step, per landed card</strong>, <strong>Per landed card, by model</strong>, <strong>By project</strong>, <strong>Reviews to land</strong>, <strong>Quality and rework</strong>, and the <strong>Slots in use today, by hour</strong> grid. <strong>Projection</strong> uses the last 24 hours' rates to estimate when the queue empties, the day's spend at midnight, the weekly Claude limit at reset, and cards before reset, with a chart of weekly limit use since the last reset. <strong>Most costly cards in the period</strong>, <strong>All numbers</strong> and <strong>Recent cards</strong> follow. A <code>~</code> before dollars marks an estimate.</p>
+    <p>Metrics shows six rate tiles compared against the previous period, including <strong>Passed first review</strong> (which counts <code>GO</code>, plus <code>NO-GO</code> when the judge accepted no finding). Two trend charts plot cards landed and cost per running hour. Below them come <strong>Cost by step</strong>, <strong>Time in each step, per landed card</strong>, <strong>Per landed card, by model</strong>, <strong>By project</strong>, <strong>Reviews to land</strong>, <strong>Quality and rework</strong>, and the <strong>Slots in use today, by hour</strong> grid. <strong>Projection</strong> uses the last 24 hours' rates to estimate when the queue empties, the day's spend at midnight, the weekly Claude limit at reset, and cards before reset, with a chart of weekly limit use since the last reset. The Board keeps 30 days of weekly readings in <code>limit-history.jsonl</code> and five-hour readings in <code>limit-5h-history.jsonl</code>. Both tabs also show <strong>Five-hour guard windows</strong> (when window records exist), listing the last 20 five-hour windows with the account, reset time, highest five-hour and weekly readings, estimated <strong>Guard wait</strong> time on hold, <strong>Holds</strong> started in that window, and <strong>Cold cache</strong> keep-warm misses. <strong>Most costly cards in the period</strong>, <strong>All numbers</strong> and <strong>Recent cards</strong> follow. A <code>~</code> before dollars marks an estimate.</p>
 
     <p>The <strong>Queue forecast</strong> panel starts closed to its heading on Queue and shows one project at a time. Open it to see counts of work <strong>ready to build</strong>, <strong>waiting on another card</strong>, held and skipped, counting both GitHub issues and queued cards with no GitHub issue. <strong>Builds next, in this order</strong> lists ready cards in pick order with ready chips, plus the queue's dollar forecast and any weekly-limit warning. Click <strong>waiting on another card</strong> to inspect dependencies (such as <code>waits on #12 (testing), #13 (landed)</code>). Turn <strong>Wait for the issues it depends on</strong> Off there to reveal <strong>Queue anyway</strong> on waiting cards. <strong>Skipped</strong> lists each skipped card with the rule that skipped it.</p>
+
+    <h3 id="pulse-pane">Pulse web pane (/pulse)</h3>
+    <p><strong>Pulse</strong> is a narrow web pane built to sit beside any CLI (Claude Code, Codex, OpenCode or Antigravity). On desktop, click <strong>Open Pulse</strong> between <strong>Preferences</strong> and <strong>Keys</strong> in the Board's top strip. On a narrow screen (1100 pixels wide or less), choose <strong>Menu → Open Pulse</strong>. You can also open <code>/pulse</code>, <code>/pulse/</code> or <code>/pulse.html</code> directly, or open <code>/pulse?project=&lt;name&gt;</code> to view one project and its Foreman.</p>
+    <ul>
+      <li>The header shows today's cost and work rate, with a count strip for cards on the belt, ready, waiting and needing you. Press <span class="kbd">1</span> for <strong>Board</strong>, <span class="kbd">2</span> for the actions tab, <span class="kbd">3</span> for <strong>Belt</strong>, <span class="kbd">4</span> for <strong>Needs</strong> or <span class="kbd">5</span> for <strong>Landed</strong>. Press <span class="kbd">m</span> or click <strong>Machine</strong> at the bottom to toggle the Foreman waiter, watchers, test map and weekly limit details.</li>
+      <li><strong>Build matrix</strong> lists every card on the belt, showing split parts with their position as <code>Split part of #&lt;n&gt; (n of m)</code> alongside a 6-bar micro-stepper for Build, Review, Fix, Test, Land and Push, age, cost and title. Click any row to expand its live command or single-file test progress (such as <code>file 3 of 9</code>).</li>
+      <li>The bottom action bar and actions tab let you pause or resume a project (with Undo, press <span class="kbd">p</span> for the selected project or <span class="kbd">a</span> for all projects), stop a project (<span class="kbd">s</span>), test and push (<span class="kbd">l</span>), run the full test suite (<span class="kbd">t</span>), or press <strong>Push</strong> twice within five seconds (<span class="kbd">n</span>). Whenever a landing pull request is open, <strong>Merge PR #&lt;number&gt;</strong> appears beside <strong>Push</strong>: click it and then <strong>Confirm merge</strong> within five seconds (or press <span class="kbd">g</span> on the actions tab).</li>
+      <li>On <strong>Needs</strong>, select a card and press <span class="kbd">a</span> to approve, <span class="kbd">d</span> to decline, <span class="kbd">r</span> to retry, <span class="kbd">f</span> to fix, <span class="kbd">h</span> to hold or <span class="kbd">c</span> to close it. Click any changed file, test, log or finding to open the evidence drawer (with <strong>Copy Path</strong> for files), or click <strong>Before</strong> or <strong>After</strong> to enlarge a screenshot. If the live SSE stream stops, Pulse falls back to reading <code>data.js</code> every 15 seconds.</li>
+    </ul>
 
     <h3>Using /pulse inside Claude Code</h3>
     <p>Run <code>/pulse</code> in any Claude Code session in a Conveyor project to print the live belt for every project in your host file without leaving the terminal:</p>
@@ -1033,6 +1075,48 @@ footer {
 
     <p>If you also want a live board card in Claude Desktop's Chat tab (requires Python 3.11 or newer), generate its extension bundle from your project checkout:</p>
     <pre><code>conveyor.sh setup desktop</code></pre>
+
+    <h2 id="plan">Planning work on the Board</h2>
+    <p>Open <strong>Plan</strong> (shortcut <span class="kbd">4</span> in the top strip) to turn a rough idea or an existing GitHub issue into settled visual decisions, a reviewed plan document and held GitHub issues ready for the belt. Opening <strong>Plan</strong> closes the <strong>Needs you</strong> dock automatically (press <span class="kbd">n</span> if you want it back) and restores its previous state when you leave. If your machine runs multiple projects, pick one project above the draft. Only admins can create or modify plans.</p>
+
+    <h3>Saved plans (All Plans)</h3>
+    <p><strong>Plan</strong> opens on <strong>All Plans</strong>, with tabs for <strong>Active</strong>, <strong>Archived</strong> and <strong>Trash</strong> showing project-wide counts. Search plans by name, id, description or issue number (most recently changed first), or click <strong>Clear filters</strong> to return to active plans. Each plan card shows its name, description, progress, last change time, linked issue number and screenshot count.</p>
+    <ul>
+      <li><strong>Open →</strong> opens the plan's <strong>Decisions</strong> view for free without spending a turn.</li>
+      <li><strong>Edit</strong> on a card (or <strong>Rename</strong> inside an open plan) updates the title (1 to 80 characters on one line) and description while keeping the id, brief and review intact.</li>
+      <li><strong>Clone</strong> on a card (or <strong>Duplicate</strong> inside an open plan) adds a copy to <strong>Active</strong> with the conversation, picks, mockups, planner and spending cap preserved, starting at $0 while leaving drafts, reviews and filed issues on the original.</li>
+      <li><strong>Archive</strong> / <strong>Unarchive</strong> moves a plan between <strong>Active</strong> and <strong>Archived</strong>, and <strong>Delete</strong> (<strong>Move to Trash</strong> inside an open plan) moves it to <strong>Trash</strong>. Both offer a 5-second <strong>Undo</strong>.</li>
+      <li>Inside <strong>Trash</strong>, click <strong>Restore</strong> to return a plan to its previous list, or click <strong>Delete Forever</strong> to purge the plan and its screenshots permanently.</li>
+    </ul>
+
+    <h3>New Idea composer, screenshots and Load GitHub Issue</h3>
+    <p>Click <strong>+ Start New Plan</strong> above Saved Plans (or <strong>Discard draft</strong> to clear the form). The planner runs in a read-only worktree of <code>main</code> so it can inspect your codebase without editing files.</p>
+    <ul>
+      <li><strong>New Idea:</strong> write what you want to build (up to 20,000 characters). Attach up to 8 reference screenshots (PNG, JPEG or WebP, up to 5 MiB each) by clicking <strong>+ Attach Image</strong>, dragging and dropping files onto the form, or pasting anywhere on <strong>All Plans</strong> with <span class="kbd">⌘V</span> or <span class="kbd">Ctrl+V</span>. Click any thumbnail to open it in a lightbox, or click <strong>×</strong> to remove it.</li>
+      <li><strong>Load GitHub Issue (Refine mode):</strong> click <strong>Load GitHub Issue</strong> to search open issues by number, title or label (click <strong>Refresh Issues</strong> to reload from GitHub). Pick an issue to read its text, add optional notes, and click <strong>Refine #&lt;N&gt; →</strong> to plan refinements against that issue.</li>
+      <li><strong>Planner CLI, model and effort:</strong> pick the CLI, model and effort from the <strong>Planner</strong> menus. The seat displays per-million-token prices from <strong>Model Prices</strong>. When a Claude planner shares the same subscription limit as your belt cards, Plan notes this and refuses to start while a usage guard holds picks.</li>
+      <li><strong>Start and monitor:</strong> click <strong>Start Planning →</strong> and confirm paid runs with <strong>Confirm and run</strong>. The open plan shows its title, id, planner and <strong>Plan spend</strong> against its cap. While a run executes, the running bar tracks elapsed time, last output and cost so far. Click <strong>Stop</strong> to halt a run, or click <strong>Retry last turn</strong> below the spending cap if a run stopped before answering.</li>
+    </ul>
+
+    <h3>Visual Decisions</h3>
+    <p>In <strong>Decisions</strong>, open any question to weigh options. Each question displays its category (technical, visual, information architecture or interaction), a check mark once settled, or a <strong>revisit</strong> badge if an accepted review finding affects that decision.</p>
+    <ul>
+      <li>Each decision shows 2 to 8 option cards labelled <strong>A</strong> through <strong>H</strong> (four options form a 2 × 2 grid on desktop). Each card renders a sandboxed static HTML/CSS/SVG visual preview matching the Board's light or dark theme (with scripts disabled), along with <strong>works well when</strong> and <strong>watch out for</strong> notes. When the planner supplies comparisons, a <strong>How They Compare</strong> table sits below the cards.</li>
+      <li>Pick an option for free by clicking its card, clicking its letter in the sticky bottom dock, or pressing <span class="kbd">Alt+1</span> through <span class="kbd">Alt+8</span>. Click <strong>Clear pick</strong> to unset it.</li>
+      <li>To adjust an option, type up to 800 characters in the bottom dock and click <strong>Apply</strong>. Click <strong>+ 4 More</strong> to ask the planner for four more visual options (up to 8 total, A to H). Click <strong>Next Decision →</strong> to move through questions, then <strong>Send choices</strong> or <strong>View Plan →</strong> when all decisions have picks.</li>
+    </ul>
+
+    <h3>Plan Document, Modify plan and filing held issues</h3>
+    <p>Opening <strong>View Plan →</strong> after your choices are saved starts the first draft automatically while the plan is idle and under its cap (or click <strong>Draft Plan &amp; Issues</strong>, <strong>Re-draft Plan &amp; Issues</strong> or <strong>Re-draft</strong> on the <strong>Plan</strong> tab). The document shows <strong>Attached Reference Screenshots</strong> (with lightbox zoom), <strong>Settled decisions</strong>, the plan Markdown and the ordered issue batch.</p>
+    <ul>
+      <li><strong>Automatic mockup synthesis:</strong> when you pick visual options and no separate numbered mockup exists, Conveyor automatically combines the chosen options' HTML previews into a synthesized mockup (<code>mockup/decisions</code>) so the draft and filed UI issues reference the exact layout you chose.</li>
+      <li><strong>Modify plan chat and manual edits:</strong> before filing starts, type what you want changed in the inline <strong>Modify plan</strong> box and click <strong>Revise plan</strong> (or press <span class="kbd">⌘Enter</span> / <span class="kbd">Ctrl+Enter</span>) to revise the plan without manual editing. To edit the Markdown yourself, click <strong>Edit draft</strong>.</li>
+      <li><strong>Update GitHub Issue:</strong> on a plan linked to an existing issue, click <strong>Update GitHub Issue</strong> and then <strong>Confirm action</strong> to replace the issue body with your settled decisions and plan draft.</li>
+      <li><strong>Auto-preflight and held issue filing (1 to 40 issues):</strong> a batch holds 1 to 40 issues, either one standalone issue (<strong>@1 · Issue</strong>, click <strong>File 1 held issue</strong>) or a parent with ordered parts (<strong>Parent</strong> and <strong>Child</strong>, click <strong>File Held Issues</strong>). Conveyor runs preflight automatically before filing (or click <strong>Run preflight</strong> to check early), reports any missing required fields, and lets you click <strong>Approve wording</strong> for visible changes. Every filed issue stays held until you release it in <strong>Queue</strong>. If filing stops partway through, check the receipts and click <strong>Continue filing</strong>.</li>
+    </ul>
+
+    <h3>Review with Another Model</h3>
+    <p>For an opt-in second opinion before filing, click <strong>Review with Another Model</strong> on the <strong>Plan</strong> tab to open the slide-over review drawer. Pick a CLI, model and effort and click <strong>Run Optional Review</strong>. Findings appear with severity badges (P0 and P1 red, P2 amber, P3 muted) and highlight the quoted tasks on hover. Click <strong>Dismiss</strong> to decline a finding as "Dismissed in Plan", or click <strong>Apply to Plan</strong> to accept it, revise the draft, and run the review again before acting on another finding.</p>
 
     <h2 id="rules-lanes-and-limits">Rules, lanes and cost limits</h2>
     <p>Each project keeps its own rules on the Board's <strong>Rules</strong> tab. Its <strong>Presets</strong> view lets you apply built-in or custom presets across projects, diff changes, export or import presets, and undo with one click. Factory default is the only built-in preset. A project that applied a preset that is no longer built in (such as <code>solo</code>) shows it on the line <strong>Preset in use</strong> with <strong>no longer a built-in preset</strong>: you cannot apply it again, and <strong>Put back the preset</strong> still works. In the <strong>Rules (7 groups)</strong> view, use the search box to find any rule across all seven groups. To revert your last change, click <strong>Undo</strong> in the bar at the bottom of the window.</p>
@@ -1069,7 +1153,7 @@ footer {
           </tr>
           <tr>
             <td><strong>Spend &amp; limits</strong></td>
-            <td><strong>Usage &amp; dollar guards</strong>: <strong>Pause at the weekly Claude limit</strong>, <strong>Card dollar limit</strong>, <strong>Issue dollar limit</strong> and <strong>Project daily dollar limit</strong>.</td>
+            <td><strong>Usage &amp; dollar guards</strong>: <strong>Pause at the weekly Claude limit</strong>, <strong>Pause at the 5-hour Claude limit</strong>, <strong>Card dollar limit</strong>, <strong>Issue dollar limit</strong> and <strong>Project daily dollar limit</strong>.</td>
           </tr>
           <tr>
             <td><strong>Automation &amp; Foreman</strong></td>
@@ -1096,8 +1180,8 @@ footer {
       <li>The queue preview under <strong>Lanes</strong> shows which lane each queued card will start on. Once picked, a card keeps its lane until it finishes and shows its lane tag (such as <code>Card 2</code>) in the color of its kind in <strong>On the belt</strong>. Lane changes apply to the next card started.</li>
     </ul>
 
-    <h3>Cost limits and the weekly Claude limit pause</h3>
-    <p>Conveyor gives you three dollar limits on the Rules tab (under <strong>Spend &amp; limits</strong>) plus a weekly Claude usage pause (in the same group). Each dollar limit row offers <strong>Off</strong>, preset amounts, and <strong>Other</strong> for any whole dollar amount from 1 to 100000.</p>
+    <h3>Cost limits, Claude usage pauses and sleep prevention</h3>
+    <p>Conveyor gives you three dollar limits and two Claude usage pauses on the Rules tab (under <strong>Spend &amp; limits</strong>). Each dollar limit row offers <strong>Off</strong>, preset amounts, and <strong>Other</strong> for any whole dollar amount from 1 to 100000.</p>
 
     <div class="table-wrap">
       <table>
@@ -1127,7 +1211,12 @@ footer {
           <tr>
             <td><strong>Pause at the weekly Claude limit</strong></td>
             <td>Off</td>
-            <td>Set in <strong>Spend &amp; limits</strong> as a percentage (with current weekly use beside it). When weekly Claude use reaches that percent, Conveyor starts no new card. <strong>Pause and stop</strong> (Live Floor, <strong>On the Belt</strong>) shows the <strong>Weekly Claude limit used</strong> bar (or <code>no automatic pause set</code>). Roles routed only through a per-token API or proxy have no usage limit.</td>
+            <td>Set in <strong>Spend &amp; limits</strong> as a percentage (or with <code>conveyor.sh control guard &lt;1-100|off&gt;</code>), with current weekly use shown beside it. When weekly Claude use reaches that percent, Conveyor starts no new card. <strong>Pause and stop</strong> (Live Floor, <strong>On the Belt</strong>) shows the <strong>Weekly Claude limit used</strong> bar (or <code>no automatic pause set</code>). Roles routed only through a per-token API or proxy have no usage limit.</td>
+          </tr>
+          <tr>
+            <td><strong>Pause at the 5-hour Claude limit</strong></td>
+            <td>Off</td>
+            <td>Set in <strong>Spend &amp; limits</strong> to any whole percent from 1 to 100 or <strong>Off</strong> (or run <code>conveyor.sh control guard-5h &lt;1-100|off&gt;</code>). When any watched Claude subscription account (builder, fix, test-fix or reviewer) reaches that share of its 5-hour window, Conveyor starts no new card, even if the weekly guard is off. Cards already in flight continue, and Metrics records each window under <strong>Five-hour guard windows</strong>.</td>
           </tr>
         </tbody>
       </table>
@@ -1135,6 +1224,8 @@ footer {
 
     <p>Conveyor never kills a step already running, so a card or a project day can pass a dollar limit by one step. If a step has no model price, the card total is unknown and Conveyor skips the card and issue checks (logging a note). To let a card blocked at a card or issue limit continue, raise the limit or turn it <strong>Off</strong> on the Rules tab and click <strong>Retry</strong> in Needs you. To raise the limit for one issue only without changing the project limits, run:</p>
     <pre><code>conveyor.sh retry 42 --usd 40</code></pre>
+
+    <p>To prevent a laptop or desktop from sleeping while local cards run, set <code>"tunables": {"preventSleep": true}</code> in <code>.conveyor/project.json</code> (false by default). Conveyor uses <code>caffeinate</code> on macOS and <code>systemd-inhibit</code> on Linux while <code>run</code> or <code>serve</code> has active local cards, and lets the machine sleep again as soon as the last card finishes.</p>
 
     <h2 id="holds-and-approval">Holds and your approval</h2>
     <p>Conveyor never builds work you have not cleared. Every open issue not currently on the belt sits in <strong>Held (not built)</strong> or <strong>Queue (builds next)</strong> inside <strong>Held and queued issues</strong> (Queue, <strong>Held &amp; Queued</strong>).</p>
@@ -1530,7 +1621,9 @@ footer {
       </table>
     </div>
 
-    <p>The <strong>Edits, Removed &amp; Actions</strong> view holds three lists, and the <strong>Test Settings &amp; Auto-file</strong> view holds a settings panel.<strong>Test edits by cards</strong> defaults to the <strong>Weakened</strong> filter so you catch landed cards that removed assertions, changed expected values, added skips, raised timeouts or deleted cases. <strong>Removed by Optimize</strong> lists deleted or merged files and where their cases moved, and <strong>Recent actions</strong> lists running, queued and finished test actions. <strong>Test settings</strong> configures <strong>Model for Tests actions</strong>, <strong>Test limits</strong> (files slow on purpose), <strong>Test history starts at</strong> (after hardware or test-command changes), <strong>Test-speed survey</strong> (off by default; pick Weekly or Monthly and the hour here to turn it on, and see the last survey filed and the next due date), and <strong>Auto-file</strong> test rules with a live match preview and filing log.</p>
+    <p>The <strong>Edits, Removed &amp; Actions</strong> view holds three lists, and the <strong>Test Settings &amp; Auto-file</strong> view holds a settings panel. <strong>Test edits by cards</strong> defaults to the <strong>Weakened</strong> filter so you catch landed cards that removed assertions, changed expected values, added skips, raised timeouts or deleted cases. <strong>Removed by Optimize</strong> lists deleted or merged files and where their cases moved, and <strong>Recent actions</strong> lists running, queued and finished test actions. <strong>Test settings</strong> configures <strong>Model for Tests actions</strong>, <strong>Test limits</strong> (files slow on purpose), <strong>Test history starts at</strong> (after hardware or test-command changes), <strong>Test-speed survey</strong> (off by default, where you can pick Weekly or Monthly and the hour to turn it on and see the last survey filed and the next due date), and <strong>Auto-file</strong> test rules with a live match preview and filing log.</p>
+
+    <p>The <strong>Suite Reset</strong> view helps you move a large test suite to the Card Spine and the Release Tier using <code>.conveyor/tests-reset.plan.json</code> (requires at least 3 whole-suite runs on record). It guides you through <strong>1. Report</strong>, <strong>2. Your plan</strong> and <strong>3. Apply</strong>, with four tiles (<strong>Spine candidates</strong>, <strong>Release Tier</strong>, <strong>Never failed</strong> and <strong>No run on record</strong>), per-file <strong>Spine</strong>, <strong>Keep</strong> and <strong>Remove</strong> switches, and the past-bug replay summary from <code>conveyor.sh tests reset replay</code>. Click <strong>Save plan</strong>, commit the plan file on <code>main</code>, run replay, and click <strong>Review and apply</strong> (then <strong>Click again to make the branch</strong>) to tag <code>archive/pre-test-reset</code> and create a <code>tests-reset</code> branch without changing <code>main</code> directly.</p>
 
     <h2 id="releases">Releases</h2>
     <p>Conveyor tags releases as <code>vX.Y.Z</code>. Raise <code>Z</code> for fixes, <code>Y</code> for new features, and <code>X</code> for breaking changes to project settings or setup. Only you decide when to release. Even in Auto mode, the Foreman runs a release only after you say yes in chat.</p>
@@ -1538,13 +1631,13 @@ footer {
     <h3>Releasing from the Board</h3>
     <p>When your repository has a <code>docs/releases/</code> folder on <code>main</code>, the <strong>Release</strong> panel on Live Floor guides you through all three steps:</p>
     <ol>
-      <li>Confirm the version number in the field. If <code>docs/releases/&lt;version&gt;.md</code> is missing on <code>main</code>, click <strong>Draft notes</strong> twice. Conveyor drafts user-facing release notes from issues and commits since the last tag, checks each bullet against its sources, and enforces the notes style (no <code>###</code> headings, issue numbers, commit hashes, internal paths, script names or <code>Closes</code> lines). A valid draft lands automatically as a card with no GitHub issue, even while the belt is paused. If the draft fails the style check, edit it, commit it to <code>main</code>, push it, and run again.</li>
-      <li>Once the notes commit is on <code>main</code> and no other card is open, the suite starts automatically (or click <strong>Run the full test suite</strong> twice). Choose <strong>One by one</strong> (least load) or <strong>In parallel</strong> (faster, up to <strong>Test files at once</strong> in <strong>Testing &amp; checks</strong> on the Rules tab). When <strong>Release suite runs on</strong> is set to a Namespace Devbox or Linux box over SSH, you can also pick that box or <strong>This machine</strong>. Conveyor reuses passed files from an earlier green run on an ancestor commit when no runner or pack test setting changed. If any case fails, Conveyor runs each failed case again one time, at once, and logs a case that passes its rerun as flaky.</li>
-      <li>Once the notes are on <code>main</code> and the suite passes on the head of <code>main</code>, click <strong>Release &lt;version&gt;</strong> twice. Conveyor verifies the version, clean checkout, notes style, privacy check and passed suite. It then creates the annotated tag, pushes <code>main</code> and the tag, runs <code>release.after</code> if configured, and publishes the GitHub release.</li>
+      <li>Confirm the version number in the field. If neither a draft nor <code>docs/releases/&lt;version&gt;.md</code> exists yet, click <strong>Draft notes</strong> twice. Conveyor drafts user-facing release notes from issues and commits since the last tag, checks each bullet against its sources, enforces the notes style (no <code>###</code> headings, issue numbers, commit hashes, internal paths, script names or <code>Closes</code> lines), and saves the draft to <code>release/&lt;version&gt;.md</code> inside the project's state folder (no notes card is created). You can also write <code>docs/releases/&lt;version&gt;.md</code> on <code>main</code> yourself.</li>
+      <li>Once the notes draft is ready (or <code>docs/releases/&lt;version&gt;.md</code> is on <code>main</code>) and no other card is open, the suite starts automatically (or click <strong>Run the full test suite</strong> twice). Choose <strong>One by one</strong> (least load) or <strong>In parallel</strong> (faster, up to <strong>Test files at once</strong> in <strong>Testing &amp; checks</strong> on the Rules tab). When <strong>Release suite runs on</strong> is set to a Namespace Devbox or Linux box over SSH, you can also pick that box or <strong>This machine</strong>. Conveyor reuses passed files from an earlier green run on an ancestor commit when no runner or pack test setting changed. If any case fails, Conveyor runs each failed case again one time, at once, and logs a case that passes its rerun as flaky.</li>
+      <li>Once the notes draft is ready and the suite passes on the head of <code>main</code>, click <strong>Release &lt;version&gt;</strong> twice. Conveyor verifies the version, clean checkout, notes style, privacy check and passed suite. It then commits the saved draft as <code>docs/releases/&lt;version&gt;.md</code>, creates the annotated tag, pushes <code>main</code> and the tag, runs <code>release.after</code> if configured, and publishes the GitHub release.</li>
     </ol>
     <p>With <strong>Send landed cards to</strong> Pull request, the landed cards wait in the pull request. With <strong>Merge pull request</strong> Button or Idle, the suite waits until the pull request is merged. With <strong>Merge pull request</strong> Release, the suite runs on the head of the pull request, and <strong>Release &lt;version&gt;</strong> merges it. The Releases page of the docs (<code>docs/releases.md</code>) has each case.</p>
 
-    <p>Click <strong>Stop</strong> twice at any time to stop a running release suite or cancel a wait for a notes card. If the suite fails for an environment-only reason outside your code, click <strong>Release anyway</strong> twice on the same commit to publish with a "Known test failures" section naming you and the failed cases.</p>
+    <p>Click <strong>Stop</strong> twice at any time to stop a running release suite. If the suite fails for an environment-only reason outside your code, click <strong>Release anyway</strong> twice on the same commit to publish with a "Known test failures" section naming you and the failed cases.</p>
 
     <h3>Cards during a release and fix cards for a failed suite</h3>
     <p>From the start of release preparation until the release finishes, cards keep building, reviewing and testing, but no card lands on <code>main</code> and no push runs. That keeps <code>main</code> steady while the suite runs. When the release finishes or stops, waiting cards land in their usual order.</p>
@@ -1555,10 +1648,68 @@ footer {
     <p>If the privacy check flags a commit already pushed to <code>main</code> on GitHub and you choose not to rewrite history, allow that specific commit SHA explicitly from a shell:</p>
     <pre><code>conveyor.sh release 1.2.0 --allow-commit &lt;sha&gt; --by owner</code></pre>
 
-    <h2 id="blocked-cards">What to do when a card is blocked</h2>
-    <p>When a card cannot continue on its own, Conveyor parks it off the belt and keeps its worktree patch. It posts a comment on the GitHub issue (when the card has review findings, output or a kept patch) and lists the card in the Board's <strong>Needs you</strong> dock and in <code>/pulse</code>.</p>
+    <h2 id="blocked-cards">Needs you and blocked cards</h2>
+    <p>When a card cannot continue on its own, Conveyor parks it off the belt and keeps its worktree patch. It posts a comment on the GitHub issue (when the card has review findings, output or a kept patch) and lists the item in the Board's <strong>Needs You Command Deck</strong>, in Pulse and in <code>/pulse</code>.</p>
 
-    <p>Read the card in <strong>Needs you</strong> from top to bottom: the one-sentence reason, the first failing finding or test, and the suggested next step above the buttons. To read the full output or earlier reviews, open <strong>Inspect diag &amp; logs</strong>. On a card without a recommendation, open <strong>The full reason and every step</strong>.</p>
+    <h3>The Needs You Command Deck</h3>
+    <p>The right-hand dock opens with a hero header showing the open count and active project scope, a sticky five-tab bar, and a green <strong>Safe Recommended</strong> batch bar whenever safe one-click recommendations exist.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Tab</th>
+            <th>What you see</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>All</strong></td>
+            <td>Every open item across all categories.</td>
+          </tr>
+          <tr>
+            <td><strong>Blocked</strong></td>
+            <td>Blocked cards with diagnosis, findings or failed tests, and recovery buttons.</td>
+          </tr>
+          <tr>
+            <td><strong>Questions</strong></td>
+            <td>Active build asks and open project decisions.</td>
+          </tr>
+          <tr>
+            <td><strong>Ops &amp; Deps</strong></td>
+            <td>Failed pushes, shut dependencies, failed whole-feature reviews and system or queue alerts.</td>
+          </tr>
+          <tr>
+            <td><strong>Held Intake</strong></td>
+            <td>Visible-change and pre-build approvals, held pipeline changes and issues opened by collaborators or outsiders.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <ul>
+      <li><strong>Safe Recommended batch bar:</strong> counts safe actions across all five tabs for the projects in <strong>Show</strong> while skipping any guarded item. One click (such as <strong>Run 3 Safe Recommended</strong>) runs every safe action in the batch, even if the active tab shows only a subset. Switch to <strong>All</strong> first if you want to inspect the whole batch.</li>
+      <li><strong>Unified triage cards:</strong> each card shows its one-sentence diagnosis, the recommended action's reason and any prior ruling used. Click <strong>Inspect diag &amp; logs</strong> (and <strong>Show output</strong> when a log is attached) to read full proofs, steps and logs. Act with the green <strong>Recommended</strong> button, pick an alternate button, or click <strong>Custom…</strong> to enter up to 500 characters and click <strong>Run</strong> (for a blocked GitHub issue, <strong>Run</strong> posts your comment and retries the card, and for a question or decision, <strong>Run</strong> sends your answer). <strong>Handled</strong> confirms the build machine accepted your action.</li>
+      <li><strong>Standing-rule capture:</strong> when a card offers <strong>Always do this</strong>, clicking it saves that standing rule for the project and opens the <strong>Autopilot Log &amp; Rulings</strong> drawer while letting you finish acting on the current card.</li>
+      <li><strong>Ops, Deps, Push, on-main and Held Intake cards:</strong>
+        <ul>
+          <li>For a failed push, click <strong>Push now</strong> or merge the open landing pull request. Clicking <strong>Always do this</strong> saves <code>push-retry</code> so the Foreman retries a safe push once per failed head.</li>
+          <li>For a shut dependency, close the waiting issue, or remove the shut issue from <code>Depends on:</code> and release the waiting issue in order.</li>
+          <li>When another card already landed your change on <code>main</code>, click <strong>Shut card</strong> to close the blocked card (when every blocked change is already on <code>main</code>, the Board hides the <strong>Blocked cards</strong> heading).</li>
+          <li>When a whole-feature review fails, follow the issue number link to open the parent issue, or click <strong>Dismiss</strong> to hide that failure until you reload the Board (any newer failure still appears).</li>
+          <li>In <strong>Held Intake</strong>, auto-filed pipeline changes offer one-click <strong>Close as stale noise</strong>, <strong>Release #N</strong> or <strong>Keep held</strong>. Issues from others offer <strong>Read them</strong> (with <strong>Queue #N</strong>, <strong>Next</strong> and <strong>Stop</strong>).</li>
+        </ul>
+      </li>
+    </ul>
+
+    <h3>Autopilot Log &amp; Rulings drawer</h3>
+    <p>Click <strong>Autopilot</strong> in the Command Deck header (which shows whether Autopilot is ON or OFF and how many items it handled today) to open the 440-pixel slide-over <strong>Autopilot Log &amp; Rulings</strong> drawer:</p>
+    <ul>
+      <li><strong>Handled Today Without Asking:</strong> lists every action Autopilot took today, with <strong>Undo</strong> to reverse a hold or release on one issue (turns to <strong>Undone</strong> until you reload).</li>
+      <li><strong>Standing-Yes Rules:</strong> toggles each standing approval rule with checkboxes. If a save fails, the checkbox returns to its previous state.</li>
+      <li><strong>Always Ask Me (Hard Guardrails):</strong> lists the reserved topics from <code>auto.reserved</code> in your project pack. Guardrails are marked <strong>Locked</strong> and cannot be turned off in the drawer.</li>
+      <li><strong>Recent Rulings Memory:</strong> shows the last 20 recorded rulings.</li>
+    </ul>
 
     <h3>Choosing a recovery action</h3>
     <div class="table-wrap">
@@ -1572,7 +1723,11 @@ footer {
         <tbody>
           <tr>
             <td>The kept work is good and just needs another try (review finding, test failure, landing conflict, or interrupted process).</td>
-            <td>Click <strong>Retry</strong> in Needs you.</td>
+            <td>Click <strong>Retry</strong> (or the green <strong>Recommended</strong> button) in Needs you.</td>
+          </tr>
+          <tr>
+            <td>You want to send custom instructions with a retry or answer a question in your own words.</td>
+            <td>Click <strong>Custom…</strong> on the card, type up to 500 characters, and click <strong>Run</strong>.</td>
           </tr>
           <tr>
             <td>The kept patch could not be used (Needs you shows <strong>Fix</strong>) or a blocked split part needs a fresh build.</td>
@@ -1583,8 +1738,16 @@ footer {
             <td>Run (kept work is archived under <code>kept-dropped/</code>):<pre><code>conveyor.sh retry 42 --fresh</code></pre></td>
           </tr>
           <tr>
+            <td>A blocked card left one or more Done-when items unmet (such as <code>D2</code> or <code>D4</code>) and you accept leaving them unmet.</td>
+            <td>Record the accepted unmet items and retry so build and review skip them while checking the rest:<pre><code>conveyor.sh decide &lt;card id&gt; --accept-unmet D2</code></pre></td>
+          </tr>
+          <tr>
             <td>The card hit its card or issue dollar limit and you want to raise the cap for this one issue only.</td>
             <td>Raise the limit for this issue:<pre><code>conveyor.sh retry 42 --usd 40</code></pre></td>
+          </tr>
+          <tr>
+            <td>Another card already landed this change on <code>main</code>.</td>
+            <td>Click <strong>Shut card</strong> in Needs you to close the blocked card.</td>
           </tr>
           <tr>
             <td>You want the card off Needs you while you think or wait for something else, keeping its work.</td>

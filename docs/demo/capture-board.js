@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
 import { address, ready, SEL, testAnswer, testOpened, testRow, testTab } from './board-views.js';
 import { film, installClock } from './frame-clock.js';
-import { BELT3D, createTimeline, DONE_WHEN, TEST_ANSWERS } from './timeline.js';
+import { BELT3D, createTimeline, DONE_WHEN, ISSUES, PLAN_DRAFTS, PLAN_SHOT_SVG, PLAN_TALK, plansFixture, TEST_ANSWERS } from './timeline.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VIEW = path.resolve(HERE, '..', '..', '.claude', 'dashboard');
@@ -62,8 +62,45 @@ function serve(req, res) {
     res.end(dw ? JSON.stringify(dw) : 'the demo has no Done-when items of this card');
     return;
   }
+  // Plan workspace mock API routes (parts/plan-*.js): list, draft, talk, reference screenshots, open issues and mockup source.
+  if (req.method === 'GET' && url.pathname === '/api/plans') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Plan-Access': 'write' });
+    res.end(JSON.stringify(plansFixture()));
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/plans/issues') {
+    const issues = Object.entries(ISSUES).map(([n, title]) => ({ number: Number(n), title, labels: [{ name: Number(n) === 47 ? 'P1' : 'P2' }], body: `Track work for ${title}.` }));
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ issues }));
+    return;
+  }
+  const planMatch = /^\/api\/plans\/([0-9a-f]{12})\/(draft|talk|shots\/[^/]+)$/.exec(url.pathname);
+  if (req.method === 'GET' && planMatch) {
+    const [, id, sub] = planMatch;
+    if (sub === 'draft') {
+      const d = PLAN_DRAFTS[id];
+      res.writeHead(d ? 200 : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(d ? JSON.stringify(d) : 'null');
+      return;
+    }
+    if (sub === 'talk') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(PLAN_TALK[id] || { messages: [] }));
+      return;
+    }
+    if (sub.startsWith('shots/')) {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+      res.end(PLAN_SHOT_SVG);
+      return;
+    }
+  }
+  if (req.method === 'GET' && url.pathname === '/plan/mockup') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end('<section><h1>Webhook Retry Backoff</h1><button>Replay</button></section>\n');
+    return;
+  }
   // The page's own files, and nothing outside its folder.
-  const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+  const rel = url.pathname === '/' ? 'index.html' : url.pathname === '/pulse' || url.pathname === '/pulse/' ? 'pulse.html' : decodeURIComponent(url.pathname.slice(1));
   const file = path.resolve(VIEW, rel);
   if (!file.startsWith(VIEW + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });

@@ -15,6 +15,10 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
   temp folder. The lane files issues only through its own filing command, and they stay held until the owner releases
   them (`conveyor/README.md`, Research lane).
 
+On the Board and in Pulse, the Lanes view shows each lane's branch, commits ahead of main, uncommitted files and last
+activity. Conveyor reads the last activity from the most recently updated session in that worktree across Claude Code,
+Codex, OpenCode and Antigravity.
+
 ## Stage only the files you changed
 
 In a marked Foreman session or a Fast lane worktree, use `git add -- <file1> <file2>`, then `git commit`.

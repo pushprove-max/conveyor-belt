@@ -45,8 +45,22 @@ const upTo = (sel, head) => (page) => page.evaluate((s, name) => {
 
 // Each still: its view (board-views.js VIEWS), the story second it shows (timeline.js), its CSS width, the part it
 // crops (a selector, or a function of the page that gives the box), pad, the margin round that box, what to do first
-// (prep), wait, what must show before each measure (an answer the page reads), and dock, the Needs you dock open (else
-// closed, so it covers nothing).
+// (prep), wait, what must show before each measure (an answer the page reads), dock, the Needs you dock open (else
+// closed, so it covers nothing), fixedWidth (keep the viewport at width instead of fitting box.width), and heightOf
+// (optional function returning the needed viewport height before capture, e.g. for scrollable containers or fixed bars).
+async function openPlan(page, tab) {
+  await page.waitForSelector('#plan-resume-a1b2c3d4e5f6', { visible: true });
+  await page.click('#plan-resume-a1b2c3d4e5f6');
+  await page.waitForSelector('.plan-decisions', { visible: true });
+  if (tab === 'document') {
+    await page.click('#plan-document');
+    await page.waitForSelector('#plan-revise-input', { visible: true });
+    await sleep(400);
+    await page.click('#btn-open-drawer');
+    await page.waitForSelector('#drawer-findings .finding', { visible: true });
+  }
+}
+
 const STILLS = [
   { name: 'belt', view: 'live', t: 9, width: 816, crop: SEL.belt },
   { name: 'review', view: 'live', t: 11, width: 816, crop: inspector, prep: (page) => inspect(page) },
@@ -55,14 +69,69 @@ const STILLS = [
   { name: 'metrics', view: 'metrics', t: 12, width: 816, crop: upTo('#panel-metrics', 'Quality and rework') },
   { name: 'selfheals', view: 'selfheals', t: 12, width: 1280, crop: upTo('#panel-selfheals', 'Entries') },
   { name: 'landed', view: 'landed', t: 18, width: 816, crop: '#panel-landed' },
-  // The dock is at most its Expand width wide (parts/ct-shell.js): the still is the dock, from its head to the foot of
-  // its Blocked cards.
-  { name: 'needs-you', view: 'live', t: 9, width: 760, dock: true, prep: (page) => page.click('#dock-expand-btn'),
+  // Full Needs You Command Deck: expanded dock with filter pills, Autopilot pill, batch safe bar, and all triage sections.
+  { name: 'needs-you', view: 'live', t: 9, width: 960, startWidth: 1412, dock: true, prep: (page) => page.click('#dock-expand-btn'),
+    heightOf: (page) => page.evaluate(() => {
+      const d = document.querySelector('#action-dock').getBoundingClientRect();
+      const c = document.querySelector('#action-dock .needs-deck-canvas');
+      return Math.ceil(d.y + (c ? c.scrollHeight : d.height) + 48);
+    }),
     crop: (page) => page.evaluate(() => {
       const d = document.querySelector('#action-dock').getBoundingClientRect();
-      const g = document.querySelector('#action-dock section.group[data-group="blocked"]').getBoundingClientRect();
-      return { x: d.x, y: d.y + window.scrollY, width: d.width, height: g.bottom - d.y + 16 };
+      const gs = Array.from(document.querySelectorAll('#action-dock section.group[data-group]:not([hidden])'));
+      const bottom = gs.length ? Math.max(...gs.map((g) => g.getBoundingClientRect().bottom)) : d.bottom;
+      return { x: d.x, y: d.y + window.scrollY, width: d.width, height: Math.min(d.bottom, bottom + 20) - d.y };
     }) },
+  // Autopilot Log & Rulings slide-over drawer over the expanded Needs You Command Deck.
+  { name: 'needs-autopilot', view: 'live', t: 9, width: 960, fixedWidth: true, dock: true,
+    prep: async (page) => {
+      await page.click('#dock-expand-btn');
+      await sleep(300);
+      await page.click('#btn-autopilot-drawer');
+      await page.waitForSelector('#needs-autopilot .drow', { visible: true });
+    },
+    heightOf: (page) => page.evaluate(() => {
+      const head = document.querySelector('#needs-autopilot .sheet-head');
+      const body = document.querySelector('#needs-autopilot .sheet-body');
+      return Math.ceil((head ? head.offsetHeight : 64) + (body ? body.scrollHeight : 640) + 28);
+    }),
+    crop: (page) => page.evaluate(() => {
+      const head = document.querySelector('#needs-autopilot .sheet-head');
+      const body = document.querySelector('#needs-autopilot .sheet-body');
+      const h = Math.min(window.innerHeight, Math.ceil((head ? head.offsetHeight : 64) + (body ? body.scrollHeight : 640) + 16));
+      return { x: 0, y: 0, width: window.innerWidth, height: h };
+    }) },
+  // Plan: Saved Plans list + Start New Plan composer.
+  { name: 'plan-list', view: 'plan', t: 9, width: 1180, wait: '.saved-card', crop: '#panel-plan .plan-studio' },
+  // Plan: Visual Decisions with 2x2 visualHtml option cards, comparison table, and floating quick-pick dock.
+  { name: 'plan-decisions', view: 'plan', t: 9, width: 1180, prep: (page) => openPlan(page, 'decisions'), wait: '.opt-card iframe',
+    heightOf: (page) => page.evaluate(() => {
+      const s = document.querySelector('#panel-plan .plan-studio').getBoundingClientRect();
+      return Math.ceil(s.bottom + window.scrollY + 24);
+    }),
+    crop: (page) => page.evaluate(() => {
+      const s = document.querySelector('#panel-plan .plan-studio').getBoundingClientRect();
+      const dock = document.querySelector('.float-dock')?.getBoundingClientRect();
+      const bottom = Math.max(s.bottom, dock ? dock.bottom + 14 : s.bottom);
+      return { x: s.x, y: s.y + window.scrollY, width: s.width, height: bottom - s.y };
+    }) },
+  // Plan: Plan Document with settled decisions, screenshot preview, drafted issues, Modify Plan box, and open Review Drawer.
+  { name: 'plan-doc', view: 'plan', t: 9, width: 1360, fixedWidth: true, prep: (page) => openPlan(page, 'document'), wait: '#drawer-findings .finding',
+    heightOf: (page) => page.evaluate(() => {
+      const rev = document.querySelector('#plan-revise-input')?.closest('article');
+      const r = rev ? rev.getBoundingClientRect().bottom + window.scrollY + 28 : 1480;
+      return Math.max(960, Math.ceil(r));
+    }),
+    crop: (page) => page.evaluate(() => ({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight })) },
+  // Pulse: compact Build Matrix, 6-bar micro-steppers, Worker Activity, Pick order, Landed today, and Push / Merge PR dock.
+  { name: 'pulse', view: 'pulse', t: 9, width: 640, fixedWidth: true, wait: 'main.body .mx-row',
+    heightOf: (page) => page.evaluate(() => {
+      const top = document.querySelector('header.top')?.offsetHeight || 0;
+      const body = document.querySelector('main.body')?.scrollHeight || 600;
+      const dock = document.querySelector('footer.dock')?.offsetHeight || 0;
+      return Math.ceil(top + body + dock + 8);
+    }),
+    crop: (page) => page.evaluate(() => ({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight })) },
   { name: 'forecast', view: 'forecast', t: 9, width: 400, crop: '#panel-rules-produce' },
   { name: 'tests', view: 'tests', t: 9, width: 1232, crop: '#panel-tests' },
   { name: 'tests-file', view: 'tests', t: 9, width: 1232, prep: (page) => page.click(testRow(slower)),
@@ -97,21 +166,22 @@ async function still(browser, base, s) {
   const page = await browser.newPage();
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
   const to = new URL(address(base, s.view));
-  to.searchParams.set('dock', s.dock ? 'open' : 'closed');
+  if (s.view !== 'pulse') to.searchParams.set('dock', s.dock ? 'open' : 'closed');
   // The window's width is fitted until the part is the still's width: the page's layout is fluid, so a few steps do.
   const pad = s.pad || 0, inner = s.width - 2 * pad;
-  let w = s.width + 36, box = null;
-  for (let i = 0; i < 5; i += 1) {
+  let w = s.fixedWidth ? s.width : s.startWidth || s.width + 36, box = null;
+  for (let i = 0; i < (s.fixedWidth ? 1 : 5); i += 1) {
     await page.setViewport({ width: Math.round(w), height: 900, deviceScaleFactor: 2 });
     if (i === 0) { await page.goto(to.toString(), { waitUntil: 'load' }); await page.waitForSelector(ready(s.view)); await sleep(800); if (s.prep) { await s.prep(page); await sleep(1200); } if (s.wait) await page.waitForSelector(s.wait, { visible: true }); }
     await sleep(400);
     box = await boxOf(page, s.crop);
-    if (Math.abs(box.width - inner) < 0.5) break;
+    if (s.fixedWidth || Math.abs(box.width - inner) < 0.5) break;
     w += inner - box.width;
   }
-  if (Math.abs(box.width - inner) >= 0.5) console.error(`stills: ${s.name} is ${box.width + 2 * pad} CSS pixels wide, not ${s.width}`);
+  if (!s.fixedWidth && Math.abs(box.width - inner) >= 0.5) console.error(`stills: ${s.name} is ${box.width + 2 * pad} CSS pixels wide, not ${s.width}`);
   // A window as tall as the part's foot, so the whole part is drawn at once.
-  await page.setViewport({ width: Math.round(w), height: Math.max(900, Math.ceil(box.y + box.height + pad) + 24), deviceScaleFactor: 2 });
+  const h = s.heightOf ? await s.heightOf(page) : Math.max(900, Math.ceil(box.y + box.height + pad) + 24);
+  await page.setViewport({ width: Math.round(w), height: Math.max(600, h), deviceScaleFactor: 2 });
   await sleep(600);
   const file = path.join(OUT, `${s.name}.png`);
   if (s.wait) await page.waitForSelector(s.wait, { visible: true });

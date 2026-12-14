@@ -36,6 +36,8 @@ export const VIEWS = {
   rulesLanding: { dest: 'rules', view: 'rules', group: 'landing' },
   rulesSpend: { dest: 'rules', view: 'rules', group: 'spend' },
   rulesAutomation: { dest: 'rules', view: 'rules', group: 'automation' },
+  plan: { dest: 'plan', view: null },
+  pulse: { page: 'pulse.html' },
 };
 
 function viewOf(key) {
@@ -46,6 +48,7 @@ function viewOf(key) {
 // The address of view key on the Board served at base: the Board's own (CT_SHELL.addressOf), with the Rules group.
 export function address(base, key) {
   const v = viewOf(key);
+  if (v.page) return `${base}/${v.page}`;
   const u = new URL(CT.addressOf(`${base}/index.html`, v.dest, v.view));
   if (v.group) u.searchParams.set('group', v.group);
   return u.toString();
@@ -55,6 +58,7 @@ export function address(base, key) {
 // root) and the first data is drawn (#grid's aria-busy, parts/app-feed.js).
 export function ready(key) {
   const v = viewOf(key);
+  if (v.page === 'pulse.html') return 'main.body .mx-row';
   return `html[data-ct-dest="${v.dest}"][data-ct-sub="${v.view || ''}"] #grid[aria-busy="false"]`;
 }
 
