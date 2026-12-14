@@ -246,16 +246,22 @@ t_askedfiledretrycap() {
 
 # #3231 D3, review E1. Bug it catches: the card's record named no issue that a FILE answer filed: the answer to a
 # blocked card (decide) printed the numbers alone, and its issue's next card, after a retry, is another card. Issue 7
-# has card c0, landed, then c1, blocked, then c2, landed; a FILE answer filed one held issue for each (#100101 to
+# has card c0, landed and archived, then c1, blocked and retried, then c2, landed. A FILE answer filed one held issue for each (#100101 to
 # #100103). landfile() of c2, with no follow-up of a review to file, writes a filed line that names c1's and c2's
 # issues, in order, and not c0's, which an earlier landing owned.
 t_askedfiledretry() {
-  local c0=c20261101T000000-belt-7 c1=c20261102T000000-belt-7 c2=c20261103T000000-belt-7 l
+  local c0=c20261101T000000-belt-7 c1=c20261102T000000-belt-7 c2=c20261103T000000-belt-7 l table
   setup "[$(issue 7 2026-01-01 'type: bug' 'area: engine')]"
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  mkdir -p "$ST/archive" || fail "could not make the archive"
   for l in "$c0 picked" "$c0 landed" "$c1 picked" "$c1 blocked" "$c2 picked" "$c2 landed"; do
+    case ${l% *} in
+      "$c0") table=archive/ended ;;
+      "$c1") table=retried ;;
+      "$c2") table=cards ;;
+    esac
     jq -cn --arg c "${l% *}" --arg s "${l#* }" '{card: $c, issue: 7, step: $s, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0},
-      result: "ok", sha: (if $s == "landed" then "abc" else "" end), reason: ""} + (if $s == "landed" then {product: true} else {} end)' >> "$ST/cards.jsonl"
+      result: "ok", sha: (if $s == "landed" then "abc" else "" end), reason: ""} + (if $s == "landed" then {product: true} else {} end)' >> "$ST/$table.jsonl"
   done
   fx_in 'for c in '"$c0 $c1 $c2"'; do askfiled "$c" "FILE: split it" "Split a.txt?" "[{\"title\": \"Split for $c\", \"body\": \"## Done when\\n- a.txt is split\"}]" || exit 1; done
     c='"$c2"' n=7 wt=$CARDS/'"$c2"' issue={} fileup="" dec=""; landfile'

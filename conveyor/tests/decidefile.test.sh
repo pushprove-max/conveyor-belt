@@ -17,6 +17,31 @@ dfblock() {
   jq -cn --arg c "$DKC" --argjson n "$DKN" '{card: $c, issue: $n, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: it asked"}' >> "$ST/cards.jsonl"
 }
 
+# A retry between the freshness check and the second filing could replace the card before decide saved its answer.
+dfretry() {
+  dkfollow "$@"
+  dfblock
+  local out
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  # Run retry at the first issue create. Make its records lock nonblocking so decide can finish.
+  export DF_ENGINE=$SRC/conveyor.sh DF_TARGET=${1:-$DKC}
+  cat > "$STUB/create-cmd" <<'EOF'
+  if [ ! -s "$STUB/filed" ]; then (
+    flock() {
+      if [ "$1" = 9 ]; then
+        command flock -n 9 || { echo busy > "$STUB/contention"; return 1; }
+      else command flock "$@"; fi
+    }
+    . "$DF_ENGINE" retry "$DF_TARGET"
+  ) > "$STUB/retry" 2>&1; fi
+EOF
+  out=$(loop decide "$DKC" 3 2>&1) || fail "decide $DKC failed during retry: $out"
+  [ -s "$STUB/contention" ] && [ "$(wc -l < "$STUB/filed")" = 2 ] \
+    || fail "retry could replace $DKC while filing: $out $(cat "$STUB/retry")"
+}
+t_decidefilelock() { dfretry 7; }
+t_decidefilelockzero() { dfretry; }
+
 # Review E2 of the follow-up of #3231. Bug it catches: the key of a filed follow-up held the card id, so a retry's card
 # filed again a follow-up that the first card's filing, which failed part way, had filed. The card of #7 files 2
 # follow-ups; GitHub refuses the second (no Done-when item) after it filed #100101. Its next card, given the same
@@ -26,8 +51,9 @@ t_decidefilerefile() {
   setup "[$(issue 7 2026-01-01 'type: bug' 'area: engine')]"
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   f='[{"title": "Split a.txt", "body": "## Done when\n- a.txt is split"}, {"title": "Split b.txt", "body": "Move half of b.txt."}]'
-  jq -cn --arg c "$c" --arg d "$c2" '{issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", reason: "", sha: ""}
-    | (. + {card: $c, step: "picked"}), (. + {card: $c, step: "blocked", result: "blocked"}), (. + {card: $d, step: "picked"})' >> "$ST/cards.jsonl"
+  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", reason: "", sha: ""}
+    | (. + {step: "picked"}), (. + {step: "blocked", result: "blocked"})' >> "$ST/retried.jsonl"
+  jq -c --arg d "$c2" 'select(.step == "picked") | .card = $d' "$ST/retried.jsonl" >> "$ST/cards.jsonl"
   fx_in 'for c in '"$c $c2"'; do askfiled "$c" "FILE: split it" "Split?" '"$(printf '%q' "$f")"'; echo "rc: $?"; done'
   [ "$(grep -c '^rc: 1$' "$T/$CASE/run.out")" = 2 ] && [ "$(grep -c 'follow-up "Split b.txt" was not filed' "$T/$CASE/run.out")" = 2 ] \
     && [ "$(wc -l < "$STUB/filed")" = 1 ] \

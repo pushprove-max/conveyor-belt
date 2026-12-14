@@ -15,7 +15,20 @@
 pl_launch() {
   local id out x
   pl_setup
-  id=$(loop plan start --cli "$1" --model "$2" --effort "$3" "$STUB/pl-msg" 2> "$T/$CASE/err") || fail "plan start on $1 failed: $(cat "$T/$CASE/err")"
+  if [ "$1" = opencode ]; then
+    # A runner forked before start can emit text first. A shell variable records what it inherited regardless of scheduling.
+    # shellcheck disable=SC2016 # expanded in fx_in
+    fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 9
+      eval "pl_$(declare -f planevent)"
+      eval "pl_$(declare -f planrun)"
+      planevent() { pl_planevent "$@" && pl_event=$2; }
+      planrun() { echo "${pl_event:-}" > "$STUB/at-fork"; pl_planrun "$@"; }
+      plancmd start --cli '"$1"' --model '"$2"' --effort '"$3"' "$STUB/pl-msg"'
+    id=$(cat "$T/$CASE/run.out")
+    [ "$RC" = 0 ] || fail "plan start on $1 failed: $id"
+  else
+    id=$(loop plan start --cli "$1" --model "$2" --effort "$3" "$STUB/pl-msg" 2> "$T/$CASE/err") || fail "plan start on $1 failed: $(cat "$T/$CASE/err")"
+  fi
   pl_wait "$id" 'done'
   out=$(cat "$STUB/pl-args")
   [ "$(wc -l < "$STUB/pl-args")" = 1 ] && [[ $out == "${1/antigravity/agy} "* ]] || fail "the $1 CLI did not run once: $out"
@@ -48,7 +61,10 @@ t_planclaude() {
 t_plancodex() { pl_launch codex gpt-6.1-sol low ' -s read-only -c approvals_reviewer="auto_review" ' '-m gpt-6.1-sol -c model_reasoning_effort="low"'; }
 # Bug it catches: an OpenCode plan lost its provider-qualified model, its effort (the model's variant) or its
 # read-only agent.
-t_planopencode() { pl_launch opencode opencode:prov/mod-1 high '--agent conveyor-readonly' '-m prov/mod-1#high'; }
+t_planopencode() {
+  pl_launch opencode opencode:prov/mod-1 high '--agent conveyor-readonly' '-m prov/mod-1#high'
+  jq -e '.kind == "start"' "$STUB/at-fork" >/dev/null || fail "the runner could write text before start"
+}
 # Bug it catches: an Antigravity plan ran out of agy's sandbox, or with no effort.
 t_planagy() { pl_launch antigravity gemini-4-neon high '--model gemini-4-neon --effort high --sandbox'; }
 # Bug it catches: a seat the CLI cannot take (an effort not in EFFORTS, a Claude model outside the list in force, an OpenCode

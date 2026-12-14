@@ -34,10 +34,10 @@ t_umbrellarelease() {
     recln "$dc" 0 picked | jq -c --arg d "$d" '.entry = $d'
     recln "$dc" 0 closed "ALREADY-DONE: main does it"; } > "$ST/cards.jsonl"
   mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg b "$b" --arg o "$o" --arg v "$v" --arg vc "$vc" --arg d "$d" --arg dc "$dc" \
-    --arg e "$e" --arg w "$w" --arg p "$p" --arg big "$(head -c 140000 /dev/zero | tr '\0' x)" '
+    --arg e "$e" --arg w "$w" --arg p "$p" '
     {id: null, card: null, title: "t", body: "Do it.", label: "Split part of #7", parent: 7, foreman: false} as $x
     | {cards: [$x + {id: $a, held: true, filedheld: true}, $x + {id: $b, held: true, filedheld: true, body: "Do b.\n\nDepends on: \($a)"},
-        $x + {id: $o, held: true, reheld: true, body: $big}, $x + {id: $v, card: $vc}, $x + {id: $d, card: $dc},
+        $x + {id: $o, held: true, reheld: true, body: ("x" * 140000)}, $x + {id: $v, card: $vc}, $x + {id: $d, card: $dc},
         $x + {id: $e, held: true, filedheld: true, body: "Do e.\n\nDepends on: \($d)"}, $x + {id: $w, body: "Do w.\n\nDepends on: \($a)"},
         $x + {id: $p, held: true, filedheld: true, label: "Split part of #8", parent: 8}]}' > "$ST/testactions/cards.json" || fail "the parts could not be written"
   rc=0; err=$(loop control release 7 2>&1 >/dev/null) || rc=$?

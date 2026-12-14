@@ -190,7 +190,7 @@ t_h22realfile() {
   # this case's slot Zygote (zyg_stdb()): with the sh-accel builtins unset, the inner engine has no stdb_rpc to ask it.
   # For the failure message alone (the release suite of 1.42.0 failed here and no local run did): cardstore() removes
   # the run's manifests, so a copy of them is saved before the real cardstore() runs, and cachedeps() (whose reason
-  # cardtrace() drops) is asked again after the run.
+  # cardtrace() drops) is asked again on the open run.out, even when no inode is left for another file.
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB GIT_CONFIG_NOSYSTEM GIT_ATTR_NOSYSTEM GIT_CONFIG_GLOBAL XDG_CONFIG_HOME XDG_DATA_HOME \
       BASH_ENV CONVEYOR_SH_ACCEL_SO CONVEYOR_SH_ACCEL_CACHED_ONLY CONVEYOR_STDB_SOCK CONVEYOR_ZYGOTE
@@ -198,7 +198,9 @@ t_h22realfile() {
     s='"${T@Q}/${CASE@Q}"'/deps.seen; eval "h22_$(declare -f cardstore)"
     cardstore() { [ -z "${2:-}" ] || [ ! -d "$1.deps" ] || { rm -rf "$s" && cp -R "$1.deps" "$s"; }; h22_cardstore "$@"; }
     tests "$FXWT"; echo "rc $?"; echo "stored $(cut -f1 "$FXWT.deps/.stored" | paste -sd, -)"
-    { cachedeps 2>&1 > /dev/null; echo "rc $?"; } > '"${T@Q}/${CASE@Q}"'/deps.out'
+    echo "cachedeps:"
+    cachedeps 2>&1 > /dev/null
+    echo "deps rc $?"'
   grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/cardorigin.test.sh' "$T/$CASE/run.out" \
     || fail "$(h22why "$T/$CASE")
 the card's run did not keep the pass of a real engine case file under the real tracer: $(cat "$T/$CASE/run.out" 2>&1; tail -20 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
@@ -207,16 +209,15 @@ the card's run did not keep the pass of a real engine case file under the real t
 # 200 characters (testfails(), lib/testrun.sh), so this goes first on it: the run's rc, cachedeps() asked again, and
 # what the saved manifests show: that no traced run reached cardstore() (cardtrace() or cachedeps() failed), that no
 # manifest was written, or their X lines. The copy is taken before fullstore() drops the X lines it ignores (such as
-# the host file's), so those show here too. cachedeps()'s answer is all of deps.out, its own file, so none of its lines
-# (a compiler's or mkdir's error can take more than one) is taken for the run's or lost: they are joined, with its rc
-# (deps.out's last line) first. The cause comes last on a compiler's line, after its paths (the file it names and the
+# the host file's), so those show here too. Join the lines after the cachedeps: marker with the retry's rc first.
+# The cause comes last on a compiler's line, after its paths (the file it names and the
 # place at the line's start), so each path is cut to its file name, and the place and the `cachedeps: ` of each line
 # dropped, to keep the cause in those 200.
 h22why() { # <case folder>
   local m=() s rc dep=()
   rc=$(grep -x 'rc [0-9]*' "$1/run.out" 2>/dev/null | paste -sd, -)
-  mapfile -t dep < "$1/deps.out" 2>/dev/null
-  if [ "${#dep[@]}" -gt 0 ] && [[ ${dep[-1]} =~ ^rc\ ([0-9]+)$ ]]; then
+  mapfile -t dep < <(sed '1,/^cachedeps:$/d' "$1/run.out")
+  if [ "${#dep[@]}" -gt 0 ] && [[ ${dep[-1]} =~ ^deps\ rc\ ([0-9]+)$ ]]; then
     unset 'dep[-1]'; dep=("rc ${BASH_REMATCH[1]}${dep[0]:+:}" "${dep[@]}")
   fi
   [ "${#dep[@]}" -gt 0 ] || dep=(none)
@@ -232,10 +233,10 @@ h22why() { # <case folder>
 # place at each line's start), the cause was still past the 200 characters testfails() keeps (CUTJQ, lib/failat.sh).
 t_h22whymulti() {
   local w kept
-  mkdir -p "$T/$CASE/w" && printf '%s\n' 'rc 0' 'stored ' > "$T/$CASE/w/run.out" && printf '%s\n' \
+  mkdir -p "$T/$CASE/w" && printf '%s\n' 'rc 0' 'stored ' 'cachedeps:' \
     "cachedeps: the read-manifest tracer did not build: /tmp/test-file.ABCDEFGHIJ/f/ccAbCdEf.s: Assembler messages:" \
     "/tmp/test-file.ABCDEFGHIJ/f/ccAbCdEf.s: Fatal error: can't create /tmp/test-file.ABCDEFGHIJ/f/ccGhIjKl.o: No space left on device" \
-    'rc 1' > "$T/$CASE/w/deps.out" || fail "the run's output could not be written"
+    'deps rc 1' > "$T/$CASE/w/run.out" || fail "the run's output could not be written"
   w="FAIL [h22realfile]: $(h22why "$T/$CASE/w")"
   [[ $w == "FAIL [h22realfile]: no keep: rc 0; cachedeps rc 1: the read-manifest tracer did not build: ccAbCdEf.s: Assembler messages: Fatal error: can't create ccGhIjKl.o: No space left on device; no traced run reached cardstore()" ]] \
     || fail "h22why() did not join cachedeps()'s multiline error with its rc first and its paths cut, after the run's rc 0 alone: $w"
@@ -247,13 +248,13 @@ t_h22whymulti() {
 # FAIL line lost mkdir's `No space left on device`.
 t_h22whymkdir() {
   local w
-  mkdir -p "$T/$CASE/w" && printf '%s\n' 'rc 0' 'stored ' > "$T/$CASE/w/run.out" && printf '%s\n' \
+  mkdir -p "$T/$CASE/w" && printf '%s\n' 'rc 0' 'stored ' 'cachedeps:' \
     "mkdir: cannot create directory '/tmp/test-file.ABCDEFGHIJ/h22realfile/cache/conveyor': No space left on device" \
-    "cachedeps: /tmp/test-file.ABCDEFGHIJ/h22realfile/cache/conveyor cannot be made" 'rc 1' > "$T/$CASE/w/deps.out" \
+    "cachedeps: /tmp/test-file.ABCDEFGHIJ/h22realfile/cache/conveyor cannot be made" 'deps rc 1' > "$T/$CASE/w/run.out" \
     || fail "the run's output could not be written"
   w=$(h22why "$T/$CASE/w")
   [[ $w == "no keep: rc 0; cachedeps rc 1: mkdir: cannot create directory 'conveyor': No space left on device conveyor cannot be made; no traced run reached cardstore()" ]] \
-    || fail "h22why() did not keep mkdir's cause before cachedeps()'s own line, from deps.out of rc 1, mkdir's error and cachedeps()'s line: $w"
+    || fail "h22why() lost mkdir's cause when only run.out could be written: $w"
 }
 
 # Bugs it catches, in the env a traced file's command gets (fileeach()): HOME moved to a folder of the run's own hid the
@@ -291,7 +292,11 @@ t_h22tracedshare() {
     && printf '1\tother\t/other\n' > "$d/r.live" && exec {fd}>> "$d/r.live" && flock "$fd" || fail "the held share could not be made"
   # shellcheck disable=SC2016 # expanded in the new bash
   (cd "$SRC/.." && CONVEYOR_TEST_SHARES=$d XDG_CONFIG_HOME=$T/$CASE/cfg D=$T/$CASE/tmp bash -c \
-    '. .conveyor/test-share.sh && share_init "$D" && share_room "$D/f"' > "$T/$CASE/run.out" 2>&1)
+    '. .conveyor/test-share.sh && share_init "$D" || exit 1
+      share_free() { echo 4096; }
+      share_room "$D/f" &&
+      [[ $SHARE_RES == "$CONVEYOR_TEST_SHARES"/r.* && $SHARE_RES != "$CONVEYOR_TEST_SHARES/r.live" && -s $SHARE_RES ]]' > "$T/$CASE/run.out" 2>&1) \
+    || fail "the traced runner took no reservation beside r.live: $(cat "$T/$CASE/run.out")"
   [ -e "$d/r.live" ]; kept=$?
   exec {fd}>&-
   [ "$kept" = 0 ] || fail "the traced runner removed the share another file still holds: $(cat "$T/$CASE/run.out")"
