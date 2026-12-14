@@ -15,6 +15,25 @@ t_planstored() {
   cmp "$f" "$ST/plans-filed/${h:0:12}.md" && [[ $(ls -ld "$ST/plans-filed/${h:0:12}.md") == -rw-------* ]] || fail "missing or exposed plan"
 }
 
+# A plan filed without sub-issues left its umbrella open after both children landed.
+t_planumbrella() {
+  setup '[]'
+  pf_bodies
+  local f=$T/$CASE/one.md rc=0
+  echo '- Umbrella of the plan stepper.' > "$f"
+  loop planissues "$f" --umbrella "Plan stepper" "$PFB1" || rc=$?
+  [ "$rc" = 2 ] && [ ! -e "$STUB/filed" ] || fail "single umbrella filed or wrong exit $rc"
+  loop planissues "$f" "Plan stepper" "$PFB1" || fail "could not file the parent"
+  loop planissues "$T/$CASE/plan.md" --mockup "$T/$CASE/ui.html" --umbrella --filed 100101 \
+    "Plan stepper" "$PFB1" "Plan batch store" "$PFB2" "Start button" "$PFB3" || fail "umbrella filing failed"
+  [ "$(paste -sd, "$STUB/subs")" = '100101 100102,100101 100103' ] || fail "children missing from the original parent"
+  touch "$STUB/list-filed"
+  landed 100102 >> "$ST/cards.jsonl"
+  landed 100103 >> "$ST/cards.jsonl"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$(cat "$STUB/closed")" = 100101 ] || fail "umbrella stayed open: $(cat "$T/$CASE/run.out")"
+}
+
 # The shared build and review prompt lost the plan. A fenced example must not block an older issue.
 t_planattach() {
   local h body

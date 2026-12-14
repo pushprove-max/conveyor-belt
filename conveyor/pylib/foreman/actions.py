@@ -20,6 +20,7 @@ from . import (
     filing_plan,
     note,
     picker,
+    plan_options,
     step,
     terminal_filing,
 )
@@ -58,7 +59,7 @@ def filing_args(verb, args):
 
 
 def plan_args(args):
-    start = common_filing._first_title(("planissues", *args)) - 1
+    start = plan_options.first_title(args)
     count = len(args) - start
     if not filing_plan.MARKDOWN.search(args[0]) or not 2 <= count <= 80 or count % 2 or args[start].startswith("--"):
         return False

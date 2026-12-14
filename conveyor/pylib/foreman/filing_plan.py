@@ -41,7 +41,7 @@ import shlex
 import sys
 import time
 
-from . import common, filing_heredoc, filing_result
+from . import common, filing_heredoc, filing_result, plan_options
 
 # PLAN_MAX: the most of a plan file read, in bytes: the largest plan planissues files (commands/parts.sh).
 PLAN_MAX = 1048576
@@ -574,12 +574,8 @@ def _first(calls, kind=MARKDOWN):
     return first
 
 
-def _options(args):
-    return 3 if args[1] == "--mockup" else 1
-
-
 def check_only(args):
-    return args[_options(args)] == "--check"
+    return args[plan_options.mode_index(args)] == "--check"
 
 
 def filed(path, digest, output):
@@ -588,13 +584,13 @@ def filed(path, digest, output):
 
 def original(act):
     args = act["args"]
-    i = _options(args)
+    i = plan_options.mode_index(args)
     return dict(act, args=args[:i] + args[i + 2:]) if args[i] == "--filed" else act
 
 
 def resuming(history, act, rid):
     args = act["args"]
-    i = _options(args)
+    i = plan_options.mode_index(args)
     if args[i] != "--filed":
         return False
     previous = None

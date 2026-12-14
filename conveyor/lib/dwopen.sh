@@ -1,47 +1,44 @@
 # SPDX-License-Identifier: Apache-2.0
-# The Done-when items a card lands with unmet, which keep its issue open (issue 2706). Sourced by lib/push.sh. An item
-# is unmet when the card's last Done-when check (the doneWhen of its newest line that holds one, as checked() writes
-# it, lib/donewhen.sh) does not count it met: a `D<n> not met:` line, no line, or a met line with no evidence. A
+# The Done-when items to report after landing. Sourced by lib/push.sh. An item
+# stays met through later checks that omit its line. A later not-met line or failed claim clears that result. A
 # withdrawn item counts as met (lib/dwgone.sh), and so does an item that asks only that a test command of the pack
-# passes, when the rule Skip the Test step skipped the card's Test step (DWRULED). A card with unmet items lands with
-# `Refs #<issue>` in place of its `Closes #<issue>` line (landone(), lib/claim.sh) and with those items on its landed line (open); its part of the
-# pull request's body says `Refs #<issue>` too (landpr()), and the merge of that pull request does not close its issue
-# (mergeone()). Once the push carries it, its issue gets a comment that names them (dwkept()). A card with no Done-when
-# check (its issue has no item, and it carries no kept patch with one) closes its issue as before.
+# passes, when the rule Skip the Test step skipped the card's Test step (DWRULED). The landed line's notes
+# give dwkept() the items to name in a comment without holding up closure.
 
 # The jq filter from a card's lines (a JSON list) to its unmet items, each `D<n>: <the issue's text of it>` (white
 # space made one space, cut to 200 characters). The line's doneWhen gives the count (items, met: counts; failed); its
-# doneWhenItems ({n, text, said: the reply's D<n> line or null}) gives which: an item with no line, a `not met` line,
-# or a failed one (a failed text that starts `D<n>:`). Any other shape, or a count the items do not add up to, is an
-# error that names the line: the engine never guesses which items are met.
+# doneWhenItems ({n, text, said: the reply's D<n> line or null}) gives each reply. The last check with a D<n> line
+# decides that item. A `not met` line or a failure that starts `D<n>:` leaves it unmet, as does no line in any check.
+# A bad shape or a count the items do not add up to is an error that names the line.
 # The jq def item: of a doneWhenItems entry ({n, text}), its `D<n>: <text>` as DWOPEN and DWRULED give it; dwopen()
 # takes the second from the first, so both are this one def.
 DWITEM='def item: "D\(.n): " + (.text | gsub("\\s+"; " ") | .[0:200]);'
-DWOPEN=$DWITEM'[.[] | objects | select(.doneWhen != null)] | last
-  | if . == null then [] else . as $l | $l.doneWhen as $k | ($l.doneWhenItems // null) as $d
+. "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # DWLINE, the parser used by DONEWHEN
+DWOPEN=$DWITEM$DWLINE'[.[] | objects | select(.doneWhen != null)] | sort_by(.time)
+  | reduce .[] as $l ([]; . as $previous
+    | $l.doneWhen as $k | $l.doneWhenItems as $d
     | "the \($l.step) line of \($l.time) of the card" as $at
     | if ($k | type) != "object" or ($k.items | type) != "number" or ($k.met | type) != "number" or ($k.failed | type) != "array"
         or any($k.failed[]; type != "string")
       then error("\($at) holds a Done-when check the engine does not read: \($k | tojson | .[0:200])")
-      elif $k.met >= $k.items then []
       elif ($d | type) != "array" or ($d | length) != $k.items
-        or any($d[]; type != "object" or (.n | type) != "number" or (.text | type) != "string" or (.said | type | IN("string", "null") | not))
+        or any($d[]; type != "object" or (.text | type) != "string" or (has("said") | not) or (.said | type | IN("string", "null") | not))
+        or [$d[].n] != [range(1; $k.items + 1)]
       then error("\($at) counts \($k.items - $k.met) Done-when items not met, but its item list (doneWhenItems) cannot be read: \($d | tojson | .[0:200])")
-      else [$d[] | . as $i
-          | select(.said == null or (.said | test("^(?:[-*+]\\s+)?`?D[0-9]+`?\\s+not met\\b"; "i")) or any($k.failed[]; startswith("D\($i.n):")))
-          | item]
-        | if length != $k.items - $k.met
-          then error("\($at) counts \($k.items - $k.met) Done-when items not met, but its item lines show \(length)") else . end
-      end end'
-# A line of a commit message that GitHub reads as the close of an issue: one of its closing words (close, closes,
-# closed, fix, fixes, fixed, resolve, resolves, resolved, in any case, a colon after it or not) before an issue's
-# reference (#N, <owner>/<repo>#N, or a link to an issue). landone() refuses to land a card with unmet items whose
-# message, once its own Closes line says Refs, still has one. The closing word (DWCLOSEWORD) and the # reference
-# (DWCLOSEREF) are the ones noclose below rewrites; a link to a pull request closes no issue, so it is not refused.
+      else $d | map(. as $i
+          | if .said == null then .met = false
+            else ((.said | dwline) // null) as $line
+            | if $line.n != .n then error("\($at) has an invalid reply for D\(.n)")
+              else .met = ($line.k == "met" and all($k.failed[]; startswith("D\($i.n):") | not)) end end)
+        | (map(select(.met | not)) | length) as $open
+        | if $open != $k.items - $k.met
+          then error("\($at) counts \($k.items - $k.met) Done-when items not met, but its item lines show \($open)")
+          else map(if .said == null then .met = $previous[.n - 1].met else . end) end
+      end)
+  | [.[] | select(.met | not) | item]'
+# GitHub closing words and references in the landing pull request.
 DWCLOSEWORD='\b(?<k>close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b'
 DWCLOSEREF='(?<r>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#'
-# shellcheck disable=SC2034 # read by landone(), lib/claim.sh
-DWCLOSES=$DWCLOSEWORD'\s*:?\s+(?:https?://\S+/issues/|'$DWCLOSEREF')[0-9]+'
 # The jq def noclose: the string with each closing word's issue (#N, <owner>/<repo>#N, or a link to an issue or pull
 # request: DWCLOSEWORD and DWCLOSEREF, their backslashes doubled in the jq string) named without its # or address
 # ("Fixes #7" is "Fixes issue 7"), so GitHub closes none on a push or a merge.
@@ -92,13 +89,13 @@ cardrecords() { # <card>
     | group_by(.value | if .step == "blocked" then '"$RETRYTAGS"' else . end | tojson)
     | map(sort_by(.value.retriedAt == null) | .[0]) | sort_by(.value.time, .key)[].value'
 }
-# The unmet items of card <card>'s last Done-when check, as a JSON list (DWOPEN; [] when every item is met or there is
+# The unmet items across card <card>'s Done-when checks, as a JSON list (DWOPEN; [] when every item is met or there is
 # no check), less those the rule Skip the Test step meets for card <card> (DWRULED); with ruled, each item the rule
 # meets, met by the session's line or not, so the closing comment names them all (dwkept()). A retry that lands, or tests, a kept patch with no build has no check of its own: the check of the card
 # whose patch it carries counts, and so on back up the chain (DWFROM, at most 20 cards). A card's lines are those of
 # the archive (cardarch() above, from the month of its id, as cardlines() in lib/donewhen.sh reads them:
 # the ended list keeps no build, fix nor worktree line of an archived card. Bug: a retry that landed the kept patch of
-# an archived card with an item not met closed its issue), the ended list and the card records (cardall(),
+# an archived card with an item not met lost its reminder), the ended list and the card records (cardall(),
 # lib/records.sh), then those of the retried file, where retry() (lib/issues.sh) moved the lines of the card whose
 # patch a retry carries. The retried file is read last: a move between the reads shows a line twice, never loses it.
 # Prints why and fails when its lines cannot be read, or the chain is longer or goes round.
@@ -120,24 +117,22 @@ dwopen() { # <card> [ruled]
   done
   echo "the kept patches card $1 carries go back more than 20 cards, so its Done-when check is not known"; return 1
 }
-# After the push that carries card <card>'s commit <sha>: when its landed line names unmet items (open), its issue
-# gets a comment that names them, and its issue line says the issue stays open (ok), or that the comment failed
-# (fail), so the push waits for no close. Fails (1) when the landed line names none, or cannot be read: the push then
-# waits for the issue to close as before, and when it names none the issue first gets a comment that names each item
-# the rule Skip the Test step met (dwopen() ruled), when there is one.
-dwkept() { # <card> <issue> <sha>
-  local l o err
-  l=$(stdb ask card "$1") && o=$(jq -cs '[.[] | objects | select(.step == "landed")] | last | .open // []
-    | if type == "array" and all(.[]; type == "string") then . else error("open is not a list of texts") end' <<<"$l" 2>/dev/null) || return 1
+# Report remaining items. Older commits with open items say Refs, so only a landing PR can close them automatically.
+dwkept() { # <card> <issue> <sha> [main]
+  local l o body err
+  l=$(stdb ask card "$1") && l=$(jq -cs '[.[] | objects | select(.step == "landed")] | last' <<<"$l") \
+    && o=$(jq -c '.notes // .open // [] | if type == "array" and all(.[]; type == "string") then . else error("expected a list of Done-when items") end' <<<"$l") \
+    || { echo "conveyor: card $1: could not read Done-when items for #$2" >&2; return 0; }
   if [ "$o" = '[]' ]; then
-    # No item keeps the issue open (its close comes with the commit, or with the merge of its pull request with Land as
-    # pr, so the comment says neither): the items the rule Skip the Test step met (dwopen() ruled) are named in a comment as not run.
-    o=$(dwopen "$1" ruled 2>/dev/null) && [ "$o" != '[]' ] && ! gh_write issue comment "$2" --body "$(jq -r --arg c "$1" --arg s "${3:0:12}" \
-      '"Conveyor card \($c) landed a change for this issue in \($s). The engine did not run these Done-when items, and counts them as met:\n" + (map("- \(.): not run by the engine (the rule Skip the Test step is on)") | join("\n"))' <<<"$o")" >/dev/null 2>&1 \
-      && echo "conveyor: card $1: #$2 closes, but no comment could name the Done-when items the rule Skip the Test step met" >&2
-    return 1
+    o=$(dwopen "$1" ruled) || { echo "conveyor: $o" >&2; return 0; }
+    [ "$o" != '[]' ] || return 0
+    body=$(jq -r '"The engine did not run these Done-when items, and counts them as met:\n" + (map("- \(.): not run by the engine (the rule Skip the Test step is on)") | join("\n"))' <<<"$o") || return 1
+  else
+    if [ "${4:-}" = main ] && jq -e '.notes == null' <<<"$l" >/dev/null; then
+      gh_write issue close "$2" || echo "conveyor: card $1: could not close #$2 after the push" >&2
+    fi
+    body=$(jq -r '"These Done-when items still need verification after landing. They do not block closure.\n" + (map("- " + .) | join("\n"))' <<<"$o") || return 1
   fi
-  err=$(gh_write issue comment "$2" --body "$(jq -r --arg c "$1" --arg s "${3:0:12}" '"Conveyor card \($c) landed a change for this issue in \($s), but these Done-when items are not met, so the issue stays open:\n" + (map("- " + .) | join("\n"))' <<<"$o")" 2>&1 >/dev/null) \
-    || { record "$1" "$2" issue fail "$(jq -cn --argjson o "$o" --arg e "${err:0:400}" '{open: $o, reason: "the issue stays open: \($o | length) Done-when items are not met, but the comment that names them could not be added: \($e)"}')"; return 0; }
-  record "$1" "$2" issue ok "$(jq -cn --argjson o "$o" '{open: $o, reason: "the issue stays open: \($o | length) Done-when items are not met, named in a comment on it"}')"
+  err=$(gh_write issue comment "$2" --body "Conveyor card $1 landed a change for this issue in ${3:0:12}. $body" 2>&1 >/dev/null) \
+    || echo "conveyor: card $1: could not post the Done-when comment on #$2: ${err:0:400}" >&2
 }

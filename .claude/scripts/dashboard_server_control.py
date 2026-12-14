@@ -249,6 +249,10 @@ def control_ok(body):
         return test_settings_ok(v)
     if a == 'standing':  # the Rules tab: one standing kind of routine yes, on or off
         return n == 2 and v[0] in STANDING and v[1] in ('on', 'off')
+    if a == 'reserved':
+        if n != 2 or not v[1] or '\0' in v[1]:
+            return False
+        return v[0] == 'remove' or (v[0] == 'add' and 1 <= len(v[1].strip()) <= 80 and v[1].isprintable())
     if a == 'pick-models':  # the Rules tab's Pick settings: one seat's models, each <model>[=<min>-<max>], or clear
         return n >= 2 and v[0] in ('builder', 'reviewer', 'judge') and (v[1:] == ['clear'] or ('clear' not in v[1:] and all(pick_model_ok(x) for x in v[1:])))
     if a == 'split-limits':  # the Rules tab's limits of Split large issues: each <limit>=<n | default>
@@ -599,9 +603,8 @@ def card_yes_script(action, card, said, conv, owner, main, today, user):
 
 def direct_script(action, args, conv, record):
     q = globals()['shlex'].quote
-    if action == 'standing':
-        # The record's pack's auto.standing: one kind on or off (conveyor.sh auto standing, which checks it).
-        return f'{conv} auto standing {q(args[0])} {q(args[1])}'
+    if action in ('standing', 'reserved'):
+        return f'{conv} auto {action} {q(args[0])} {q(args[1])}'
     if action == 'comment-retry':
         issue = q(args[0])
         return f'cd {q(record)} || exit 1; {conv} gh-write issue comment {issue} --body {q(args[1])} && {conv} retry {issue}'
@@ -645,7 +648,7 @@ for log in "$rl" "$state/auto/rulings.jsonl"; do
   [ -f "$log" ] || continue
   jq -Rc --arg id {q(args[0])} 'fromjson? | objects | select(.id == $id)' "$log" || exit 1
 done'''
-    if action in ('comment-retry', 'retry', 'decide', 'shut', 'skip-tests', 'foreman', 'standing'):
+    if action in ('comment-retry', 'retry', 'decide', 'shut', 'skip-tests', 'foreman', 'standing', 'reserved'):
         return direct_script(action, args, conv, record or main)
     if action in ('unblock', 'close-issue'):  # one branch for both, so this function stays within ruff's statement limit
         # Hold on a blocked card of Needs you: its issue held and its card given back, its kept work kept.

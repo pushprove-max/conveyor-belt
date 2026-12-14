@@ -15,6 +15,25 @@
 
 NIGHTLYWORDS='test.main is set, but the nightly run is off (rules.nightly): the whole test on main runs only when you start it'
 
+# Only the filed issue shows whether a card must prove a pass on main before it lands.
+t_nightlycase() {
+  setup '[]'
+  tune '.test.main = "echo \"FAIL [broken]: mismatch\"; exit 1"'
+  loop main-test || fail "main-test failed to record the named failure"
+  jq -e --arg item "The failing cases named above pass in the card's Test step, and a focused test covers their cause." \
+    '.body | endswith("## Done when\n- " + $item)' "$STUB/filed" >/dev/null || fail "named failure asks for the wrong check: $(cat "$STUB/filed")"
+}
+
+# A short run has a synthetic case name. Its issue must not ask the card to rerun the suite.
+t_nightlyshort() {
+  setup '[]'
+  tune '.test.main = "echo ok one"'
+  echo '{"full":2}' > "$ST/maintest.json"
+  loop main-test || fail "main-test failed to record the short run"
+  jq -e '.body | endswith("## Done when\n- The cause of the short or failing whole test run is fixed and covered by a focused test.")' \
+    "$STUB/filed" >/dev/null || fail "short run asks for the wrong check: $(cat "$STUB/filed")"
+}
+
 # Bug it catches: a project that had test.main set before the nightly run became opt-in is told nothing by doctor
 # (no line with the rule off), or is told so wrongly: with the rule on, or with no test.main to run.
 t_doctornightly() {

@@ -404,7 +404,8 @@ class Turn(unittest.TestCase):
         body = "Benefit: Both changes land.\n## Done when\n- First\n- Second"
         pairs = ["One", body, "Two", body]
         card = {"project": "project", "verb": "card", "args": pairs[:2], "rulingId": None}
-        base = [plan.name, "--mockup", html.name]
+        # Missing --umbrella in the option scan hides both --check and --filed.
+        base = [plan.name, "--mockup", html.name, "--umbrella"]
         filing = dict(card, verb="planissues", args=base + pairs)
         link = "https://github.com/example/project/issues/"
         digest = hashlib.sha256(plan.read_bytes()).hexdigest()[:12]
@@ -438,7 +439,7 @@ class Turn(unittest.TestCase):
             with self.assertRaises(step.Pause):
                 turn.dispatch(self.reader, {"act": dict(resume, args=rest[:-1] + ["changed"])})
             self.assertIn("Exit 0", turn.dispatch(self.reader, {"act": resume}))
-            self.assertIn("--filed 7 One", ask.call_args.args[0])
+            self.assertIn("--umbrella --filed 7 One", ask.call_args.args[0])
             turn = self.restart(turn)
             with mock.patch.object(picker, "open_question", return_value="ready"):
                 self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")

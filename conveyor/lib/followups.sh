@@ -160,7 +160,11 @@ $(if [ -n "$pass" ]; then echo "Commits since the last pass (${pass:0:12}..${sha
     title=$(jq -r --arg s "${sha:0:12}" --arg short "$short" 'if $short != "" then "The whole test on main " + $short + " at " + $s else
       "The whole test fails on main" + (if . == [] then " at " + $s
       else ": " + (.[:3] | join(", ")) + (if length > 3 then " and \(length - 3) more" else "" end) end) end | .[0:200]' <<<"$cases")
-    n=$(printf '%s\n\n## Done when\n- %s' "$body" "$([ -z "$short" ] && [ "$cases" != '[]' ] && echo 'The cases named above pass on main, and a test covers their cause.' || echo 'The whole test on main passes and runs at least 90% of the cases of its last full run.')" | gh_write issue create --title "$title" --label "$TYPE" --label "$prio" ${a:+--label "$a"} --body-file - 2>&1 | grep -oE '/issues/[0-9]+' | tail -n 1); n=${n##*/} # its Done-when item: a short run, or one that named no case, asks for the whole run
+    local item='The cause of the short or failing whole test run is fixed and covered by a focused test.'
+    if [ -z "$short" ] && [ "$cases" != '[]' ]; then
+      item="The failing cases named above pass in the card's Test step, and a focused test covers their cause."
+    fi
+    n=$(printf '%s\n\n## Done when\n- %s' "$body" "$item" | gh_write issue create --title "$title" --label "$TYPE" --label "$prio" ${a:+--label "$a"} --body-file - 2>&1 | grep -oE '/issues/[0-9]+' | tail -n 1); n=${n##*/}
     [ -n "$n" ] || { told=false; echo "conveyor: the whole test on main failed; its issue could not be filed" >&2; }
   else
     told=false; echo "conveyor: the whole test on main failed again; the state of #$n could not be read" >&2

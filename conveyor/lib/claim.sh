@@ -896,7 +896,7 @@ land() { # <card> <issue> <worktree> <commit message> [extra json for the landed
   landone "$@" {hk}>&-; rc=$?; exec {hk}>&-; return $rc
 }
 landone() { # <the arguments of land()>
-  local err sha l p base want x h tn m o cw wv='' paths=() # wv: its commit when the push reads it as waived
+  local err sha l p base want x h tn o cw wv='' paths=() # wv: its commit when the push reads it as waived
   # Another card has the landing turn (turnon()): this one does not land before it.
   if tn=$(turnon) && [ "$tn" != "$1" ]; then echo "$TURNHELD"; return 1; fi
   # A main-red fix card that went on as other open cards held each case it still fails (redt, redout: cardfailed(),
@@ -915,15 +915,12 @@ landone() { # <the arguments of land()>
   x=$(jq -c --argjson d "$(diffsize "$3")" --argjson e "$(ending)" --argjson te "$(testedits "$3")" \
     '. + {diff: $d} + $e + if $te == [] then {} else {testedits: $te} end' <<<"$x") \
     || { echo "cannot read the card's diff"; return 1; }
-  # Unmet Done-when items (dwopen(), lib/dwopen.sh) keep the issue open: its Closes line says Refs, and the landed
-  # line names them (open) for the push's comment on the issue (dwkept()). Any other line of the message that GitHub
-  # reads as a close (DWCLOSES: a commit trailer `Fixes: #<issue>`, say) refuses the landing, naming that line.
-  m=$4; o='[]'; l=''; [ "$2" = 0 ] || o=$(dwopen "$1") || { echo "$o; nothing was landed"; return 1; }
-  [ "$o" = '[]' ] || { m=$(jq -rn --arg m "$4" --arg n "$2" '$m | sub("(?m)^Closes #\($n)$"; "Refs #\($n)")') && x=$(jq -c --argjson o "$o" '. + {open: $o}' <<<"$x") \
-    && l=$(jq -rn --arg m "$m" --arg r "$DWCLOSES" '[$m | split("\n") | to_entries[] | select(.value | test($r; "i"))] | first // empty | "line \(.key + 1), \(.value[0:200] | @json)"'); } \
-    || { echo "the commit message of card $1 could not be made to keep its issue open; nothing was landed"; return 1; }
-  [ -z "$l" ] || { echo "card $1 lands with Done-when items not met, but $l of its commit message would close an issue on GitHub; nothing was landed"; return 1; }
-  git -C "$3" diff --cached --binary --no-renames > "$3.patch" && printf '%s\n' "$m" > "$3.msg" \
+  o='[]'; [ "$2" = 0 ] || o=$(dwopen "$1") || { echo "$o; nothing was landed"; return 1; }
+  if [ "$o" != '[]' ]; then
+    x=$(jq -c --argjson o "$o" '. + {notes: $o}' <<<"$x") \
+      || { echo "cannot record the Done-when items for card $1; nothing was landed"; return 1; }
+  fi
+  git -C "$3" diff --cached --binary --no-renames > "$3.patch" && printf '%s\n' "$4" > "$3.msg" \
     && mapfile -d '' paths < <(git -C "$3" diff --cached --name-only --no-renames -z) || { echo "cannot read the card's diff"; return 1; }
   p=$(cardpatch "$3") # read before the private index is named: cardpatch() reads the worktree's own
   want=$(export GIT_INDEX_FILE="$3.index"; git read-tree "$base" && fits "$3.patch" "$p" 2>&1 && git write-tree) \

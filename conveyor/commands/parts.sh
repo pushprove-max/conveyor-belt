@@ -4,7 +4,7 @@
 # closes it once its parts are all closed (umbrellas()). Sourced by conveyor.sh.
 # `conveyor.sh parts <parent> --new <title> <body> <title> <body>...`: the Foreman's split of an approved issue into
 # ordered parts (newparts()), which it runs as `foreman.sh ask <project> parts <parent> --new ...`.
-# `conveyor.sh planissues <plan-file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...`: the
+# `conveyor.sh planissues <plan-file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...`: the
 # Foreman's filing of the issues of an approved plan (planissues()), which it runs as `foreman.sh ask <project>
 # planissues ...`; with --check, its checks alone (`conveyor.sh plan preflight`), with --filed, the rest of a filing
 # that stopped (`conveyor.sh plan file`, commands/plan-file.sh).
@@ -19,7 +19,7 @@
 . "$HERE/lib/issueform.sh" || exit 1
 . "$HERE/commands/mockup.sh" || exit 1
 # heldissues <usage> <parent | -> <tail> <title> <body> [<title> <body>]...: the one check and filing of newparts()
-# and planissues(), as below. With <parent> `-` (a plan's issues) no issue is attached to a parent and none gets a
+# and planissues(), as below. With <parent> `-` (a plan's issues) heldissues leaves attachment to planissues and adds no
 # `Depends on:` line of its own; in place of that, each `@<k>` in a `Depends on:` line of a body (the line as the engine
 # reads one, upnext.jq) names the k-th issue of the command, with k lower than that body's own index, and is written as
 # `#<its number>` before the body is filed. A `Depends on:` line with an `@` must be one the engine's reader takes
@@ -127,7 +127,8 @@ sys.exit(0 if benefit_line(sys.stdin.buffer.read().decode("utf-8", "surrogateesc
 # (planissues --filed): they are checked with the rest, not filed again, and each `Depends on: @<k>` names them. With
 # it set, heldcheck() makes no Data check and no Chain check of any body, as the bodies are frozen.
 heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
-  local use=$1 p=$2 tail=$3 t body out rc u n a l ty w=part nums=() labs=() all
+  # The caller's nums keeps the filing order, including the issues filed before.
+  local use=$1 p=$2 tail=$3 t body out rc u n a l ty w=part labs=() all
   shift 3
   all=$(($# / 2))
   [ "$p" != - ] || w=issue
@@ -156,7 +157,7 @@ heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
   else echo "conveyor: $(printf '#%s, ' "${nums[@]}" | sed 's/, $//') filed held, each after the one before it, and attached to #$p as its parts: release them (conveyor.sh control release <issue>) once the owner says yes"; fi
 }
 newparts() { # <parent> <title> <body> [<title> <body>]...
-  local p=$1 use='conveyor.sh parts <parent> --new <title> <body> <title> <body>...'
+  local p=$1 nums=() use='conveyor.sh parts <parent> --new <title> <body> <title> <body>...'
   shift
   [ $# -ge 4 ] && [ $(($# % 2)) = 0 ] || { echo "usage: $use" >&2; return 2; }
   heldissues "$use" "$p" "" "$@"
@@ -266,7 +267,8 @@ mockuplabels() { # <mockup file> <ranges> <body>
 # `Plan: <plan file name> <first 12 hex of the plan's sha256>`. Before it files any issue, each item of the plan
 # (PLANITEMS) must be in a body: the item's text a part of the body's with each run of white space made one space, case
 # and punctuation as they are. An item whose text a bullet of `## Not filed` gives is not needed, and is printed after
-# the filing. Once all are filed it prints the line `Plan filed: <the plan's absolute path> <the same 12 hex>`: the
+# the filing. With --umbrella it then attaches the other issues to the first. On success it prints the line
+# `Plan filed: <the plan's absolute path> <the same 12 hex>`: the
 # Foreman's filing hook reads it in the session's transcript to know the plan is filed, the path being where this
 # command, run in the project's main checkout, read the plan (pylib/foreman/filing_plan.py). A `## Not filed` bullet that names
 # no item refuses the command. With an item in no body it files nothing,
@@ -278,21 +280,24 @@ mockuplabels() { # <mockup file> <ranges> <body>
 # word that ends in `.html`, any case) is refused, exit 2, nothing filed: such a plan has a mockup to check.
 # A body with a line outside fenced blocks that starts with `Mockup lines:` (mockuplined(), lib/issueform.sh) and no
 # --mockup is refused too, exit 2: its ranges are of a mockup.
-# With `--check` after the plan file (and the mockup) it makes each check above and each of heldissues (heldcheck()), files nothing and
+# With `--check` after the plan file and optional flags it makes each check above and each of heldissues (heldcheck()), files nothing and
 # writes nothing to GitHub, and prints one line when all pass (`conveyor.sh plan preflight`, commands/plan-file.sh).
 # With `--filed <n>[,<n>...]` there, fewer numbers than issues: the first issues were filed before as those numbers (a
 # filing that stopped, `conveyor.sh plan file`): each check is made of all but the Chain check (heldcheck()) and the
 # Data check of those filed, and only
 # the issues after them are filed (heldissues' HELDDONE).
-planissues() { # <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...
-  local f=$1 use='conveyor.sh planissues <plan-file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title 1> <body 1> [<title 2> <body 2>]...' plan m bodies='' i j b s nm rp
+planissues() { # <plan file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...
+  local f=$1 use='conveyor.sh planissues <plan-file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...] | --check] <title 1> <body 1> [<title 2> <body 2>]...' plan m bodies='' i j b s nm rp
   local kind ln t miss=0 shown=0 nf=() items=() lines=() mk='' nb='' raw=() chk='' labs=() fl=''
+  local umbrella='' nums=() out
   local -A have=() named=()
   shift
   [ "${1-}" != --mockup ] || { [ $# -ge 2 ] && [ -n "$2" ] || { echo "usage: $use" >&2; return 2; }; mk=$2; shift 2; }
+  [ "${1-}" != --umbrella ] || { umbrella=1; shift; }
   if [ "${1-}" = --check ]; then chk=1; shift
   elif [ "${1-}" = --filed ]; then [[ ${2-} =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || { echo "usage: $use" >&2; return 2; }; fl=$2; shift 2; fi
   [ $# -ge 2 ] && [ $# -le 80 ] && [ $(($# % 2)) = 0 ] || { echo "usage: $use (at most 40 issues)" >&2; return 2; }
+  [ -z "$umbrella" ] || [ $# -ge 4 ] || { echo "usage: $use (--umbrella needs 2 to 40 issues)" >&2; return 2; }
   [ -z "$fl" ] || [ $(($(tr -cd , <<<"$fl" | wc -c) + 1)) -lt $(($# / 2)) ] || { echo "usage: $use (--filed names fewer issues than are given)" >&2; return 2; }
   nm=${f##*/} rp=$(p_realpath "$f")
   # A control character anywhere in the plan's real path (a folder name with a line break) is refused: the Plan filed:
@@ -335,6 +340,14 @@ planissues() { # <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] 
     }
   m="Plan: $nm ${h:0:12}"
   HELDDONE=$fl heldissues "$use" - "$m" "$@" || return
+  if [ -n "$umbrella" ]; then
+    for ((i = 1; i < ${#nums[@]}; i++)); do
+      out=$(attachparts "${nums[0]}" "${nums[i]}") || {
+        echo "conveyor: $out. All issues were filed. Attach the remaining children with conveyor.sh parts ${nums[0]} ${nums[*]:i}" >&2
+        return 1
+      }
+    done
+  fi
   echo "Plan filed: $rp ${m##* }"
   for t in "${nf[@]}"; do echo "conveyor: not filed, as the plan's \"## Not filed\" section says (tell the owner): $t"; done
   [ -z "$nb" ] || while IFS= read -r t; do echo "conveyor: mockup not built, as the plan says (tell the owner): $t"; done <<<"$nb"

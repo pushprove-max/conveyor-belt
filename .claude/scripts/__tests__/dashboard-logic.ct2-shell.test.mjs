@@ -35,14 +35,20 @@ test('Autopilot cannot undo an invalid ruling ID or a command beyond one hold or
   }
 });
 
-test('Handled today excludes asks and older actions without losing the count beyond recent rulings', () => {
+test('Handled today excludes asks, requested fixes and older actions without losing the count beyond recent rulings', () => {
   const action = { source: 'standing', time: '2026-12-14 21:00:00 EST', utc: '2026-12-15T02:00:00Z', answer: 'Retried' };
   const log = CT.autopilotLog({ handledToday: 4, standing: ['push-retry'], recentRulings: [
-    action, { ...action, source: 'ask' }, { ...action, time: '2026-12-13 23:59:00 EST', utc: '2026-12-14T04:59:00Z' },
-  ] }, '2026-12-14', new Map());
+    action, { ...action, kind: 'asked-fix' }, { ...action, source: 'ask' },
+    { ...action, time: '2026-12-13 23:59:00 EST', utc: '2026-12-14T04:59:00Z' },
+  ] }, '2026-12-14', [['push-retry', 'Retry push', 'Try again once.']]);
   assert.equal(log.count, 4);
   assert.deepEqual(plain(log.today), [action]);
-  assert.deepEqual(plain(log.standing.filter((r) => r.on)), [{ label: 'push-retry', on: true }]);
+  assert.deepEqual(plain(log.standing), [{ kind: 'push-retry', label: 'Retry push', description: 'Try again once.', on: true }]);
+});
+test('a saved keyword cannot show twice with different case or remove a longer phrase', () => {
+  const terms = ['Data', 'Data loss'];
+  assert.deepEqual(plain(CT.keywordsAfter(terms, 'add', ' data ')), terms);
+  assert.deepEqual(plain(CT.keywordsAfter(terms, 'remove', 'Data')), ['Data loss']);
 });
 test('missing Autopilot data cannot claim OFF or zero handled', () => {
   assert.equal(CT.autopilotLabel(null), 'Autopilot unavailable');

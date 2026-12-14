@@ -664,6 +664,31 @@ class MockupLeft(unittest.TestCase):
         self.assertEqual((no, len(got)), ((2, ""), 1), "ask planissues with no --mockup after a mockup was opened")
         self.assertIn("--mockup <file>", err.getvalue())
 
+    def test_refused_umbrella_does_not_suggest_attaching_unfiled_children(self):
+        for rc, issues in ((2, 1), (1, 2)):  # too few issues, then a plan item in no body
+            err = io.StringIO()
+            with self.subTest(rc=rc), mock.patch.dict(os.environ), redirect_stderr(err), \
+                    mock.patch.object(common_filing.common, "askrun", return_value=(rc, "")) as run:
+                os.environ.pop("CONVEYOR_FOREMAN_ASK", None)
+                result = common_filing.ask("alpha", self.d, "planissues", "plan.md", "--umbrella",
+                                           *("T", BODY) * issues)
+                self.assertIn("planissues plan.md --umbrella", run.call_args.args[0])
+                self.assertEqual(result, (rc, ""), err.getvalue())
+                self.assertNotIn("attach any missing children", err.getvalue())
+
+    def test_ask_allows_time_to_attach_every_umbrella_child(self):
+        # The ask could time out after filing all 40 issues but before attaching the last child.
+        err = io.StringIO()
+        with mock.patch.object(common_filing.common, "askrun", return_value=(124, "")) as run, \
+                mock.patch.object(common_filing.common, "filed_put"), \
+                mock.patch.dict(os.environ), redirect_stderr(err):
+            os.environ.pop("CONVEYOR_FOREMAN_ASK", None)
+            result = common_filing.ask("alpha", self.d, "planissues", "plan.md", "--mockup", self.big,
+                                       "--umbrella", "--filed", "12", *("Title", BODY) * 40, limit=45)
+        self.assertEqual(result, (124, ""), err.getvalue())
+        self.assertEqual(run.call_args.args[1], 45 + (40 * 2 + 39 * 2) * 60)
+        self.assertIn("attach any missing children", err.getvalue())
+
     def test_ask_finds_the_bodies_after_check_and_filed(self):
         # Bug caught (issue 3293): the ask did not know --check or --filed <n>, so it read a title (after --check) or the
         # number <n> (after --filed) as the first body, refused a valid plan with "the body has no line Benefit:" and
@@ -681,7 +706,8 @@ class MockupLeft(unittest.TestCase):
                 mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
                 mock.patch.dict(os.environ, {"ASK_LIMIT": "45"}), redirect_stderr(err):
             os.environ.pop("CONVEYOR_FOREMAN_ASK", None)  # patch.dict puts it back
-            for opts in (("--mockup", self.big, "--check"), ("--filed", "12")):
+            # Skipping --umbrella keeps the titles out of the body checks.
+            for opts in (("--mockup", self.big, "--check"), ("--filed", "12"), ("--umbrella",)):
                 args = ("planissues", "plan.md", *opts, "One", BODY, "Two", BODY)
                 if os.path.exists(got):
                     os.unlink(got)

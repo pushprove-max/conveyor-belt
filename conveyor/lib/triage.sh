@@ -75,7 +75,8 @@ def diagnose($group;$rows):
 def triage:
   ($rulings | unique_by([.id,.utc,.question,.answer]) | sort_by(.utc)) as $rows
   | .autopilot = {on:($mode != null), scope:$mode.scope, standing:$standing, reserved:($reserved // []),
-      handledToday:($count + ([$rows[] | select(.source == "standing" and ((.time // .utc // "") | startswith($today)))] | length)),
+      handledToday:($count + ([$rows[] | select(.source == "standing" and .kind != "asked-fix"
+        and ((.time // .utc // "") | startswith($today)))] | length)),
       recentRulings:($rows[-20:] | reverse)}
   | (.needsYou | objects) |= with_entries(.key as $group |
       (.value | if type == "array" then .[] else . end | objects) |= (.triage = diagnose($group;$rows)));

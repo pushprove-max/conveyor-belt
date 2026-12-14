@@ -4,6 +4,32 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh"
 
+# Top-level help used to list only the read form of auto reserved.
+t_reservedhelp() {
+  setup '[]'
+  local out
+  out=$(loop 2>&1)
+  [[ $out == *"auto "*" | reserved [add|remove <term>]"* ]] || fail "missing keyword edits in top-level help: $out"
+}
+
+# Editing one keyword must not drop inherited protections or let duplicates consume the last slot.
+t_reservededit() {
+  setup '[]'
+  local pack=$R/.conveyor/project.json before term bad
+  before=$(loop auto reserved) || fail "could not read reserved topics"
+  loop auto reserved add '  Café [1]  ' && loop auto reserved add 'CAFÉ [1]' || fail "add keyword"
+  jq -e --argjson old "$before" '.auto.reserved == $old + ["Café [1]"]' "$pack" >/dev/null || fail "lost defaults or duplicated a keyword"
+  loop auto reserved remove ' Café [1] ' && jq -e --argjson old "$before" '.auto.reserved == $old' "$pack" >/dev/null || fail "remove keyword"
+  tune '.auto.reserved = [range(99) | tostring]'
+  printf -v term '%080d' 1
+  for bad in '  ' "$term!" $'line\nbreak' $'tab\t'; do
+    if loop auto reserved add "$bad" 2>/dev/null; then fail "accepted invalid keyword: $bad"; fi
+  done
+  loop auto reserved add "$term" && loop auto reserved add "$term" || fail "valid keyword at the limit"
+  if loop auto reserved add extra 2>/dev/null; then fail "accepted 101 keywords"; fi
+  jq -e --arg term "$term" '.auto.reserved == ([range(99) | tostring] + [$term])' "$pack" >/dev/null || fail "wrong keywords at limit"
+}
+
 # A kept read must not repeat a first retry, bypass a guard or keep stale auto settings.
 t_snaptriage() {
   setup '[]'
@@ -45,10 +71,12 @@ t_snaptriage() {
   printf '## Decisions\n### 01:01 choice\n' > "$ST/auto/$today-010000.md"
   jq -cn 'range(1;23) | {source:"ask",utc:(1700000000+. | todate)} +
     (if . == 1 then {question:"Use a dark palette?",answer:"Dark"} else {question:"Start now?",answer:"Yes"} end)' > "$CONVEYOR_RULING_LOG"
+  # Count the retry and the logged decision, but not the fix the owner requested.
+  jq -cn '"asked-fix","push-retry" | {source:"standing",kind:.,answer:.,utc:"2023-11-14T23:00:00Z"}' >> "$CONVEYOR_RULING_LOG"
   s=$(keptread) || fail "cannot read live auto settings"
   jq -e '(.needsYou.asks[0].triage | .safe == false and .guardrail == "Product design" and .ruling.answer == "Dark")
     and (.needsYou.blocked[5].triage | .guardrail == "Security check" and .safe == false and .alwaysRule == null)
-    and (.autopilot | .on and .scope == "full" and .handledToday == 1 and .standing == ["shut-on-main"]
+    and (.autopilot | .on and .scope == "full" and .handledToday == 2 and .standing == ["shut-on-main"]
       and .reserved == ["palette"] and (.recentRulings | length == 20 and .[0].utc > .[19].utc))' <<<"$s" >/dev/null \
     || fail "missing precedent or stale auto summary: $s"
 }

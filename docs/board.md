@@ -806,12 +806,20 @@ The bar disappears when no safe actions remain.
 
 **Autopilot** shows whether it is on and how many items it handled today. Choose **Autopilot** to open the drawer.
 
-- Under **Handled Today Without Asking**, choose **Undo** to reverse a hold or release on one issue.
+- **Handled Today Without Asking** counts actions Autopilot took on its own today. The list shows
+  recent actions with their local times, when available. Neither the count nor the list includes
+  fixes you asked the Foreman to file. When the count is zero, the drawer reads
+  “Nothing handled autonomously today.”
+  Choose **Undo** to reverse a hold or release on one issue.
   When the change succeeds, that button reads **Undone** until you reload the page.
-- Under **Standing-Yes Rules**, select or clear a checkbox to change a rule. If the change fails,
+- Under **Standing-Yes Rules**, each rule explains what the Foreman or Conveyor can do without asking.
+  Select or clear its checkbox to turn it on or off for the selected project. If the change fails,
   the checkbox returns to its previous setting.
-- **Always Ask Me (Hard Guardrails)** lists the topics in the project pack's `auto.reserved` setting.
-  Conveyor never decides on these topics for you. You cannot change a **Locked** guardrail in the drawer.
+- Under **Always Ask Me Keywords**, enter a word or phrase and choose **Add**.
+  Choose **×** on a keyword to remove it from the project pack's `auto.reserved` list.
+  Questions that mention a listed topic wait for your answer.
+  Run `conveyor.sh auto reserved` to list the topics. Use `conveyor.sh auto reserved add <term>`
+  or `conveyor.sh auto reserved remove <term>` to change the project's keywords.
   Choose the **Questions** tab to see open questions and decisions.
 - **Recent Rulings Memory** shows the last 20 rulings.
 
