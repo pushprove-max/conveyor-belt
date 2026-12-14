@@ -102,6 +102,8 @@ class ForemanControls(unittest.TestCase):
             ('comment-retry', card, note), ('shut', '42'), ('skip-tests', card, 'stop'),
             ('skip-tests', 'bad', 'land'), ('standing', 'unknown', 'on'), ('standing', 'asked-fix', 'yes'),
             ('reserved', 'add', 'x' * 81), ('reserved', 'remove', 'a\0b'), ('reserved', 'replace', 'topic'),
+            # Blank or multiline keywords must not reach auto reserved add.
+            ('reserved', 'add', '   '), ('reserved', 'add', 'two\nlines'),
             ('undo-auto', 'bad'), ('decide', card, '2'),
             *[(action, key, text) for action, key in [('decide', card), ('comment-retry', '42')]
               for text in ('', ' padded', 'two\nlines', note + '!')],
