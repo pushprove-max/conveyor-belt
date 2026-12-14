@@ -916,6 +916,7 @@ plans again before it sends the request. If the revision changed, check the plan
 The build machine checks the revision on a retry or stop. A stop also names the run or round,
 so it cannot stop a replacement. If the Board loses the reply, check the plan before you retry.
 
+A small ring beside the status text marks a running plan. The ring stays still.
 While you can see the Plan page, it reads the plan list again by itself. It reads the list every 2 seconds while a
 plan, a review or a filing runs, and every 30 seconds when nothing runs. It also reads the list when a run ends, so
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
