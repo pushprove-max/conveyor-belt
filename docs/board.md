@@ -7,8 +7,9 @@ Foreman, and a filter and a sort by project on every list.
 
 ## The Dashboard side pane
 
-For a narrow pane beside your CLI, open Pulse at `/pulse`, `/pulse/` or `/pulse.html`. When the Board is 1100 pixels wide or less,
-choose **Menu → Open Pulse** to open the pane in a new tab.
+For a narrow pane beside your CLI, choose **Open Pulse** between **Preferences** and **Keys** in the top strip.
+At 1100 pixels wide or less, choose **Menu → Open Pulse**. Both open the pane in a new tab.
+You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
 The pane shows all projects. The controls act on the primary project unless you select a project.
 Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 
@@ -703,7 +704,7 @@ On the right of the strip:
 On a tablet (701 to 1100 pixels wide), the strip is one row. The destinations scroll sideways in their own box,
 between the name and the buttons on the right, and fade out at the right edge. **Show** gives only the project's
 name, and **Machine Pulse** gives only the machine's state: click it for the rest. **⌘K**, **Account**,
-**Preferences**, **Keys** and **User Guide** are in **Menu**.
+**Preferences**, **Open Pulse**, **Keys** and **User Guide** are in **Menu**.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
 line of tiles under the strip has no **Needs you** tile, so you see the count one time.
