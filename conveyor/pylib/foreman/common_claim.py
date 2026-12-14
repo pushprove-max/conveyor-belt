@@ -4,7 +4,7 @@ names: the launcher file (launcher), the wait for the session's start (await_sta
 (forget, told), the claim itself (claim, claim_, claude_rec) and the session marks the shim reads (markfile, markindex,
 markdrop). launcher and await_start (lib.sh) and the marks (marks.sh) keep a bash twin, which says why, for the bash
 files that call them (commands/auto.sh, waiter.sh); the rest are here alone. The globals are common.py's (common.init).
-former: the sessions that held the role and lost it, one a line: "<id>" until it is told so at its next start, then
+former: one line per session that lost the role: "<id>" after a takeover or "<id> off" after off, then
 "<id> told". Only a claim takes a session off it, so a former Foreman never takes the role back by a resume."""
 import fcntl
 import os
@@ -178,7 +178,7 @@ def forget(sid):
 def told(sid):
     """Marks the session told, on former, that it lost the role; 0 once written."""
     f = common.FD + "/former"
-    return 0 if _rewrite(f, [sid + " told" if x == sid else x for x in _lines(f)]) else 1
+    return 0 if _rewrite(f, [sid + " told" if x in (sid, sid + " off") else x for x in _lines(f)]) else 1
 
 
 def markfile(sid):
@@ -316,7 +316,7 @@ def _remark(sid):
             return False
         try:
             with open(common.FD + "/former", "a", encoding="utf-8", errors="surrogateescape") as f:
-                f.write(old + "\n")
+                f.write(old + ("\n" if sid else " off\n"))
         except OSError:
             return False
     if not forget(sid) or (sid and not markindex(sid)):

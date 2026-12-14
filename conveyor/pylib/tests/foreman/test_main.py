@@ -14,9 +14,49 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from pylib.foreman import common, main, run
+from pylib.foreman import common, common_claim, main, run, start
+from pylib.tests.foreman.common_fixture import Base
 
 PROC = os.path.join(common.FHERE, "procedures.md")
+
+
+class Words(Base):
+    def test_live_successor(self):
+        """A displaced Foreman used to keep working silently until it restarted."""
+        os.environ.update(XDG_STATE_HOME=self.t, CLAUDE_CONFIG_DIR=self.t)
+        self.assertEqual(common_claim.claim("off"), 0)
+        with mock.patch.object(run, "out"):
+            self.assertEqual(start.off("off"), 0)
+        self.assertEqual(common_claim.claim("old"), 0)
+        self.assertEqual(common_claim.claim("successor"), 0)
+        sessions = Path(self.t, "sessions")
+        sessions.mkdir()
+        pid = os.getpid()
+        (sessions / f"{pid}.json").write_text(json.dumps({"sessionId": "successor", "pid": pid}))
+        waiter = Path(common.FD, "waiter.pid")
+        record = f"{pid} 0 {pid} successor\n"
+        waiter.write_text(record)
+        with mock.patch.object(start, "inmain", return_value=True), mock.patch.object(run, "say") as say, \
+                mock.patch.multiple(run, SID="old", WORDS=True), mock.patch.object(common_claim, "_waiter_stop") as stop:
+            self.assertEqual(start.words(), 0)
+            say.assert_called_once()
+            notice = say.call_args.args[0]["hookSpecificOutput"]
+            self.assertEqual(notice["hookEventName"], "UserPromptSubmit")
+            self.assertIn("no longer", notice["additionalContext"])
+            self.assertIn("live session successor", notice["additionalContext"])
+            for run.SID in ("old", "off", "ordinary"):
+                self.assertEqual(start.words(), 0)
+            say.assert_called_once()
+            with mock.patch.object(run, "VALS", [{"source": "resume", "cwd": common.CONVEYOR_MAIN}]):
+                run.SID = "old"
+                self.assertEqual(start.start(), 0)
+                say.assert_called_once()
+                run.SID = "off"
+                self.assertEqual(start.start(), 0)
+                self.assertIn("turned off", say.call_args.args[0]["systemMessage"])
+            stop.assert_not_called()
+        self.assertEqual(common.marked(), "successor")
+        self.assertEqual(waiter.read_text(), record)
 
 
 class Procedures(unittest.TestCase):

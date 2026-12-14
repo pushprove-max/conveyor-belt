@@ -192,6 +192,31 @@ def _take(sid, src):
     return 0
 
 
+def _pending_notice(sid, prompt):
+    former = common._read(common.FD + "/former").splitlines()
+    return sid in former or (not prompt and sid + " off" in former)
+
+
+def _notice(sid, prompt):
+    # A claim or another hook can change the record while we wait for claim.lock.
+    if not _pending_notice(sid, prompt):
+        return 0
+    if prompt:
+        holder = common.marked()
+        if not step.valid_id(holder) or holder == sid or not running(holder):
+            return 0
+        m = f"This session no longer holds the Foreman role. The role moved to live session {holder}."
+        event = "UserPromptSubmit"
+    else:
+        m = ("This session is no longer the Foreman: the role moved to another session or was turned off. "
+             "/conveyor-belt:foreman makes it the Foreman again.")
+        event = "SessionStart"
+    if told(sid):
+        return 1
+    run.say({"systemMessage": m, "hookSpecificOutput": {"hookEventName": event, "additionalContext": "# " + m}})
+    return 0
+
+
 def start_():
     sid, src = run.SID, run.field("source")
     taken = _take(sid, src)
@@ -204,12 +229,8 @@ def start_():
                                         "sessionTitle": title()}})
         titled(sid)
         return 0
-    if sid and sid in common._read(common.FD + "/former", whole=True).split("\n"):
-        # Plain stdout at SessionStart reaches only Claude: systemMessage shows the owner the line too.
-        m = ("This session is no longer the Foreman: the role moved to another session or was turned off. "
-             "/conveyor-belt:foreman makes it the Foreman again.")
-        run.say({"systemMessage": m, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "# " + m}})
-        return common.locked(told, sid)
+    if sid and _pending_notice(sid, False):
+        return common.locked(_notice, sid, False)
     if fastlane():
         return 0
     if (src == "startup" and step.valid_id(sid) and not os.environ.get("CONVEYOR_CARD")
@@ -445,11 +466,13 @@ def off(sid=None):
 def words():
     """In a project's main checkout, the owner's words for the role claim it: its reply the claim's first line and its
     cache-time line if any (a prompt hook's additionalContext), and the session's name with it; any other prompt names,
-    once, a Foreman session that start did not name (title), and says nothing else."""
+    once, a Foreman session that start did not name (title), or warns a former Foreman of a live successor."""
     if not inmain():
         return 0
     if run.WORDS:
-        if not common.foreman(run.SID) or common._read(common.FD + "/titled") == run.SID:
+        if not common.foreman(run.SID):
+            return common.locked(_notice, run.SID, True) if _pending_notice(run.SID, True) else 0
+        if common._read(common.FD + "/titled") == run.SID:
             return 0
         titled(run.SID)
         run.say({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": title()}})
