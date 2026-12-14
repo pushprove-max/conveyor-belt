@@ -417,14 +417,15 @@ it keeps no notes for a later card.
 
 When the issue has a `## Done when` section, Conveyor checks the build or fix session's reply before the review. The
 reply needs a `D<n> met:` or `D<n> not met:` line for each item. It must also name each TODO or [VERIFY] marker that
-the change adds, on a line with its file. When the check fails, one fix session gets the failed items and the first
-4000 characters of the reply that the check read, and its own reply must end with a line for every item. An older issue may have no such section and a line `Done when: <text>`
+the change adds, on a line with its file. A `D<n> not met:` line fails the check. One fix session gets the failed items and the first
+4000 characters of the reply that the check read. Its reply must end with a line for every item. If the check fails
+again, Conveyor blocks the card before review. An older issue may have no such section and a line `Done when: <text>`
 instead, with its text up to the next empty line or heading. Conveyor then cuts that text at each `; ` and checks
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
 the builder's line for it, and the reviewer's answer when the review gave one.
 
-A card can land when its last check counts an item as not met: a `D<n> not met:` line, no line, or a met line with
-no evidence. Such a card does not close its issue. Its commit says `Refs #N` in place of `Closes #N`, and so does its
+If a card lands with an unmet item in its record, it does not close its issue.
+Its commit says `Refs #N` in place of `Closes #N`, and so does its
 part of the pull request with Land as `pr`, and the merge of that pull request does not close the issue. When the
 push sends it, Conveyor adds a comment to the issue that names each unmet item, and the issue stays open. On the
 card's timeline, its last line is `issue kept open`. When nothing else holds the issue, `conveyor.sh foreman status`
