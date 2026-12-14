@@ -226,8 +226,11 @@ function drawBatch(el, ctx, controls) {
   return bar;
 }
 const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }];
+const dismissed = new Set();
+const reviewKey = (x) => JSON.stringify([x.repo, x.issue, x.since, x.title]);
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
-  : (d.entries && Array.isArray(d.entries[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
+  : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object'
+    && (kind !== 'whole' || !dismissed.has(reviewKey(x)))) : [])]), ['decisions', d.decisions || []]]);
 window.DASH_APP.panel({
   id: 'needs',
   title: 'Needs you',
@@ -302,8 +305,10 @@ window.DASH_APP.panel({
     const openNow = () => [new Set(Array.from(el.querySelectorAll('li[data-card]'), (li) => (li.querySelector(':scope > details.block-more[open]') ? li.dataset.card : null)).filter(Boolean)),
       new Set(Array.from(el.querySelectorAll('details.track-detail[open]:not(.tl-earlier)[data-card]'), (x) => x.dataset.card))];
     let opened = new Set(), stepsOpen = new Set();
-    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
+    const onMain = (c) => c.onMain === true && !isGiven(c);
+    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => onMain(c) ? `onMain:${c.repo}:${c.card}` : `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     keyOf.pushes = keyOf.blocked;
+    keyOf.whole = reviewKey;
     const items = itemsOf(d);
     const bar = drawBatch(el, ctx, window.CT_SHELL.safeControls(items, isGiven));
     const sendChoice = (ctx, body, row) => {
@@ -334,6 +339,7 @@ window.DASH_APP.panel({
     };
     const askPart = window.DASH_APP.use('needs-ask', {});
     const cardRow = (kind) => (c) => {
+      if (kind === 'blocked' && onMain(c)) return opsCard(c, 'onMain');
       const li = h('li', 'row'), head = h('div', 'row-main');
       const again = kind === 'blocked' && !c.push && isRetried(c);
       head.append(cardLink(c), h('span', 'title', c.title || 'untitled'), kind === 'waiting' ? ctx.chip('Waiting for your yes', 'warn')
@@ -428,14 +434,6 @@ window.DASH_APP.panel({
       more.open = opened.has(li.dataset.card);
       li.append(more, meta);
       return li;
-    };
-    // A land-branch card whose branch's change another card landed (the snapshot's onMain): shut is all it needs. Set
-    // at each draw, new row or kept (the update in show), not by the row's key: a row drawn anew drops a Close already clicked once.
-    const onMainOf = (li, c) => {
-      const was = li.querySelector(':scope > .on-main');
-      if (c.onMain !== true) { if (was) was.remove(); return; }
-      if (!was) li.insertBefore(h('p', 'hint on-main', `The change of its branch is already on main. Another card landed it. To close this card, run conveyor.sh shut ${c.card}.`),
-        li.querySelector(':scope > .block-step, :scope > .retry-does, :scope > details.block-more'));
     };
     // A blocked card is retried (conveyor.sh retry: it costs a new build) or its issue closed (for good), here, through
     // POST /control with the card's repository, each on a second click. A main-red fix card has no issue (issue 0): it
@@ -838,9 +836,9 @@ window.DASH_APP.panel({
       return li;
     };
     const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), asks: (x) => askPart.askRow(x, ctx, cardLink(x), sendChoice), decisions: decisionRow };
-    make.pushes = (x) => {
-      const li = askPart.opsRow(x, ctx, sendChoice);
-      if (x.check) li.querySelector('.diag-strip').append(retryHint(x));
+    const opsCard = (x, kind) => {
+      const li = askPart.opsRow(x, { ...ctx, cardLink }, sendChoice, kind);
+      if (x.push && x.check) li.querySelector('.diag-strip').append(retryHint(x));
       const more = h('details', 'block-more');
       more.append(h('summary', null, 'Inspect diag & logs'), ...history(x));
       more.hidden = !x.tail && more.children.length < 2;
@@ -849,6 +847,12 @@ window.DASH_APP.panel({
       li.append(more);
       return li;
     };
+    make.pushes = opsCard;
+    for (const kind of ['stopped', 'nightly']) make[kind] = (x) => askPart.opsRow(x, ctx, sendChoice, kind);
+    make.whole = (x) => askPart.opsRow(x, ctx, sendChoice, 'whole', () => {
+      dismissed.add(reviewKey(x));
+      ctx.redraw();
+    });
     make.shutDeps = (x) => [x.issue, x.dependency].every((n) => Number.isSafeInteger(n) && n > 0)
       ? askPart.opsRow(x, ctx, sendChoice) : entryRow(x);
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
@@ -886,7 +890,7 @@ window.DASH_APP.panel({
           if (li.fresh) li.fresh = false; else ctx.renew(li, make[key](x));
           li.card = x; ctx.toggle(li, 'is-new', isNew.has(keyOf[key](x)));
           const block = key === 'blocked' || key === 'pushes';
-          if (block) { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x, before); onMainOf(li, x); } else if (key === 'waiting') shotsIn(li, x);
+          if (block) { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x, before); } else if (key === 'waiting') shotsIn(li, x);
           if (block || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
         });
         recs.forEach((was, k) => {

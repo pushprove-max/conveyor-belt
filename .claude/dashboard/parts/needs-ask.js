@@ -139,7 +139,8 @@
   function opsDiagnostic(x, h, fill, kind) {
     const diag = h('div', 'diag-strip');
     const { diag: reason, guardrail, recommended } = x.triage || {};
-    if (kind === 'pipeline' && x.cost) {
+    if (kind === 'whole') diag.append(fill(h('div'), x.title || x.reason || 'The whole-feature review did not run.'));
+    else if (kind === 'pipeline' && x.cost) {
       if (reason && reason !== x.title) diag.append(fill(h('div'), reason));
       diag.append(fill(h('div'), `Cost to every card: ${x.cost}`));
     } else diag.append(fill(h('div'), reason || x.reason || x.tail || ''));
@@ -147,7 +148,15 @@
     if (why) diag.append(fill(h('div', 'ruling-line'), why));
     return diag;
   }
-  function opsRow(x, ctx, sent, kind) {
+  function pushControls(x, ctx, head, fill, button) {
+    const pr = x.landingPr?.number, merge = Number.isSafeInteger(pr) && pr > 0;
+    const n = x.unpushed?.length, commits = n === 1 ? 'commit' : 'commits';
+    const title = merge ? `Landing PR #${pr}` : x.title || x.card;
+    head.append(ctx.chip('PUSH BLOCKED', 'bad'), fill(ctx.h('span'), n ? `${title} (${n} landed ${commits} waiting)` : title));
+    button(n ? `Push now · Pushes ${n} ${commits}` : 'Push now', 'push-now', [], 'rec-btn btn-ok');
+    if (merge) button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
+  }
+  function opsRow(x, ctx, sent, kind, dismiss) {
     const { h } = ctx, { push, issue, dependency, triage } = x;
     const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why-said');
     const li = h('li', 'row ops-item'), head = h('div', 'item-title');
@@ -159,7 +168,22 @@
       b.addEventListener('click', () => submit(action, args));
       form.append(b);
     };
-    if (kind === 'pipeline') {
+    if (kind === 'whole') {
+      head.append(ctx.chip('REVIEW FAILED', 'bad'), ctx.issueLink(x));
+      const off = h('button', 'btn alt-btn', 'Dismiss');
+      off.type = 'button';
+      off.addEventListener('click', dismiss);
+      form.append(off);
+    } else if (kind === 'stopped' || kind === 'nightly') {
+      const stopped = kind === 'stopped';
+      head.append(ctx.chip(stopped ? 'STOPPED' : 'NIGHTLY OFF', stopped ? 'bad' : 'warn'), fill(h('span'), x.title || ''));
+      if (stopped) button('Resume loop', 'resume', [], 'rec-btn btn-ok');
+      else button('Enable nightly', 'rules', ['nightly=on'], 'rec-btn btn-ok');
+    } else if (kind === 'onMain') {
+      head.append(ctx.chip('ALREADY ON MAIN', 'ok'), ctx.cardLink(x), fill(h('span'), x.title || x.card));
+      button('Shut card', 'shut', [x.card], 'rec-btn btn-ok');
+      if (triage) standingControls(x, ctx, sent, form, fill);
+    } else if (kind === 'pipeline') {
       const badge = ctx.chip('NEW · AUTO-FILED', 'quiet');
       badge.classList.add('auto-filed');
       head.append(badge, fill(h('span'), `#${issue} ${x.title || 'untitled'}`));
@@ -167,12 +191,7 @@
       button(`Release #${issue}`, 'release', [String(issue)], 'alt-btn');
       button('Keep held', 'hold', [String(issue)], 'alt-btn');
     } else if (push) {
-      const pr = x.landingPr?.number, merge = Number.isSafeInteger(pr) && pr > 0;
-      const n = x.unpushed?.length, commits = n === 1 ? 'commit' : 'commits';
-      const title = merge ? `Landing PR #${pr}` : x.title || x.card;
-      head.append(ctx.chip('PUSH BLOCKED', 'bad'), fill(h('span'), n ? `${title} (${n} landed ${commits} waiting)` : title));
-      button(n ? `Push now · Pushes ${n} ${commits}` : 'Push now', 'push-now', [], 'rec-btn btn-ok');
-      if (merge) button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
+      pushControls(x, ctx, head, fill, button);
       if (triage) standingControls(x, ctx, sent, form, fill);
     } else {
       head.append(ctx.chip('DEP SHUT', 'warn'), fill(h('span'), `#${issue} ${x.title || 'untitled'} waits on closed #${dependency}`));

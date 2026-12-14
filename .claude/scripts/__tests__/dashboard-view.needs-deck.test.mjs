@@ -287,6 +287,58 @@ test('Held Intake sends the selected issue and never marks a sibling handled', a
   }
 });
 
+test('Ops replaces the shut hint, sends exact controls and keeps only the dismissed review hidden across SSE', async () => {
+  const d = full(), part = d.panels.needs, data = part.data;
+  const [card] = data.cards.blocked, { repo, issue, url, since } = card;
+  // An unnamed land-branch card must show its id instead of the generic "branch" label.
+  card.issue = 0;
+  delete card.name;
+  delete card.url;
+  card.onMain = true;
+  card.triage = { diag: 'Already on main', recommended: { action: 'shut', label: 'Shut', args: [card.card] } };
+  data.kinds = [...data.kinds, { kind: 'future', title: 'Future' }];
+  data.entries = {
+    stopped: [{ repo, title: 'Stopped', reason: 'Signal received' }],
+    nightly: [{ repo, title: 'Nightly off' }],
+    whole: [{ repo, issue, url, since, title: 'Review failed' }],
+    future: [{ repo, title: 'Unknown alert', reason: 'Read only' }],
+  };
+  const w = live({ open: ['needs'] }, d), deck = $(w, '.needs-deck-canvas');
+  const row = (kind) => deck.querySelector(`[data-group="${kind}"] .rows > li`);
+  assert.doesNotMatch(deck.textContent, /conveyor\.sh shut/);
+  assert.equal(row('blocked').querySelector('.item-title .issue').textContent, `card ${card.card}`);
+  for (const [kind, label, action, args] of [
+    ['blocked', 'Shut card', 'shut', [card.card]],
+    ['stopped', 'Resume loop', 'resume', []],
+    ['nightly', 'Enable nightly', 'rules', ['nightly=on']],
+  ]) {
+    const b = row(kind).querySelector('.act-row button');
+    assert.equal(b.textContent, label);
+    b.click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo, action, args } }]);
+  }
+  assert.equal(row('future').querySelector('.title').textContent, 'Unknown alert');
+  assert.equal(row('future').querySelector('button'), null);
+  assert.equal(row('whole').querySelector('a.issue').href, url);
+  assert.deepEqual(Array.from(row('whole').querySelectorAll('button'), b => b.textContent), ['Dismiss']);
+  row('whole').querySelector('button').click();
+  assert.equal(row('whole'), null);
+  assert.equal(w.posts.length, 0);
+  const refresh = () => w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  data.entries.stopped[0].triage = { diag: 'New signal' };
+  delete card.onMain;
+  delete card.triage;
+  refresh();
+  assert.ok(!row('blocked').classList.contains('ops-item'));
+  assert.doesNotMatch(row('blocked').textContent, /Shut card/);
+  assert.equal(row('stopped').querySelector('.diag-strip').textContent, 'New signal');
+  assert.equal(row('whole'), null);
+  data.entries.whole[0].since = d.updatedAt;
+  refresh();
+  assert.equal(row('whole').querySelector('button').textContent, 'Dismiss');
+});
+
 test('Needs You keeps untriaged cards, separates push failures and refreshes the selected deck on a panel event', () => {
   const d = full(), part = d.panels.needs, data = part.data;
   const [card] = data.cards.blocked;

@@ -745,8 +745,9 @@ page reads this part only when it opens, and does not change it in the address. 
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
 **System & Queue Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
-count shows a dash. **System & Queue Alerts** holds the other kinds. When the only alerts are failed pushes
-or shut dependencies, each card has its own heading in place of the section heading.
+count shows a dash. **System & Queue Alerts** holds the other kinds. When all alerts have their own card
+headings, the Board hides the section heading.
+The Board also hides **Blocked cards** when every blocked change is already on main.
 When every held pipeline change has the **NEW · AUTO-FILED** badge, the Board shows each card's heading
 and hides the **Pipeline changes held for you** heading and count.
 The dock header shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
@@ -760,6 +761,9 @@ For a failed push, choose **Push now** or merge the open landing pull request.
 For a shut dependency, you can close the waiting issue. If its `Depends on:` line names the shut issue,
 you can also remove that dependency and release the waiting issue.
 Conveyor waits for the removal to succeed before it sends the release.
+If another card landed your change on main, choose **Shut card** to close the blocked card.
+If a whole-feature review failed, follow the issue number to the parent issue. **Dismiss** hides that
+failure until you reload the Board. A new failure appears even if you dismissed the last one.
 The filters stay in view as you scroll. **Autopilot** shows whether it is on and how many items it handled today.
 When Conveyor suggests an action for a blocked card, question or decision, it shows the reason and any
 earlier answer it used. Choose the green **Recommended** button or one of the other actions.
@@ -1160,8 +1164,8 @@ The Board records each successful action in the ruling log.
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
   it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
-- **Held Intake.** For a pipeline change that Conveyor filed, click **Release** with the issue number to queue it,
-  **Keep held** to leave it on hold or **Close as stale noise** to close it. Each takes one click. Only that row
+- **Held Intake.** For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
+  **Release #N** to queue issue #N or **Keep held** to leave it on hold. Each takes one click. Only that row
   shows **Handled**. Older snapshots without triage show **Queue** and **Close**.
 - **Dependencies that cannot land.** An issue that waits for another issue whose card was shut shows here. No card
   builds that issue, so the wait does not end. The line says who shut the card and what to do: run
@@ -1175,7 +1179,7 @@ The Board records each successful action in the ruling log.
   each price ([Models](configuration.md#models)).
 - **Nightly run off.** One line shows when the loop starts for the first time in a project whose pack sets
   `test.main` and whose control record has no `rules.nightly`. It says that the whole test on main runs only when you
-  start it, and gives the command that turns the rule on. The line goes when you set the rule, on or off, with
+  start it. Choose **Enable nightly** to turn the rule on. The line goes when you set the rule, on or off, with
   `conveyor.sh control rules nightly=on|off` or on the Rules tab, or when the pack no longer sets `test.main`. It shows
   one time for a project.
 - **Kinds no lane takes.** One line for each kind of queued card that no lane takes, with a **No lane** chip and the
@@ -1185,6 +1189,7 @@ The Board records each successful action in the ruling log.
 - **Engine stopped.** When a stop signal has held a project's engine for more than a minute (state T in `ps`), the
   engine starts no card. One line says so and gives the command that resumes the engine and each stopped process
   under it: `kill -CONT` with their process IDs. Run it on the machine where the engine runs.
+  **Resume loop** clears the loop's pause. It cannot clear a stop signal.
 
 ## Health and Lanes
 

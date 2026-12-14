@@ -2977,9 +2977,9 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
   & [data-dock-sec="alerts"] { display: none; }
   & .group[data-dock-alert] { border: 0; padding-inline: 0; }
 }
-.needs-deck-canvas .panel-body:has([data-group="pipeline"] .ops-item):not(:has([data-group="pipeline"] .rows > :not(.ops-item))) {
-  & [data-dock-sec="pipeline"] { display: none; }
-  & .group[data-group="pipeline"] { border: 0; padding-inline: 0; }
+.needs-deck-canvas .panel-body {
+  & :is([data-dock-sec="pipeline"], [data-dock-sec="blocked"]):has(+ .group .ops-item):not(:has(+ .group .rows > :not(.ops-item))) { display: none; }
+  & .group:is([data-group="pipeline"], [data-group="blocked"]):has(.ops-item):not(:has(.rows > :not(.ops-item))) { border: 0; padding-inline: 0; }
 }
 .needs-deck-canvas .ops-item {
   padding: 16px 18px; border-radius: 12px; color: var(--text); font: 14px/1.5 system-ui, -apple-system, sans-serif;
