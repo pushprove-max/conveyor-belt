@@ -446,7 +446,10 @@ class Parity(Base):
         got = []
         for x in p.stdout.splitlines():
             line, rc, out, ctl, holds = x.split("\t")
-            got.append((line, rc, sha(rc, json.loads(out), json.loads(ctl), json.loads(holds))))
+            # Ordinary actions must leave waivers empty. Check the new bytes separately from the original jq hashes.
+            record = json.loads(ctl)
+            self.assertIn('],"noMockup":[],"order":', record, line)
+            got.append((line, rc, sha(rc, json.loads(out), record.replace(',"noMockup":[]', '', 1), json.loads(holds))))
         return got
 
     def test_each_core_action_is_byte_for_byte_the_jq(self):
@@ -487,7 +490,7 @@ class Parity(Base):
         actions = [("pause", "980254fe68c10bd8"), ("hold 5 4", "401fe7f974275f88"), ("order --was '[\"5.0\"]' 5 9", "364e45d5955fa36a"),
                    ("release 5", "ade19103a64a5264"), ("now 7", "3c8ee5e8629c35b6")]
         self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
-        self.assertIn(b'"cap":6.0,"guard":50.0,"guard5h":null,"held":[3,4],"order":[5,9],"now":[7]', self.file())
+        self.assertIn(b'"cap":6.0,"guard":50.0,"guard5h":null,"held":[3,4],"noMockup":[],"order":[5,9],"now":[7]', self.file())
 
 
 if __name__ == "__main__":

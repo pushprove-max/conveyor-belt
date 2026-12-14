@@ -79,7 +79,6 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
       splitrefuse --cards "$tcc" "${tcnums[@]}" > /dev/null || exit $?
       # Check before changing the cards, then skip the second read under the control lock.
       [ ${#tcskip[@]} != 0 ] || releasemockups "${tcnums[@]}" || exit $?
-      tcskip=(--no-mockup)
     fi
     # With issue numbers too, the cards' lines wait: a control that saves prints one line for the whole list, and one
     # that fails prints them, as the cards were changed.
@@ -93,7 +92,7 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
       [ "$tcact" != release ] || [ -n "${CONVEYOR_RELEASEBY:-}" ] || blockclear || { wakeloop; exit 1; }
       wakeloop; exit 0
     fi
-    locked control "$tcact" "${tcskip[@]}" "${tcnums[@]}" > /dev/null && { ctlsaid "$tcact" "${@:2}"; exit 0; }
+    tcmockupschecked=1 locked control "$tcact" "${tcskip[@]}" "${tcnums[@]}" > /dev/null && { ctlsaid "$tcact" "${@:2}"; exit 0; }
     tcrc=$?; printf '%s\n' "$tcout"; wakeloop; exit "$tcrc"
   fi
   # With no action it only reads the record (ctlread(), lib/control.sh), which ctlput() writes whole (a new file moved

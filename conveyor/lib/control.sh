@@ -124,6 +124,7 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
       and (.guard == null or (.guard | type == "number" and . >= 1 and . <= 100))
       and (.guard5h == null or (.guard5h | type == "number" and . >= 1 and . <= 100 and . == floor))
       and (.held | type == "array" and all(type == "number"))
+      and (.noMockup | type == "array" and all(type == "number" and . == floor))
       and (.now | type == "array" and length <= $nm and all((type == "number" and . >= 1 and . == floor) or (type == "string" and test($cid) and endswith("-0"))) and length == (unique | length))
       and (.nowAsked == null or (.nowAsked | type == "number" and . >= 1 and . == floor))
       and (.nowAt == null or (.nowAt | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "number" and . >= 1 and . == floor))))
@@ -2032,7 +2033,7 @@ control() { # [action [arguments]]
         [ -z "$um" ] || declare -F umbrellaparts >/dev/null \
           || { echo "conveyor: the release of an umbrella needs umbrellaparts() (lib/testcardact.sh), which this command did not load; nothing changed" >&2; return 1; }
       elif [ -z "${CONVEYOR_RELEASEBY:-}" ]; then splitrefuse "$c" "$@" || return; fi
-      if [ "$nomockup" = 0 ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
+      if [ "$nomockup" = 0 ] && [ "${tcmockupschecked:-0}" = 0 ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
         releasemockups "$@" || return
       fi
       f='.held -= ($v | map(tonumber)) | .startSeen = (.startSeen + ($v | map(tonumber)) | unique)'
@@ -2232,12 +2233,14 @@ control() { # [action [arguments]]
   # the question's, or a hold set after a release, was released by a Foreman's retry (retryagain(), commands/retry.sh).
   case $a in hold) [ "${CONVEYOR_HOLDBY:-}" = ask ] || askother "$@" ;; release | now) askunnote "$@" ;; esac
   [ "$a" != hold ] || [ -n "${CONVEYOR_HOLDBY:-}" ] || holdflight "$@"
-  # A release of an issue the record's held does not list changes nothing there: it is held for another reason, or not
-  # held. Say so on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
+  # A mockup waiver can change the record even when the issue has no hold here.
+  # Warn on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
   # release after it took the label off (CONVEYOR_UNLABELED) changed the label and released, so it says nothing.
   if [ "$a" = release ] && [ -z "${CONVEYOR_UNLABELED:-}" ]; then
+    local unchanged=", so nothing changed"
+    [ "$nomockup" = 0 ] || unchanged=""
     for x in $(jq -r '.held as $h | $ARGS.positional[] | select(tonumber | IN($h[]) | not)' --args "$@" <<<"$c"); do
-      echo "conveyor: #$x is not held in this record, so nothing changed; foreman status says what holds it" >&2
+      echo "conveyor: #$x is not held in this record$unchanged; foreman status says what holds it" >&2
     done
   fi
   # A release (a now too) dates only the issues the record held; an adopt, or the filing hooks' Queue, only those it held now.
@@ -2336,7 +2339,8 @@ ctlask() { ctlrun ask "$@"; } # <question> [<key>=<value>]...
 # a card's seat, the light judge or a Self-heals step set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
   local k=() rv
-  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o"); [ -z "${um:-}" ] || k+=("umbrellas=$um") ;;
+  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o"); [ -z "${um:-}" ] || k+=("umbrellas=$um")
+      [ "${nomockup:-0}" != 1 ] || k+=("nomockup=1") ;;
     # The pack's review.maxReviews and minReviews, as reviewrules() reads them, for a rules command that sets reviewsmax or reviewsmin (rules.reviewsbad(): one that does not read refuses it).
     rules) k=("prefix=$p"); [[ ! " ${*:4} " =~ \ reviewsm(ax|in)= ]] || ! rv=$(reviewrules '{"rules": {}}') || k+=("reviews=${rv% *}") ;;
     hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;

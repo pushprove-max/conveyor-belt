@@ -96,6 +96,7 @@ def tests(f):
         ("usdraise", lambda c: nullor(c.get("usdraise"), lambda v: counts(v, 1, 100000))),
         ("guard", lambda c: nullor(c.get("guard"), lambda v: within(v, 1, 100))),
         ("guard5h", lambda c: nullor(c.get("guard5h"), lambda v: within(v, 1, 100, True))),
+        ("noMockup", lambda c: all(map(whole, c.get("noMockup", [])))),
         ("now", lambda c: now(c["now"], f)),
         ("nowAsked", lambda c: nullor(c.get("nowAsked"), lambda v: within(v, 1, step=True))),
         ("nowAt", lambda c: nullor(c.get("nowAt"), lambda v: counts(v, 1))),

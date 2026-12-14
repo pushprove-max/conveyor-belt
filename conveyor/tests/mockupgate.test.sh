@@ -80,10 +80,31 @@ t_mockupfailloud() {
 t_mockupopen() {
   setup "[$(issue 7 2026-01-01 | jq '.body = "Mockup: stored"')]"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'block() { echo "$4"; }
-    resumeplan() { echo "reached resume"; exit 1; }
+  local open='block() { echo "$4"; }
+    resumeplan() { echo "reached resume"; exit 0; }
     c=c1-7 n=7 wt=$T/$CASE/nowt br="" tip="" vrule=on rv="" sf="" ib="" inh="" mline="" go=end
     cardopen && [ "$go" = end ]'
+  fx_in "$open"
   [ "$RC" = 0 ] && grep -q '^brief: .*conveyor.sh mockup 7 <file>' "$T/$CASE/run.out" \
     || fail "missing mockup did not block #7 before resume: $(cat "$T/$CASE/run.out")"
+  # Release used to forget the waiver, so the same body blocked again at card open.
+  local err
+  err=$(loop control release --no-mockup 7 8 7 2>&1 >/dev/null) || fail "waiver refused: $err"
+  [[ $err != *"nothing changed"* ]] || fail "waiver reported as a no-op: $err"
+  fx_in "$open"
+  [ "$RC" = 0 ] && grep -qx 'reached resume' "$T/$CASE/run.out" \
+    || fail "waived issue blocked before resume: $(cat "$T/$CASE/run.out")"
+  jq -e '.noMockup == [7,8]' "$ST/control.json" >/dev/null || fail "missing or duplicate waivers"
+}
+
+# A mixed release checks mockups before changing cards. That check must not grant a waiver.
+t_mockupmixed() {
+  local id
+  setup "[$(issue 7 2026-01-01)]"
+  loop control rules foremanissues=off >/dev/null || fail "could not enable cards without issues"
+  loop card 'Make f cheaper' 'Make it cheaper.' >/dev/null || fail "could not create card"
+  id=$(jq -er '.cards[0].id' "$ST/testactions/cards.json") || fail "missing card id"
+  loop control hold 7 >/dev/null || fail "hold failed"
+  loop control release 7 "$id" >/dev/null || fail "mixed release failed"
+  jq -e '.held == [] and .noMockup == []' "$ST/control.json" >/dev/null || fail "mixed release waived #7"
 }

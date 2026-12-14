@@ -360,7 +360,9 @@ cardopen() {
   local SLICEP SLICEJ; slicepre "$issue" "$c"; if [ -n "$issue" ] && [ "$vrule" = off ]; then ib=$(inherit "$issue"); elif [ -n "$issue" ]; then inh=$(inherit "$issue"); fi
   # The issue's approved mockup beside the worktree (lib/mockup.sh), copied once, before the resume: resumeplan() holds a kept patch that would land with no review to the review of this copy, and a mockup stored after it reaches only the next card. 3: GitHub's limit refused a read up the follow-up chain: given back (ghback()), as for the card's own issue.
   mline=$(cardmockup "$wt" "$n" "$issue") || { [ $? != 3 ] || ! ghback "$c" "$n" "$wt" "$mline" || return 0; block "$c" "$n" "$wt" "brief: $mline"; return; }
-  if [ "$n" != 0 ] && [ ! -f "$wt.mockup.html" ] && [ -n "$issue" ]; then
+  cc=${CARDCTL:-}; [ -n "$cc" ] || cc=$(ctl 2>/dev/null)
+  if [ "$n" != 0 ] && [ ! -f "$wt.mockup.html" ] && [ -n "$issue" ] &&
+      ! jq -e --argjson n "$n" '.noMockup | index($n) != null' <<<"$cc" >/dev/null; then
     local body missing
     body=$(jq -er '.body | strings' <<<"$issue") || { block "$c" "$n" "$wt" "brief: cannot read the body of #$n to check its mockup"; return; }
     if missing=$(mockupmissing "$n" "$body"); then
@@ -384,7 +386,6 @@ cardopen() {
   # The accounts the card runs on are the control record's as it starts, for the whole card: the worktree line names
   # them (account; reviewAccount when its reviewer is Claude and reviews on another; none for the default login).
   # The loop's card starts on the record its guard read (CARDCTL), which pick found unchanged in its accounts.
-  cc=${CARDCTL:-}; [ -n "$cc" ] || cc=$(ctl 2>/dev/null)
   [ -z "$cc" ] || { ACCT=$(ctlacct "$cc") && RACCT=$(cardaccts "$cc" | sed -n 2p); [ "$RACCT" != "$ACCT" ] || RACCT=''; }
   reading >/dev/null 2>&1
   # The card's process (p_started: with pid, it names it), for health to tell a card whose process is gone; left out
