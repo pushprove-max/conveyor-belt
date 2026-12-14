@@ -71,49 +71,49 @@ def _lockfd(path, wait=300):
 
 
 def _cause():
-    """(exit, refusal) of the filing checks (filing_cause.decision), run in this process: a second Python would load
-    again each module this one has, at each Bash call. Exit 3 for a command that files no issue, 0 with the refusal or
-    ""; 1 with the error when a check stopped on one, so none were made."""
+    """Refuse a failed check or a refusal from filing_cause.decision. Exit 3 means no filing."""
     try:
         rc, why = decision(run.IN + "\n")
-        return rc, run.sub(why)
+        c = run.sub(why)
     except Exception as e:  # noqa: BLE001 - any error is the checks not made
-        return 1, f"{type(e).__name__}: {e}"
+        rc, c = 1, f"{type(e).__name__}: {e}"
+    if rc not in (0, 3):
+        c = (f"Not run: the filing checks did not run ({c}), so the issue could not be checked. "
+             "Try again; if it fails again, tell the owner.")
+    if rc != 3 and c:
+        deny(c)
+        return True
+    return False
 
 
-def _refused():
+def _refused(early, check_only):
     """filing's first checks: whether it ends here, the call refused or not one that files an issue."""
-    # The filing checks (_cause): exit 3 for a command that files no issue, 0 with the refusal or nothing; on any other,
-    # none were made.
-    if common.foreman(run.SID):
-        rc, c = _cause()
-        if rc not in (0, 3):
-            c = (f"Not run: the filing checks did not run ({c}), so the issue could not be checked. "
-                 "Try again; if it fails again, tell the owner.")
-        if rc != 3 and c:
-            deny(c)
-            return True
+    if early and _cause():
+        return True
     if not files(run.IN):
         return True
     # A command run in the background has its filed hook as soon as it starts: the records would start new issues in
     # the queue again before it files any, and its output links none, so nothing it files would be held.
-    if any(opt(opt(v, "tool_input"), "run_in_background") is True for v in run.VALS):
+    if not check_only and any(opt(opt(v, "tool_input"), "run_in_background") is True for v in run.VALS):
         deny("Not run: a command that files an issue runs in the background, so the issues it files would not be held. "
              "Run it again in the foreground.")
         return True
     return False
 
 
-def _targets(bad):
+def _targets(bad, check_only):
     """The records the command files in (records text), no other project's; None once the call is refused, as one
-    whose project cannot be read is (filing-target.sh). Host records not understood, or none (an empty records list),
-    go on bad: with no record, no project's new issues can be set to start held."""
+    whose project cannot be read is (filing-target.sh). Only a hold needs a nonempty list of records."""
     recs, why = _records()
     if recs is None:
+        if check_only:
+            deny(f"Not run: cannot check the filing target ({last_line(why)}). Check {common.HOSTF}.")
+            return None
         bad.append(f"every record ({last_line(why)})")
         return ""
     if not recs:
-        bad.append(f"every record (the records of {common.HOSTF} are an empty list)")
+        if not check_only:
+            bad.append(f"every record (the records of {common.HOSTF} are an empty list)")
         return ""
     rc, recs = _sh(["bash", common.FHERE + "/filing-target.sh", "targets", recs], run.IN + "\n")
     if rc != 0:
@@ -127,30 +127,27 @@ def _targets(bad):
 def _plugin(pairs):
     """plugin_issue.refusal of a `gh issue create` the hook reads (filing_read), filed in the one record of pairs:
     (refusal, note). An ask that files (card, testissue, parts, planissues) is checked by common_filing.ask, which it
-    runs; a command filed in no record files in no project that runs Conveyor. The research lane's filer
-    (lanes/research-file) gives the hook its gh command with its title and body file, so it is checked here too. Of the
-    research lane (CONVEYOR_LANE research), a command or body filing_read refuses (a fence it cannot read) cannot be
-    checked, so it is refused with filing_read's reason, which only the Foreman's own filing checks (_refused) give."""
+    runs; a command filed in no record files in no project that runs Conveyor."""
     f = filing_read(run.IN)
     if f is None or f.card or f.ti or len(pairs) != 1:
         return "", ""
     if f.refuse:
-        return (f.refuse if os.environ.get("CONVEYOR_LANE") == "research" else ""), ""
+        return f.refuse, ""
     return plugin_issue.refusal(pairs[0][0], pairs[0][1], f.repo, f.title + "\n" + f.dw)
 
 
 def _data(pairs):
-    """The Data check (filing_data.issue_no_data) of the issue a Foreman's `gh issue create` files in the one record of
-    pairs, read in that record's main checkout, not the Foreman's own (on the build host when the host file names
+    """The Data check (filing_data.issue_no_data) of the issue `gh issue create` files in the one record of
+    pairs, read in that record's main checkout (on the build host when the host file names
     one: no engine runs there on this filing): "" when it passes or is not this check's. An ask
     that files (card, testissue) is checked by common_filing.ask, which it runs; a command filed in no record files in
-    no project that runs Conveyor; a command filing_read refuses has had its refusal (_refused)."""
-    if not common.foreman(run.SID) or len(pairs) != 1:
+    no project that runs Conveyor."""
+    if len(pairs) != 1:
         return ""
     f = filing_read(run.IN)
-    if f is None or f.card or f.ti or f.refuse:
+    if f is None or f.card or f.ti:
         return ""
-    return filing_data.issue_no_data(f.text, pairs[0][1]) or ""
+    return f.refuse or filing_data.issue_no_data(f.text, pairs[0][1]) or ""
 
 
 def _enter():
@@ -226,35 +223,33 @@ def filing():
     return 0
 
 
-def admit(expected=None):
-    """Before a Bash call that files an issue: the filing checks (_cause), then the records the command files
+def admit(expected=None, *, check_only=False):
+    """Check Foreman and lane filings first, other filings once we know the records the command files
     in (filing-target.sh targets), where a `gh issue create` about Conveyor itself in a host project is refused
     (_plugin: plugin_issue.refusal), as is one that draws data and names no writer in that project's checkout (_data),
-    then each record is marked and set to start new issues held, so an issue is held
+    then, unless check_only, each record is marked and set to start new issues held, so an issue is held
     from its first sight, however long the command runs on; when a record cannot be set, or the command is to run in the background, the
     command is refused, naming each record, its main and why (filing_bad)."""
-    bad, kept = [], []
-    if _refused():
+    bad = []
+    early = common.foreman(run.SID) or os.environ.get("CONVEYOR_LANE") in ("research", "fast")
+    if _refused(early, check_only):
         return False
-    recs = _targets(bad)
+    recs = _targets(bad, check_only)
     if recs is None:
         return False
-    if expected is not None and _pairs(recs) != [expected]:
+    pairs = _pairs(recs)
+    if pairs and not early and _cause():
+        return False
+    if expected is not None and pairs != [expected]:
         deny("Check the project's GitHub repository and host record before filing.")
         return False
-    why, note = _plugin(_pairs(recs))
-    why = why or _data(_pairs(recs))
+    why, note = _plugin(pairs)
+    why = why or _data(pairs)
     if why:
         deny(why)
         return False
-    sl = _enter()
-    if sl is None:
+    if not check_only and not _start_holds(pairs, bad):
         return False
-    for repo, main in _pairs(recs):
-        _set_held(repo, main, bad, kept)
-    os.close(sl)
-    if kept and not bad and not cf.kept_put(kept):
-        bad.append(f"{' '.join(kept)} (the list {cf.kept_file()} could not be written)")
     if not bad:
         if note:  # the plugin-issue check did not run: the command goes on, and the Foreman and the owner are told
             run.say({"systemMessage": note, "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}})
@@ -263,6 +258,19 @@ def admit(expected=None):
     deny(f"Not run: new issues could not be set to start held in {' '.join(bad)}, so an issue you file there could be "
          "built before the owner's yes. Try again; if it fails again, tell the owner.")
     return False
+
+
+def _start_holds(pairs, bad):
+    sl = _enter()
+    if sl is None:
+        return False
+    kept = []
+    for repo, main in pairs:
+        _set_held(repo, main, bad, kept)
+    os.close(sl)
+    if kept and not bad and not cf.kept_put(kept):
+        bad.append(f"{' '.join(kept)} (the list {cf.kept_file()} could not be written)")
+    return True
 
 
 def _locks(fds):

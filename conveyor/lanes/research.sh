@@ -163,6 +163,7 @@ EOF
   # The command's path quoted for the shell, as the session runs the line it is given (a path with a space in it).
   local f; f=$(printf %q "$HERE/research-file")
   echo "# Work you want built: file it as an issue with $f <title> < <body file>; Bash has no network, so gh and curl cannot reach GitHub. It starts held, and is built only once the owner says yes."
+  echo "# Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build."
   echo "# A message for the project's Foreman (a finding, a question, a card to file or watch): send it with $f --tell '<message>'. It reaches the Foreman in its next wake, named as the research lane's; for a long finding, write a report and send its path."
   [ -z "$at" ] || printf '%s\n' "$at"
 }

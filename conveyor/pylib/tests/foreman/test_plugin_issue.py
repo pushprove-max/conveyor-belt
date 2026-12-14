@@ -89,11 +89,11 @@ class Base(unittest.TestCase):
             f.write(text)
         return p
 
-    def filing(self, text, main=None):
+    def filing(self, text, main=None, options=""):
         """foreman.sh filing of `gh issue create --title 'Fast lane' --body-file <text>` run in main (B by default):
         (the hook's output as JSON, None when it printed nothing, the record commands it made)."""
         run.read_input(json.dumps({"session_id": "s1", "tool_use_id": "x", "cwd": main or self.b, "tool_input": {
-            "command": f"gh issue create --title 'Fast lane' --body-file {self.body(text)}"}}))
+            "command": f"gh issue create --title 'Fast lane' --body-file {self.body(text)}{options}"}}))
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(filing.filing(), 0, err.getvalue())
@@ -138,6 +138,32 @@ class Paths(unittest.TestCase):
 
 
 class Hook(Base):
+    def test_managed_filings_cannot_skip_sections_outside_foreman(self):
+        for body, options, reason in (
+            ("Benefit: the list loads.", "", "Done when"),
+            ("## Done when\n- The list loads.", "", "Benefit:"),
+            (FORM, " --label bug", "## Cause"),
+        ):
+            with self.subTest(reason=reason):
+                out, calls = self.filing(body, options=options)
+                self.assertIn(reason, self.denied(out), out)
+                self.assertEqual(calls, [])
+
+    def test_fast_lane_cannot_skip_checks_outside_host(self):
+        os.environ["CONVEYOR_LANE"] = "fast"
+        out, _ = self.filing("Benefit: the list loads.", options=" -R example/outside")
+        self.assertIn("Done when", self.denied(out), out)
+
+    def test_fast_lane_cannot_draw_data_without_a_writer(self):
+        os.environ["CONVEYOR_LANE"] = "fast"
+        out, _ = self.filing('## Controls\n- "Plan": no action\n' + FORM)
+        self.assertIn("## Data", self.denied(out), out)
+
+    def test_outside_repo_needs_no_conveyor_sections(self):
+        out, calls = self.filing("A short question.", options=" -R example/outside")
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
     def test_refuses_a_plugin_path(self):
         # Bug caught: the Foreman filed an issue naming a file of the engine in a host project's repository.
         out, calls = self.filing(ABOUT)
@@ -287,6 +313,12 @@ class Research(Base):
         self.assertFalse(answer["ok"], answer)
         self.assertIn("it names conveyor/lib/push.sh, a file of the plugin", answer["out"])
         self.assertIsNone(got, "gh ran for a refused filing")
+
+    def test_missing_done_when_never_reaches_gh(self):
+        answer, got = self.serve("Slow list", "Benefit: the list loads.")
+        self.assertIsNone(got, "gh ran without Done when")
+        self.assertFalse(answer["ok"], answer)
+        self.assertIn("Done when", answer["out"])
 
     def test_refuses_a_body_the_hook_cannot_read(self):
         # Bug caught: a body the fence reader refuses (a <details> block) skipped the plugin check, and only the

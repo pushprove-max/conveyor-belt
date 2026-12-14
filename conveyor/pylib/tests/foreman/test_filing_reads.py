@@ -21,6 +21,7 @@ from pylib.foreman import (
     filing_cause,
     filing_donewhen,
     filing_exceptions,
+    main,
     run,
 )
 
@@ -113,6 +114,21 @@ class Verdict(unittest.TestCase):
 class InProcess(unittest.TestCase):
     """foreman.sh filing's checks run in its own process (filing._cause: filing_cause.decision), not in filing-cause.sh."""
 
+    def test_ordinary_filing_without_a_hold_allows_background_and_empty_records(self):
+        with tempfile.NamedTemporaryFile() as body, mock.patch.dict(os.environ, CONVEYOR_LANE=""), \
+                mock.patch.object(common, "foreman", return_value=False):
+            body.write(b"A short question.")
+            body.flush()
+            cmd = f"gh issue create -R example/outside --title t --body-file {body.name}"
+            for background, records in [(True, [("alpha", os.path.dirname(body.name))]), (False, [])]:
+                payload = {"tool_input": {"command": cmd, "run_in_background": background}}
+                out = io.StringIO()
+                with self.subTest(background=background), mock.patch.object(common, "records", return_value=records), \
+                        mock.patch.object(run, "IN", json.dumps(payload)), mock.patch.object(run, "VALS", [payload]), \
+                        mock.patch("sys.stdout", out):
+                    self.assertEqual(main._filing_hook("filing"), 0, payload)
+                    self.assertEqual(out.getvalue(), "", payload)
+
     def test_a_check_that_stops_on_an_error_refuses_the_filing(self):
         # Bug caught: an error in the checks printed no refusal, and was read as an issue that passed every check.
         out = io.StringIO()
@@ -120,8 +136,8 @@ class InProcess(unittest.TestCase):
                 mock.patch.object(common, "foreman", lambda _sid: True), \
                 mock.patch.object(filing, "decision", mock.Mock(side_effect=ValueError("bad body"))), \
                 mock.patch("sys.stdout", out):
-            ended = filing._refused()
-        self.assertTrue(ended, out.getvalue())
+            admitted = filing.admit()
+        self.assertFalse(admitted, out.getvalue())
         d = json.loads(out.getvalue())["hookSpecificOutput"]
         self.assertEqual(d["permissionDecision"], "deny", d)
         self.assertIn("the filing checks did not run (ValueError: bad body)", d["permissionDecisionReason"])
