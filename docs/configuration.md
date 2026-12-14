@@ -1146,7 +1146,7 @@ example a fix card of a red main, are not counted.
 - **On**: Conveyor files each slice as a follow-up of the issue, with `Depends on:` the issue. The slices of a held
   issue are held, and the others go in the queue. Conveyor puts the files of the slices back to what main has, and
   one fix session makes the rest work alone. Then the card goes on to its review. The track on the Board and in
-  /units shows that the card was split for its size, with the count of files before and after. If an earlier card
+  /pulse shows that the card was split for its size, with the count of files before and after. If an earlier card
   of the issue filed slices that are still open and that take files of the new slices, Conveyor closes those earlier
   slices and then files the new slices. Thus each part has one open follow-up. If you held an earlier slice, the new
   slices that take its files are held too. An open issue that has `Depends on:` an earlier slice gets `Depends on:`

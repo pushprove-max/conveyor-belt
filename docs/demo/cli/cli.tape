@@ -1,8 +1,8 @@
 # The demo's beats 10 and 11 as one Claude Code session (run.sh runs this tape with VHS in record-cli.sh's container):
-# /units beside the chat while the cards move, then the Foreman: "start your role", the wake naming the blocked
+# /pulse beside the chat while the cards move, then the Foreman: "start your role", the wake naming the blocked
 # card, its question with a picker, the pick, the retry and the card back on the belt. Only what is shown is in
 # the video: each wait for Claude is hidden, and every part shown is a fixed length, so a re-run gives the same
-# beats. The /units part is the first 9 s shown (run.sh B9 cuts there): change both together.
+# beats. The /pulse part is the first 9 s shown (run.sh B9 cuts there): change both together.
 Output "/out/cli.mp4"
 Set Shell "bash"
 Set FontSize 16
@@ -25,12 +25,12 @@ Type "/clear"
 Enter
 Wait+Screen@60s /❯/
 Sleep 2s
-Type "/units pane on"
+Type "/pulse pane on"
 Enter
 Wait+Screen@60s /#41/
 Sleep 1s
 
-# Beat 10: the cards move along the belt in the /units pane (9 s shown).
+# Beat 10: the cards move along the belt in the /pulse pane (9 s shown).
 Show
 Sleep 9s
 Hide

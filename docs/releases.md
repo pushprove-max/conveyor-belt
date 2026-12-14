@@ -65,12 +65,12 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    draft. When the head of `main` on GitHub already has `docs/releases/<version>.md`, the command writes no draft
    either, and it runs no suite when those notes break the style.
 3. Open the draft on the Board: the Release panel shows it under step 1 ([The Board](board.md#release)). In
-   `/units`, the actions tab shows the line `Release notes <version>` while the state folder has a draft of a version
+   `/pulse`, the actions tab shows the line `Release notes <version>` while the state folder has a draft of a version
    that is not released yet. The line ends with a Board address that names the project and the version and ends in
    `#release-notes`. Open it: the Board opens the Release panel at those notes. Click **Edit**, change what you need,
    then click **Save and check**. You can also change the same file in an editor. When a note at its top lists the lines that
    break the style, fix them and delete the note. You commit nothing: `conveyor.sh release` writes the file into its release commit as `docs/releases/<version>.md`. After the
-   release, the line is not in `/units`.
+   release, the line is not in `/pulse`.
 4. Then the same command runs the whole test suite (`test.full` in the pack, the
    project's settings, `.conveyor/project.json`) on the head of `main` on GitHub, and posts the result on that commit
    as the commit status `conveyor/release-suite`. You can run `conveyor.sh release-prep <version>` again: it keeps the
@@ -467,7 +467,7 @@ land-branch card and every other card wait for `conveyor.sh control resume`. A p
 failed sign-in holds the fix cards too. `conveyor.sh pick --dry` names the fix issue that the paused loop would start.
 
 Other issues and cards stay in the queue. Each issue that waits shows `waits for release <version>` on its line in
-the Queue on the Board, in /units and in `conveyor.sh foreman status`. A fix that you file holds the queue at the next loop turn, also before the
+the Queue on the Board, in /pulse and in `conveyor.sh foreman status`. A fix that you file holds the queue at the next loop turn, also before the
 run's `fixes` list shows it. When you remove the line `Release fix: <version>` from an open issue or card, the next
 loop turn does not start it as a fix. A card that is already on the belt continues. When the release goes out,
 when the next run starts and ends, or when you stop the run with `conveyor.sh release-run stop`, the next loop turn
@@ -530,7 +530,7 @@ that run is not released. Otherwise it acts on the version in the box. It does n
 higher than the newest tag, or when it is the version of the last release run and that run is released. It is off while its request is sent, while the release step of that version runs, and while the last run still gives back its box. The first click reads
 "Release <version> without tests: click again". A second click within 5 seconds runs `conveyor.sh release-run skip
 <version>`, with you, the Board user, as `<who>`, so the release body names you in its section "Released without the
-test suite". The head of the panel then says "released without the test suite". The `/units` pane's actions tab
+test suite". The head of the panel then says "released without the test suite". The `/pulse` pane's actions tab
 offers the same button, with the same two presses, for the version of the last release run, when the Board's
 button for that version is on.
 
@@ -561,8 +561,8 @@ in the state folder, or a `docs/releases/<version>.md` that is on `main` already
 `conveyor.sh release-run prep <version>`: `release-prep` alone, which releases nothing. For **Release**, the second click is the owner's yes. Conveyor
 runs `conveyor.sh release-run <version>`: `release` alone when the suite of that version passed on the head of `main`
 and `main` did not move after it, else `release-prep`, then `release` when the suite passes. The output of the two
-is in `release/run.log` in the cards folder. When a step stops, the panel shows each reason, and nothing more runs. `/units` shows the run while it is in
-progress ([/units](units.md)). `conveyor.sh release-run stop <version>` stops only a run of that version. If a run of
+is in `release/run.log` in the cards folder. When a step stops, the panel shows each reason, and nothing more runs. `/pulse` shows the run while it is in
+progress ([/pulse](units.md)). `conveyor.sh release-run stop <version>` stops only a run of that version. If a run of
 another version started after the panel showed it, nothing stops.
 
 An older version of Conveyor added the notes draft to `main` with a card, and its run waited for that card. Nothing

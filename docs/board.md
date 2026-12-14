@@ -169,7 +169,7 @@ the note under **Pause all projects** say what the button does, at each width.
   count, "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is
   "Conveyor Board".
   The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the actions tab of the
-  `/units` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
+  `/pulse` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The pause is saved within seconds of your click, also while
     a turn picks cards. When the pause is not saved and you picked another project before the answer came, the line
@@ -322,7 +322,7 @@ the note under **Pause all projects** say what the button does, at each width.
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
     with its step. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or
     a slice) is still open. When some done parts are still open on GitHub, the count says how many: `8 of 9 done, 5
-    not closed yet`. `/units` shows the same count in PICK ORDER. Open the row to see each part as landed, building, waiting or blocked. Each done part shows as landed. A part in Held or Queue has
+    not closed yet`. `/pulse` shows the same count in PICK ORDER. Open the row to see each part as landed, building, waiting or blocked. Each done part shows as landed. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)). In the Control Tower
     v2, a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
     at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**
@@ -518,7 +518,7 @@ Preferences, in the top strip, sets how the Board writes times and dates, in thi
 - **Date**: mm/dd/yyyy (the default) or dd/mm/yyyy.
 
 All the Board's times and dates use these settings, **Account & Security** and the Belt 3D clock too. A change shows at
-once. The `/units` pane on the Board's machine also uses the last **Time** you set. When the Board cannot send a
+once. The `/pulse` pane on the Board's machine also uses the last **Time** you set. When the Board cannot send a
 **Time** change to its machine, it sends it again the next time you open the Board in this browser. With two Board tabs
 open, a change in one tab does not undo a choice that you made in the other.
 
@@ -1120,7 +1120,7 @@ The Board records each successful action in the ruling log.
   ("Foreman: traced run in progress, then hand land and retry · 5 min ago"). These cards come after the cards that
   wait for you. A card that waits for your answer to the Foreman's picker
   stays with the others and shows "Waits for your answer:" and the note. The Board reads the note from the
-  snapshot, as /units does. A retried card shows "Retried, waiting for its turn" with no note. A card that you hold
+  snapshot, as /pulse does. A retried card shows "Retried, waiting for its turn" with no note. A card that you hold
   shows Blocked with no note, and keeps the Undo of the Hold. A landed or shut
   card leaves Needs you. When the Foreman session that wrote the note ends or loses the role, the note goes away
   within five minutes, and a card that is still blocked shows as Blocked again.
@@ -2144,7 +2144,7 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
 
 When a list has more than five of these cards, they are one row with their count. Click the row to see them. When the
 Board cannot read these cards, it shows the issues and the line "Conveyor could not read the cards with no GitHub
-issue." When GitHub does not list the open issues, Queue forecast and the Held column still show these cards. `/units` shows how many of
+issue." When GitHub does not list the open issues, Queue forecast and the Held column still show these cards. `/pulse` shows how many of
 these cards wait.
 
 ## Held issues and dependencies
@@ -2322,7 +2322,7 @@ The Rules tab's **Auto-push landed cards** rule is Off by default. Conveyor land
 press **Push landed** or **Push now**. Turn the rule On, and Conveyor pushes each card on its own after it lands.
 With **Batch pushes after combined tests** On too, it pushes the cards together after their combined test run passes.
 
-With the rule Off, a card that landed leaves the belt. It is not in On the belt, Belt 3D or `/units` ON THE BELT. Landed
+With the rule Off, a card that landed leaves the belt. It is not in On the belt, Belt 3D or `/pulse` ON THE BELT. Landed
 today shows it as "Landed, waiting for Push landed", and Push and tests counts it in "N landed, not pushed". Its Push
 step stays to come until you press Push landed or Push now. A card that landed on an earlier day and is not pushed
 yet stays in the count "N landed, not pushed". When its GitHub issue is still open, the Held column of Held and
@@ -2435,7 +2435,7 @@ Conveyor: a project whose `main` has a `docs/releases/` folder. Other projects d
 with Conveyor, the panel says "No project releases with Conveyor."
 
 An address that ends with `#release-notes` opens the Release panel, though the panel starts collapsed. The release
-notes link in `/units` has this address. With `?notes=<version>` in the address, the version field of the project that
+notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
 `?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
 with that draft shows it. The other projects show their next version. The page then goes to the notes of that version:
 of the project that `?notesOf=` names, or of the first project that shows that version.
@@ -2529,10 +2529,10 @@ To release from the panel:
 1. Make sure that the field has the version to release.
 2. If **Release** says "needs the release notes draft <version>.md in the state folder", click **Draft notes**.
    Conveyor writes the draft to `release/<version>.md` in the state folder, then runs the suite on the head of `main`.
-   No card starts, and nothing waits. The notes show under step 1. In `/units`, the line `Release notes <version>`
+   No card starts, and nothing waits. The notes show under step 1. In `/pulse`, the line `Release notes <version>`
    on the actions tab ends with a Board address that names the project and the version and ends in
    `#release-notes`. That address opens this panel at those notes, under step 1 of that project
-   ([/units](units.md#the-actions-tab)). For a version whose notes are already on `main`,
+   ([/pulse](units.md#the-actions-tab)). For a version whose notes are already on `main`,
    step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
    click **Save and check**. **Edit** opens the notes as they are saved now, with the edits from other tabs. Above the box, the
    **Edit | Preview** switch shows the text in the box as the notes show, or the box again. The box opens at

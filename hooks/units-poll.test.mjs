@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// /units's polls (hooks/units.tsx) against a fake engine: each fetch, stamp and feed file is the test's, and a case
+// /pulse and its polls (hooks/units.tsx) against a fake engine: each fetch, stamp and feed file is the test's, and a case
 // waits only on the event loop (flush: every promise the mod chains on the fake's answers has run). Each case loads
 // its own copy of the mod, as its module state (stamps, the feed, mapRec) is the case's.
 import { test } from 'node:test'
@@ -31,7 +31,7 @@ const PATHS = 'paths\t\t/home/u\tbakery\n'
 let loads = 0
 const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
   const { register } = await import(`./units.tsx?case=${++loads}`)
-  const asked = [], clocks = [], toasts = []
+  const asked = [], clocks = [], toasts = [], commands = []
   const has = p => Object.hasOwn(files, p)
   const $ = {
     plugin: { root: ROOT },
@@ -54,7 +54,7 @@ const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
         return out === null ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: out }
       },
     },
-    command: { register: async () => undefined },
+    command: { register: async command => { commands.push(command.name) } },
     ui: { open: async () => ({}), close: async () => undefined, log: () => undefined, toast: t => { toasts.push(t) }, scroll: async () => undefined },
   }
   files[`${MAIN}/.conveyor/project.json`] ??= { text: '{}' }
@@ -68,8 +68,26 @@ const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
   await flush()
   const every = ms => clocks.filter(c => c.ms === ms && !c.off).at(-1).fn
   const state = () => read($, { key: 'state', init: null })
-  return { $, asked, toasts, files, every, state, hook, fire: async ms => { every(ms)(); await flush() } }
+  return { $, asked, toasts, files, every, state, hook, commands, fire: async ms => { every(ms)(); await flush() } }
 }
+
+test('/pulse replaces /units, prints the board and opens only the existing pane for pane on', async () => {
+  const { $, commands, hook } = await load({
+    fetch: mode => mode === 'stamp' ? 'stamps\tlocal\nbakery\t1\n' : `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify(SNAP)}\n`,
+  })
+  assert.deepEqual(commands, ['pulse'])
+  const run = hook('command.run', { command: commands[0] })
+  const pulse = async args => (await run($, { args }, assert.fail)).text
+  const calls = []
+  $.ui.open = async ({ id }) => { calls.push(['open', id]); return { isPlaced: false, reason: 'too narrow' } }
+  $.ui.close = async ({ id }) => { calls.push(['close', id]) }
+  assert.match(await pulse(''), /NEEDS YOU  nothing/)
+  assert.match(await pulse('pane off'), /pulse pane: off for this session/)
+  assert.match(await pulse('status'), /no view "status".*\/pulse or \/pulse pane on\|off/)
+  assert.deepEqual(calls, [['close', 'units']])
+  assert.match(await pulse('pane on'), /pulse pane: on for this session \(not drawn: too narrow\)/)
+  assert.deepEqual(calls, [['close', 'units'], ['open', 'units']])
+})
 
 test('a record the host file no longer names is not fetched fresh again at each check', async () => {
   // Bug: a record whose fresh snapshot did not come stayed in the fresh set after the host file dropped it, so every

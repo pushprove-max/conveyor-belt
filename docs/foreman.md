@@ -40,7 +40,7 @@ messages from the queue when it accepts the reply. If the terminal closes first,
 gets the pending messages.
 Only Claude Code sends cache pings and renews its hook. Usage alerts show Claude usage.
 The prompt names the CLI and shows the Conveyor, limit and alerts watchers. Claude Code also
-shows the idle watcher in `/units`. If the limit watcher cannot read Claude usage, you see
+shows the idle watcher in `/pulse`. If the limit watcher cannot read Claude usage, you see
 `Claude limit unavailable`. The last poll and the waiter status follow the watcher list.
 When the project changes engines, the terminal finishes the current call and reloads with the
 same role. If the install is missing, the messages stay in the queue.
@@ -940,7 +940,7 @@ The issue stays on hold until Conveyor confirms that it stored the mockup on the
 
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it
 writes one line about it with `foreman.sh note <card> <what it does>`, as its start text tells it to (by
-`foreman.sh procedures "A blocked card you take"`, which the start names). /units then
+`foreman.sh procedures "A blocked card you take"`, which the start names). /pulse then
 shows the card under `FOREMAN HAS IT`, with the note and its age, in place of the block reason, and not under
 `NEEDS YOU`. On the Board, the card shows the note and its age, marked `Foreman has it`, after the cards that wait
 for you, in Overview's Needs you panel. A card that waits for your answer to the
@@ -952,7 +952,7 @@ waits for your yes (a visible change or a lint policy change), as Needs you show
 replaces the one before.
 
 The note is kept with the card's project, on the machine where the belt runs (`foreman-notes` in that project's state
-folder), so /units and the Board show it also when the Foreman runs on your own machine. A note shows only while its
+folder), so /pulse and the Board show it also when the Foreman runs on your own machine. A note shows only while its
 card stays blocked and the Foreman keeps the note alive. The Foreman's Conveyor watcher does this at each poll, while
 the terminal holds the role or the Claude process runs the session that holds it. The watcher also renews
 the note once a minute while the Board is idle. When the card is retried or held, lands or is
@@ -1035,7 +1035,7 @@ part before its `cause not checked:` part that the filed line does not have befo
 same words: a line that says `it should succeed` stays when the filed line says `it should pass`. For example,
 `setup fails, exits with status 2, cause not checked: make all runs twice` stays when the filed line says
 `exits with status 1`. Upper and lower case in a command are
-different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/units` then show "N plugin problems noted", with
+different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/pulse` then show "N plugin problems noted", with
 the path of that file.
 
 The watchers run from the Conveyor version that the project uses. When the project moves to a new version, as when
@@ -1052,7 +1052,7 @@ it lists the cards of the issue and shows the newest. It changes nothing. The ou
 
 ## Is the Foreman listening?
 
-`/units` and its pane show one Foreman line:
+`/pulse` and its pane show one Foreman line:
 
 - **Foreman listening**, in the colour for success: this session is the Foreman, its waiter runs from the Conveyor
   version that the project uses now, and its four watchers run. A watcher that the waiter has not started yet, or
@@ -1073,7 +1073,7 @@ it lists the cards of the issue and shows the newest. It changes nothing. The ou
     many times in an hour. Claude Code starts it again at the next stop. A `WATCHER DOWN` wake names
     it. `<time>` is when the waiter wrote it down, in UTC.
 
-`/units` and the pane show one more line under it: the session that has the role, the waiter's process and its
+`/pulse` and the pane show one more line under it: the session that has the role, the waiter's process and its
 version, and the state of each watcher. A project where no session has the role and no Foreman is set up shows no
 Foreman line. The line comes from
 the files in the Foreman's folder and from the process list of this machine. It does not start the waiter, and it
@@ -1105,7 +1105,7 @@ waiter's hook after Claude Code's `/restart`. It does not start again after
 checks if a waiter runs. When none runs, it starts one from the newest Conveyor version installed on this machine
 (the newest folder under `versions/`). That waiter listens until the next stop, so a wake it finds comes when the
 next turn ends. It tries 10 times at most. After that it writes one line to `waiter.log` that says the tries did not
-keep a waiter running, and `/units` shows `waiter down` with that reason.
+keep a waiter running, and `/pulse` shows `waiter down` with that reason.
 
 The file `waiter.log` in the
 Foreman's folder (`foreman` in the folder that `conveyor.sh state-dir` prints) has a line each time a waiter starts and each time

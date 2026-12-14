@@ -583,7 +583,7 @@ the card is blocked, and the reason gives what the reviewer found.
 Before a build, fix or review session starts, Conveyor checks that the CLI of its seat is on PATH. An update or a
 reinstall can remove a CLI for a short time. So when the CLI is missing, Conveyor reads the host's CLIs again for
 about two minutes. When the CLI is still missing, the card waits in its step and still counts against the card cap. The Board and
-`/units` show the wait as `waiting for <cli>`. When the host's CLIs list that CLI again, the loop starts the step on
+`/pulse` show the wait as `waiting for <cli>`. When the host's CLIs list that CLI again, the loop starts the step on
 the card's kept work in its next turn. You do not retry the card. A seat set to a CLI that this
 host never had blocks the card at once, and the reason names the seat and the CLI. When the only record of Claude
 Code is an empty `claude` entry that an engine up to v1.9 wrote in the host's CLI report, Conveyor reads the host's
@@ -623,7 +623,7 @@ When the cause is the sign-in (it expired, it is missing or it was refused), the
 example `build: Claude Code's own sign-in expired`, then `run claude /login (or set up the proxy route), then conveyor.sh
 control resume`. A session through a proxy or the API names that route and its base URL instead, for example
 `build: the proxy at http://localhost:4141 refused the call`, with the proxy's answer below. The loop pauses at that first card, so the next cards do not fail in the same way. Cards that already
-started go on. The Board, `/units` and `conveyor.sh foreman status` show the pause with that reason. When you resume
+started go on. The Board, `/pulse` and `conveyor.sh foreman status` show the pause with that reason. When you resume
 (`conveyor.sh control resume`, or Resume on the Board), each card that the sign-in stopped goes back to the queue,
 once for each issue, once for each red main commit for the main-red fix cards of that commit, and once for the entry
 of a card with no GitHub issue, such as a Self-heals batch or a review follow-up: the next card of that entry does
@@ -1749,7 +1749,7 @@ By default, Conveyor lands each card and pushes when you press
 and the loop pushes main on its own after each landing. Each push goes through the project's own pre-push hook.
 
 The push closes the issue of each card that it carries. With **Push on landing** off, the issue of a landed card stays
-open until you push. The Board and `/units` show it as "landed, not pushed", and the queue does not list it. A parent issue, such
+open until you push. The Board and `/pulse` show it as "landed, not pushed", and the queue does not list it. A parent issue, such
 as an issue that **Split large issues** split, does not wait for the push. The loop closes it when each of its parts
 is closed or landed on main, and it removes the hold on it. A part that landed with Done-when items not met keeps
 the parent open while the part is open.
@@ -1774,7 +1774,7 @@ it reports the error and holds the push. The last tested commit stays the same.
 
 Each push writes the pre-push hook's output, as it comes, to a log of its own: `pushlogs/<time>-<process>.log` in the
 state folder (`conveyor.sh state-dir` prints it). Conveyor keeps the newest 20 logs. Push now also writes the path of
-its push's log to `pushnow.log` in the state folder. While a push runs, the Board (under Push now) and `/units`
+its push's log to `pushnow.log` in the state folder. While a push runs, the Board (under Push now) and `/pulse`
 (under the belt) show the commit and what runs: the tests before the push, the wait for the push's worktree,
 dependencies and test slot, the pre-push hook, the end of `git push`, or, after the remote has the commit, the wait
 for GitHub. They also show the push's process, when that part started, the time it has run and the newest line of

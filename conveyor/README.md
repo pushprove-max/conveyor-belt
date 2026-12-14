@@ -39,7 +39,7 @@ A card that waits for its seat's CLI counts against the cap too. The loop picks 
 under the cap, so waiting cards use up its space. Two picks go past a full cap: a card that others wait on, once
 `retry` has given it back, and the fix card of a red main. The machine's cap (`cap` in the host file) counts every card of
 each project that builds, reviews, tests or lands, and leaves out the waiting cards. `conveyor.sh foreman status`,
-`/units` and the Board give the count of cards against the cap.
+`/pulse` and the Board give the count of cards against the cap.
 
 `conveyor.sh control lanes '<lanes>'` sets the kinds of card that each card at once can start (Lanes on the Rules tab;
 docs/configuration.md, Lanes): a JSON array with Card 1 first, each lane an array of kinds in their order, `[]` for an
@@ -1724,7 +1724,7 @@ reason it is on the list. The reason is `own` (a test file of the change), `spin
 (the test map gives it to `<src>`; with no map entry, `<src>` is the first changed file that is not a test file) or
 `rerun:<case>` (its case `<case>` failed in the last run). When more than one holds, the first in this order is
 given. The Board shows it with the test step (`changed: 7 files (map)
-· map 12 commits old`, `changed: 7 files (by name)`); `/units` shows `changed: 7 files`. Before each push, the loop
+· map 12 commits old`, `changed: 7 files (by name)`); `/pulse` shows `changed: 7 files`. Before each push, the loop
 runs the test files the test map and the links give each landing since the last push, each alone, once a commit,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
 `conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. It
@@ -3606,13 +3606,13 @@ or a test ran. A card that only waits does not make an hour running, and nor doe
 empty and the day's dollars at midnight at the rates of the last 24 hours. It is null when its rate is null.
 `reviewStops` counts why the last 50 cards that ended their reviews ended them, from the `stop` of each card's last
 review line: `go`, `newP2`, `maxReviews`, `repeat`, and `other` for `rebased`, `test-fix`, `lint-fix` and `land`. In the
-totals, each model in `perLanded.byModel` names the steps it ran. The Board's live feed reads it again with every change, and /units reads it too, so it is kept small: each
+totals, each model in `perLanded.byModel` names the steps it ran. The Board's live feed reads it again with every change, and /pulse reads it too, so it is kept small: each
 list that grows with every card that lands holds only its newest 20 entries (`landed`, `metrics.cards`, `cost.cards`,
 `cost.unpriced` and `declinedRest`; `landedCount` is how many landed today, which Projects and Foremen shows for each
 project, and `landedUsd` their cost), `branches` its newest 20 landed Fast-lane branches, and `pushedCards` its newest 100
 pushes. Past those 20, `landed` also keeps a card still on the belt (its push or the close of its issue not done), and
 `branches` the landing of each lane's change while the lane is left as it was, so the Board still says it landed.
-Past those 100, `pushedCards` also keeps each card in the open landing pull request, however old its push, so /units
+Past those 100, `pushedCards` also keeps each card in the open landing pull request, however old its push, so /pulse
 draws every card that the pull request's head line counts.
 However many cards land, a snapshot stays under 512 KB;
 what is left grows with the cards open or blocked and the open issues, not with the cards that landed.
@@ -3631,7 +3631,7 @@ of <time>, the belt has changed since" and take their blocked and waiting cards 
 its building count from it too. When only `loop.json` changed, the Board shows the building count of the snapshot.
 When no loop runs, the Board counts no card building. The snapshot's `health.loop` tells you if the loop runs at the
 time it is printed: it is true while the process that `loop.json` names runs. So a loop that starts or stops shows in
-/units and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a
+/pulse and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a
 record line, the control record, a card's live record, the list of issues, the pack, the test map or the release run's
 record changes, one process makes a new snapshot in the background and puts it in place whole. It also does
 this when the snapshot is more than 30 seconds old. But while no card runs, GitHub gives the same answers and, when
@@ -3642,7 +3642,7 @@ not wait for it, and it does not get a part of a snapshot. `conveyor.sh snapshot
 prints it and keeps it. When a snapshot is already being made, it waits until that one is done. Then the calls that
 waited make one new snapshot between them, and each prints it. A project with no snapshot yet gets its first one that way.
 A call without `--fresh` that waits for a snapshot that is being made prints that snapshot and does not make one of its own. The Board's Health panel and
-/units show the age of a snapshot that is more than a minute old. When a new snapshot cannot be made, the last one
+/pulse show the age of a snapshot that is more than a minute old. When a new snapshot cannot be made, the last one
 gets `snapshotFailed`: `since`, the time of that last snapshot, and `error`, the first line of the error. The Board's
 Health panel and `conveyor.sh foreman status` then say "the snapshot could not be made since <time>: <error>". When
 the live feed stops a snapshot at its time limit, it removes the files of that snapshot, and the error is

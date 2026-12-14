@@ -415,7 +415,7 @@ footer {
       <li><a href="#commands">Slash commands</a></li>
       <li><a href="#daily-loop">The daily loop</a></li>
       <li><a href="#foreman">The Foreman session</a></li>
-      <li><a href="#board-and-units">The Board and /units</a></li>
+      <li><a href="#board-and-units">The Board and /pulse</a></li>
       <li><a href="#rules-lanes-and-limits">Rules, lanes and cost limits</a></li>
       <li><a href="#holds-and-approval">Holds and your approval</a></li>
       <li><a href="#reviews-and-judge">Reviews, the judge, declined findings and follow-ups</a></li>
@@ -435,7 +435,7 @@ footer {
 
     <p>By default, landed commits wait until you press <strong>Push landed</strong> or <strong>Push now</strong> on the Board. You can also turn on automatic push or send landed cards to one pull request. A card that needs a person stops in <strong>Needs you</strong> with its work kept while other cards keep moving.</p>
 
-    <p>Conveyor runs several projects at once on one machine. The Board and <code>/units</code> show every project's cards together, while each project keeps its own rules, queue and Foreman. You can pause one project, or pause all projects at once.</p>
+    <p>Conveyor runs several projects at once on one machine. The Board and <code>/pulse</code> show every project's cards together, while each project keeps its own rules, queue and Foreman. You can pause one project, or pause all projects at once.</p>
 
     <div class="steps-band" aria-label="Card steps">
       <span class="step-pill">1. Pick</span>
@@ -493,7 +493,7 @@ footer {
           <tr>
             <td>Claude Code CLI</td>
             <td>2.1.337 or newer, signed in</td>
-            <td>Runs card sessions, the Foreman session and <code>/units</code>. On 2.1.329 and newer, a crashed, timed-out or missing guard blocks the tool call.</td>
+            <td>Runs card sessions, the Foreman session and <code>/pulse</code>. On 2.1.329 and newer, a crashed, timed-out or missing guard blocks the tool call.</td>
           </tr>
           <tr>
             <td>Codex CLI</td>
@@ -696,7 +696,7 @@ footer {
     <pre><code>/conveyor-belt:foreman off</code></pre>
 
     <h2 id="commands">Slash commands</h2>
-    <p>Conveyor provides six <code>/conveyor-belt</code> slash commands and the <code>/units</code> view inside Claude Code.</p>
+    <p>Conveyor provides six <code>/conveyor-belt</code> slash commands and the <code>/pulse</code> view inside Claude Code.</p>
 
     <div class="table-wrap">
       <table>
@@ -774,12 +774,12 @@ footer {
             <td>Prints the current Auto mode status.</td>
           </tr>
           <tr>
-            <td><pre><code>/units</code></pre></td>
+            <td><pre><code>/pulse</code></pre></td>
             <td>Any session in the project</td>
             <td>Prints the live belt for every project on this machine, Needs you, queue, metrics, test map, Foreman state and landed cards right in Claude Code.</td>
           </tr>
           <tr>
-            <td><pre><code>/units pane on</code></pre><pre><code>/units pane off</code></pre></td>
+            <td><pre><code>/pulse pane on</code></pre><pre><code>/pulse pane off</code></pre></td>
             <td>Any session in the project</td>
             <td>Turns the live <code>Conveyor</code> side pane and its notification toasts on or off for the current session.</td>
           </tr>
@@ -803,7 +803,7 @@ footer {
     <ol>
       <li>File an issue on GitHub, or ask the Foreman to draft and file it. Include one <code>## Done when</code> section with bulleted outcomes (<code>- &lt;checkable result&gt;</code>) and a <code>Benefit:</code> or <code>Guards:</code> line. For a bug fix, add a <code>## Cause</code> section and a <code>Bug error:</code> line with the exact failure text. When you include a <code>## What to build</code> section, add a <code>## Design</code> section that settles open choices.</li>
       <li>Approve and release the issue by pressing <strong>Queue</strong> (or dragging it to <strong>Queue (builds next)</strong>) in <strong>Held and queued issues</strong> on Queue.</li>
-      <li>Watch the belt in the <code>/units</code> side pane or in <strong>On the belt</strong> on Live Floor. Conveyor picks the issue in a free lane, creates a fresh git worktree, builds the change, runs lint and prechecks, and tests changed files before review. A second model reviews the diff, a fix session addresses accepted findings, the Test step verifies the change, and Conveyor lands one commit on your default branch.</li>
+      <li>Watch the belt in the <code>/pulse</code> side pane or in <strong>On the belt</strong> on Live Floor. Conveyor picks the issue in a free lane, creates a fresh git worktree, builds the change, runs lint and prechecks, and tests changed files before review. A second model reviews the diff, a fix session addresses accepted findings, the Test step verifies the change, and Conveyor lands one commit on your default branch.</li>
       <li>Push what landed. In <strong>Push and tests</strong>, click <strong>Push landed</strong> to run the full test suite and push when green. For a small change, click <strong>Push now</strong> to push without the full suite: it runs your pre-push hook, and, with <strong>Batch pushes after combined tests</strong> On, the tests its rule names (the linked tests, or all files). On the <strong>Rules</strong> tab under <strong>Landing &amp; push</strong>, you can turn <strong>Auto-push landed cards</strong> On, batch pushes with <strong>Batch pushes after combined tests</strong>, or collect landed cards in one pull request from <code>conveyor/landing</code> with <strong>Send landed cards to</strong>.</li>
     </ol>
 
@@ -841,10 +841,10 @@ footer {
     <p>Ordinary step moves (such as Build to Review) do not wake the Foreman. While the Foreman is idle, its waiter sends a short keepalive turn every 50 minutes (up to 10 times) so the 1-hour prompt cache stays warm. If a keepalive misses the cache, keepalives pause until you talk to the Foreman again.</p>
 
     <h3>Checking whether the Foreman is listening</h3>
-    <p>In <code>/units</code> and its side pane, check the Foreman line under the header (and open <strong>Projects &amp; Foremen</strong> on the Board's <strong>Telemetry</strong> to see every project's Foreman together). Green <strong>Foreman listening</strong> means this session holds the role and its waiter and four watchers (<code>conveyor</code>, <code>limit</code>, <code>alerts</code>, <code>idle</code>) are running. Amber <strong>Foreman not listening</strong> prints the reason, such as <code>not the Foreman session</code>, <code>waiter starting again</code>, <code>waiter down</code> or <code>watcher down</code>. Sending a message to the Foreman restarts a stopped waiter automatically. Check <code>waiter.log</code> and <code>conveyor-polls.log</code> in the Foreman folder when a wake arrives late.</p>
+    <p>In <code>/pulse</code> and its side pane, check the Foreman line under the header (and open <strong>Projects &amp; Foremen</strong> on the Board's <strong>Telemetry</strong> to see every project's Foreman together). Green <strong>Foreman listening</strong> means this session holds the role and its waiter and four watchers (<code>conveyor</code>, <code>limit</code>, <code>alerts</code>, <code>idle</code>) are running. Amber <strong>Foreman not listening</strong> prints the reason, such as <code>not the Foreman session</code>, <code>waiter starting again</code>, <code>waiter down</code> or <code>watcher down</code>. Sending a message to the Foreman restarts a stopped waiter automatically. Check <code>waiter.log</code> and <code>conveyor-polls.log</code> in the Foreman folder when a wake arrives late.</p>
 
     <h3>"Foreman has it" notes and Foreman files</h3>
-    <p>When the Foreman starts investigating or fixing a blocked card, it writes a short note on that card. That moves the card out of <strong>NEEDS YOU</strong> and into <strong>FOREMAN HAS IT</strong> on both <code>/units</code> and the Board so you know it is already handled. When the Foreman needs your answer to a picker question, it marks the note with <code>--ask</code> so the card stays in Needs you with <code>Waits for your answer:</code>. Notes clear automatically when the card moves or within 5 minutes if the Foreman session ends.</p>
+    <p>When the Foreman starts investigating or fixing a blocked card, it writes a short note on that card. That moves the card out of <strong>NEEDS YOU</strong> and into <strong>FOREMAN HAS IT</strong> on both <code>/pulse</code> and the Board so you know it is already handled. When the Foreman needs your answer to a picker question, it marks the note with <code>--ask</code> so the card stays in Needs you with <code>Waits for your answer:</code>. Notes clear automatically when the card moves or within 5 minutes if the Foreman session ends.</p>
 
     <p>The Foreman keeps its state and rules in the <code>foreman</code> folder inside the project's state directory. To print that path, run:</p>
     <pre><code>conveyor.sh state-dir</code></pre>
@@ -925,8 +925,8 @@ footer {
       </table>
     </div>
 
-    <h2 id="board-and-units">The Board and /units</h2>
-    <p>Conveyor gives you two live views of every project running on your machine: a local web page called the Board and a terminal view called <code>/units</code> inside Claude Code.</p>
+    <h2 id="board-and-units">The Board and /pulse</h2>
+    <p>Conveyor gives you two live views of every project running on your machine: a local web page called the Board and a terminal view called <code>/pulse</code> inside Claude Code.</p>
 
     <h3>Opening, navigating and pausing projects on the Board</h3>
     <p>The Board runs locally over HTTPS at <code>https://localhost:&lt;port&gt;/</code>. By default, <strong>No login on this device</strong> is On, so opening it from localhost on your computer logs you in immediately with no password. When you start a Claude Code session in a Conveyor project, the Board opens automatically once per session unless you turn <strong>Open at start</strong> Off in <strong>Preferences</strong>.</p>
@@ -1022,14 +1022,14 @@ footer {
 
     <p>The <strong>Queue forecast</strong> panel starts closed to its heading on Queue and shows one project at a time. Open it to see counts of work <strong>ready to build</strong>, <strong>waiting on another card</strong>, held and skipped, counting both GitHub issues and queued cards with no GitHub issue. <strong>Builds next, in this order</strong> lists ready cards in pick order with ready chips, plus the queue's dollar forecast and any weekly-limit warning. Click <strong>waiting on another card</strong> to inspect dependencies (such as <code>waits on #12 (testing), #13 (landed)</code>). Turn <strong>Wait for the issues it depends on</strong> Off there to reveal <strong>Queue anyway</strong> on waiting cards. <strong>Skipped</strong> lists each skipped card with the rule that skipped it.</p>
 
-    <h3>Using /units inside Claude Code</h3>
-    <p>Run <code>/units</code> in any Claude Code session in a Conveyor project to print the live belt for every project in your host file without leaving the terminal:</p>
-    <pre><code>/units</code></pre>
+    <h3>Using /pulse inside Claude Code</h3>
+    <p>Run <code>/pulse</code> in any Claude Code session in a Conveyor project to print the live belt for every project in your host file without leaving the terminal:</p>
+    <pre><code>/pulse</code></pre>
     <p>It prints the header (day spend, weekly limit and active counts), <strong>METRICS</strong> (24h and 7d rates per running hour and projections, with separate blocks per project when more than one project runs), Foreman state, active whole-suite runs and test map status. Below those, it prints <strong>NEEDS YOU</strong>, <strong>FOREMAN HAS IT</strong>, <strong>ON THE BELT</strong> (each project's count beside its name, six-step track, round verdicts, live command or test bar, push state), <strong>QUEUE</strong>, <strong>LANDED TODAY</strong>, and lane status.</p>
 
     <p>By default, the <code>Conveyor</code> side pane opens automatically in the main checkout when the terminal is wide enough, and stays off in card and lane worktrees. With the pane on, toast notifications appear whenever a card needs you or lands. The pane has five tabs under its count band: <strong>Board</strong>, the actions tab, <strong>On the belt</strong>, <strong>Needs you</strong> and <strong>Landed</strong>. Click a tab, or press <span class="kbd">1</span> to <span class="kbd">5</span> while the pane has the focus. <strong>Needs you</strong> shows each item as a card you press, with its actions. The pane scrolls under its head and tab row: <span class="kbd">PgUp</span> and <span class="kbd">PgDn</span> scroll it.</p>
 
-    <p>When the Board is running on your computer, <code>/units</code> reads the Board's live feed file so step changes appear within about 2 seconds. A tilde before a dollar figure (such as <code>~$4.12</code>) marks an estimated cost, and a plus sign (<code>$4.10+</code>) marks an unpriced step. Set <code>pane</code> (<code>auto</code>, <code>on</code>, <code>off</code>), <code>time</code> (<code>12-hour</code> or <code>24-hour</code>) and <code>motion</code> (<code>on</code> or <code>off</code>) in Claude Code's plugin settings.</p>
+    <p>When the Board is running on your computer, <code>/pulse</code> reads the Board's live feed file so step changes appear within about 2 seconds. A tilde before a dollar figure (such as <code>~$4.12</code>) marks an estimated cost, and a plus sign (<code>$4.10+</code>) marks an unpriced step. Set <code>pane</code> (<code>auto</code>, <code>on</code>, <code>off</code>), <code>time</code> (<code>12-hour</code> or <code>24-hour</code>) and <code>motion</code> (<code>on</code> or <code>off</code>) in Claude Code's plugin settings.</p>
 
     <p>If you also want a live board card in Claude Desktop's Chat tab (requires Python 3.11 or newer), generate its extension bundle from your project checkout:</p>
     <pre><code>conveyor.sh setup desktop</code></pre>
@@ -1556,7 +1556,7 @@ footer {
     <pre><code>conveyor.sh release 1.2.0 --allow-commit &lt;sha&gt; --by owner</code></pre>
 
     <h2 id="blocked-cards">What to do when a card is blocked</h2>
-    <p>When a card cannot continue on its own, Conveyor parks it off the belt and keeps its worktree patch. It posts a comment on the GitHub issue (when the card has review findings, output or a kept patch) and lists the card in the Board's <strong>Needs you</strong> dock and in <code>/units</code>.</p>
+    <p>When a card cannot continue on its own, Conveyor parks it off the belt and keeps its worktree patch. It posts a comment on the GitHub issue (when the card has review findings, output or a kept patch) and lists the card in the Board's <strong>Needs you</strong> dock and in <code>/pulse</code>.</p>
 
     <p>Read the card in <strong>Needs you</strong> from top to bottom: the one-sentence reason, the first failing finding or test, and the suggested next step above the buttons. To read the full output or earlier reviews, open <strong>Inspect diag &amp; logs</strong>. On a card without a recommendation, open <strong>The full reason and every step</strong>.</p>
 

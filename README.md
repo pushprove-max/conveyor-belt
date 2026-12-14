@@ -11,7 +11,7 @@ Conveyor turns your GitHub issues into reviewed, tested commits on your default 
 
 Conveyor is a Claude Code plugin that turns GitHub issues into reviewed, tested commits on your default branch. Each open issue enters the belt as one card and moves through Pick, Build, Review, Test, Land and Push.
 
-Conveyor is built to run several projects at once on one machine. The Board and the /units pane show the cards of every project together, and each project keeps its own rules, queue and Foreman. You can pause one project, or all of them at once.
+Conveyor is built to run several projects at once on one machine. The Board and the /pulse pane show the cards of every project together, and each project keeps its own rules, queue and Foreman. You can pause one project, or all of them at once.
 
 <p align="center"><img src="docs/how-it-works.svg" alt="Issues drop onto a belt and travel through Pick, Build, Review, Test, Land and Push. A review finding loops through Fix. A block parks the card with its work kept until Retry sends it back to Pick." width="100%"></p>
 
@@ -284,7 +284,7 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 </td>
 <td width="50%">
 
-<img src="docs/features/units.png" alt="Claude Code with the /units side pane showing the build matrix, live worker activity, pick order and cards landed today." width="100%">
+<img src="docs/features/units.png" alt="Claude Code with the /pulse side pane showing the build matrix, live worker activity, pick order and cards landed today." width="100%">
 
 </td>
 </tr>
@@ -419,14 +419,14 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 - **Cost control.** Track spend with custom prices, pause near your weekly Claude limit, and set per-card, per-issue, daily and all-projects daily caps.
 - **Rules presets.** Apply built-in or custom rule presets across projects with one-click Undo.
 
-### The Board, /units, Foreman, lanes, releases and benchmarks
+### The Board, /pulse, Foreman, lanes, releases and benchmarks
 
-[The Board](docs/board.md) · [/units](docs/units.md) · [Foreman](docs/foreman.md) · [Lanes](docs/lanes.md) · [Releases](docs/releases.md) · [Benchmarks](docs/benchmarks.md)
+[The Board](docs/board.md) · [/pulse](docs/units.md) · [Foreman](docs/foreman.md) · [Lanes](docs/lanes.md) · [Releases](docs/releases.md) · [Benchmarks](docs/benchmarks.md)
 
 - **Foreman.** One Claude Code session watches each project with alerts, issue checks, `/conveyor-belt:away` rules, `/conveyor-belt:auto` offline mode, and standing approvals.
 - **The Board.** A local HTTPS app streams live updates for local or SSH projects to nine destinations: Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. Telemetry shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
 - **Metrics and queue forecast.** Track throughput, spend, cycle time, and quality with charts and limit projections. Preview queued, waiting, held, and skipped work with cost forecasts and `Depends on: #N` editing.
-- **`/units` and Claude Desktop.** Watch the belt in Claude Code with `/units`, its side pane, and alerts, or add a Claude Desktop card.
+- **`/pulse` and Claude Desktop.** Watch the belt in Claude Code with `/pulse`, its side pane, and alerts, or add a Claude Desktop card.
 - **Releases.** Draft commit-checked release notes and run full suites locally, over SSH, or on a Namespace Devbox. Releases reuse passes, rerun after fixes, run hooks, and log overrides.
 - **Fast and Research lanes.** Use the Fast lane for hand edits with preview reviews and landing. Use the sandboxed Research lane for read-only reports and held issues.
 - **SWE-bench benchmarks.** Run Docker SWE-bench Verified evaluations from the CLI or Benchmarks tab with custom arms, patch quality, and Drift watch.
@@ -574,7 +574,7 @@ Conveyor works with any repository whose tests run from the shell. It also inclu
 - [The Board](docs/board.md)
 - [Foreman](docs/foreman.md)
 - [Lanes](docs/lanes.md)
-- [/units](docs/units.md)
+- [/pulse](docs/units.md)
 - [Releases](docs/releases.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Credits](docs/credits.md)

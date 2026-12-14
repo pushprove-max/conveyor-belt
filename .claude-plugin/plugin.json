@@ -18,7 +18,7 @@
     "pane": {
       "type": "string",
       "title": "Side pane and toasts",
-      "description": "The Conveyor pane: every section of /units, one line an item; and the toasts for a card that newly needs you or lands. auto: on in main, where the Foreman runs, off in worker panes.",
+      "description": "The Conveyor pane: every section of /pulse, one line an item; and the toasts for a card that newly needs you or lands. auto: on in main, where the Foreman runs, off in worker panes.",
       "options": [
         "auto",
         "on",
@@ -49,7 +49,7 @@
     "unitsOpen": {
       "type": "string",
       "title": "Key: open the pane",
-      "description": "The chord of conveyor-belt:units.open, which opens the pane as /units pane on does: two keys that end in a letter, such as ctrl+x u, bound to nothing in keybindings.json. Empty: no key.",
+      "description": "The chord of conveyor-belt:units.open, which opens the pane as /pulse pane on does: two keys that end in a letter, such as ctrl+x u, bound to nothing in keybindings.json. Empty: no key.",
       "default": ""
     },
     "unitsPushNow": {

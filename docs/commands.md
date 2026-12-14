@@ -266,7 +266,7 @@
   section. Each body also needs one `## Done when` section with a `- <item>` bullet. The command checks every body
   before it files a part, so a body that fails a check files no part. The Foreman's `foreman.sh ask <project> parts
   <parent> --new ...` refuses a body with no `## Done when` section before it runs the command: it names the part, ends
-  with exit 2, and files no part. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
+  with exit 2, and files no part. The Board and `/pulse` get the parent of each issue in the queue, on the belt and in Needs you, and one
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
 - `conveyor.sh control guard-5h <1-100|off>` sets the five-hour Claude usage guard. For example,
   `conveyor.sh control guard-5h 80` pauses new picks at 80% even if the weekly guard is off.

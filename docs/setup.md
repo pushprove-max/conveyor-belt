@@ -466,7 +466,7 @@ does a take first and waits for it. The take installs the newest commit it can, 
 commit. The hook shows one line that says so.
 
 When the project runs an older commit than the newest one it can take, `conveyor.sh doctor`, the Foreman's start and
-`/units` show one line:
+`/pulse` show one line:
 
 ```text
 Conveyor runs an old engine here: commit 0543507, and the plugin's main is at 9f8e7d6 · last take that worked: 2026-11-16T05:10:00Z · last failure: <the reason> · to take it, run: cd <the main checkout> && bash <conveyor.sh> take
@@ -474,7 +474,7 @@ Conveyor runs an old engine here: commit 0543507, and the plugin's main is at 9f
 
 The line gives the commit the project runs, the newest commit, the time of the last take that worked, the reason the
 last background take failed, and the command that takes the newest commit now. Run that command in a terminal. If it
-fails too, its output says why. `doctor` reads the newest commit from GitHub. The Foreman and `/units` use the newest
+fails too, its output says why. `doctor` reads the newest commit from GitHub. The Foreman and `/pulse` use the newest
 commit that the last take found.
 
 One take runs at a time. A take that starts while another one runs stops at once and does not wait. A later take

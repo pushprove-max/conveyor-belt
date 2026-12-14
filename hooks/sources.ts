@@ -1164,7 +1164,7 @@ const bugsLink = (bugs: PluginBugs, w: number, pane: boolean): Line => {
   const url = `file://${encodeURI(bugs.path)}`
   if (!pane) return [{ t: `  ${url}`, d: true }]
   return cols(url) <= w - 2 ? [{ t: '  ', d: true }, { t: url, u: url, d: true }]
-    : [{ t: '  ', d: true }, { t: plain(fitWidth([{ t: 'its file: see /units' }], w - 2)), dt: url, d: true }]
+    : [{ t: '  ', d: true }, { t: plain(fitWidth([{ t: 'its file: see /pulse' }], w - 2)), dt: url, d: true }]
 }
 // The indicator and the lines under it. None where no Foreman is expected. The plugin problems the Foreman noted
 // follow, with a link to their file (bugsLink): only the owner can fix or file them in the plugin's repository.
