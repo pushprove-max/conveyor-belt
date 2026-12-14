@@ -412,9 +412,12 @@ askfiling() { # <repo> <command>
   # The issues a split or a plan filed, "#<n> " each.
   [ -z "${ASKPARTS:-}" ] || u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | sed 's|.*/|#|' | tr '\n' ' ')
   if [ -n "${ASKPARTS:-}" ] && [ -n "${ASKPLAN:-}" ]; then # `planissues`: the issues filed before it stopped stay
-    [ "$ASKPLAN" != umbrella ] || echo "foreman: check the umbrella and attach any missing children with foreman.sh ask $1 parts <parent> <issue>..." >&2
+    [ -n "$u" ] || case $rc in
+      124 | 137 | 255) echo "foreman: the plan's filing $how before it printed an issue link: look for its issues in $1 before you file them again" >&2 ;;
+      *) return "$rc" ;;
+    esac
     [ -z "$u" ] || echo "foreman: the plan's filing $how after it filed ${u% }: do not file those again. Check each is held, and tell the owner which issues of the plan are not filed: a second planissues run checks the plan against its own bodies only" >&2
-    [ -n "$u" ] || case $rc in 124 | 137 | 255) echo "foreman: the plan's filing $how before it printed an issue link: look for its issues in $1 before you file them again" >&2 ;; esac
+    [ "$ASKPLAN" != umbrella ] || echo "foreman: check the umbrella and attach any missing children with foreman.sh ask $1 parts <parent> <issue>..." >&2
     return "$rc"
   fi
   if [ -n "${ASKPARTS:-}" ]; then # `parts --new`: the parts filed before it stopped stay; only the rest are owed

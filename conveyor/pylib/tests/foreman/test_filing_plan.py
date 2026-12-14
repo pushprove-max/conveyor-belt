@@ -664,6 +664,18 @@ class MockupLeft(unittest.TestCase):
         self.assertEqual((no, len(got)), ((2, ""), 1), "ask planissues with no --mockup after a mockup was opened")
         self.assertIn("--mockup <file>", err.getvalue())
 
+    def test_refused_umbrella_does_not_suggest_attaching_unfiled_children(self):
+        for rc, issues in ((2, 1), (1, 2)):  # too few issues, then a plan item in no body
+            err = io.StringIO()
+            with self.subTest(rc=rc), mock.patch.dict(os.environ), redirect_stderr(err), \
+                    mock.patch.object(common_filing.common, "askrun", return_value=(rc, "")) as run:
+                os.environ.pop("CONVEYOR_FOREMAN_ASK", None)
+                result = common_filing.ask("alpha", self.d, "planissues", "plan.md", "--umbrella",
+                                           *("T", BODY) * issues)
+                self.assertIn("planissues plan.md --umbrella", run.call_args.args[0])
+                self.assertEqual(result, (rc, ""), err.getvalue())
+                self.assertNotIn("attach any missing children", err.getvalue())
+
     def test_ask_allows_time_to_attach_every_umbrella_child(self):
         # The ask could time out after filing all 40 issues but before attaching the last child.
         err = io.StringIO()

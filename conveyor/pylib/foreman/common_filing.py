@@ -149,9 +149,6 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
 def _planfailed(repo, how, rc, u, umbrella):
     """askfiling of a `planissues` that failed (rc): the issues filed before it stopped (u, "#<n>" by spaces) stay,
     and only the rest are owed. Says which were filed, or, stopped or cut off before a link, to look for them; rc."""
-    if umbrella:
-        print(f"foreman: check the umbrella and attach any missing children with "
-              f"foreman.sh ask {repo} parts <parent> <issue>...", file=sys.stderr)
     if u:
         print(f"foreman: the plan's filing {how} after it filed {u}: do not file those again. Check each is held, "
               "and tell the owner which issues of the plan are not filed: a second planissues run checks the plan "
@@ -159,6 +156,11 @@ def _planfailed(repo, how, rc, u, umbrella):
     elif rc in (124, 137, 255):
         print(f"foreman: the plan's filing {how} before it printed an issue link: look for its issues in {repo} "
               "before you file them again", file=sys.stderr)
+    else:
+        return rc
+    if umbrella:
+        print(f"foreman: check the umbrella and attach any missing children with "
+              f"foreman.sh ask {repo} parts <parent> <issue>...", file=sys.stderr)
     return rc
 
 
