@@ -11,7 +11,7 @@
 # The case helpers: pf_setup and pf_bodies.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 
-# A rejected edit must not publish either artifact. A crash must not let the old review file a mixed draft.
+# A rejected edit must not publish either artifact. A crash must not leave a mixed draft or a usable old revision.
 t_planedit() {
   local d a old rev input changed bad got
   pf_setup
@@ -40,8 +40,9 @@ t_planedit() {
   got=$(loop plan read-draft "$PFID") && jq -e --slurpfile x "$d/input" --argjson rev "$rev" \
     '. == ($x[0] + {mockup:"ui", rev:($rev+1)})' <<<"$got" >/dev/null && [ ! -e "$d/.edit.pending" ] &&
     jq -e .stale "$d/reviews/1/round.json" >/dev/null || fail "read exposed a partial draft or wrong revision: $got"
-  ! loop plan file "$PFID" --rev "$rev" && ! loop plan preflight "$PFID" || fail "old approval still usable"
-  pf_nowrite "old preflight"
+  ! loop plan file "$PFID" --rev "$rev" || fail "old revision still usable"
+  loop plan preflight "$PFID" || fail "recovered draft blocked despite no open P0"
+  pf_nowrite "filing the old revision or checking the recovered draft"
   printf 'broken\n' > "$d/.edit.pending"
   ! loop plan list && ! loop plan edit "$PFID" --rev "$((rev + 1))" - <<<"$input" || fail "damaged edit ignored"
 }
