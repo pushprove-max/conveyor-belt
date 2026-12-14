@@ -918,11 +918,14 @@ P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to h
 Click **Close** or click outside the drawer to return to the draft. If you accepted a finding, edit the draft yourself.
 After you change the draft, run the review again before you decide on another finding.
 
-Click **File Held Issues**. Conveyor runs preflight unless the current plan and review have already passed.
+For one standalone issue, the Board shows **@1 · Issue**. Click **File 1 held issue**.
+For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part.
+Click **File Held Issues** for that batch.
+
+Conveyor runs preflight unless the current plan and review have already passed.
 If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,
-click **Approve wording** for each change you agree with. Then click **File Held Issues** again.
-Check the project and the issue count before you confirm filing. For one issue, the Board shows **Standalone**.
-For several issues, it shows **Parent** on the first and **Child** on each part. To check the batch alone, click **Run preflight**.
+click **Approve wording** for each change you agree with. Then click the filing button again.
+Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
 Conveyor keeps the issues on hold. If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 

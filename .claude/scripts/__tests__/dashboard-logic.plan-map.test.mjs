@@ -18,11 +18,11 @@ test('a standalone mockup issue reaches review and File without becoming a paren
   const p = { planRev: 1, batch: [issue] };
   const st = { yes: {}, pre: { rev: 1, key: PF.preKey(p), ok: true } };
   assert.ok(PF.batchOf({ batch: [] }).error);
-  assert.equal(PF.batchOf(p).list[0]?.role, 'Standalone');
+  assert.equal(PF.batchOf(p).list[0]?.role, 'Issue');
   const gate = PF.gate(p, st);
   assert.equal(gate.ok, true, gate.why);
   assert.equal(gate.label, 'File 1 held issue');
-  assert.equal(gate.count, 'One standalone issue');
+  assert.equal(gate.count, '1 standalone issue');
   const issues = [{ at: 1, title: issue.title, state: 'unfiled', url: null, number: null, ready: false, attached: null, ui: true, mockup: false }];
   const filing = { state: 'stopped', reason: null, running: false, issues };
   assert.equal(PF.gate({ ...p, filing }, st).count, '1 of 1 issue left to file');

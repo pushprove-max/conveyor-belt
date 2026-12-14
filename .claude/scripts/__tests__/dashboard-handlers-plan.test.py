@@ -314,6 +314,15 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.headers.get('Cache-Control')), (200, 'no-store'))
         self.assertEqual(r.json()['markdown'], '# Plan')
 
+    def test_edit_accepts_one_standalone_issue_but_refuses_an_empty_batch(self):
+        path = f'/api/plans/{ID}/edit'
+        draft = {'markdown': '# Plan', 'issues': [{'title': 'Keep filters', 'body': 'Save the selection.'}]}
+        body = dict(draft, repo='sample', rev=3)
+        self.assertEqual(dh.post(path, dict(body, issues=[]), self.adm).status, 400)
+        self.assertEqual(dh.post(path, body, self.adm).status, 200)
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} plan edit {ID} --rev 3 -')
+        self.assertEqual(json.loads(dh.read(os.path.join(F, 'plan-stdin'))), draft)
+
     def test_edit_refuses_extra_fields_and_streams_large_drafts_on_the_given_revision(self):
         path = f'/api/plans/{ID}/edit'
         issue = {'title': 'Keep filters', 'body': 'é' * 65000}

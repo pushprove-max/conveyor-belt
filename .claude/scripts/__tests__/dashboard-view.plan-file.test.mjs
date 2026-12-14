@@ -32,8 +32,8 @@ async function page(plan) {
   w.draftReply = (url) => {
     w.draftReads = (w.draftReads || 0) + 1;
     assert.equal(url, `api/plans/${ID}/draft?repo=sample`);
-    const issues = batch(WORDS).map(({ title, body }) => ({ title, body }));
-    issues[2].body += '\nDepends on: @2\n';
+    const issues = (plan.batch?.length === 1 ? plan.batch : batch(WORDS)).map(({ title, body }) => ({ title, body }));
+    if (issues[2]) issues[2].body += '\nDepends on: @2\n';
     return { rev: plan.planRev, markdown: '# Saved\n', issues, mockup: 'v1' };
   };
   w.fetch = (url, opt) => {
@@ -50,6 +50,19 @@ async function page(plan) {
   await settle();
   return w;
 }
+test('a standalone draft opens filing confirmation without a parent chip or umbrella', async () => {
+  const w = await page({ ...PLAN, batchFresh: true, batch: [item(1, 'Plan batch store', B3)] });
+  const card = $(w, '.plan-file-issue');
+  assert.match(card.textContent, /@1 · Issue/);
+  assert.ok(!card.classList.contains('plan-file-umbrella'));
+  const file = $(w, '#plan-file');
+  assert.equal(file.textContent, 'File 1 held issue');
+  file.click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[0].url, `api/plans/${ID}/preflight`);
+  assert.match($(w, '.plan-confirm').textContent, /1 standalone issue/);
+});
+
 test('Plan keeps the saved @2 in the editor and discards abandoned edits', async () => {
   const items = batch(WORDS);
   items[2].body += '\nDepends on: #202\nPlan: plan abcd';

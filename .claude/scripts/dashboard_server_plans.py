@@ -139,7 +139,7 @@ def plan_keys_ok(act, body):
 
 def plan_edit_ok(body):
     issues = body['issues']
-    return (isinstance(issues, list) and 2 <= len(issues) <= 40
+    return (isinstance(issues, list) and 1 <= len(issues) <= 40
             and all(isinstance(x, dict) and x.keys() == {'title', 'body'} for x in issues)
             and all(isinstance(s, str) and s.strip() and not re.search(r'[\x00\ud800-\udfff]', s)
                     and len(s.encode('utf-8')) <= 131071

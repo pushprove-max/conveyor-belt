@@ -44,7 +44,7 @@
       && SEEN.includes(x.seen) && (x.section === null || typeof x.section === 'string') && typeof x.approved === 'boolean'
       && BENEFIT.includes(x.benefit));
     if (!ok) return { list: [], error: 'The plan list gave a batch that is not a list of 1 to 40 issues of the shape the Board reads, in order, so none is shown.', refused: false };
-    const list = b.map((x) => ({ ...x, pos: `@${x.at}`, role: b.length === 1 ? 'Standalone' : x.at === 1 ? 'Parent' : 'Child' }));
+    const list = b.map((x) => ({ ...x, pos: `@${x.at}`, role: b.length === 1 ? 'Issue' : x.at === 1 ? 'Parent' : 'Child' }));
     return { list, error: '', refused: false };
   }
   // The filing journal of plan record p for its batch of n issues: {state, reason, repo, digest, ended, issues by at}, null with none,
@@ -124,12 +124,12 @@
     if (error || !list.length) return no('The plan has no batch the Board can read: store one as its decision batch.');
     if (filing || answer?.resolution) return continueGate(filing, answer, no);
     const check = (why) => ({ ...no(why), preflight: true });
-    if (!st.pre || st.pre.rev !== p.planRev) return check(`File Held Issues runs Preflight on rev ${p.planRev} first.`);
+    if (!st.pre || st.pre.rev !== p.planRev) return check(`${list.length === 1 ? label : 'File Held Issues'} runs Preflight on rev ${p.planRev} first.`);
     if (st.pre.key !== preKey(p)) return check(CHANGED);
     if (!st.pre.ok) return check('The preflight refused the batch: fix it, then run Preflight again.');
     const ask = list.find((x) => !['none', 'yes'].includes(visibleNeed(x, st.yes[x.at]).need));
     if (ask) return no(`Approve the visible change of ${ask.pos} first.`);
-    return { ok: true, why: '', label, count: list.length === 1 ? 'One standalone issue' : `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
+    return { ok: true, why: '', label, count: list.length === 1 ? '1 standalone issue' : `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
   }
   // What to do after a filing that stopped or whose command ended, a line each; none for a journal that did neither.
   function recovery(p, filing) {
@@ -565,7 +565,7 @@
       actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
         api.busy || !list.length || !p.batchFresh, api.update));
     }
-    if (!draft.primary) actions.append(api.button(h, filing ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file',
+    if (!draft.primary) actions.append(api.button(h, filing || list.length === 1 ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file',
       api.busy || !(g.ok || g.preflight), () => api.file(g.preflight)));
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     const planner = [p.cli, p.model].filter(Boolean).join(' · ');
