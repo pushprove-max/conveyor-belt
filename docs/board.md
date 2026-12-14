@@ -813,6 +813,8 @@ The bar disappears when no safe actions remain.
 - Under **Always Ask Me Keywords**, enter a word or phrase and choose **Add**.
   Choose **×** on a keyword to remove it from the project pack's `auto.reserved` list.
   Questions that mention a listed topic wait for your answer.
+  Run `conveyor.sh auto reserved` to list the topics. Use `conveyor.sh auto reserved add <term>`
+  or `conveyor.sh auto reserved remove <term>` to change the project's keywords.
   Choose the **Questions** tab to see open questions and decisions.
 - **Recent Rulings Memory** shows the last 20 rulings.
 

@@ -4,6 +4,14 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh"
 
+# Top-level help used to list only the read form of auto reserved.
+t_reservedhelp() {
+  setup '[]'
+  local out
+  out=$(loop 2>&1)
+  [[ $out == *"auto "*" | reserved [add|remove <term>]"* ]] || fail "missing keyword edits in top-level help: $out"
+}
+
 # Editing one keyword must not drop inherited protections or let duplicates consume the last slot.
 t_reservededit() {
   setup '[]'
