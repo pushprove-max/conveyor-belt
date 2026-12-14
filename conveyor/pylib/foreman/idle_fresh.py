@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """idle-fresh.sh -- run by waiter.sh deliver, after lib.sh pending_fresh, before it relays the pending wakes. A wake's
-idle line ("<repo>: Conveyor is idle: ...", "<repo>: Conveyor is idle, but <n> released card(s) are held: ...", or
-"<repo>: paused: <n> released card(s) wait", watch-conveyor.sh, idle.py idlerow()) whose record's snapshot (`conveyor.sh snapshot`), read now, shows it busy, or gives its idle row another text
+idle line (any form from idle.py idlerow(), including any count waiting for release) whose record's snapshot
+(`conveyor.sh snapshot`), read now, shows it busy, or gives its idle row another text
 (a pause, a resume or a new count since), is taken out, and "idle" with it from that repo's part of the wake's
 first line; a wake left with no other line is removed. A wake can wait in pending through a whole turn (the held
 waiter) and a /restart, and a `control release` or a `shut --done` in that time makes an issue ready to pick: relayed

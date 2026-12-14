@@ -74,10 +74,8 @@ STUCKROW = r'''def cont: ([.pids | arrays | .[] | numbers] | if . == [] then nul
 # The command that resumes a stopped process health names ({pid, pids}): a SIGCONT to each stopped process of its
 # tree (pids), as one sent to it alone leaves those under it, the builder among them, stopped.
 # Its arguments: push, now, poll, await, hist (a slurped file, or [null]), kinds (dashboard_needs.json, slurped), idle
-# (whether the snapshot has an idle row, idle.py idlerow()), idlekey and idletext (that row's key and text: "idle"
-# and IDLETEXT, or while the belt is paused and released cards wait on it, "idle:paused:<n>" and PAUSED; while
-# released-but-held parts are there, the key ends ":held:<names>" and the text is HELD or PAUSEDHELD), and, named,
-# kept and owed. OWED comes between ONE and this (problems()).
+# (whether the snapshot has an idle row), idlekey and idletext (that row's key and text from idle.py idlerow(),
+# including any count waiting for release), and, named, kept and owed. OWED comes between ONE and this (problems()).
 PROBLEMS_BODY = r'''
   # $idle: the idle test of the snapshot (idle.py), which reidle() makes again, a record at a time, and a record still
   # idle wakes at once in a wake of its own (putnow()).
@@ -297,7 +295,9 @@ PROBLEMS_BODY = r'''
       | $snap | (try getpath($from) catch null) | (if type == "array" then .[] else . end) | objects
       | ((.issue | numbers | select(. > 0) | "#\(.)") // "") as $n
       | ([.issue, .ref, .commit, .time, .card] | map(select(. != null) | one) | join(":") | if . == "" then "" else ":" + . end) as $id
-      | if $k == "pipeline" then ["pipeline:\(.issue)", "pipeline change held", $n,
+      | if $k == "heldCards" then ["heldCards\($id)", "held card, not released", .card,
+          "held card, not released: \(.card): \(.title | one). Release: conveyor.sh control release \(.card). Shut: conveyor.sh shut \(.card)"]
+        elif $k == "pipeline" then ["pipeline:\(.issue)", "pipeline change held", $n,
           "pipeline change held: \($n)\((.parent | numbers | " (follow-up of #\(.))") // ""): \(.title // "")" | one]
         elif $k == "farDeps" then ["farDeps\($id)", "dependency unreadable", $n, "\($n) waits on \(.ref // "") in another repository, which cannot be read: \(.reason // "")" | one]
         elif $k == "shutDeps" then ["shutDeps\($id)", "dependency cannot land", $n, .reason // "" | one]
