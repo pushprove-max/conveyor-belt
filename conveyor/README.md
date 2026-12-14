@@ -119,9 +119,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   in either order; a preset apply keeps the rule that would make the pair as it is. With `test.cardSpine` set,
   `control rules testskip=on` turns the rule on and prints the warning `The Spine is set, but the rule Skip the Test
   step is on: cards do not run it, and the rules for fewer tests are off` on stderr.
-- `teststep`: the rule Test step, `on` by default. With `solo` (`Off with 1 card` on the Rules tab), a card has no
-  Test step while Cards at once is one, as with `testskip` on, and its test line's reason is `the rule Test step is
-  Off with 1 card and Cards at once is 1: no test ran`. When Cards at once is more than one, or off, the Test step
+- `teststep`: the rule Test step, `on` by default. With `solo` (`Off with 1 card` on the Rules tab), Conveyor skips
+  the card's own tests while Cards at once is one. It still runs the issue's hidden tests.
+  When Cards at once is more than one, or off, the Test step
   runs again. A card also keeps its Test step while another card is open on the belt, once another card landed after
   it started, and when it started with `teststeponly` on. A main-red fix card keeps its Test step always. `teststep=solo` with `teststeponly` on is refused, in either order: no
   test would run before a card lands.
@@ -2627,9 +2627,8 @@ checked as above.
 A change that adds or changes no test file is checked another way. The check runs the test files that the issue's
 `## Done when` section names, and the test files it names as failing (under `## What fails` or in its title), alone, on main's code with the fix and without it. It runs them even when the test map
 or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When
-the issue names no test file and the change touches no file linked to a test (the test map and the links give it no
-test file on main's code with the whole change staged), the card goes on to review with no check. Its `bugproof` line (result `skipped`) and
-the result the review sees say why. The review reads that change as it reads any other.
+the issue names no test file and no test links to the changed product code, Conveyor asks for a focused test.
+If the build still supplies none, Conveyor blocks the card.
 
 A bug card that speeds up one test file is checked another way too. This is an issue whose title starts "Speed up the
 test file", as the Board's Tests page files it (`conveyor.sh testissue`). The file is the one that filing named, else

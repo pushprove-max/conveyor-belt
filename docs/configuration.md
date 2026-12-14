@@ -475,6 +475,9 @@ says this, and the Board shows the note with the step. If no test file is linked
 test. The card's test line says so. When the change also changes code, the test line fails, and the card goes back to
 a fix session once, to add a test or link one. A change of documents or of comments alone does not go back. If the
 next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`.
+Bug cards have an earlier check. If no test covers the changed product code and the issue names none,
+the build must supply a focused test before the card can reach this step. A change to documents or comments
+alone needs no such test.
 
 The rule **Stop a card's tests at the first failure** is on in a new project. When it is on, the first failed case
 ends the card's test run. No other test file starts, and Conveyor stops the files that still run. The output, the
@@ -520,14 +523,15 @@ rule, as do `conveyor.sh control rules testskip=on` and `testskip=off`. When `te
 is on: cards do not run it, and the rules for fewer tests are off".
 
 The rule **Test step** is On in a new project. Its other choice is **Off with 1 card** (`teststep=solo`). With it, a
-card has no Test step while Cards at once is one. With one card on the belt, no other card lands between the card's
+card skips its own tests while Cards at once is one. Conveyor still runs hidden tests because the builder cannot
+run them. With one card on the belt, no other card lands between the card's
 build and its landing, so the Test step would repeat the session's own test runs. When Cards at once is more than one,
 or off, the Test step runs again, and the row on the Rules tab says why. A card also keeps its Test step when another
 card is still on the belt, when another card landed after it started, or when it started while **Only the Test step
 runs tests** was on. A main-red fix card keeps its Test step always. The rule is refused while **Only the Test
 step runs tests** is on, and that rule is refused while this one is Off with 1 card: no test would run before a card
 lands. The card's test line has the result `skipped`, and its reason is `the rule Test step is Off with 1 card and
-Cards at once is 1: no test ran`. With no Test step, the run before a push has no pass to reuse, so it runs each
+Cards at once is 1: the card's own tests did not run`. The run before a push has no pass to reuse, so it runs each
 linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
 `teststep=on`.
 

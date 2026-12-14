@@ -279,9 +279,7 @@ mapadd() { # <worktree> <main worktree>
 # map and the links select for it: each named in the
 # run's list (CONVEYOR_TEST_RERUN) as `fail<TAB><file>`, so test.fileCommand runs them
 # alone, with the fix and then without it. At least one must fail without it, and they must pass with it. When the
-# issue names none and the change selects no test (testsel() narrow, on main's code with the whole change staged), the
-# check is skipped and holds: the result and the card's `bugproof` line (result skipped) say why; when it names none and
-# the change selects a test, the card has no test (NOTEST).
+# issue names none, a change to product code still needs a test, even when no test is linked to it.
 # A main-red fix card is not checked so: its proof is main's own failing cases (redproof(), its exits too).
 # The paths of <worktree>'s staged change that are product code for bugproof(), one a line: each changed path, deleted
 # ones too, but its test files (testpaths()), a test helper beside one (testside()) and the pack. With no changed test
@@ -402,10 +400,7 @@ bugproof() { # <card> <worktree> <issue json>
       bugmain "$@"; [ -n "$held" ] || [ -n "$stop" ] || bugfails "$@"
     fi
     # With no test file of its own, the test files the issue's Done-when names, or names as failing (bugnf() fails),
-    # are its proof (bugnf()), before what the
-    # test map and the links select; with none named, the change is proved so only when it selects no test (testsel()
-    # narrow, on main's code with the whole change staged, as its card's run reads it). Bug: a link that selected a
-    # test kept the named proof from running, and the card failed as having no test.
+    # are its proof (bugnf()), before what the test map and the links select. With neither, ask for a focused test.
     if [ -z "$held" ] && [ -z "$nr" ] && [ -z "$stop" ] && [ ${#fs[@]} = 0 ] \
       && git -C "$mwt" reset -q --hard && rm -f "$mwt.rerun" \
       && git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index 2>/dev/null \
@@ -524,19 +519,25 @@ bugnf() { # <issue json> [fails]
       done)
 }
 # The part of bugproof() for a change with no test file of its own: the test files the issue's Done-when names (its
-# nf, bugnf()), when it names any, else none as the change selects no test, run in bugproof()'s worktree (its mwt,
+# nf, bugnf()), when it names any, run in bugproof()'s worktree (its mwt,
 # with the whole change staged), with the fix and then without it, and the result goes in <worktree>.unfixed. It is
 # called by bugproof() alone, and reads and sets bugproof()'s own locals (nf, held, stop, rc, fx, cn) and the global
 # BUGWHY, which card() reads.
 bugnamed() { # <card> <worktree> <issue json>
   local u='' p='' ftf
-  # The files the issue names are the proof now.
-  BUGWHY=$UNFIXED
   if [ ${#nf[@]} = 0 ]; then
-    why='the change selects no test (no test file is linked to the files it touches), and the issue'"'"'s Done-when names no test file'
-    printf 'The bug-card check was skipped: %s.\n' "$why" > "$2.unfixed"; held=1
-    record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"
+    zerocode "$2"; fx=$?
+    if [ "$fx" = 1 ]; then
+      held=1
+      local why='the change edits only documents or comments and has no linked or named test'
+      echo "${why^}." > "$2.unfixed"
+      record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"
+    else
+      BUGWHY="$BUGWHY. Add a focused test that fails without the fix and passes with it"
+      echo 'No test is linked to the change or named in Done when.' > "$2.unfixed"
+    fi
   else
+    BUGWHY=$UNFIXED
     # With the fix (staged above), then without it: the named files alone, each a `fail` line of the list, through
     # test.fileCommand; a run that reports more files than it was given is stopped, as above; at most
     # test.cardFiles of them run (testcap()).

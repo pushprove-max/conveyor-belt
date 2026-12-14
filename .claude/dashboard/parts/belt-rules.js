@@ -144,7 +144,7 @@
     return `waiting on ${typeof w.name === 'string' && w.name ? w.name : num(w.issue) ? `#${w.issue}` : 'a card'}${w.state ? ` (${w.state})` : ''}`;
   }
   // Whether card c's last test line was skipped and no Test run is in work since (testSkipped: the rule Skip the Test
-  // step, or Test step at Off with 1 card, teststep=solo, with the card alone on the belt): it ran no test and waits to
+  // step, or Test step at Off with 1 card, which still runs hidden tests). The card waits to
   // land. A Test step in work (now: a run after that skip, as when main moved and the rule changed) runs its tests.
   function testSkippedNow(c) {
     const t = c && typeof c === 'object' && c.track && typeof c.track === 'object' ? c.track : null;

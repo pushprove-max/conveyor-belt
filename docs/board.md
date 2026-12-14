@@ -1680,8 +1680,8 @@ one control, and the value in force is the selected part.
      the tests of the change. Off is `testskip=on`: a card's Test step runs no test, and the run of its tests before its
      first review does not run either. The card lands after its review, and its test line says that no test ran. The
      track of each card of the project shows five steps, with no Test step, unless its Test step failed or is in work.
-     **Skip Test step at 1 card at once** is Off by default. On (`teststep=solo`), a card has no Test step while Cards
-     at once lets only one card run. When it lets more cards run, the Test step runs again, and the row says why.
+     **Skip Test step at 1 card at once** is Off by default. On (`teststep=solo`), Conveyor skips the card's own tests
+     while Cards at once lets only one card run. Hidden tests still run. When the limit rises, the Test step runs again.
      On the belt, a card whose Test step ran no test (either of these rules) shows the
      Test step as skipped and "waiting to land" in Test and Landing, until a new Test run starts. The build and fix
      sessions still run their own tests. Conveyor refuses **Run the Test step** Off while Run tests in the Test step only is

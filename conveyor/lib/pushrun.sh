@@ -33,6 +33,20 @@ PUSHALL='(pushbatchtests all)'
 # pushbatchtests all.
 pushall() { pushbatch && [ "$(ctl 2>/dev/null | jq -r '.rules.pushbatchtests' 2>/dev/null)" = all ]; }
 PUSHNOFILE='the test files linked to the landings did not run before the push: the test command cannot be given one test file; set test.fileCommand in .conveyor/project.json'
+# The landings since the last push, oldest first: "<sha> <card> <issue>" in pushtests()'s rows, or the error in why.
+pushlands() { # <the commit to push> [<a commit origin holds>...]
+  local commits
+  commits=$(git rev-list --reverse "$1" --not "${@:2}") || { why='git rev-list failed before the push'; return 1; }
+  rows=$(stdb ask lines cards | jq -rs --rawfile in /dev/fd/3 '
+    (map(select(.step == "landed" and (.sha | type) == "string" and .sha != "")) | INDEX(.sha)) as $l
+    | $in | split("\n")[] | $l[.] // empty | "\(.sha) \(.card) \(.issue)"' 3<<<"$commits") \
+    || { why='stdb or jq failed to read landings before the push'; return 1; }
+}
+# record() exits if stdb cannot append either. Keep that exit inside the failed push check.
+pushreadfail() {
+  echo "conveyor: $why" >&2
+  (record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --arg r "$why" --argjson t $((SECONDS - took)) '{sha: $s, reason: $r, sec: $t, kind: "transport"}')")
+}
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() hit=() # fat: why each failed file failed (pushfile()), which the reason gives after the landing that broke it; hit: cachehits()
@@ -46,7 +60,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   ! pushall || all=' all'
   [ "$(cat "$tested" 2>/dev/null)" != "$sha$all" ] || return 0
   rm -f "$wt.log" "$wt.at.log"
-  packget test.command tc test.fileCommand fc test.list lm 2>/dev/null || return 0
+  packget test.command tc test.fileCommand fc test.list lm || { why='packget failed before the push'; pushreadfail; return 1; }
   # With the rule Push after a combined test run on, a push the run cannot test is not made: it fails, kind transport,
   # and is tried again later, once the pack can run one test file.
   if [ -z "$fc" ] && { [ -z "$lm" ] || [ "$lm" = runner ] || [ -n "$(listwhy "$MAIN" "$tc" "$lm")" ]; }; then
@@ -55,11 +69,10 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --arg r "$PUSHNOFILE; the rule Push after a combined test run holds the push until they can run" '{sha: $s, reason: $r, sec: 0, kind: "transport"}')"
     return 1
   fi
-  # The landings since the last push, oldest first: "<sha> <card> <issue>".
-  mapfile -t lands < <(stdb ask lines cards 2>/dev/null | jq -rs --rawfile in <(git rev-list --reverse "$sha" --not "$@" 2>/dev/null) '
-    (map(select(.step == "landed" and (.sha | type) == "string" and .sha != "")) | INDEX(.sha)) as $l
-    | $in | split("\n")[] | $l[.] // empty | "\(.sha) \(.card) \(.issue)"')
-  [ ${#lands[@]} != 0 ] || { echo "$sha$all" > "$tested"; return 0; }
+  local rows
+  pushlands "$sha" "$@" || { pushreadfail; return 1; }
+  [ -n "$rows" ] || { echo "$sha$all" > "$tested"; return 0; }
+  mapfile -t lands <<<"$rows"
   pushwt "$wt" "$sha" && slot_pool \
     || { pushwt "$wt"; record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) '{sha: $s, reason: "the worktree or the test slots of the run before the push could not be had", sec: $t, kind: "transport"}')"; return 1; }
   names > /dev/null 2>&1 || :

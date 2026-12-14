@@ -138,10 +138,11 @@ cardlanding() {
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
     fi
     # Its tests passed, by its own run, the repair lane or redelse() (cardfailed()): this is the one way on to land, so
-    # the hidden test files of its issue run here (hiddentest(), lib/hidden.sh), in a worktree of their own, unless no
-    # test ran (tskip). One that could not run blocks; a failed one is a failed run of the step (hiddenfailed()). A split
+    # the hidden test files of its issue run here, even under solo because the builder cannot run them.
+    # One that could not run blocks; a failed one is a failed run of the step (hiddenfailed()). A split
     # part runs them only when it was the last part as its step started (hiddenbegin(), in cardtest()).
-    if [ -z "$tskip" ]; then
+    HIDDENREC=''
+    if [[ -z $tskip || $tskip == "$TESTSKIPSOLO"* ]]; then
       hiddentest "$c" "$n" "$wt" "$issue"; rc=$?
       [ $rc != 2 ] || { block "$c" "$n" "$wt" "test: $HIDDENWHY; nothing landed."; return; }
       if [ $rc != 0 ]; then locked turnfree "$c"; go=end; hiddenfailed; sx=$?; [ "$go" = end ] && return $sx; return; fi
@@ -152,7 +153,7 @@ cardlanding() {
     # a main-red fix card whose failures are other entries' (redelse()) says why it goes on.
     # With the rule Skip the Test step on (cardtest()) no test ran: the line's result is skipped, and its reason says so.
     # The rule is as cardtest() read it before the run (tskip), not as it is now: one changed during a run that passed is no skip. The owner's skip-tests land (TESTSKIPOWNER) adds skipped: "owner" and the seconds its run took (skiprec(), lib/skiptests.sh).
-    if [ -n "$tskip" ]; then record "$c" "$n" test skipped "$(skiprec "$tskip" "${sec:-0}")"
+    if [ -n "$tskip" ]; then record "$c" "$n" test skipped "$(skiprec "$tskip" "${sec:-0}" | hiddenmark)"
     elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}' | mutmark | hiddenmark)"
     elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(passrec "$wt" "$sec" "$own" | mutmark | hiddenmark)"
     else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec" | mutmark | hiddenmark)"; fi # mutmark: the mutation check's field (mutgate(), lib/mutate.sh)

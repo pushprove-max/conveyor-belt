@@ -12,6 +12,17 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 
+# A failed history read used to leave pushlast without a reason for holding the push.
+t_pushreadreason() {
+  setup '[]'
+  fx_in 'cd "$R"; pushcheck() { return 0; }; pushall() { return 1; }
+    packget() { fc=bash; tc=bash; lm=""; }
+    pushtests c7 7 missing-commit'
+  [ "$RC" = 1 ] && jq -es 'any(.card == "c7" and .step == "push" and .result == "fail" and .kind == "transport"
+    and .sha == "missing-commit" and (.reason | contains("git rev-list")))' "$ST/cards.jsonl" >/dev/null \
+    || fail "history read failed without a push reason (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: a failed run before the push of every test file (pushbatchtests all) held main's commit after the
 # owner set pushbatchtests=linked, so the run the owner picked never started until main moved. A third commit (no
 # landing) makes lib/cart.js good again, so the linked lib/cart.test.js passes, and adds lib/other.test.js, linked to no

@@ -89,7 +89,7 @@
 #   cardKind: its kind as that line names it (cardkind()), else null. followup: true for a review follow-up, a card
 #   of kind followup or one whose open GitHub issue has the follow-up label (as the queue's followup), else false (and
 #   when the issues could not be read). testSkipped: true when its last test line has
-#   result skipped (no test ran: the rule Skip the Test step, or Test step at Off with 1 card (teststep=solo), testskip(), lib/testrun.sh),
+#   result skipped (testskip(), lib/testrun.sh, including teststep=solo, which still runs hidden tests),
 #   else false; a Test run started after that line leaves it true until its own line. acts: the commands its
 #   buttons send that take it now (actsnap(): land, fix, shut), [] on a card that has landed, closed or blocked.
 #   reviews and track are as below.
