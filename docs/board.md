@@ -164,13 +164,12 @@ A help line under a part of a panel says what that part means, for example under
 that is empty, or that cannot show its data, has no help line. The note under **Pause <project> after current** and
 the note under **Pause all projects** say what the button does, at each width.
 
-- **Overview**: the panels **Pause and stop**, **Needs you**, **Health**, **On the belt**, **Lanes**, **Held and queued
-  issues**, **All open issues**, **Push and tests**, **Metrics**, **Cost**, **Landed today**, **Release**, **Declined
-  findings** and **Queue forecast**, in this order. Lanes, All open issues, Cost, Landed today, Release, Declined
-  findings and Queue forecast start closed to their heading. Click a heading to open its panel. The tab shows the count
-  of cards stopped for you, "Overview · 4", and a paused loop counts as one more. The browser tab's title shows the same
-  count, "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is
-  "Conveyor Board".
+- **Live Floor, Queue and Telemetry**: these destinations hold the panels **Pause and stop**, **Needs you**, **Health**,
+  **On the belt**, **Lanes**, **Held and queued issues**, **All open issues**, **Push and tests**, **Metrics**, **Cost**,
+  **Landed today**, **Release**, **Declined findings** and **Queue forecast** (see [Control Tower v2](#control-tower-v2)
+  for which view holds each panel). The browser tab's title shows the count of items that need you, "(4) Conveyor Board",
+  even in a background tab. A paused loop adds one to the count, including when a guard pauses it. When the count
+  is zero, the title is "Conveyor Board".
   The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the actions tab of the
   `/pulse` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
@@ -429,13 +428,13 @@ the note under **Pause all projects** say what the button does, at each width.
   example **Queued** or **Held**. The line shows 3 issues and a button such as **13 more** that shows the others. The
   last line shows the measure **Cost so far** and, for a card on the belt, a count tile such as **3 turns in this
   step**.
-- **Rules**: **All projects** first, in the **Projects** view ([All projects](#all-projects)), then the panels **Presets**,
-  **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
-  **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
+- **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model prices**, one
+  at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects), [Rules presets](#rules-presets)).
+  **Projects and Foremen** is on **Telemetry** (in its **Projects & Foremen** view). It shows each
   project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. A Foreman whose note on a
   blocked card shows in Needs you holds the role, and each card that Needs you marks **Foreman has it** counts as
   waiting on it. Its row shows the time of its last note, also after the note ends. It has no list of cards
-  and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
+  and no pause: pause a project in Pause and stop. On Live Floor, Queue and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
   on that line and in **Last change here** when the pins change after it, in the other panel or in another tab of the
   Board, in the same browser or another. It uses the pins as they are when you click it. An Undo that must pin an
@@ -451,14 +450,16 @@ the note under **Pause all projects** say what the button does, at each width.
   tab shows the count of entries on the list, "Self-heals · 5".
 - **Benchmarks**: the project's SWE-bench runs and their arms ([Benchmarks tab](#benchmarks-tab)).
 
-An address with `?tab=control` opens Overview.
+An address with `?tab=control` opens Live Floor.
 
 Keys on the page:
 
-- `1` to `6` open Overview, 3D View, Rules, Tests, Self-heals and Benchmarks.
-- `n` goes to Needs you.
-- `/` goes to the filter of Held and queued issues, and opens that panel if it is collapsed.
-- `?` shows the list of keys. Escape closes it, and the focus goes back to where it was.
+- `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks.
+- `n` shows or hides the Needs you dock.
+- `/` goes to the Queue filter.
+- `⌘K` (or `Ctrl+K`) opens the command palette.
+- `t` switches between Dark and Light theme, and `d` switches between Comfortable and Compact density.
+- `?` shows the list of keys. `Esc` closes it, and the focus goes back to where it was.
 
 The keys do nothing while you type in a field, and with Ctrl, Alt or Meta.
 
@@ -636,7 +637,7 @@ Tests and Benchmarks tabs, hold one project at a time. With **Show** at **All pr
 no project's data. It says what the tab holds for one project: issues and controls on Overview, settings on Rules,
 test files on Tests and benchmark runs on Benchmarks. Each of these panels lists a button for each project. A button
 sets **Show** to that project, the
-same as picking it in the machine bar. **Projects and Foremen** on Rules lists every project's rows, so it stays as it
+same as picking it in the machine bar. **Projects and Foremen** on Telemetry lists every project's rows, so it stays as it
 is.
 
 ## Control Tower v2
@@ -1091,7 +1092,7 @@ The Board records each successful action in the ruling log.
   and On the belt each show "As of <time>, the belt has changed since." under what they show. Needs you then lists
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
   loop builds now (none when the loop does not run). When **Show** is set to that project, its row in **Projects and
-  Foremen** on Rules shows the same count in its "cards building now" as On the belt.
+  Foremen** on Telemetry shows the same count in its "cards building now" as On the belt.
 - **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence (a card its tests stopped
   shows a red **Tests failed** chip, the count of failed tests, the count of fix rounds, and the first 3 test names as
   code, with an **N more** button that shows the other names in the line); the first finding of its
@@ -2491,8 +2492,7 @@ it resets at HH:MM", in your browser's time zone. Click **Merge the pull request
 
 ## Release
 
-The Release panel on Overview is Small at first. Its width menu sets it to Small, Wide or Full. At Small, each card is
-one narrow column. It shows one card for each project that releases with
+The Release view on Live Floor uses fixed panel widths. It shows one card for each project that releases with
 Conveyor: a project whose `main` has a `docs/releases/` folder. Other projects do not show. When no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
@@ -2524,7 +2524,7 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    the suite that passed or failed before shows this bar too, from that suite's log, and runs no test file. A red
    count tile shows the number of files that failed, and their names are under it. **Fixes of this run** is a measure
    of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
-   cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved. When
+   cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved.
    Each failed case runs again one time. The bar then shows the test files of the run now. Under it, a "First run:" heading shows. Below the heading are the number of test
    files done and failed, and the names of the failed files. When the run under way, or the last run,
    runs test files, the step says how: one by one or in parallel. A **Release** that uses the suite that passed or

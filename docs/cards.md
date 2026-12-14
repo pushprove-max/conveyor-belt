@@ -282,18 +282,17 @@ To compare the Board's page, add `--data <snapshot.json>`: the page draws that s
 an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query, and
 its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows the Plan page
 (`index.html?tab=plan`) with one plan. The key `plan/mockup` holds the text of each mockup version by its sha256, as
-`{"<sha256>": "<text>"}`. The page gets the source of each version that it reads, so the Mockup control map of
-stage 5 shows its rows. The Mockup lab's view and Control diff show the cleaned page that the host sends. The snapshot
-does not hold that page, so they get nothing. When `api/plans` has one mockup version, the key can
+`{"<sha256>": "<text>"}`. The page gets only the raw source (`source=1`) for each version it reads, and nothing for a
+cleaned page read. When `api/plans` has one mockup version, the key can
 hold that text alone as a string. The page gets nothing for any other path. `--inert` runs no script of the page,
 so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
 
-Some views open only on a click, such as a stage of the Plan page after stage 1. To compare such a view, add
+Some views open only on a click, such as a tab on the Plan page or a sub-view of the Board. To compare such a view, add
 `--mockup-click <label>` and `--page-click <label>` after the two pages. You can give each flag more than one time.
 The command clicks the button, link or tab with that text in the mockup or the page, in the order you give, and
 compares the views after the clicks. The label is the control's text as the output lists it after the kind, for
-example `--page-click '4 Review plan'`. The output lists a Plan stage button by its number and name only, with no
-caption, on both pages. A done stage also takes its label with the tick, such as `'✓ Review plan'`. The command stops with exit 2 when no shown control has
+example `--page-click 'Decisions'` or `--page-click 'Plan'`. For older mockups with numbered `data-stage` buttons, the
+output lists each button by its number and name with no caption, and a completed button also matches its tick label. The command stops with exit 2 when no shown control has
 that text, when two or more have it, when that control is off, or when the control is a link to another page. To
 compare that other page, give it as the argument. `--inert` takes no click.
 

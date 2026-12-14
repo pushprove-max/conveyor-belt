@@ -53,7 +53,21 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/belt.png" alt="On the Belt on Live Floor, in its List view: two cards, each with its step chip, start time, overall time, project, model, cost so far and tokens, its steps from Build to Push with the time of each, and Inspect." width="100%">
+<img src="docs/features/belt.png" alt="On the Belt on Live Floor, in its List view: three cards including two split parts, each with its step chip, start time, overall time, project, model, cost so far and tokens, its steps from Build to Push with the time of each, and Inspect." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Plan.** Manage saved plans, attach or paste screenshots by drag-and-drop, or load a GitHub issue to refine. Compare visual decisions in sandboxed HTML, CSS and SVG previews. Revise drafts with inline Modify Plan chat, run an optional slide-over second-model Review Drawer, and file 1 to 40 held issues.
+
+[Docs](docs/board.md#control-tower-v2)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/plan-decisions.png" alt="The Plan workspace on Decisions: visual option cards rendered in sandboxed previews, a comparison table and the bottom selection dock." width="100%">
 
 </td>
 </tr>
@@ -102,9 +116,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**The Foreman.** A Claude Code session watches the belt and wakes only when something needs attention. It investigates blocked cards, approvals and push errors, then retries or files fixes under your rules.
-Run `conveyor.sh foreman --cli <name>` to select `codex`, `opencode` or `antigravity` for one session.
-None of the three has passed the [live Foreman check](docs/foreman.md) yet.
+**The Foreman.** An interactive Foreman watches the belt in Claude Code, Codex, OpenCode or Antigravity, both inside and outside Orca. It wakes on blocked cards, approvals and push errors, sends desktop notifications when a wake waits, and acts under your rules. You can also run a terminal Foreman with `conveyor.sh foreman --cli <name>`.
 
 [Docs](docs/foreman.md#status-and-wakes)
 
@@ -146,36 +158,78 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 <tr>
 <td width="50%" valign="middle">
 
-**Needs you.** The Needs you dock, on the right of every view of the Board, gathers blocked cards, questions and decisions, visible changes awaiting approval and outside issues in one place. Each blocked card shows its reason and next step, and Retry continues from the kept work.
+**Needs you.** The Needs You Command Deck sorts open work across five tabs: All, Blocked, Questions, Ops & Deps and Held Intake. Run Safe Recommended batches in one click, or triage cards with Recommended, `Custom…` or `Always do this`. Handle blocks, pushes, dependencies and held intake, or open the Autopilot Log & Rulings drawer for Undo, Standing-Yes Rules, Hard Guardrails and Recent Rulings Memory.
 
 [Docs](docs/board.md#needs-you)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/needs-you.png" alt="The Needs you dock, expanded: its All and Blocked filters and a blocked card with its reason, Retry, Hold and Close, and the card's builder, reviewer and judge models." width="100%">
+<img src="docs/features/needs-you.png" alt="The Needs You Command Deck with five tabs, the Safe Recommended batch bar and triage cards offering Recommended, Custom and Always do this buttons." width="100%">
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-**Cost limits for each card, issue and project.** Set dollar limits on the Rules tab for a card, an issue, a project day and a day of all projects, plus a weekly Claude limit pause. At a limit, Conveyor pauses new cards or stops the card in Needs you with its work kept.
+**Cost limits for each card, issue and project.** Set dollar limits on the Rules tab for a card, an issue, a project day and a day of all projects. Pause automatically at weekly and 5-hour Claude usage caps. At a limit, Conveyor pauses new cards or stops the card in Needs you with its work kept.
 
 [Docs](docs/configuration.md#dollar-limits)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/cost-limits.png" alt="Spend & limits on Rules: Pause at the weekly Claude limit at 90% with 31% used, and the Card, Issue and Project daily dollar limits, each with Off, preset amounts and Other; $10 is picked for a card, $25 for an issue and $50 a day for the project." width="100%">
+<img src="docs/features/cost-limits.png" alt="Spend & limits on Rules: Pause at the weekly Claude limit at 90% with 31% used, Pause at the 5-hour Claude limit at 85%, and the Card, Issue and Project daily dollar limits at $10, $25 and $50." width="100%">
 
 </td>
 </tr>
 </table>
 
-<details><summary>More features (12)</summary>
+<details><summary>More features (15)</summary>
 
 <table>
+<tr>
+<td width="50%" valign="middle">
+
+**Saved plans and issue refinement.** Open All Plans to start a new idea or load an existing GitHub issue to refine. Paste or drop reference screenshots into the composer, choose the planner CLI and model, and manage Active, Archived and Trash plans.
+
+[Docs](docs/board.md#control-tower-v2)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/plan-list.png" alt="All Plans on the Plan tab: planner CLI and model bar, New Idea and Load GitHub Issue composer with screenshot drop bar, Active, Archived and Trash filters and saved plan cards." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Plan draft and second-model review.** Read the generated plan and attached reference screenshots on the Plan tab. Revise the draft in inline Modify Plan chat, or open the slide-over Review Drawer for a second model's findings. Preflight checks the batch before you file 1 to 40 held issues.
+
+[Docs](docs/board.md#control-tower-v2)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/plan-doc.png" alt="The Plan tab showing the saved plan draft, inline Modify Plan chat, the slide-over second-model Review Drawer and held issue filing." width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+**Autopilot Log & Rulings.** Open the slide-over Autopilot drawer from Needs You to see what Conveyor handled today. Undo a hold or release in one click, toggle Standing-Yes Rules, review locked Hard Guardrails and inspect the Recent Rulings Memory.
+
+[Docs](docs/board.md#control-tower-v2)
+
+</td>
+<td width="50%">
+
+<img src="docs/features/needs-autopilot.png" alt="The slide-over Autopilot Log & Rulings drawer showing Handled Today Without Asking with Undo buttons, Standing-Yes Rules, Hard Guardrails and Recent Rulings Memory." width="100%">
+
+</td>
+</tr>
 <tr>
 <td width="50%" valign="middle">
 
@@ -277,14 +331,14 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 <tr>
 <td width="50%" valign="middle">
 
-**Pulse in Claude Code.** Run `/pulse` to see the board. Use `/pulse pane on` to keep it beside your work and `/pulse pane off` to close it. The pane shows Foreman status, pick order, actions, card steps and what landed today. Alerts tell you when a card needs you or lands.
+**Pulse (`/pulse`).** Open Pulse from the desktop top-bar Open Pulse icon, at `/pulse` or `/pulse.html`, or with `/pulse` in Claude Code. Watch live steps in the Build Matrix with `(n of m)` split parts, and press `Merge PR` beside Push for an open landing PR. Use `/pulse pane on` and `/pulse pane off` for the Claude Code side pane.
 
-[Docs](docs/units.md#the-pane)
+[Docs](docs/units.md#the-dashboard-side-pane)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/units.png" alt="Claude Code with the /pulse side pane showing the build matrix, live worker activity, pick order and cards landed today." width="100%">
+<img src="docs/features/pulse.png" alt="Pulse showing the header cost and rate, card counts, the Build Matrix with step bars and split parts, and Push beside Merge PR." width="100%">
 
 </td>
 </tr>
@@ -355,6 +409,8 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 [Review and the judge](docs/cards.md#review-and-the-judge) · [Declined findings and follow-ups](docs/cards.md#declined-findings-and-follow-ups)
 
 - **Second-model review.** A second model reviews each card from P0 to P3 with diff-checked proof lines.
+- **Visual review inspection.** Read-only reviewers receive copied mockups, terminal frames, screenshots and plans inside their review folder, and cards capture SPA screenshots with `review.screenshots.command` or `shots`.
+- **Anti-over-defense rules.** Card and review rules steer builders and reviewers away from defense spirals, silent error masking, redundant internal checks, unshipped compatibility shims and speculative findings.
 - **Review rounds.** Set the most and the least reviews for a card, and whether minor findings end the reviews.
 - **Judge model.** An optional judge screens findings before fixes run, declines invalid claims, and protects chosen kinds. Non-harm findings never block a card.
 - **Follow-ups and outside bugs.** Unrelated bugs and open harm findings become follow-up cards on landing.
@@ -387,7 +443,8 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 - **Isolated worktrees.** Each card builds in its own git worktree with dependency setup, keeping personal MCP connectors and auto-memory off.
 - **One landing at a time.** Cards build and review side by side, and each card lands alone with its own commit. A card whose change still applies to a newer main lands on the tests it already passed.
 - **Large issue splitting.** The judge splits oversized issues and growing changes into smaller cards.
-- **Done-when checks.** Conveyor verifies every `## Done when` item before review and handles already-done outcomes.
+- **Done-when checks.** Conveyor verifies every `## Done when` item before review, handles already-done outcomes, and lets you accept specific unmet items with `decide --accept-unmet`.
+- **Plans and mockups.** Cards attach and verify stored plan and mockup files for builders and reviewers, preserving mockup parity criteria across split parts.
 - **Lint gates.** Lint runs ratchet past existing warnings and check file length. With the rule Lint check on, a change of lint policy needs your yes, unless the card's issue names the file.
 - **Push modes.** Hold commits for manual push, push on landing, batch pushes after combined tests, or use a rolling pull request.
 - **Issue-free cards.** Run internal card kinds without GitHub issues and file them on GitHub later.
@@ -423,12 +480,14 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 
 [The Board](docs/board.md) · [/pulse](docs/units.md) · [Foreman](docs/foreman.md) · [Lanes](docs/lanes.md) · [Releases](docs/releases.md) · [Benchmarks](docs/benchmarks.md)
 
-- **Foreman.** One Claude Code session watches each project with alerts, issue checks, `/conveyor-belt:away` rules, `/conveyor-belt:auto` offline mode, and standing approvals.
+- **Foreman.** Interactive hooks and plugins run one Foreman per project across Claude Code, Codex, OpenCode and Antigravity. Wakes deliver inside and outside Orca with desktop alerts, `/conveyor-belt:away`, `/conveyor-belt:auto` and standing approvals.
 - **The Board.** A local HTTPS app streams live updates for local or SSH projects to nine destinations: Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. Telemetry shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
+- **Plan workspace.** Manage saved plans, paste or drop screenshots, or load a GitHub issue to refine. Compare visual decisions in sandboxed previews, revise drafts in inline Modify Plan chat, run the slide-over Review Drawer and file 1 to 40 held issues.
+- **Needs You Command Deck and Autopilot.** Triage blocked cards, questions, pushes, dependencies and held intake across five tabs. Run Safe Recommended batches, use `Custom…` or `Always do this`, and open the slide-over Autopilot Log & Rulings drawer.
 - **Metrics and queue forecast.** Track throughput, spend, cycle time, and quality with charts and limit projections. Preview queued, waiting, held, and skipped work with cost forecasts and `Depends on: #N` editing.
-- **Pulse.** On the Board, choose [Open Pulse](docs/board.md#the-dashboard-side-pane) to open a narrow view in a new tab. In Claude Code, run `/pulse`. In Claude Desktop, add the [Conveyor card](docs/units.md#in-claude-desktop).
+- **Pulse.** Open Pulse from the desktop top-bar [Open Pulse](docs/board.md#the-dashboard-side-pane) icon, at `/pulse` or `/pulse.html`, or with `/pulse` in Claude Code. Claude Desktop also has a [Conveyor card](docs/units.md#in-claude-desktop). Watch Build Matrix `(n of m)` split parts and press `Merge PR` beside Push.
 - **Releases.** Draft commit-checked release notes and run full suites locally, over SSH, or on a Namespace Devbox. Releases reuse passes, rerun after fixes, run hooks, and log overrides.
-- **Fast and Research lanes.** Use the Fast lane for hand edits with preview reviews and landing. Use the sandboxed Research lane for read-only reports and held issues.
+- **Fast and Research lanes.** Use the Fast lane for hand edits with preview reviews and landing, and the sandboxed Research lane for read-only reports and held issues. Board and Pulse Lanes detect the newest active session across Claude Code, Codex, OpenCode and Antigravity.
 - **SWE-bench benchmarks.** Run Docker SWE-bench Verified evaluations from the CLI or Benchmarks tab with custom arms, patch quality, and Drift watch.
 
 ### Safety, privacy and approvals
@@ -473,13 +532,13 @@ Open issues start held at setup so Conveyor builds nothing until you release an 
 
 ### Start the Foreman
 
-Conveyor does not start the Foreman for you. First set up the Foreman once in your project's main checkout:
+Conveyor does not start the Foreman for you. First set up the Foreman once in your project's main checkout to configure Claude Code, Codex, OpenCode and Antigravity:
 
 ```
 /conveyor-belt:setup --foreman
 ```
 
-Then open a Claude Code session in the main checkout and make it the Foreman:
+Then open a session in the main checkout (for example, in Claude Code) and make it the Foreman:
 
 ```
 /conveyor-belt:foreman
@@ -510,7 +569,7 @@ Sets up the project, offers a fast lane, a research lane, a test map and a first
 /conveyor-belt:setup --foreman
 ```
 
-Runs project setup and configures the Foreman session settings in the main checkout.
+Runs project setup and configures the Foreman hooks and plugins for Claude Code, Codex, OpenCode and Antigravity in the main checkout.
 
 ```
 /conveyor-belt:setup --survey

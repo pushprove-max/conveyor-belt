@@ -687,9 +687,9 @@ Tests:
 - `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
   to show spacing, colour and wrapping. Run it in a card's worktree. It writes PNG files to `<worktree>.shots/`,
   beside the worktree: the mockup and the page, each 1280, 660 and 390 CSS pixels wide and the full page up to 6,000 pixels
-  high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its Plan stage
-  buttons or tabs opens, as `mockup-<n>-<width>.png` for the nth view. When a stage is locked until a plan opens, `shots`
-  first clicks the first button that unlocks it, such as **Open interactive example**. For each of these views, a line
+  high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its tabs or
+  `data-stage` buttons opens, as `mockup-<n>-<width>.png` for the nth view. When a view control is disabled until another
+  button unlocks it, `shots` first clicks the first enabled button that unlocks it. For each of these views, a line
   on stderr names the clicks that opened it. Without `jsdom`, `shots` can still picture a static mockup.
   For a mockup with scripts, it names the missing `jsdom` and exits 1.
   The page can have an address part (`index.html?tab=rules`). On the Board, when that part has no

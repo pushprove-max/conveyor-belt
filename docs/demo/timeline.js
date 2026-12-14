@@ -37,8 +37,14 @@ export const ISSUES = {
 const CARDS = [
   { issue: 42, steps: [[-14, 'build'], [-8, 'review1'], [-1, 'tests'], [2, 'landing'], [3.5, 'push'], [5, 'landed']], findings: { 1: [0, 0, 0, 0] }, sha: '4f2c9e1' },
   { issue: 41, steps: [[-6, 'build'], [1, 'review1'], [4.5, 'fix1'], [8, 'review2'], [10.5, 'tests'], [12.5, 'landing'], [14, 'push'], [15.5, 'landed']],
-    findings: { 1: [0, 1, 1, 0], 2: [0, 0, 0, 0] }, sha: 'b81d07a' },
-  { issue: 43, steps: [[1.5, 'build'], [7, 'review1'], [11, 'tests'], [14, 'landing'], [16, 'push'], [17.5, 'landed']], findings: { 1: [0, 0, 0, 0] }, sha: '9ce3a52' },
+    findings: { 1: [0, 1, 1, 0], 2: [0, 0, 0, 0] }, sha: 'b81d07a', action: 'Read: src/routes/auth.ts' },
+  { issue: 0, card: 'c20261115T090039-acme-api-p2', name: 'Split part of #39', part: { n: 2, of: 4 }, parent: 39,
+    title: 'Add cursor query helper for /invoices', steps: [[-3, 'build'], [4, 'review1'], [8, 'tests'], [13, 'landing'], [15, 'push'], [17, 'landed']],
+    findings: { 1: [0, 0, 0, 0] }, sha: '6a4d21e', action: 'Bash: npm test -- test/invoices.test.ts' },
+  { issue: 0, card: 'c20261115T090039-acme-api-p3', name: 'Split part of #39', part: { n: 3, of: 4 }, parent: 39,
+    title: 'Serialize next_cursor metadata in /invoices', steps: [[2, 'build'], [11.5, 'review1'], [14.5, 'tests'], [16.5, 'landing'], [17.5, 'push'], [19, 'landed']],
+    findings: { 1: [0, 0, 0, 0] }, sha: '7e19c3b', action: 'Edit: src/routes/invoices.ts' },
+  { issue: 43, steps: [[9.5, 'build'], [10.2, 'review1'], [11, 'tests'], [14, 'landing'], [16, 'push'], [17.5, 'landed']], findings: { 1: [0, 0, 0, 0] }, sha: '9ce3a52' },
 ];
 const QUEUE = [45, 46, 47];
 // The README's Belt 3D GIF (capture-board.js, belt3d): the story seconds from to to, in which #41 goes from Review
@@ -88,7 +94,14 @@ const PACK = {
   repoUrl: URL, host: HOST, accounts: [], packLandAs: null, packPrMerge: null, pushCheck: true, lintCommands: null, presets: null,
   packReviews: { max: 3, min: 1, minorStop: true },
   reviewStops: { go: 34, newP2: 9, maxReviews: 3, repeat: 2, other: 2 }, // the last 50 cards
-  packPick: { lists: { builder: { 'claude-sonnet-5-5': { min: 'medium', max: 'high' }, 'claude-opus-5-5': { min: 'high' } }, reviewer: { 'claude-opus-5-5': {} }, judge: {} }, efforts: { claude: EFFORTS } },
+  packPick: {
+    lists: {
+      builder: { 'claude-sonnet-5-5': { min: 'medium', max: 'high' }, 'claude-opus-5-5': { min: 'high' }, 'gemini-3.1-pro': { min: 'medium', max: 'high' } },
+      reviewer: { 'gpt-6.1-sol': { min: 'high' }, 'claude-opus-5-5': {} },
+      judge: { 'claude-opus-5-5': { min: 'medium' } },
+    },
+    efforts: { claude: EFFORTS, codex: ['low', 'medium', 'high', 'xhigh'], antigravity: ['low', 'medium', 'high'] },
+  },
   packSplit: { doneWhen: { n: 5, from: 'default', default: 5 }, files: { n: 8, from: 'default', default: 8 }, areas: { n: 3, from: 'default', default: 3 }, chars: { n: 5000, from: 'default', default: 5000 } },
   standing: ['asked-fix', 'review-followup', 'fixed-block'],
   serena: { installed: true, path: '/usr/local/bin/serena', version: '0.9.1' },
@@ -226,16 +239,19 @@ export const DONE_WHEN = { [cardId(41)]: { card: cardId(41), items: [
 // The seats the Judge picked for #41 (cards.py seatsof()), each with its reason.
 const SEATS = { 41: { mode: 'on',
   builder: { model: 'claude-sonnet-5-5', effort: 'high', why: 'One route and its tests, with a clear spec: Sonnet at high effort is enough.' },
-  reviewer: { model: 'claude-opus-5-5', effort: 'high', why: 'Rate limiting is security code: a bypass by header or a count that never resets needs the strongest review.' },
+  reviewer: { model: 'gpt-6.1-sol', effort: 'high', why: 'Rate limiting is security code: a bypass by header or a count that never resets needs a cross-family review.' },
   judge: { model: 'claude-opus-5-5', effort: 'medium', why: 'The findings will be about attack paths; medium effort is enough to weigh them.' },
-  run: { builder: { model: 'claude-sonnet-5-5', effort: 'high', by: 'judge' }, reviewer: { model: 'claude-opus-5-5', effort: 'high', by: 'judge' }, judge: { model: 'claude-opus-5-5', effort: 'medium', by: 'judge' } } } };
+  run: { builder: { model: 'claude-sonnet-5-5', effort: 'high', by: 'judge' }, reviewer: { model: 'gpt-6.1-sol', effort: 'high', by: 'judge' }, judge: { model: 'claude-opus-5-5', effort: 'medium', by: 'judge' } } } };
+
+export { PLAN_DRAFTS, PLAN_SHOT_SVG, PLAN_TALK, plansFixture } from './plans.js';
 
 export function createTimeline(wallStart = Date.now()) {
   // What the owner changed on the page (act): the control record the Rules pages read, the engine's defaults with the
   // demo's own choices.
-  const control = { ...JSON.parse(JSON.stringify(CONTROL_DEFAULTS)), cap: 3, guard: 90,
+  const control = { ...JSON.parse(JSON.stringify(CONTROL_DEFAULTS)), cap: 3, guard: 90, guard5h: 85,
+    lanes: [['issue'], ['followup'], ['test', 'red']], laneLend: true,
     rules: { ...CONTROL_DEFAULTS.rules, followups: false, push: true, visible: true, pick: 'on', cardusd: 10, issueusd: 25, dayusd: 50 },
-    model: { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }, reviewer: null, judge: null, judgeOn: true, tests: TESTS_MODEL };
+    model: { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }, reviewer: { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, judge: null, judgeOn: true, tests: TESTS_MODEL };
   let retriedAt = null; // the story second the owner retried #44
   const asked = []; // the test actions the owner ran: {id, how, at (story second)}, newest first
   let clock = 0;
@@ -287,12 +303,15 @@ export function createTimeline(wallStart = Date.now()) {
 
   function belt(t) {
     const all = CARDS.concat(retried()).filter((c) => where(c, t) && where(c, t).step !== 'landed');
-    return all.map((c) => {
+    return all.map((c, idx) => {
       const w = where(c, t), tr = track(c, t), step = w.step.replace(/\d+$/, '');
-      const live = { turns: Math.round((t - w.since) * 3) + 4, lastOutputAt: iso(t - 0.1), action: step === 'build' || step === 'fix' ? 'Edit: src/routes.ts' : step === 'tests' ? 'Bash: npm test' : 'Read: src/routes.ts' };
-      return { repo: REPO, card: cardId(c.issue), issue: c.issue, title: ISSUES[c.issue], url: issueUrl(c.issue), parent: null, step,
-        review: step === 'review' ? Number(w.step.slice(6)) : null, of: 3, stepAt: iso(w.since), landed: step === 'push', model: step === 'review' ? 'claude-opus-5-5' : control.model.model,
-        tokens: { claude: Math.round((t - c.steps[0][0]) * 41000), codex: 0 }, usd: usd(c, t), reading: true, live,
+      const live = { turns: Math.round((t - w.since) * 3) + 4, lastOutputAt: iso(t - 0.1), action: c.action || (step === 'build' || step === 'fix' ? 'Edit: src/routes.ts' : step === 'tests' ? 'Bash: npm test' : 'Read: src/routes.ts') };
+      const id = c.card || cardId(c.issue);
+      const url = c.issue > 0 ? issueUrl(c.issue) : c.parent ? issueUrl(c.parent) : null;
+      return { repo: REPO, card: id, issue: c.issue, name: c.name || null, part: c.part || null, title: c.title || ISSUES[c.issue], url, parent: c.parent || null, step,
+        lane: idx + 1, cardKind: 'issue',
+        review: step === 'review' ? Number(w.step.slice(6)) : null, of: 3, stepAt: iso(w.since), landed: step === 'push', model: step === 'review' ? 'gpt-6.1-sol' : control.model.model, effort: 'high',
+        tokens: { claude: Math.round((t - c.steps[0][0]) * 41000), codex: step === 'review' ? 18500 : 0 }, usd: usd(c, t), reading: true, live,
         reviews: reviewsOf(c, t), track: tr, doneWhen: c.issue === 41 && w.i > 0 ? { items: 3, met: 3, failed: [] } : null, seats: SEATS[c.issue] || null, start: iso(c.steps[0][0]), pickedAt: iso(c.steps[0][0]), priorSec: 0, totalSec: null };
     });
   }
@@ -364,12 +383,12 @@ export function createTimeline(wallStart = Date.now()) {
   function landed(t) {
     const now = CARDS.filter((c) => where(c, t) && where(c, t).step === 'landed').map((c) => {
       const at = c.steps[c.steps.length - 1][0];
-      return { repo: REPO, card: cardId(c.issue), issue: c.issue, title: ISSUES[c.issue], url: issueUrl(c.issue), step: 'landed', time: iso(at), start: iso(c.steps[0][0]),
-        tookSec: Math.round((at - c.steps[0][0]) * SCALE), usd: usd(c, at), reviews: reviewsOf(c, at).length, followups: [], sha: c.sha, pushed: true };
+      return { repo: REPO, card: c.card || cardId(c.issue), issue: c.issue, name: c.name || null, part: c.part || null, title: c.title || ISSUES[c.issue], url: c.issue > 0 ? issueUrl(c.issue) : c.parent ? issueUrl(c.parent) : null, step: 'landed', time: iso(at), start: iso(c.steps[0][0]),
+        tookSec: Math.round((at - c.steps[0][0]) * SCALE), usd: usd(c, at), reviews: reviewsOf(c, at).length, rounds: reviewsOf(c, at), followups: [], sha: c.sha, pushed: true };
     }).reverse();
     const before = LANDED_BEFORE.map((x) => ({ repo: REPO, card: cardId(x.issue), issue: x.issue, title: ISSUES[x.issue], url: issueUrl(x.issue), step: 'landed',
       time: new Date(wallStart - x.ago * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z'), start: new Date(wallStart - x.ago * 1000 - 1500000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
-      tookSec: 1500, usd: 1.85, reviews: 1, followups: [], sha: x.sha, pushed: true }));
+      tookSec: 1500, usd: 1.85, reviews: 1, rounds: [{ round: 1, verdict: 'GO' }], followups: [], sha: x.sha, pushed: true }));
     return now.concat(before);
   }
   // The Tests part (dashboard.sh, tests): the files and figures, and each test action asked for, running until
@@ -388,6 +407,7 @@ export function createTimeline(wallStart = Date.now()) {
         ...TESTS_MODEL, limit: 900, verdict: done ? ans.verdict : null, text: done ? ans.text : `${ans.text.split('\n')[0]}\n`, textCut: false };
     });
     return { repo: REPO, repos: [REPO], others: {},
+      testMap: { state: 'made', sources: 42, tests: files.length, age: 0 },
       tests: { settings: { slowIssues: false, slower: { share: 0.25, runs: 3, minRuns: 5 }, files: {} },
         rules: { on: true, perDay: 3, maxOpen: 5, quietDays: 14, burst: true, list: [{ name: 'slower than usual', on: true, measure: 'usual', limit: 1.5, runs: 3, minRuns: 5 }], last: null, log: [] },
         files, slower: TEST_FILES.filter((f) => f.slower).map((f) => f.file),
@@ -408,7 +428,7 @@ export function createTimeline(wallStart = Date.now()) {
     const pick = (x) => ({ repo: x.repo, issue: x.issue, title: x.title, url: x.url });
     return { repos: [REPO], byRepo: {},
       belt: b.map((x) => ({ ...pick(x), card: x.card, step: x.step, stepAt: x.stepAt, landed: x.landed, waitsOn: null, usd: x.usd, turns: x.live.turns, reviews: rounds(x.reviews),
-        track: { ...track3(x.track), records: records(all.find((c) => c.issue === x.issue), t) } })),
+        track: { ...track3(x.track), records: records(all.find((c) => (c.card || cardId(c.issue)) === x.card), t) } })),
       queue: { next: q.map(pick), held: held.map((x) => ({ ...pick(x), waitsFor: [] })), waiting: [] },
       needs: blocked.map((x) => ({ ...pick(x), card: x.card, kind: 'blocked', reason: x.reason, since: x.since, reviews: rounds(x.reviews), usd: x.usd, track: x.track })),
       // A card landed in the story has its rounds and track; one landed earlier today had one clean review.
@@ -421,62 +441,181 @@ export function createTimeline(wallStart = Date.now()) {
 
   function snapshot(t) {
     clock = t;
-    const b = belt(t), l = landed(t), blocked = retriedAt === null ? [{ repo: REPO, card: cardId(44), issue: 44, title: ISSUES[44], url: issueUrl(44),
+    const dayStr = iso(t).slice(0, 10);
+    const b = belt(t), l = landed(t);
+    const blockedPrimary = retriedAt === null ? [{
+      repo: REPO, repoUrl: URL, card: cardId(44), issue: 44, title: ISSUES[44], url: issueUrl(44),
       reason: 'The changed tests failed twice: test/webhooks.test.ts, retries stop after the first failure. The work is kept.', since: iso(-20),
-      reviews: reviewsOf(blockedCard, 0), usd: 2.4, track: { steps: ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) => ({ name, state: ['done', 'done', 'skipped', 'failed', 'todo', 'todo'][i], sec: [420, 210, null, 95, null, null][i] })), at: null, since: null, tests: { done: 64, of: 64, failed: 2 }, files: null } }] : [];
+      reviews: reviewsOf(blockedCard, 0), usd: 2.4,
+      track: { steps: ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) => ({ name, state: ['done', 'done', 'skipped', 'failed', 'todo', 'todo'][i], sec: [420, 210, null, 95, null, null][i] })), at: null, since: null, tests: { done: 64, of: 64, failed: 2 }, files: null },
+      triage: {
+        safe: true, guardrail: null,
+        diag: 'test/webhooks.test.ts failed on retry backoff jitter bound (2/2 attempts). Kept delivery patch is intact; adding jitter tolerance unblocks.',
+        ruling: { utc: '2026-11-14', question: '1st own-test block on webhook retries', answer: 'retry #44 with backoff scope note' },
+        recommended: { label: 'Retry with kept work', action: 'retry', args: [44], why: 'Delivery code passed review; only the timing assertion needs a tolerance window.' },
+        alternatives: [{ label: 'Retry fresh', action: 'retry', args: [44, '--fresh'] }, { label: 'Hold #44', action: 'unblock', args: [44] }],
+        alwaysRule: { kind: 'first-test-retry', label: 'Auto-retry 1st own-test block with scope note' },
+      },
+    }] : [];
+    const blockedOnMain = {
+      repo: REPO, repoUrl: URL, card: cardId(38), issue: 38, title: ISSUES[38], url: issueUrl(38),
+      onMain: true, since: iso(-12),
+      reason: 'Commit e05a4c3 already landed all changes from this land-branch card onto main.',
+      triage: {
+        safe: true, guardrail: null,
+        diag: 'Diff against main is empty after e05a4c3 landed. Safe to shut the duplicate card.',
+        recommended: { label: 'Shut card', action: 'shut', args: [cardId(38)], why: 'All commits are already on main.' },
+        alwaysRule: { kind: 'shut-on-main', label: 'Shut land-branch cards already on main' },
+      },
+    };
+    const blockedPush = {
+      repo: REPO, repoUrl: URL, card: cardId(42), issue: 42, title: ISSUES[42], url: issueUrl(42),
+      push: true, since: iso(-4),
+      unpushed: [{ sha: '4f2c9e1' }, { sha: '1d7e6b0' }],
+      landingPr: { number: 48 },
+      reason: 'Pre-push check timed out waiting for remote lock; branch is clean and ready.',
+      triage: {
+        safe: true, guardrail: null,
+        diag: '2 landed commits on conveyor/landing passed linked tests. Remote lock cleared; ready to push or merge PR #48.',
+        recommended: { label: 'Push now', action: 'push-now', args: [], why: 'Linked tests passed; safe to push.' },
+      },
+    };
+    const blocked = blockedPrimary.concat([blockedOnMain, blockedPush]);
+    const asks = [{
+      repo: REPO, repoUrl: URL, card: cardId(43), issue: 43, title: ISSUES[43], url: issueUrl(43),
+      since: iso(-6),
+      question: 'GET /customers/:id receives non-UUID IDs like "cust_legacy_9". Should malformed IDs return 404 (matching unknown customers) or 400 Bad Request?',
+      options: ['Return 404 for all unknown or malformed IDs', 'Return 400 Bad Request for non-UUID IDs'],
+      triage: {
+        safe: false, guardrail: null,
+        diag: 'Builder paused on status code ambiguity in src/routes/customers.ts. Precedent favors 404 so callers cannot probe ID formats.',
+        ruling: { utc: '2026-11-10', question: 'Status code for invalid lookup keys', answer: 'Return 404 for all unknown or malformed IDs' },
+        recommended: { label: 'Answer', action: 'answer', args: [], why: 'Matches precedent and #43 acceptance criteria.' },
+      },
+    }];
+    const pipeline = [{
+      repo: REPO, repoUrl: URL, issue: 51, title: 'Cache ast-grep binary path in review hook',
+      url: issueUrl(51), since: iso(-9), parent: 42,
+      cost: 'Touches conveyor/hooks/review-guard.sh (runs on every review round)',
+      triage: {
+        safe: false,
+        guardrail: 'Pipeline file change — requires owner sign-off before entering queue.',
+        diag: 'Auto-filed review follow-up edits a pipeline file. Held by guardrail.',
+        recommended: { label: 'Release #51', action: 'release', args: ['51'] },
+      },
+    }];
+    const shutDeps = [{
+      repo: REPO, repoUrl: URL, issue: 49, dependency: 37, direct: true,
+      title: 'Emit webhook retry metrics', url: issueUrl(49), since: iso(-14),
+      reason: 'Issue #37 was closed without landing; #49 still lists Depends on: #37.',
+      triage: {
+        safe: true, guardrail: null,
+        diag: 'Closed #37 is superseded by #44. Removing the stale dependency releases #49 into the queue.',
+        recommended: { label: 'Remove dep #37 & release', action: 'depends', args: ['49', 'remove', '37'] },
+      },
+    }];
+    const autopilot = {
+      on: true,
+      handledToday: 4,
+      standing: ['review-retry', 'review-followup', 'shut-on-main'],
+      reserved: [
+        'Pipeline file changes (build, review, land, push scripts)',
+        'Visible customer or staff UI changes without prior approval',
+        'Closing or deleting GitHub issues on owner behalf',
+        'Spending above per-card ($10) or daily ($50) dollar limits',
+      ],
+      recentRulings: [
+        { id: 'acme-20261115-091204-a1b2-c3d4', time: `${dayStr}T09:12:04Z`, utc: `${dayStr}T09:12:04Z`, source: 'standing', question: 'Release follow-up #46 of approved card #42', answer: 'release #46' },
+        { id: 'acme-20261115-094518-d5e6-f7a8', time: `${dayStr}T09:45:18Z`, utc: `${dayStr}T09:45:18Z`, source: 'standing', question: 'Release follow-up #47 of approved card #39', answer: 'release #47' },
+        { id: 'acme-20261115-100311-b9c0-d1e2', time: `${dayStr}T10:03:11Z`, utc: `${dayStr}T10:03:11Z`, source: 'standing', question: 'Hold pipeline follow-up #51 pending owner check', answer: 'hold #51' },
+        { id: 'acme-20261115-101842-e3f4-a5b6', time: `${dayStr}T10:18:42Z`, utc: `${dayStr}T10:18:42Z`, source: 'standing', question: 'Retry transient review format block on #41', answer: 'retry #41 (review 1)' },
+        { id: 'acme-20261114-162210-11aa-22bb', time: '2026-11-14T16:22:10Z', utc: '2026-11-14T16:22:10Z', source: 'owner', question: '1st own-test block on webhook retries', answer: 'retry #44 with backoff scope note' },
+        { id: 'acme-20261110-110500-33cc-44dd', time: '2026-11-10T11:05:00Z', utc: '2026-11-10T11:05:00Z', source: 'owner', question: 'Status code for invalid lookup keys', answer: 'Return 404 for all unknown or malformed IDs' },
+      ],
+    };
     const used = b.filter((c) => !c.landed).length;
-    const landedToday = l.filter((x) => x.card && CARDS.some((c) => c.issue === x.issue)).length + LANDED_BEFORE.length;
+    const landedToday = l.filter((x) => x.card && CARDS.some((c) => (c.card || cardId(c.issue)) === x.card)).length + LANDED_BEFORE.length;
     const today = Math.round((7.4 + b.reduce((s, c) => s + c.usd, 0)) * 100) / 100;
     const q = queued().map((n) => item(n, { priority: prio[n], followup: false, retried: false, areas: [] }));
     const held = control.held.map((n) => item(n));
-    const lanes = (cards) => cards.map((c) => ({ repo: REPO, card: c.card, issue: c.issue, title: c.title, url: c.url, step: c.step, stepAt: c.stepAt, usd: c.usd, reading: true, review: c.review, of: 3, doneWhen: c.doneWhen, seats: c.seats }));
+    const lanes = (cards) => cards.map((c) => ({ repo: REPO, card: c.card, issue: c.issue, name: c.name, part: c.part, title: c.title, url: c.url, step: c.step, stepAt: c.stepAt, usd: c.usd, reading: true, review: c.review, of: 3, doneWhen: c.doneWhen, seats: c.seats }));
+    const ALL_CLIS = {
+      claude: { models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], efforts: EFFORTS },
+      codex: { models: ['gpt-6.1-sol', 'gpt-5.4-codex'], efforts: ['low', 'medium', 'high', 'xhigh'] },
+      antigravity: { models: ['gemini-3.1-pro', 'gemini-3.1-flash'], efforts: ['low', 'medium', 'high'] },
+    };
+    const AGY_EFFORTS = { 'gemini-3.1-pro': ['low', 'medium', 'high'], 'gemini-3.1-flash': ['low', 'medium'] };
+    const ALLOWED = { claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], codex: ['gpt-6.1-sol', 'gpt-5.4-codex'], antigravity: ['gemini-3.1-pro', 'gemini-3.1-flash'], opencode: [] };
     const models = {
-      builder: { model: control.model.model, effort: control.model.effort, agent: 'claude', modelFrom: 'control', effortFrom: 'control', choices: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-        allowed: { claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], codex: [], opencode: [] }, clis: { claude: { models: null, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }, missing: null },
-      reviewer: { model: 'claude-opus-5-5', effort: 'high', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: ['claude-opus-5-5'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-        allowed: { claude: ['claude-opus-5-5'], codex: [], opencode: [] }, clis: { claude: { models: null, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }, missing: null },
-      judge: { model: 'claude-opus-5-5', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: ['claude-opus-5-5'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'claude-opus-5-5',
-        allowed: { claude: ['claude-opus-5-5'], codex: [], opencode: [] }, clis: { claude: { models: null, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }, missing: null },
+      builder: { model: control.model.model, effort: control.model.effort, agent: control.model.cli || 'claude', modelFrom: 'control', effortFrom: 'control', choices: ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gemini-3.1-pro'], efforts: EFFORTS,
+        allowed: ALLOWED, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
+      reviewer: { model: 'gpt-6.1-sol', effort: 'high', agent: 'codex', modelFrom: 'control', effortFrom: 'control', choices: ['gpt-6.1-sol', 'claude-opus-5-5', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'],
+        allowed: ALLOWED, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
+      judge: { model: 'claude-opus-5-5', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: ['claude-opus-5-5', 'gpt-6.1-sol', 'gemini-3.1-pro'], efforts: EFFORTS, default: 'claude-opus-5-5',
+        allowed: ALLOWED, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
     };
     const guard = { at: 90, reading: 31, readAt: iso(t - 1), missing: false };
+    const unpushed = [
+      { repo: REPO, card: cardId(42), issue: 42, title: ISSUES[42], sha: '4f2c9e1' },
+      { repo: REPO, card: cardId(39), issue: 39, title: ISSUES[39], sha: '1d7e6b0' },
+    ];
+    const waits = [{ repo: REPO, issue: 49, title: 'Emit webhook retry metrics', waitsFor: [44] }];
     const ctl = JSON.parse(JSON.stringify(control));
     return {
       updatedAt: iso(t),
       panels: {
-        machine: { error: null, data: { host: HOST, state: 'running', cap: null, dayUsd: 150, used, todayUsd: today, todayLeftOut: 0, repos: [REPO],
+        machine: { error: null, data: { host: HOST, state: 'running', cap: 6, dayUsd: 150, used, todayUsd: today, todayLeftOut: 0, repos: [REPO],
           projects: [{ repo: REPO, state: 'running', reason: null, loop: true, mode: control.mode, cap: control.cap, used,
-            needs: blocked.map((c) => item(c.issue, { card: c.card })), belt: b.map((c) => item(c.issue, { card: c.card, step: c.step })), queue: queued().map((n) => item(n)), held,
-            order: [], rules: ctl.rules, models: { builder: { model: control.model.model, effort: control.model.effort }, reviewer: { model: 'claude-opus-5-5', effort: 'high' } },
+            needs: blockedPrimary.map((c) => item(c.issue, { card: c.card })), belt: b.map((c) => item(c.issue, { card: c.card, name: c.name, part: c.part, step: c.step })), queue: queued().map((n) => item(n)), held, waiting: waits,
+            order: [], rules: ctl.rules, models: { builder: { model: control.model.model, effort: control.model.effort }, reviewer: { model: 'gpt-6.1-sol', effort: 'high' } },
             landedToday, todayUsd: today }],
-          foremen: [], foremenError: null } },
+          foremen: [{ projects: [REPO], held: true, session: 'claude-4a8f', waiter: { state: 'listening', pid: 41208, commit: 'b81d07a' }, watchers: [{ name: 'belt', state: 'up' }, { name: 'needs', state: 'up' }] }],
+          foremenError: null } },
         board: { error: null, data: { repo: REPO, state: 'running', loop: true, commit: 'b81d07a6c4e2f19a0d3b5c7e9f1a2b3c4d5e6f70', control: ctl, cap: control.cap,
-          guard, modelSettings: models, limit: { pct: 31, from: 'loop' }, held, queue: q, skipped: [], issuesError: null,
+          guard, modelSettings: models, limit: { pct: 31, from: 'loop' }, held, queue: q, waits, skipped: [], issuesError: null,
           building: lanes(b.filter((c) => c.step !== 'review')), review: lanes(b.filter((c) => c.step === 'review')), waiting: [],
-          blocked: blocked.map((c) => ({ repo: REPO, card: c.card, issue: c.issue, title: c.title, url: c.url, reason: 'tests failed twice', since: c.since })),
-          landed: l.map((x) => ({ repo: REPO, card: x.card, issue: x.issue, title: x.title, url: x.url, step: 'landed', time: x.time, usd: x.usd, reviews: x.reviews })),
-          today: { landed: landedToday, usd: today }, push: true, unpushed: [], fullTest: { command: true, why: null, running: null, last: null },
-          open: { count: q.length + held.length + used + blocked.length, split: { queued: q.length, you: held.length, labelOrRule: 0, belt: used }, issues: q.concat(held) } } },
+          blocked: blockedPrimary.map((c) => ({ repo: REPO, card: c.card, issue: c.issue, title: c.title, url: c.url, reason: 'tests failed twice', since: c.since })),
+          landed: l.map((x) => ({ repo: REPO, card: x.card, issue: x.issue, name: x.name, part: x.part, title: x.title, url: x.url, step: 'landed', time: x.time, usd: x.usd, reviews: x.reviews, rounds: x.rounds, pushed: x.pushed })),
+          today: { landed: landedToday, usd: today }, todayUsd: today, push: true, unpushed, landingPr: { number: 48, merged: false, url: `${URL}/pull/48` },
+          pushLast: { sha: '4f2c9e1', ok: true, time: iso(t - 3) },
+          fullTest: { command: true, why: null, running: null, last: { state: 'passed', ended: iso(t - 5) } },
+          open: { count: q.length + held.length + used + blockedPrimary.length, split: { queued: q.length, you: held.length, labelOrRule: 0, belt: used }, issues: q.concat(held) } } },
         rules: { error: null, data: { ...PACK, repo: REPO, state: 'running', control: ctl, cap: control.cap, areaPrefix: 'area:', guard, modelSettings: models,
           limit: { pct: 31, from: 'loop' },
-          held, queue: q, skipped: [], waits: [], cards: [], issuesError: null, building: used,
+          held, queue: q, skipped: [], waits, cards: [], issuesError: null, building: used, lanesHeld: [1],
           forecast: { cards: 9, usd: 16.2, perCard: { usd: 1.8, pct: 0.6 }, guard: 90, reading: 31, pausesAt: null },
           open: { count: q.length + held.length + used, split: { queued: q.length, you: held.length, labelOrRule: 0, belt: used },
             held: held.map((x) => ({ ...x, priority: prio[x.issue], labels: [prio[x.issue]], reasons: [{ kind: 'you' }] })) } } },
-        needs: { error: null, data: { cards: { waiting: [], blocked }, cardsError: null, decisions: [], decisionsError: null, retrying: [], kinds: NEEDS_KINDS, entries: {} } },
+        needs: { error: null, data: { cards: { waiting: [], blocked, asks, before: [], pipeline, farDeps: [], opened: [] }, cardsError: null, decisions: [], decisionsError: null, retrying: [], kinds: NEEDS_KINDS, entries: { shutDeps }, autopilot } },
         belt: { error: null, data: { cap: control.cap, cards: b } },
         queue: { error: null, data: { next: q.map((x) => ({ repo: REPO, issue: x.issue, title: x.title, priority: x.priority, followup: false, retried: false, url: x.url })), held: held.length, awaitingDeploy: [], issuesError: null } },
-        landed: { error: null, data: { day: iso(t).slice(0, 10), cards: l } },
+        landed: { error: null, data: { day: dayStr, cards: l } },
         declined: { error: null, data: declinedPart(t) },
         health: { error: null, data: { host: { name: HOST, reachable: true, error: null },
           records: [{ repo: REPO, loop: true, newest: iso(t - 0.5), stuck: [], unpushed: [], pushError: null, pushFailingSince: null, lastPushAt: iso(t - 4), gh: true, diskFreeKb: 400000000, builderCap: control.cap, models: {} }],
-          limit: { usedPct: 31, goalPct: 43, underPts: 12, paceSec: 1, timeLeftSec: 302400, resetsAt: new Date(Date.now() + 302400000).toISOString().replace(/\.\d{3}Z$/, 'Z'), fiveHour: { usedPct: 12 }, reading: 'fresh' },
+          limit: { usedPct: 31, goalPct: 43, underPts: 12, paceSec: 1, timeLeftSec: 302400, resetsAt: new Date(Date.now() + 302400000).toISOString().replace(/\.\d{3}Z$/, 'Z'), fiveHour: { usedPct: 38 }, codex: { usedPct: 19 }, reading: 'fresh' },
           limitError: null, limits: [{ repo: REPO, account: null, uses: ['build', 'review'], pct: 31, readAt: iso(t - 0.5), email: null }] } },
-        lanes: { error: null, data: { records: [], cardsError: null } },
-        cost: { error: null, data: { cards: { day: iso(t).slice(0, 10), todayUsd: today, weekUsd: 61.3, perLandedUsd: 1.92, landedAfter: { 1: 3, 2: 1, 3: 0, more: 0 }, unpricedSteps: 0, perCard: [] }, cardsError: null,
+        lanes: { error: null, data: { records: [
+          {
+            repo: REPO,
+            fast: {
+              present: true, branch: 'fast/webhook-headers', ahead: 2,
+              subject: 'Add x-acme-retry-after header to delivery logs', dirty: 0, tracked: 0,
+              run: { startedAt: iso(t - 8), lastAt: iso(t - 0.5), active: true, topic: 'Claude Code · verify webhook header middleware' },
+              landing: { state: 'belt', card: cardId(41), step: 'review', review: 2, of: 3, since: iso(t - 1) },
+            },
+            research: {
+              present: true, branch: 'research/cursor-benchmarks', ahead: 1,
+              subject: 'Compare keyset vs offset query plans on /orders', dirty: 1, tracked: 0,
+              run: { startedAt: iso(t - 15), lastAt: iso(t - 2), active: false, topic: 'Codex · Antigravity SQL plan audit' },
+            },
+          },
+        ], cardsError: null } },
+        cost: { error: null, data: { cards: { day: dayStr, todayUsd: today, weekUsd: 61.3, perLandedUsd: 1.92, landedAfter: { 1: 3, 2: 1, 3: 0, more: 0 }, unpricedSteps: 0, perCard: [] }, cardsError: null,
           sessions: { todayUsd: today, todayComplete: true, weekUsd: 61.3 }, sessionsError: null } },
         metrics: { error: null, data: metricsPart(today, l, q.length) },
         tests: { error: null, data: testsPart(t) },
-        belt3d: { error: null, data: belt3d(t, b, blocked, q, held, l, used) },
+        belt3d: { error: null, data: belt3d(t, b, blockedPrimary, q, held, l, used) },
       },
     };
   }
