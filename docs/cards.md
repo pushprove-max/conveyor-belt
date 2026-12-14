@@ -240,7 +240,7 @@ names the items of that kind by number: `D1` is the first item of the issue's Do
 findings from the last 30 days on files that the issue names in its title or body. These are findings that the judge
 accepted, or that the judge made no ruling on. A path such as `lib/a.sh` names that file, and also the one file
 on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line` and its first sentence, newest first.
-The section stays under 2,000 characters: findings that do not fit are left out. The fix session of review findings
+The section stays under 2,400 characters. Findings that do not fit are left out. The fix session of review findings
 gets the same section, with all the findings of its own review first: the limit of 5 counts only the older findings.
 The review, the judge and the other sessions do not get it. A card with no Done-when item and no such finding gets
 no section. The card records stay locked only while the section reads them, not while it sorts the findings. The build
@@ -251,7 +251,7 @@ The section also warns of up to 2 active bug patterns that a pattern scan found 
 pattern-scan`, [Commands](commands.md)). A pattern is active while it is proposed or filed. A dismissed, landed or
 closed pattern does not show. A pattern shows when its target is a file that the issue names, or when its area is a folder
 of such a file. The most severe come first. Each one shows as `- Pattern [<id>]: <summary>`, at most 180 characters,
-after the fix's own findings and before the older findings, inside the same limit of 2,000 characters. With no
+after the fix's own findings and before the older findings, within the same character limit. With no
 `patterns.json` in the test actions folder, the section has no pattern. When `patterns.json` is there but does not
 read, the build or the fix stops with a block that names the patterns store.
 
