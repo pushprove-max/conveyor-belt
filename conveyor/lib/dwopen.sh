@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The Done-when items a card lands with unmet, which keep its issue open (issue 2706). Sourced by lib/push.sh. An item
-# is unmet when the card's last Done-when check (the doneWhen of its newest line that holds one, as checked() writes
-# it, lib/donewhen.sh) does not count it met: a `D<n> not met:` line, no line, or a met line with no evidence. A
+# stays met through later checks that omit its line. A later not-met line or failed claim clears that result. A
 # withdrawn item counts as met (lib/dwgone.sh), and so does an item that asks only that a test command of the pack
 # passes, when the rule Skip the Test step skipped the card's Test step (DWRULED). A card with unmet items lands with
 # `Refs #<issue>` in place of its `Closes #<issue>` line (landone(), lib/claim.sh) and with those items on its landed line (open); its part of the
@@ -11,28 +10,35 @@
 
 # The jq filter from a card's lines (a JSON list) to its unmet items, each `D<n>: <the issue's text of it>` (white
 # space made one space, cut to 200 characters). The line's doneWhen gives the count (items, met: counts; failed); its
-# doneWhenItems ({n, text, said: the reply's D<n> line or null}) gives which: an item with no line, a `not met` line,
-# or a failed one (a failed text that starts `D<n>:`). Any other shape, or a count the items do not add up to, is an
-# error that names the line: the engine never guesses which items are met.
+# doneWhenItems ({n, text, said: the reply's D<n> line or null}) gives each reply. The last check with a D<n> line
+# decides that item. A `not met` line or a failure that starts `D<n>:` leaves it unmet, as does no line in any check.
+# A bad shape or a count the items do not add up to is an error that names the line.
 # The jq def item: of a doneWhenItems entry ({n, text}), its `D<n>: <text>` as DWOPEN and DWRULED give it; dwopen()
 # takes the second from the first, so both are this one def.
 DWITEM='def item: "D\(.n): " + (.text | gsub("\\s+"; " ") | .[0:200]);'
-DWOPEN=$DWITEM'[.[] | objects | select(.doneWhen != null)] | last
-  | if . == null then [] else . as $l | $l.doneWhen as $k | ($l.doneWhenItems // null) as $d
+. "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # DWLINE, the parser used by DONEWHEN
+DWOPEN=$DWITEM$DWLINE'[.[] | objects | select(.doneWhen != null)] | sort_by(.time)
+  | reduce .[] as $l ([]; . as $previous
+    | $l.doneWhen as $k | $l.doneWhenItems as $d
     | "the \($l.step) line of \($l.time) of the card" as $at
     | if ($k | type) != "object" or ($k.items | type) != "number" or ($k.met | type) != "number" or ($k.failed | type) != "array"
         or any($k.failed[]; type != "string")
       then error("\($at) holds a Done-when check the engine does not read: \($k | tojson | .[0:200])")
-      elif $k.met >= $k.items then []
       elif ($d | type) != "array" or ($d | length) != $k.items
-        or any($d[]; type != "object" or (.n | type) != "number" or (.text | type) != "string" or (.said | type | IN("string", "null") | not))
+        or any($d[]; type != "object" or (.text | type) != "string" or (has("said") | not) or (.said | type | IN("string", "null") | not))
+        or [$d[].n] != [range(1; $k.items + 1)]
       then error("\($at) counts \($k.items - $k.met) Done-when items not met, but its item list (doneWhenItems) cannot be read: \($d | tojson | .[0:200])")
-      else [$d[] | . as $i
-          | select(.said == null or (.said | test("^(?:[-*+]\\s+)?`?D[0-9]+`?\\s+not met\\b"; "i")) or any($k.failed[]; startswith("D\($i.n):")))
-          | item]
-        | if length != $k.items - $k.met
-          then error("\($at) counts \($k.items - $k.met) Done-when items not met, but its item lines show \(length)") else . end
-      end end'
+      else $d | map(. as $i
+          | if .said == null then .met = false
+            else ((.said | dwline) // null) as $line
+            | if $line.n != .n then error("\($at) has an invalid reply for D\(.n)")
+              else .met = ($line.k == "met" and all($k.failed[]; startswith("D\($i.n):") | not)) end end)
+        | (map(select(.met | not)) | length) as $open
+        | if $open != $k.items - $k.met
+          then error("\($at) counts \($k.items - $k.met) Done-when items not met, but its item lines show \($open)")
+          else map(if .said == null then .met = $previous[.n - 1].met else . end) end
+      end)
+  | [.[] | select(.met | not) | item]'
 # A line of a commit message that GitHub reads as the close of an issue: one of its closing words (close, closes,
 # closed, fix, fixes, fixed, resolve, resolves, resolved, in any case, a colon after it or not) before an issue's
 # reference (#N, <owner>/<repo>#N, or a link to an issue). landone() refuses to land a card with unmet items whose
@@ -92,7 +98,7 @@ cardrecords() { # <card>
     | group_by(.value | if .step == "blocked" then '"$RETRYTAGS"' else . end | tojson)
     | map(sort_by(.value.retriedAt == null) | .[0]) | sort_by(.value.time, .key)[].value'
 }
-# The unmet items of card <card>'s last Done-when check, as a JSON list (DWOPEN; [] when every item is met or there is
+# The unmet items across card <card>'s Done-when checks, as a JSON list (DWOPEN; [] when every item is met or there is
 # no check), less those the rule Skip the Test step meets for card <card> (DWRULED); with ruled, each item the rule
 # meets, met by the session's line or not, so the closing comment names them all (dwkept()). A retry that lands, or tests, a kept patch with no build has no check of its own: the check of the card
 # whose patch it carries counts, and so on back up the chain (DWFROM, at most 20 cards). A card's lines are those of

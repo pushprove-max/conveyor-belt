@@ -35,6 +35,37 @@ t_dwarchiveretry() {
     || fail "land c7 7, which carries the kept patch of archived card $a (D2 not met), did not commit Refs #7 in place of Closes #7 (exit $RC): $msg $(cat "$T/$CASE/run.out")"
 }
 
+# A fix that only reports D2 must keep D1 from build and the next fix must keep D2.
+t_dwcarry() {
+  ckpt ready_to_land
+  {
+    dwline c7 fix '{"doneWhen":{"items":2,"met":1,"failed":["D1: no `D1 met:` or `D1 not met:` line in the `## Done when` section that ends the reply"]},"doneWhenItems":[
+      {"n":1,"text":"first","said":null},{"n":2,"text":"second","said":"D2 met: fixed"}]}'
+    dwline c7 fix '{"doneWhen":{"items":2,"met":0,"failed":[]},"doneWhenItems":[
+      {"n":1,"text":"first","said":null},{"n":2,"text":"second","said":null}]}'
+    # An older record can come last when dwopen reads the retried rows.
+    dwline c7 build '{"time":"2026-10-31T23:59:59Z","doneWhen":{"items":2,"met":1,"failed":[]},"doneWhenItems":[
+      {"n":1,"text":"first","said":"D1 met: built"},{"n":2,"text":"second","said":"D2 not met: pending"}]}'
+  } >> "$ST/cards.jsonl"
+  fx_in 'dwopen c7 > "$STUB/open"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/open")" = '[]' ] || fail "fix lost earlier checks: $(cat "$STUB/open")"
+}
+
+# Neither a retracted result nor failed evidence may survive as met when the next fix omits both.
+t_dwoverride() {
+  ckpt ready_to_land
+  {
+    dwline c7 build '{"doneWhen":{"items":3,"met":3,"failed":[]},"doneWhenItems":[
+      {"n":1,"text":"first","said":"D1 met: built"},{"n":2,"text":"second","said":"D2 met: built"},{"n":3,"text":"third","said":"D3 met: built"}]}'
+    dwline c7 fix '{"doneWhen":{"items":3,"met":1,"failed":["D2: met, with no evidence"]},"doneWhenItems":[
+      {"n":1,"text":"first","said":"D1 not met: broken"},{"n":2,"text":"second","said":"D2 met: none"},{"n":3,"text":"third","said":"D3 met: checked"}]}'
+    dwline c7 fix '{"doneWhen":{"items":3,"met":0,"failed":[]},"doneWhenItems":[
+      {"n":1,"text":"first","said":null},{"n":2,"text":"second","said":null},{"n":3,"text":"third","said":null}]}'
+  } >> "$ST/cards.jsonl"
+  fx_in 'dwopen c7 > "$STUB/open"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/open")" = '["D1: first","D2: second"]' ] || fail "wrong overrides: $(cat "$STUB/open")"
+}
+
 # Self-heals entry h5315ebd106e1. Bug it catches: dwopen() read every row of the retried table (`stdb ask lines
 # retried`) on each landing and each hop of a kept-patch chain, under the landing lock, to keep one card's rows. It
 # asks for the card's own rows (retriedcard) now, and still finds the unmet D2 of the card whose kept patch c7 carries.

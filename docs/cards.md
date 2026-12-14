@@ -436,6 +436,8 @@ A `GO` requires all confirmations, even if the judge declines every finding or C
 If the reviewer gives a `GO` without all confirmations, Conveyor tries once more. If the second `GO` also lacks
 a confirmation, Conveyor blocks the card. The same confirmations must be present for a saved `GO` to stand.
 
+At landing, Conveyor counts an item as met if the build or a fix verified it, even if a later fix omitted it.
+A later report of `not met` or a failed check of the item's evidence cancels that result.
 If a card lands with an unmet item in its record, it does not close its issue.
 Its commit says `Refs #N` in place of `Closes #N`, and so does its
 part of the pull request with Land as `pr`, and the merge of that pull request does not close the issue. When the
