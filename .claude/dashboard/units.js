@@ -3,7 +3,7 @@
   'use strict';
   const $ = (selector) => document.querySelector(selector);
   const project = new URLSearchParams(window.location.search).get('project');
-  const base = window.location.pathname === '/units/' ? '/' : '';
+  const base = window.location.pathname === '/pulse/' ? '/' : '';
   $('a').href = base + 'index.html';
   const key = 'conveyor-board-layout-2';
   const root = document.documentElement;

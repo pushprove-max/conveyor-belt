@@ -554,7 +554,7 @@
     const cmdk = item('Command Palette', () => OV.palette()), menu = byId('btn-mobile-menu'); cmdk.append(h('kbd', null, '⌘K'));
     // No project picker here: it is in view in a row at every width (#pill-scope, parts/ct-top.js).
     body.append(cmdk, item('Account and security', () => window.CT_ACCOUNT.open(menu)));
-    body.append(link('Open /units side view', 'units.html', true));
+    body.append(link('Open Pulse', '/pulse', true));
     // A feed fault's Restart (app.js status() shows #restart): a click in Menu leaves it open, for the second click.
     // Shown only during a fault (menuRestart).
     const r = item('Restart feed', () => {}); r.dataset.act = 'menu-restart';

@@ -8,12 +8,18 @@ import { v2, live, two, showAt, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
-test('Menu opens the standalone /units page without replacing the full Board', () => {
-  const w = v2();
+test('Open Pulse in the narrow Menu opens /pulse without replacing the full Board', () => {
+  const w = v2({ width: 600 });
   $(w, '#btn-mobile-menu').click();
-  const link = $(w, '#menu-pop a[href="units.html"]');
-  assert.equal(link.textContent, 'Open /units side view');
-  assert.equal(link.target, '_blank');
+  const link = $(w, '#menu-pop a[href="/pulse"]');
+  assert.equal(link.textContent, 'Open Pulse');
+  let opened;
+  link.addEventListener('click', e => {
+    if (!e.defaultPrevented) opened = [link.getAttribute('href'), link.target];
+    e.preventDefault();
+  });
+  link.click();
+  assert.deepEqual(opened, ['/pulse', '_blank']);
 });
 
 // Bug it catches: the ribbon read the Board's part with app.project(), which gives the host's own part while the

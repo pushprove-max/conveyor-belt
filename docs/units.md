@@ -2,8 +2,8 @@
 
 ## The Dashboard side pane
 
-With any CLI, open [the Board's side pane](board.md#the-dashboard-side-pane) at `/units`.
-To see one project, replace `sample` in `/units?project=sample` with its name.
+With any CLI, open [the Board's side pane](board.md#the-dashboard-side-pane) at `/pulse`.
+To see one project, replace `sample` in `/pulse?project=sample` with its name.
 The header shows cost and work rate. Five tabs sit below the card counts. Press **1** for **Board**,
 **2** for the actions tab, **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
 Press **m** to open or close **Machine** at the bottom. It shows the Foreman's waiter and watchers.

@@ -11,7 +11,7 @@ async function request(url, body = null) {
   console.log(JSON.stringify([url, body]));
   return JSON.parse((await replies.next()).value);
 }
-const w = new JSDOM(await request('/units'), { url: 'https://example.com/units', runScripts: 'outside-only' }).window;
+const w = new JSDOM(await request('/pulse'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
 try {
   const doc = w.document, $ = s => doc.querySelector(s);
   let feed, pending;

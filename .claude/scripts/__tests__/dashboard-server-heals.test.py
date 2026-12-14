@@ -172,12 +172,14 @@ class BoardServer(unittest.TestCase):
         self.assertEqual((got, len(reads)), ([[1], [1]], 1), 'GET /bench of a run twice: tasks, host reads')
 
     @mock.patch.object(dh, 'OUT', dh.VIEW)
-    def test_units_aliases_require_login_and_serve_the_static_page(self):
+    def test_pulse_aliases_keep_project_through_login_and_cache_the_static_page(self):
         # A made-up page hid both aliases returning 404 when the Board shipped without units.html.
         accept = [('Accept-Encoding', 'gzip')]
         direct = dh.get('/units.html', self.jar, headers=accept)
         tag = direct.headers.get('ETag')
-        for alias in ('/units', '/units/'):
+        for old in ('/units', '/units/'):
+            self.assertEqual(dh.get(old, self.jar).status, 404, old)
+        for alias in ('/pulse', '/pulse/'):
             with self.subTest(alias=alias):
                 url = alias + '?project=sample'
                 login = dh.get(url)

@@ -312,7 +312,7 @@ class Pages:
             self.send_header('Content-Length', '0')
             self.end_headers()
             return None
-        if path in ('/units', '/units/'):
+        if path in ('/pulse', '/pulse/'):
             self.path = asked._replace(path='/units.html').geturl()
         if path == '/open.json' and not globals()['os'].path.isfile(self.translate_path(self.path)):
             # No Open at start set yet (set_open_at_start writes the file): the default, On, as board_open reads a

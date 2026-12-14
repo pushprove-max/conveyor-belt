@@ -7,10 +7,10 @@ Foreman, and a filter and a sort by project on every list.
 
 ## The Dashboard side pane
 
-For a narrow pane beside your CLI, open `/units` or `/units/`. When the Board is 1100 pixels wide or less,
-you can also choose **Menu → Open /units side view**.
+For a narrow pane beside your CLI, open `/pulse` or `/pulse/`. When the Board is 1100 pixels wide or less,
+choose **Menu → Open Pulse** to open the pane in a new tab.
 The pane shows all projects. The controls act on the primary project unless you select a project.
-Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
+Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 
 If you use SSH and the host's checkout is absent from this machine, the Board looks for a local checkout
 of the same project. It checks registered Foremen with a session first, then the other registered Foremen,
@@ -733,7 +733,7 @@ One popover, modal or drawer shows at a time: the one you open closes the one be
 is open, `Tab` stays in it, the page behind it does not take a click, and the keys of the page do nothing. A popover
 under a button of the strip does not do this. `Esc` closes what is open, and the focus goes back to the button that
 opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
-**Preferences**, **Open /units side view**, the keys and the user guide, and **Restart feed** during a feed fault.
+**Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
 The **Needs you** dock is on the right of each view, and it is open when the page opens. With `dock=closed` in the

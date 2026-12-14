@@ -5,8 +5,8 @@ import { cases, read, deliver, refresh, settle, full } from './dashboard-view.he
 
 const test = cases(import.meta.url);
 
-test('/units guards the current target and count, and reopens evidence without stale lines or shots', async () => {
-  const w = new JSDOM(read('units.html'), { url: 'https://example.com/units/', runScripts: 'outside-only' }).window;
+test('/pulse guards the current target and count, and reopens evidence without stale lines or shots', async () => {
+  const w = new JSDOM(read('units.html'), { url: 'https://example.com/pulse/', runScripts: 'outside-only' }).window;
   try {
     const doc = w.document, $ = s => doc.querySelector(s);
     const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
@@ -40,6 +40,7 @@ test('/units guards the current target and count, and reopens evidence without s
       if (file !== 'data.js') w.eval(read(file));
     }
     await settle();
+    assert.equal(doc.querySelector('a').href, 'https://example.com/index.html', '/pulse/ must link back to the Board root');
     const update = () => feed.dispatchEvent(new w.MessageEvent('snapshot', { data: JSON.stringify(data) }));
     const press = key => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key }));
     const click = name => {
@@ -197,8 +198,8 @@ test('/units guards the current target and count, and reopens evidence without s
   } finally { w.close(); }
 });
 
-test('/units keeps open details live and long rows reachable across project panel updates', () => {
-  const w = new JSDOM(read('units.html'), { url: 'https://example.com/units', runScripts: 'outside-only' }).window;
+test('/pulse keeps open details live and long rows reachable across project panel updates', () => {
+  const w = new JSDOM(read('units.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
   try {
     const doc = w.document, $ = s => doc.querySelector(s);
     const snapshot = full(Date.now()), p = snapshot.panels;
@@ -293,8 +294,8 @@ test('/units keeps open details live and long rows reachable across project pane
   }
 });
 
-test('/units?project=sample shows the shared Foreman and its workers on the Board tab', () => {
-  const w = new JSDOM(read('units.html'), { url: 'https://example.com/units?project=sample', runScripts: 'outside-only' }).window;
+test('/pulse?project=sample shows the shared Foreman and its workers on the Board tab', () => {
+  const w = new JSDOM(read('units.html'), { url: 'https://example.com/pulse?project=sample', runScripts: 'outside-only' }).window;
   try {
     const snapshot = full();
     snapshot.panels.machine.data.foremen = [
@@ -321,8 +322,8 @@ test('/units?project=sample shows the shared Foreman and its workers on the Boar
   }
 });
 
-test('/units keeps clicks, hotkeys and live updates on the selected project through a feed outage', async () => {
-  const w = new JSDOM(read('units.html'), { url: 'https://dash.test/units?project=two', runScripts: 'outside-only' }).window;
+test('/pulse keeps clicks, hotkeys and live updates on the selected project through a feed outage', async () => {
+  const w = new JSDOM(read('units.html'), { url: 'https://dash.test/pulse?project=two', runScripts: 'outside-only' }).window;
   try {
     const doc = w.document, $ = (selector) => doc.querySelector(selector);
     const key = 'conveyor-board-layout-2';
