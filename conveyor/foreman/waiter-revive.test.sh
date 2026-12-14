@@ -150,6 +150,28 @@ t_resumed() {
   endsession; gone || fail "a waiter still runs after the session's process ended"
 }
 
+# A watcher starts after ACK allocation. Losing the launcher's TMPDIR must not strand its wake.
+t_ack() {
+  fixture ack
+  local rc
+  mkdir -p "$FD/tmp" "$FD/pending" && echo s1 > "$FD/started" || fail "cannot prepare wake"
+  # The held successor inherits the watcher. Only the first one may queue the wake.
+  local -x WATCH='
+    cd "$CONVEYOR_FOREMAN_DIR" || exit 1
+    [ -d tmp ] || exit 0
+    compgen -G "ack.*" > seen
+    rm -rf tmp && echo hello > wake && mv wake pending/test.wake'
+  TMPDIR=$FD/tmp CONVEYOR_FOREMAN_WATCHERS='bash -c "$WATCH"' CONVEYOR_FOREMAN_RENEW=10 \
+    bash "$V/$OLD/conveyor/foreman/waiter.sh" --start <<<'{"session_id":"s1"}' > /dev/null 2> "$T/start.err"
+  rc=$?
+  endsession
+  gone || fail "a waiter still runs after the session ended"
+  [ "$rc" = 2 ] && [ "$(<"$T/start.err")" = hello ] || fail "wake after TMPDIR removal (exit $rc): $(cat "$T/start.err")"
+  [ -f "$FD/pending/test.wake.sent-s1.$SP" ] || fail "wake was not acknowledged"
+  [ ! -d "$FD/tmp" ] && [ -s "$FD/seen" ] || fail "watcher did not see ACK under FD before removing TMPDIR"
+  ! compgen -G "$FD/ack.*" || fail "ACK left after exit"
+}
+
 # Bug caught (self-heals list): the session's start waiter (--start) relayed a wake with an empty sent-stop, so when
 # the session answered it, was closed and resumed, the resumed stop found no stop to read the transcript after and put
 # the wake back in pending: the Foreman answered it twice. The start waiter now notes the transcript's last reply
@@ -302,7 +324,10 @@ t_startline() {
   printf '%s\n' "2026-01-02T00:00:00Z 1 started from $OLD" "2026-01-02T00:00:01Z 1 moves to the install $NEW" >> "$FD/waiter.log"
   sleep 600 & SP=$! # sleep: the stand-in for the session's process, ended with the case
   export CONVEYOR_FOREMAN_SESSION_PID=$SP
-  echo '{"session_id":"s1"}' | TMPDIR=$T/none CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$NEW/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
+  # A missing TMPDIR no longer forces ACK allocation to fail.
+  mktemp() { return 1; }
+  export -f mktemp
+  echo '{"session_id":"s1"}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$NEW/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
   wait_until "grep -q 'ended: no temporary file could be made' $FD/waiter.log" || fail "no waiter ended for want of a temporary file: $(cat "$FD/waiter.log")"
   endsession; gone || fail "a waiter still runs after its mktemp failed"
   ! grep -q "started from $NEW" "$FD/waiter.log" || fail "a waiter whose mktemp failed wrote a start line: $(cat "$FD/waiter.log")"
@@ -388,7 +413,7 @@ PS
   gone || fail "a waiter or watcher still runs"
 }
 
-cases=(update stderr stalekill downkeep renew resumed startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff)
+cases=(update stderr stalekill downkeep renew resumed ack startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

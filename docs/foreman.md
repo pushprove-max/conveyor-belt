@@ -1106,7 +1106,8 @@ it once.
 
 A Foreman session that Claude Code starts or resumes gets its waiter at once, when the session starts, also when no one
 types into it. That waiter can wake the session. When a waiter that can wake the session already runs, the start
-leaves it running.
+leaves it running. The waiter can still deliver and acknowledge wakes after the shell that started it
+removes its temporary folder.
 
 When the waiter stops for any other reason, the next prompt or tool call of the Foreman session starts it again. A
 check of the waiter's process runs at each of them. It starts a waiter only when none runs, and only one. A session
