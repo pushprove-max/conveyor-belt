@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, full, settle } from './dashboard-view.helpers.mjs';
+import { cases, contrast, cssBlock, cssVars, full, settle } from './dashboard-view.helpers.mjs';
 import { live, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -194,6 +194,17 @@ test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar af
     { url: 'control', body: { repo: 'sample', action: 'push-now', args: [] } },
   ]);
   assert.ok(bar.hidden);
+});
+
+test('Push and Dependencies keep light-theme links and focus visible on the card and its reason', () => {
+  // jsdom cannot resolve the inherited theme variables in the nested dock rules.
+  const light = cssVars(cssBlock(':root {'));
+  const card = { ...light, ...cssVars(cssBlock('.needs-deck-canvas .ops-item {')) };
+  for (const ground of ['surface', 'surface-2']) {
+    assert.ok(contrast(card.accent, card[ground]) >= 4.5, `link on ${ground}`);
+    assert.ok(contrast(card.focus, card[ground]) >= 3, `focus on ${ground}`);
+  }
+  assert.match(cssBlock('& .dock-body {'), /background: var\(--bg\)/);
 });
 
 test('Ops targets the row’s project and waits for removal before releasing or marking the issue handled', async () => {

@@ -752,6 +752,7 @@ wider, and **Compact** makes it narrow again. **Close**, the **Needs you** butto
 **Needs you** tile and `n` hide the dock and show it again. The **Needs You** heading shows how many items are open. Choose **All** to see them all,
 **Blocked** for blocked cards or **Questions** for asks and decisions. **Ops & Deps** includes push failures,
 dependencies and system alerts. **Held Intake** shows approvals, held pipeline changes and issues from others.
+The dock and its push and dependency cards use the Board's light or dark theme.
 For a failed push, choose **Push now** or merge the open landing pull request.
 **Always do this** saves `push-retry` so the Foreman can retry a safe push once per failed head.
 For a shut dependency, you can close the waiting issue. If its `Depends on:` line names the shut issue,

@@ -2966,7 +2966,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .action-dock:has(.group:not([hidden], [data-dock-off]) .ops-item):not(:has(.group:not([hidden], [data-dock-off]) .rows > :not(.ops-item))) {
   @media (min-width: 861px) { &:not(.expanded) { width: min(680px, 50vw); } }
   @media (max-width: 860px) { width: 100%; }
-  & .dock-body { background: #0c0f15; padding: 16px 24px 58px; }
+  & .dock-body { background: var(--bg); padding: 16px 24px 58px; }
   & .panel-body { padding: 0; }
 }
 .needs-deck-canvas .panel-body:has(.ops-item):not(:has([data-dock-alert]:not([hidden]) .rows > :not(.ops-item))) {
@@ -2974,9 +2974,6 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
   & .group[data-dock-alert] { border: 0; padding-inline: 0; }
 }
 .needs-deck-canvas .ops-item {
-  --surface: #141923; --surface-2: #1b2230; --border: #2a3345; --text: #eef2f8; --muted: #96a2b8;
-  --ok-line: #22c55e; --on-accent: #052e16; --purple: #c084fc;
-  --bad: #f87171; --bad-bg: rgba(248,113,113,.13); --warn: #fbbf24; --warn-bg: rgba(251,191,36,.12);
   padding: 16px 18px; border-radius: 12px; color: var(--text); font: 14px/1.5 system-ui, -apple-system, sans-serif;
 }
 .ops-item :is(.item-title, .act-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
