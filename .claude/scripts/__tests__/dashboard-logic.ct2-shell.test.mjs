@@ -35,10 +35,11 @@ test('Autopilot cannot undo an invalid ruling ID or a command beyond one hold or
   }
 });
 
-test('Handled today excludes asks and older actions without losing the count beyond recent rulings', () => {
+test('Handled today excludes asks, requested fixes and older actions without losing the count beyond recent rulings', () => {
   const action = { source: 'standing', time: '2026-12-14 21:00:00 EST', utc: '2026-12-15T02:00:00Z', answer: 'Retried' };
   const log = CT.autopilotLog({ handledToday: 4, standing: ['push-retry'], recentRulings: [
-    action, { ...action, source: 'ask' }, { ...action, time: '2026-12-13 23:59:00 EST', utc: '2026-12-14T04:59:00Z' },
+    action, { ...action, kind: 'asked-fix' }, { ...action, source: 'ask' },
+    { ...action, time: '2026-12-13 23:59:00 EST', utc: '2026-12-14T04:59:00Z' },
   ] }, '2026-12-14', [['push-retry', 'Retry push', 'Try again once.']]);
   assert.equal(log.count, 4);
   assert.deepEqual(plain(log.today), [action]);

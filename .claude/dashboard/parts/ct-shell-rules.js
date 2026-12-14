@@ -280,7 +280,8 @@
       for (const [kind, label, description] of kinds) standing.push({ kind, label, description, on: enabled.has(kind) });
     }
     const recent = Array.isArray(a?.recentRulings) ? a.recentRulings : [];
-    const today = recent.filter((r) => day && r.source === 'standing' && (r.time ?? r.utc)?.startsWith(day));
+    const today = recent.filter((r) => day && r.source === 'standing' && r.kind !== 'asked-fix'
+      && (r.time ?? r.utc)?.startsWith(day));
     return { count: handledCount(a), today, standing, reserved: Array.isArray(a?.reserved) ? a.reserved : [], recent };
   }
   // Each filter's count of counts ({group: n}, panels/needs.js

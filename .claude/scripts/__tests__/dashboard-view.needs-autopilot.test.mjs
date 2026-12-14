@@ -134,6 +134,12 @@ test('Autopilot dismisses both layers and refreshes an open drawer without keepi
   await settle();
   visible(true);
   const update = () => w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  // A requested fix stays in memory but must leave the autonomous list empty.
+  const requested = { source: 'standing', kind: 'asked-fix', utc: d.updatedAt, answer: 'Filed requested fix' };
+  part.data.autopilot = { on: true, handledToday: 0, recentRulings: [requested] };
+  update();
+  assert.match(sections()[0].textContent, /Without Asking \(0\)Nothing handled autonomously today\./);
+  assert.match(sections()[3].textContent, /Filed requested fix/);
   part.data.autopilot = { on: true, handledToday: 2, standing: ['first-test-retry', 'asked-fix'], reserved: ['Engine'],
     recentRulings: [{ source: 'standing', utc: d.updatedAt, answer: 'Retried #418' },
       { source: 'ask', question: 'Which route?', answer: 'Use `/new`' }] };
@@ -141,6 +147,7 @@ test('Autopilot dismisses both layers and refreshes an open drawer without keepi
   visible(true);
   const [handled, rules, guards, memory] = sections();
   assert.match(handled.textContent, /Without Asking \(2\).*Retried #418/);
+  assert.equal(handled.querySelector('time').textContent, w.DASH_APP.stamp(Date.parse(d.updatedAt)));
   assert.deepEqual([...rules.querySelectorAll('input:checked:enabled')].map(box => box.getAttribute('aria-label')),
     ['Requested fix', 'Retry failed tests']);
   // Locked rows used to leave the owner no way to edit the pack.

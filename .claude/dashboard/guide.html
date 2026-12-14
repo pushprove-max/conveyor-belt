@@ -1705,7 +1705,10 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <h3>Autopilot Log &amp; Rulings drawer</h3>
     <p>Click <strong>Autopilot</strong> in the Command Deck header (which shows whether Autopilot is ON or OFF and how many items it handled today) to open the 440-pixel slide-over <strong>Autopilot Log &amp; Rulings</strong> drawer:</p>
     <ul>
-      <li><strong>Handled Today Without Asking:</strong> lists every action Autopilot took today, with <strong>Undo</strong> to reverse a hold or release on one issue (turns to <strong>Undone</strong> until you reload).</li>
+      <li><strong>Handled Today Without Asking</strong> counts actions Autopilot took on its own today.
+        The list shows recent actions in your local time when available. Fixes you asked the Foreman to file
+        stay out of the list and count. When the count is zero, the drawer reads “Nothing handled autonomously today.”
+        Choose <strong>Undo</strong> to reverse a hold or release on one issue. The button reads <strong>Undone</strong> until you reload.</li>
       <li><strong>Standing-Yes Rules:</strong> Read what each rule allows without asking you. Select or clear its checkbox to turn it on or off for the selected project. If a save fails, the checkbox returns to its previous state.</li>
       <li>Under <strong>Always Ask Me Keywords</strong>, enter a word or phrase and choose <strong>Add</strong>. Choose <strong>×</strong> on a keyword to remove it from the project pack's <code>auto.reserved</code> list. Questions that mention a listed topic wait for your answer.</li>
       <li><strong>Recent Rulings Memory:</strong> shows the last 20 recorded rulings.</li>

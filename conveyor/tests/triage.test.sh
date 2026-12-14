@@ -71,10 +71,12 @@ t_snaptriage() {
   printf '## Decisions\n### 01:01 choice\n' > "$ST/auto/$today-010000.md"
   jq -cn 'range(1;23) | {source:"ask",utc:(1700000000+. | todate)} +
     (if . == 1 then {question:"Use a dark palette?",answer:"Dark"} else {question:"Start now?",answer:"Yes"} end)' > "$CONVEYOR_RULING_LOG"
+  # Count the retry and the logged decision, but not the fix the owner requested.
+  jq -cn '"asked-fix","push-retry" | {source:"standing",kind:.,answer:.,utc:"2023-11-14T23:00:00Z"}' >> "$CONVEYOR_RULING_LOG"
   s=$(keptread) || fail "cannot read live auto settings"
   jq -e '(.needsYou.asks[0].triage | .safe == false and .guardrail == "Product design" and .ruling.answer == "Dark")
     and (.needsYou.blocked[5].triage | .guardrail == "Security check" and .safe == false and .alwaysRule == null)
-    and (.autopilot | .on and .scope == "full" and .handledToday == 1 and .standing == ["shut-on-main"]
+    and (.autopilot | .on and .scope == "full" and .handledToday == 2 and .standing == ["shut-on-main"]
       and .reserved == ["palette"] and (.recentRulings | length == 20 and .[0].utc > .[19].utc))' <<<"$s" >/dev/null \
     || fail "missing precedent or stale auto summary: $s"
 }

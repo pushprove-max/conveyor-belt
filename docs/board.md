@@ -806,7 +806,11 @@ The bar disappears when no safe actions remain.
 
 **Autopilot** shows whether it is on and how many items it handled today. Choose **Autopilot** to open the drawer.
 
-- Under **Handled Today Without Asking**, choose **Undo** to reverse a hold or release on one issue.
+- **Handled Today Without Asking** counts actions Autopilot took on its own today. The list shows
+  recent actions with their local times, when available. Neither the count nor the list includes
+  fixes you asked the Foreman to file. When the count is zero, the drawer reads
+  “Nothing handled autonomously today.”
+  Choose **Undo** to reverse a hold or release on one issue.
   When the change succeeds, that button reads **Undone** until you reload the page.
 - Under **Standing-Yes Rules**, each rule explains what the Foreman or Conveyor can do without asking.
   Select or clear its checkbox to turn it on or off for the selected project. If the change fails,

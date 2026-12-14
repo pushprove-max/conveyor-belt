@@ -137,8 +137,13 @@
         return row.firstChild;
       };
     }
-    const handled = section(`Handled Today Without Asking (${log.count})`);
-    for (const r of log.today) handled(r.answer, ...undo(ctx, repo, r));
+    const handled = section(`Handled Today Without Asking (${log.count})`,
+      ...(log.count === 0 && !log.today.length ? [h('p', 'row-meta', 'Nothing handled autonomously today.')] : []));
+    for (const r of log.today) {
+      const at = ctx.parse(r.utc) ?? ctx.parse(r.time);
+      const text = handled(r.answer, ...undo(ctx, repo, r));
+      if (at !== null) text.append(' ', h('time', 'row-meta', ctx.stamp(at)));
+    }
     const rule = section('Standing-Yes Rules');
     for (const r of log.standing) {
       const text = rule(r.description, ...standing(ctx, repo, r, rules.save));
