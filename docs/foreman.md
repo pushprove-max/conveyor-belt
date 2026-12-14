@@ -1032,9 +1032,11 @@ part on its own line, as `Cause (not checked): <text>`.
 Each such problem also goes into `plugin-bugs.md` in the Foreman's folder, one line each: the time, the card, what the
 Foreman saw and the evidence path. If the Foreman reports the same problem on the same card again, the new note
 replaces the unfiled note in its place. A note on another card stays, even if it uses the same words.
-If the stop hook refuses a reply and the Foreman rewrites its plugin report in the same turn, the new report
-replaces that turn's earlier notes even if every word changes. If the reply omits the report, the notes stay.
-If the Foreman files one problem and leaves another out, the omitted problem stays on the list.
+If Conveyor refuses a reply, the Foreman can rewrite the report in the same turn. This also works in the terminal.
+If the rewrite reports only unfiled problems, it replaces that turn's notes even if every word changes.
+If the reply omits the report, the notes stay. A single filing for a single note clears it even if the words change.
+When the Foreman files one problem and leaves another out, the omitted problem stays on the list
+even if the reply adds a new problem.
 
 A line with `filed as #<n>` does not go into the file. It removes the line of
 the same card and the same command or step (the text before the first comma), and an older line of that problem that

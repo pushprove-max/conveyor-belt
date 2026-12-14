@@ -574,7 +574,7 @@ def reply(hook):
 def check_reply(hook, turn, w):
     notes = Notes()
     try:
-        unfiled = note_lines(turn["reply"], notes, turn["uuid"])
+        unfiled = note_lines(turn["reply"], notes, turn.get("note_id", turn["uuid"]))
     finally:
         notes.unlock()
     rest, pushw = rest_of(turn["reply"])
@@ -607,8 +607,7 @@ def check_reply(hook, turn, w):
         refuse(hook, turn["uuid"], f"Unfinished work in your reply ({hit}). If it is yours to do (file, check, retry, "
                "fix), do it now and say it is done. Keep the line only when it truly needs the owner, and say why in the "
                "same sentence.")
-    if turn["uuid"] is not None:
-        notes.clear_turn()
+    notes.clear_turn()
     return 0
 
 

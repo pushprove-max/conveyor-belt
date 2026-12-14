@@ -247,8 +247,8 @@ class Notes:
                 raise ValueError(f"Invalid notes in {self.tracking}")
             if previous["uuid"] != uuid:
                 self.clear_turn()
-            elif filed and filed + len(written) < len(previous["notes"]):
-                # A partial filing can identify only the notes already matched by drop and put.
+            elif filed and (written or filed != 1 or len(previous["notes"]) != 1):
+                # Only a lone filing for a lone note can replace it without a match by drop or put.
                 self.clear_turn()
             elif written or filed:
                 # Keep a repeated line even if both stops have the same timestamp.

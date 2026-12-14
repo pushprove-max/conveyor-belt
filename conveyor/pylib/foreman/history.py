@@ -398,7 +398,9 @@ class History:
         # The history reader pairs each successful pick with the preceding ask by call and decision ID.
         asks = [json.dumps(self.active[i - 1]["data"]["ask"]) for i, row in enumerate(self.active)
                 if row["kind"] == "pick" and "call" in row["data"]]
-        turn = {"uuid": None, "opening": wake, "meta": bool(wake), "owner": bool(asks),
+        # Terminal corrections use history instead of reply-mark, but notes still belong to this turn.
+        turn = {"uuid": None, "note_id": f"{opening['mark']}:{self.turn}",
+                "opening": wake, "meta": bool(wake), "owner": bool(asks),
                 "asks": asks, "reply": text}
         if wake:
             turn["waked"] = opening["utc"]
