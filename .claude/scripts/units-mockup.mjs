@@ -19,7 +19,7 @@ try {
   const fixture = full();
   fixture.panels.machine.data.foremen[0].pluginBugs = 2;
   writeFileSync(data, JSON.stringify(fixture));
-  dom = await load('.claude/dashboard/units.html', snapshot(data));
+  dom = await load('.claude/dashboard/pulse.html', snapshot(data));
   let doc = dom.window.document;
   doc.querySelector('#dock-details').click();
   // Belt and Landed have no buttons. A blank view would otherwise match both.
@@ -28,7 +28,7 @@ try {
     if (tab === 'actions') {
       dom.window.close();
       const stored = fileURLToPath(new URL('./__tests__/units-actions.json', import.meta.url));
-      dom = await load('.claude/dashboard/units.html', snapshot(stored), undefined, { 'actions.json': JSON.parse(read('actions.json')) });
+      dom = await load('.claude/dashboard/pulse.html', snapshot(stored), undefined, { 'actions.json': JSON.parse(read('actions.json')) });
       doc = dom.window.document;
     }
     const region = join(dir, tab + '.html');

@@ -31,7 +31,7 @@ class Units(unittest.TestCase):
         h.fresh()
         h.control_setup()
         out = Path(h.OUT)
-        for file in ('units.html', 'actions.json'):
+        for file in ('pulse.html', 'actions.json'):
             shutil.copy(Path(h.VIEW) / file, out)
         (out / 'cache').mkdir()
         fm = Path(h.HM, 'conveyor/state/foreman')

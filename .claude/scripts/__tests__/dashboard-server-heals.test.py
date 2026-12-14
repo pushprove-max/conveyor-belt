@@ -173,11 +173,16 @@ class BoardServer(unittest.TestCase):
 
     @mock.patch.object(dh, 'OUT', dh.VIEW)
     def test_pulse_aliases_keep_project_through_login_and_cache_the_static_page(self):
-        # A made-up page hid both aliases returning 404 when the Board shipped without units.html.
+        # Use the shipped page to catch a missing file, a stale title or a surviving old address.
         accept = [('Accept-Encoding', 'gzip')]
-        direct = dh.get('/units.html', self.jar, headers=accept)
+        page = dh.read(os.path.join(dh.VIEW, 'pulse.html')).encode()
+        direct = dh.get('/pulse.html', self.jar, headers=accept)
+        self.assertEqual(direct.status, 200)
+        self.assertEqual(gzip.decompress(direct.body), page)
+        self.assertIn('<title>Pulse · Conveyor</title>'.encode(), page)
+        self.assertIn(b'<span class="title-tag">Pulse</span>', page)
         tag = direct.headers.get('ETag')
-        for old in ('/units', '/units/'):
+        for old in ('/units', '/units/', '/units.html'):
             self.assertEqual(dh.get(old, self.jar).status, 404, old)
         for alias in ('/pulse', '/pulse/'):
             with self.subTest(alias=alias):
@@ -188,7 +193,6 @@ class BoardServer(unittest.TestCase):
                 reply = dh.get(url, self.jar, headers=accept)
                 self.assertEqual(reply.status, 200)
                 self.assertTrue(tag)
-                page = dh.read(os.path.join(dh.VIEW, 'units.html')).encode()
                 self.assertEqual(reply.headers['Cache-Control'], 'no-cache')
                 self.assertEqual(reply.headers['ETag'], tag)
                 self.assertEqual(reply.headers['Content-Encoding'], 'gzip')

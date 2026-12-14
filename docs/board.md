@@ -7,7 +7,7 @@ Foreman, and a filter and a sort by project on every list.
 
 ## The Dashboard side pane
 
-For a narrow pane beside your CLI, open `/pulse` or `/pulse/`. When the Board is 1100 pixels wide or less,
+For a narrow pane beside your CLI, open Pulse at `/pulse`, `/pulse/` or `/pulse.html`. When the Board is 1100 pixels wide or less,
 choose **Menu → Open Pulse** to open the pane in a new tab.
 The pane shows all projects. The controls act on the primary project unless you select a project.
 Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.

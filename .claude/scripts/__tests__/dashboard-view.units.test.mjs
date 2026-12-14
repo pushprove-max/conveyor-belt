@@ -6,7 +6,7 @@ import { cases, read, deliver, refresh, settle, full } from './dashboard-view.he
 const test = cases(import.meta.url);
 
 test('/pulse guards the current target and count, and reopens evidence without stale lines or shots', async () => {
-  const w = new JSDOM(read('units.html'), { url: 'https://example.com/pulse/', runScripts: 'outside-only' }).window;
+  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse/', runScripts: 'outside-only' }).window;
   try {
     const doc = w.document, $ = s => doc.querySelector(s);
     const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
@@ -199,7 +199,7 @@ test('/pulse guards the current target and count, and reopens evidence without s
 });
 
 test('/pulse keeps open details live and long rows reachable across project panel updates', () => {
-  const w = new JSDOM(read('units.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
+  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
   try {
     const doc = w.document, $ = s => doc.querySelector(s);
     const snapshot = full(Date.now()), p = snapshot.panels;
@@ -295,7 +295,7 @@ test('/pulse keeps open details live and long rows reachable across project pane
 });
 
 test('/pulse?project=sample shows the shared Foreman and its workers on the Board tab', () => {
-  const w = new JSDOM(read('units.html'), { url: 'https://example.com/pulse?project=sample', runScripts: 'outside-only' }).window;
+  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse?project=sample', runScripts: 'outside-only' }).window;
   try {
     const snapshot = full();
     snapshot.panels.machine.data.foremen = [
@@ -323,7 +323,7 @@ test('/pulse?project=sample shows the shared Foreman and its workers on the Boar
 });
 
 test('/pulse keeps clicks, hotkeys and live updates on the selected project through a feed outage', async () => {
-  const w = new JSDOM(read('units.html'), { url: 'https://dash.test/pulse?project=two', runScripts: 'outside-only' }).window;
+  const w = new JSDOM(read('pulse.html'), { url: 'https://dash.test/pulse?project=two', runScripts: 'outside-only' }).window;
   try {
     const doc = w.document, $ = (selector) => doc.querySelector(selector);
     const key = 'conveyor-board-layout-2';
@@ -358,7 +358,7 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     const cards = (n) => Array.from({ length: n }, (_, issue) => ({ issue: issue + 1, title: 'Second project' }));
     const repo = 'two';
     const record = { repo, control: { mode: 'run' }, todayUsd: 142.8, queue: cards(3), waits: cards(2), landed: cards(14), unpushed: cards(2) };
-    record.queue[0].title = 'Fix `units.html` link';
+    record.queue[0].title = 'Fix `pulse.html` link';
     board.data.others = { two: record };
     machine.data.projects.push({ repo, belt: cards(4), needs: cards(2) });
     machine.data.foremen = [{ projects: [repo], held: true, waiter: { state: 'listening' } }];
@@ -384,8 +384,8 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     $('main').scrollTop = 47;
     click('Ready 3', 'board');
     // A redraw used to print literal backticks instead of a code span.
-    assert.equal($('#pick + .row').textContent, '1.#1Fix units.html link');
-    assert.equal($('#pick + .row code').textContent, 'units.html');
+    assert.equal($('#pick + .row').textContent, '1.#1Fix pulse.html link');
+    assert.equal($('#pick + .row code').textContent, 'pulse.html');
     click('Wait 2', 'board');
     assert.deepEqual(picked, ['pick', 'pick']);
     click('Needs 2', 'needs');
