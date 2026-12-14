@@ -36,6 +36,8 @@ t_mockupfailloud() {
 t_mockupopen() {
   setup "[$(issue 7 2026-01-01 | jq '.body = "See mockup.html"')]"
   fx_in '
+    # The engine still loaded the refusal helper after cardopen stopped calling it.
+    if declare -F mockupmissing; then exit 1; fi
     block() { echo "$4"; exit 1; }
     resumeplan() { [ -z "$mline" ] && exit 0; exit 1; }
     c=c1-7 n=7 wt=$T/$CASE/nowt br="" tip="" vrule=on rv="" sf="" ib="" inh="" mline="" go=end

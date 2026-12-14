@@ -13,21 +13,6 @@ mockupref() { # <body> [stored: only a Mockup: stored line]
   grep -Eq "(mockup[^[:space:]]*|reports/[^[:space:]]+|$path)\.(html|png)([^[:alnum:]_]|$)" <<<"$u"
 }
 
-mockupmissing() { # <issue> <body>
-  local n=$1 parent u
-  [ ! -f "$MOCKUPS/$1.html" ] || return 1
-  mockupref "$2" || return
-  if [[ $2 == *'Mockup: stored (inherited from #'* ]]; then
-    parent=$(sliceparent "$(jq -Rs '{body: .}' <<<"$2")") || return 2
-    u=$(unfenced 0 "" "$2" 0 2) || return 2
-    if [ -n "$parent" ] && grep -Fxq "Mockup: stored (inherited from #$parent)" <<<"$u"; then
-      n=$parent
-      [ ! -f "$MOCKUPS/$n.html" ] || return 1
-    fi
-  fi
-  echo "conveyor: #$1 refers to a missing mockup. Store it with conveyor.sh mockup $n <file>."
-}
-
 # The approved mockup of a card's issue (issue 2036): the file `conveyor.sh mockup` stored (MOCKUPS/<issue>.html,
 # commands/mockup.sh), copied to <worktree>.mockup.html, beside the worktree so no `git add` takes it (tidy(),
 # lib/push.sh, removes it with the card's other files; block() keeps it, below), and the brief line that names it (cardopen(), lib/card.sh). Copied
