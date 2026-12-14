@@ -506,15 +506,15 @@ export function drawn(arg, wait = DATA_WAIT_MS, clicks = []) {
   return list;
 }
 // shotViews(arg, clicks): {views, note}, the views of mockup argument arg that conveyor.sh shots pictures: drawn()'s,
-// with an empty note. A plugin copy where jsdom cannot be loaded from this file's folder, given no clicks, has one view,
-// the mockup's file as read (readCapped()), which shots shows with its scripts off, and a note that says so. Bug: such
-// a copy took no picture at all, as drawn()'s child needs jsdom. With clicks, drawn() throws there as it does.
+// with an empty note. Without jsdom only a static mockup with no clicks can use the file as read.
 export function shotViews(arg, clicks = []) {
   let found = true;
   try { createRequire(import.meta.url).resolve('jsdom'); } catch { found = false; }
   if (found || clicks.length) return { views: drawn(arg, DATA_WAIT_MS, clicks), note: '' };
+  const html = readCapped(address(arg).file);
+  if (/<script[\s/>]|<[a-z][^<>]*[\s/]on\w+\s*=/i.test(html)) throw new Error('jsdom is required to draw a scripted mockup');
   return {
-    views: [{ clicks: [], html: readCapped(address(arg).file) }],
+    views: [{ clicks: [], html }],
     note: 'jsdom cannot be loaded beside mockup-diff.mjs, so the mockup is pictured as its file is, with its scripts off, and no view that a click opens is pictured',
   };
 }

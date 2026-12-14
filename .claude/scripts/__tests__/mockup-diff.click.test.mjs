@@ -3,7 +3,7 @@
 // Board marks aria-disabled="true" (the Tests page's off menu items, which ignore a click), and a link to another
 // page, which jsdom does not open: each time the command went on and compared the view from before the click. Also
 // items() of a done Plan stage button, which click() names by either label. And shotViews(), the views of the mockup
-// that the shots command pictures: each stage a click opens, with no request of the mockup sent, and the file as read
+// that the shots command pictures: each stage a click opens, with no request of the mockup sent, and a static file as read
 // in a copy with no jsdom. Also a snapshot's plan/mockup source as snapshotOf() takes it and load() serves it to the
 // page.
 // (The flags' own run through the CLI is in conveyor/tests/plansafe.test.sh, t_mockupdiffclick.)
@@ -145,7 +145,7 @@ if (host) host.getBuiltinModule('node:dgram').createSocket('udp4').send('hi', ${
 });
 
 // Bug it catches (E2 of #3266's second follow-up): in a plugin copy that cannot load jsdom, shots exited 1 with no
-// picture, as the child that draws the mockup needs jsdom. With no label, shotViews() of such a copy gives the file as
+// picture, as the child that draws the mockup needs jsdom. With no label, shotViews() gives a static file as
 // read, which shots shows with its scripts off, and a note; with a label it still fails, as no click can be made.
 test('shotViews in a copy with no jsdom gives the mockup file as read and a note', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nojsdom-'));
@@ -158,10 +158,11 @@ test('shotViews in a copy with no jsdom gives the mockup file as read and a note
     }
     const copy = path.join(dir, 'p/.claude/scripts/mockup-diff.mjs');
     assert.throws(() => createRequire(copy).resolve('jsdom'), { code: 'MODULE_NOT_FOUND' }, 'jsdom resolves from the copy, so the case shows nothing');
-    fs.writeFileSync(path.join(dir, 'mock.html'), LOCKED);
+    const html = '<p>Static</p>';
+    fs.writeFileSync(path.join(dir, 'mock.html'), html);
     const { shotViews: copied } = await import(pathToFileURL(copy).href);
     const { views, note } = copied(path.join(dir, 'mock.html'));
-    assert.deepEqual(views, [{ clicks: [], html: LOCKED }]);
+    assert.deepEqual(views, [{ clicks: [], html }]);
     assert.match(note, /^jsdom cannot be loaded beside mockup-diff\.mjs, so the mockup is pictured as its file is, with its scripts off/);
     assert.throws(() => copied(path.join(dir, 'mock.html'), ['Open example']), { message: /^its scripts failed: / });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

@@ -34,3 +34,33 @@ t_universalheap() {
   [[ $rc == 2 && $msg == *'npm run test:files'* && $msg == *'.claude/rules/tests.md'* ]] \
     || fail "$cmd missed the root rules from a subdirectory, got $rc $msg"
 }
+
+# A leaf package hid the workspace runner and sent TypeScript to node --test.
+t_universalrunner() {
+  local root=$T/$CASE/project runner out file=apps/ui/src/a.test.tsx
+  local pw=playwright
+  mkdir -p "$root/apps/ui/src" && touch "$root/$file" && echo '{}' > "$root/apps/ui/package.json" || fail "workspace"
+  for runner in vitest jest mocha "@$pw/test" "$pw"; do
+    printf '{"devDependencies":{"%s":"1"}}\n' "$runner" > "$root/apps/package.json" || fail "manifest"
+    out=$(cd "$root" && bash "$SRC/lib/filerun.sh" --which "$file") || fail "$runner: $out"
+    # A hoisted runner must still load the leaf package's configuration.
+    [[ $out == $'apps/ui\tnpx\t--no\t'* ]] || fail "$runner missed the leaf package: $out"
+    case $runner in
+      vitest) [[ $out == *$'\tvitest\trun\t'"$root/$file"$'\t'* ]] ;;
+      jest) [[ $out == *$'\tjest\t--runTestsByPath\tsrc/a.test.tsx' ]] ;;
+      mocha) [[ $out == *$'\tmocha\tsrc/a.test.tsx' ]] ;;
+      *) [[ $out == *$'\t'"$pw"$'\ttest\t^('*'/apps/ui/src/a\.test\.tsx)$' ]] ;;
+    esac || fail "$runner missed the test: $out"
+  done
+}
+
+# An unconfigured TypeScript file must stop before Node can report a misleading result.
+t_universalnorunner() {
+  local root=$T/$CASE/project ext out
+  mkdir -p "$root" && echo '{}' > "$root/package.json" || fail "empty package"
+  for ext in ts tsx; do
+    touch "$root/test.$ext" || fail "test file"
+    out=$(cd "$root" && bash "$SRC/lib/filerun.sh" --which "test.$ext") && fail "unexpected fallback: $out"
+    [[ $out == *runner* ]] || fail "no missing runner reason for .$ext: $out"
+  done
+}

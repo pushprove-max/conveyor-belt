@@ -58,9 +58,10 @@ shotsstubrun() { # <case folder> <refused method or ''>
   mkdir -p "$b" "$d/out" && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$b/index.html" \
     && printf '{"panels": {}}\n' > "$d/snap.json" || fail "the case's pages"
   shotsstub "$d" "$d/stub"
+  if shotsnojsdom; then printf '<h1>Plan</h1>' > "$d/mock.html" || fail "static mockup"; fi
   # shellcheck disable=SC2034 # HERE is read by shotsbrowse, in the sourced file.
   ( HERE=$SRC; . "$SRC/commands/shots.sh" || exit 1
-    STUB_LOG=$d/cdp.log STUB_FAIL=$2 shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$b/index.html?tab=rules&dock=closed" "$d/snap.json" 1 2>&1 )
+    STUB_LOG=$d/cdp.log STUB_FAIL=$2 shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$b/index.html?tab=rules" "$d/snap.json" 1 2>&1 )
 }
 # The stub browser at <program path>, and in <case folder> the mockup (mock.html, with a script payload) and an
 # other.html beside it: see shotsstubrun.
@@ -171,6 +172,8 @@ t_shotscmdmockupsafe() {
   jq -e '.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/index\\.html\\?tab=rules&dock=closed$"))
     and all(.off == null and .fetch == null and .evals == 1)' <<<"$tabs" >/dev/null \
     || fail "the Board's page tab did not run its scripts as before: $tabs"
+  jq -se '[.[] | select(.method == "Runtime.evaluate") | .params.expression] | all(contains("while (true && window.DASH"))' "$d/cdp.log" >/dev/null \
+    || fail "Board snapshot did not wait for its data"
   ! grep -qF -e 'file://' -e "$d/mock.html" "$d/cdp.log" || fail "the mockup's file reached the browser: $(grep -F -e 'file://' -e "$d/mock.html" "$d/cdp.log")"
   body='<html><head></head><body><h1>Plan</h1></body></html>'
   if shotsnojsdom; then
@@ -193,6 +196,7 @@ t_shotscmdpageinert() {
   local d=$T/$CASE out rc tabs
   setup '[]'
   shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "the stub's browsers folder"
+  if shotsnojsdom; then printf '<h1>Plan</h1>' > "$d/mock.html" || fail "static mockup"; fi
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/mock.html" 2>&1) || rc=$?
   [ "$rc" = 0 ] && [ -s "$R.shots/page-1280.png" ] && [ -s "$R.shots/page-660.png" ] && [ -s "$R.shots/page-390.png" ] \
     || fail "shots on a generated page given twice took no page pictures (exit $rc): $out"
@@ -310,6 +314,18 @@ t_shotscmdbadsnap() {
     || fail "shots on a page that is not the Board's took a snapshot with no panels object (exit $rc, not 2): $out"
 }
 
+# External pages with snapshot data got a Board query and waited for a feed they never load.
+t_shotscmdexternal() {
+  local d=$T/$CASE out
+  shotsstub "$d" "$d/stub"
+  mkdir -p "$d/out" && echo '{"panels":{}}' > "$d/snap.json" || fail "snapshot"
+  out=$(. "$SRC/commands/shots.sh" || exit 9
+    HERE=$SRC STUB_LOG=$d/cdp.log shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/other.html" "$d/other.html?q=1#top" "$d/snap.json" 1 2>&1) || fail "$out"
+  jq -se '([.[] | select(.method == "Page.navigate") | .params.url][-3:] | all(endswith("/other.html?q=1#top")))
+    and ([.[] | select(.method == "Runtime.evaluate") | .params.expression] | length == 3 and all(contains("while (true && window.DASH") | not))' "$d/cdp.log" >/dev/null \
+    || fail "external page got a dock or DASH wait"
+}
+
 # Bug it catches: mockup-diff.mjs loaded jsdom on import, so the check before a run (SHOTS_CHECK, which reads only
 # snapshot() and boardPage()) failed on `Cannot find module 'jsdom'` in a plugin copy with no jsdom it can resolve.
 # The copy is the script and the one file it imports, in the case folder, with no node_modules above it.
@@ -324,6 +340,12 @@ t_shotscmdnojsdom() {
   out=$(. "$SRC/commands/shots.sh" || exit 9
     node --input-type=module -e "$SHOTS_CHECK" "$d/index.html" "$d/p/.claude/scripts/mockup-diff.mjs" "$d/snap.json" 1 2>&1 < /dev/null); rc=$?
   [ "$rc" = 10 ] || fail "the check before a run, with no jsdom to resolve, did not read the Board's page and the snapshot (exit $rc, not 10): $out"
+  # A scripted mockup used to produce a successful but undrawn picture.
+  mkdir -p "$d/p/conveyor/commands" "$d/out" && cp "$SRC/commands/mockup.sh" "$d/p/conveyor/commands/" || fail "mockup limit"
+  shotsstub "$d" "$d/stub"
+  rc=0; out=$(. "$SRC/commands/shots.sh" || exit 9
+    HERE=$d/p/conveyor STUB_LOG=$d/cdp.log shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$d/index.html" "$d/snap.json" 1 2>&1) || rc=$?
+  [[ $rc == 1 && $out == *"shots: the mockup: jsdom"* && ! -e $d/cdp.log ]] || fail "scripted mockup without jsdom returned $rc: $out"
 }
 
 # Bug it catches: a browser that refuses to turn scripts off still had the mockup loaded (fail open). The step must end
@@ -346,12 +368,12 @@ t_shotscmdmockupwalk() {
   shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "the stub's browsers folder"
   local mock=$SRC/../.claude/scripts/__tests__/plan-views.html
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$mock" "$d/other.html" 2>&1) || rc=$?
-  [ "$rc" = 0 ] || fail "shots failed (exit $rc): $out"
   if shotsnojsdom; then
     [ ! -d "$SRC/../node_modules/jsdom" ] || fail "installed jsdom does not resolve from $SRC/../.claude/scripts"
-    [[ $out == *"jsdom cannot be loaded"* ]] || fail "no warning about the undrawn mockup: $out"
+    [[ $rc == 1 && $out == *jsdom* ]] || fail "scripted mockup without jsdom returned $rc: $out"
     return 0
   fi
+  [ "$rc" = 0 ] || fail "shots failed (exit $rc): $out"
   local w control
   for n in '' -1 -2 -3; do
     case $n in

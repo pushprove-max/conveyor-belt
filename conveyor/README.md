@@ -1665,8 +1665,11 @@ the factor in `CONVEYOR_LOAD_FACTOR`, and the line that says a file timed out gi
 ([configuration.md](../docs/configuration.md#git-settings-of-a-test-run)). Set `CONVEYOR_TEST_GIT_FSYNC=1` where
 Conveyor runs to keep your own git config. With no `test.fileCommand`, Conveyor runs each file with the runner
 of its language, from the folder of its package (`conveyor/lib/filerun.sh`: Node, pytest, Go, Cargo, RSpec, Gradle,
-Maven, dotnet, swift, PHPUnit, mix, CTest and Dart or Flutter). When
-it has no runner for a file to run, the card stops at its test step under Needs you, and the reason names
+Maven, dotnet, swift, PHPUnit, mix, CTest and Dart or Flutter). For JavaScript and TypeScript, Conveyor looks for
+Vitest, Jest, Mocha or Playwright in each `package.json` from the file's folder up to the checkout root.
+It runs the first runner it finds from the test file's own package. If it finds none, it checks for a Bun lock. For `.ts` and `.tsx` files
+without a runner, it stops before it runs Node.
+When it has no runner for a file to run, the card stops at its test step under Needs you, and the reason names
 `test.fileCommand` and the file. A bug card with a test file and a fix stops earlier,
 at Build: its bug-card check cannot run, and the card is blocked with that reason (Bug cards: the new tests fail
 without the fix). A bug card whose change is only test files, or only comments in other `.js`, `.mjs`, `.cjs`, `.ts`,

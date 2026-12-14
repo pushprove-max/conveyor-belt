@@ -5,11 +5,11 @@
 # in each view a click opens: each stage and tab) and the page, each at
 # SHOTS_WIDTHS CSS pixels wide (660 is the Board's narrow layout, between the wide page and the phone), each the full
 # page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
-# mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added after address(). The folder and the run count go when the card ends
+# mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused). Only the Board gets a default dock=closed. The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
 # The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Read once, its scripts
 # run only in mockup-diff.mjs's locked-down child (drawn()), which makes the clicks and gives each drawn view with no
-# script and no on... attribute left (with no jsdom to load, the file as read is the one view:
+# script and no on... attribute left (without jsdom, only a static file can be pictured:
 # shotViews()). Those views alone are served over an ephemeral 127.0.0.1 port with a `script-src 'none'; sandbox` CSP, the tab's scripts are
 # off (DevTools) and each request to another origin fails; a browser that refuses either takes no picture (exit 1).
 # The page argument runs its scripts only when it is a file of the checkout shots runs in or a copy of a file the
@@ -69,7 +69,7 @@ const [bin, out, profile, mockup, page, data, diffjs, widths, high, trusted] = p
 const W = widths.split(' ').map(Number);
 const H = Number(high);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const { address, snapshot, shotViews } = await import(pathToFileURL(diffjs).href);
+const { address, boardPage, snapshot, shotViews } = await import(pathToFileURL(diffjs).href);
 
 // The DevTools address the browser prints on stderr once it listens.
 function listening(child) {
@@ -124,7 +124,7 @@ async function serveInert(bodies) {
   return srv;
 }
 // Once the page loaded (and, with a snapshot, read its data.js, which sets window.DASH), its full height after two
-// frames. A page given a snapshot has no EventSource, as in mockup-diff.mjs's jsdom: the Board reads data.js then,
+// frames. The Board given a snapshot has no EventSource, as in mockup-diff.mjs's jsdom: the Board reads data.js then,
 // not its live feed.
 const NOFEED = 'delete window.EventSource;';
 const settle = (wait) => `(async () => {
@@ -179,8 +179,7 @@ const run = trusted === '1';
 // mockup-<n>.html, each named on stderr with its clicks; their names go, one a line, to <out>.views, which shots()
 // reads to check and print the pictures. Bug: the browser shot the mockup's file with its scripts off, so a mockup its
 // scripts draw showed empty, and a stage that only a click opens, as the Plan mockup's Decisions and Mockup lab, was
-// never pictured. A plugin copy with no jsdom pictures the mockup's file as read, scripts off, with a
-// note (shotViews()).
+// never pictured. Only static mockups can use the fallback in shotViews().
 let views;
 try {
   const got = shotViews(mockup);
@@ -195,13 +194,14 @@ for (const [n, v] of views.entries()) {
 fs.writeFileSync(`${out}.views`, `${names.join('\n')}\n`);
 // The address part gets dock=closed when its query has no dock part, so the Board's pictures show the page, not the
 // Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part (dock=open to picture the dock) is
-// kept. A page with no dock ignores the part. A #fragment stays after the query.
+// kept. Other pages keep their address. A #fragment stays after the query.
 const { file, at: given } = address(page);
+const pageBody = fs.readFileSync(file);
+const board = boardPage(pageBody.toString());
 const cut = given.indexOf('#');
 const query = cut < 0 ? given : given.slice(0, cut);
-const at = /[?&]dock([=&]|$)/.test(query) ? given
+const at = !board || /[?&]dock([=&]|$)/.test(query) ? given
   : (query === '' || query === '?' ? '?dock=closed' : `${query}&dock=closed`) + (cut < 0 ? '' : given.slice(cut));
-const pageBody = fs.readFileSync(file);
 const child = spawn(bin, ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
   '--no-default-browser-check', '--password-store=basic', '--use-mock-keychain', '--disable-background-networking',
   '--disable-component-update', '--disable-extensions', '--disable-dev-shm-usage', '--force-color-profile=srgb',
@@ -221,7 +221,7 @@ try {
   for (const name of names) {
     for (const w of W) await shoot(b, `http://127.0.0.1:${msrv.address().port}/${name}.html`, name, w, { inert: true });
   }
-  for (const w of W) await shoot(b, url, 'page', w, run ? { wait: Boolean(data) } : { inert: true });
+  for (const w of W) await shoot(b, url, 'page', w, run ? { wait: board && Boolean(data) } : { inert: true });
   await b.send('Browser.close').catch(() => {});
 } catch (e) {
   process.stderr.write(`shots: ${e.message}\n`);

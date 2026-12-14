@@ -686,10 +686,11 @@ Tests:
   high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its Plan stage
   buttons or tabs opens, as `mockup-<n>-<width>.png` for the nth view. When a stage is locked until a plan opens, `shots`
   first clicks the first button that unlocks it, such as **Open interactive example**. For each of these views, a line
-  on stderr names the clicks that opened it. When the plugin copy cannot load `jsdom`, `shots` shows the
-  mockup's file with its scripts off and no other view, and says so on stderr. The page can have an address part (`index.html?tab=rules`). When that part has no
+  on stderr names the clicks that opened it. Without `jsdom`, `shots` can still picture a static mockup.
+  For a mockup with scripts, it names the missing `jsdom` and exits 1.
+  The page can have an address part (`index.html?tab=rules`). On the Board, when that part has no
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
-  Give `dock=open` (`index.html?dock=open`) to picture the dock. A page with no dock ignores the part. `--data` gives the
+  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. `--data` gives the
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
