@@ -747,6 +747,8 @@ panel, with the same rows and buttons. Its sections are **Issues from others**, 
 **System & Queue Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
 count shows a dash. **System & Queue Alerts** holds the other kinds. When the only alerts are failed pushes
 or shut dependencies, each card has its own heading in place of the section heading.
+When every held pipeline change has the **NEW · AUTO-FILED** badge, the Board shows each card's heading
+and hides the **Pipeline changes held for you** heading and count.
 The dock header shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
 **Needs you** tile and `n` hide the dock and show it again. The **Needs You** heading shows how many items are open. Choose **All** to see them all,
@@ -1158,8 +1160,9 @@ The Board records each successful action in the ruling log.
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
   it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
-- **Queue and Close.** Each entry under "Pipeline changes held for you" has a **Queue** button, which releases
-  the issue (`conveyor.sh control release`), and a **Close** button.
+- **Held Intake.** For a pipeline change that Conveyor filed, click **Release** with the issue number to queue it,
+  **Keep held** to leave it on hold or **Close as stale noise** to close it. Each takes one click. Only that row
+  shows **Handled**. Older snapshots without triage show **Queue** and **Close**.
 - **Dependencies that cannot land.** An issue that waits for another issue whose card was shut shows here. No card
   builds that issue, so the wait does not end. The line says who shut the card and what to do: run
   `conveyor.sh retry <issue>` to build it, or remove it from the `Depends on:` line. When the shut issue is an open

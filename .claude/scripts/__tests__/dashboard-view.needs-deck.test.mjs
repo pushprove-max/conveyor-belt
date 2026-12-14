@@ -262,6 +262,31 @@ test('Ops targets the row’s project and waits for removal before releasing or 
   assert.match(remove.textContent, /Handled/);
 });
 
+test('Held Intake sends the selected issue and never marks a sibling handled', async () => {
+  const d = full(), repo = 'bookshop';
+  d.panels.needs.data.cards.pipeline = [424, 425, 426, 427].map((issue) => ({
+    repo, issue, title: 'Repeated block', cost: 'One check', triage: { diag: 'Repeated block', guardrail: 'Pipeline' },
+  }));
+  const w = live({ open: ['needs'] }, d);
+  const rows = [...w.document.querySelectorAll('.needs-deck-canvas [data-group="pipeline"] .ops-item')];
+  assert.equal(rows.length, 4);
+  assert.match(rows[0].textContent, /Cost to every card: One check/);
+  const handled = new Set();
+  for (const [index, label, action, issue] of [
+    [2, 'Close as stale noise', 'close', '426'],
+    [1, 'Release #425', 'release', '425'],
+    [0, 'Keep held', 'hold', '424'],
+  ]) {
+    const button = [...rows[index].querySelectorAll('button')].find((b) => b.textContent === label);
+    assert.ok(button && !button.disabled, label);
+    button.click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo, action, args: [issue] } }]);
+    handled.add(index);
+    rows.forEach((row, i) => assert.equal(row.querySelector('.answer-note').textContent, handled.has(i) ? 'Handled' : '', label));
+  }
+});
+
 test('Needs You keeps untriaged cards, separates push failures and refreshes the selected deck on a panel event', () => {
   const d = full(), part = d.panels.needs, data = part.data;
   const [card] = data.cards.blocked;

@@ -25,8 +25,8 @@
 // or staff will see" names a change waits here before it is built (cards.before: null when it was not read):
 // the section's text and the same three actions; approved, it is picked in its turn; declined, it is held.
 // A follow-up whose finding names a pipeline file (how cards are built, reviewed, fixed, tested, landed or pushed) is
-// filed held and listed here (cards.pipeline) with its "Cost to every card:" line until the owner queues it (Queue,
-// one click with Undo: POST /control release, then hold) or closes it (Close, on a second click: POST /control close).
+// filed held and listed here (cards.pipeline). The owner can release, hold or close it. Older snapshots without
+// triage keep Queue with Undo and the two-click Close.
 // An issue whose Depends on: line names another repository's issue (owner/repo#N) that GitHub would not give (no
 // access, not found) waits as if it were open, and is listed here (cards.farDeps) with the line and what gh said.
 // An action the host took greys its entry in place, its buttons gone, saying what it waits for ("Retried, waiting for
@@ -613,6 +613,7 @@ window.DASH_APP.panel({
     };
     // A follow-up that changes a pipeline file, held until the owner releases it: what its fix costs every card.
     const pipelineRow = (x) => {
+      if (x.triage && Number.isSafeInteger(x.issue) && x.issue > 0) return askPart.opsRow(x, ctx, sendChoice, 'pipeline');
       const li = h('li', 'row'), head = h('div', 'row-main');
       head.append(ctx.issueLink(x), h('span', 'title', x.title || 'untitled'), ctx.chip('Pipeline change: held', 'warn'));
       const meta = h('p', 'row-meta');

@@ -2965,6 +2965,10 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 /* The cards carry their own headings. Keep the alerts frame for mixed groups. */
 .action-dock:has(.group:not([hidden], [data-dock-off]) .ops-item):not(:has(.group:not([hidden], [data-dock-off]) .rows > :not(.ops-item))) {
   @media (min-width: 861px) { &:not(.expanded) { width: min(680px, 50vw); } }
+  &:has([data-group="pipeline"]:not([hidden], [data-dock-off]) .auto-filed) {
+    border-left: 0;
+    @media (min-width: 861px) { &:not(.expanded) { width: min(740px, 60vw); } }
+  }
   @media (max-width: 860px) { width: 100%; }
   & .dock-body { background: var(--bg); padding: 16px 24px 58px; }
   & .panel-body { padding: 0; }
@@ -2972,6 +2976,10 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .needs-deck-canvas .panel-body:has(.ops-item):not(:has([data-dock-alert]:not([hidden]) .rows > :not(.ops-item))) {
   & [data-dock-sec="alerts"] { display: none; }
   & .group[data-dock-alert] { border: 0; padding-inline: 0; }
+}
+.needs-deck-canvas .panel-body:has([data-group="pipeline"] .ops-item):not(:has([data-group="pipeline"] .rows > :not(.ops-item))) {
+  & [data-dock-sec="pipeline"] { display: none; }
+  & .group[data-group="pipeline"] { border: 0; padding-inline: 0; }
 }
 .needs-deck-canvas .ops-item {
   padding: 16px 18px; border-radius: 12px; color: var(--text); font: 14px/1.5 system-ui, -apple-system, sans-serif;
@@ -2981,6 +2989,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .ops-item .item-title :is(.chip, .project-tag) { padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
 .ops-item .item-title .chip-bad { border: 1px solid #ef4444; }
 .ops-item .item-title .chip-warn { border: 1px solid #f59e0b; }
+.ops-item .item-title .auto-filed { color: var(--purple); background: rgba(192,132,252,.13); border: 1px solid var(--purple); line-height: inherit; }
 .ops-item .item-title .chip svg { display: none; }
 .ops-item .item-title .project-tag { background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
 .ops-item .diag-strip { margin: 10px 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2);

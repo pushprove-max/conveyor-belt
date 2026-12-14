@@ -136,15 +136,18 @@
     box.append(note, triageDetails(x, kind, ctx, fill));
     return box;
   }
-  function opsDiagnostic(x, h, fill) {
+  function opsDiagnostic(x, h, fill, kind) {
     const diag = h('div', 'diag-strip');
     const { diag: reason, guardrail, recommended } = x.triage || {};
-    diag.append(fill(h('div'), reason || x.reason || x.tail || ''));
-    const why = guardrail || recommended?.why;
+    if (kind === 'pipeline' && x.cost) {
+      if (reason && reason !== x.title) diag.append(fill(h('div'), reason));
+      diag.append(fill(h('div'), `Cost to every card: ${x.cost}`));
+    } else diag.append(fill(h('div'), reason || x.reason || x.tail || ''));
+    const why = kind === 'pipeline' && guardrail ? `Guardrail: ${guardrail}` : guardrail || recommended?.why;
     if (why) diag.append(fill(h('div', 'ruling-line'), why));
     return diag;
   }
-  function opsRow(x, ctx, sent) {
+  function opsRow(x, ctx, sent, kind) {
     const { h } = ctx, { push, issue, dependency, triage } = x;
     const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why-said');
     const li = h('li', 'row ops-item'), head = h('div', 'item-title');
@@ -156,7 +159,14 @@
       b.addEventListener('click', () => submit(action, args));
       form.append(b);
     };
-    if (push) {
+    if (kind === 'pipeline') {
+      const badge = ctx.chip('NEW · AUTO-FILED', 'quiet');
+      badge.classList.add('auto-filed');
+      head.append(badge, fill(h('span'), `#${issue} ${x.title || 'untitled'}`));
+      button('Close as stale noise', 'close', [String(issue)], 'rec-btn btn-ok');
+      button(`Release #${issue}`, 'release', [String(issue)], 'alt-btn');
+      button('Keep held', 'hold', [String(issue)], 'alt-btn');
+    } else if (push) {
       const pr = x.landingPr?.number, merge = Number.isSafeInteger(pr) && pr > 0;
       const n = x.unpushed?.length, commits = n === 1 ? 'commit' : 'commits';
       const title = merge ? `Landing PR #${pr}` : x.title || x.card;
@@ -171,7 +181,7 @@
     }
     head.append(ctx.tag(x.repo));
     box.append(form, note);
-    li.append(head, opsDiagnostic(x, h, fill), box);
+    li.append(head, opsDiagnostic(x, h, fill, kind), box);
     return li;
   }
   function standingControls(x, ctx, sent, form, fill) {
