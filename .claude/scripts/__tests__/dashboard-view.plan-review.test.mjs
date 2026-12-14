@@ -104,7 +104,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   choose('effort', 'low');
   choose('effort', 'high');
   const click = async (label) => {
-    const b = [...w.document.querySelectorAll('aside.drawer button')].find((el) => el.textContent === label);
+    const b = [...w.document.querySelectorAll('.plan-review-drawer button')].find((el) => el.textContent === label);
     b.click();
     await settle(); await settle();
     return w.planPosts.at(-1);
@@ -145,6 +145,21 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.match($(w, '.finding.dismissed').textContent, /Dismissed/);
   assert.ok($(w, '#btn-run-rev').disabled);
   await click('Close');
-  assert.equal($(w, 'aside.drawer'), null);
+  assert.equal($(w, '.plan-review-drawer'), null);
   assert.equal(w.planPosts.length, 4);
+});
+
+test('a refresh without X-Plan-Access locks review writes but leaves Close available', async () => {
+  const plan = { ...PLAN, round: null, saved: { ...PLAN.saved, review: false } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  w.plansReply = () => ({ ok: true, headers: new w.Headers(), json: async () => [plan] });
+  $(w, '#btn-run-rev').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts.length, 1);
+  assert.ok($(w, '#btn-run-rev').disabled);
+  $(w, '#plan-review-close').click();
+  assert.equal($(w, '.plan-review-drawer'), null);
 });

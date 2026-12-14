@@ -973,7 +973,8 @@ Choose a CLI, model and effort. Click **Run Optional Review**.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to highlight the tasks it quotes.
 
 **Dismiss** records a decline with the reason “Dismissed in Plan”. **Apply to Plan** records your acceptance.
-Click **Close** or click outside the drawer to return to the draft. If you accepted a finding, edit the draft yourself.
+Click **Close** or click outside the drawer to return to the draft. You can still close the drawer if the Board
+cannot confirm write access after a refresh. If you accepted a finding, edit the draft yourself.
 After you change the draft, run the review again before you decide on another finding.
 
 For one standalone issue, the Board shows **@1 · Issue**. Click **File 1 held issue**.

@@ -27,7 +27,7 @@
         if (!res.ok) throw new Error(String(await res.text()).trim() || `the server answered ${res.status}`);
         const list = await res.json();
         if (!Array.isArray(list) || list.some((p) => !p || typeof p.id !== 'string' || !p.id)) throw new Error('Invalid plan list');
-        r.readOnly = res.headers?.get('X-Plan-Access') === 'read';
+        r.readOnly = res.headers?.get('X-Plan-Access') !== 'write';
         r.list = list;
         r.failed = null;
         const dr = draftOf(repo);
