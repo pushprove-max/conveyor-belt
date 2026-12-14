@@ -370,10 +370,9 @@ the note under **Pause all projects** say what the button does, at each width.
     fails, it shows "The findings did not come:" and why. An open line stays open when the Board updates.
   - Follow-up cards: the head of **On the belt** shows a chip such as "2 follow-ups" after its count. It counts the
     review follow-up cards on the belt, with or without a GitHub issue. A card that landed and waits for its push or
-    for its issue to close is not counted. The head of **Queue (builds next)** shows a chip such as "4 follow-ups, 1
-    held". It counts the queued follow-up cards with no GitHub issue and the follow-up issues in Queue, and says how
-    many of the cards are held. A follow-up card that a rule skips, or that waits on an open issue, is not counted,
-    also when it is held. Under Queue, two groups list the queued cards with no GitHub issue
+    for its issue to close is not counted. The head of **Queue (builds next)** shows a chip such as "3 follow-ups".
+    It counts follow-up issues in Queue and follow-up cards that can start. Held cards stay in **Held**.
+    Under Queue, one group lists the queued cards with no GitHub issue
     ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, two rows of count tiles
     give the counts. A tile shows its number first, in bold, then its word. The first row counts the open issues:
     **12** open first, then queued, held by you (an amber number), held by a label or skipped by a rule, landed, not
@@ -1018,7 +1017,7 @@ a card shows as a link chip, and a file, a test, a rule, a lane or a commit show
 
 **On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**
 limit of the project that **Show** picks, and the toggle **List** and **Stages**. A chip such as "2 follow-ups" counts
-the review follow-ups of those projects that are queued or held, as the head of **Queue (builds next)** counts them.
+the review follow-ups of those projects that are queued or held.
 A follow-up on the belt is not counted. The view opens at **List**. The count and the toggle also show when no card is on the belt.
 
 - **List** shows a row for each card. The row has the card's head (its reference, marks, title and lane), one line
@@ -2206,19 +2205,15 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
 - "waiting on another card" opens the list of the cards that wait. Each one says what it waits on.
 - **Skipped** shows each card that a rule skips, with the rule.
 - The Held column of **Held and queued issues** shows the held cards in the group **Held cards with no GitHub
-  issue**.
-- Under its issues, the Queue column of **Held and queued issues** shows the cards with no GitHub issue in two open
-  groups: **Cards with no GitHub issue to build next (N)**, the cards that are not held and can start (the review
-  follow-ups and the other cards, such as a part of a split issue, in one list), and **Held follow-up cards (N)**, the
-  held review follow-ups. A card that a rule
-  skips, or that waits on an open issue, is in none of these groups, also when it is held. Each group is a numbered list in the order that Conveyor picks the cards: a card that you pinned
+  issue**. Each has a **Waiting for release** chip. Open **Held Intake** in **Needs you** to release or shut it.
+- Under its issues, Queue shows **Cards with no GitHub issue to build next (N)**. This group lists review
+  follow-ups and other cards, such as parts of a split issue, that can start. Conveyor lists them in pick order. A card that you pinned
   comes first. The Board's filter applies to these rows too, and the count shows "N of M" when the filter hides some.
   A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing
-  queued". When the filter hides every issue and every card of these groups in Queue, Queue shows "Nothing queued
-  matches the filter". When a group still shows a card, that line does not show. Each row
+  queued". When the filter hides every issue and card in Queue, Queue shows "Nothing queued
+  matches the filter". Each follow-up row
   shows the card's finding: its level as a chip, its ID (E1, E2 and so on) as a chip when the finding has one, its words, and
-  the file and line at the end. Under it are the card's kind, the project, the **Follow-up** chip and, in the held
-  group, the **Held** chip.
+  the file and line at the end. Under it are the card's kind, the project and the **Follow-up** chip.
 
 When a list has more than five of these cards, they are one row with their count. Click the row to see them. When the
 Board cannot read these cards, it shows the issues and the line "Conveyor could not read the cards with no GitHub

@@ -178,7 +178,7 @@
       li.dataset.card = String(x.card);
       // While Select is on, its box in place of Start now (parts/board-select.js).
       li.append(...later.selBox(li, sel, String(x.card)), S.ctx.issueLink({ name: x.kind }), T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'),
-        ...[sel ? null : later.startOn(x)].filter(Boolean));
+        S.ctx.chip('Waiting for release', 'warn'), ...[sel ? null : later.startOn(x)].filter(Boolean));
       return li;
     }), xs.length <= LONG);
   }
