@@ -125,12 +125,27 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # proofline() and excerpts(), which card.sh (cardreview()) and replay.sh read through this file
 . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked()); checkedrest(), checkedgate()
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
-. "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # dwgone, withdrawnpart(): the items the rule Mutation checks off withdraws
+. "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # withdrawnpart(): owner and mutation withdrawals
 . "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # cardarch(), the archive's lines cardlines() reads
 DWITEMS="$DWINLINE$DWSECT$DWLINE"'def dwtexts: (.body // "") as $b
     | dwbullets($b) | if . == [] then $b | dwinline else . end;
   def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
     and test("[0-9]\\s*%|\\bpercent|\\bscores?\\b|\\bkill\\s+rates?\\b|\\bat\\s+least\\s+[0-9]|\\ball\\s+(the\\s+)?mutants\\b"; "i");
+  def dwaccepted($b):
+    . as $t | $ARGS.named as $a
+    | [((($a.own // "") + "\n" + ($a.dec // "")) | split("\n")) as $l
+      | range(0; $l | length) as $i | $l[$i]
+      | if startswith("> ") then
+          select($i >= 2 and $l[$i-1] == "" and ($l[$i-2] | startswith($a.ap)))
+          | ltrimstr("> ") | sub("^The owner chose option [1-4]: "; "")
+        else sub("^[-*] "; "") end
+      | (capture("^Accepted not met: (?<ids>D[1-9][0-9]*(?:, *D[1-9][0-9]*)*)(?: — .*)?$").ids | scan("D[0-9]+")),
+        (select(test("^(?:(?:leave|accept) [DF][1-9][0-9]*|[DF][1-9][0-9]* (?:accepted|stays)) (?:as )?not met(?:[.!]| — .*)?$"; "i"))
+          | ascii_upcase | first(scan("[DF][0-9]+")))
+      ] as $ids
+    | [range(1; ($t | length) + 1) as $n
+      | select(("D\($n)" | IN($ids[])) or (("F\($n)" | IN($ids[])) and
+          (($t[$n-1] | startswith("F\($n):")) or ($b | startswith("Follow-up to "))))) | $n];
   def dwgone($b): . as $t | if ($ARGS.named.off // false) != true then [] else
     ([$b | splits("\r?\n")] as $l | ($ARGS.named.h // "") as $h | (if $h == "" then null else $l | index([$h]) end) as $d
       | if $d == null then "" else $l[$d:] | join("\n") end) as $own
@@ -139,11 +154,12 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
     | .p |= if startswith($wt + "/") then .[($wt | length) + 1:] else . end];
   def toks($s): [refs($s)[] | .p];
   (.body // "") as $b | dwtexts as $texts | ($texts | length) as $items
-  | select($items > 0) | ($texts | dwgone($b)) as $gone
+  | select($items > 0) | ($texts | dwaccepted($b)) as $accepted
+  | (($texts | dwgone($b)) + $accepted | unique) as $gone
   | [sect($r; true) // [] | .[] | . as $x | dwline # DWLINE, lib/dwwhy.sh
       | .line = $x] as $d
-  | "withdrawn: the rule Mutation checks is off" as $wd
-  | [range(1; $items + 1) as $n | ([$d[] | select(.n == $n)] | first) as $x
+  | def withdrawn: "D\(.) met: withdrawn: " + (if IN($accepted[]) then "accepted as not met by the owner" else "the rule Mutation checks is off" end);
+    [range(1; $items + 1) as $n | ([$d[] | select(.n == $n)] | first) as $x
       | if IN($gone[]; $n) then {n: $n, met: true, paths: []}
         elif $x == null then {n: $n, why: "D\($n): no `D\($n) met:` or `D\($n) not met:` line in the `## Done when` section that ends the reply"}
         elif $x.k == "not met" then {n: $n, why: "D\($n) was reported not met: \($x.e)"}
@@ -155,9 +171,9 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
       | select(any($r | splits("\r?\n"); index($k) != null and IN(toks(.)[]; $f)) | not) | "\($k) added in \($f) is not named in the reply"] as $hid
   | {items: $items, met: [$c[] | select(.met) | .n], failed: ([$c[] | .why // empty] + $hid),
      paths: [$c[] | select(.met) | {n, p: .paths[]}], withdrawn: $gone,
-     lines: ([$d[] | select(.n <= $items and (IN($gone[]; .n) | not)) | .line] + [$gone[] | "D\(.) met: \($wd)"]),
+     lines: ([$d[] | select(.n <= $items and (IN($gone[]; .n) | not)) | .line] + [$gone[] | withdrawn]),
      detail: [range(1; $items + 1) as $n | {n: $n, text: $texts[$n - 1][:500],
-       said: (if IN($gone[]; $n) then "D\($n) met: \($wd)" else [$d[] | select(.n == $n) | .line | gsub("^\\s+|\\s+$"; "")[:500]] | first end)}]}'
+       said: (if IN($gone[]; $n) then $n | withdrawn else [$d[] | select(.n == $n) | .line | gsub("^\\s+|\\s+$"; "")[:500]] | first end)}]}'
 # 0 when <text>, a Done-when item, asks for a mutation target: it names mutants or mutation and sets a level to reach
 # (a % number, percent, score, kill rate, at least <number>, or all mutants), case ignored. The jq def mutitem
 # (DWITEMS, above) is its one rule; the rule Mutation checks off withdraws such an item (lib/dwgone.sh).
@@ -170,7 +186,7 @@ dwform() { # <worktree> <issue json> <reply file>
   # No change: the reply is an ALREADY-DONE one line, and the engine checks no form (donewhen()).
   git -C "$1" diff --cached --quiet 2>/dev/null && return 0
   m=$(addedmarks "$1") || return 1
-  dwgoneargs
+  dwgoneargs "$2" || return 1
   jq -r --rawfile r "$3" --argjson m "$m" --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN | .failed[]" <<<"$2"
 }
 # The open-work markers the staged change (the index in use) adds, as [<file>, <marker>] pairs in a JSON list.
@@ -320,7 +336,7 @@ donewhen() { # <worktree> <issue json> [<the reply, in place of the last session
   rm -f "$1.donewhen"
   git -C "$1" add -A 2>/dev/null && { [ "${4:-}" = any ] || ! git -C "$1" diff --cached --quiet 2>/dev/null; } || return 0
   m=$(addedmarks "$1") || { echo "addedmarks: exit $?" >&2; return 1; }
-  dwgoneargs
+  dwgoneargs "$2" || return 1
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.
   # The reply is read as lastreply() reads it for the fix session (a Claude result, a Codex agent_message, OpenCode text).
   k=$(jq -c --rawfile r <(if [ $# -gt 2 ]; then printf '%s\n' "$3"; else lastreply "$1.out" whole; fi) \

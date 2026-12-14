@@ -222,6 +222,10 @@
   has it after the issue's text: give the card back with `conveyor.sh retry <issue>`. When it refuses,
   it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
+- `conveyor.sh decide <card id> --accept-unmet D2,D4 [<reason>]` records that you accept those Done-when items
+  as not met. For one item, use `--accept-unmet D2`. Give the card back with `retry`. The build and review
+  skip those items. You can also choose an option or write a decision that says `Leave D2 not met` or,
+  on a follow-up, `F2 stays not met`. The other items still need evidence.
 - `conveyor.sh decide <card id> <option number> [--asked <time>]` answers a card that waits for your decision: its
   build session asked a question with 2 to 4 options, and `conveyor.sh foreman status` shows the card as "waits for your decision". The
   card's `decision` line in the card records holds the question and the options, in order from 1. The same build session

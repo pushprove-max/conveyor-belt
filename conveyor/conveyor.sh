@@ -173,7 +173,7 @@ cmd suite-plan testaction.sh 'suite-plan file <id> [--cards <n>[,<n>...]] [--edi
 cmd pattern-scan testaction.sh 'pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... | pattern-scan dismiss <id> <pattern id> --why <reason>'
 cmd cardissue testaction.sh 'cardissue <card id>'
 cmd cardyes testaction.sh 'cardyes <card id> <line>'
-cmd decide testaction.sh 'decide <card id> <decision | option number [--asked <time>]>'
+cmd decide testaction.sh 'decide <card id> <decision | option number [--asked <time>] | --accept-unmet D<n>[,...] [<reason>]>'
 cmd skip-tests testaction.sh 'skip-tests <card id> land|fix'
 cmd card testaction.sh 'card [--release <version>] <title> <body>'
 cmd mutate testaction.sh 'mutate <test file> | mutate ask <test file>...'

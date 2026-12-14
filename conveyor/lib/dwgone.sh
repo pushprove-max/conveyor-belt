@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The Done-when items the rule Mutation checks withdraws. Sourced by lib/donewhen.sh. The rule off (rules.mutwhen,
+# The Done-when items the owner or Mutation checks withdraws. Sourced by lib/donewhen.sh. The rule off (rules.mutwhen,
 # mutwhen(), lib/mutate.sh) withdraws each item that asks for a mutation target (mutitem(), lib/donewhen.sh) from the
 # briefs (withdrawnpart()) and from the Done-when check (DONEWHEN), which counts it as met with the reason "withdrawn:
 # the rule Mutation checks is off": no check runs to reach the target.
@@ -9,14 +9,27 @@
 # is never withdrawn, as the owner decided on it.
 # The named arguments of dwgone in DWGONE, which the caller makes local: off true when the rule Mutation checks
 # (mutwhen(), lib/mutate.sh) is off; false when the rule cannot be read, so nothing is withdrawn.
-dwgoneargs() { local o=false; [ "$(mutwhen 2>/dev/null)" != off ] || o=true; DWGONE=(--argjson off "$o" --arg h "${DECIDEHEAD:-}"); }
+dwgoneargs() { # [<issue json>], omitted for the mutation-only check before build
+  local o=false d='' b=''
+  [ "$(mutwhen 2>/dev/null)" != off ] || o=true
+  if [ $# != 0 ]; then
+    d=$(decidedpart "$1") || return 1
+    if [[ -n ${DECIDEHEAD:-} && $1 == *"$DECIDEHEAD"* ]]; then
+      b=$(jq -r '.body // ""' <<<"$1") || return 1
+      b=$(unfenced 0 "" "$b") || { echo "$b" >&2; return 1; }
+      b=$(awk -v h="$DECIDEHEAD" '$0 == h {keep=1; next} /^##? / {keep=0} keep' <<<"$b") || return 1
+    fi
+  fi
+  DWGONE=(--argjson off "$o" --arg h "${DECIDEHEAD:-}" --arg ap "${DECIDEAT:-}" --arg own "$b" --arg dec "$d")
+}
 # The part of a brief that lists the withdrawn items, after the issue's text (issuepart(), lib/session.sh: the build's
 # brief, and the review's, which is the same brief): nothing with none.
 WITHDRAWN='Withdrawn: the rule Mutation checks is off. Do not work on these and do not ask about them.'
 withdrawnpart() { # <issue json>
-  local -a DWGONE; dwgoneargs
-  jq -r "${DWGONE[@]}" --arg w "$WITHDRAWN" "$DWITEMS"'(.body // "") as $b | dwtexts as $t | [$t | dwgone($b)[] | $t[. - 1]]
-    | select(. != []) | "\n\n\($w)\n" + (map("- " + .) | join("\n"))' <<<"$1"
+  local -a DWGONE; dwgoneargs "$1" || return 1
+  jq -r "${DWGONE[@]}" --arg w "$WITHDRAWN" "$DWITEMS"'(.body // "") as $b | dwtexts as $t | ($t | dwaccepted($b)) as $a
+    | [[($t | dwgone($b) - $a), $w], [$a, "Withdrawn: accepted as not met by the owner."]]
+    | map(. as [$ns, $why] | select($ns != []) | "\n\n\($why)\n" + ([$ns[] | "- " + $t[. - 1]] | join("\n"))) | join("")' <<<"$1"
 }
 # Keep the reason for older closed slices that gonein() reads. New cards block in cardbuild().
 GONECLOSE='every Done-when item asks for a mutation result, and the rule Mutation checks is off'
