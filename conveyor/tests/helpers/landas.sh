@@ -28,7 +28,8 @@ la_land() { # <n> [<fix rounds>]
   for ((i = 0; i < ${2:-0}; i++)); do fx+="line c$1 $1 fix ok '{}' &&"$'\n'; done
   echo "$1" > "$R/f$1.txt"; git -C "$R" add -A; git -C "$R" commit -qm "card $1"; sha=$(git -C "$R" rev-parse HEAD)
   la_rec eval "l=\$(line c$1 $1 picked ok '{\"title\":\"T$1\"}' &&
-    line c$1 $1 build ok '{\"doneWhen\":{\"items\":2,\"met\":2,\"failed\":[]},\"doneLines\":[\"D1 met: t/a.test.sh case one\",\"D2 met: f$1.txt holds $1\"]}' &&
+    line c$1 $1 build ok '{\"doneWhen\":{\"items\":2,\"met\":2,\"failed\":[]},\"doneLines\":[\"D1 met: t/a.test.sh case one\",\"D2 met: f$1.txt holds $1\"],
+      \"doneWhenItems\":[{\"n\":1,\"text\":\"Check the test\",\"said\":\"D1 met: t/a.test.sh case one\"},{\"n\":2,\"text\":\"Check the file\",\"said\":\"D2 met: f$1.txt holds $1\"}]}' &&
     $fx line c$1 $1 test pass '{\"ended\":\"passed\",\"tests\":{\"passed\":4,\"failed\":0},\"ran\":[\"t/a.test.sh\"],\"why\":{\"t/a.test.sh\":[\"changed\"],\"t/b.test.sh\":[\"passed before with the same inputs\"]},\"ranCases\":{\"t/a.test.sh\":[\"one\",\"two\"]}}' &&
     line c$1 $1 test pass '{\"sec\":1,\"usage\":{\"input\":0,\"write\":0,\"write1h\":0,\"read\":0,\"output\":0},\"reused\":true}' &&
     line c$1 $1 test pass '{\"ended\":\"passed\",\"tests\":{\"passed\":0,\"failed\":0},\"ran\":[\"t/a.test.sh\",\"t/c.test.sh\"],\"ranCases\":{}}' &&

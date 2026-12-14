@@ -523,7 +523,8 @@ class CardRecord(Shape):
     contractWaived: AStr = ABSENT  # landed: the owner's reason to let it past the persisted-contract check (landone())
     zeroTests: Literal[True] = ABSENT  # landed: with no linked test after it went back once for one (lib/zerotests.sh)
     landedDiffers: Literal[True] = ABSENT  # landed: its change is not the one its hidden tests ran on (hiddenlanded(), lib/hidden.sh)
-    open: AStrs = ABSENT  # the unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh)
+    open: AStrs = ABSENT  # older cards that kept their issues open for unmet items
+    notes: AStrs = ABSENT  # Done-when items to report when pushed (lib/dwopen.sh)
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
     started: AStr = ABSENT

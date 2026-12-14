@@ -213,7 +213,9 @@ takes issues out of the list and leaves the others in their order.
 
 `conveyor.sh control land-as main|pr|default` sets Land as (`landAs` in the record; null, the default, is the pack's
 `push.landAs`; `default` clears it). With `pr`, the push sends main to `conveyor/landing` and keeps one pull request open from it into the
-default branch ([Land as](../docs/configuration.md#land-as)).
+default branch ([Land as](../docs/configuration.md#land-as)). GitHub reads `Closes #N` in the commit or pull request
+and closes the issue on push to the default branch or on merge. When Conveyor pushes a card, it lists any
+Done-when items that still need a check in an issue comment. They do not delay closure.
 
 `conveyor.sh control pr-merge button|release|idle|default` sets Merge PR (`prMerge` in the record; null, the default, is the
 pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merge PR](../docs/configuration.md#merge-pr)).

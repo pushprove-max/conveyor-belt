@@ -328,6 +328,16 @@ t_pushnow() {
   [ "$(ftpushes)" = 2 ] && [ $(($(wc -l < "$STUB/hookruns"))) = 2 ] || fail "push-now with nothing unpushed changed something: $(cat "$STUB/hookruns")"
 }
 
+# A deferred push of an older Refs commit must ask GitHub to close the issue as well as post the reminder.
+t_pushlegacyclose() {
+  setup "[$(issue 7 2026-01-01)]"
+  git -C "$R" commit --allow-empty -qm 'Refs #7' || fail "could not commit the legacy card"
+  landed 7 | jq -c --arg s "$(ftmain)" '.sha = $s | .open = ["D2: check after landing"]' >> "$ST/cards.jsonl"
+  fx_in 'push c0-7 7'
+  [ "$RC" = 0 ] && grep -qx 7 "$STUB/closed" && grep -qxF -- '- D2: check after landing' "$STUB/comments" \
+    || fail "push did not close #7 and report D2: $(cat "$STUB/closed" "$STUB/comments" "$T/$CASE/run.out" 2>&1)"
+}
+
 # Bugs this guards (issue 1078): while the pre-push hook ran (a whole suite, minutes), the snapshot said only that the
 # cards were pushing: no output and no elapsed time, so a slow push could not be told from a stuck one. The hook prints
 # a line and waits, then a runner's count and one more line and waits: the case reads health and the snapshot while the

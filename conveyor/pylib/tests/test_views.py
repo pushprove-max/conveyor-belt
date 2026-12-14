@@ -176,12 +176,11 @@ class Rows(unittest.TestCase):
         self.assertEqual([r["step"], r["stage"], r["x"]["at"]], got[0], "rows.jq's stage of the card after its land and fit lines")
 
     def test_landed_open_items_are_counted_on_the_row(self):
-        """Bug caught: a card row did not say how many Done-when items its landed line names unmet (open, lib/dwopen.sh),
-        so `foreman status` and the Board could not show its issue as landed, open for <n> item(s), apart from the issues
-        that wait for the owner. An empty or missing open list, or one on a closed line, counts none; two items count
-        two; and rows.jq gives the same as the view."""
+        """Bug caught: the Board must not count informational notes as items that keep an issue open.
+        Only the open list on an older landed line counts. rows.jq and the view must agree."""
         head = [line("picked", time="2026-11-01T06:00:00Z", title="t"), line("build", time="2026-11-01T06:01:00Z")]
         ends = {"two": (line("landed", time="2026-11-01T06:02:00Z", open=["a", "b"]), 2),
+                "notes": (line("landed", time="2026-11-01T06:02:00Z", notes=["D2: check after landing"]), None),
                 "empty": (line("landed", time="2026-11-01T06:02:00Z", open=[]), None),
                 "missing": (line("landed", time="2026-11-01T06:02:00Z"), None),
                 "closed": (line("closed", time="2026-11-01T06:02:00Z", open=["a"]), None)}

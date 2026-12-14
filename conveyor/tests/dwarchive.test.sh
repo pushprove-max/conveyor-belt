@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# Engine cases: the Done-when items a card lands with unmet (dwopen(), lib/dwopen.sh), which keep its issue open
-# (Refs in place of Closes, landone(), lib/claim.sh), for a card that carries the kept patch of a card whose lines went
-# to the archive. What must stay true: the check of the card whose patch it carries counts, wherever its lines are.
+# Engine cases: carry Done-when evidence across fixes and archived patches without blocking issue closure.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -15,8 +13,7 @@ dwline() { local x=${3:-null}; jq -cn --arg c "$1" --arg s "$2" --argjson x "$x"
 # Bug caught (self-heals): card A, blocked for the owner's yes with its fix line saying D2 not met, was shut, and the
 # archive run moved its lines to the archive, keeping its picked, blocked and closed lines in the ended list; retry
 # moved those to the retried file. Card c7, ready to land A's kept patch with no Done-when check of its own, read A's
-# lines from the ended list, the records and the retried file only, found no check, and landed with Closes #7. Its
-# landing (land(), landone() in lib/claim.sh) now commits Refs #7.
+# lines without the archive and lost D2. Reporting D2 must not suppress GitHub's closing line.
 t_dwarchiveretry() {
   ckpt ready_to_land
   local a=c20261101T000000-main-7 msg
@@ -28,11 +25,15 @@ t_dwarchiveretry() {
   } > "$STUB/a.lines"
   grep -E '"step":"(picked|blocked|closed)"' "$STUB/a.lines" >> "$ST/retried.jsonl"
   dwline c7 worktree '{"reason": "resumed from the kept patch of card '"$a"': the owner approved it"}' >> "$ST/cards.jsonl"
-  msg=$(jq -r .msg "$FXWT.ready") && [[ $msg == *$'\nCloses #7'* ]] || fail "c7's ready message has no Closes #7 line to keep open: $msg"
+  msg=$(jq -r .msg "$FXWT.ready") && [[ $msg == *$'\nCloses #7'* ]] || fail "c7's ready message has no Closes #7 line: $msg"
   fx_in 'mkdir -p "$ARCHIVE" && gzip -c "$STUB/a.lines" > "$ARCHIVE/cards-2026-11.jsonl.gz" || exit 4; land c7 7 "$FXWT" "$(jq -r .msg "$FXWT.ready")"'
   msg=$(git -C "$R" log -1 --format=%B main)
-  [ "$RC" = 0 ] && [[ $msg == *$'\nRefs #7'* && $msg != *'Closes #7'* ]] \
-    || fail "land c7 7, which carries the kept patch of archived card $a (D2 not met), did not commit Refs #7 in place of Closes #7 (exit $RC): $msg $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && grep -qx 'Closes #7' <<<"$msg" || fail "archived D2 blocked closure of #7: $msg $(cat "$T/$CASE/run.out")"
+  echo CLOSED > "$STUB/state.7"
+  fx_in 'push c7 7'
+  [ "$RC" = 0 ] && grep -qxF -- '- D2: second' "$STUB/comments" && ! grep -q 'stays open' "$STUB/comments" \
+    && grep -qx 7 "$STUB/state-viewed" && [ "$(st 'select(.card == "c7" and .step == "issue") | .result')" = ok ] \
+    || fail "push did not report archived D2 and check closure: $(cat "$STUB/comments" "$T/$CASE/run.out" 2>&1)"
 }
 
 # A fix that only reports D2 must keep D1 from build and the next fix must keep D2.

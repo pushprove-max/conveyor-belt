@@ -438,22 +438,18 @@ a confirmation, Conveyor blocks the card. The same confirmations must be present
 
 At landing, Conveyor counts an item as met if the build or a fix verified it, even if a later fix omitted it.
 A later report of `not met` or a failed check of the item's evidence cancels that result.
-If a card lands with an unmet item in its record, it does not close its issue.
-Its commit says `Refs #N` in place of `Closes #N`, and so does its
-part of the pull request with Land as `pr`, and the merge of that pull request does not close the issue. When the
-push sends it, Conveyor adds a comment to the issue that names each unmet item, and the issue stays open. On the
-card's timeline, its last line is `issue kept open`. When nothing else holds the issue, `conveyor.sh foreman status`
-and Held (not built) on the Board show it as "landed, open for <n> item(s)", apart from the issues that wait for you
-([Status and wakes](foreman.md#status-and-wakes)). A retry that lands a kept patch with no build uses the check of
-the card that the patch came from. If a commit trailer of such a card would close an issue on GitHub (`Fixes: #N`,
-for example), the card does not land, and its reason names that line.
+The commit and the landing pull request both say `Closes #N`. GitHub closes the issue when the push reaches the
+default branch or when you merge the pull request. If any items still need a check after landing, Conveyor lists
+them in a comment when it pushes the card. These items do not delay closure. If all items are met or the card has
+no Done-when check, Conveyor sends no such comment.
 
-With the rule Skip the Test step on, no Test step runs a card's tests. So an item that asks only that a test command of
-the pack passes does not keep the issue open. Such an item holds, after an optional label such as `Tests:`, one of the
+A retry that lands a kept patch without a build uses the check from the card that supplied the patch.
+
+With the rule Skip the Test step on, Conveyor counts an item as met if it asks only that a test command of
+the pack passes. Such an item holds, after an optional label such as `Tests:`, one of the
 pack's `test.changed`, `test.command` or `test.checkCommand` in code marks, then `passes`, `pass` or `passes cleanly`,
-and nothing more. When the card's Test step was skipped by that rule, Conveyor counts the item as met. When no other
-item is unmet, the issue closes as usual, and a comment on it names the item with `not run by the engine (the rule
-Skip the Test step is on)`. Any other unmet item still keeps the issue open. With the rule on, a card session judges
+and nothing more. When the rule skips the card's Test step and no other item is unmet, a comment names the item
+with `not run by the engine (the rule Skip the Test step is on)`. With the rule on, a card session judges
 an item that adds one more clause to such a command on that clause alone, and its `D<n>` line decides the item. An
 item that names a test file of its own is judged on that line too. With the rule off, a test-command item needs that
 line to say it is met, as before.

@@ -1082,9 +1082,7 @@ them; otherwise it has `unread`, with the reason. The Board counts a priced call
   issue becomes their umbrella: Conveyor holds it and does not build it. The slices become its GitHub sub-issues, and
   Conveyor adds a comment that names the slice for each Done-when item. Held on the Board names its slices. Conveyor
   closes the issue when each of its slices is closed or landed ([Issues](commands.md#issues)). An issue split before its slices
-  were sub-issues closes when the last slice lands, or closes because main already does what it asks. A slice that
-  landed with Done-when items not met (`Refs #N`) is not done until a later card of it lands with all of them met,
-  or until you close its issue.
+  were sub-issues closes when the last slice lands, or closes because main already does what it asks.
   If the issue gets a `Depends on:` line while its slices are filed, Conveyor gives the card back to the queue and
   does not record the split. The slices it filed, issues or cards with no GitHub issue, wait until the next card of the issue, which the loop picks when
   the issue no longer waits, records the split. When the judge was asked, its usage is on a `judge` line of the card. Conveyor files
@@ -2155,17 +2153,16 @@ Land as sets where the push sends the cards that landed. Either way, each card l
 order, and each next card builds on the last.
 
 - `main`: the push sends main to the default branch of the remote (`remote` and `defaultBranch` in the pack). Each
-  card's `Closes #N` line closes its issue when the push reaches the remote. A card that lands with Done-when items
-  not met has `Refs #N` instead, and its issue stays open (see [Build](cards.md#build)).
+  card's `Closes #N` line closes its issue when the push reaches the remote (see [Build](cards.md#build)).
 - `pr`: the push sends main to the branch `conveyor/landing` and keeps one pull request open from it into the
   default branch. The first push opens the pull request, and so does the first push after you merge it. Each later
   push updates it. Conveyor never pushes the default branch, except that a release pushes its commits and tag. The
-  issues close when you merge the pull request, except the issue of a card that landed with Done-when items not met.
+  issues close when you merge the pull request.
   Before each push, Conveyor fetches the default branch of the remote. If that fetch fails, nothing is pushed, and
   the push says why. Otherwise a new pull request could list cards that a pull request you merged already holds.
 
 At each push, Conveyor writes the pull request's body again. It lists every card in it, in the order they landed: the
-`Closes #N` line (`Refs #N` for a card that landed with Done-when items not met), the title, the card id, its
+`Closes #N` line, the title, the card id, its
 Done-when check (how many items are met, and each `D<n>` line of the reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
 In the title and the `D<n>` lines, an issue after a closing word shows without its `#`: `Fixes #7` shows as
 `Fixes issue 7`. The merge then closes only the issues of the `Closes #N` lines.

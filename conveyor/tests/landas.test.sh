@@ -46,6 +46,7 @@ t_landpr() {
   [ "$(cat "$STUB"/pr.* | jq -sc 'map([.number, .head, .base, .state])')" = '[[7,"conveyor/landing","main","OPEN"]]' ] || fail "not one pull request from conveyor/landing: $(cat "$STUB"/pr.* 2>/dev/null)"
   body=$(jq -r .body "$STUB/pr.7")
   [ "$(grep -o '^Closes #[0-9]*' <<<"$body" | paste -sd ' ')" = 'Closes #1 Closes #2' ] || fail "the body does not close both issues, in landing order: $body"
+  [ ! -s "$STUB/comments" ] || fail "fully met cards got a Done-when comment: $(cat "$STUB/comments")"
   want=$(printf '%s\n' '## #2 T2' '' 'Closes #2' '- Card: `c2`' '- Done when: 2 of 2 met' '  - D1 met: t/a.test.sh case one' '  - D2 met: f2.txt holds 2' \
     '- Fix rounds: 2' '- Tests: passed, 2 passed, 0 failed' '  - `t/a.test.sh`: one, two' '  - `t/c.test.sh`: three')
   [ "$(awk '/^## / {p = ($0 == "## #2 T2")} p && NF' <<<"$body")" = "$(grep . <<<"$want")" ] || fail "card 2's part of the body is not its Done-when lines, its fix rounds and the tests it ran: $body"
@@ -88,13 +89,17 @@ t_landprnoclose() {
   echo 9 > "$R/f9.txt"; git -C "$R" add -A; git -C "$R" commit -qm 'card 9'; sha=$(git -C "$R" rev-parse HEAD)
   la_rec eval "l=\$(line c9 9 picked ok '{\"title\":\"Fixes #8 in the cart\"}' &&
     line c9 9 build ok '{\"doneWhen\":{\"items\":2,\"met\":1,\"failed\":[\"D2: closes o/r#6\"]},\"doneLines\":[\"D1 met: f9.txt holds 9\",\"D2 not met: Fixes #7\"]}' &&
-    line c9 9 landed ok '{\"sha\":\"$sha\",\"product\":false}') && locked append \"\$l\"" || fail "card 9's lines could not be written"
+    line c9 9 landed ok '{\"sha\":\"$sha\",\"product\":false,\"open\":[\"D2: closes o/r#6\"]}') && locked append \"\$l\"" || fail "card 9's lines could not be written"
   la_eng push c9 9 || fail "the push failed"
   body=$(cat "$STUB"/pr.* | jq -r .body)
   [ "$(grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b:?\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' <<<"$body" | paste -sd ' ')" = 'Closes #9' ] \
     || fail "the body has a closing reference other than card 9's own Closes #9: $body"
   grep -qxF '## #9 Fixes issue 8 in the cart' <<<"$body" && grep -qxF '  - D2 not met: Fixes issue 7' <<<"$body" && grep -qxF '  - not met: D2: closes issue o/r 6' <<<"$body" \
     || fail "the body does not keep the card's title, D<n> line and unmet item with their issues named without the #: $body"
+  # An older landed line with open items must not suppress the closing line or the merge fallback.
+  grep -qxF -- '- D2: closes o/r#6' "$STUB/comments" || fail "the PR push lost the reminder for #9"
+  echo OPEN > "$STUB/state.9"
+  la_nofull pr merge && grep -qx 9 "$STUB/closed" || fail "D2 prevented closure of #9 after merge"
 }
 # Bug it catches: no `default` for `control land-as` and `control pr-merge`, so the Board's setup saved the pack's
 # value as a fixed setting and a later change to push.landAs or push.prMerge did not take effect; a word not listed is refused.
