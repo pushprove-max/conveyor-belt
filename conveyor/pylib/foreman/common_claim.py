@@ -5,7 +5,7 @@ names: the launcher file (launcher), the wait for the session's start (await_sta
 markdrop). launcher and await_start (lib.sh) and the marks (marks.sh) keep a bash twin, which says why, for the bash
 files that call them (commands/auto.sh, waiter.sh); the rest are here alone. The globals are common.py's (common.init).
 former: one line per session that lost the role: "<id>" after a takeover or "<id> off" after off, then
-"<id> told". Only a claim takes a session off it, so a former Foreman never takes the role back by a resume."""
+"<id> warned" when eligible to reclaim on a prompt, otherwise "<id> told". Only a claim removes the line."""
 import fcntl
 import os
 import re
@@ -178,7 +178,8 @@ def forget(sid):
 def told(sid):
     """Marks the session told, on former, that it lost the role; 0 once written."""
     f = common.FD + "/former"
-    return 0 if _rewrite(f, [sid + " told" if x in (sid, sid + " off") else x for x in _lines(f)]) else 1
+    notices = {sid: sid + (" told" if common.terminal(sid) else " warned"), sid + " off": sid + " told"}
+    return 0 if _rewrite(f, [notices.get(x, x) for x in _lines(f)]) else 1
 
 
 def markfile(sid):
@@ -333,7 +334,7 @@ def _remark(sid):
     return True
 
 
-def claim_(sid, observed=None, terminal=False):
+def claim_(sid, observed=None, terminal=False, *, waiter_locked=False):
     """The claim (under claim.lock): the mark moves to sid (empty: the role off); the session that held it goes on
     former, and its waiter is stopped now, so its watchers exit before the new Foreman's waiter starts: two Foremen
     never run the same watchers. A claim by the session that holds the role replaces its Stop hook's waiter
@@ -356,17 +357,17 @@ def claim_(sid, observed=None, terminal=False):
             Path(common.FD, "client.json").unlink(missing_ok=True)
         except OSError:
             return 1
-    return _handoff(sid, terminal)
+    return _handoff(sid, terminal, waiter_locked)
 
 
-def _handoff(sid, terminal):
+def _handoff(sid, terminal, waiter_locked):
     transfer = terminal or common.terminal(common.marked())
     if not _remark(sid):
         return 1
     # The Claude process of the session just marked, so a /clear in it keeps the role (start.py cleared_).
     if not claude_rec(terminal):
         return 1
-    if _waiter_stop(sid):
+    if not waiter_locked and _waiter_stop(sid):
         return 1
     if transfer:
         from . import delivery, step

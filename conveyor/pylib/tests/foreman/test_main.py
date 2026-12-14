@@ -4,6 +4,7 @@ issue 2771), launch's MCP flags (McpConfig, issue 3133), and the subagents' mode
 characters) at each step that needed one section of it, and each read stayed in its context. Each case calls
 main.procedures on the plugin's own procedures.md, with stdout and stderr caught, and puts them back. Run by
 conveyor/unit/unit.sh when pylib/foreman/main.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+import fcntl
 import io
 import json
 import os
@@ -21,6 +22,13 @@ PROC = os.path.join(common.FHERE, "procedures.md")
 
 
 class Words(Base):
+    def assert_prompt_notice(self, say, first, second):
+        say.assert_called_once()
+        notice = say.call_args.args[0]["hookSpecificOutput"]
+        self.assertEqual(notice["hookEventName"], "UserPromptSubmit")
+        self.assertIn(first, notice["additionalContext"])
+        self.assertIn(second, notice["additionalContext"])
+
     def test_live_successor(self):
         """A displaced Foreman used to keep working silently until it restarted."""
         os.environ.update(XDG_STATE_HOME=self.t, CLAUDE_CONFIG_DIR=self.t)
@@ -39,11 +47,7 @@ class Words(Base):
         with mock.patch.object(start, "inmain", return_value=True), mock.patch.object(run, "say") as say, \
                 mock.patch.multiple(run, SID="old", WORDS=True), mock.patch.object(common_claim, "_waiter_stop") as stop:
             self.assertEqual(start.words(), 0)
-            say.assert_called_once()
-            notice = say.call_args.args[0]["hookSpecificOutput"]
-            self.assertEqual(notice["hookEventName"], "UserPromptSubmit")
-            self.assertIn("no longer", notice["additionalContext"])
-            self.assertIn("live session successor", notice["additionalContext"])
+            self.assert_prompt_notice(say, "no longer", "live session successor")
             for run.SID in ("old", "off", "ordinary"):
                 self.assertEqual(start.words(), 0)
             say.assert_called_once()
@@ -57,6 +61,29 @@ class Words(Base):
             stop.assert_not_called()
         self.assertEqual(common.marked(), "successor")
         self.assertEqual(waiter.read_text(), record)
+
+        # A warning used to leave the old Foreman without watchers after the successor exited.
+        (sessions / f"{pid}.json").unlink()
+        os.environ.update(HOME=self.t, CONVEYOR_MAIN=common.CONVEYOR_MAIN, CONVEYOR_FOREMAN_DIR=common.FD,
+                          CONVEYOR_FOREMAN_SESSION_PID=str(pid))
+        self.addCleanup(common_claim._waiter_stop, "")
+        with mock.patch.object(start, "inmain", return_value=True), mock.patch.object(run, "say") as say, \
+                mock.patch.multiple(run, SID="old", WORDS=True):
+            self.assertEqual(start.words(), 0)  # The session PID still lives without a waiter.
+            waiter.write_text("99999999 - 99999999 successor\n")
+            with Path(common.FD, "waiter.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertEqual(start.words(), 0)
+            for run.SID in ("off", "ordinary"):
+                self.assertEqual(start.words(), 0)
+            say.assert_not_called()
+            self.assertEqual(common.marked(), "successor")
+            run.SID = "old"
+            self.assertEqual(start.words(), 0)
+            self.assertEqual(common.marked(), "old")
+            self.assertTrue(start.running("old"))
+            self.assertFalse(common_claim._free(common.FD + "/waiter.lock", 0))
+            self.assert_prompt_notice(say, "ended session successor", "watchers restarted")
 
 
 class Procedures(unittest.TestCase):

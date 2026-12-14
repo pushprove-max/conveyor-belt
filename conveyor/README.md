@@ -3911,8 +3911,10 @@ project on the machine: it is a view, not a Foreman.
 `/conveyor-belt:foreman` in another session of the same project moves the role there, and the first session's
 watchers stop. A Foreman in another project keeps its role. When you next send a message in the first session,
 Conveyor tells you once which live session holds the role. If you restart the first session before then, Conveyor
-tells you at startup that it lost the role. `/conveyor-belt:foreman off` ends the role. The session shows you
-that change at its next start.
+tells you at startup that it lost the role. Once the other session and its waiter have ended, your next message
+in the first session gives it the role back. Conveyor restarts the watchers and tells you which session ended.
+`/conveyor-belt:foreman off` ends the role. The session shows you that change at its next start. A message in
+that session does not give it the role back.
 
 Linked projects, whose work drives each other (say a product whose workflow drives the development of a tool it
 uses), may share one Foreman: list their record names together in the host file's `foreman.groups`, for example

@@ -38,8 +38,9 @@ claim <session id> [observed holder] (the picker checks its answer against that 
 words (UserPromptSubmit): the owner asks for the role in words, a prompt that is only "start your role" or "you are
   the Foreman" (any case, a closing . or !): in a session in a project's main checkout (one with a pack,
   .conveyor/project.json; never a worktree, as a card's), it claims the role as claim does, and tells the session to
-  reply with the claim's first line (and its line on a prompt cache time other than 1h). Any other prompt, or the
-  words anywhere else, claims nothing; but the first other prompt of a Foreman session that start did not name (one
+  reply with the claim's first line (and its line on a prompt cache time other than 1h). Other prompts in the main
+  checkout warn a displaced Foreman once about a live holder or reclaim after the holder and its waiter end.
+  The first other prompt of a Foreman session that start did not name (one
   that took the role by claim, a Bash command) names it "<project> - foreman" (sessionTitle, see start.title), once.
 start (SessionStart): in the launcher's session (CONVEYOR_FOREMAN=1), at its first start, fresh or resumed, first
   asks before replacing a live holder, otherwise marks it the Foreman. A resumed session given a new id whose
