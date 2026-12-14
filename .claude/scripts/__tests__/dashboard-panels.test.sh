@@ -47,6 +47,14 @@ q '.panels.needs.data | [.autopilot, .cards.blocked[0].triage, .entries.blocked[
    .engines[0].triage.diag, .testRules[0].triage.diag, .prices[0].triage.diag]' \
   '[{"on":false,"standing":["first-test-retry"]},{"safe":false},{"safe":false},"update","cap","price"]' "Needs You lost snapshot data"
 
+# A push must not offer another repo's PR, or a shut follow-up a direct dependency's remove action.
+parts '{"limit": null}' "$(snap '{"health":{"landingPr":{"number":12}}}')" \
+  "$(snap '{"health":{"landingPr":{"number":416,"url":"https://example.com/pull/416"}},
+    "needsYou":{"blocked":[{"card":"b","push":true}],
+      "shutDeps":[{"issue":422,"dependency":409,"direct":true},{"issue":422,"dependency":410,"direct":false}]}}')"
+q '.panels.needs.data | [(.cards.blocked[] | [.repo,.landingPr]), (.entries.shutDeps[] | [.issue,.dependency,.direct])]' \
+  '[["p1",{"number":416,"url":"https://example.com/pull/416"}],[422,409,true],[422,410,false]]' "Wrong push or dependency target"
+
 # Publishing must keep each Conveyor's guard windows even when another snapshot has none.
 parts '{"limit": null}' "$(snap)" "$(snap '{"metrics":{"guardWindows":[{"holds":2}]}}')"
 q '[.panels.metrics.data.records[].guardWindows]' '[[],[{"holds":2}]]' "guard windows lost or assigned to the wrong Conveyor"

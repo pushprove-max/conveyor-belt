@@ -484,6 +484,17 @@ class Record(unittest.TestCase):
         self.assertEqual([x.get("landed") for x in r["pushedCards"]],
                          [{"card": "p7", "issue": 7, "title": "p7", "step": "landed", "time": "2026-11-10T04:00:00Z", "sha": "abc"}])
 
+    def test_shut_dep_direct_and_followup(self):
+        """The Board can remove #80 from #81's Depends on line, but #82 waits for it through #79."""
+        runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you")]
+        cs, ws = metrics.cardruns(runs, snapfix.NOW, [], 60, "needs yes:")
+        i = inputs(cs, ws)
+        i["iss"].extend([{"number": 81, "labels": [], "body": "Depends on: #80"},
+                         {"number": 82, "labels": [], "body": "Depends on: #79"}])
+        i["q"]["waiting"] = [{"issue": n, "waitsFor": [80]} for n in (81, 82)]
+        rows = snapmain.out(i)["needsYou"]["shutDeps"]
+        self.assertEqual([(x["issue"], x["dependency"], x["direct"]) for x in rows], [(81, 80, True), (82, 80, False)])
+
     def test_shut_dep_parent_with_released_part_waiting(self):
         """#81 waits for parent #80, whose card the owner shut; #82, the only open part of #80, is released and waits
         for #84. Bug caught: while #84 builds, #82 will be picked once #84 lands and the loop closes #80 after it, but
