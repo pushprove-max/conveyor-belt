@@ -8,11 +8,13 @@ A line may carry a part "cause not checked: <text>" before its card and evidence
 refused for [likely]: a clause that holds it outside that part is noted moved into the part (plug_cause), with the
 clauses before it that it goes on (one with no subject, "is stale", or a hedge word, "maybe", takes the clause before
 it), so the marker is never lost and the report shows the text as a cause that was not checked."""
+import json
 import os
 import re
 import shutil
 import time
 
+from ..snapshot.facts import writeatomic
 from . import common
 
 PLUG = r"^[\s*_>-]*plugin problem \(for the conveyor-belt repo\):[\s*_]*"
@@ -223,6 +225,42 @@ class Notes:
 
     def __init__(self):
         self.path, self.fd, self.tried, self.home = common.FD + "/plugin-bugs.md", None, False, None
+        self.tracking = common.FD + "/plugin-bugs-turn.json"
+
+    def clear_turn(self):
+        try:
+            os.unlink(self.tracking)
+        except FileNotFoundError:
+            pass
+
+    def track(self, uuid, written, filed):
+        """Keep the exact lines until the stop passes. A rewrite can change every word."""
+        try:
+            with open(self.tracking, encoding="utf-8") as f:
+                previous = json.load(f)
+        except FileNotFoundError:
+            pass
+        else:
+            if not (isinstance(previous, dict) and isinstance(previous.get("uuid"), str)
+                    and isinstance(previous.get("notes"), list)
+                    and all(isinstance(line, str) and line.startswith("- ") for line in previous["notes"])):
+                raise ValueError(f"Invalid notes in {self.tracking}")
+            if previous["uuid"] != uuid:
+                self.clear_turn()
+            elif filed and filed + len(written) < len(previous["notes"]):
+                # A partial filing can identify only the notes already matched by drop and put.
+                self.clear_turn()
+            elif written or filed:
+                # Keep a repeated line even if both stops have the same timestamp.
+                stale = set(previous["notes"]).difference(written)
+                old = common._read(self.path, whole=True)
+                new = "\n".join(line for line in old.split("\n") if line not in stale)
+                if new != old:
+                    self._replace(new)
+                if not written:
+                    self.clear_turn()
+        if written and not writeatomic(self.tracking, json.dumps({"uuid": uuid, "notes": written})):
+            raise OSError(f"Cannot write {self.tracking}")
 
     def lock(self):
         if self.tried:
@@ -285,23 +323,22 @@ class Notes:
             if saved and not FILED.search(saved) and (same_problem(saved, seen) or same_problem(seen, saved)):
                 lines[i] = note
                 self._replace("\n".join(lines))
-                return
-        try:
-            os.makedirs(common.FD, exist_ok=True)
-            with open(self.path, "a", encoding="utf-8", errors="surrogateescape") as f:
-                if old and not old.endswith("\n"):
-                    f.write("\n")
-                f.write(("" if old else NOTE_HEAD) + note + "\n")
-        except OSError:
-            pass
+                return note
+        os.makedirs(common.FD, exist_ok=True)
+        with open(self.path, "a", encoding="utf-8", errors="surrogateescape") as f:
+            if old and not old.endswith("\n"):
+                f.write("\n")
+            f.write(("" if old else NOTE_HEAD) + note + "\n")
+        return note
 
 
-def note_lines(reply, notes):
+def note_lines(reply, notes, uuid=None):
     """Notes each plugin-problem line of the reply that names no issue it was filed as, and returns those lines. A line
     that holds "filed as #<n>", with any words after the number, names the issue it was filed as: it is not noted, and
     it removes its unfiled note (Notes.drop). An issue number is 1 or more: "filed as #0" names no issue, so that line
     is noted without it, as unfiled."""
-    unfiled = []
+    unfiled, written = [], []
+    filed = 0
     for line in reply.split("\n"):
         m = re.match(PLUG, line, re.IGNORECASE)
         seen = line[m.end():].rstrip() if m and re.search(PLUG + r"\S", line, re.IGNORECASE) else ""
@@ -316,6 +353,7 @@ def note_lines(reply, notes):
         if FILED.search(sfx):
             # A filed line needs no filing, so it is not noted (#2693): /units counts only the notes left.
             notes.drop(seen[:len(seen) - len(sfx)], base)
+            filed += 1
             continue
         if not body:
             # A line whose only text is an end that names no issue ("filed as #0 (x)") has no problem to note, but it
@@ -323,5 +361,7 @@ def note_lines(reply, notes):
             unfiled.append(sfx)
             continue
         unfiled.append(body)
-        notes.put(body, base)
+        written.append(notes.put(body, base))
+    if uuid is not None:
+        notes.track(uuid, written, filed)
     return unfiled

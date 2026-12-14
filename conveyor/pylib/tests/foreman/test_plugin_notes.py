@@ -36,6 +36,11 @@ class Notes(unittest.TestCase):
         with open(self.t + "/plugin-bugs.md", encoding="utf-8") as f:
             return f.read()
 
+    def test_reworded_filing_does_not_leave_the_refused_note_unfiled(self):
+        plugin_notes.note_lines(LINE + "watch hangs", self.notes, "u1")
+        plugin_notes.note_lines(LINE + "idle timer never fires, filed as #5", self.notes, "u1")
+        self.assertEqual(self.text(), plugin_notes.NOTE_HEAD)
+
     def test_identical_reports_on_different_cards_do_not_hide_each_other(self):
         cards = ["c20260101T000000-x", "c20260101T000000-y"]
         for card in cards:
