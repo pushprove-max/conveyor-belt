@@ -1030,7 +1030,10 @@ it stays first in the line and also starts the part. The other parts stay where 
 part on its own line, as `Cause (not checked): <text>`.
 
 Each such problem also goes into `plugin-bugs.md` in the Foreman's folder, one line each: the time, the card, what the
-Foreman saw and the evidence path. A line with `filed as #<n>` does not go into the file. It removes the line of
+Foreman saw and the evidence path. If the Foreman reports the same problem on the same card again, the new note
+replaces the unfiled note in its place. A note on another card stays, even if it uses the same words.
+
+A line with `filed as #<n>` does not go into the file. It removes the line of
 the same card and the same command or step (the text before the first comma), and an older line of that problem that
 already has an issue number. It also removes an older line that has the command after `cause not checked:` and
 starts with another part of the filed line, such as `exits with status 1, it should pass, cause not checked: setup

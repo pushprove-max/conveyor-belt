@@ -36,6 +36,38 @@ class Notes(unittest.TestCase):
         with open(self.t + "/plugin-bugs.md", encoding="utf-8") as f:
             return f.read()
 
+    def test_identical_reports_on_different_cards_do_not_hide_each_other(self):
+        cards = ["c20260101T000000-x", "c20260101T000000-y"]
+        for card in cards:
+            self.notes.put("setup fails", f"setup fails, card {card}")
+        self.assertEqual([x.split(" · ")[1] for x in self.text().splitlines() if x.startswith("- ")],
+                         [f"card {card}" for card in cards])
+
+    def test_longer_and_shorter_rewrites_replace_in_place_and_keep_other_turns(self):
+        tail = "cause not checked: stale cache, card -"
+        short = f"setup fails, {tail}"
+        other = "build fails, card -"
+        plugin_notes.note_lines(LINE + short, self.notes)
+        plugin_notes.note_lines(LINE + other, self.notes)
+        for report in (f"setup fails, exits early, {tail}", short):
+            plugin_notes.note_lines(LINE + report, self.notes)
+            self.assertEqual([x.split(" · ")[2] for x in self.text().splitlines() if x.startswith("- ")],
+                             [report, other])
+
+    def test_rewrite_leaves_filed_note_and_replaces_private_file_atomically(self):
+        filed = "- earlier · card - · setup fails, filed as #5 · evidence: -"
+        with open(self.notes.path, "w", encoding="utf-8") as f:
+            f.write(filed)
+        os.chmod(self.notes.path, 0o600)
+        plugin_notes.note_lines(LINE + "setup fails, old result", self.notes)
+        with open(self.notes.path, encoding="utf-8") as before:
+            plugin_notes.note_lines(LINE + "setup fails, new result, evidence ~/new.log", self.notes)
+            self.assertIn("old result", before.read())
+        self.assertEqual(os.stat(self.notes.path).st_mode & 0o777, 0o600)
+        first, second = self.text().splitlines()
+        self.assertEqual(first, filed)
+        self.assertIn("new result, evidence ~/new.log · evidence: ~/new.log", second)
+
     def test_evidence_is_the_log_not_the_commands_path(self):
         # Bug caught: the note took the first path of the line, the one in its command (conveyor/conveyor.sh), as its
         # evidence in place of the log the Foreman read (~/cards/x.log), with the command tagged [likely] or not.

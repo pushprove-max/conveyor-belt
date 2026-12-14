@@ -188,6 +188,17 @@ def cause_at(cs):
     return next((i for i, c in enumerate(cs) if c.lower().startswith("cause not checked:")), len(cs))
 
 
+def note_on_card(line, card):
+    """The problem text of a saved note on this card, or None."""
+    if line.startswith("- "):
+        rest = line.partition(" · card ")[2]
+        saved, _, text = rest.partition(" · ")
+        what, evidence, _ = text.rpartition(" · evidence: ")
+        if evidence and saved == card:
+            return what
+    return None
+
+
 def unnote(notes, card, what):
     """The notes' text without each note that has the card (- for none) and the command or step (command_of) of a
     filed line, WHAT (its text without [likely] and the "filed as" end): that line says the problem is filed. A note
@@ -197,15 +208,9 @@ def unnote(notes, card, what):
     note is removed."""
     lines, kept = notes.split("\n"), []
     for x in lines:
-        i = x.find(" · card ")
-        if x.startswith("- ") and i >= 0:
-            r = x[i + len(" · card "):]
-            j = r.find(" · ")
-            t = r[j + len(" · "):] if j >= 0 else ""
-            e = t.rfind(" · evidence: ")
-            if j >= 0 and e >= 0 and r[:j] == card and same_problem(t[:e], what):
-                continue
-        kept.append(x)
+        saved = note_on_card(x, card)
+        if saved is None or not same_problem(saved, what):
+            kept.append(x)
     return None if len(kept) == len(lines) else "\n".join(kept)
 
 
@@ -252,29 +257,41 @@ class Notes:
         if new is None:
             return
         try:
-            with open(self.path + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
-                f.write(new)
-            shutil.copymode(self.path, self.path + ".new")
-            os.replace(self.path + ".new", self.path)
+            self._replace(new)
         except OSError:
             pass
+
+    def _replace(self, new):
+        with open(self.path + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(new)
+        shutil.copymode(self.path, self.path + ".new")
+        os.replace(self.path + ".new", self.path)
 
     def put(self, seen, base):
         """Notes the line once: a reply that says it again (after a refusal) adds no second note. Its evidence is the
         path its own evidence field names; with none ("evidence -"), the first path after the line's first clause (its
         command: a path there is the program it ran, not what the Foreman read), else the command's own."""
         old = common._read(self.path, whole=True)
-        if f" · {seen} · evidence: " in old:
-            return
+        card = card_of(base) or "-"
         m = EVIDFIELD.search(base)
         m = m and EVIDENCE.fullmatch(m.group(1)) or EVIDENCE.search((re.split(r"[,;] ", base, maxsplit=1) + [""])[1]) \
             or EVIDENCE.search(base)
         ev = (m.group(0) if m else "").removesuffix(".")
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        note = f"- {stamp} · card {card} · {seen} · evidence: {ev or '-'}"
+        lines = old.split("\n")
+        for i, line in enumerate(lines):
+            saved = note_on_card(line, card)
+            if saved and not FILED.search(saved) and (same_problem(saved, seen) or same_problem(seen, saved)):
+                lines[i] = note
+                self._replace("\n".join(lines))
+                return
         try:
             os.makedirs(common.FD, exist_ok=True)
             with open(self.path, "a", encoding="utf-8", errors="surrogateescape") as f:
-                f.write(("" if old else NOTE_HEAD) + f"- {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} · card "
-                        f"{card_of(base) or '-'} · {seen} · evidence: {ev or '-'}\n")
+                if old and not old.endswith("\n"):
+                    f.write("\n")
+                f.write(("" if old else NOTE_HEAD) + note + "\n")
         except OSError:
             pass
 
