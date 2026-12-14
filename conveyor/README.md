@@ -494,7 +494,7 @@ line does not name. That card goes in the queue, or is filed held with its `Cost
 names a pipeline file. A P2 or P3 goes on the self-heals list. A card whose issue is a follow-up also puts an
 outside finding on the self-heals list when it is of level P2 or P3. Below the cap, an outside finding that names a
 pipeline file also goes on the self-heals list as a real bug (kind harm), with no follow-up, unless the standing kind
-`review-followup` lets it through, or it is a finding of a release fix card or one that review-land files (docs/cards.md,
+`review-followup` lets it through, or it is a finding of a release fix card (docs/cards.md,
 Declined findings and follow-ups). For each other
 outside finding, the card's filed line names its follow-up
 (`outside`), and the Board shows it under the review as "Filed as a follow-up" with that issue. The findings of a
@@ -3446,9 +3446,10 @@ a diff. A stop for the owner's yes to a lint policy change comes after that revi
 that reads only files that main changed with no conflict keeps its pass. When the merge is in doubt, or a fix session
 then changes a file that the fast resolver did not merge, the tests run as before. When the answer does not count, or the call fails, the session below fits the card, as before.
 Only when the merge leaves a conflict that the fast resolver does not fit (an earlier landing changed the same lines,
-of a documentation file too), or does not leave the card's change, does one session bring it onto main, and it is reviewed again; unless the clash is in
-documentation files (`*.md`) alone (a README: the change outside them still merges onto main) and that session left the
-change outside them as it was reviewed: then its review and, when they passed on that change, its tests stand.
+of a documentation file too), or does not leave the card's change, does one session bring it onto main.
+Conveyor reviews the rebuilt change again. One exception applies when only Markdown files (`*.md`) conflicted,
+the rest of the patch stayed the same and the merge is free of doubt. Then a test pass can stand. The previous
+review can stand only if the Markdown files also match both main and the reviewed change.
 Then the landing gate (lint, persisted-contract and push checks) and its product checks run on the
 new change before it lands, after the check that each merged file parses (below). The push checks run once there. Landing is one card at a time (below).
 
@@ -3491,7 +3492,7 @@ checks and tests ran (while it was away, during its tests or before its landing)
 then. When it applies there unchanged, or merges there three-way with no conflict (the same added and removed lines;
 only the lines around them moved), its product checks run again and it lands on the tests it already passed. This is
 also true when the cards that landed since use a test file that its change also uses. A change a session had to rework
-to fit is reviewed and tested again (not one it changed only in the documentation files that conflicted), and one
+to fit is reviewed and tested again. A change confined to the Markdown files that conflicted can keep its test pass. A card
 whose test files were merged keeping both sides is tested again. If the change no longer applies to main, it is fitted onto main as before.
 Two changes that each passed alone can fail together. The card's tests do not run again to find this. The failure shows
 on main, as main red, and the main-red fix card fixes it.

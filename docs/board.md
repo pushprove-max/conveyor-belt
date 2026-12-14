@@ -2699,9 +2699,9 @@ issue number, as a link, and the issue title.
   it). The card goes back to Build. While it builds again, the Build step shows "Build: rebuilding after a conflict"
   in the warning colour, with the mark ↩. The Card Inspector shows the chip "Back to Build" and a chip with the reason:
   the files that conflict and the issue or card that changed them on `main`, such as "Conflict in a.txt with #5". When the records do not name the files, the reason is "The change conflicts with main". The timeline has a
-  **Back to Build** row with the same reason. After the new build, the review runs again. When the new build changes
-  only documentation (`*.md` files) and the rest of the change is the one the last review read, that review stays and
-  no new review runs.
+  **Back to Build** row with the same reason. Conveyor reviews the new build again. The previous review can
+  stand only if the conflicts were all in Markdown files (`*.md`), those files match both main and the reviewed
+  change, the rest of the patch stayed the same and the merge is free of doubt.
 - Each lint check shows in the card's steps as **lint**, closed under its bar, on one line: "5 lint commands · 3 pass
   · 2 with no file or no finding of this change". Open it to see a row for each command: a short name (the
   script's file name, such as `lint-shell.sh`; the size check as "Size, limit <n> lines", with the limit of that
@@ -3658,7 +3658,7 @@ The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm
 whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next turn. Conveyor
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
-comes here and gets no follow-up card, except a finding of a release fix card or one that review-land files ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
+comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
 With no entry, the tab says what the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N

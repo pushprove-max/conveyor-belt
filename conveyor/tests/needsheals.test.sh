@@ -81,6 +81,7 @@ t_reviewretryhow() {
   local out
   out=$(loop auto standing review-retry how 2>&1) || fail "auto standing review-retry how failed: $out"
   [[ $out == *'failed retry'* ]] || fail "auto standing review-retry how printed no rule: $out"
+  [[ $out != *'the engine lands it instead'* ]] || fail "review-retry promises to land a second block: $out"
   [[ $out != *'auto act review-retry`'* ]] || fail "the review-retry rule names an auto act command that auto refuses: $out"
 }
 
@@ -125,13 +126,10 @@ t_yesapprovelimit() {
     || fail "the approval did not say that GitHub's limit refused the read of #7: $(cat "$T/$CASE/run.out")"
 }
 
-# Self-heals entry h8d799b0d31ab: needsretry(), needsland(), rlput() and retry's landable() read auto's mode through
-# automode() (lib/standing.sh). Bug it catches: a reader whose own check of mode.json no longer took auto on (full) let
-# no card be given back or landed. With auto on and review-retry on, a review block is given back by review-retry, and
-# the second review block of its issue is given back to land, logged in auto's log.
+# Auto on with review-retry must give the first review block back once.
 t_automodegates() {
   setup "[$(issue 7 2026-01-01)]"
-  local c1=c20261101T000000-main-7 c2=c20261101T000300-main-7 rv='the fix for [P1] a.txt did not hold after 3 rounds' log
+  local c1=c20261101T000000-main-7 rv='the fix for [P1] a.txt did not hold after 3 rounds'
   CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl loop auto on > /dev/null 2>&1 && loop auto standing review-retry on > /dev/null 2>&1 \
     || fail "auto or its standing review-retry could not be turned on"
   nhline "$c1" blocked "{result: \"blocked\", reason: \"$rv\", kept: \"kept/c1\"}" > "$ST/cards.jsonl"
@@ -139,13 +137,6 @@ t_automodegates() {
   fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsretry'
   jq -e --arg c "$c1" 'select(.card == $c and .retriedBy == "review-retry")' "$ST/retried.jsonl" > /dev/null 2>&1 \
     || fail "needsretry did not give back $c1 while auto was on: $(cat "$T/$CASE/run.out")"
-  nhline "$c2" blocked "{result: \"blocked\", reason: \"$rv\", kept: \"kept/c2\", time: \"2026-12-01T00:00:00Z\"}" >> "$ST/cards.jsonl"
-  # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsland'
-  jq -e --arg c "$c2" 'select(.card == $c and .retriedBy == "review-land")' "$ST/retried.jsonl" > /dev/null 2>&1 \
-    || fail "needsland did not give back $c2 to land while auto was on: $(cat "$T/$CASE/run.out")"
-  log=$(jq -r .log "$ST/auto/mode.json") && grep -qF "review-land #7" "$log" \
-    || fail "needsland's act is not in auto's log $log: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: recsboth() read the card records and the retried lines as one text and split it with bash pattern

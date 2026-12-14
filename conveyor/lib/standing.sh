@@ -14,8 +14,7 @@
 # Test seam: CONVEYOR_RULING_LOG (the ruling log).
 STANDING_KINDS=(asked-fix review-followup release-check fixed-block review-retry shut-on-main first-test-retry)
 # How the decision of a card blocked by its review, after review-retry gave its issue back once, says so
-# (needsask(), lib/needsask.sh): auto decide leaves such a decision to the owner (commands/auto.sh). While auto is on
-# (full), the engine lands such a card before it is asked (needsland(), lib/needsask.sh).
+# (needsask(), lib/needsask.sh): auto decide leaves such a decision to the owner (commands/auto.sh).
 # shellcheck disable=SC2034 # RRAGAIN is read by needsask() in lib/needsask.sh and by commands/auto.sh
 RRAGAIN='is blocked by its review again, after review-retry gave its issue back once'
 # The answer a retry by review-land (landable(), commands/retry.sh) gives the card's open decision blocked-<card> before it
@@ -25,7 +24,7 @@ RRAGAIN='is blocked by its review again, after review-retry gave its issue back 
 RLCLOSED='Closed: review-land gave the card back to land, the standing order of the owner while auto is on'
 # automode <state folder>/auto/mode.json: the auto mode while it is on, as JSON, {scope: full|narrow, since, log};
 # fails while it is off or the file is not of that shape. Read by commands/auto.sh (mode), foreman/stop.sh,
-# lib/needsask.sh (needsauto(), needsretry(), needsland() and rlput()) and commands/retry.sh (landable()).
+# lib/needsask.sh (needsauto() and needsretry()) and commands/retry.sh (landable()).
 automode() { jq -ce 'select(type == "object" and (.scope == "full" or .scope == "narrow") and (.since | type == "string") and (.log | type == "string"))' "$1" 2>/dev/null; }
 # HELDIN, jq defs: how a text (.) holds a word or item of heldlist's list $l, in any case and on word boundaries, so
 # a reserved "rea" holds "the rea check" and not "already" or "create" (issue 1657: such a block was left for the
@@ -79,7 +78,7 @@ heldlist() {
 # auto's log (the mode's log, commands/auto.sh). autologged <log>: its decisions, the entries under "## Decisions", an
 # entry whose answer could not be recorded left out. autowaiting <log>: the entries under "## Waiting for the owner": a
 # "- <id>: " line, or a "### " entry with its "- **...**" lines. autosum <log>: the log, printed with its "## Summary"
-# made again from those two, as auto decide and needsland() (rlput(), lib/needsask.sh) leave it after each entry.
+# made again from those two, as auto decide leaves it after each entry.
 autologged() { awk '/^## / { on = ($0 == "## Decisions") } on && /^### / { n++ } on && /^- \*\*Recorded:\*\* no/ { n-- } END { print n + 0 }' "$1" 2>/dev/null || echo 0; }
 autowaiting() { awk '/^## / { on = ($0 == "## Waiting for the owner") } on && (/^### / || (/^- / && !/^- \*\*/)) { n++ } END { print n + 0 }' "$1" 2>/dev/null || echo 0; }
 autosum() {
@@ -147,7 +146,7 @@ EOF
 standinghow() { # <kind>
   case $1 in
     release-check) echo "For the red test files of a failed suite, run \`release-run fixcards <version>\`: it files their fix cards bundled by area, at most 10 files of one area a card, and none for a file that an open fix card filed after that run ended names. For another check (a privacy hit), file one fix card with the line \`Release fix: <version>\` in its body. Once every fix card has landed, the engine starts \`release-run prep <version>\` for a red test file; for another check, go on with the release." ;;
-    review-retry) echo "A wake for such a card has one of five causes. The first is a failed retry. The second is a retry that worked but that the watcher could not log (\"was retried (review-retry), but the act was not logged\"). The third is a block whose reason holds a word of auto.reserved or an item of the owner's profile, which the watcher leaves blocked for the owner (its wake says \"review-retry left it for the owner: its reason names <the words>\"). The fourth is a block the watcher did not retry, as it could not read auto.reserved or the owner's profile on the card's host. The fifth is a second such block of an issue that review-retry already gave back once (the watcher, or the engine while the watcher was down). It waits for the owner in Needs you with both block reasons. While auto is on, the engine lands it instead, once for each issue, files its findings as follow-ups and logs that act. Act on the reason of a failed retry. A failed retry whose reason says that review-retry already gave the issue back once is such a second block. A retry that was not logged worked: log nothing, and do not say that the retry failed. Ask the owner for the last three, do not retry them, and do not say that a retry failed: no retry ran." ;;
+    review-retry) echo "A wake for such a card has one of five causes. The first is a failed retry. The second is a retry that worked but that the watcher could not log (\"was retried (review-retry), but the act was not logged\"). The third is a block whose reason holds a word of auto.reserved or an item of the owner's profile, which the watcher leaves blocked for the owner (its wake says \"review-retry left it for the owner: its reason names <the words>\"). The fourth is a block the watcher did not retry, as it could not read auto.reserved or the owner's profile on the card's host. The fifth is a second such block of an issue that review-retry already gave back once (the watcher, or the engine while the watcher was down). It waits for the owner in Needs you with both block reasons. Act on the reason of a failed retry. A failed retry whose reason says that review-retry already gave the issue back once is such a second block. A retry that was not logged worked: log nothing, and do not say that the retry failed. Ask the owner for the last three, do not retry them, and do not say that a retry failed: no retry ran." ;;
     *) echo "conveyor: auto: the standing kind $1 has no more to its rule than auto standing prints" >&2; return 1 ;;
   esac
 }

@@ -665,7 +665,9 @@ cardfix() {
 # a branch, nor a main-red fix card, which `retry` gives back built from nothing): the last kept review of its blocked cards comes along (its findings go in the brief,
 # and stay kept if this card blocks before a review of its own), and the last kept patch is applied when it still
 # applies. No build and no review only when that review is the review of that patch: both kept by the same card
-# (in its kept folder, or beside its worktree when it could not be moved there). So for a retry by review-land (rland: needsland(), lib/needsask.sh, of a card blocked by its review again after review-retry gave its issue back once): it lands on that kept review (afterreview() files its findings), or, when it no longer applies, a session ports it and one review reads that port, as after a landing conflict. So for a card blocked in its Test step (testkept(), lib/issues.sh): it starts at its tests from the kept patch.
+# (in its kept folder, or beside its worktree when it could not be moved there). A legacy review-land retry (rland)
+# uses that kept review or, when the patch no longer applies, ports the patch and reviews the port.
+# A card blocked in its Test step (testkept(), lib/issues.sh) starts at its tests from the kept patch.
 # A patch that no longer applies is still used: git merges it three ways first (keptmerge(), lib/claim.sh), once; where that leaves a conflict, a session brings it onto main. A clean merge for a card that would go on to a session goes on as a patch that applied; one for a card that would land with no review, or whose review loop had finished, gets no session and one review of the merged change (mode merge: the port's one review, fin), then its tests and landing: a merge git made alone never lands unreviewed. Only one git cannot parse is given up, or one whose
 # issue's section of what customers or staff will see changed since its review (keptway() build, below): that card is built from nothing.
 # It reads card()'s n, br, wt, issue, vrule, heldto and inh, and sets its from, fromk, was, mode (land, review,

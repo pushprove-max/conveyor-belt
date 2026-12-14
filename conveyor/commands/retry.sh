@@ -254,9 +254,8 @@ usdraise() { # <issue> <dollars>
   c=$(ctl) && new=$(jq -c --arg n "$1" --argjson u "$2" '.usdraise = ((.usdraise // {}) + {($n): $u})' <<<"$c") && ctlput "$c" "$new" \
     || { echo "conveyor: issue #$1 is given back, but the control record could not be written, so its dollar limit is not raised: once its card blocks again, run \`conveyor.sh retry $1 --usd $2\` again" >&2; return 1; }
 }
-# The retry by review-land (RETRYBY review-land, needsland(), lib/needsask.sh) is the other way round from
-# review-retry's, and read under the lock too, as needsland() reads its cards before it: the owner's standing order
-# holds now. Auto is on (scope full) with the standing kind review-retry on; the issue's last blocked card is blocked by
+# The legacy review-land path checks these conditions under the lock. Auto no longer requests this retry.
+# Auto must be on (scope full) with the standing kind review-retry on; the issue's last blocked card is blocked by
 # its review after review-retry gave the issue back, and no retry by review-land came since (reviewlanded()); its
 # reason names no P0 and no word or item of auto.reserved or the owner's profile (landable(), lib/views.sh); its issue
 # is under the follow-up depth cap, as at the cap its finding could not be filed (fudepth(), lib/fufile.sh: RLDEPTH,
@@ -606,8 +605,8 @@ shutleaves() { # <issue | card id>
 # shellcheck disable=SC2034 # read by retry() in lib/issues.sh
 STUCKALIVE=$(stuckalive "$2") SHUTLEAVES=$(shutleaves "$2")
 # Who runs this retry, kept as the blocked line's retriedBy (retry(), lib/issues.sh): review-retry for the standing
-# review-retry's (CONVEYOR_REVIEWRETRY, the card id it gives back: the watcher's, over ssh too, and needsretry()'s); review-land for needsland()'s
-# (CONVEYOR_REVIEWLAND); CONVEYOR_RETRYBY when set
+# review-retry's (CONVEYOR_REVIEWRETRY, the card id it gives back: the watcher's, over ssh too, and needsretry()'s);
+# review-land for the legacy CONVEYOR_REVIEWLAND flag; CONVEYOR_RETRYBY when set
 # (needsask()'s answer to a decision, lib/needsask.sh; a Foreman's command, foreman/lib.sh ask()). Else the owner's
 # (the command line, the Board's Retry and Fix): only the owner's own retry lets review-retry give the issue back once
 # more (REVIEWAGAIN, lib/views.sh). Not CONVEYOR_FOREMAN: a Board started from a Foreman session inherits it.

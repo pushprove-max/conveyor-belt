@@ -1385,9 +1385,8 @@ or you click **Move up to harm** to file it as a held card of its own
 files of its parent card's change, and no word of `auto.reserved`, gets a follow-up that is not held
 ([Standing yes](foreman.md#standing-yes)). A finding of that kind that holds a word of `auto.reserved` goes on the
 self-heals list, and the reason names `auto.reserved`. If the finding cannot be written to the list, the card lands and then stops, as below.
-Two findings on a pipeline file still get a follow-up, as before: a finding of a release fix card, and the finding that
-review-land files for a card it gives back ([Standing yes](foreman.md#standing-yes)). Each of them is filed held,
-unless the standing order lets it through. A held follow-up builds only once you release it.
+A finding of a release fix card on a pipeline file still gets a follow-up. Conveyor holds it unless the standing
+order lets it through. A held follow-up builds only once you release it.
 
 One follow-up holds all the findings of a card that are filed the same way. The findings that are held go in one
 follow-up, the findings that the owner's standing order releases go in a second, and all other findings go in a

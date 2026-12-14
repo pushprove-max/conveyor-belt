@@ -436,7 +436,7 @@ def retryable(text, path, repo, main, err, seen, *, host=None):
     whose reason holds one is left for the owner: it is given held, reported or not, so its wake and each 30-minute
     reminder of it say so and name the words. Not a card that came after a review-retry of its issue (health's
     reviewRetried, lib/views.sh): review-retry gives an issue back once, and the second block waits for the owner, who
-    has it in Needs you (lib/needsask.sh needsask), or the engine lands it while auto is on (needsland()). None unless
+    has it in Needs you (lib/needsask.sh needsask) even with auto on. None unless
     the kind is on in the pack now, as `conveyor.sh auto standing` on the record's host reads it: a kept snapshot's
     standing can be from before the owner turned it off, and health has none. The asks' stderr goes to the file err."""
     _, cards = jq(path + RETRYABLE, text, "-r")
