@@ -548,6 +548,8 @@ Any other build session that changes no file blocks the card with "the session m
 its reply ends with one of two lines:
 
 - `ALREADY-DONE: <where it is fixed>`: main already does what the issue asks. A reviewer checks this against main.
+  A summary alone does not change a `GO` or add to the finding counts. An open finding marked `[P0]` to `[P3]`
+  or a line that starts with `LIMIT CONFLICT:` changes the verdict to `NO-GO`.
 - `DONE-OUTSIDE: <what it did and where the evidence is>`: the issue asks for no change to a tracked file, and the
   session did the work outside the repository, for example records in the state folder or issues it filed. The
   session's precheck refuses a line that names a path outside `conveyor/state/` (a file name with no folder, such as

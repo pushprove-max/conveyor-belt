@@ -371,9 +371,9 @@ without the right to) is exempt: it stays a finding with any proof that can be r
 CONFIRM='The build session for the issue below changed nothing in this worktree, which is main as it stands. It says
 main already does what the issue asks; its ALREADY-DONE line is at the end of this message. Read the code and check
 that claim against the issue. Do not run tests or builds and change nothing. Report each thing the issue asks for
-that main does not already do, one line each: `[P0|P1|P2] file:line what`. Apart from requested DONE-WHEN lines, any other line is
-read as a finding. Last line, exactly: `VERDICT: GO` only if main already does what the issue asks, otherwise
-`VERDICT: NO-GO`.'
+that main does not already do, one line each: `[P0|P1|P2] file:line what`. If main already does what the issue asks,
+write only the requested DONE-WHEN lines and a final `VERDICT: GO` line. Write no summary or other prose.
+Otherwise end with `VERDICT: NO-GO`.'
 # The review of a card whose session changed nothing and said DONE-OUTSIDE: is the issue's work done outside the
 # repository, as the evidence the line names shows?
 # shellcheck disable=SC2034 # used in lib/followups.sh
@@ -485,10 +485,10 @@ heldbrief() { # <issue json> <section> <approval count>
   ! conditional "$1" || b+=$'\nThat yes gives a condition: build it, and hold the change to it.'
   rv+=$'\n\n'$HELD
 }
-# The only lines of a review that are not findings. Every other line is one, whatever its shape, and holds a GO.
+# Lines excluded from findings. Only a severity mark or a LIMIT CONFLICT line can overturn a GO (verdict()).
 # An UNPROVEN line is a problem the reviewer could not prove: it never holds the verdict, is never filed or
 # carried, and is not counted. A `DONE-WHEN: D<n> holds` line is the reviewer's word that a Done-when line's evidence
-# holds (DONEWHENREVIEW); one that does not hold is a finding, so no other DONE-WHEN line is let through.
+# holds (DONEWHENREVIEW). On a GO, reviewverdict() checks that every active item has a holds line.
 # An `EARLIER: E<n> holds` line is the reviewer's word that the fix of an earlier finding holds (REREVIEW).
 # A `COVERED-BY: <test file>: <case>` line names the test that covers a case of a file an Optimize deletes (speedproof.sh optproof()).
 # A `ROLLOUT: <the action> | <what fails without it> | <file:line>` line is a step an operator must take, in order, to

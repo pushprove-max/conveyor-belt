@@ -648,7 +648,8 @@ pushable() {
 verdict() { # <review file>
   [ "$(grep '^VERDICT:' "$1" | sed $'s/[ \t]*$//' | sort -u | wc -l)" -eq 1 ] || { echo none; return; }
   case $(tail -n 1 "$1" | sed $'s/[ \t]*$//') in
-    'VERDICT: GO') if grep -Evq "$NOTFINDING" "$1"; then echo NO-GO; else echo GO; fi ;;
+    'VERDICT: GO')
+      if grep -Ev "$NOTFINDING" "$1" | grep -E '\[P[0-3]\]|^LIMIT CONFLICT:' >/dev/null; then echo NO-GO; else echo GO; fi ;;
     'VERDICT: NO-GO') echo NO-GO ;;
     *) echo none ;;
   esac

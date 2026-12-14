@@ -542,11 +542,11 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
 }
 
 # The findings of a review at each level, as its record line holds them: counted over the whole review, of which
-# the line keeps only the first 1500 characters. A finding is any line followups() would file, and one with no
-# [P0] to [P3] mark counts as P1, the level it is filed at. An accepted P3 listed only (a MINOR line, minor()) counts
-# as the P3 it is.
+# the line keeps only the first 1500 characters. A GO has no open findings. Otherwise count unmarked
+# lines as P1 as in followups(), and include accepted P3s listed by minor().
 counts() { # <review file>
-  sed -E 's/^MINOR:[[:space:]]*//' "$1" | grep -Ev "$NOTFINDING" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++' | jq -cRn '[inputs | select(test("[^[:space:]]")) | (capture("\\[(?<p>P[0-3])\\]").p // "P1")] as $p
+  sed -E 's/^MINOR:[[:space:]]*//' "$1" | grep -Ev "$NOTFINDING" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++' | jq -cRn --arg v "$(verdict "$1")" '
+    [inputs | select($v != "GO" and test("[^[:space:]]")) | (capture("\\[(?<p>P[0-3])\\]").p // "P1")] as $p
     | {P0: 0, P1: 0, P2: 0, P3: 0} | with_entries(.key as $k | .value = ($p | map(select(. == $k)) | length))'
 }
 # A finding that comes back after its fix. Each fix round after a NO-GO keeps, in the folder <worktree>.rounds, the
