@@ -1616,8 +1616,8 @@ one control, and the value in force is the selected part.
      match. Click a model, or press Enter for the first one, to pick it. To set a model that the list does not have,
      type its full name and press **Save**: the field then shows "(not listed)" under it. A Fix seat and a Test fix
      seat of a preset work the same way. On a phone, the field and its list take the full width of the row. The
-     Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn a level on
-     to let the Judge decline a finding at that level as a rare case. **Findings the Judge always accepts** lists the
+     Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn P2 or P3 on
+     to let the Judge decline a finding at that level as a rare case. P0 and P1 have no effect. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
      change that is not saved, the row shows the model in force: the label **In force**, then the measures **CLI**,
      **Model** and **Effort**. A model that the CLI does not list has "(not listed)" after it, and then the line also

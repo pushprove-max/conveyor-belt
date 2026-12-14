@@ -1137,7 +1137,7 @@ defect, not "only a test gap". A change that writes its own copy of a helper, pa
 project already has is a P2 finding for the judge too.
 
 Each decline has a kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case`,
-`not this change` or `other`. The declined list keeps it beside the reason. A finding that repeats a declined one is
+`not this change` or `other`. The judge rejects `rare case` and `other` for P0 and P1. If the reason does not start with a known kind and a colon, the finding stands. The declined list keeps the kind beside the reason. A finding that repeats a declined one is
 declined as a repeat, with the earlier kind, when that kind is `claim wrong`, `cannot happen` or `fixed`, or when the
 defect is fixed on main now. A repeat is the same claim about the same code, with only a value in its proof different (a width,
 a count, a name, a time). The judge also sees the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of
@@ -1195,17 +1195,19 @@ whatever kind the judge gives it.
   change a commit that is on main. Before its `Proof:`, such a finding names a trailer or the commit message, and no
   file other than the card's trailers file. Its proof can name any file. The card's `filed` line keeps it in its
   `commitonly` field.
-- A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
-  finding goes to the docs list, also on a line that the card changed. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
-  review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
+- The judge keeps P0 and P1 findings in the review even when it marks them `self-heals`, `cleanup`,
+  `already guarded` or `docs drift`. At the first review it also keeps findings of these kinds outside the change
+  or with no location. If Conveyor cannot read the review history, it uses the first review rules.
+- For P2 and P3, `self-heals`, `cleanup` and `already guarded` go to the self-heals list. A `docs drift` finding
+  goes to the docs list. On a follow-up card an inside finding of these kinds goes to its list at once.
+  The review shows each listed finding as a `SELFHEALS:` line with its kind and the judge's reason.
 - On a card that is not a follow-up, an accepted finding in the card's own change that is `self-heals`, `cleanup`,
   `already guarded` or `docs drift` gets one fix round first. At the card's first review, such a finding makes the
   review give NO-GO and the fix round gets it, also when it is P2 or P3 and `new-p2` would end the loop. The review's record marks the finding with `round1: true` on its line of the
-  judge's `accepted` list. At each later review of the card, such a finding goes to its list, also when it is the
-  same finding again. So it never blocks the card.
-- After that round, a finding in the card's own change that is not `harm` never stops a review. When each accepted
-  finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
-  finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
+  judge's `accepted` list.
+- At a later review, when each accepted finding is P2 or P3 and its kind is
+  `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
+  finding goes to its list. When a P0 or P1, a `harm` finding, or a finding with no kind, is beside
   them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. When that review ends the
   loop with `new-p2`, no fix round follows: a P0 or P1 `docs drift` finding does not stop `new-p2`. A finding that cannot be
   written to its list is a finding with no kind. If such a finding is still open after the last review, it goes to

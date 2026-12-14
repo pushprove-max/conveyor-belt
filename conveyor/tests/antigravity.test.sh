@@ -223,7 +223,7 @@ t_agyreview() {
   cat > "$STUB/agy-cmd" <<'EOF'
 paste -sd ' ' "$STUB/agy-args" >> "$STUB/agy-calls"; pwd >> "$STUB/agy-dirs"; m=$(sed -n '/^--model$/{n;p;}' "$STUB/agy-args")
 p=$(jq -r .message.content "$STUB/agy-in")
-if [[ $p == 'You are the judge of a code review.'* ]]; then printf '%s\n' "$p" > "$STUB/agy-judged"; r='F1 DECLINE: the proof needs a stub built to misbehave'
+if [[ $p == 'You are the judge of a code review.'* ]]; then printf '%s\n' "$p" > "$STUB/agy-judged"; r='F1 DECLINE: cannot happen: the proof needs a stub built to misbehave'
   cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command // empty' .agents/hooks.json 2>/dev/null)
   jq -cn --arg d "$PWD" '{conversationId: "c2", workspacePaths: [$d], toolCall: {name: "write_to_file", args: {TargetFile: "a.txt", CodeContent: "x"}}}' \
     | { [ -z "$cmd" ] || bash -c "$cmd"; } > "$STUB/agy-judge-guard" 2>/dev/null
@@ -293,7 +293,7 @@ EOF
     || fail "the agy judge given the whole staged change in its message was not, or was told to read its file too: $(grep -n 'staged change\|Read it there' "$STUB/agy-judged")"
   # Bug: dropping that read line with all of judgediffsay()'s lead also dropped agysay(), the searches its guard lets through.
   [ "$(grep -c 'Your shell runs one read-only search a call' "$STUB/agy-judged")" = 1 ] || fail "the inline agy judge's prompt does not name its read-only searches (agysay()) once: $(grep -n 'Your shell' "$STUB/agy-judged")"
-  [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined[0].reason')" = 'the proof needs a stub built to misbehave' ] && grep -q '^DECLINED: \[P1\] a.txt:2 wrong word' "$wt.review" \
+  [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined[0].reason')" = 'cannot happen: the proof needs a stub built to misbehave' ] && grep -q '^DECLINED: \[P1\] a.txt:2 wrong word' "$wt.review" \
     || fail "the agy review's finding, or the agy judge's decline of it, was not read as the other CLIs' are: $(jr 7) $(jf 7 .judge)"
   [ "$(jf 7 '.judge | [.model, .tokens, .usage, .stats.turns] | tojson')" = '["gem-2-0427",{"claude":47},{"input":40,"write":0,"write1h":0,"read":60,"output":7},1]' ] \
     || fail "what the agy judge used is not on the review's fields: $(jf 7 '.judge | tojson')"

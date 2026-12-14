@@ -539,9 +539,9 @@ the finding kinds that are always accepted, whatever the judge says: the reviewe
 kind, in square brackets right after its level. Each kind is one word; the command names them all, and with no kind
 it clears them.
 
-`conveyor.sh control judge rare <level>...` names the levels (P0 to P3) at which the judge can also decline a finding
+`conveyor.sh control judge rare <level>...` names the levels (P2 or P3) at which the judge can also decline a finding
 as a rare case: a finding whose proof needs an input, timing or setup that the project runs only rarely. The reason of
-such a decline starts with "rare case". At each other level, "rare case" is no reason to decline.
+such a decline starts with "rare case". At each other level, "rare case" is no reason to decline. The judge also rejects `other` at P0 and P1.
 `conveyor.sh control judge rare none` clears the levels. The default is none: the judge declines no finding as a rare
 case. A word that is not a level is refused, and the setting does not change.
 
@@ -562,15 +562,17 @@ the reason names as `file:line`, already stops the bad result. `docs drift`: a g
 describes wrongly, what the code does correctly. A finding whose Proof says that it was seen in real logs or records
 is `harm`, and so is a finding with no kind, and an `already guarded` finding whose `file:line` is not a line of the
 code. The record line keeps the kind of each finding as `effect`. A `harm` finding is filed as a
-follow-up as before, and the follow-up's body names its kind and the judge's reason in a `Kind:` line. A finding of
-another kind outside the change, and on a follow-up card such a finding in the change, goes to the self-heals list
+follow-up as before, and the follow-up's body names its kind and the judge's reason in a `Kind:` line.
+The judge keeps P0 and P1 findings of other kinds in the review. It also keeps findings of those kinds outside
+the change or with no location at the first review, or when the review history cannot be read.
+On a follow-up card a P2 or P3 of another kind in the change goes to the self-heals list
 (`selfheals.jsonl` of the state folder), or to the docs list for `docs drift` (`docsdrift.jsonl`, whose entries never
 expire), also `docs drift` on a line that the card changed: it becomes a `SELFHEALS:` line of the review, with no fix round and no
 follow-up, and the review's record line holds it in `judge.selfheals`. On a card that is not a follow-up, an accepted finding
 of another kind in the change gets one fix round first: at the card's first review, such a finding makes the review
-give NO-GO, the fix round gets it, and its line of `judge.accepted` holds `round1: true`. After that round, a finding in the change
-that is not `harm` never blocks a review: at each later review whose accepted findings in the change are each
-of another kind, the findings go to their lists in the same way and the review gives GO. When a `harm` finding, or
+give NO-GO, the fix round gets it, and its line of `judge.accepted` holds `round1: true`.
+At a later review, if each accepted finding is P2 or P3 and has a kind other than `harm`, the findings go to
+their lists and the review gives GO. When a P0 or P1, a `harm` finding, or
 a finding with no kind, is beside them, the review gives NO-GO and the fix round fixes all of them, with none on a
 list. A finding that cannot be written to its list has no kind. One still open after the last review goes to its
 list, and at that review no finding blocks the card, except a privacy hit in its own change: a `harm` one (or one with no kind) is filed as a follow-up as

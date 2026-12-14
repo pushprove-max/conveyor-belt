@@ -11,7 +11,7 @@
 # per-card seats by issue number ({"<issue>": {builder, reviewer, judge}}, each left out or {model, effort (null: the
 # project's)}, `control card`), which that issue's card runs on in place of the project's (seat(), SEATCARD);
 # judgeOn is whether the judge reads the reviews (judged()), judgeAlways the finding kinds it always accepts and judgeRare
-# the levels (P0 to P3, none by default) at which it may decline a finding as a rare case (judgeprompt()); judgeLight
+# the levels (P2 or P3, none by default) at which it may decline a finding as a rare case (judgerare()); judgeLight
 # is null (the default: off) or the light judge {model, effort (none: medium; agy's default for an Antigravity
 # model)}, `control judge light`, which judges a
 # review with no P0 finding of a change to no pipeline file in place of judge (judgelight(); judged()); heals is

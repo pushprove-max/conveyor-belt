@@ -376,7 +376,7 @@ t_prooflines() {
   judging "[$(issue 7 2026-01-01)]"
   printf '%s\n' '[P1] a.txt:1 wrong word. Proof: p. At a.txt:1: `one`' '[P1] a.txt:1 other. Proof: p. At a.txt:1: `two`' '[P1] a.txt:1 third. Proof: p' \
     'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
-  printf '%s\n' 'F1 DECLINE: claim wrong' 'F2 DECLINE: claim wrong' 'F3 DECLINE: claim wrong' > "$STUB/judge.1"
+  printf 'F%s DECLINE: claim wrong: the word is correct\n' 1 2 3 > "$STUB/judge.1"
   jpasses 1
   [ "$(st 'select(.step == "review") | .proofLines | tojson' | sed -n 1p)" = '{"match":1,"differs":1,"none":1}' ] \
     || fail "the first review's line does not count one finding of each proof line: $(st 'select(.step == "review") | .proofLines | tojson' | sed -n 1p)"
