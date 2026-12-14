@@ -2958,6 +2958,43 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
   display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); transition: width 180ms var(--ease); }
 .action-dock.expanded { width: min(1080px, 68vw); }
 .needs-deck-canvas { width: 100%; max-width: 1080px; margin-inline: auto; overflow-y: auto; }
+.needs-deck-canvas .panel:has(.ops-item) { align-self: stretch; }
+.needs-deck-canvas .rows:has(> .ops-item) { gap: 12px; }
+.needs-deck-canvas .group:has(.ops-item) > .group-title { display: none; }
+.needs-deck-canvas .group[data-dock-in]:has(.ops-item) { padding-block: 6px; }
+/* The cards carry their own headings. Keep the alerts frame for mixed groups. */
+.action-dock:has(.group:not([hidden], [data-dock-off]) .ops-item):not(:has(.group:not([hidden], [data-dock-off]) .rows > :not(.ops-item))) {
+  @media (min-width: 861px) { &:not(.expanded) { width: min(680px, 50vw); } }
+  @media (max-width: 860px) { width: 100%; }
+  & .dock-body { background: #0c0f15; padding: 16px 24px 58px; }
+  & .panel-body { padding: 0; }
+}
+.needs-deck-canvas .panel-body:has(.ops-item):not(:has([data-dock-alert]:not([hidden]) .rows > :not(.ops-item))) {
+  & [data-dock-sec="alerts"] { display: none; }
+  & .group[data-dock-alert] { border: 0; padding-inline: 0; }
+}
+.needs-deck-canvas .ops-item {
+  --surface: #141923; --surface-2: #1b2230; --border: #2a3345; --text: #eef2f8; --muted: #96a2b8;
+  --ok-line: #22c55e; --on-accent: #052e16; --purple: #c084fc;
+  --bad: #f87171; --bad-bg: rgba(248,113,113,.13); --warn: #fbbf24; --warn-bg: rgba(251,191,36,.12);
+  padding: 16px 18px; border-radius: 12px; color: var(--text); font: 14px/1.5 system-ui, -apple-system, sans-serif;
+}
+.ops-item :is(.item-title, .act-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ops-item .item-title { font-size: 15px; font-weight: 700; }
+.ops-item .item-title :is(.chip, .project-tag) { padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
+.ops-item .item-title .chip-bad { border: 1px solid #ef4444; }
+.ops-item .item-title .chip-warn { border: 1px solid #f59e0b; }
+.ops-item .item-title .chip svg { display: none; }
+.ops-item .item-title .project-tag { background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
+.ops-item .diag-strip { margin: 10px 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2);
+  border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.ops-item .ruling-line { font-size: 12px; color: var(--purple); font-weight: 600; }
+.ops-item .btn { padding: 7px 11px; border-radius: 8px; font: revert; }
+@media not (any-pointer: coarse) {
+  .needs-deck-canvas .ops-item .btn { min-height: 0; }
+}
+.ops-item .rec-btn { padding-inline: 13px; border-color: var(--ok-line); }
+.ops-item .save-rule { padding: 4px 9px; font-size: 11.5px; background: transparent; border-color: transparent; color: var(--muted); }
 .needs-subbar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--border); }
 #btn-autopilot-drawer { margin-left: auto; border-radius: 999px; border: 1px solid var(--border); }

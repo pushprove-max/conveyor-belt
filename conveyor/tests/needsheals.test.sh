@@ -57,10 +57,11 @@ t_needsaskreadsboth() {
 t_needsstanding() {
   setup '[]'
   local out kind
-  for kind in shut-on-main first-test-retry; do
+  for kind in shut-on-main push-retry first-test-retry; do
     loop auto standing "$kind" on >/dev/null || fail "could not enable $kind"
   done
   out=$(loop auto standing) || fail "could not list standing rules"
+  [[ $out == *'- push-retry:'*'`push-now` once per failed head'*'`auto act push-retry '* ]] || fail "missing saved push retry or log: $out"
   # Plain shut strands dependent parts. A retry needs a separate comment command and the right target.
   [[ $out == *'- shut-on-main:'*'`shut <card> --done`'*'`shut <card>`'* ]] || fail "wrong split or ordinary shut: $out"
   # Retry ends a card note, so the ruling log must keep the failure even without an issue.
@@ -70,6 +71,7 @@ t_needsstanding() {
   out=$(loop auto standing) || fail "could not list remaining rules"
   [[ $out != *'- shut-on-main:'* && $out == *'- first-test-retry:'* ]] || fail "wrong remaining rules: $out"
   loop auto standing first-test-retry off >/dev/null || fail "could not disable first-test-retry"
+  loop auto standing push-retry off >/dev/null || fail "could not disable push-retry"
   out=$(loop auto standing) || fail "could not list disabled rules"
   [ -z "$out" ] || fail "rules still on: $out"
 }

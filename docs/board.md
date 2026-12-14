@@ -742,12 +742,18 @@ page reads this part only when it opens, and does not change it in the address. 
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
 **System & Queue Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
-count shows a dash. Each section has a border around its head and its groups.
-**System & Queue Alerts** holds each other kind, each under its own title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
+count shows a dash. **System & Queue Alerts** holds the other kinds. When the only alerts are failed pushes
+or shut dependencies, each card has its own heading in place of the section heading.
+The dock header shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
 **Needs you** tile and `n` hide the dock and show it again. The **Needs You** heading shows how many items are open. Choose **All** to see them all,
 **Blocked** for blocked cards or **Questions** for asks and decisions. **Ops & Deps** includes push failures,
 dependencies and system alerts. **Held Intake** shows approvals, held pipeline changes and issues from others.
+For a failed push, choose **Push now** or merge the open landing pull request.
+**Always do this** saves `push-retry` so the Foreman can retry a safe push once per failed head.
+For a shut dependency, you can close the waiting issue. If its `Depends on:` line names the shut issue,
+you can also remove that dependency and release the waiting issue.
+Conveyor waits for the removal to succeed before it sends the release.
 The filters stay in view as you scroll. **Autopilot** shows whether it is on and how many items it handled today.
 When Conveyor suggests an action for a blocked card, question or decision, it shows the reason and any
 earlier answer it used. Choose the green **Recommended** button or one of the other actions.
@@ -763,8 +769,9 @@ Choose **Inspect diag & logs** to see why Conveyor recommends the action. If the
 **Run 3 Safe Recommended** runs the safe actions across all categories in the current project scope.
 The count drops when you send an action on a card. If the build machine refuses it, the count goes back up.
 Conveyor skips items with a guardrail and hides the green bar when no safe actions remain.
-On a phone or a narrow window, the dock is over the page, at most 440
-pixels wide. Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
+On a phone or a narrow window, the dock is over the page. It fills the width when it shows only failed pushes
+or shut dependencies. Otherwise it is at most 440 pixels wide.
+Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 

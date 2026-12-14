@@ -12,7 +12,7 @@
 # Sourced by commands/auto.sh and lib/followups.sh, after lib/prompts.sh (packget), and by lib/views.sh for HELDIN and
 # automode alone. The Foreman's Python reads HELDIN from here (pylib/foreman/common_wake.py heldin).
 # Test seam: CONVEYOR_RULING_LOG (the ruling log).
-STANDING_KINDS=(asked-fix review-followup release-check fixed-block review-retry shut-on-main first-test-retry)
+STANDING_KINDS=(asked-fix review-followup release-check fixed-block review-retry shut-on-main push-retry first-test-retry)
 # How the decision of a card blocked by its review, after review-retry gave its issue back once, says so
 # (needsask(), lib/needsask.sh): auto decide leaves such a decision to the owner (commands/auto.sh).
 # shellcheck disable=SC2034 # RRAGAIN is read by needsask() in lib/needsask.sh and by commands/auto.sh
@@ -134,6 +134,7 @@ EOF
       release-check) echo "- release-check: a check fails in a release the owner asked for (a false privacy hit, a red test file). File its fix cards as \`auto standing release-check how\` says, and release them. Then do what \`auto standing release-check how\` prints." ;;
       fixed-block) echo "- fixed-block: a landed fix removed a blocked card's cause. Add \`Depends on: #<fix>\` to its issue, then run \`retry <issue> --fresh\`." ;;
       review-retry) echo "- review-retry: a card blocked by its review (\"the fix for <finding> did not hold after <n> rounds\"). The watcher retries it once per issue and logs it: you take no step for it, log nothing and tell the owner nothing of it. On a wake for such a card, do what \`auto standing review-retry how\` prints." ;;
+      push-retry) echo '- push-retry: for a safe Needs You push failure, run `push-now` once per failed head and log it with `auto act push-retry "Retried push of <sha>"`.' ;;
       shut-on-main) echo "- shut-on-main: when Needs You says the change is already on main, run \`shut <card> --done\` for a split part so dependent parts can start. For any other card, run \`shut <card>\`." ;;
       first-test-retry) echo '- first-test-retry: the first time tests block a card, run `gh-write issue comment <issue> --body "<failure>"`, then `retry <issue>` once. For a card without an issue, run `retry <card>` once. In either case, log the retry with `auto act first-test-retry "Retried <card> after <failure>"`.' ;;
     esac

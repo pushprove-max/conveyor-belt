@@ -18,7 +18,7 @@ t_snaptriage() {
     {"issue":5,"reason":"the changed tests failed again after 2 rounds"},
     {"card":"c20261117T100000-r-9","issue":9,"title":"Security check","onMain":true}],
     "engine":{"reason":"Check the engine"},"pipeline":[{"issue":6,"cost":"one test"}],
-    "shutDeps":[{"issue":7,"dependency":8}],
+    "shutDeps":[{"issue":7,"dependency":8,"direct":true},{"issue":7,"dependency":9,"direct":false}],
     "asks":[{"card":"ask","question":"Which palette should the board use?"}]}}'
   # A kept card without a live block disappears when the snapshot checks the records.
   keptline c20261117T100000-r-0 0 blocked "$KEPTAT" '{"result":"","reason":"review failed"}'
@@ -29,10 +29,11 @@ t_snaptriage() {
       (.[0] | .guardrail == "Budget cap raise" and .safe == false and .recommended.action == "retry" and .recommended.args == [1,"--usd",30])
       and (.[1] | .safe and .alwaysRule.kind == "shut-on-main" and .recommended.action == "shut" and .recommended.args == ["c20261117T100000-r-0","--done"])
       and (.[2] | .recommended.action == "comment-retry" and .alwaysRule.kind == "first-test-retry")
-      and (.[3] | .safe and .recommended.action == "push-now" and .alternatives[0].action == "merge-pr")
+      and (.[3] | .safe and .alwaysRule.kind == "push-retry" and .recommended.action == "push-now" and .alternatives[0].action == "merge-pr")
       and .[4].alwaysRule == null and .[4].recommended.action != "comment-retry"
       and .[5].safe == false and .[5].alwaysRule == null)
     and .engine.triage.safe == false and .pipeline[0].triage.safe == false
+    and .shutDeps[1].triage.recommended.action == "review"
     and (.shutDeps[0].triage | .recommended.args == ["remove",7,8] and .alternatives[0].action == "release"))' <<<"$s" >/dev/null \
     || fail "wrong recommendations or defaults: $s"
   # A keyword match outside the last 20 rulings must still show, without authorizing a design choice.

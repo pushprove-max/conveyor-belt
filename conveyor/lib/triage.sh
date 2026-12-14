@@ -56,7 +56,8 @@ def diagnose($group;$rows):
      elif $ask then
        ["The card needs a design decision.", choice("Answer";"answer";[.card // .id]), [$review]]
      elif $group == "blocked" and .push == true then
-       ["Main has changes to push.", choice("Push now";"push-now";[]), [choice("Merge PR";"merge-pr";[])],true]
+       ["Main has changes to push.", choice("Push now";"push-now";[]), [choice("Merge PR";"merge-pr";[])],true,
+        {kind:"push-retry",label:"Retry a failed push once"}]
      elif $group == "blocked" and .onMain == true then
        ["The change is already on main.", choice("Shut";"shut";[.card] + (if .part then ["--done"] else [] end)), [$review],true,
         {kind:"shut-on-main",label:"Shut cards already on main"}]
@@ -64,7 +65,7 @@ def diagnose($group;$rows):
        (any($prior[]; testblock and (.card == $c.card or ($c.issue > 0 and .issue == $c.issue))) | not) then
        ["Tests blocked the card for the first time.", if .issue > 0 then choice("Comment and retry";"comment-retry";[.issue,.reason])
          else choice("Retry";"retry";[.card]) end, [$review],true,{kind:"first-test-retry",label:"Retry the first test failure"}]
-     elif $group == "shutDeps" then
+     elif $group == "shutDeps" and .direct == true then
        ["A dependency has a shut card.", choice("Remove dependency";"depends";["remove",.issue,.dependency]),
         [choice("Release";"release";[.dependency])]]
      else [$why,$review,[]] end) as $plan

@@ -1222,6 +1222,7 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
   decision, and auto can answer it with a retry.
 - `shut-on-main`: when Needs You says a change is already on main, the Foreman shuts the card. For a split part,
   it uses `shut <card> --done` so the parts that depend on it can start.
+- `push-retry`: when Needs You marks the retry safe, the Foreman can run `push-now` once per failed head.
 - `first-test-retry`: the first time tests block a card, the Foreman retries it once and records the failure in the
   ruling log. If the card has an issue, the Foreman also comments on it before the retry.
 

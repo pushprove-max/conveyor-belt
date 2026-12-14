@@ -196,6 +196,61 @@ test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar af
   assert.ok(bar.hidden);
 });
 
+test('Ops targets the row’s project and waits for removal before releasing or marking the issue handled', async () => {
+  const d = full(), { cards, entries } = d.panels.needs.data;
+  const repo = 'bookshop';
+  cards.blocked = [416, 417].map((number) => ({
+    repo, card: `c3-${number}`, push: true, landingPr: { number },
+    unpushed: [1, 2, 3].map((issue) => ({ issue })),
+    triage: { diag: 'Main has changes to push.', recommended: { action: 'push-now', args: [] }, alwaysRule: { kind: 'push-retry' } },
+  }));
+  entries.shutDeps = [409, 410].map((dependency) => ({
+    repo, issue: 422, dependency, direct: dependency === 409, card: `c1-${dependency}`, title: 'Export audit CSV',
+  }));
+  const w = live({ open: ['needs'] }, d);
+  const rows = (group) => w.document.querySelectorAll(`.needs-deck-canvas [data-group="${group}"] .ops-item`);
+  const [merge, push] = rows('pushes'), [remove, close] = rows('shutDeps');
+  assert.doesNotMatch(close.textContent, /Remove dep/, 'a follow-up cannot be removed from Depends on');
+  const click = async (row, label) => {
+    const b = [...row.querySelectorAll('button')].find((el) => el.textContent === label);
+    assert.ok(b && !b.disabled, label);
+    b.click();
+    await settle();
+    return b;
+  };
+  const post = (action, ...args) => ({ url: 'control', body: { repo, action, args } });
+  let trigger;
+  w.addEventListener('open-drawer', (e) => { trigger = e.target; }, { once: true });
+  const save = await click(push, 'Always do this');
+  assert.equal(trigger, save);
+  assert.match(push.textContent, /Rule saved/);
+  assert.doesNotMatch(push.textContent, /Handled/);
+  await click(push, 'Push now · Pushes 3 commits');
+  assert.match(push.textContent, /Handled/);
+  await click(merge, 'Merge PR #416');
+  assert.match(merge.textContent, /Handled/);
+  await click(close, 'Close #422');
+  assert.match(close.textContent, /Handled/);
+  assert.deepEqual(w.posts.splice(0), [
+    post('standing', 'push-retry', 'on'), post('push-now'), post('merge-pr', '416'), post('close', '422'),
+  ]);
+  const label = 'Remove dep #409 & release', depends = post('depends', '422', 'remove', '409');
+  w.reply = { ok: false, status: 409, text: async () => 'Issue changed' };
+  await click(remove, label);
+  assert.deepEqual(w.posts.splice(0), [depends]);
+  assert.match(remove.textContent, /Issue changed/);
+  let accept;
+  w.reply = new Promise((resolve) => { accept = resolve; });
+  await click(remove, label);
+  assert.deepEqual(w.posts, [depends]);
+  assert.doesNotMatch(remove.textContent, /Handled/);
+  delete w.reply;
+  accept({ ok: true, status: 200, text: async () => 'Removed' });
+  await settle();
+  assert.deepEqual(w.posts, [depends, post('release', '422')]);
+  assert.match(remove.textContent, /Handled/);
+});
+
 test('Needs You keeps untriaged cards, separates push failures and refreshes the selected deck on a panel event', () => {
   const d = full(), part = d.panels.needs, data = part.data;
   const [card] = data.cards.blocked;

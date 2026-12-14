@@ -576,7 +576,7 @@
   }
   // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
-  // its count, Expand (420px to 1080px at most: ct-shell.css) and Close. It opens at the start (not at ?dock=closed); Close, the Needs you
+  // its count, Expand (1080px at most: ct-shell.css) and Close. It opens at the start (not at ?dock=closed); Close, the Needs you
   // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it; Plan folds it away and
   // a move out of Plan puts it back as it was (CT.dockMove, apply()). Its filters show the panel's groups of one kind
   // (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its groups, rows and answers as on index.html.
@@ -637,7 +637,7 @@
     if (keyed(count, [n])) count.replaceChildren(app.chip(`${fig(n)} open`, n === null ? 'quiet' : n ? 'bad' : 'ok'));
     if (keyed(scope, [one])) scope.replaceChildren(...(one ? [app.tag(one)] : []));
     if (keyed(wide, [dock.wide])) {
-      wide.title = dock.wide ? 'Switch to 420px compact dock' : 'Expand Needs You to 1080px at most';
+      wide.title = dock.wide ? 'Switch to compact dock' : 'Expand Needs You to 1080px at most';
       wide.setAttribute('aria-label', dock.wide ? 'Compact dock' : 'Expand dock');
       wide.replaceChildren(app.icon(dock.wide ? 'shrink' : 'expand'), dock.wide ? ' Compact' : ' Expand');
     }

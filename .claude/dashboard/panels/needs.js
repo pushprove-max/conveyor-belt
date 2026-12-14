@@ -277,7 +277,8 @@ window.DASH_APP.panel({
       if (groupOf(key)) continue;
       const group = h('section', 'group'), decisions = groupOf('decisions'); group.dataset.group = key;
       group.append(h('h3', 'group-title', title), h('p', 'warn-note'), h('ul', 'rows'));
-      if (decisions) el.insertBefore(group, decisions); else el.append(group);
+      const before = key === 'pushes' ? groupOf('shutDeps') || decisions : decisions;
+      el.insertBefore(group, before || null);
     }
     // A blocked card its host already gave back (retried: the record's retried lines, read at once, before the
     // snapshot that drops the card) waits for its new card: it is drawn anew, with no buttons, until that snapshot.
@@ -384,7 +385,7 @@ window.DASH_APP.panel({
     // left it; a row drawn anew for the same card (retried) opens it when the old one was open (opened). A push that keeps failing is not a card to retry (its card has landed): the loop pushes again by itself;
     // one that failed its check (c.check names it) is pushed again only once a fix lands on main, and by the loop only
     // while Push on landing is on (owed(), conveyor/lib/push.sh): the hint says both, as the row does not read the rule. Once its
-    // fix card landed (c.fix.state; listed then only while the rule is off or no loop runs), it says Push now. It, and a card already retried, has no buttons: what happens next is said under the failure.
+    // fix card landed (c.fix.state; listed then only while the rule is off or no loop runs), it says Push now.
     // A landed fix: the check as code with the chip "on main", and its fix card with the chip "landed", then the step to take.
     const fixedFacts = (c) => { const facts = h('span', 'fact-row'), card = typeof c.fix.card === 'string' ? c.fix.card : ''; facts.append(h('span', 'fact-label', 'The fix for'), ctx.text.named('test', String(c.check)), ctx.chip('on main', 'ok'), ...(card ? [h('span', 'fact-label', 'Fix card'), ctx.text.named('card', card), ctx.chip('landed', 'ok')] : [])); return facts; };
     const retryHint = (c, n, again) => {
@@ -836,7 +837,19 @@ window.DASH_APP.panel({
       return li;
     };
     const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), asks: (x) => askPart.askRow(x, ctx, cardLink(x), sendChoice), decisions: decisionRow };
-    make.pushes = make.blocked;
+    make.pushes = (x) => {
+      const li = askPart.opsRow(x, ctx, sendChoice);
+      if (x.check) li.querySelector('.diag-strip').append(retryHint(x));
+      const more = h('details', 'block-more');
+      more.append(h('summary', null, 'Inspect diag & logs'), ...history(x));
+      more.hidden = !x.tail && more.children.length < 2;
+      li.dataset.card = `${x.repo}\n${x.card}`;
+      more.open = opened.has(li.dataset.card);
+      li.append(more);
+      return li;
+    };
+    make.shutDeps = (x) => [x.issue, x.dependency].every((n) => Number.isSafeInteger(n) && n > 0)
+      ? askPart.opsRow(x, ctx, sendChoice) : entryRow(x);
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
     for (const key of Object.keys(items)) {
       const g = el.querySelector(`[data-group="${key}"]`), warn = g.querySelector('.warn-note');

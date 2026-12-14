@@ -233,7 +233,7 @@ def shutdeps(s):
             who = "the owner" if k.get("reason") == shuts[1] else "the engine"
             run = f"conveyor.sh control release {ki}, then conveyor.sh retry {ki}," if k.get("issue") in held else f"conveyor.sh retry {ki}"
             out.append({"issue": w.get("issue"), "title": alt(w.get("title"), "")[:200], "dependency": k.get("issue"), "card": k.get("card"),
-                        "since": g(k, "x", "endAt"),
+                        "since": g(k, "x", "endAt"), "direct": mine,
                         "reason": f"#{tostring(w.get('issue'))} waits for #{ki}" + ("" if mine else ", an open follow-up of a dependency on its Depends on: line")
                                   + f", but {who} shut its card {tostring(k.get('card'))}, so no card builds #{ki}. Run {run} to build it, or "
                                   + (f"remove #{ki} from the Depends on: line of #{tostring(w.get('issue'))}" if mine else f"close #{ki}") + "."})
