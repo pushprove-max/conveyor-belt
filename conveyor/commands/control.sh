@@ -63,11 +63,6 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
   # `release <issue>` of the umbrella of a split into cards releases its held parts (umbrellaparts(), control()).
   if [ "$tcact" = release ] && [ ${#tcids[@]} = 0 ]; then . "$HERE/lib/testaction.sh" && . "$HERE/lib/testcardact.sh" || exit 1; fi
   if [ ${#tcids[@]} != 0 ]; then
-    tcskip=()
-    if [ "$tcact" = release ] && [ "${tcnums[0]:-}" = --no-mockup ]; then
-      tcskip=(--no-mockup)
-      tcnums=("${tcnums[@]:1}")
-    fi
     for tcx in "${tcnums[@]}"; do [[ $tcx =~ ^[1-9][0-9]{0,8}$ ]] || { echo "conveyor: control $tcact: \"$tcx\" is neither an issue number nor a card id of a card with no GitHub issue; nothing changed" >&2; exit 2; }; done
     . "$HERE/lib/testaction.sh" || exit 1
     . "$HERE/lib/testcardact.sh" || exit 1
@@ -77,8 +72,6 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
     if [ "$tcact" = release ] && [ ${#tcnums[@]} != 0 ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
       tcc=$(ctl) || exit 1
       splitrefuse --cards "$tcc" "${tcnums[@]}" > /dev/null || exit $?
-      # Check before changing the cards, then skip the second read under the control lock.
-      [ ${#tcskip[@]} != 0 ] || releasemockups "${tcnums[@]}" || exit $?
     fi
     # With issue numbers too, the cards' lines wait: a control that saves prints one line for the whole list, and one
     # that fails prints them, as the cards were changed.
@@ -92,7 +85,7 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
       [ "$tcact" != release ] || [ -n "${CONVEYOR_RELEASEBY:-}" ] || blockclear || { wakeloop; exit 1; }
       wakeloop; exit 0
     fi
-    tcmockupschecked=1 locked control "$tcact" "${tcskip[@]}" "${tcnums[@]}" > /dev/null && { ctlsaid "$tcact" "${@:2}"; exit 0; }
+    locked control "$tcact" "${tcnums[@]}" > /dev/null && { ctlsaid "$tcact" "${@:2}"; exit 0; }
     tcrc=$?; printf '%s\n' "$tcout"; wakeloop; exit "$tcrc"
   fi
   # With no action it only reads the record (ctlread(), lib/control.sh), which ctlput() writes whole (a new file moved

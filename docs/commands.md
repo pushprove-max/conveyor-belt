@@ -24,13 +24,7 @@
 ## Issues
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
-  them be built again. If an issue names a missing mockup, Conveyor refuses the whole list. Store the file with
-  `conveyor.sh mockup <issue> <file>` and try again. To release without it, use
-  `conveyor.sh control release --no-mockup <issue>...` or add a line that starts with `No mockup:` to the issue.
-  Conveyor saves the issue numbers in `control.json` under `noMockup`. When a card opens for one of those issues,
-  Conveyor lets the build start without the file.
-  Conveyor ignores mockup references and exceptions in fenced code blocks.
-  It also ignores file names that contain `<`, `>` or `$`, such as `<worktree>.mockup.html` and `$wt.mockup.html`.
+  them be built again.
   When Conveyor reads the open issues and an issue is closed, its number leaves the held list. A
   number above every open issue stays: that issue can be newer than the list. If you hold or release an issue after
   Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
@@ -50,8 +44,7 @@
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
   has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for
-  your yes. `control now` also refuses an issue that names a missing mockup. Store the file with
-  `conveyor.sh mockup <issue> <file>` and try again.
+  your yes.
   It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
   second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).

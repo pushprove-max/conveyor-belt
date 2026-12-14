@@ -87,7 +87,7 @@ PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog"
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
 KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "allowed", "host", "ctlheld",
         "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes",
-        "umbrellas", "nomockup")
+        "umbrellas")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
          "-- <action> [<arg>...] | ask <question> <key>=<value>...")
 
@@ -96,7 +96,7 @@ def value(k, v):
     """The key k's value v as the actions read it; None when it is not of k's shape."""
     if k in ("cap0", "nowmax", "lanesmax", "top"):
         return int(v) if re.fullmatch("[0-9]{1,9}", v) else None
-    if k in ("member", "nomockup"):
+    if k == "member":
         return v if v == "1" else None
     if k == "holdby":
         return v if v in ("split", "ask") else None

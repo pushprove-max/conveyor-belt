@@ -177,6 +177,7 @@ def parse(raw, path, d, facts):
             raise Refused("it is not a JSON object")
         r.pop("picks", None)
         r.pop("pickBack", None)
+        r.pop("noMockup", None)
         c = merge(d, r)
         load_control(c)
         why = unwhole(c, facts)
@@ -463,8 +464,6 @@ def release(c, a, args, o):
     keep = o.get("umbrellas") or []
     c["held"] = [x for x in c["held"] if x not in v or x in keep]
     c["startSeen"] = sorted({*c["startSeen"], *v})
-    if a == "release" and o.get("nomockup"):
-        c["noMockup"] = sorted({*c["noMockup"], *v})
     handheld(c)
     if a == "now":
         nowlist(c, v, o)
