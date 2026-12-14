@@ -17,6 +17,29 @@ t_dwmutblock() {
     || fail "expected a block before build with both choices, no issue close (exit $RC): $(cat "$T/$CASE/run.out" "$STUB/closed" 2>/dev/null)"
 }
 
+# A blocked user bus used to spend the Done-when fix before Test could catch a real failure.
+t_dwcage() {
+  setup '[]'
+  fx_wt 'echo "grep -qx two b.txt" > a.test.sh' b.txt one
+  echo 'bash a.test.sh' > "$STUB/test-cmd"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT br="" docpass="" parsecheck="" tmain="" tfix=$TESTFIXES
+    issue="{\"body\":\"## Done when\\n- The line test passes\"}"
+    sprompt=$(cardprompt c7 "header" "$(cardrules "$issue")" "brief") || exit 2
+    [[ $sprompt == *"systemd-run --user"*"D<n> met: [likely]"* ]] || exit 3
+    lastreply() { cat "$1"; }
+    session() { echo "unexpected fix" >&2; return 1; }
+    block() { echo "$4"; }
+    printf "## Done when\nD1 met: [likely] a.test.sh line (sandbox blocked systemd-run --user, pending Conveyor Test)\n" > "$wt.out"
+    checked "$c" "$n" "$wt" "$issue" "$sprompt" build "{}" || exit 4
+    settle() { :; }
+    verdicts() { echo "{\"verdicts\":[]}"; }
+    cardlanding'
+  grep -qF "the changed tests failed again" "$T/$CASE/run.out" &&
+    jq -se 'any(.step == "test" and .result == "fail") and all(.step != "fix" and .of != "fix")' "$ST/cards.jsonl" >/dev/null \
+    || fail "expected Test without a Done-when fix and a block on the failing line (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # A builder's not met line used to reach review without a fix or a block.
 t_dwunmet() {
   setup '[]'
@@ -29,6 +52,7 @@ t_dwunmet() {
     block() { echo "$4"; }
     session() {
       [[ $3 == fix && $2 == *"D1 was reported not met: missing page"* ]] || return 1
+      [[ $2 == *"systemd-run --user"* && $2 == *"D<n> met: [likely]"* ]] || return 1
       printf "## Done when\nD1 not met: missing link\n" > "$1.out"
       echo "{}"
     }

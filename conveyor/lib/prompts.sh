@@ -545,7 +545,9 @@ makes the whole kind impossible, and delete the point guards it replaces. Do not
 DWFIX='# The Done-when check failed: fix these items, and end your reply with the whole `## Done when` section, every item, not only the failed ones
 Each item of the issue'"'"'s `## Done when` section (each bullet), or of its `Done when:` line (each part between `; `), needs a line `D<n> met: <evidence>` or `D<n> not met: <why>`, in order; a tag such as
 [uncertain] goes after the colon. Evidence names something checkable: a test (file and case name), a file and line, or a command and its result. Every TODO
-or [VERIFY] marker the change adds is named in the reply, on a line with its file.'
+or [VERIFY] marker the change adds is named in the reply, on a line with its file.
+If only the sandbox blocks the runner (such as `systemd-run --user`) and Conveyor will run that test outside it, inspect the changed code and test assertions.
+If they support the test-passing item, report `D<n> met: [likely] <test file:case> (sandbox blocked runner, pending Conveyor Test)`. Actual failures and unmet requirements stay `not met`.'
 # The docs check (donewhen.sh docschecked()): what the one fix session is told, after the brief; the hits follow it.
 # shellcheck disable=SC2034 # used in lib/donewhen.sh
 DOCSFIX='# Docs lines that name a changed name
