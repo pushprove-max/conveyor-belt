@@ -715,10 +715,10 @@
   }
   // An issue a Depends on: line names: #N in this project, or "owner/repo#N" (a string) in another repository.
   function depRef(n) { return typeof n === 'string' ? n : `#${n}`; }
-  // splitPart(): a split part's name, the engine's label "Split part of #<n>" (Needs you's and issueLink()'s one test). issueLabel(): a card's label, by its issue; one of issue 0 by its snapshot name ("Main is red (<commit>)"), a split part's with " (<n>/<of>)" when its row has part: {n, of}, 1 <= n <= of. issueLink(): that label, a link to the issue when it has one.
+  // splitPart(): a split part's name, the engine's label "Split part of #<n>" (Needs you's and issueLink()'s one test). issueLabel(): a card's label, by its issue; one of issue 0 by its snapshot name ("Main is red (<commit>)"), a split part's with " (<n> of <of>)" when its row has part: {n, of}, 1 <= n <= of. issueLink(): that label, a link to the issue when it has one.
   function splitPart(name) { return typeof name === 'string' && /^Split part of #[1-9][0-9]*$/.test(name); }
   function issueLabel(item) {
-    const n = item && item.issue, p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n}/${p.of})` : '';
+    const n = item && item.issue, p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n} of ${p.of})` : '';
     return item && typeof item.name === 'string' && item.name ? item.name + at : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
   }
   const issueUrl = (u) => typeof u === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(u); // a GitHub issue's address (also app-facts.js issueRef)

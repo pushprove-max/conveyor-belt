@@ -47,7 +47,11 @@
     return down ? down.name + ' watcher ' + down.state : '';
   }
 
-  const id = c => c.issue ? '#' + c.issue : c.name || c.card || c.decision || '—';
+  function id(c) {
+    if (c.issue) return '#' + c.issue;
+    if (typeof c.name === 'string' && c.name) return window.DASH_APP.text.issueLabel(c);
+    return c.name || c.card || c.decision || '—';
+  }
   const join = (...parts) => parts.filter(Boolean).join(' · ');
   const seconds = iso => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
   const duration = n => Number.isFinite(n) ? took(n) : '—';

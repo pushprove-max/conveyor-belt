@@ -62,7 +62,8 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   umbrella and Conveyor keeps no text that you released, the brief does not hold the umbrella's text: it says that
   Conveyor cannot read the umbrella. A part gets this text only from an issue that Conveyor split. If the umbrella is very long, the brief holds its start
   and says where the rest is. If Conveyor cannot read the umbrella, the brief says so and the card continues. The
-  Board shows each as "Split part of #<umbrella>". At the next turn after each part card
+  Board and Pulse show each as "Split part of #<umbrella>". When the position is known, they show it
+  after the issue number, as in "Split part of #3409 (2 of 4)". At the next turn after each part card
   is done, Conveyor closes the umbrella. A part is done when it landed, when it ended `ALREADY-DONE` (main already
   does its work), or when you shut it with `conveyor.sh shut <card id> --done`. A part that you drop with
   `conveyor.sh shut <card id> --moved` is done too, but it did not land: the closing comment names it as not
