@@ -791,8 +791,15 @@ snapprint() {
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
   [[ $r != *'"redPicks":[{'* ]] || jf+=' | $r.redPicks as $z'"$PUSHFIXNOW"
   [[ $r != *'"holds":{"'* ]] || jf+=$FIXHOLDNOW; [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
+  # Release and Shut change the waiting cards before the next build replaces the Board's snapshot.
+  local heldargs=()
+  if [ "$TESTACTS/cards.json" -nt "$KEPT" ]; then
+    heldargs=(--slurpfile tc "$TESTACTS/cards.json")
+    jf+=' | (INDEX($tc[0].cards[] | select(.held == true); .id)) as $heldcards
+      | (.needsYou | objects | .heldCards | arrays) |= map(select($heldcards[.card]))'
+  fi
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
-  triage "$SNAPDEFS"'$rs[0] as $r | '"$na$jf" --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") "$KEPT" | tail -c +2
+  triage "$SNAPDEFS"'$rs[0] as $r | '"$na$jf" "${heldargs[@]}" --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") "$KEPT" | tail -c +2
 }
 # What the card records and loop.json say now, which stay current while a new build takes minutes: the kept snapshot
 # can show nothing blocked and nothing building while cards block and build (#1101). One object: blocked, each card

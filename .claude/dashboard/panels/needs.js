@@ -113,6 +113,7 @@ const foremanOf = (c) => (c && c.foreman && typeof c.foreman === 'object' && typ
 const foremanHas = (c) => { const f = foremanOf(c); return !!f && f.ask !== true; };
 const kindsOf = (d) => (Array.isArray(d.kinds) ? d.kinds.filter((k) => k && typeof k.kind === 'string' && typeof k.title === 'string') : []);
 const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, unserved: unservedOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
+  heldCards: (d) => window.DASH_APP.heldCardsOf(d),
   waiting: (d) => (d.cards ? d.cards.waiting : []), blocked: (d) => (d.cards?.blocked || []).filter((x) => !x.push),
   pushes: (d) => (d.cards?.blocked || []).filter((x) => x.push), asks: (d) => window.DASH_APP.asksOf(d) };
 // The held issues a collaborator or someone outside the project opened (cards.opened, dashboard_panels.sh): one item a project, "N issues from collaborators
@@ -240,9 +241,9 @@ window.DASH_APP.panel({
   // What stops the loop for the owner is never hidden: a browser that hid it would miss every block.
   alwaysShown: true,
   rows: 5, // the step of its blocked list (ctx.more)
-  // The Overview tab's count ("Overview · 4"): the cards stopped for the owner (waiting, blocked or asking a decision), as the head's Needs you tile counts
+  // The Overview tab's count ("Overview · 4"): the cards stopped for the owner (held, waiting, blocked or asking a decision), as the head's Needs you tile counts
   // them (head.js), so the two never disagree, with one for each project's item of issues from others (openedRepos).
-  attention: (d) => (d.cards && Array.isArray(d.cards.waiting) && Array.isArray(d.cards.blocked) ? d.cards.waiting.length + d.cards.blocked.length + OWN.asks(d).length + openedRepos(d).length : 0),
+  attention: (d) => (d.cards && Array.isArray(d.cards.waiting) && Array.isArray(d.cards.blocked) ? d.cards.waiting.length + d.cards.blocked.length + OWN.asks(d).length + OWN.heldCards(d).length + openedRepos(d).length : 0),
   count(d) {
     return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0) + openedShown(d);
   },
@@ -848,7 +849,7 @@ window.DASH_APP.panel({
       return li;
     };
     make.pushes = opsCard;
-    for (const kind of ['stopped', 'nightly']) make[kind] = (x) => askPart.opsRow(x, ctx, sendChoice, kind);
+    for (const kind of ['stopped', 'nightly', 'heldCards']) make[kind] = (x) => askPart.opsRow(x, ctx, sendChoice, kind);
     make.whole = (x) => askPart.opsRow(x, ctx, sendChoice, 'whole', () => {
       dismissed.add(reviewKey(x));
       ctx.redraw();

@@ -460,7 +460,8 @@ PANELS_JQ='
         # shows these.
         kinds: $kinds, entries: ($kinds | map(.from as $f | {key: .kind, value: ($R // [] | map(. as $r | .snap | (try getpath($f) catch null)
           | (if type == "array" then .[] else . end) | objects | tag($r)
-          | {repo, triage, url, card, issue, name: (.name // null), title, reason, since} + (if has("dependency") then {dependency, direct} else {} end)))}) | from_entries),
+          | {repo, triage, url, card, issue, name: (.name // null), title, reason, since}
+            + (if has("label") then {label} else {} end) + (if has("dependency") then {dependency, direct} else {} end)))}) | from_entries),
         decisions: $dec.decisions, decisionsError: $dec.error, retrying: $retrying,
         # The cards the host of each record gave back (the retried line of its stream): a blocked card among them waits for its turn,
         # but one a Hold gave back (held true), which waits for its release.

@@ -766,7 +766,7 @@ The **Needs You** heading shows how many items are open. The tabs stay in view a
 | **Blocked** | Blocked cards |
 | **Questions** | Asks and decisions |
 | **Ops & Deps** | Push failures, dependencies and system alerts |
-| **Held Intake** | Approvals, held pipeline changes and issues from others |
+| **Held Intake** | Approvals, held cards with no GitHub issue, held pipeline changes and issues from others |
 
 **Act on one card**
 
@@ -1214,7 +1214,9 @@ The Board records each successful action in the ruling log.
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
   it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
-- **Held Intake.** For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
+- **Held Intake.** Each held card with no GitHub issue adds one to **Needs you**. Its row shows the title,
+  where the card came from and why it waits. Click **Release** to queue it or **Shut** to drop it.
+  For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
   **Release #N** to queue issue #N or **Keep held** to leave it on hold. Each takes one click. Only that row
   shows **Handled**. Older snapshots without triage show **Queue** and **Close**.
 - **Dependencies that cannot land.** An issue that waits for another issue whose card was shut shows here. No card

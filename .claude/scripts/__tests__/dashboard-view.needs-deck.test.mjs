@@ -262,6 +262,26 @@ test('Ops targets the row’s project and waits for removal before releasing or 
   assert.match(remove.textContent, /Handled/);
 });
 
+test('Held cards without issues raise the badge and each button targets its own card', async () => {
+  const d = full(), data = d.panels.needs.data, repo = 'sample';
+  data.cards = { waiting: [], blocked: [] };
+  data.entries.heldCards = ['c20261210T182707-r-0', 'c20261210T182708-r-0'].map((card) => ({
+    repo, card, title: 'Fix `copy`', label: 'Review follow-up of #7', reason: 'Held for approval',
+  }));
+  const w = live({ open: ['needs'] }, d);
+  assert.equal($(w, '#pill-needs').getAttribute('aria-label'), 'Needs you: 2');
+  const rows = w.document.querySelectorAll('.needs-deck-canvas [data-group="heldCards"] .ops-item');
+  assert.equal(rows.length, 2);
+  for (const [i, label] of ['Release', 'Shut'].entries()) {
+    const { card } = data.entries.heldCards[i];
+    assert.match(rows[i].textContent, /Fix copy.*Review follow-up of #7.*Held for approval/);
+    const button = [...rows[i].querySelectorAll('button')].find((b) => b.textContent === label);
+    button.click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo, action: label.toLowerCase(), args: [card] } }]);
+  }
+});
+
 test('Held Intake sends the selected issue and never marks a sibling handled', async () => {
   const d = full(), repo = 'bookshop';
   d.panels.needs.data.cards.pipeline = [424, 425, 426, 427].map((issue) => ({

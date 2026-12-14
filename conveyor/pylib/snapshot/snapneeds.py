@@ -240,7 +240,7 @@ def shutdeps(s):
     return sort_by(out, lambda r: [r["issue"], r["dependency"]])
 
 
-def needsyou(s):
+def needsyou(s, queued_cards):
     """needsYou: the asks, the cards waiting for a yes, the blocked ones (the failing push among them) and the rest."""
     i, h = s.i, s.h
     return {"asks": [{"card": c.get("card"), "issue": c.get("issue"), "name": alt(c.get("name"), None), "title": c.get("title"),
@@ -252,6 +252,9 @@ def needsyou(s):
             "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(s, c)
                         and not privshut(c, i.get("privshut", ""))] + pushitem(s),
             "before": h.get("before"), "engine": i["eng"], "testRules": i["tr"], "prices": i["np"], "stopped": stopped(h),
+            "heldCards": [{"card": c["card"], "title": c["title"], "kind": c["cardKind"], "label": c["kind"], "created": c["created"],
+                           "reason": "This card has no GitHub issue. It is held for your approval. Release it to build it or shut it to drop it."}
+                          for c in alt(queued_cards, []) if c["held"]],
             "pipeline": pipeline(s), "farDeps": fardeps(s), "shutDeps": shutdeps(s), "nightly": nightly(s),
             # The parents whose whole-feature review did not run (wholefailed(), parts.py).
             "whole": alt(i.get("wh"), [])}

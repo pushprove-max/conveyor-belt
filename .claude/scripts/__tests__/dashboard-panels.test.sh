@@ -38,6 +38,10 @@ parts() {
 }
 q() { local o; o=$(panels | jq -c "$1") || fail "the parts were not built ($1)"; [ "$o" = "$2" ] || fail "$3: $1 gave $o, not $2"; }
 
+# The generic entries lost the origin of a held card without an issue.
+parts '{"limit": null}' "$(snap '{"needsYou":{"heldCards":[{"card":"a","label":"Review follow-up of #7"}]}}')"
+q '.panels.needs.data.entries.heldCards | map([.repo,.card,.label])' '[["p0","a","Review follow-up of #7"]]' "missing held card origin"
+
 # Publishing dropped triage from rebuilt rows and the steered record's autopilot.
 parts '{"limit": null}' "$(snap '{"autopilot":{"on":false,"standing":["first-test-retry"]},
   "needsYou":{"blocked":[{"card":"a","triage":{"safe":false}}],
