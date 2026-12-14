@@ -596,11 +596,15 @@
     head.append(title, acts);
     const canvas = h('div', 'needs-deck-canvas'), subbar = h('div', 'needs-subbar');
     const pilot = btn('btn-autopilot-drawer', () => {
-      pilot.classList.add('active');
-      pilot.setAttribute('aria-expanded', 'true');
       pilot.dispatchEvent(new window.CustomEvent('open-drawer', { bubbles: true }));
     });
+    pilot.setAttribute('aria-controls', 'needs-autopilot');
     pilot.setAttribute('aria-expanded', 'false');
+    const drawer = byId('needs-autopilot');
+    el.addEventListener('open-drawer', () => OV.dialog(drawer, 'drawer', null, pilot, false, pilot));
+    drawer.parentElement.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget && !drawer.hidden) OV.close(true);
+    });
     const filters = h('div', 'dock-filters');
     filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Filter Needs You categories');
     filters.addEventListener('click', (e) => {
@@ -647,10 +651,7 @@
   function drawFilters(el, c) {
     const pilot = el.querySelector('#btn-autopilot-drawer'), a = app.partData(CT.DOCKED)?.autopilot;
     const label = CT.autopilotLabel(a);
-    if (keyed(pilot, [label])) {
-      pilot.textContent = label;
-      pilot.disabled = typeof a?.on !== 'boolean';
-    }
+    if (keyed(pilot, [label])) pilot.textContent = label;
     const box = el.querySelector('.dock-filters'), on = c?.all ? CT.DOCK_FILTERS : [];
     app.setHidden(box, !on.length);
     if (!keyed(box, [on, c, dock.filter])) return;

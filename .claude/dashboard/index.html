@@ -119,6 +119,13 @@
 </aside>
 <!-- The modals and drawers (parts/ct-overlays.js): one at a time, over the page, which is inert behind them. -->
 <div id="overlay-bg" class="overlay-bg" hidden>
+  <aside id="needs-autopilot" class="drawer needs-autopilot-drawer" role="dialog" aria-modal="true" aria-labelledby="autopilot-title" hidden>
+    <header class="sheet-head">
+      <div><div>FOREMAN-FREE AUTONOMY</div><strong id="autopilot-title">Autopilot Log &amp; Rulings</strong></div>
+      <button type="button" class="btn btn-sm" data-close-overlay>Close</button>
+    </header>
+    <div class="sheet-body"></div>
+  </aside>
   <!-- ⌘K, Ctrl+K or the strip's button opens it. -->
   <div id="cmdk" class="modal-card" role="dialog" aria-modal="true" aria-label="Command Palette" hidden>
     <header class="sheet-head">

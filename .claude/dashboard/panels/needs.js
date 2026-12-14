@@ -919,5 +919,6 @@ window.DASH_APP.panel({
     ctx.behind(el, d.behind);
     // index.html's Action Dock (parts/ct-shell.js) puts its count, filters and sections on the groups drawn now.
     window.DASH_APP.needsDrawn?.();
+    if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx, data: d.autopilot });
   },
 });

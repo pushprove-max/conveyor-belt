@@ -39,6 +39,7 @@
     slot = null;
     s.el.hidden = true;
     if (s.button) s.button.setAttribute('aria-expanded', 'false');
+    if (s.kind === 'drawer') s.button?.classList.remove('active');
     if (s.kind !== 'popover') {
       byId('overlay-bg').hidden = true;
       BEHIND.forEach((id) => { const el = byId(id); if (el) el.removeAttribute('inert'); });
@@ -90,11 +91,12 @@
   // the focus, but for a control in the popover it closes (a Menu item, hidden): then to that popover's opener. from
   // can be a function that gives that control when Esc is pressed: for a control a live update can draw again.
   // quiet: the focus goes in with the page left where it is (focusQuiet), not scrolled to it.
-  function dialog(el, kind = 'modal', first = null, from = null, quiet = false) {
+  function dialog(el, kind = 'modal', first = null, from = null, quiet = false, button = null) {
     const was = current(), had = document.activeElement, into = quiet ? DASH_FOCUS.focusQuiet : DASH_FOCUS.focusInto;
     const opener = from instanceof window.Element || typeof from === 'function' ? from : (was && (!had || had === document.body || was.el.contains(had)) ? was.opener : had);
     close(false);
-    show(kind, el, opener, null);
+    show(kind, el, opener, button);
+    if (kind === 'drawer') button?.classList.add('active');
     const f = first || focusables(el)[0];
     if (f) into(f);
     else { el.tabIndex = -1; into(el); }

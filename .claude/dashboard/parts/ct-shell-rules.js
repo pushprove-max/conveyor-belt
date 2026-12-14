@@ -259,10 +259,27 @@
     }
     return controls;
   }
+  const handledCount = (a) => Number.isSafeInteger(a?.handledToday) && a.handledToday >= 0 ? a.handledToday : '—';
   function autopilotLabel(a) {
     if (typeof a?.on !== 'boolean') return 'Autopilot unavailable';
-    const n = Number.isSafeInteger(a.handledToday) && a.handledToday >= 0 ? a.handledToday : '—';
-    return `Autopilot ${a.on ? 'ON' : 'OFF'} · ${n} auto-handled · Rules`;
+    return `Autopilot ${a.on ? 'ON' : 'OFF'} · ${handledCount(a)} auto-handled · Rules`;
+  }
+  function autopilotLog(a, day, names) {
+    const rules = new Map([
+      ['review-retry', 'Retry transient review format blocks'],
+      ['review-followup', 'Release follow-ups of approved cards'],
+      ['first-test-retry', 'Auto-retry 1st own-test block with scope note'],
+      ['shut-on-main', 'Shut land-branch cards already on main'],
+    ]);
+    const standing = [];
+    if (Array.isArray(a?.standing)) {
+      const enabled = new Set(a.standing);
+      for (const kind of enabled) if (!rules.has(kind)) rules.set(kind, names.get(kind) ?? kind);
+      for (const [kind, label] of rules) standing.push({ label, on: enabled.has(kind) });
+    }
+    const recent = Array.isArray(a?.recentRulings) ? a.recentRulings : [];
+    const today = recent.filter((r) => day && r.source === 'standing' && (r.time ?? r.utc)?.startsWith(day));
+    return { count: handledCount(a), today, standing, reserved: Array.isArray(a?.reserved) ? a.reserved : [], recent };
   }
   // Each filter's count of counts ({group: n}, panels/needs.js
   // counts()). A count that is not a whole number above 0 counts nothing; counts not read (null) give null.
@@ -543,7 +560,7 @@
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
-    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
     planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();
