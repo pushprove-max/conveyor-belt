@@ -66,14 +66,13 @@ hit=0
 # grep -a: a file holding a NUL or bytes that are not text is still searched line by line; without it grep reports
 # only "binary file matches", and every hit in the file is missed.
 one() { # <file> <name shown>
-  local name rx l
+  local name rx l media=
+  # Compressed bytes can read as emails or private terms. OCR checks the rendered media where it is made (docs/demo/make.sh).
+  [[ ${2,,} =~ \.(gif|mp4|png|jpe?g|webm|webp)$ ]] && media=1
   while IFS=$'\t' read -r name rx; do
+    if [ "$name" = email ] && [ -n "$media" ]; then continue; fi
     # Each match alone (grep -o, as <line>:<match>), so an exception passes over that match, never its whole line.
-    # Compressed media (GIF, MP4, PNG, JPEG, WebM, WebP) hold random bytes that read as emails; what they show is
-    # checked by OCR where they are made (docs/demo/make.sh). The other patterns and the terms still apply to them.
-    if [ "$name" = email ] && [[ ${2,,} =~ \.(gif|mp4|png|jpe?g|webm|webp)$ ]]; then
-      :
-    elif [ "$name" = email ]; then
+    if [ "$name" = email ]; then
       # Each match is taken with the ssh:// before it and the colon after it, where there is one, to tell an SSH address.
       grep -anoE -- "(ssh://)?$rx:?" "$1" | grep -vi noreply | grep -viE '@([a-z0-9-]+\.)*example\.(com|org|net):?$' \
         | grep -vE '^[0-9]+:(ssh://git@|git@[^:]+:$|git@(github\.com|gitlab\.com)$)' \
@@ -90,7 +89,7 @@ ta' "$1" | grep -anoE -- "$rx" | grep -avE '^[0-9]+:/(Users|home)/dev\.*([^A-Za-
       grep -anE -- "$rx" "$1" | cut -d: -f1
     fi | sort -nu | while read -r l; do echo "$2:$l: $name"; done
   done <<<"$PATTERNS"
-  [ -n "$terms" ] || return 0
+  [ -n "$terms" ] && [ -z "$media" ] || return 0
   eachterm termhit "$1" "$2"
 }
 termhit() { # <file> <name shown> <terms file line> <grep options> <term>

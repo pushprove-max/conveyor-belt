@@ -305,11 +305,12 @@ t_privcheck() {
   "$c" --terms "$d/none" "$d/f" >/dev/null 2>&1; [ $? = 2 ] || fail "an unreadable terms file is not exit 2"
   "$c" --terms "$d" "$d/f" >/dev/null 2>&1; [ $? = 2 ] || fail "a directory as the terms file is not exit 2"
   "$c" "$d" >/dev/null 2>&1; [ $? = 2 ] || fail "a directory to check is not exit 2"
-  # Bug: the release's CI privacy step failed on the demo GIF and MP4, whose compressed bytes read as emails. In a
-  # media file an email-like run of bytes is not a hit; a home path and a private term still are.
+  # Compressed bytes can look like emails or private terms. A home path still counts, and stdin has no media exemption.
   printf 'GIF89a\0x%s\n%s\nZed\n' "Q${AT}fs.gt" "$H/alice/x" > "$d/a.GIF"
-  [ "$("$c" --terms "$d/terms" "$d/a.GIF")" = "$(printf '%s\n' "$d/a.GIF:2: home path" "$d/a.GIF:3: private term (terms file line 1)")" ] \
+  [ "$("$c" --terms "$d/terms" "$d/a.GIF")" = "$d/a.GIF:2: home path" ] \
     || fail "media: $("$c" --terms "$d/terms" "$d/a.GIF")"
+  out=$("$c" --terms "$d/terms" - < "$d/a.GIF")
+  grep -q '^-:3: private term' <<<"$out" || fail "stdin lost the private term: $out"
   printf '%s\n' "Q${AT}fs.gt" > "$d/a.txt"; [ "$("$c" "$d/a.txt")" = "$d/a.txt:1: email" ] || fail "an email in a text file was not a hit"
 }
 

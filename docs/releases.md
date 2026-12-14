@@ -536,8 +536,9 @@ button for that version is on.
 
 ## Pushed commits the privacy check finds
 
-The privacy check reads the message and the added lines of each commit since the last tag, unless the
-repository is private on GitHub. GitHub's bot sign-off address `support@github.com` (as in the
+If the repository is public on GitHub, the privacy check reads each commit message since the last tag.
+It also reads the lines each commit adds, except in GIF, MP4, PNG, JPEG, WebM and WebP files.
+GitHub's bot sign-off address `support@github.com` (as in the
 `Signed-off-by` line of a Dependabot commit) is not a hit, so you do not name that commit. A commit that is already
 on `main` on GitHub stays in its history. Only a history rewrite and a force push can remove it. When the owner
 decides to keep that history, run:
