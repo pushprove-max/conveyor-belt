@@ -11,6 +11,19 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# A path in a branch commit message cannot require a mockup for issue 0.
+t_mockupbranch() {
+  branchsetup
+  lane design note change "copy to reports/ui.html" || fail "cannot make branch"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'block() { echo "$4"; exit 1; }
+    resumeplan() { [[ $issue == *reports/ui.html* ]] && echo "reached resume"; exit; }
+    c=c1-0 n=0 wt=$T/$CASE/nowt br=design tip=design vrule=on rv="" sf="" ib="" inh="" mline="" go=end
+    cardopen'
+  [ "$RC" = 0 ] && grep -qx "reached resume" "$T/$CASE/run.out" \
+    || fail "branch with a mockup path did not reach resume: $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs: a branch landed by land-branch runs a build session, skips the review, the visible-change check or the
 # changed tests, or lands on a NO-GO without its fix session; its lines are not a card's (no card id, no branch on the
 # picked line, the wrong issue); the branch itself is moved; a refusal (no branch, no change, a conflict with main, an

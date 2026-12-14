@@ -360,6 +360,15 @@ cardopen() {
   local SLICEP SLICEJ; slicepre "$issue" "$c"; if [ -n "$issue" ] && [ "$vrule" = off ]; then ib=$(inherit "$issue"); elif [ -n "$issue" ]; then inh=$(inherit "$issue"); fi
   # The issue's approved mockup beside the worktree (lib/mockup.sh), copied once, before the resume: resumeplan() holds a kept patch that would land with no review to the review of this copy, and a mockup stored after it reaches only the next card. 3: GitHub's limit refused a read up the follow-up chain: given back (ghback()), as for the card's own issue.
   mline=$(cardmockup "$wt" "$n" "$issue") || { [ $? != 3 ] || ! ghback "$c" "$n" "$wt" "$mline" || return 0; block "$c" "$n" "$wt" "brief: $mline"; return; }
+  if [ "$n" != 0 ] && [ ! -f "$wt.mockup.html" ] && [ -n "$issue" ]; then
+    local body missing
+    body=$(jq -er '.body | strings' <<<"$issue") || { block "$c" "$n" "$wt" "brief: cannot read the body of #$n to check its mockup"; return; }
+    if missing=$(mockupmissing "$n" "$body"); then
+      block "$c" "$n" "$wt" "brief: $missing"; return
+    elif [ "$?" != 1 ]; then
+      block "$c" "$n" "$wt" "brief: cannot check the mockup of #$n"; return
+    fi
+  fi
   # The resume of a retried card: how it takes up the kept patch of its issue's blocked cards.
   resumeplan || { block "$c" "$n" "$wt" "$err"; return; }
   # A main-red fix card commits, with its fix, the links from the files of the landing that broke a case to its test

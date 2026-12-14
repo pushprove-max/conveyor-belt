@@ -27,6 +27,8 @@
   them be built again. If an issue names a missing mockup, Conveyor refuses the whole list. Store the file with
   `conveyor.sh mockup <issue> <file>` and try again. To release without it, use
   `conveyor.sh control release --no-mockup <issue>...` or add a line that starts with `No mockup:` to the issue.
+  `--no-mockup` applies only to release. When the card opens, Conveyor blocks the build if the referenced mockup
+  is still missing. Store the file or add the `No mockup:` line before you retry the card.
   Conveyor ignores mockup references and exceptions in fenced code blocks.
   When Conveyor reads the open issues and an issue is closed, its number leaves the held list. A
   number above every open issue stays: that issue can be newer than the list. If you hold or release an issue after

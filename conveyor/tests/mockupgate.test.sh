@@ -42,3 +42,15 @@ t_mockuprefs() {
     mockupref "See mockup-v2.html" && mockupref "Design (/tmp/view.png)"'
   [ "$RC" = 0 ] || fail "missed a stored marker, mockup file or absolute path"
 }
+
+# An already released issue could reach the build without its promised mockup.
+t_mockupopen() {
+  setup "[$(issue 7 2026-01-01 | jq '.body = "Mockup: stored"')]"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'block() { echo "$4"; }
+    resumeplan() { echo "reached resume"; exit 1; }
+    c=c1-7 n=7 wt=$T/$CASE/nowt br="" tip="" vrule=on rv="" sf="" ib="" inh="" mline="" go=end
+    cardopen && [ "$go" = end ]'
+  [ "$RC" = 0 ] && grep -q '^brief: .*conveyor.sh mockup 7 <file>' "$T/$CASE/run.out" \
+    || fail "missing mockup did not block #7 before resume: $(cat "$T/$CASE/run.out")"
+}
