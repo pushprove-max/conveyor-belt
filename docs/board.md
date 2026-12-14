@@ -343,6 +343,8 @@ the note under **Pause all projects** say what the button does, at each width.
     shows **Fix loop ended** and the reason on a line under its row. On the belt, the card's cost in the line above its
     steps has the cost colour. In **Landed today**, when findings of a card became follow-ups, a chip under the rows
     shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
+  - A GO counts P3 findings the reviewer listed as minor. If a GO lacks a required Done-when line,
+    the block reason names the missing line.
   - Open a review row to see the findings of that review, each in its own block. The top
     of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
     first sentence and the file and line (or the file alone when the finding names no line). On a phone the file and
@@ -960,6 +962,7 @@ Picks and unsent notes cost nothing. When all decisions have a pick, **Send choi
 a paid message with the choices and notes. If the Board cannot read the plans after a pick, wait for a
 successful read before you send.
 
+The chat keeps HTML declarations as text and leaves missing cells in a table row empty.
 The planner gives each decision as a decision block in its answer.
 When the turn ends, the engine saves each block that it can read as a decision of the plan
 (`conveyor.sh plan step`), and the next read of the plans shows it here. The engine does not save a block that is too

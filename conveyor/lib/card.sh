@@ -657,7 +657,7 @@ cardreview() {
       return
     fi
   fi
-  [ "$res" != none ] || { block "$c" "$n" "$wt" "review $pass ended without one clear verdict"; return; }
+  [ "$res" != none ] || { block "$c" "$n" "$wt" "review $pass: $(reviewproblem "$wt.review" "$active")"; return; }
   lrelint=1 go='' # a review stands for the change (card()'s lrelint)
 }
 # What follows the review (afterreview()): its line is written (with why the loop ended: ended), then the card is shut (privshut(), lib/cardland.sh), blocks on a NO-GO with no finding or at a fix round whose work folder is gone, goes to a fix round (go: next) or goes on to land (go: '').

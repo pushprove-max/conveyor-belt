@@ -178,7 +178,7 @@ test('the full test suite line ages a published kept pass from its suite, not fr
 // Catches a release suite stopped on an older engine dropped for the older failure: the stop leaves state stopped and
 // an end, but no suiteResult, and that engine writes no suiteStarted.
 test('the full test suite line shows a release suite stopped on an older engine', async () => {
-  const rel = relRec('1.3.0', 0.01, { step: 'release-prep', state: 'stopped', since: at(0.1) })
+  const rel = relRec('1.3.0', 0.01, { step: 'release-prep', state: 'stopped', sha: 'a1b2c3', since: at(0.1) })
   assert.equal(await fullTail([FULL_7D, rel], null), 'stopped 14m ago · release 1.3.0')
 })
 // Catches a newer release that ran no suite shown as the last suite run: Release without tests drops suiteResult and

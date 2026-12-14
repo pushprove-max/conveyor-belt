@@ -91,6 +91,6 @@ t_dwreviewholds() {
     reviewed "$wt" brief "" "[1,3]" || exit 3
     cardreview
     [ -z "$go" ] && [ "$res" = GO ]'
-  [ "$RC" = 0 ] && [ "$(paste -sd "|" "$T/$CASE/order")" = "try|try|block: review 0 ended without one clear verdict|try" ] \
+  [ "$RC" = 0 ] && [ "$(paste -sd "|" "$T/$CASE/order")" = "try|try|block: review 0: the GO is missing DONE-WHEN: D3 holds|try" ] \
     || fail "expected two tries and a kept review block without D3, then GO with D1 and D3 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
 }

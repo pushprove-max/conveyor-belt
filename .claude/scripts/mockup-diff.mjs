@@ -309,7 +309,7 @@ function served(file, data, opts, at, api = {}) {
       const plain = k === MOCKUP_KEY, one = plain && typeof api[k] === 'string', sha = plain ? u.searchParams.get('sha256') || '' : '';
       // A snapshot answers a read only with the reply the host gives it: it holds the source, which the host gives
       // only to a source=1 read; any other plan/mockup read is of the cleaned page, so a 404, never the raw source.
-      const held = !plain || (u.searchParams.get('source') === '1' && (one || Object.hasOwn(api[k], sha)));
+      const held = !plain || (u.searchParams.get('source') === '1' && (one || (api[k] && Object.hasOwn(api[k], sha))));
       if (!get || !Object.hasOwn(api, k) || !held) {
         return Promise.resolve({ ok: false, status: 404, url: '', json: () => Promise.resolve(null), text: () => Promise.resolve('') });
       }

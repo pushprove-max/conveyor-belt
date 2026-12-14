@@ -93,9 +93,8 @@
     thead.append(hr);
     let j = i + 2;
     // A row holds a bar; a line that starts another block (a heading "## A | B") ends the table, as does the header of
-    // a table of another count of columns. A row followed by a row of dashes ("| - | - |") as many as the table's
-    // columns is a body row, not the header of a new table.
-    const ends = (k) => opens(lines, k) || (isTable(lines, k) && cells(lines[k]).length !== head.length);
+    // a wider table. Short rows take empty cells, even when the next row holds only dashes.
+    const ends = (k) => opens(lines, k) || (isTable(lines, k) && cells(lines[k]).length > head.length);
     for (; j < lines.length && lines[j].trim() && lines[j].includes('|') && !ends(j); j++) {
       const row = cells(lines[j]), tr = h('tr');
       head.forEach((_, k) => tr.append(inline(h, h('td'), row[k] ?? '')));
@@ -146,7 +145,7 @@
   const goesOn = (was, x) => Boolean(x.trim()) && !HEADING.test(x) && !RULE.test(x) && !(was && SETEXT.test(x)) && (was || ind(x) < 4);
   // Whether a paragraph goes on after the first line of item m (ITEM's match): its text after its markers, which is
   // indented code when five columns or more follow the marker (colOf()).
-  const opensPara = (m) => gapOf(m) <= 4 && goesOn(false, m[3].replace(/^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*/, ''));
+  const opensPara = (m) => gapOf(m) <= 4 && (!m[3] || goesOn(false, m[3].replace(/^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*/, '')));
   // Whether ITEM's match m, on a line indented under item it (before: the line above), is an item in it, as the engine
   // reads one (fences.py fence() and item()): its marker at most 3 spaces past the item's text, and none of late() on a
   // line that goes on the item's paragraph (it.para, goesOn()). Else the line is text of the item. Bugs: "-     Example"
@@ -217,6 +216,7 @@
   // (markFence()); to and seen are blockEl()'s.
   function list(h, lines, i, to, seen) {
     const top = ITEM.exec(lines[i]), base = top[1].length, ordered = /\d/.test(top[2]), items = [];
+    const continuesBullet = (m, adjacent) => !ordered && adjacent && late(m) && under(items).para;
     let j = i;
     for (; j < lines.length; j++) {
       const start = j;
@@ -231,10 +231,14 @@
       }
       if (j > start && (!m || depth < base)) break;
       if (m && m[1].length < base + 2) {
+        if (continuesBullet(m, j === start)) {
+          itemLine(h, lines, j, under(items), to, seen);
+          continue;
+        }
         if (/\d/.test(m[2]) !== ordered || m[1].length < base) break;
         items.push({ text: [m[3]], n: parseInt(m[2], 10), col: colOf(m), para: opensPara(m) });
         j += markFence(h, lines, j, items[items.length - 1], m, seen) - 1;
-      } else if (m && items.length && nests(under(items, m[1].length), m, lines[j - 1])) {
+      } else if (m && nests(under(items, m[1].length), m, lines[j - 1])) {
         j += markFence(h, lines, j, nestItem(items[items.length - 1], m), m, seen) - 1;
       } else if (/^ {2,}\S/.test(line) && items.length) {
         j += itemLine(h, lines, j, under(items), to, seen) - 1;
@@ -342,7 +346,13 @@
       }
       else if (HEAD.test(line)) { const m = HEAD.exec(line); got = [inline(h, h(`h${m[1].length}`, 'plan-md-h'), m[2]), i + 1]; }
       else if (RULE.test(line)) got = [h('hr'), i + 1];
-      else if (HTML.test(line)) got = [h('p', null, line.trim()), i + 1];
+      else if (HTML.test(line)) {
+        let j = i + 1;
+        if (/^ {0,3}<![A-Za-z]/.test(line)) {
+          while (j < lines.length && !lines[j - 1].includes('>')) j++;
+        }
+        got = [h('p', null, lines.slice(i, j).join('\n').trim()), j];
+      }
       else if (isTable(lines, i)) got = table(h, lines, i);
       else if (ITEM.exec(line) && ITEM.exec(line)[1].length < 4) got = list(h, lines, i, to, seen);
       else {

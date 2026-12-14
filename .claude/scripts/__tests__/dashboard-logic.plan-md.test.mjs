@@ -36,4 +36,7 @@ test('PLAN_MD.el: a fence under an item whose marker has five spaces after it is
   const to = { kind: 'talk', notSaved: new Set(), decisions: new Map([['D-01', 'Store']]), decision: () => {} };
   const said = `-     Example\n${dec.replace(/^/gm, '      ')}\n<!-- end -->`;
   assert.deepEqual(buttons(ctx.window.PLAN_MD.el(h, said, to)), []);
+  // An empty bullet keeps the paragraph open, so 2. cannot turn the indented example into a saved decision.
+  const example = `- \n 2. Example\n${dec.replace(/^/gm, '      ')}`;
+  assert.deepEqual(buttons(ctx.window.PLAN_MD.el(h, example, to)), []);
 });

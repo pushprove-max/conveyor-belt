@@ -467,8 +467,8 @@ test('planStops: a stop for the turn that runs and one for the round that runs, 
 
 // Plan's Markdown part (parts/plan-md.js, window.PLAN_MD), drawn with an element maker of plain objects. Its inline
 // pattern is built from the shared text part's code span pattern; these answers hold no code span, so a pattern that
-// never matches stands in for it.
-const mdCtx = { window: { DASH_APP: { text: { CODE: /(?!)/, unpad: (c) => c } } } };
+// never matches stands in for it. Keep both capture groups so bold text starts at group 3.
+const mdCtx = { window: { DASH_APP: { text: { CODE: /(?!)()()/, unpad: (c) => c } } } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-md.js', import.meta.url), 'utf8'), mdCtx);
 const mdH = (tag, cls, text) => {
   const kids = text == null ? [] : [String(text)];
@@ -495,6 +495,18 @@ test('PLAN_MD.el live: an open block is read as the drawing reads fences, and th
 });
 
 const saved = (s) => mdCtx.window.PLAN_MD.el(mdH, s, null, false);
+test('PLAN_MD.el: a declaration keeps Markdown literal through its closing line', () => {
+  const declaration = '<!DOCTYPE html SYSTEM\n"**draft**">';
+  const d = saved(declaration + '\n**after**');
+  assert.equal(mdText(d), declaration + 'after');
+});
+
+test('PLAN_MD.el: a short dash row leaves two empty Owner cells instead of splitting the table', () => {
+  const t = saved('| Task | Owner |\n| --- | --- |\n| Back up |\n| - |');
+  assert.deepEqual(mdTags(t), ['div', 'table', 'thead', 'tr', 'th', 'th', 'tbody', 'tr', 'td', 'td', 'tr', 'td', 'td']);
+  assert.equal(mdText(t), 'TaskOwnerBack up-');
+});
+
 // Bug it catches: the HTML check missed a declaration (<!DOCTYPE ...>), so the line went to the inline parser and its
 // asterisks showed as bold, where a line of HTML shows as text.
 test('PLAN_MD.el: an HTML declaration line shows as text, its asterisks kept', () => {
