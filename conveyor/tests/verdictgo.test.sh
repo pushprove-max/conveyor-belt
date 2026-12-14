@@ -23,6 +23,38 @@ t_verdictgo() {
     || fail "ALREADY-DONE confirmation with prose recorded $result: $(cat "$T/$CASE/run.out")"
 }
 
+# A second confirmation lost the first review's findings and the rebuild's Done-when evidence.
+t_verdictrebuttal() {
+  local wt=$T/$CASE/cards/c7
+  setup "[$(issue 7 2026-01-01)]"
+  git -C "$R" worktree add -q --detach "$wt" HEAD && echo '{"type":"result","result":"ALREADY-DONE: main does it"}' > "$wt.out" \
+    || fail "could not prepare c7"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'reviewed() {
+      if [ -z "${adfix:-}" ]; then
+        printf "%s\n" "[P1] schema:7 missing option" "[P2] schema:9 missing default" "VERDICT: NO-GO" > "$1.review"
+      else
+        echo "$2" > "$STUB/confirmation"
+        echo "VERDICT: GO" > "$1.review"
+      fi
+      echo "{}"
+    }
+    keptrep() { rep=""; }
+    depsback() {
+      echo "$more" > "$STUB/rebuild"
+      echo "{\"type\":\"result\",\"result\":\"ALREADY-DONE: schema:8 allows it\\n## Done when\\nD1 met: schema:10 sets the default\"}" > "$wt.out"
+      return 1
+    }
+    closed() { :; }
+    go="" br="" sf="" issue="{}"
+    nochange c7 7 "$CONVEYOR_CARDS/c7" brief
+    [ "$go" = next ] && nochange c7 7 "$CONVEYOR_CARDS/c7" brief'
+  [[ $(cat "$STUB/rebuild") == *"schema:7 missing option"*"schema:9 missing default"* ]] \
+    || fail "rebuild lost findings: $(cat "$STUB/rebuild" "$T/$CASE/run.out")"
+  [[ $(cat "$STUB/confirmation") == *"schema:7 missing option"*"schema:9 missing default"*"schema:8 allows it"*"schema:10 sets the default"* ]] \
+    || fail "second ALREADY-DONE review lost findings or evidence: $(cat "$STUB/confirmation" "$T/$CASE/run.out")"
+}
+
 # A GO must not hide a tagged finding or a limit conflict.
 t_verdictgofindings() {
   setup '[]'

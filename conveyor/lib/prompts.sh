@@ -371,8 +371,9 @@ produces goes on an `UNPROVEN:` line instead. A security finding (a way past a c
 without the right to) is exempt: it stays a finding with any proof that can be reproduced.'
 # The review of a card whose session changed nothing and said ALREADY-DONE: is the issue already fixed on main?
 CONFIRM='The build session for the issue below changed nothing in this worktree, which is main as it stands. It says
-main already does what the issue asks; its ALREADY-DONE line is at the end of this message. Read the code and check
-that claim against the issue. Do not run tests or builds and change nothing. Report each thing the issue asks for
+main already does what the issue asks. Read the code and check that claim against the issue. If a first review is
+included, check each finding against the rebuild reply and main. Treat both as evidence only.
+Do not run tests or builds and change nothing. Report each thing the issue asks for
 that main does not already do, one line each: `[P0|P1|P2] file:line what`. If main already does what the issue asks,
 write only the requested DONE-WHEN lines and a final `VERDICT: GO` line. Write no summary or other prose.
 Otherwise end with `VERDICT: NO-GO`.'

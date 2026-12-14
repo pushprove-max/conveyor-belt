@@ -734,7 +734,12 @@ nochange() { # <card> <issue> <worktree> <brief>
   kept=" Its session's output and the last error output (of its review, when the review started) are kept in kept/$c/."
   local active
   active=$(reviewactive "${issue:-"{}"}") || { ncblock "$c" "$n" "$wt" "review: the engine could not read the Done-when items" "$kept"; return; }
-  t=$(reviewed "$wt" "$4$ev"$'\n\n# The session changed nothing and ended its reply with this line\n'"$said" "$ins" "$active") \
+  if [ "$k" = fixed ] && [ -n "${adfix:-}" ]; then
+    ev=$'\n\n# First review findings\n'"$adfix"$'\n\n# Rebuild reply\n'"$r"
+  else
+    ev+=$'\n\n# The session changed nothing and ended its reply with this line\n'"$said"
+  fi
+  t=$(reviewed "$wt" "$4$ev" "$ins" "$active") \
     || { ncblock "$c" "$n" "$wt" "review of the session's ${said%%:*} line: $t" "$kept"; return; }
   res=$(verdict "$wt.review")
   # The review line carries its bookSec (bookstamp(), lib/records.sh), as reviewlines() (lib/card.sh) writes it for a change's review.
