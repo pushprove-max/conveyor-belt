@@ -8,7 +8,8 @@ import { readFileSync } from 'node:fs'
 import './test-units-load.mjs'
 
 const { read } = await import('claude-code')
-const { OLD_MAP_FETCH } = await import('./sources.ts')
+const { OLD_MAP_FETCH, paneParts, tableText } = await import('./sources.ts')
+const { plain } = await import('./elements.ts')
 
 const ROOT = '/plugin', MAIN = '/w/bakery', FEED = '/board', FETCH = `${ROOT}/hooks/units-fetch.sh`
 const T = Date.UTC(2026, 11, 8, 12, 0, 0)
@@ -70,6 +71,30 @@ const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
   const state = () => read($, { key: 'state', init: null })
   return { $, asked, toasts, files, every, state, hook, commands, fire: async ms => { every(ms)(); await flush() } }
 }
+
+test('/pulse refreshes all four card counts when the snapshot changes', async () => {
+  let snap = SNAP
+  const { state, fire } = await load({
+    fetch: mode => mode === 'stamp' ? `stamps\tlocal\nbakery\t${snap === SNAP ? 1 : 2}\n` : `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify(snap)}\n`,
+  })
+  const counts = async (needs, building, queued, landed) => {
+    const s = await state()
+    const pane = paneParts(s, 56, 0)
+    assert.ok(pane.top.map(plain).join('\n').includes(`${needs} NEEDS YOU`))
+    assert.ok(tableText(s, 56).includes(`${building} on belt · ${queued} queued`))
+    assert.ok(plain(pane.landed[0]).includes(`LANDED TODAY · ${landed}`))
+  }
+  await counts(0, 0, 0, 0)
+  snap = {
+    ...SNAP,
+    needsYou: { waiting: [{ card: 'c1', issue: 1 }], blocked: [] },
+    belt: [2, 3].map(issue => ({ card: `c${issue}`, issue, step: 'build' })),
+    queue: { next: [4, 5, 6].map(issue => ({ issue })) },
+    landed: [7, 8, 9, 10].map(issue => ({ card: `c${issue}`, issue })),
+  }
+  await fire(5000)
+  await counts(1, 2, 3, 4)
+})
 
 test('/pulse replaces /units, prints the board and opens only the existing pane for pane on', async () => {
   const { $, commands, hook } = await load({

@@ -36,7 +36,7 @@ how. The projection line of METRICS is the one estimate of what is to come: ever
 dollars shows a price that is an estimate ([Estimates and gaps](#estimates-and-gaps)). A figure is never cut: figures are
 right-aligned and the title is what gives way.
 
-- A head: `CONVEYOR`, dollars today and the Conveyor host (`● buildbox`; when the view is too narrow for
+- A head: `/pulse`, dollars today and the Conveyor host (`● buildbox`; when the view is too narrow for
   both, the host gives way, and when it is narrower still, a gap shows as `+` after the dollars); then the weekly limit with its
   reset (`weekly limit 94% · resets 1d 18h`) and the counts on the belt and queued. In a narrow view, the dollars
   today or their gap can take a line of their own between these two lines
@@ -246,7 +246,7 @@ A lane with no worktree on this machine is not shown: not in `/pulse` and not in
 `/pulse` prints all of it in full. A card of the session's own project shows its issue alone; a card of any other
 project carries its project's name (`widgetshop#12`). In a checkout that no record names, every card carries its
 project's name.
-A loop that is not picking says so after `CONVEYOR` in the header (`shop paused`, `shop stopped`, `shop paused by guard`, `shop: no loop process`), from the snapshot's health, so
+A loop that is not picking says so after `/pulse` in the header (`shop paused`, `shop stopped`, `shop paused by guard`, `shop: no loop process`), from the snapshot's health, so
 `conveyor.sh control pause` or `stop` shows there; a running loop adds nothing. A loop that paused itself, after a
 sign-in failed, shows the reason after the state (`shop paused: build: Claude Code's own sign-in expired; ...`).
 A loop with too little free disk in the card folder shows `shop paused: free disk 2.4 GB under the 3 GB floor`
@@ -271,9 +271,9 @@ Some of these steps cannot get an estimate: their model has no price, or no step
 on their model in those 30 days. A step that counted some tokens never gets the median: when its model has no price,
 it gets no estimate. Such a step has no price. The card then shows the dollars of its priced steps and the gap:
 `$4.10 + 1 step not priced`. Those dollars do not include the steps with no price. The header's `today` and the `LANDED TODAY`
-heading show the day in the same way. When the header's `today` has no room beside `CONVEYOR` and the state of a loop
+heading show the day in the same way. When the header's `today` has no room beside `/pulse` and the state of a loop
 that is not picking, it shows as `today $4.10+`, and the dollars and the gap go on a line under it. When `today $4.10+`
-has no room there either, `today` and its dollars go on a line of their own under `CONVEYOR`. In a pane too
+has no room there either, `today` and its dollars go on a line of their own under `/pulse`. In a pane too
 narrow for that text, it shows as `$4.10 + 1 not priced`.
 
 ## The pane
@@ -296,7 +296,7 @@ not be read, a fetch error and the snapshot age note. These wrap too, so no numb
 
 A word wider than the pane breaks between whole characters.
 
-- **The head**: `/units` as a filled label, the Conveyor host in bold and, on the right, `DAY SPEND` and the dollars
+- **The head**: `/pulse` as a filled label, the Conveyor host in bold and, on the right, `DAY SPEND` and the dollars
   today. The label and the host are not cut for the dollars. When the pane is too narrow for all of it, the dollars
   show without `DAY SPEND`. When it is narrower still, a gap shows as `+` after the dollars (`$4.10+`), and the
   dollars and the gap go on a line under the head. When `$4.10+` does not fit next to the host, the dollars show only
@@ -650,8 +650,7 @@ right-click menu ([In Claude Desktop](#in-claude-desktop)).
 
 ## In Claude Desktop
 
-Claude Desktop's Chat tab can show the board as a card in the chat. Ask Claude for Conveyor's board, and the card
-shows:
+In Claude Desktop's Chat tab, ask Claude for Conveyor's board. The `/pulse` card shows:
 
 - Five figures: On belt, Ready, Waiting, Needs you and Day spend.
 - Three tabs: **Needs you** with its count, **On the belt** with the count of cards on the belt, and **Landed** with

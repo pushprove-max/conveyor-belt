@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// /units and the pane as hooks/sources.ts draws them from a snapshot: each case names the bug it catches.
+// /pulse and the pane as hooks/sources.ts draws them from a snapshot: each case names the bug it catches.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import './units-load.helpers.mjs'
@@ -16,6 +16,16 @@ const SNAP = {
 }
 const state = snap => ({ now: NOW, ...boardOf(parseFetch(fetchedOf({ ...SNAP, ...snap }))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
 const text = lines => lines.map(plain).join('\n')
+test('the command, pane and narrow file hint never send readers to the removed /units command', () => {
+  const s = { ...state({}), pluginBugs: { n: 1, path: '/r/bookstore/plugin-problems.md' } }
+  const command = tableText(s, 40)
+  const { top, rest } = paneParts(s, 24, 0, true)
+  assert.match(command, /^\/pulse\b/)
+  assert.match(text(top), /^ \/pulse  buildbox/)
+  assert.match(text(rest), /its file: see \/pulse/)
+  assert.doesNotMatch(command + text([...top, ...rest]), /\/units\b/)
+})
+
 test('a split hold shows the parts it waits for without blaming the owner', () => {
   const held = [{ issue: 7, reasons: [{ kind: 'split', cards: ['ca', 'cb'], waiting: 2 }] }]
   const { snap } = state({ open: { held }, queue: { next: [], holding: [{ issue: 7 }] } })

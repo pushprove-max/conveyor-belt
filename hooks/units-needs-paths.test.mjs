@@ -142,6 +142,14 @@ const chatNeeds = (shots, check) => {
   }
 }
 
+test('the Chat card title and brand no longer point to /units', () => {
+  chatNeeds([], needs => {
+    const doc = needs.ownerDocument
+    assert.equal(doc.title, 'Conveyor /pulse')
+    assert.equal(doc.querySelector('.brand-label').textContent, '/pulse')
+  })
+})
+
 test('the Chat card draws a waiting card with no saved pictures with each picture\'s fallback text', () => {
   // Bug it catches: on a project with no screenshots the server gives each picture its alt and no PNG, and shotsOf
   // draws no text in the pictures' place (or an empty img).
