@@ -554,7 +554,7 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .opt-con, .opt-con > span::before { color: var(--bad); }
 .opt-pro > span::before { content: '✓'; }
 .opt-con > span::before { content: '!'; }
-:is(.float-dock, .plan-doc) .btn-ok { background: var(--ok-line); color: var(--on-accent); }
+:is(.float-dock, .plan-doc, .needs-deck-canvas) .btn-ok { background: var(--ok-line); color: var(--on-accent); }
 @media (max-width: 660px) {
   .plan-decisions { padding-bottom: 260px; }
   .float-dock { gap: 6px; bottom: 6px; max-height: 45vh; overflow: auto; }

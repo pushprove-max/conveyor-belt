@@ -1,12 +1,94 @@
 // SPDX-License-Identifier: Apache-2.0
-// A card whose build session asked the owner a decision, on Needs you (panels/needs.js, which asks for it by name:
-// DASH_APP.use; its cards.asks, the snapshot's needsYou.asks): its question, then one button for each option, in order.
-// A click sends POST /control decide <card> <the option's number, from 1> --asked <when the question was asked>, as
-// `conveyor.sh decide` takes it, and the card's build session goes on with that option, unless the card's dollar
-// limits are spent, which blocks it (sentNote). While it is sent and once it is taken, the buttons are disabled and
-// the row is greyed until the card leaves Needs you; a refusal gives them back with the host's answer.
+// Needs you (panels/needs.js) shares triage actions across blocked cards, asks and decisions.
+// A precedent can put an ask's matching option first. Decide keeps its original number and question time.
+// Success shows Handled on a triage row and greys an ordinary ask. A refusal restores the buttons.
 (() => {
   'use strict';
+  function choices(x, kind) {
+    const { recommended: rec, alternatives } = x.triage;
+    const valid = (a) => ['retry', 'comment-retry', 'unblock', 'shut', 'decide', 'answer', 'review', 'push-now', 'merge-pr'].includes(a?.action)
+      && Array.isArray(a.args) && a.args.every((v) => typeof v === 'string' || Number.isSafeInteger(v));
+    if (!valid(rec)) return [];
+    const other = Array.isArray(alternatives) ? alternatives.filter(valid) : [];
+    if (kind === 'asks' && rec.action === 'answer' && x.options?.length) {
+      const options = x.options.map((o, i) => ({
+        label: `Option ${i + 1}: ${o}`, action: 'decide', args: [x.card, i + 1],
+      }));
+      const match = x.options.indexOf(x.triage.ruling?.answer);
+      if (match > 0) options.unshift(...options.splice(match, 1));
+      return [...options, { label: 'Shut card', action: 'shut', args: [x.card] }, ...other];
+    }
+    if (kind === 'blocked' && rec.action === 'retry' && rec.args?.[1] === '--usd' && x.issue > 0) {
+      const extra = [];
+      if (!other.some((a) => a.action === 'retry' && a.args.includes('--fresh')))
+        extra.push({ label: 'Retry fresh', action: 'retry', args: [x.issue, '--fresh'] });
+      if (!other.some((a) => a.action === 'unblock'))
+        extra.push({ label: 'Hold', action: 'unblock', args: [x.issue] });
+      return [rec, ...extra, ...other];
+    }
+    return [rec, ...other];
+  }
+  const optionArgs = (x, number) => [x.card, String(number), '--asked', x.since];
+  function controlArgs(x, choice) {
+    const args = choice.args.map(String);
+    if (choice.action === 'decide') {
+      if (args[0] !== x.card || !x.since || !x.options?.[Number(args[1]) - 1]) return null;
+      return optionArgs(x, args[1]);
+    }
+    // The host adds --hold to unblock.
+    if (choice.action === 'unblock' && args[1] === '--hold') return [args[0]];
+    return args;
+  }
+  function triageRow(x, kind, ctx, sent) {
+    if (!x.triage) return null;
+    const { h } = ctx, { diag, ruling } = x.triage;
+    const box = h('div', 'triage'), form = h('div', 'answer'), note = h('div', 'answer-note');
+    note.setAttribute('role', 'status');
+    const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why');
+    if (diag) box.append(fill(h('div', 'diag-strip why-block'), diag));
+    if (ruling) {
+      const citation = [ruling.utc, ruling.question, ruling.answer].filter(Boolean).join(' · ');
+      if (citation) box.append(fill(h('p', 'hint precedent'), `Precedent: ${citation}`));
+    }
+    choices(x, kind).forEach((choice, i) => {
+      const { action, label } = choice;
+      const args = controlArgs(x, choice);
+      if (!args) return;
+      const b = h('button', `btn btn-option ${i ? 'alt-btn' : 'rec-btn btn-ok'}`);
+      b.type = 'button';
+      // renew keeps the old click handler when the label stays the same.
+      b.dataset.act = JSON.stringify([x.repo, action, args]);
+      if (!i) b.append(h('strong', null, 'Recommended'), ' ');
+      fill(b, label || action);
+      b.addEventListener('click', async () => {
+        const row = b.closest('li');
+        if (action === 'review' || action === 'answer') {
+          const more = row.querySelector('.block-more');
+          if (more) { more.hidden = false; more.open = true; }
+          const target = row.querySelector('.block-more summary, .field, .rec-btn[data-option]');
+          if (target) ctx.focusInto(target);
+          return;
+        }
+        const lock = (on) => { for (const button of form.children) button.disabled = on; };
+        lock(true);
+        note.textContent = 'Sending…';
+        const result = await sent(ctx, { repo: x.repo, action, args }, x);
+        note.replaceChildren();
+        if (!result.ok) {
+          lock(result.taken);
+          fill(note, result.taken ? result.said : `Not done: ${result.said}`);
+          return;
+        }
+        note.append(ctx.chip('Handled', 'ok'));
+        if (action === 'decide') note.append(' ', sentNote(Number(args[1]) - 1));
+      });
+      if (action === 'decide') b.dataset.option = args[1];
+      form.append(b);
+    });
+    if (!form.querySelector('.rec-btn')) return null;
+    box.append(form, note);
+    return box;
+  }
   // The row of card x; link: the card's link, as Needs you draws it for its other cards; sent: Needs you's POST
   // /control, read as {ok, said} (controlSaid, panels/needs.js).
   function askRow(x, ctx, link, sent) {
@@ -16,6 +98,11 @@
     meta.append(ctx.tag(x.repo), ctx.since(x.since, ' ago'));
     const ask = h('div', 'reason why-block');
     ask.append(h('strong', 'why-label', 'Its question'), ctx.text.fill(h('div', 'why-text'), x.question, x.repoUrl || null, new Set(), 'why'));
+    const triage = triageRow(x, 'asks', ctx, sent);
+    if (triage) {
+      li.append(head, meta, ask, triage);
+      return li;
+    }
     const form = h('div', 'answer'), note = h('p', 'answer-note');
     note.setAttribute('aria-live', 'polite');
     const buttons = x.options.map((o, i) => {
@@ -31,7 +118,7 @@
       note.textContent = 'Sending…';
       // The time the shown question was asked goes with its option: the host refuses it when the card asks another
       // question now, or waits on none (answered, shut or blocked), so a stale button never answers what it does not show.
-      sent(ctx, { action: 'decide', args: [x.card, String(i + 1), '--asked', x.since], repo: x.repo })
+      sent(ctx, { action: 'decide', args: optionArgs(x, i + 1), repo: x.repo })
         .then((r) => {
           if (!r.ok) { lock(false); note.replaceChildren(); ctx.text.fill(note, `Not done: ${r.said}`, null, new Set(), 'why'); return; }
           li.classList.add('is-pending');
@@ -47,5 +134,5 @@
   function sentNote(i) {
     return `Sent option ${i + 1}. The card goes on with it, unless its dollar limit is spent: then it blocks. The Board shows which in about a minute.`;
   }
-  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote }));
+  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow }));
 })();

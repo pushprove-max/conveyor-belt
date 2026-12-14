@@ -191,6 +191,15 @@ function drawBatch(el, ctx, controls) {
   if (!bar) {
     bar = ctx.h('div', 'batch-bar');
     bar.sent = new Set();
+    // Reserve the recommendation before either the row or the batch can send it twice.
+    bar.send = async (key, body) => {
+      bar.sent.add(key);
+      drawBatch(el, ctx, bar.controls);
+      const result = await controlSaid(ctx, body);
+      if (!result.taken) bar.sent.delete(key);
+      if (bar.isConnected) drawBatch(el, ctx, bar.controls);
+      return result;
+    };
     const run = ctx.h('button', 'btn btn-sm');
     run.type = 'button';
     run.id = 'btn-run-safe';
@@ -204,18 +213,17 @@ function drawBatch(el, ctx, controls) {
       for (const [key, body] of bar.controls) {
         if (!bar.isConnected) break;
         if (bar.sent.has(key) || !bar.controls.has(key)) continue;
-        const result = await controlSaid(ctx, body);
-        if (result.taken) bar.sent.add(key);
+        const result = await bar.send(key, body);
         if (!result.ok) ctx.text.fill(note, result.said);
       }
       run.disabled = false;
-      if (bar.isConnected) drawBatch(el, ctx, bar.controls);
     });
   }
   bar.controls = controls;
   for (const key of bar.sent) if (!controls.has(key)) bar.sent.delete(key);
   bar.firstElementChild.textContent = `Run ${controls.size - bar.sent.size} Safe Recommended`;
   bar.hidden = controls.size === bar.sent.size;
+  return bar;
 }
 const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }];
 const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
@@ -296,7 +304,14 @@ window.DASH_APP.panel({
     const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     keyOf.pushes = keyOf.blocked;
     const items = itemsOf(d);
-    drawBatch(el, ctx, window.CT_SHELL.safeControls(items, isGiven));
+    const bar = drawBatch(el, ctx, window.CT_SHELL.safeControls(items, isGiven));
+    const sendChoice = (ctx, body, row) => {
+      if (!row) return controlSaid(ctx, body);
+      const [key] = window.CT_SHELL.safeControls({ rows: [row] }, isGiven).keys();
+      if (!bar.controls.has(key)) return controlSaid(ctx, body);
+      if (bar.sent.has(key)) return { ok: false, taken: false, said: 'Already sent' };
+      return bar.send(key, body);
+    };
     // An entry of a kind with no row of its own (entryRow) keeps its row while its key stays; its new title and reason show in it (show).
     for (const key of Object.keys(items)) if (!Object.hasOwn(keyOf, key)) keyOf[key] = (x) => `${key}:${x.repo}#${x.issue}:${x.card}:${x.since}`;
     const isNew = new Set(ctx.fresh(Object.keys(items).flatMap((k) => items[k].map(keyOf[k]))));
@@ -316,6 +331,7 @@ window.DASH_APP.panel({
       const unnamed = !(c.issue > 0) && !(typeof c.name === 'string' && c.name) && typeof c.card === 'string' && c.card;
       return ctx.issueLink(unnamed ? { ...c, name: `card ${c.card}` } : c);
     };
+    const askPart = window.DASH_APP.use('needs-ask', {});
     const cardRow = (kind) => (c) => {
       const li = h('li', 'row'), head = h('div', 'row-main');
       const again = kind === 'blocked' && !c.push && isRetried(c);
@@ -371,12 +387,17 @@ window.DASH_APP.panel({
     // fix card landed (c.fix.state; listed then only while the rule is off or no loop runs), it says Push now. It, and a card already retried, has no buttons: what happens next is said under the failure.
     // A landed fix: the check as code with the chip "on main", and its fix card with the chip "landed", then the step to take.
     const fixedFacts = (c) => { const facts = h('span', 'fact-row'), card = typeof c.fix.card === 'string' ? c.fix.card : ''; facts.append(h('span', 'fact-label', 'The fix for'), ctx.text.named('test', String(c.check)), ctx.chip('on main', 'ok'), ...(card ? [h('span', 'fact-label', 'Fix card'), ctx.text.named('card', card), ctx.chip('landed', 'ok')] : [])); return facts; };
-    const blockedRow = (c, li, head, meta, n, again) => {
-      const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again, landed = c.push && c.check && c.fix && typeof c.fix === 'object' && c.fix.state === 'landed';
+    const retryHint = (c, n, again) => {
+      const landed = c.push && c.check && c.fix && typeof c.fix === 'object' && c.fix.state === 'landed';
       const does = h('p', 'hint retry-does');
       does.append(...(landed ? [fixedFacts(c), ' Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.'] : [c.push && c.check ? `Land a fix for ${c.check} on main. It does not retry until main moves. Then Conveyor pushes again by itself if Auto-push landed cards is on. If it is off, use Push now.`
         : c.push ? 'Conveyor pushes again by itself when the cause has a fix. You do not need to retry.'
           : again ? [n(), ' is back in the queue. A new card builds it in its turn.'] : ['Retry puts ', n(), ' back in the queue, and a new card builds it in its turn.']].flat()));
+      return does;
+    };
+    const blockedRow = (c, li, head, meta, n, again) => {
+      const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again;
+      const does = retryHint(c, n, again);
       // The Foreman's note and its age, above why the card failed: "Foreman: <note>", or "Waits for your answer: <note>".
       const f = noteOf(c);
       li.classList.toggle('is-foreman', hasNote(c));
@@ -387,17 +408,19 @@ window.DASH_APP.panel({
         li.append(p);
       }
       li.append(lead);
+      const triage = !again && askPart.triageRow(c, 'blocked', ctx, sendChoice);
+      if (triage) li.append(triage);
       const more = h('details', 'block-more');
       more.append(h('summary', null, 'The full reason and every step'));
       if (rest) more.append(rest);
-      if (acts) {
+      if (acts && (!triage || c.triage.recommended.action === 'review')) {
         const fix = fixOf(c);
         li.append(h('p', 'hint block-step', stepOf(c, ctx.failure(c).said)));
         if (fix) { const p = h('p', 'hint fix-does'); p.append(...fix[2](n)); li.append(p); }
         const amend = isPart(c) ? window.DASH_APP.use('needs-amend', {}) : null;
         li.append(blockedActions(c, fix), ...(amend && amend.amendable(c) ? [amend.amendBox(c, named(c), ctx, hasFresh(c))] : []));
         more.append(does);
-      } else li.append(does);
+      } else if (!triage) li.append(does);
       more.append(...history(c));
       more.hidden = more.children.length < 2;
       li.dataset.card = `${c.repo}\n${c.card}`;
@@ -745,6 +768,12 @@ window.DASH_APP.panel({
       // Each decision names its project: the Board reads the ledger of every record that names one.
       if (x.repo) meta.append(ctx.tag(x.repo));
       meta.append(h('span', null, x.id), ctx.since(x.askedAt, ' ago'));
+      li.append(head, meta);
+      const triage = askPart.triageRow(x, 'decisions', ctx, sendChoice);
+      if (triage) {
+        li.append(triage);
+        if (!['answer', 'review'].includes(x.triage.recommended.action)) return li;
+      }
       const form = h('div', 'answer'), note = h('p', 'answer-note');
       note.setAttribute('aria-live', 'polite');
       const field = h('input', 'field');
@@ -768,7 +797,7 @@ window.DASH_APP.panel({
       typed.addEventListener('click', () => send(x, field.value.trim(), note, controls));
       field.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(x, field.value.trim(), note, controls); });
       form.append(field, typed);
-      li.append(head, meta, form, note);
+      li.append(form, note);
       return li;
     };
     // A blocked card's output, drawn at each refresh: a longer one replaces it, and "Show output" opened stays open.
@@ -797,7 +826,7 @@ window.DASH_APP.panel({
       li.append(meta);
       return li;
     };
-    const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), asks: (x) => window.DASH_APP.use('needs-ask', {}).askRow(x, ctx, cardLink(x), controlSaid), decisions: decisionRow };
+    const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), asks: (x) => askPart.askRow(x, ctx, cardLink(x), sendChoice), decisions: decisionRow };
     make.pushes = make.blocked;
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
     for (const key of Object.keys(items)) {

@@ -5,6 +5,65 @@ import { live, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
+test('Triage sends the clicked action for its own card and question, then marks only that row handled', async () => {
+  const d = full(), { cards, decisions } = d.panels.needs.data;
+  const bump = 'Bump to $30 & retry kept · ~$2 to land';
+  const options = ['Per-IP + route (60/min)', 'Global pool (300/min)'];
+  const since = '2026-11-09T10:00:00Z';
+  cards.blocked = [13, 14, 15].map((issue) => ({
+    ...cards.blocked[0], issue, card: `c2-${issue}`,
+    triage: { diag: 'Reached the `USD` cap.', recommended: { label: bump, action: 'retry', args: [issue, '--usd', 30] } },
+  }));
+  cards.asks = [16, 17, 18].map((issue) => ({
+    repo: 'sample', issue, card: `c3-${issue}`, question: 'Which rate limit?', options, since,
+    triage: {
+      diag: 'Choose a limit.', ruling: { question: 'Limit by route?', answer: 'Yes' },
+      recommended: { label: `Option 1: ${options[0]} · Isolates noisy IPs`, action: 'decide', args: [`c3-${issue}`, 1] },
+      alternatives: [
+        { label: `Option 2: ${options[1]}`, action: 'decide', args: [`c3-${issue}`, 2] },
+        { label: 'Shut card', action: 'shut', args: [`c3-${issue}`] },
+      ],
+    },
+  }));
+  decisions[0].triage = { diag: 'Choose a release.', recommended: { label: 'Answer', action: 'answer', args: [decisions[0].id] } };
+  const w = live({ open: ['needs'] }, d);
+  const deck = $(w, '.needs-deck-canvas');
+  assert.equal(deck.querySelector('[data-group="blocked"] .diag-strip code').textContent, 'USD');
+  assert.match(deck.querySelector('[data-group="asks"] .precedent').textContent, /Limit by route\? · Yes/);
+  const decision = deck.querySelector('[data-group="decisions"]');
+  assert.equal(decision.querySelector('.diag-strip').textContent, 'Choose a release.');
+  decision.querySelector('.rec-btn').click();
+  assert.equal(w.document.activeElement, decision.querySelector('.field'));
+  async function click(group, index, label, action, args) {
+    const row = deck.querySelectorAll(`[data-group="${group}"] .triage`)[index];
+    const button = [...row.querySelectorAll(index ? '.alt-btn' : '.rec-btn')]
+      .find((b) => b.textContent === (index ? label : `Recommended ${label}`));
+    assert.ok(button, label);
+    assert.doesNotMatch(row.textContent, /Handled/);
+    button.click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo: 'sample', action, args } }]);
+    assert.equal(row.querySelector('.answer-note .chip').textContent, 'Handled');
+  }
+  await click('blocked', 0, bump, 'retry', ['13', '--usd', '30']);
+  await click('blocked', 1, 'Retry fresh', 'retry', ['14', '--fresh']);
+  await click('blocked', 2, 'Hold', 'unblock', ['15']);
+  await click('asks', 0, 'Option 1: Per-IP + route (60/min) · Isolates noisy IPs', 'decide', ['c3-16', '1', '--asked', since]);
+  await click('asks', 1, 'Option 2: Global pool (300/min)', 'decide', ['c3-17', '2', '--asked', since]);
+  await click('asks', 2, 'Shut card', 'shut', ['c3-18']);
+  // A refusal must leave the other choices available without a false Handled badge.
+  cards.blocked.push({ ...cards.blocked[0], card: 'c4-19', issue: 19,
+    triage: { safe: true, diag: 'Tests failed.', recommended: { action: 'retry', label: 'Retry', args: [19] } } });
+  w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  w.replies = { control: { ok: false, status: 409, text: async () => 'Already queued' } };
+  const retry = deck.querySelectorAll('[data-group="blocked"] .rec-btn')[3];
+  retry.click();
+  await settle();
+  assert.equal(retry.disabled, false);
+  assert.equal(retry.closest('.triage').querySelector('.answer-note').textContent, 'Not done: Already queued');
+  assert.equal(deck.querySelector('.batch-bar').hidden, false);
+});
+
 test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar after sending', async () => {
   const d = full(), part = d.panels.needs, cards = part.data.cards.blocked;
   const w = live({ open: ['needs'] }, d);
@@ -14,6 +73,7 @@ test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar af
     ...cards[0], issue, card: `c3-${issue}`, push: action === 'push-now',
     triage: { safe: true, recommended: { action, args }, ...flags },
   });
+  add(19, 'comment-retry', [19, 'First failure']);
   add(14, 'shut', ['c3-14']);
   add(15, 'retry', [15], { guardrail: 'Security check' });
   add(16, 'comment-retry', [16, 'Tests failed']);
@@ -22,10 +82,22 @@ test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar af
   w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
   const run = $(w, '#btn-run-safe');
   assert.equal(bar.hidden, false);
+  // Running the batch must not post a second issue comment for a handled row.
+  const retry = $(w, '[data-group="blocked"] .rec-btn');
+  retry.click();
+  await settle();
+  assert.match(retry.closest('.triage').textContent, /Handled/);
   assert.equal(run.textContent, 'Run 3 Safe Recommended');
   run.click();
   await settle();
+  // The row must not repeat a comment already sent by the batch either.
+  const sent = [...w.document.querySelectorAll('[data-group="blocked"] .rec-btn')]
+    .find((b) => b !== retry && b.textContent.includes('comment-retry'));
+  sent.click();
+  await settle();
+  assert.equal(sent.closest('.triage').querySelector('.answer-note').textContent, 'Not done: Already sent');
   assert.deepEqual(w.posts, [
+    { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['19', 'First failure'] } },
     { url: 'control', body: { repo: 'sample', action: 'shut', args: ['c3-14'] } },
     { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['16', 'Tests failed'] } },
     { url: 'control', body: { repo: 'sample', action: 'push-now', args: [] } },
