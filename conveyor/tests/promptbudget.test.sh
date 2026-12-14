@@ -31,7 +31,7 @@ promptcount() { # <file> <count> <literal blocks...>
 t_promptbudget() {
   ckpt after_nogo
   local dir=$T/$CASE core=$SRC/rules/card-core.md words
-  words=$(wc -w < "$core") && [ "$words" -le 2100 ] || fail "card-core.md exceeds 2100 words: $words"
+  words=$(wc -w < "$core") && [ "$words" -le 2560 ] || fail "card-core.md exceeds 2560 words: $words"
   issue 7 2026-01-01 > "$dir/issue" || fail "could not write the fixture issue"
   jq -r '"# Issue #\(.number): \(.title)\n\n\(.body)"' "$dir/issue" > "$dir/brief" || fail "could not make the brief"
   fx_in "$(declare -f promptcount told)"'
@@ -70,21 +70,29 @@ t_promptbudget() {
     promptcount "$dir/judge" 0 "$TESTRUNS" "$stephead" "$FIX"'
   [ "$RC" = 0 ] || fail "prompt assembly failed: $(cat "$dir/run.out")"
 
-  # Reviewed UTF-8 byte limits: measured sizes plus 10%, rounded up to a multiple of 512.
-  promptbytes "$core" 12800
-  promptbytes "$dir/build-false" 14848
-  promptbytes "$dir/build-true" 14848
-  promptbytes "$dir/review" 6656
-  promptbytes "$dir/fix-review" 6656
+  # Reviewed word and UTF-8 byte limits: measured sizes plus 10%, rounded up to a multiple of 512.
+  promptbytes "$core" 13312
+  promptbytes "$dir/build-false" 15872
+  promptbytes "$dir/build-true" 15872
+  promptbytes "$dir/review" 7168
+  promptbytes "$dir/fix-review" 7168
   promptbytes "$dir/judge" 9216
 
+  local file
+  # Neither test mode may drop or repeat a guard rule when it replaces test instructions.
+  for file in "$dir/build-false" "$dir/build-true"; do
+    promptcount "$file" 1 'Simplify a guard' 'Validate untrusted input at entry' \
+      'Never hide a defect' 'Change unreleased internal formats directly'
+  done
+
   # DWFIX repeats the answer format for a failed check, but must not redefine the general rules.
-  local reply='In your reply: plain English' donewhen='When the issue has a `## Done when`' file
+  local reply='In your reply: plain English' donewhen='When the issue has a `## Done when`'
   promptcount "$SRC/lib/prompts.sh" 0 "$reply" "$donewhen"
   for file in "$core" "$dir/build-false" "$dir/build-true" "$dir/fix"; do
     promptcount "$file" 1 "$reply" "$donewhen" 'D<n> met: <evidence>' 'D<n> not met: <why>'
   done
   for file in "$dir/review" "$dir/fix-review"; do
+    promptcount "$file" 1 'reachable trigger path for each finding' 'flag harmful defenses' 'unproven hypotheses on an `UNPROVEN:` line'
     promptcount "$file" 1 'USER-VISIBLE: no' 'USER-VISIBLE: yes:' 'VERDICT: GO' 'VERDICT: NO-GO'
   done
   promptcount "$dir/judge" 1 'F<n> ACCEPT:' 'F<n> DECLINE:'

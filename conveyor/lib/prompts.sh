@@ -320,6 +320,8 @@ Read the change from three angles, in this one review:
   refuse? Look at every input the change trusts.
 - behaviour: wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in
   the diff before you read what the issue says the change does. Trace it with a concrete input.
+  Show a concrete, reachable trigger path for each finding, flag harmful defenses (swallowed errors, dead shims,
+  redundant internal guards) and put unproven hypotheses on an `UNPROVEN:` line.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.<spine>
 Thirteen checks hold on every review:
