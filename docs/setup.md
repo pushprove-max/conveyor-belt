@@ -418,6 +418,10 @@ From a shell, in your project's checkout, the same steps are
 `conveyor.sh setup [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
 then `conveyor.sh doctor`.
 
+In Claude Code, run [`/pulse`](units.md#in-claude-code) to see the board.
+With any CLI, you can open [Pulse on the Board](board.md#the-dashboard-side-pane) at `/pulse`.
+For one project, replace `sample` in `/pulse?project=sample` with the project name.
+
 To see the board in the Chat tab of Claude Desktop, run `conveyor.sh setup desktop` in your project's checkout
 ([In Claude Desktop](units.md#in-claude-desktop)).
 

@@ -277,7 +277,7 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 <tr>
 <td width="50%" valign="middle">
 
-**Belt view in Claude Code.** Watch Conveyor inside Claude Code in a live side pane with nothing extra to install. Its tabs show the board with Foreman status and pick order, the actions you can press, the cards on the belt with their steps, what needs you and the cards landed today. Alerts tell you when a card needs you or lands.
+**Pulse in Claude Code.** Run `/pulse` to see the board. Use `/pulse pane on` to keep it beside your work and `/pulse pane off` to close it. The pane shows Foreman status, pick order, actions, card steps and what landed today. Alerts tell you when a card needs you or lands.
 
 [Docs](docs/units.md#the-pane)
 
@@ -426,7 +426,7 @@ None of the three has passed the [live Foreman check](docs/foreman.md) yet.
 - **Foreman.** One Claude Code session watches each project with alerts, issue checks, `/conveyor-belt:away` rules, `/conveyor-belt:auto` offline mode, and standing approvals.
 - **The Board.** A local HTTPS app streams live updates for local or SSH projects to nine destinations: Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. Telemetry shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
 - **Metrics and queue forecast.** Track throughput, spend, cycle time, and quality with charts and limit projections. Preview queued, waiting, held, and skipped work with cost forecasts and `Depends on: #N` editing.
-- **`/pulse` and Claude Desktop.** Watch the belt in Claude Code with `/pulse`, its side pane, and alerts, or add a Claude Desktop card.
+- **Pulse.** On the Board, choose [Open Pulse](docs/board.md#the-dashboard-side-pane) to open a narrow view in a new tab. In Claude Code, run `/pulse`. In Claude Desktop, add the [Conveyor card](docs/units.md#in-claude-desktop).
 - **Releases.** Draft commit-checked release notes and run full suites locally, over SSH, or on a Namespace Devbox. Releases reuse passes, rerun after fixes, run hooks, and log overrides.
 - **Fast and Research lanes.** Use the Fast lane for hand edits with preview reviews and landing. Use the sandboxed Research lane for read-only reports and held issues.
 - **SWE-bench benchmarks.** Run Docker SWE-bench Verified evaluations from the CLI or Benchmarks tab with custom arms, patch quality, and Drift watch.

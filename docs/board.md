@@ -7,8 +7,10 @@ Foreman, and a filter and a sort by project on every list.
 
 ## The Dashboard side pane
 
-For a narrow pane beside your CLI, choose **Open Pulse** between **Preferences** and **Keys** in the top strip.
-At 1100 pixels wide or less, choose **Menu → Open Pulse**. Both open the pane in a new tab.
+Pulse shows the belt in a narrow pane you can put beside your CLI.
+On desktop, choose the **Open Pulse** icon between **Preferences** and **Keys** in the top strip.
+It looks like a window with a shaded pane on the right.
+At 1100 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
 You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
 The pane shows all projects. The controls act on the primary project unless you select a project.
 Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.

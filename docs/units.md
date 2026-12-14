@@ -1,8 +1,10 @@
-# Pulse: Conveyor's board inside Claude Code
+# Pulse
 
 ## The Dashboard side pane
 
-With any CLI, open [the Board's side pane](board.md#the-dashboard-side-pane) at `/pulse`.
+Pulse shows Conveyor's board beside any CLI. On [the Board](board.md#the-dashboard-side-pane), choose the
+**Open Pulse** side pane icon. On a narrow screen, choose **Menu → Open Pulse**.
+Both open `/pulse` in a new tab.
 To see one project, replace `sample` in `/pulse?project=sample` with its name.
 The header shows cost and work rate. Five tabs sit below the card counts. Press **1** for **Board**,
 **2** for the actions tab, **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
@@ -19,6 +21,9 @@ to read the saved lines in the evidence drawer. Choose **Before** or **After** t
 Press **Esc** to return to the card.
 
 ## In Claude Code
+
+Run `/pulse` to see the board once. Run `/pulse pane on` to keep it open beside your session.
+Run `/pulse pane off` to close the pane.
 
 The plugin's `hooks/units.tsx` (registered by `hooks/index.tsx`, the hooks module `hooks/hooks.json` names under `modules`) shows Conveyor's board in
 two places: the `/pulse` command and a side pane (`Conveyor`). With the pane on, a toast also shows when a card newly needs you or
@@ -734,8 +739,8 @@ on opening the Board only one time: the first time, and only when its **Time** i
 no **Time** from a browser yet.
 
 The pane has its option in `/config`, under the plugin: `pane`, `auto`, `on` or `off`. `auto` is on in main, where the
-Foreman runs, off in every other worktree (a card's, a lane's). `/pulse pane on|off` sets it for the current session.
-For any other view, Claude Code shows how to use `/pulse` and `/pulse pane on|off`.
+Foreman runs, off in every other worktree (a card's, a lane's). The [pane commands](#in-claude-code) apply only to the current session.
+For any other view, Claude Code shows how to use `/pulse` and the pane commands.
 
 `unitsOpen`, `unitsPushNow` and `unitsPauseAfterCurrent`, in `/config` under the plugin, are the keys of three actions,
 empty by default ([Your own keys](#your-own-keys)).
