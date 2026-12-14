@@ -38,6 +38,30 @@ t_mockupreviewcapture() {
     || fail "the reviewer did not get the mockup and twelve images across both folders"
 }
 
+# A GO screenshot in the marked tree makes a valid fit look like an edit outside the conflict.
+t_mockupreviewfit() {
+  mockupreviewpass '
+    echo "<main>Page</main>" > "$wt.mockup.html"
+    echo card > "$wt/a.txt"'
+  [ -f "$FXWT/renders/view.png" ] || fail "review did not capture the screenshot"
+  echo main > "$R/a.txt"
+  git -C "$R" commit -qm main -- a.txt || fail "main did not advance"
+  fx_in '
+    wt=$FXWT
+    result=$(claimpy move "$wt" refs/heads/main "$(git -C "$wt" rev-parse HEAD)")
+    [ "$?" = 5 ] || { echo "move failed: $result"; exit 1; }
+    mapfile -t merge <<< "$result"
+    [ "${merge[1]}" = a.txt ] || { echo "wrong conflict: $result"; exit 1; }
+    [ -f "$wt/renders/view.png" ] || { echo "move staged and reset the screenshot"; exit 1; }
+    mkdir "$wt.fit" && claimpy fastprep "$wt" "$wt.fit" HEAD a.txt || exit 1
+    echo "{\"1\":\"resolved\"}" > "$wt.judge"
+    claimpy fastapply "$wt" "$wt.fit" "${merge[0]}" || exit 1
+    echo fit > "$wt/a.txt"
+    fitmarks "$wt" a.txt && git -C "$wt" diff --cached --quiet -- renders &&
+      inconflicts "$wt" "${merge[0]}" a.txt'
+  [ "$RC" = 0 ] || fail "review screenshot spoiled a fit confined to a.txt: $(cat "$T/$CASE/run.out")"
+}
+
 # A configured command alone must neither run nor add a visual check.
 t_mockupreviewabsent() {
   mockupreviewpass ''

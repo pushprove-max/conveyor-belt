@@ -179,6 +179,11 @@ keptend() { # <issue> <the blocked card>
 # (lib/control.sh) asks it, else in a python3 of its own. Its exit is the command's.
 claimpy() { # <command> [arg...]
   local run=(python3 -S -c "$PYMOD" pylib.claim.__main__)
+  if [[ ( $1 == move || $1 == markers || $1 == fastapply ) && -f $2.mockup.html ]]; then
+    local excludes=()
+    mockupexcludes "$2" excludes
+    set -- "$@" "${excludes[@]}"
+  fi
   [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc claim "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
   PYTHONPATH="$CODE" "${run[@]}" "${CARDS:-/}" "$@" < /dev/null
 }

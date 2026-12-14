@@ -12,6 +12,7 @@ giveway takes the lock on the card records file it is given, as claim() writes e
 each call outside that lock: no other call takes it.
 
 Usage: python3 -S -m pylib.claim <cards folder> <command> <arg>...
+  move, markers and fastapply also take trailing screenshot exclusions from mockupexcludes().
   move <worktree> <onto> <old>                     settle()'s move of the staged change onto <onto>; exit below
   inconflicts <worktree> <tree> <conflicts>        inconflicts(); exit 0 when the change is inside them, else 1
   markers <worktree> <conflicts>                   the files of <conflicts> whose staged change adds a conflict
@@ -156,11 +157,11 @@ def inconflicts(wt, tree, conflicts):
     return True
 
 
-def markers(wt, conflicts):
+def markers(wt, conflicts, *excludes):
     """The files of the list conflicts whose change, all of wt's staged against its HEAD (main), adds a conflict-marker
     line (MARKER): a fitting session that left one did not fit (settle(), lib/claim.sh). Prints them, one a line: exit
     1 when there is one, 0 when there is none, 3 when git could not stage or diff the change (git's words)."""
-    r = git(wt, "add", "-A")
+    r = git(wt, "add", "-A", "--", *excludes)
     if r.returncode:
         words(r)
         return 3
@@ -181,7 +182,7 @@ def words(r):
     print((r.stdout + r.stderr).decode(errors="replace").rstrip("\n"))
 
 
-def move(wt, onto, old):
+def move(wt, onto, old, *excludes):
     """settle()'s move of the change staged at wt onto onto (the usage gives its exits). The change goes to
     <wt>.patch and old, the commit it was made on, to <wt>.base, which goes once the change is on onto; a list of the
     fast resolver's from an earlier move (<wt>.fastfit) goes first. A conflict, in a test file too, is left to the fast
@@ -210,7 +211,7 @@ def move(wt, onto, old):
         return MERGED
     cf = [os.fsdecode(n) for n in git(wt, "diff", "--name-only", "--diff-filter=U", "-z").stdout.split(b"\0") if n]
     mt = ""
-    if cf and ok(wt, "add", "-A"):
+    if cf and ok(wt, "add", "-A", "--", *excludes):
         t = git(wt, "write-tree")
         mt = t.stdout.decode().strip() if t.returncode == 0 else ""
     r = git(wt, "reset", "-q", "--hard", onto)
@@ -241,7 +242,7 @@ def fastprep(wt, folder, onto, conflicts):
     return True
 
 
-def fastapply(wt, folder, tree):
+def fastapply(wt, folder, tree, *excludes):
     """The fast resolver's second half: the merge again, the judge's answer (<wt>.judge) written in place of each
     conflict (pylib/fastfit.py), all of it staged. It fits when no conflict marker is added, the change differs from
     tree (the merge with its markers) only inside the conflicts (inconflicts()), and a change is left. Its tree and the
@@ -251,7 +252,7 @@ def fastapply(wt, folder, tree):
         conflicts = lines(f.read())
     git(wt, "apply", "--3way", "--index", wt + ".patch", conf=DIFF3)
     fastfit.apply(wt, os.path.join(folder, "t"), listing, wt + ".judge")
-    if (not ok(wt, "add", "-A") or MARKER.search(git(wt, "diff", "--cached", "-U0").stdout)
+    if (not ok(wt, "add", "-A", "--", *excludes) or MARKER.search(git(wt, "diff", "--cached", "-U0").stdout)
             or not inconflicts(wt, tree, conflicts) or ok(wt, "diff", "--cached", "--quiet")):
         return False
     t = git(wt, "write-tree")
@@ -284,11 +285,11 @@ def code(b):
 
 
 CALLS = {  # each command: its count of arguments, and its call (cards folder, args, mine), which gives the exit code
-    "move": (3, lambda d, a, m: move(m(a[0]), rev(a[1], "onto"), rev(a[2], "old"))),
+    "move": (3, lambda d, a, m: move(m(a[0]), rev(a[1], "onto"), rev(a[2], "old"), *a[3:])),
     "inconflicts": (3, lambda d, a, m: code(inconflicts(m(a[0]), rev(a[1], "tree"), lines(a[2])))),
-    "markers": (2, lambda d, a, m: markers(m(a[0]), lines(a[1]))),
+    "markers": (2, lambda d, a, m: markers(m(a[0]), lines(a[1]), *a[2:])),
     "fastprep": (4, lambda d, a, m: code(fastprep(m(a[0]), m(a[1]), rev(a[2], "onto"), lines(a[3])))),
-    "fastapply": (3, lambda d, a, m: code(fastapply(m(a[0]), m(a[1]), rev(a[2], "tree")))),
+    "fastapply": (3, lambda d, a, m: code(fastapply(m(a[0]), m(a[1]), rev(a[2], "tree"), *a[3:]))),
     "giveway": (4, lambda d, a, m: code(giveway(m(d), word(a[0], "card"), m(a[1]), int(word(a[2], "cap", DIGITS)), m(a[3])))),
 }
 
@@ -296,7 +297,12 @@ CALLS = {  # each command: its count of arguments, and its call (cards folder, a
 def main(argv, mine=lambda p: p):
     """The call argv, [<cards folder>, <command>, <arg>...] (see the usage); mine checks each path it is given
     (daemon.mine() in the daemon)."""
-    if len(argv) < 2 or argv[1] not in CALLS or len(argv) - 2 != CALLS[argv[1]][0]:
+    command = argv[1] if len(argv) >= 2 else ""
+    count = CALLS[command][0] + 2 if command in CALLS else 0
+    extra = argv[count:]
+    if (not count or len(argv) < count
+            or (extra and command not in ("move", "markers", "fastapply"))
+            or any(not s.startswith(":(exclude,literal)") for s in extra)):
         print("claim settle: usage: python3 -S -m pylib.claim <cards folder> <command> <arg>... (see "
               f"pylib/claim/settle.py); the commands: {' '.join(CALLS)}", file=sys.stderr)
         return 2
