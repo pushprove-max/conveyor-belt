@@ -989,9 +989,8 @@ Plans:
   that mockup, or uses `null` if none of your choices has a preview. The batch is kept only when `plan file`
   can read it (2 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
   each item of the plan is in a body, each control of the mockup is in a `Mockup lines:` range and on a `## Controls`
-  bullet, the sections and lines of each body, and the size of each issue under the split settings (`split-limits`).
-  When GitHub cannot be read, the size check counts each `Depends on: @<k>` as the shortest issue number, and
-  `plan preflight` counts it again. The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
+  bullet, and each body has the required sections and lines. The split settings apply when Conveyor starts a card.
+  The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
   example of each. These rules come with the plugin. When the message of a draft does not end with the rules as they
   are now, for example a draft that started before an update, `plan resume` sends the message again with them. When they are missing, `plan draft` and a `plan resume` of a
   draft start no turn, exit 2 and say so. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
@@ -1118,10 +1117,7 @@ Plans:
   (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside
   a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
-  repository), a child at or over one of the pack's split thresholds (the `split` settings in
-  `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the number that
-  the filing gives `@<k>` (the last issue number GitHub gave in the repository, deleted issues included, plus k), or a
-  repository that `gh` files in and cannot read.
+  repository), or a repository that `gh` files in and cannot read.
 - `plan file <id> [--rev <planRev>]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
   artifact <id> decision batch <file>`), so the review reads it too. With `--rev`, the command files nothing when the
   plan is at another revision: for example, when another session drafted the batch again after you checked it. The

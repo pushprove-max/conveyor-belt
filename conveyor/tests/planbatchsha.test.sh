@@ -27,14 +27,14 @@ t_planedit() {
   ! jq '.markdown = ("é" * 65536)' <<<"$changed" | loop plan edit "$PFID" --rev "$rev" - > "$T/$CASE/out" 2>&1 &&
     grep -q '131071 bytes' "$T/$CASE/out" || fail "oversized Markdown reached filing validation"
   printf '%s' "$changed" > "$d/input"
-  # A failed GitHub lookup must neither hold the shared index lock nor prevent the edit from saving.
-  printf '%s\n' "flock -n '$ST/plans/index.lock' true && touch '$STUB/free'" 'exit 1' > "$STUB/newest-cmd"
+  # An edit used to query GitHub to estimate the size of the filed issues.
+  echo 'touch "$STUB/looked-up"' > "$STUB/newest-cmd"
   # Stop the command between the two renames. A direct call of the finisher cannot check recovery on the next read.
   fx_in "set -- plan edit $PFID --rev $rev -
     mv() { [[ \${*: -1} != '$a/batch' ]] || exit 77; command mv \"\$@\"; }
     . \"\$HERE/commands/plan.sh\" < '$d/input'"
   rm -f "$STUB/newest-cmd"
-  [ -e "$STUB/free" ] || fail "edit lookup did not leave the plans index lock free"
+  [ ! -e "$STUB/looked-up" ] || fail "edit looked up the newest issue number"
   [ "$RC" = 77 ] && grep -q '^# Revised' "$a/plan" && ! grep -q revised "$a/batch" && [ -f "$d/.edit.pending" ] ||
     fail "save did not stop between replacements: $RC $(cat "$T/$CASE/run.out")"
   got=$(loop plan read-draft "$PFID") && jq -e --slurpfile x "$d/input" --argjson rev "$rev" \

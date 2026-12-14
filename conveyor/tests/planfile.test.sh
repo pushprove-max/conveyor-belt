@@ -172,11 +172,11 @@ t_planfencedline() {
 
 # Bug it catches: the preflight passed a batch that a check made only later, or by the Foreman, refuses: a body with no
 # Benefit line (the Foreman's filing check), a home path in a public repository (gh_write's privacy check, which refused
-# @2 after @1 was on GitHub), a child at the pack's split threshold (default split.doneWhen 4: its card is split again),
+# @2 after @1 was on GitHub),
 # a "Mockup lines:" range in a batch with no mockup (never checked, and the UI child got no mockup), or a second JSON
 # value after the batch (read as the first alone).
 t_planpreflightmore() {
-  local H=/home x # put together here, as privacy.test.sh does, so this file holds no home path itself
+  local H=/home # put together here, as privacy.test.sh does, so this file holds no home path itself
   pf_setup
   # A public repository for the whole case: the first visibility read is kept for an hour (privmode()).
   echo PUBLIC > "$STUB/visibility"
@@ -192,9 +192,9 @@ t_planpreflightmore() {
   pf_batch "${PFB2/'Benefit: no batch is lost.'/}" "$PFB3"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2 has no line "Benefit: ' "$T/$CASE/out" \
     || fail "an issue with no Benefit line did not refuse the preflight: $(cat "$T/$CASE/out")"
+  # A child over the split threshold used to block preflight.
   pf_batch "$PFB2"$'\n- One.\n- Two.\n- Three.\n- Four.' "$PFB3"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @2 has 5 Done-when items' "$T/$CASE/out" \
-    || fail "a child at the split threshold did not refuse the preflight: $(cat "$T/$CASE/out")"
+  loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 || fail "preflight refused a large child: $(cat "$T/$CASE/out")"
   pf_plain
   pf_batch "$PFB2" "${PFB3/M1-5/M1-x5}" 'del(.mockup) | .plan = "plain"'
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 3 has a "Mockup lines:" line, so the plan has a mockup' "$T/$CASE/out" \
@@ -205,27 +205,7 @@ t_planpreflightmore() {
   # Bug it catches: a fenced "Mockup lines:" example in a batch with no mockup was read as a range, and refused.
   pf_batch "$PFB2"$'\n\n```\nMockup lines: M3\n```' "$PFB3N" 'del(.mockup) | .plan = "plain"'
   loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 || fail "a fenced Mockup lines example in a batch with no mockup refused the preflight: $(cat "$T/$CASE/out")"
-  # Bug it catches: the preflight measured @3 before the filing adds its plan line, so a child under split.chars by
-  # less than that line passed, and its card was split again at the pick.
   pf_batch "$PFB2" "$PFB3"
-  loop split-limits chars=$((${#PFB3} + 23)) > /dev/null || fail "split.chars could not be set"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @3 has .* and [0-9]* characters' "$T/$CASE/out" \
-    || fail "a child under split.chars only before its plan line was added passed the preflight: $(cat "$T/$CASE/out")"
-  # Bug it catches: the preflight counted `Depends on: @1` as #2147483647 (11 characters), or with no probe past the
-  # newest listed (#99998; #99999 deleted, HTTP 410) as #99999, so a child under split.chars once filed with @1 as
-  # #100000 was refused, or one at it passed. The size of @3 (the longest child) as filed: the title (12), a newline,
-  # the body with its 20-character line "\nDepends on: #100000", a blank line and the plan line (23 characters).
-  echo 99998 > "$STUB/newest-base"
-  echo 99999 > "$STUB/deleted"
-  pf_batch "$PFB2" "$PFB3"$'\nDepends on: @1'
-  x=$((12 + 1 + ${#PFB3} + 20 + 2 + 23))
-  loop split-limits chars=$((x + 1)) > /dev/null || fail "split.chars could not be set"
-  loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 || fail "a child of $x characters once filed was refused under split.chars $((x + 1)): $(cat "$T/$CASE/out")"
-  loop split-limits chars=$x > /dev/null || fail "split.chars could not be set"
-  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q "issue @3 has .* and $x characters" "$T/$CASE/out" \
-    || fail "a child of $x characters once filed was not refused at split.chars $x: $(cat "$T/$CASE/out")"
-  loop split-limits chars=default > /dev/null || fail "split.chars could not be reset"
-  rm -f "$STUB/newest-base" "$STUB/deleted"
   # Bug it catches: a repository gh cannot read refused the preflight with a line that named plan file.
   echo 'x y' > "$STUB/default-repo"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '^conveyor: plan preflight: the repository gh files issues in could not be read' "$T/$CASE/out" \
@@ -239,6 +219,8 @@ t_planpreflightmore() {
 t_planfile() {
   local x l
   pf_setup
+  # A child reaching split.chars used to prevent filing the entire batch.
+  loop split-limits chars=${#PFB3} > /dev/null || fail "split.chars could not be set"
   # The built label cannot be taken off #100103 (gh_write ended at its time limit): the filing was reported done, and
   # the belt skipped that issue once released. It must stop, then go on when plan file is run again.
   echo '[ "$n" != 100103 ] || [ ! -e "$STUB/edit-fail" ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/edit-cmd" # stub: an edit of #100103 that ends at its time limit
@@ -257,7 +239,7 @@ t_planfile() {
     || fail "the three issues were not filed in order: $(cat "$STUB/filed")"
   # Held: each is in the control record's held list, so the pick skips it until the owner releases it.
   jq -e '[100101, 100102, 100103] - .held == []' "$ST/control.json" > /dev/null || fail "the filed issues are not held: $(jq -c .held "$ST/control.json" 2>&1)"
-  [ "$(sort "$STUB/subs" | paste -sd,)" = '100101 100102,100101 100103' ] || fail "the children were not attached to the umbrella: $(cat "$STUB/subs" 2>/dev/null)"
+  [ "$(paste -sd, "$STUB/subs")" = '100101 100102,100101 100103' ] || fail "the children were not attached to the umbrella in order: $(cat "$STUB/subs" 2>/dev/null)"
   cmp -s "$ST/mockups/100103.html" "$T/$CASE/ui.html" && [ ! -e "$ST/mockups/100102.html" ] && [ ! -e "$ST/mockups/100101.html" ] \
     || fail "the UI child alone did not get the mockup: $(ls "$ST/mockups" 2>&1)"
   [ "$(pf_journal '[.state, [.issues[] | .state, .url, .attached, (.mockup | if . then .file else . end)]]')" \

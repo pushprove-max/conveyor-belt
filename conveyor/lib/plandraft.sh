@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# <id> <run> <answer> <usd of the run, JSON> <last issue number>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
+# <id> <run> <answer> <usd of the run, JSON>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
 # jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup
 # name the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
 # decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
@@ -27,7 +27,7 @@ plandraftsave() {
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
   p=$(jq -r .plan <<<"$x") || return 1
-  why=$(pfdraftcheck "$1" "$p" "$b" "$5") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
+  why=$(pfdraftcheck "$1" "$p" "$b") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
     && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl"
 }

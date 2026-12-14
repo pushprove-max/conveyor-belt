@@ -435,7 +435,7 @@ plandecsave() {
 }
 # Why a run whose answer could not be saved failed (planfinish()).
 PLANNOSAVE="its answer could not be saved in the plan's folder"
-# <id> <run> <state> <reason, or ""> [ground] [mockup sources, JSON] [previous refusal reason] [last issue number]
+# <id> <run> <state> <reason, or ""> [ground] [mockup sources, JSON] [previous refusal reason]
 # After recording a refused mockup run, start one automatic retry (plango ... retry) unless a previous reason was given.
 # Run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
 # added to the talk and its decision blocks saved as decisions (plandecsave()); for the run mockupRun names, its HTML
@@ -468,7 +468,7 @@ planfinish() {
       if [ "$rc" = 3 ]; then st=failed why="the answer has no HTML document"
       elif [ "$rc" != 0 ]; then st=failed why=$PLANNOSAVE; fi
     elif jq -e --argjson n "$n" '.draftRun == $n' <<<"$r" > /dev/null; then
-      rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd" "${8:-0}") || rc=$?
+      rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd") || rc=$?
       [ "$rc" = 0 ] || [ "$rc" = 3 ] || why=$PLANNOSAVE
       [ "$rc" = 0 ] || st=failed
     else planline "$n" assistant "$a" "{\"usd\": $usd}" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || st=failed why=$PLANNOSAVE; fi
@@ -541,7 +541,7 @@ planclilive() {
 # the run ended (planfinish()), so a record that says the run ended has no worktree left. A TERM (`plan stop`, which
 # ends the whole tree, or planwatch() at the cap) ends the CLI, and the run ends stopped.
 planrun() {
-  local sources='' top=0
+  local sources=''
   local id=$1 n=$2 d=$PLANS/$1 wt=$CARDS/plans/$1.$2 r cli model effort sha x tx txp tp rc=0 stopped='' st='done' why='' gr='' me=$BASHPID
   trap 'stopped=1' TERM
   r=$(<"$d/plan.json") && jqget "$r" cli cli model model effort effort || return 1
@@ -582,9 +582,7 @@ planrun() {
   fi
   [ ! -e "$wt" ] || tadrop "$wt"
   rm -f "$d/runs/$n.prompt"
-  # GitHub can take longer than another plan's launch deadline. Keep the lookup outside index.lock.
-  if [ "$st" = 'done' ] && [ "$5" = draft ]; then top=$(pflastnumber "$id" 2> /dev/null) || top=0; fi
-  planlocked "$id" planfinish "$id" "$n" "$st" "$why" "$gr" "$sources" "$4" "$top"
+  planlocked "$id" planfinish "$id" "$n" "$st" "$why" "$gr" "$sources" "$4"
 }
 # <id> [<run>] [<planRev>] [<round>]: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run
 # ended stopped (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends,

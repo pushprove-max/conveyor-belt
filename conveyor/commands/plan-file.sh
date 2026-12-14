@@ -25,7 +25,7 @@
 # prints the journal and files nothing, until the owner says what GitHub holds for it: `plan file <id> --found <its
 # link>` (it is filed) or `plan file <id> --not-filed` (it is not). Then the filing goes on from the first issue not
 # filed. Sourced by commands/plan.sh after lib/planreview.sh.
-. "$HERE/lib/slices.sh" || return 1 # SPLITSIZE
+. "$HERE/lib/issueform.sh" || return 1
 PFOK='def pfname: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
 def pftext: type == "string" and (test("\u0000") | not);
 def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["issues", "mockup", "plan"]) == [])
@@ -119,90 +119,22 @@ pfplanissues() {
 pfplanargs() {
   jq -r --arg d "$1" '"\($d)/plan/\(.plan.name)", (.mockup.name // empty | "--mockup", "\($d)/mockup.html")' "$1/batch.json"
 }
-# <id>: the last issue or pull request number GitHub gave in the repository gh files in (`gh api`, the repository
-# pfghrepo() reads): the newest one it lists, then each number after it that GitHub still knows, up to the first it
-# does not (HTTP 404). A deleted issue is not listed, but its number is taken (HTTP 410), so the newest one listed alone
-# can be short of it. Each number up to the last given is taken and each after it is not, so the last is found in
-# steps that double, then halve, however many deleted numbers follow the newest listed. Exit 2, saying why, when a read
-# fails.
-pflastnumber() {
-  local n hi step=1 mid rc
-  n=$(timeout 30 gh api 'repos/{owner}/{repo}/issues?state=all&per_page=1' --jq '.[0].number // 0' 2>&1 < /dev/null) && [[ $n =~ ^(0|[1-9][0-9]{0,9})$ ]] \
-    || { plandie "plan $1: the newest issue number of the repository gh files in could not be read (gh api): ${n:0:300}; nothing filed"; return; }
-  while :; do
-    hi=$((n + step))
-    # GitHub's issue numbers are 32-bit Ints, so a number over the largest is never given.
-    ((hi <= 2147483647)) || { plandie "plan $1: each issue number after #$n of the repository gh files in reads as taken; nothing filed"; return; }
-    pfnumtaken "$1" "$hi" && rc=0 || rc=$?
-    [ "$rc" = 0 ] || break
-    n=$hi step=$((step * 2))
-  done
-  [ "$rc" = 1 ] || return "$rc"
-  while ((hi - n > 1)); do
-    mid=$(((n + hi) / 2))
-    pfnumtaken "$1" "$mid" && rc=0 || rc=$?
-    case $rc in 0) n=$mid ;; 1) hi=$mid ;; *) return "$rc" ;; esac
-  done
-  echo "$n"
-}
-# <id> <number>: exit 0 when GitHub gave the number to an issue or a pull request of the repository gh files in (it
-# reads it, or says HTTP 410 for a deleted issue), 1 when it did not (HTTP 404), else exit 2 saying why.
-pfnumtaken() {
-  local out
-  out=$(timeout 30 gh api "repos/{owner}/{repo}/issues/$2" --jq .number 2>&1 < /dev/null) && return 0
-  ! grep -q 'HTTP 410' <<<"$out" || return 0
-  ! grep -q 'HTTP 404' <<<"$out" || return 1
-  plandie "plan $1: issue #$2 of the repository gh files in could not be read (gh api): ${out:0:300}; nothing filed"
-}
-# <id> <folder>: exit 2, saying which, when a child (@2 to @N) of the frozen batch is at or over one of the pack's split
-# thresholds (SPLITSIZE, lib/slices.sh; split.doneWhen, split.files, split.areas, split.chars), as its card would be
-# split again when it starts. The umbrella is not built, so it is not measured. Each is measured as heldform()
-# (lib/issueform.sh) files it: its title cut to 200 characters, each `@<k>` of a `Depends on:` line as a number, the
-# plan's line after its body. The numbers are not known before the filing, so `@<k>` is measured as the number the
-# filing gives it when nothing else is filed in the repository between: the last number GitHub gave (pflastnumber()),
-# plus k. A third argument gives that last number instead (pfdraftcheck()).
-pfsplitsize() {
-  local t1 t2 t3 t4 x top=${3:-} tb=() n=() k ht hb is='' rc=0
-  packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 || return 1
-  [ -n "$top" ] || top=$(pflastnumber "$1") || return
-  # The plan's line, then each issue's title and body, as heldissues() (commands/parts.sh) gives them to heldform().
-  mapfile -d '' tb < <(jq -j '"Plan: \(.plan.name) \(.plan.sha256[0:12])", "\u0000", (.issues[] | .title, "\u0000", .body, "\u0000")' "$2/batch.json")
-  ((${#tb[@]} >= 5 && ${#tb[@]} % 2 == 1)) || { plandie "plan $1: the issues of its frozen batch could not be read; nothing filed"; return; }
-  for ((k = 1; k <= ${#tb[@]} / 2; k++)); do n+=($((top + k))); done
-  for ((k = 2; k <= ${#n[@]}; k++)); do
-    heldform ht hb "${tb[2 * k - 1]}" "${tb[2 * k]}" "${tb[0]}" "${n[@]:0:k-1}"
-    # The title and body go to jq on stdin, not as arguments. Bug: the plan's line after a body at PFARGMAX made it one
-    # argument over the limit, and the exec of jq failed before the check could name the issue.
-    ht=$(printf '%s' "$ht" | jq -Rs .) && hb=$(printf '%s' "$hb" | jq -Rs .) || return 1
-    is+="{\"at\":$k,\"title\":$ht,\"body\":$hb}"$'\n'
-  done
-  # The first child at or over a threshold ends jq with exit 5 (halt_error), its line on stderr.
-  x=$(jq -r --arg area "$AREA" --argjson t "[$t1,$t2,$t3,$t4]" '.at as $k
-    | ('"$SPLITSIZE"') | select((.doneWhen | length) >= $t[0] or (.files | length) >= $t[1] or .areas >= $t[2] or .chars >= $t[3])
-    | "@\($k) has \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas and \(.chars) characters" | halt_error' <<<"$is" 2>&1 1> /dev/null) || rc=$?
-  [ "$rc" != 5 ] || { plandie "plan $1: issue $x, at or over one of the pack's split thresholds (split.doneWhen $t1, split.files $t2, split.areas $t3, split.chars $t4): make it smaller or two issues; nothing filed"; return; }
-  [ "$rc" = 0 ] || { plandie "plan $1: the size of its issues could not be read (${x:0:300}); nothing filed"; return; }
-}
 # <id> <folder>: each check of the filing, the first refusal its exit (2, or 1 for an item or a control of the mockup
 # that no issue builds, or that its issue's `## Controls` section does not name): the gate (prvgate(): an open P0), the batch frozen in the folder
 # (pffreeze()), each check planissues makes before it files (planissues --check: the plan's items, the mockup's
 # `Mockup lines:` ranges and each control it draws, each issue's `## Cause`, `## Design`, Done when, `Benefit:` or
-# `Guards:`, `Labels:` and `Depends on: @<k>` lines, and the privacy check gh_write makes), then each child's size
-# (pfsplitsize()). Nothing is written to GitHub. The caller holds the plan's lock.
+# `Guards:`, `Labels:` and `Depends on: @<k>` lines, and the privacy check gh_write makes).
+# Nothing is written to GitHub. The caller holds the plan's lock.
 pfready() {
   prvgate "$1" || return
   pffreeze "$1" "$2" || return
-  pfplanissues "$2" --check || return
-  pfsplitsize "$1" "$2"
+  pfplanissues "$2" --check
 }
-# <id> <plan markdown> <batch json> <last issue number or 0>: the checks of pfready() that a draft turn's plan and batch take before they are
+# <id> <plan markdown> <batch json>: the checks of pfready() that a draft turn's plan and batch take before they are
 # saved (plandraftsave(), lib/plandraft.sh), with the same reasons: the batch frozen (pffreeze()) from a temporary copy
 # of the artifacts that holds the draft's plan and batch and the plan's mockup the batch names, then planissues
-# --check (pfplanissues()), then each child's size (pfsplitsize()). Only filing and preflight check the review gate.
-# The size takes the last number GitHub gave (pflastnumber()); when GitHub cannot be read,
-# it takes 0, so each `@<k>` is measured with its fewest digits and the draft is not lost: a preflight then counts the
-# characters again. Bug: the draft did not measure the size, so a child with as many Done-when items as split.doneWhen
-# was saved and the preflight refused it. Exit 0 when each passes; exit 3 with the refusal on stdout, its lines joined
+# --check (pfplanissues()). Only filing and preflight check the review gate.
+# Exit 0 when each passes, exit 3 with the refusal on stdout, its lines joined
 # by "; " with each "conveyor: " taken off, cut to 4000 characters; exit 1 when the copy cannot be made.
 pfdraftcheck() {
   local t mk rc=0 out
@@ -211,7 +143,7 @@ pfdraftcheck() {
   # A mockup the plan no longer has is not copied: pffreeze() refuses the batch that names it, as a preflight does.
   [ "$rc" != 0 ] || { mkdir -p "$t/a/decision" "$t/a/mockup" "$t/f" && printf '%s\n' "$2" > "$t/a/decision/$(jq -r .plan <<<"$3")" \
     && printf '%s\n' "$3" > "$t/a/decision/batch" && { [ -z "$mk" ] || [ ! -f "$PLANS/$1/artifacts/mockup/$mk" ] || cp "$PLANS/$1/artifacts/mockup/$mk" "$t/a/mockup/$mk"; }; } || rc=1
-  [ "$rc" != 0 ] || out=$({ pffreeze "$1" "$t/f" "$t/a" && pfplanissues "$t/f" --check > /dev/null && pfsplitsize "$1" "$t/f" "$4"; } 2>&1) || rc=3
+  [ "$rc" != 0 ] || out=$({ pffreeze "$1" "$t/f" "$t/a" && pfplanissues "$t/f" --check > /dev/null; } 2>&1) || rc=3
   chmod -R u+w "$t"; rm -rf "$t"
   [ "$rc" = 3 ] || return "$rc"
   out=$(sed 's/^conveyor: //' <<<"$out") && out=${out//$'\n'/; }

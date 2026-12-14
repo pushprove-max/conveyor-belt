@@ -86,11 +86,11 @@ t_planchain() {
   local l out
   pc_setup
   pc_front 1
-  # A slow draft lookup used to block launches on every plan. Try the shared index lock during the lookup.
-  printf '%s\n' "flock -n '$ST/plans/index.lock' true && touch '$STUB/free'" > "$STUB/newest-cmd"
+  # A draft used to query GitHub to estimate the size of the filed issues.
+  echo 'touch "$STUB/looked-up"' > "$STUB/newest-cmd"
   loop plan draft "$PCID" || fail "plan draft failed"
   pl_wait "$PCID" 'done'
-  [ -e "$STUB/free" ] || fail "draft lookup held the plans index lock"
+  [ ! -e "$STUB/looked-up" ] || fail "draft looked up the newest issue number"
   rm -f "$STUB/newest-cmd"
   l=$(pc_list "$PCID")
   [ "$(jq -c '[(.decisions | map(.chosen)), .batchFresh, (.batch | length)]' <<<"$l")" = '[["B","A"],true,3]' ] \
@@ -215,13 +215,15 @@ pc_picked() {
   jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "Files"}, {id: "B", name: "SQLite"}]}' > "$T/$CASE/d" \
     && loop plan artifact "$PCID" decision D-01 "$T/$CASE/d" > /dev/null && loop plan pick "$PCID" D-01 A > /dev/null || fail "the decision and its pick could not be stored"
 }
-# <body 2> <body 3> <reason glob> <what is wrong>, after pl_setup and pf_bodies: a plan of pc_picked(), then a draft
-# turn whose answer is plan.md and the issues PFB1 and the two bodies. The draft must end failed with a reason that
-# matches the glob, the reason a preflight gives, and with no plan or batch saved.
-pc_draftbad() {
+# <body 2> <body 3>: start the draft with the two children of PFB1.
+pc_draft() {
   pc_picked
   pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$1" --arg c "$2" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
   loop plan draft "$PCID" || fail "plan draft failed"
+}
+# <body 2> <body 3> <reason glob> <what is wrong>: the draft must fail with the preflight's reason and save nothing.
+pc_draftbad() {
+  pc_draft "$1" "$2"
   pl_wait "$PCID" failed
   # shellcheck disable=SC2053 # $3 is a glob on purpose
   [[ $(pl_rec "$PCID" .reason) == $3 ]] && [ ! -e "$ST/plans/$PCID/artifacts/decision/batch" ] && [ ! -e "$ST/plans/$PCID/artifacts/decision/plan" ] \
@@ -246,12 +248,15 @@ t_planchaindraftcontrol() {
   pc_draftbad "$PFB2" "${PFB3/'- "Start": starts'/'- "Open": starts'}" \
     'the draft fails a check of its filing: mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3; '* 'with the Start control in no Controls bullet'
 }
-# Issue 3241, W1. Bug it catches: the draft did not measure each child's size, so a child with as many Done-when items
-# as the default split.doneWhen (4) was saved and only the preflight refused it, as its card would be split again.
+# A child at split.doneWhen used to prevent the draft from saving an otherwise valid batch.
 t_planchaindraftsize() {
   pl_setup; pf_bodies
-  pc_draftbad "${PFB2/'- The batch is kept.'/$'- The batch is kept.\n- It is read again.\n- It is shown.\n- It is removed.'}" "$PFB3" \
-    'the draft fails a check of its filing: plan '*': issue @2 has 4 Done-when items, '*"at or over one of the pack's split thresholds (split.doneWhen 4, "* 'with a child at split.doneWhen'
+  loop split-limits doneWhen=2 > /dev/null || fail "split.doneWhen could not be set"
+  pc_draft "$PFB2"$'\n- It is read again.' "$PFB3"
+  # The draft command returns before the runner saves the batch.
+  pl_wait "$PCID" 'done'
+  jq -e '.issues[1].body | endswith("- It is read again.")' "$ST/plans/$PCID/artifacts/decision/batch" > /dev/null \
+    || fail "the draft did not save the child at split.doneWhen"
 }
 # Issue 3262. Bug it catches: `plan resume` of a draft that failed a check of its filing ran the turn again with the
 # same message and no reason, so the planner made the same fault again (the talk kept no message for the new run).
