@@ -5,6 +5,39 @@ import { live, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
+test('Undo sends the selected ruling once and marks only that row after success across a refresh', async () => {
+  const d = full(), part = d.panels.needs;
+  const first = { id: 'r-20261214-090000-s-abc123', source: 'standing', utc: d.updatedAt, answer: 'hold 42' };
+  const second = { ...first, id: 'r-20261214-090001-s-abc124', answer: 'release #43' };
+  part.data.autopilot = { on: true, handledToday: 2, recentRulings: [first, second] };
+  const w = live({ open: ['needs'] }, d);
+  $(w, '#btn-autopilot-drawer').click();
+  const buttons = () => [...w.document.querySelectorAll('#needs-autopilot .drow button')];
+  const labels = () => buttons().map((b) => b.textContent);
+  assert.deepEqual(labels(), ['Undo', 'Undo']);
+  buttons()[1].click();
+  assert.ok(buttons()[1].disabled);
+  assert.deepEqual(labels(), ['Undo', 'Undo']);
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  buttons()[1].click();
+  await settle();
+  assert.deepEqual(w.posts, [{ url: 'control', body: { action: 'undo-auto', args: [second.id], repo: 'sample' } }]);
+  assert.deepEqual(labels(), ['Undo', 'Undone']);
+  assert.ok(buttons()[1].disabled);
+  w.reply = { ok: false, status: 400, text: async () => 'Cannot undo this ruling' };
+  buttons()[0].click();
+  await settle();
+  assert.equal(buttons()[0].disabled, false);
+  assert.match(buttons()[0].parentElement.textContent, /Cannot undo this ruling/);
+  // A panel refresh must keep the reason Undo is disabled when only the ruling write failed.
+  w.reply = { ok: false, status: 500, text: async () => 'Released, ruling NOT logged' };
+  buttons()[0].click();
+  await settle();
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  assert.ok(buttons()[0].disabled);
+  assert.equal(buttons()[0].parentElement.querySelector('[role="alert"]').textContent, 'Released, ruling NOT logged');
+});
+
 test('Autopilot dismisses both layers and refreshes an open drawer without keeping stale rulings', async () => {
   const d = full(), part = d.panels.needs, card = part.data.cards.blocked[0];
   card.triage = {
