@@ -63,6 +63,8 @@
   and CSP `default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'`. Keep `mockup_clean()` for
   `GET /plan/mockup` because users can open it directly in a browser tab outside the sandbox.
 
+- The test lint checks `loop run`, `loop serve`, `conveyor.sh run` and `conveyor.sh serve` for the `# loop: <why>` comment.
+
 Your own test runs, in a build or fix session:
 - Chosen engine cases: `timeout 240 bash conveyor/conveyor.test.sh <case> [<case> ...]` (the case is the name after
   `t_`); a Board test by its own file under `.claude/scripts/__tests__/` (`bash`, `node --test` or `python3` on it).

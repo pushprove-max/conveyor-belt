@@ -122,7 +122,7 @@ EOF
     = "$(jq -cn --arg c "node '$SRC/codex/guard.mjs' '$wt.settings' '$wt'" '[{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]')" ] \
     || fail "Codex was not given the guard hook on every tool: $(grep '^hooks.PreToolUse=' "$STUB/cx-args")"
   g=$(cat "$STUB/cx-guard")
-  grep -qx 'Bash rc=2 out= err=BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
+  grep -qx 'Bash rc=2 out= err=BLOCKED: Use node --max-old-space-size=4096 --test <file> and remove any larger heap flag.' <<<"$g" \
     || fail "the call Bash {command: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
   grep -qxF "Bash rc=0 out=$(jq -cn --arg c "( set -o pipefail; { 'rg' 'two' '$wt'; } 2>&1 | { head -n 200; cat >/dev/null; } )" \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: {command: $c}}}') err=" <<<"$g" \

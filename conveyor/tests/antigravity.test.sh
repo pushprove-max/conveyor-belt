@@ -31,7 +31,9 @@ AGYSET='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips
 # names, through a shell, each call on stdin as agy gives it ({toolCall: {name, args}}).
 t_agybuild() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
-  agysetup "[$(issue 7 2026-01-01 | jq -c '.body = "body of 7\n\n## Done when\n- a.txt has a second line"')]"; echo "$GO" > "$STUB/review.1"; tune '.tunables.buildTimeout = 900'
+  agysetup "[$(issue 7 2026-01-01 | jq -c '.body = "body of 7\n\n## Done when\n- a.txt has a second line"')]"
+  printf '%s\n' 'DONE-WHEN: D1 holds' "$GO" > "$STUB/review.1"
+  tune '.tunables.buildTimeout = 900'
   out=$(loop control model antigravity gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo (it takes low, medium, high, xhigh, max)' <<<"$out" \
     || fail "control model antigravity gem-1 turbo: the builder was given an effort agy does not take: $out"
   # Bug: a model typed by its name with no effort at its end (the Board's Other…) took every effort agy takes, though
@@ -83,7 +85,7 @@ EOF
   g=$(cat "$STUB/agy-guard")
   [ "$(grep -c '^run_command	$' <<<"$g")" = 1 ] || fail "the allowed command (cat a.txt) was refused, or more than one command was let through: $g"
   [ "$(grep -c '^replace_file_content	$' <<<"$g")" = 1 ] || fail "an allowed edit of a.txt was refused: $g"
-  grep -qF 'run_command	{"decision":"deny","reason":"BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
+  grep -qF 'run_command	{"decision":"deny","reason":"BLOCKED: Use node --max-old-space-size=4096 --test <file> and remove any larger heap flag.' <<<"$g" \
     || fail "the call run_command {CommandLine: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
   # A rewrite is given back for agy to run (overwrite), never refused: a guard that counts a command's runs as it
   # rewrites it (test-changed.sh) would refuse the retry of a refused one as a second run.

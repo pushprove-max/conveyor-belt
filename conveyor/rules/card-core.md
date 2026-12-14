@@ -7,7 +7,7 @@ Always:
   4. Each doc, comment and rule text that names what you changed is still true.
   5. Each gate reader you changed accepts only the shapes it fully understands and refuses all others with an error that names the line.
   6. Reuse: no copy of a helper, format, style or fact the project has.
-- A test the card adds or changes checks the behaviour it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3, or as P2 when it breaks a Keep tests fast rule below. The test lint fails a full-loop run the change adds or changes (`loop run` or `loop serve`, `conveyor.sh run` or `conveyor.sh serve`) with no `# loop: <why>` comment, and a hand-written `claude`, `codex`, `opencode` or `gh` stub the change writes (with `>`, `>>`, `tee`, `cp`, `mv` or `install`) with no `# stub: <why>` comment, each on its line or the line above.
+- A test the card adds or changes checks the behaviour it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3, or as P2 when it breaks a Keep tests fast rule below. The test lint fails a full-loop run the change adds or changes with no `# loop: <why>` comment, and a hand-written `claude`, `codex`, `opencode` or `gh` stub the change writes (with `>`, `>>`, `tee`, `cp`, `mv` or `install`) with no `# stub: <why>` comment, each on its line or the line above.
 - Never delete, skip or weaken a test so that a bug passes. When the change removes or redesigns a behaviour, delete or update the tests of the old behaviour in the same diff. Change an existing test for no other cause, unless the issue asks.
 - Change `CLAUDE.md` or `AGENTS.md`, or a file they link, only to correct text that your change made wrong, or where the issue asks. Never add to them otherwise: each later session reads them again.
 - A guard hook test's failure message names the command or payload it gave the hook: a failure with only the expected and actual value needs a rerun to read.
@@ -44,7 +44,7 @@ Keep tests fast:
 - Wait on an event barrier (FIFO, promise, channel) or a virtual clock where one exists, never a `sleep` poll: it waits its full time and fails under load. A real end-to-end transition, CLI smoke or watchdog test stays, with a one-line comment on why.
 
 Your own test runs, in a build or fix session:
-- Run only the cases the change adds or changes, by name: `bash conveyor/conveyor.test.sh <case>`. Also run the existing cases that cover the changed code. For a project with no case runner, run the test file the change touches.
+- Run only the cases the change adds or changes and the existing cases that cover the changed code. Use the project pack's configured test command and select cases by name. If the runner cannot select cases, run the affected test files.
 - Do not run a whole area file, the whole suite, or many files to look for failures. The Test step selects and runs them.
 - Do not run tests on a second checkout of HEAD or main to see whether a failure was there before: the Test step does that.
 

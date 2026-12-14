@@ -162,7 +162,7 @@ EOF
   g=$(cat "$STUB/oc-guard"); c=$(st 'select(.step == "picked") | .card')
   [ "$(head -n 1 "$STUB/oc-run")" = 'run --standalone --archived --model prov/mod-1 --format json --auto' ] \
     || fail "the OpenCode 2.x build did not run standalone and archived: $(cat "$STUB/oc-run")"
-  grep -qx 'refused shell: BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
+  grep -qx 'refused shell: BLOCKED: Use node --max-old-space-size=4096 --test <file> and remove any larger heap flag.' <<<"$g" \
     || fail "OpenCode 2.x's plugin did not refuse the call shell {command: node --max-old-space-size=8192 --test a.test.js} with the guard's message: $g"
   grep -qxF "allowed shell: ( set -o pipefail; { 'rg' 'two' '$T/$CASE/cards/$c'; } 2>&1 | { head -n 200; cat >/dev/null; } )" <<<"$g" \
     || fail "the call shell {command: rg two} was not run as the guard rewrote it: $g"

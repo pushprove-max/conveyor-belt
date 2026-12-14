@@ -415,7 +415,8 @@ command and a copy with another option, and its message names the form that pass
 target and does not write through it. A `node --test` call with no heap flag runs with `--max-old-space-size=4096`
 added, when it is the only `node` call in the command and its `node` is not in quotes. The guard refuses an uncapped
 call in other cases: a second `node` call in the same command, or a quoted `"node"`. It also refuses a call with a heap larger than
-4096, and a call that names no test file.
+4096, and a call that names no test file. The heap warning suggests npm scripts only if the project has
+`.claude/rules/tests.md`.
 
 No Claude session of a card uses Claude Code's auto memory. A card does not read notes that an earlier card kept, and
 it keeps no notes for a later card.
