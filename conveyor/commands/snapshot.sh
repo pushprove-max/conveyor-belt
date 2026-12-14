@@ -45,6 +45,7 @@ declare -A SNAPT=()
 # The Foreman's notes on blocked cards (snapprint); NOTELEASE is the same as commands/foreman-note.sh's.
 NOTES=$ST/foreman-notes NOTELEASE=300
 SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest relskip testaction testdebug suiteplan patternscan testfiles testrules survey lane run machine install setup'
+. "$HERE/lib/triage.sh" || exit 1
 times=''
 case ${2-} in
   '') fresh='' ;;
@@ -791,8 +792,7 @@ snapprint() {
   [[ $r != *'"redPicks":[{'* ]] || jf+=' | $r.redPicks as $z'"$PUSHFIXNOW"
   [[ $r != *'"holds":{"'* ]] || jf+=$FIXHOLDNOW; [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
-  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") -f <(printf '%s' "$SNAPDEFS"'$rs[0] as $r | '"$na$jf") "$KEPT" | tail -c +2
-  else tail -c +2 "$KEPT"; fi
+  triage "$SNAPDEFS"'$rs[0] as $r | '"$na$jf" --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") "$KEPT" | tail -c +2
 }
 # What the card records and loop.json say now, which stay current while a new build takes minutes: the kept snapshot
 # can show nothing blocked and nothing building while cards block and build (#1101). One object: blocked, each card

@@ -148,7 +148,23 @@ started() { PARTS+=("$1:$!"); } # <part>, after its ( ... ) &
 (
 # --- the data contract: one part per panel of the page, under the panel's id ---
 quiet
+# A Claude-only scan hid newer Codex work. Taking Codex unconditionally hides newer Claude work.
+rollouts=$T/userhome/.codex/sessions/2026/01/01
+mkdir -p "$rollouts"
+for worktree in "$FL" "$RSL"; do
+  g worktree add -q --detach "$worktree"
+  project=$T/userhome/.claude/projects/${worktree//[^a-zA-Z0-9]/-}
+  mkdir -p "$project"
+  echo '{"type":"user","message":{"content":"Claude work"}}' > "$project/run.jsonl"
+  rollout=$rollouts/rollout-${worktree##*/}.jsonl
+  jq -cn --arg cwd "$worktree" --arg at "$NOWISO" '
+    {type:"session_meta", timestamp:$at, payload:{cwd:$cwd}},
+    {type:"event_msg", payload:{type:"user_message", message:"Codex work"}}' > "$rollout"
+  if [ "$worktree" = "$FL" ]; then touch -t 202601010000 "$rollout"
+  else touch -t 202601010000 "$project/run.jsonl"; fi
+done
 run
+q '.panels.lanes.data.records[0] | .fast.run.topic == "Claude work" and .research.run.topic == "Codex work"' "each lane must show its newest session"
 grep -qF 'window.DASH = ' <<<"$(head -c 14 "$D")" || fail "data.js must assign window.DASH"
 q '(.updatedAt | fromdateiso8601) > 0' "the snapshot carries when it was collected"
 PAGE_PANELS=$(node -e 'const window = {}; eval(require("fs").readFileSync(process.argv[1], "utf8")); console.log(JSON.stringify(window.DASH_PANELS.slice().sort()))' "$VIEW/panels/index.js")

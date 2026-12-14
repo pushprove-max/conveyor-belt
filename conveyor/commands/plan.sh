@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh plan start --cli <cli> --model <model> --effort <effort> [--issue <n>] [--usd <dollars>] <message file | -> | plan step
-# <id> <message file | -> | plan mockup <id> <message file | -> | plan draft <id> [--rev <planRev>] | plan resume <id>
+# <id> <message file | -> | plan mockup <id> <message file | -> | plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->] | plan resume <id>
 # [--rev <planRev>] | plan stop <id>
 # [--rev <planRev>] [<run> | --round <n>] | plan list [--all] | plan delete|restore|archive|unarchive <id> --rev <planRev>
 # | plan shots add <id> <name> <file> | list <id> | remove <id> <shotId> | plan rename <id> --rev <planRev> - [--description <text>]

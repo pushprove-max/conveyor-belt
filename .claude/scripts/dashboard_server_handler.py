@@ -94,7 +94,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             if record is None:
                 return self.reply(409, 'conveyor/host.json has no record %s; nothing changed' % body['repo'])
             today = datetime.datetime.now(ET).strftime('%Y-%m-%d')
-            script = None if files else control_script(action, args, main, today, record, user)
+            script = None if files else globals()['control_script'](action, args, main, today, record, user)
             # A setup action changes only a rule the setup asks: one already confirmed (onboarded.rules) is refused
             # on the host, from the record read under the lock its write takes, and nothing changes.
             if body.get('setup'):
@@ -153,6 +153,11 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             said = '%d of %d taken: %s' % (sum('id' in r for r in results), len(results), ', '.join(r.get('id', 'refused') for r in results))
         else:
             err, run = on_host(script)
+            if not err and action == 'undo-auto':
+                command = globals()['undo_auto'](run.stdout, body['repo'])
+                if not command:
+                    return self.reply(400, 'Choose a ruling that held or released one issue')
+                err, run = on_host(globals()['control_script'](*command, main, today, record, user))
             if err:
                 return self.reply(*err)
             said = (run.stdout.strip().splitlines() or ['done'])[-1]

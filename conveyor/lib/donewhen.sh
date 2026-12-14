@@ -146,7 +146,7 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
   | [range(1; $items + 1) as $n | ([$d[] | select(.n == $n)] | first) as $x
       | if IN($gone[]; $n) then {n: $n, met: true, paths: []}
         elif $x == null then {n: $n, why: "D\($n): no `D\($n) met:` or `D\($n) not met:` line in the `## Done when` section that ends the reply"}
-        elif $x.k == "not met" then {n: $n}
+        elif $x.k == "not met" then {n: $n, why: "D\($n) was reported not met: \($x.e)"}
         elif ($x.e | gsub("^[\\s`*_]+|[\\s`*_.]+$"; "") | ascii_downcase | IN("", "none", "n/a", "tbd")) then {n: $n, why: "D\($n): met, with no evidence"}
         else {n: $n, met: true, paths: [refs($x.e)[] | select((.p | test("/") and test("\\.[A-Za-z][A-Za-z0-9]*$"))
             or (.p | test("^[A-Za-z0-9_][A-Za-z0-9_.-]*\\.[A-Za-z][A-Za-z0-9]*$") and (ascii_downcase | IN("e.g", "i.e") | not)) or (.l != null and (.p | test("/|\\.[A-Za-z]|^[A-Z]"))))

@@ -30,7 +30,7 @@ case $2 in
       cat "${!#}" > "F/plan-stdin"
       ( while [[ $1 != --shot ]]; do shift || exit 1; done
         cat "$3" > "F/start-image" ) || exit 1
-    elif [[ $2 != resume && $2 != draft ]]; then cat > "F/plan-stdin"; fi
+    elif [[ ${!#} = - ]]; then cat > "F/plan-stdin"; fi
     [ ! -e "F/plan-hang" ] || exec sleep 30
     if [ "$2" = start ]; then id=0123456789ab; rm -f "F/state/plans/$id/plan.json"; else id=$3; fi
     p="F/state/plans/$id"; mkdir -p "$p"
@@ -457,10 +457,23 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.json()), (202, {'plan': ID, 'run': 2, 'runId': f'{ID}.2'}), f'draft_202: POST draft {draft} answered {r!r}')
         self.assertIn(f'CONVEYOR_MAIN={HM} plan draft {ID} --rev 3\n', calls(), f'draft_command: POST draft {draft} ran {calls()!r}')
         dh.write(os.path.join(F, 'conveyor-calls'), '')
-        for body in (dict(draft, rev='3'), dict(draft, rev=1.5), {'repo': 'sample'}, dict(draft, message='Draft it.')):
+        for body in (dict(draft, rev='3'), dict(draft, rev=1.5), {'repo': 'sample'}, dict(draft, message=' \n'),
+                     dict(draft, message=None), dict(draft, message='a\x00b'), dict(draft, seat={'cli': 'codex'}),
+                     dict(draft, seat=dict(SEAT, model='a b'))):
             r = dh.post(f'/api/plans/{ID}/draft', body, self.adm)
             self.assertEqual(r.status, 400, f'bad_draft_refused: POST draft {body} answered {r!r}')
         self.assert_nothing_ran('bad_draft_runs_nothing')
+
+    def test_draft_forwards_the_seat_and_revision_message_independently(self):
+        # A draft could drop the seat, pass the message as an argument or ask for stdin without a message.
+        flags = ' --cli claude --model claude-opus-5-5 --effort high'
+        for extra, args in (({'seat': SEAT}, flags + ' --rev 3'), ({'message': 'Split it.'}, ' --rev 3 -'),
+                            ({'seat': SEAT, 'message': 'Keep $1.\nAdd tests.'}, flags + ' --rev 3 -')):
+            r = dh.post(f'/api/plans/{ID}/draft', dict(extra, repo='sample', rev=3), self.adm)
+            self.assertEqual(r.status, 202, extra)
+            self.assertIn(f'plan draft {ID}{args}\n', calls(), extra)
+            if 'message' in extra:
+                self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), extra['message'])
 
     def test_a_decision_runs_plan_decide_with_its_reason_on_stdin(self):
         # Bug it catches: a decline kept only on the Board (the filing gate still sees the P0 open), its reason lost on

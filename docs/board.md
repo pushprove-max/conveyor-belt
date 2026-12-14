@@ -30,7 +30,9 @@ Test, Land and Push. **Belt** shows each open card and marks steps that have run
 In card titles and section headings, the pane shows text between backticks as code.
 Choose **Ready** or **Wait** to see Pick order. You can undo Pause or resume a paused project and undo that.
 You cannot undo Resume on a stopped project. To push now, press **Push**
-twice within five seconds. The pane reads `data.js` every 15 seconds if the live feed stops.
+twice within five seconds. When a landing pull request is open, **Merge PR #\<number\>** appears beside **Push**.
+To merge it, press that button, then **Confirm merge** within five seconds.
+The pane reads `data.js` every 15 seconds if the live feed stops.
 
 On the actions tab, press **p** to pause or resume the selected project and **a** for all projects.
 Press **s** to stop. Check how many cards will return to the queue. If the count changes, confirm again.
@@ -743,9 +745,17 @@ panel, with the same rows and buttons. Its sections are **Issues from others**, 
 count shows a dash. Each section has a border around its head and its groups.
 **System & Queue Alerts** holds each other kind, each under its own title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
-**Needs you** tile and `n` hide the dock and show it again. Under the head, the filters **All**, **Asks &
-Decisions**, **Approvals**, **Blocked**, **External** and **Alerts** each show their count and the groups of that
-kind. A filter shows only when it has something. On a phone or a narrow window, the dock is over the page, at most 440
+**Needs you** tile and `n` hide the dock and show it again. The **Needs You** heading shows how many items are open. Choose **All** to see them all,
+**Blocked** for blocked cards or **Questions** for asks and decisions. **Ops & Deps** includes push failures,
+dependencies and system alerts. **Held Intake** shows approvals, held pipeline changes and issues from others.
+The filters stay in view as you scroll. **Autopilot** shows whether it is on and how many items it handled today.
+When Conveyor suggests an action for a blocked card, question or decision, it shows the reason and any
+earlier answer it used. Choose the green **Recommended** button or one of the other actions.
+**Handled** means the build machine accepted the action. The card can still block again.
+**Run 3 Safe Recommended** runs the safe actions across all categories in the current project scope.
+The count drops when you send an action on a card. If the build machine refuses it, the count goes back up.
+Conveyor skips items with a guardrail and hides the green bar when no safe actions remain.
+On a phone or a narrow window, the dock is over the page, at most 440
 pixels wide. Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
@@ -780,7 +790,9 @@ If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
 
 **All Plans** returns to the list. **Decisions** shows how many choices you made and how many there are.
-Click **Plan** to read the saved draft. Click **Edit draft** to change it before filing starts.
+Click **Plan** to read the saved draft. Before filing starts, tell the planner what to change in **Modify plan**.
+Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. The Board shows progress and opens the revised draft
+when the planner finishes. To make the changes yourself, click **Edit draft**.
 These tabs keep the last plan you opened. Before you open one, they use a running plan or the first active plan.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
@@ -985,6 +997,14 @@ the data of that project yet, it gets the data, and the two tabs say "Reading th
 When the data does not come, they say why.
 
 ## Needs you
+
+Through `POST /control`, you can retry a card from scratch, set a retry limit of $1 to $10,000,
+or retry without a decision. With `comment-retry`, the Board posts your note on the issue first.
+If the comment fails, the card stays put. A note or a written decision can have up to 500 characters on one line.
+A number alone selects an option. Send it with `--asked` and the time of the question.
+You can also shut a card, skip its tests to land or fix it, or switch a standing rule on or off.
+Give `undo-auto` the ID of a ruling such as `release 42` to hold that issue again. For `hold 42`, it releases the issue.
+The Board records each successful action in the ruling log.
 
 - **A card whose title is a finding.** When a card's title is a review finding, such as `[P1] lib/claim.sh:99 A claim
   is lost.`, the card shows the level (P0 to P3) as a chip, then the finding's ID (E1, E2 and so on) as a chip when the
@@ -1313,7 +1333,9 @@ When the data does not come, they say why.
   for, such as your own sessions.
   The alert shows what was written. It does not say that a write is waste.
 - In **Lanes**, each lane is a card. It shows the project's tag, the lane, its branch, and how many commits are ahead
-  of main and how many files are not committed, each as its own count. Under them is the command for the lane now,
+  of main and how many files are not committed, each as its own count. The last activity comes from the session
+  updated most recently in that worktree across Claude Code, Antigravity, Codex and OpenCode.
+  Under the counts is the command for the lane now,
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
   `land` or `reset` command: commit the change first. A new file alone does not stop them. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
@@ -2677,9 +2699,9 @@ issue number, as a link, and the issue title.
   it). The card goes back to Build. While it builds again, the Build step shows "Build: rebuilding after a conflict"
   in the warning colour, with the mark ↩. The Card Inspector shows the chip "Back to Build" and a chip with the reason:
   the files that conflict and the issue or card that changed them on `main`, such as "Conflict in a.txt with #5". When the records do not name the files, the reason is "The change conflicts with main". The timeline has a
-  **Back to Build** row with the same reason. After the new build, the review runs again. When the new build changes
-  only documentation (`*.md` files) and the rest of the change is the one the last review read, that review stays and
-  no new review runs.
+  **Back to Build** row with the same reason. Conveyor reviews the new build again. The previous review can
+  stand only if the conflicts were all in Markdown files (`*.md`), those files match both main and the reviewed
+  change, the rest of the patch stayed the same and the merge is free of doubt.
 - Each lint check shows in the card's steps as **lint**, closed under its bar, on one line: "5 lint commands · 3 pass
   · 2 with no file or no finding of this change". Open it to see a row for each command: a short name (the
   script's file name, such as `lint-shell.sh`; the size check as "Size, limit <n> lines", with the limit of that
@@ -3636,7 +3658,7 @@ The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm
 whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next turn. Conveyor
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
-comes here and gets no follow-up card, except a finding of a release fix card or one that review-land files ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
+comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
 With no entry, the tab says what the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N

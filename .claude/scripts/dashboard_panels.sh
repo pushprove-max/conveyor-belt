@@ -7,7 +7,8 @@
 # panel reads its own part and no other: {error, data}. error (a sentence) with data null means the part could not
 # be read at all; a part read in part carries the reason beside the missing piece (cardsError, limitError, ...). A
 # figure that was not read is null, never 0. The parts:
-#   needs   cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews, its track and
+#   needs   autopilot from the steered record (null if absent), triage on each item that has it,
+#           cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews, its track and
 #           testSkip (as belt's),
 #           where the step a blocked card stopped in is failed, with its seconds; and farDeps: each open issue's
 #           dependency in another repository that could not be read, so the issue waits; and asks: each card whose build
@@ -418,11 +419,11 @@ PANELS_JQ='
   # The whole test on main of each record, while its last run fails (the mainTest of the snapshot): the issue it filed.
   | ($R // [] | map(. as $r | .snap.mainTest | objects | tag($r) | {repo, issue, url, cases, from, to, since})) as $tests
   # The commit of the plugin main a record that follows it did not take (needsYou.engine): the commit and why.
-  | ($R // [] | map(. as $r | .snap.needsYou.engine | objects | tag($r) | {repo, commit, reason, since})) as $engines
+  | ($R // [] | map(. as $r | .snap.needsYou.engine | objects | tag($r) | {repo, triage, commit, reason, since})) as $engines
   # The last run of the test rules of a record, when it matched more files than the cap of one day and so filed none (needsYou.testRules).
-  | ($R // [] | map(. as $r | .snap.needsYou.testRules | objects | tag($r) | {repo, time, matched, cap})) as $testRules
+  | ($R // [] | map(. as $r | .snap.needsYou.testRules | objects | tag($r) | {repo, triage, time, matched, cap})) as $testRules
   # The models the loop of a record runs or offers with no price (needsYou.prices), which Model prices lists.
-  | ($R // [] | map(. as $r | .snap.needsYou.prices | objects | select(.models | arrays | length > 0) | tag($r) | {repo, models})) as $prices
+  | ($R // [] | map(. as $r | .snap.needsYou.prices | objects | select(.models | arrays | length > 0) | tag($r) | {repo, triage, models})) as $prices
   # Each kind of the queued cards of a record that no lane takes (queue.unserved, lib/snapshot.sh), with its count.
   | ($R // [] | map(. as $r | .snap.queue.unserved | arrays | .[] | objects | select((.kind | strings) and (.count | numbers) > 0) | tag($r) | {repo, kind, count})) as $unserved
   # The card that lands the Fast lane of a record (conveyor.sh land-branch), one of the cards of that record: a branch named as a card id of the record
@@ -452,11 +453,12 @@ PANELS_JQ='
        fix: ([$belt[] | select(.repo == $c.repo and .landed != true and .parent == $c.issue and $c.issue > 0) | .issue][0] // null)}] as $retrying
   | {needs: (if $R == null and $dec.decisions == null then {error: "Nothing could be read. Cards: \($cerr). Decisions: \($dec.error).", data: null}
       else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, asks: $asks, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
+        autopilot: ([$R[]? | select(.steered)][0].snap.autopilot),
         # The kinds of Needs you, in their order (dashboard_needs.json, which the Foreman watcher reads too), and
         # the entries of each, read from the snapshot field the list names: a kind the page has no row of its own for
         # shows these.
         kinds: $kinds, entries: ($kinds | map(.from as $f | {key: .kind, value: ($R // [] | map(. as $r | .snap | (try getpath($f) catch null)
-          | (if type == "array" then .[] else . end) | objects | tag($r) | {repo, url, card, issue, name: (.name // null), title, reason, since}))}) | from_entries),
+          | (if type == "array" then .[] else . end) | objects | tag($r) | {repo, triage, url, card, issue, name: (.name // null), title, reason, since}))}) | from_entries),
         decisions: $dec.decisions, decisionsError: $dec.error, retrying: $retrying,
         # The cards the host of each record gave back (the retried line of its stream): a blocked card among them waits for its turn,
         # but one a Hold gave back (held true), which waits for its release.

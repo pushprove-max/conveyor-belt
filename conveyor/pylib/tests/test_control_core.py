@@ -402,6 +402,8 @@ HERE=$R CODE=$R STATE=$S/cards.jsonl CONTROL=$S/control.json HOLDLOG=$S/holds-dr
 eval "$(sed -n "/^PYMOD='/,/^import runpy/p" "$R/lib/records.sh")"
 eval "$(grep '^CAP0=' "$R/lib/paths.sh")"
 . "$R/lib/control.sh" || exit 99
+MOCKUPS=$S/mockups
+ghissue() { echo '{"body":""}'; }
 names() { :; }; openissues() { echo '[]'; }; endedrecs() { :; }; turncards() { :; }; packget() { printf -v "$2" %s 'area:'; }
 movedlocked() { :; }; blockclear() { :; }; signinback() { :; }; splitunnote() { :; }; askother() { :; }; askunnote() { :; }; wakeloop() { echo "$a" >> "$S/woke"; }
 nowrefuse() { echo '[6,7]'; }; relsums() { echo '{"5":"'"$(printf 'a%.0s' {1..64})"'"}'; }; stdb() { [ "$1" = sync ]; }

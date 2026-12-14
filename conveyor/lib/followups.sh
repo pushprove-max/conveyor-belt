@@ -28,15 +28,14 @@
 # Each finding parked by FUCAP, FULOW, P2BATCH, PIPEHEAL or PIPERES is written with effect harm, or cleanup for a P2 or P3 marked [cleanup] (cleanmark()): it is a finding no judge sorted as a list kind.
 # A finding that names one of the pack's pipelineFiles (how the engine builds, reviews, fixes, tests, lands or
 # pushes), or a file under one (onpipeline()), files no follow-up: it goes on the self-heals list with PIPEHEAL as the
-# reason and effect harm, a real bug that waits for the owner, who sorts and batches it there (#2542). Two keep a held
-# follow-up instead: one of a release fix card (cardkind() "release", lib/cardlanes.sh) and one of a retry by review-land (below). A follow-up
+# reason and effect harm, a real bug that waits for the owner, who sorts and batches it there (#2542). A release
+# fix card (cardkind() "release", lib/cardlanes.sh) keeps a held follow-up instead. A follow-up
 # card that names one is filed with one more line in its body, "Cost to every card:", which reads "not assessed": nothing here assesses it.
 # With the pack's standing kind review-followup on (auto.standing, lib/standing.sh), such a finding that names only
 # files of the card's own change (ownonly()) is filed and not held: it only finishes or corrects the change the owner approved.
 # Its release is logged in the ruling log, source "standing", kind review-followup; one that cannot be logged is held.
 # One that holds a word of auto.reserved is not let through: it goes on the self-heals list with PIPERES as the reason.
-# Nor is the finding whose fix did not hold on a card the engine lands by the owner's standing order (rlfind, a retry
-# by review-land: lib/needsask.sh needsland()) held, which logs that landing itself, unless the whole finding holds a word
+# For a legacy review-land retry, rlpick() releases the finding (rlfind) unless the whole finding holds a word
 # of auto.reserved or an item of the owner's profile: that one is filed held (the control record holds its issue, as
 # `control hold` does, as it is filed after the card lands: landfile(), lib/cardland.sh), and the snapshot lists it in Needs you (pipeline) while it is held.
 # The whole test on main (the pack's test.main; a pack that names none has none): a card's test step runs only the

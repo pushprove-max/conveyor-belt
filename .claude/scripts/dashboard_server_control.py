@@ -171,8 +171,23 @@ def control_ok(body):
         return 1 <= n <= 100 and all(re.fullmatch(r'[a-z][A-Za-z0-9-]{0,39}', x) for x in v)
     if a in ('force', 'now'):  # force: one waiting issue built before its dependencies land (the host refuses it while the guard is on); now: Start now's issue, or its card id for a card with no issue (the base part's CARD; the host checks it names a waiting card)
         return issues(1, 1) or (a == 'now' and n == 1 and globals()['CARD'].fullmatch(v[0]) is not None)
-    if a == 'retry' and n == 2 and v[1] == '--fresh':  # a blocked card's Fix that drops its kept work, by its issue; a split part's Retry fresh, by its card id
-        return any(globals()[k].fullmatch(v[0]) is not None for k in ('ISSUE', 'REDCARD'))  # the base part's, run in this namespace
+    if a == 'retry' and n > 1:
+        if v[1:] == ['--fresh'] and globals()['BELTCARD'].fullmatch(v[0]):
+            target = globals()['retry_target'](v[0])
+            return target == v[0] or globals()['ISSUE'].fullmatch(target) is not None
+        return globals()['ISSUE'].fullmatch(v[0]) is not None and (
+            v[1:] in (['--fresh'], ['--no-decision']) or
+            n == 3 and v[1] == '--usd' and re.fullmatch(r'[1-9][0-9]{0,3}|10000', v[2]) is not None)
+    if a in ('comment-retry', 'decide') and n == 2:
+        key = globals()['ISSUE' if a == 'comment-retry' else 'BELTCARD']
+        # A bare number selects an option and must carry the question's --asked time.
+        return (key.fullmatch(v[0]) is not None and globals()['said_ok'](v[1], 500)
+                and (a != 'decide' or not re.fullmatch('[0-9]+', v[1])))
+    if a in ('shut', 'skip-tests'):
+        return n > 0 and globals()['BELTCARD'].fullmatch(v[0]) is not None and (
+            n == 1 if a == 'shut' else n == 2 and v[1] in ('land', 'fix'))
+    if a == 'undo-auto':
+        return n == 1 and re.fullmatch(r'[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+', v[0]) is not None
     if a in ('retry', 'close'):  # a blocked card of Needs you, or a pipeline change held there (close), by its issue; a main-red fix card by its card id
         return issues(1, 1) or (n == 1 and REDCARD.fullmatch(v[0]) is not None)
     if a in ('unblock', 'close-issue', 'decide'):  # a blocked card's Hold, by its issue (unblock <issue> --hold); the Queue page's Close issue, one issue by its number (a card with no issue has none to close); an option of a card's decision: the card id (the base part's CARD), the option's number, 1 to 4, then --asked the time of the question shown
@@ -582,6 +597,19 @@ def card_yes_script(action, card, said, conv, owner, main, today, user):
     return f'cd {q(main)} || exit 1; {gate} && {owner} && {conv} cardyes {n} "Visible change approved: $o"{q(rest)} >/dev/null && CONVEYOR_RETRYYES={n} {conv} retry {n}'
 
 
+def direct_script(action, args, conv, record):
+    q = globals()['shlex'].quote
+    if action == 'standing':
+        # The record's pack's auto.standing: one kind on or off (conveyor.sh auto standing, which checks it).
+        return f'{conv} auto standing {q(args[0])} {q(args[1])}'
+    if action == 'comment-retry':
+        issue = q(args[0])
+        return f'cd {q(record)} || exit 1; {conv} gh-write issue comment {issue} --body {q(args[1])} && {conv} retry {issue}'
+    if action == 'retry' and args[1:] == ['--fresh']:
+        args = [globals()['retry_target'](args[0]), '--fresh']
+    return f'{conv} {action} ' + ' '.join(q(x) for x in args)
+
+
 def control_script(action, args, main, today, record=None, user=None):
     """The command the host runs for one checked action. Every value is quoted, though each was checked already.
     approve and decline act only on a card blocked for the owner's yes (the health record's waiting), or on an issue waiting
@@ -606,8 +634,19 @@ def control_script(action, args, main, today, record=None, user=None):
     gh-write (the privacy gate, plan section 8, P5); a refused write fails the command, so the Board shows the error."""
     q = shlex.quote
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
-    if action in ('retry', 'decide', 'foreman'):  # decide: an option of a card's decision on Needs you, its card's session goes on with it; --asked makes it refuse a question the card no longer asks; foreman: no control action, note-drop of a note File or Dismiss took out (note_drop_far())
-        return f'{conv} {action} ' + ' '.join(q(x) for x in args)
+    if action == 'undo-auto':
+        # Read the same two logs as triage on the record's host, including a group's shared Foreman.
+        return f'''MAIN={q(record or main)}
+HERE={q(main + '/conveyor')}
+. "$HERE/lib/standing.sh" || exit 1
+state=$({conv} state-dir) && [ -n "$state" ] || exit 1
+rl=$(rulingslog) || rl=''
+for log in "$rl" "$state/auto/rulings.jsonl"; do
+  [ -f "$log" ] || continue
+  jq -Rc --arg id {q(args[0])} 'fromjson? | objects | select(.id == $id)' "$log" || exit 1
+done'''
+    if action in ('comment-retry', 'retry', 'decide', 'shut', 'skip-tests', 'foreman', 'standing'):
+        return direct_script(action, args, conv, record or main)
     if action in ('unblock', 'close-issue'):  # one branch for both, so this function stays within ruff's statement limit
         # Hold on a blocked card of Needs you: its issue held and its card given back, its kept work kept.
         # The Queue page's Close issue. shut, the engine's one judge of a card of the issue that waits or runs, ends it as the owner's stop; the close comes after it. shut's exit 4 (it shut nothing) lets the close go on only for the reasons that say no card of the issue is open (none, landed, or shut already, conveyor/commands/shut.sh): a card it left running (in its land step, or filing issues) still lands or files, so any other reason, any other failure of shut, or a close GitHub refuses fails the call, the reason shown. Its last line (the reply and the ruling row) says the issue was closed, and whether a card was shut first.
@@ -671,9 +710,6 @@ def control_script(action, args, main, today, record=None, user=None):
     if action == 'pick-models':
         # The record's pack's pick: one seat's list set or cleared (conveyor.sh pick models, which checks it).
         return '%s pick models %s' % (conv, ' '.join(q(x) for x in args))
-    if action == 'standing':
-        # The record's pack's auto.standing: one kind on or off (conveyor.sh auto standing, which checks it).
-        return '%s auto standing %s %s' % (conv, q(args[0]), q(args[1]))
     if action == 'bench':
         if args[0] == 'run' or args[:2] == ['arms', 'check']:
             # A run takes hours, and an arm's preflight minutes: it starts on the host and goes on after the answer. The
@@ -762,6 +798,30 @@ def answer_ok(body):
             and isinstance(body['answer'], str) and 1 <= len(body['answer']) <= 500 and body['answer'].isprintable()
             and isinstance(body['askedAt'], str) and ASKED_AT.match(body['askedAt'])
             and isinstance(body['repo'], str) and REPO.fullmatch(body['repo']))
+
+
+def undo_auto(rows, repo):
+    """Only a single issue command in an Autopilot ruling has an unambiguous inverse."""
+    inverse = None
+    for line in rows.strip().split('\n'):
+        try:
+            row = globals()['json'].loads(line)
+        except ValueError:
+            return None
+        if not isinstance(row, dict) or row.get('void') or row.get('repo', repo) != repo or row.get('source') not in ('standing', 'ask'):
+            return None
+        answer = row.get('answer')
+        if not isinstance(answer, str):
+            return None
+        verb, _, issue = answer.partition(' ')
+        issue = issue.removeprefix('#')
+        if verb not in ('hold', 'release') or not globals()['ISSUE'].fullmatch(issue):
+            return None
+        command = ('hold' if verb == 'release' else 'release', [issue])
+        if inverse and inverse != command:
+            return None
+        inverse = command
+    return inverse
 
 
 def log_ruling(question, answer, user):

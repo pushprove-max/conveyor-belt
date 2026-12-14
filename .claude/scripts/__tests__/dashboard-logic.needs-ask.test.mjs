@@ -9,7 +9,18 @@ import vm from 'node:vm';
 const parts = {};
 const win = { DASH_APP: { part: (name, make) => { parts[name] = make(); } } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/needs-ask.js', import.meta.url), 'utf8'), { window: win });
-const { sentNote } = parts['needs-ask'];
+const { sentNote, choices } = parts['needs-ask'];
+
+test('A precedent that moves the second answer first must not renumber the answers', () => {
+  const ask = { card: 'c3-16', options: ['One', 'Two'], triage: {
+    recommended: { action: 'answer', args: ['c3-16'] }, ruling: { answer: 'Two' },
+  } };
+  const actions = choices(ask, 'asks');
+  assert.equal(actions[0].label, 'Option 2: Two');
+  assert.equal(actions[0].args[1], 2);
+  assert.equal(actions[1].args[1], 1);
+  assert.equal(actions[2].action, 'shut');
+});
 
 // Bug it catches: an answer the host took was said to make the card go on, though askowner() blocks the card when the
 // session that asked has spent its dollar limit (t_decisionusd): the note promised a build that did not resume.

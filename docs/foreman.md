@@ -611,9 +611,7 @@ they start new issues in the queue
 again, unless you had set them to Held. Another hook can refuse the filing command before it runs, so that filing
 never ends. After 600 seconds it no longer counts, and the next filing to end sets them back. If a record that
 another filing set to Held cannot be set back, the Foreman is told to change nothing there, and the next filing to
-end tries again. A follow-up that review-land files for the finding of the card it gives back
-is not held, on any file, unless the finding holds a word of `auto.reserved` or an item of your profile
-([Standing yes](#standing-yes)). If the engine of the record cannot hold a follow-up that way, the filing
+end tries again. If the engine of the record cannot hold a follow-up, the filing
 command does not run, and the Foreman is told to update that engine. If a record cannot be set for another reason, the
 filing command does not run, and the Foreman is told the record, its main checkout and the reason. After it files the issue, the Foreman holds it in the record for its GitHub repository. That
 is the record whose main checkout on this machine has a remote (`origin`, or the pack's `remote`) for that
@@ -930,6 +928,14 @@ In Claude Code the filing hook does not hold back a feature issue when the Forem
 can still file a plan's issues one at a time with `gh issue create` or `foreman.sh ask <project> card`.
 `foreman.sh plan-drop <plan-file>` still runs, but no filing waits for it.
 
+Before `control release`, the Foreman checks each UI issue filed without `planissues --mockup`, including issues you or another session handed off.
+The Foreman looks for a mockup in the issue body, including a reference to an `.html` or `.png` file or a local path.
+The build machine may have no access to that path.
+
+If the issue names a mockup, the Foreman runs `ask <project> mockup <issue> <file>` with the local HTML file.
+If the Foreman cannot find the HTML, the picker asks you for it.
+The issue stays on hold until Conveyor confirms that it stored the mockup on the build machine.
+
 ### A blocked card that the Foreman takes
 
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it
@@ -1185,7 +1191,7 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
   on a pipeline file: when the finding names only files of its parent card's change and no word of `auto.reserved`,
   the follow-up is not held. Any other finding on a pipeline file, and every one while this kind is off, gets no
   follow-up: it goes on the self-heals list as a real bug ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
-  A finding of a release fix card, and the finding that review-land files, still get a follow-up.
+  A finding of a release fix card still gets a follow-up.
 - `release-check`: a check fails in a release you asked for, such as a false privacy hit or a red test file. The
   Foreman runs `conveyor.sh release-run fixcards <version>` for the failed test files: their fix cards are bundled
   by area. It files one fix card for each other failure, with the line `Release fix: <version>` in its body. When the
@@ -1205,12 +1211,8 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
   read `auto.reserved` or your profile on the host. Only a whole word counts: `rea` holds "the rea check", but not
   "already". The watcher then leaves the card blocked and wakes the Foreman with the block's reason. For a word or an
   item, the wake and each later reminder of the card also say that review-retry left the card for you, and name the word. The Foreman puts the card to you. The retried card goes through its review, its tests and
-  its landing as any card does. When its review blocks it again because a fix did not hold, and auto is `on`, the
-  engine gives the card back one time to land its kept patch, and files the finding as a follow-up (review-land). It
-  does not do this when the reason names a P0, a word of `auto.reserved` or an item of your profile, or when the issue
-  is at the follow-up depth cap. Otherwise the card comes to you in **Needs you** with both block reasons, and auto
-  does not retry it. Review-land closes the card's open decision just before it gives the card back. After that, the
-  Board refuses an answer to that decision, also while it still shows the question. A review block of another form,
+  its landing as any card does. If a fix fails to hold again, the card comes to you in **Needs you** with both
+  block reasons. Auto leaves the decision to you. A review block of another form,
   such as "review <n> is NO-GO with no finding to fix", is not one that `review-retry` acts on. It gets the usual
   decision, and auto can answer it with a retry.
 - `shut-on-main`: when Needs You says a change is already on main, the Foreman shuts the card. For a split part,
@@ -1229,5 +1231,4 @@ taken under a kind goes into the ruling log with its kind (source `standing`). W
 follow-up that `review-followup` lets through, its line names the follow-up (its issue, or its card when it has no
 GitHub issue) and its parent card. It also gives the count of the findings that were not held, and each of them. A
 step that the Foreman logs with `conveyor.sh auto act` keeps the text the Foreman gives. For each kind but `review-retry`, the
-Foreman then tells you about it in one line. A landing by `review-retry` while auto is on is in auto's log, so
-`auto status`, the auto band and the Foreman's account of what auto did show it.
+Foreman then tells you about it in one line.

@@ -459,7 +459,8 @@ button, input { font: inherit; color: inherit; }
 }
 .plan-thumb .shot-thumb { width: 100%; }
 .plan-seats { display: flex; flex-direction: column; gap: var(--sp-2); }
-.plan-seat, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.plan-seat, .plan-bar-row, .plan-revise { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.plan-revise .field { flex: 1 1 20rem; min-width: 0; }
 .plan-seat-name { min-width: 6rem; }
 .plan-seat .field.plan-seat-other { flex: 1 1 14ch; }
 .plan-start-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
@@ -553,7 +554,7 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .opt-con, .opt-con > span::before { color: var(--bad); }
 .opt-pro > span::before { content: '✓'; }
 .opt-con > span::before { content: '!'; }
-:is(.float-dock, .plan-doc) .btn-ok { background: var(--ok-line); color: var(--on-accent); }
+:is(.float-dock, .plan-doc, .needs-deck-canvas) .btn-ok { background: var(--ok-line); color: var(--on-accent); }
 @media (max-width: 660px) {
   .plan-decisions { padding-bottom: 260px; }
   .float-dock { gap: 6px; bottom: 6px; max-height: 45vh; overflow: auto; }
@@ -2955,20 +2956,29 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 /* The Needs you Action Dock (the mockup's M300-318, M977-989): 420px, Expand widens it (parts/ct-shell.js). */
 .action-dock { width: 420px; flex-shrink: 0; position: sticky; top: var(--ct-top-h); z-index: 38; max-height: calc(100vh - var(--ct-top-h));
   display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); transition: width 180ms var(--ease); }
-.action-dock.expanded { width: min(760px, 68vw); }
+.action-dock.expanded { width: min(1080px, 68vw); }
+.needs-deck-canvas { width: 100%; max-width: 1080px; margin-inline: auto; overflow-y: auto; }
+.needs-subbar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--border); }
+#btn-autopilot-drawer { margin-left: auto; border-radius: 999px; border: 1px solid var(--border); }
+#btn-autopilot-drawer.active { color: var(--info); border-color: var(--info); background: var(--info-bg); }
+.needs-hero { flex-wrap: wrap; }
+.batch-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--ok-bg); }
+#btn-run-safe { color: var(--ok); border-color: var(--ok-line); background: var(--surface); }
+.needs-hero .dock-title { flex-wrap: wrap; min-width: min(100%, 160px); }
+.needs-hero .dock-name { font-size: var(--fs-lg); }
 .action-dock[hidden] { display: none; }
 .dock-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); flex-shrink: 0; }
 .dock-title { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; }
 .dock-name { font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; }
 .dock-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.dock-filters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 7px 14px; border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-2) 65%, var(--surface)); }
+.dock-filters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .dock-filters[hidden] { display: none; }
 .dock-fbtn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border);
   background: transparent; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; transition: background 120ms, color 120ms, border-color 120ms; }
 .dock-fbtn:hover { background: var(--surface-2); color: var(--text); }
 .dock-fbtn.active { background: var(--info-bg); border-color: var(--info); color: var(--info); }
-.dock-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.dock-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
 /* The panel in the dock (its own head hidden: parts/ct-shell.js), and a filter hides the groups of other kinds. */
 .action-dock .panel { margin: 0; border: 0; box-shadow: none; background: transparent; }
 .action-dock .group[data-dock-off], .action-dock .dock-sec[data-dock-off], .dock-sec[hidden] { display: none; }

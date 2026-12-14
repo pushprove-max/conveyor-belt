@@ -94,7 +94,8 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 };</script>
 '''
 # POST /control is {action, args, repo}: an action of `conveyor.sh control`, or record (no args: `conveyor.sh control`
-# alone, the record as it is now; no ruling row), or approve, decline, retry (with --fresh:
+# alone, the record as it is now; no ruling row), decide, comment-retry, shut, skip-tests, undo-auto,
+# or approve, decline, retry (also with --usd or --no-decision; with --fresh:
 # a blocked card's Fix, by its issue, or a blocked split part's Retry fresh, by its card id), unblock (a blocked card's Hold: `conveyor.sh unblock <issue> --hold`) or close of a card, or close-issue of one issue (the Queue page's Close issue),
 # or build of a declined finding (the Declined panel's "File as issue": the id of its line in the record's declined list),
 # or dismiss of declined findings (its "Dismiss" and "Dismiss all shown": the ids of their lines),
@@ -234,10 +235,14 @@ CARD_ACTS = {'skip-tests-land': (('skip-tests', 'land'),), 'skip-tests-fix': (('
              'start-over': (('shut',), ('retry', '--fresh'))}
 
 
+def retry_target(card):
+    issue = card.rpartition('-')[2]
+    return card if issue == '0' else issue
+
+
 def card_act_script(conv, action, card):
     """The command of a card's button on the belt (CARD_ACTS): Start over is shut <card> && retry <card, or its issue> --fresh."""
-    issue = card.rpartition('-')[2]
-    of = {'retry': card if issue == '0' else issue}
+    of = {'retry': retry_target(card)}
     return ' && '.join(' '.join([conv, c[0], shlex.quote(of.get(c[0], card)), *c[1:]]) for c in CARD_ACTS[action])
 
 
@@ -268,7 +273,7 @@ KIND = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,39}')  # a finding kind the judge
 CARD_SEATS = frozenset({'builder', 'reviewer', 'judge'})  # the seats one issue keeps of its own (`conveyor.sh control card`)
 KINDS_MAX = 20
 # The standing kinds of routine yes, as conveyor.sh's auto standing takes them (conveyor/lib/standing.sh).
-STANDING = frozenset({'asked-fix', 'review-followup', 'release-check', 'fixed-block', 'review-retry'})
+STANDING = frozenset({'asked-fix', 'review-followup', 'release-check', 'fixed-block', 'review-retry', 'shut-on-main', 'first-test-retry'})
 # One limit of the rule Split large issues, as conveyor.sh's split-limits takes it: a whole number of 1 or more, or default.
 SPLIT_LIMIT = re.compile(r'(doneWhen|files|areas|chars)=(default|[1-9][0-9]{0,8})')
 # An area rule is the pack's area prefix and a name: any label here; conveyor.sh checks the prefix.
@@ -390,7 +395,8 @@ CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, '
                    'suite-machine-check': 240,  # an ssh box's check waits for its connect, then its facts; a devbox's, for its login, its list and a box leased and given back
                    'replay': 60, 'heals-check': 120, 'heals-check-stop': 60, 'heals-fix': 120, 'heals-fix-stop': 960,  # heals-check: a copy of main (git archive); its stop waits for the runner to end. heals-fix reads the list against main's files; its stop waits up to 900 s for the run to land what passed (healsfixstop()). replay: the judge replay's estimate reads every review line of the records
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
-                   'stop-card': 60, 'start-over': 120,  # shut ends the card's processes; Start over then retries it
+                   'shut': 60, 'stop-card': 60, 'start-over': 120,  # shut ends the card's processes; Start over then retries it
+                   'comment-retry': 120,  # gh-write and retry can each take 60 s
                    'card': 360}  # Pick for me (card <issue> pick) waits up to conveyor.sh's PICK_TIMEOUT, 300 s, for the judge
 # A control waits first for the card records lock, and the loop's idle merge holds that lock while its merge runs,
 # up to gh_write()'s `timeout 60 gh` (conveyor/lib/issues.sh). Each action gets that wait on top of its own time: without
@@ -407,8 +413,8 @@ DEPENDS_MAX = 20  # the issues one `control depends` names
 MAX_SAID = 300
 
 
-def said_ok(x):
-    return isinstance(x, str) and x == x.strip() and 1 <= len(x) <= MAX_SAID and x.isprintable()
+def said_ok(x, limit=MAX_SAID):
+    return isinstance(x, str) and x == x.strip() and 1 <= len(x) <= limit and x.isprintable()
 
 
 # GET /events.

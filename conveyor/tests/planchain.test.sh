@@ -45,7 +45,7 @@ m=${p##*$'## The owner\n\n'}
 case $m in
   'Give me the choices.'*) cat "$STUB/pl-ans-decision" ;;
   Draw*) touch "$STUB/pl-read"; printf '<!-- From: a.txt -->\n<html>\n<body>\n<button>Start</button>\n<p>%s</p>\n</body></html>\n' "${m%%$'\n'*}" ;;
-  'Write the plan and its issues'*) cat "$STUB/pl-ans-draft" ;;
+  'Write the plan and its issues'*|'Revise the drafted plan'*) cat "$STUB/pl-ans-draft" ;;
   *) echo 'Noted.' ;;
 esac
 EOF
@@ -142,6 +142,42 @@ t_planchaindecmock() {
   loop plan review "$PCID" --seat claude,claude-sonnet-5-5,high,arch --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 \
     || fail "review of the new batch failed: $(cat "$T/$CASE/out")"
   out=$(loop plan preflight "$PCID" 2>&1) || fail "preflight after pick failed: $out"
+}
+# A revision needs the saved pair in the planner's prompt and must replace both files when the runner finishes.
+t_planchaindraftrevise() {
+  local d rev plan batch answer prompt out rc usage
+  local -a seat=(--cli codex --model gpt-6.1-sol --effort)
+  pc_setup
+  pc_choices 1
+  loop plan mockup "$PCID" "$STUB/pl-draw1" || fail "mockup failed"
+  pl_wait "$PCID" 'done'
+  echo 'Keep the start button.' > "$STUB/pl-revision"
+  loop plan draft "$PCID" "$STUB/pl-revision" || fail "first draft failed"
+  pl_wait "$PCID" 'done'
+  grep -qF 'Keep the start button.' "$STUB/pl-prompt" || fail "draft ignored the message file"
+  d=$ST/plans/$PCID/artifacts/decision
+  plan=$(<"$d/plan") batch=$(<"$d/batch")
+  rev=$(pl_rec "$PCID" .planRev)
+  # Keep the full seat and message in usage errors even after the parser has taken them off.
+  usage="plan draft takes <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], not: $PCID"
+  out=$(loop plan draft "$PCID" "${seat[@]}" "" - 2>&1 <<< "Change it"); rc=$?
+  [[ $rc = 2 && $out = *"$usage ${seat[*]}  -; nothing started" ]] || fail "draft with empty effort (exit $rc): $out"
+  out=$(loop plan draft "$PCID" "${seat[@]}" low --rev bad - 2>&1 <<< "Change it"); rc=$?
+  [[ $rc = 2 && $out = *"$usage ${seat[*]} low --rev bad -; nothing started" ]] || fail "draft with bad revision (exit $rc): $out"
+  out=$(loop plan draft "$PCID" --rev 2>&1); rc=$?
+  [[ $rc = 2 && $out = *"$usage --rev; nothing started" ]] || fail "draft read --rev as a message file (exit $rc): $out"
+  out=$(loop plan draft "$PCID" --rev "$rev" - 2>&1 <<< "   "); rc=$?
+  [[ $rc = 2 && $out = *"the message is empty; nothing started" ]] || fail "draft with blank message (exit $rc): $out"
+  answer=$(<"$STUB/pl-ans-draft")
+  printf '%s\n' "${answer//Draw the start button./Draw the green start button.}" > "$STUB/pl-ans-draft"
+  loop plan draft "$PCID" "${seat[@]}" low --rev "$rev" - <<< "Make it green." || fail "revision failed"
+  pl_wait "$PCID" 'done'
+  prompt=$(<"$STUB/pl-prompt")
+  [[ $prompt == *'Make it green.'$'\n\nWrite the plan and its issues'*'## The current saved draft'*'### decision/plan'*"$plan"*'### decision/batch'*"$batch"*'### mockup/v1'* ]] \
+    || fail "revision prompt lost the message, draft rules, saved plan, batch or mockup"
+  [ "$(pl_rec "$PCID" '[.cli, .model, .effort] | join(" ")')" = 'codex gpt-6.1-sol low' ] || fail "draft ignored the seat"
+  grep -qF 'Draw the green start button.' "$d/plan" && jq -e '.issues[2].body | contains("Draw the green start button.")' "$d/batch" > /dev/null \
+    || fail "revision did not replace the plan and its third issue"
 }
 # A missing mockup or a trailing invalid version made draft exit 1 before it started its runner.
 t_planchaindraftnomock() {

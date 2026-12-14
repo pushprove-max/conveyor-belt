@@ -480,12 +480,10 @@ HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, f
 # retry of the issue (retriedBy owner) and after the issue's last landed or pushed line: either resets it. Any other
 # give-back (a reopened or approved issue, a sign-in back, the Board's Hold, a Foreman's command, an answer auto decide
 # may have given) records no owner, so it is no reset. A card of the issue blocked now with such a line came after
-# that retry, so review-retry has already given the issue back once: its block goes to the owner (needsask()), or is
-# landed while auto is on (below), and is not given back (health's reviewRetried, and `retry` itself refuses it under the lock: retryagain(), commands/retry.sh).
-# While auto is on (full), such a block is landed instead (needsland(), lib/needsask.sh: a retry by review-land, as
-# retriedBy): reviewlanded($n; $lines) is true once that retry gave back a card of issue $n after review-retry's, and
-# the engine lands the issue that way once (a later review block goes to the owner). landable($r; $rb): a blocked line
-# whose reason review-land may take (needsland() and landable(), commands/retry.sh, read it the same): a review block
+# that retry, so the second block goes to the owner even with auto on (health's reviewRetried, needsask()).
+# retryagain() in commands/retry.sh refuses another review-retry under the lock.
+# For older records, reviewlanded($n; $lines) checks for a review-land retry after review-retry.
+# landable($r; $rb) matches the reason the legacy review-land path accepts in commands/retry.sh: a review block
 # ($rb, REVIEWBLOCK) that names no P0 (card.sh names a new P0 first, and a follow-up would land it on main), with no
 # word or item of $r, the pack's auto.reserved and the owner's profile (heldlist(), lib/standing.sh), in any case and on
 # word boundaries (HELDIN, lib/standing.sh, sourced here for it).

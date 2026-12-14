@@ -199,9 +199,9 @@ t_landturndocsretry() {
 # pass from before the rebuild stood (testedhere()), so cardtest() skipped the Test step.
 t_landturndocsfit() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  docsclash 'rebased="" ported="" docpass=""; landconflict; echo "fit $go kept $kept"'
-  [ "$(tail -n 3 "$T/$CASE/run.out" | tr '\n' ' ')" = "fit next kept 1 whole yes test rc 0 " ] \
-    || fail "the rebuild was not kept as a docs-only clash in doubt, or B's Test step failed: $(cat "$T/$CASE/run.out")"
+  docsclash 'rebased="" ported="" docpass=""; landconflict; echo "fit $go kept ${kept:-no}"'
+  [ "$(tail -n 3 "$T/$CASE/run.out" | tr '\n' ' ')" = "fit next kept no whole yes test rc 0 " ] \
+    || fail "the rebuild kept the review despite doubt, missed the doubt, or B's Test step failed: $(cat "$T/$CASE/run.out")"
   [ "$(turnruns)" = "tests," ] || fail "B's Test step kept the pass from before the rebuild and ran no test: $(turnruns)"
 }
 

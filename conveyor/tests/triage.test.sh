@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh"
+
+# A kept read must not repeat a first retry, bypass a guard or keep stale auto settings.
+t_snaptriage() {
+  setup '[]'
+  local s today=2023-11-14
+  local -x CONVEYOR_RULING_LOG=$ST/rulings.jsonl CONVEYOR_NOW=1700000000 TZ=UTC
+  printf '%s\n' '{"card":"old","issue":5,"step":"blocked","reason":"the changed tests failed again"}' > "$ST/retried.jsonl"
+  keptsnap '{"needsYou":{"blocked":[
+    {"issue":1,"reason":"stopped at the dollar limit of the card: it spent $20 of $20"},
+    {"card":"c20261117T100000-r-0","issue":0,"part":{"n":1,"of":2},"onMain":true},
+    {"issue":3,"reason":"the changed tests failed again after 2 rounds"},
+    {"push":true,"reason":"the push of main keeps failing"},
+    {"issue":5,"reason":"the changed tests failed again after 2 rounds"},
+    {"card":"c20261117T100000-r-9","issue":9,"title":"Security check","onMain":true}],
+    "engine":{"reason":"Check the engine"},"pipeline":[{"issue":6,"cost":"one test"}],
+    "shutDeps":[{"issue":7,"dependency":8}],
+    "asks":[{"card":"ask","question":"Which palette should the board use?"}]}}'
+  # A kept card without a live block disappears when the snapshot checks the records.
+  keptline c20261117T100000-r-0 0 blocked "$KEPTAT" '{"result":"","reason":"review failed"}'
+  keptline c20261117T100000-r-9 9 blocked "$KEPTAT" '{"result":"","reason":"review failed"}'
+  s=$(keptread) || fail "cannot read triage"
+  jq -e '(.autopilot | .on == false and .scope == null and .handledToday == 0 and .recentRulings == [])
+    and (.needsYou | (.blocked | map(.triage) |
+      (.[0] | .guardrail == "Budget cap raise" and .safe == false and .recommended.action == "retry" and .recommended.args == [1,"--usd",30])
+      and (.[1] | .safe and .alwaysRule.kind == "shut-on-main" and .recommended.action == "shut" and .recommended.args == ["c20261117T100000-r-0","--done"])
+      and (.[2] | .recommended.action == "comment-retry" and .alwaysRule.kind == "first-test-retry")
+      and (.[3] | .safe and .recommended.action == "push-now" and .alternatives[0].action == "merge-pr")
+      and .[4].alwaysRule == null and .[4].recommended.action != "comment-retry"
+      and .[5].safe == false and .[5].alwaysRule == null)
+    and .engine.triage.safe == false and .pipeline[0].triage.safe == false
+    and (.shutDeps[0].triage | .recommended.args == ["remove",7,8] and .alternatives[0].action == "release"))' <<<"$s" >/dev/null \
+    || fail "wrong recommendations or defaults: $s"
+  # A keyword match outside the last 20 rulings must still show, without authorizing a design choice.
+  tune '.auto = {standing:["shut-on-main"],reserved:["palette"]}'
+  mkdir -p "$ST/auto"
+  # The profile still guards the onMain card after the pack drops security.
+  printf '%s\n' '{"source":"profile","held":["Security check"]}' > "$ST/auto/rulings.jsonl"
+  jq -cn --arg log "$ST/auto/$today-010000.md" --arg since "$today 01:00" '{scope:"full",$log,$since}' > "$ST/auto/mode.json"
+  printf '## Decisions\n### 01:01 choice\n' > "$ST/auto/$today-010000.md"
+  jq -cn 'range(1;23) | {source:"ask",utc:(1700000000+. | todate)} +
+    (if . == 1 then {question:"Use a dark palette?",answer:"Dark"} else {question:"Start now?",answer:"Yes"} end)' > "$CONVEYOR_RULING_LOG"
+  s=$(keptread) || fail "cannot read live auto settings"
+  jq -e '(.needsYou.asks[0].triage | .safe == false and .guardrail == "Product design" and .ruling.answer == "Dark")
+    and (.needsYou.blocked[5].triage | .guardrail == "Security check" and .safe == false and .alwaysRule == null)
+    and (.autopilot | .on and .scope == "full" and .handledToday == 1 and .standing == ["shut-on-main"]
+      and .reserved == ["palette"] and (.recentRulings | length == 20 and .[0].utc > .[19].utc))' <<<"$s" >/dev/null \
+    || fail "missing precedent or stale auto summary: $s"
+}

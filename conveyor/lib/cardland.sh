@@ -749,6 +749,7 @@ yesbase() { # <issue>
 # (<worktree>.patch, made on <old>) made of it, or main changed that file too. The patch-id cannot tell: it has no line
 # numbers, so a line moved under another heading keeps it. Then the merge is in doubt (indoubt(), lib/claim.sh): no
 # pass stands and tests() runs whole. A git step that fails counts as doubt.
+# Return success only if the review still stands: no doubt and no Markdown edits against main or the reviewed tree.
 docsdoubt() { # <worktree> <old> <why>
   local d rt nt h fs=() f r=0
   local -A cf=()
@@ -764,7 +765,11 @@ docsdoubt() { # <worktree> <old> <why>
     [ ${#fs[@]} = 0 ] || { git -C "$1" diff --quiet "$2" "$h" -- "${fs[@]}" && git -C "$1" diff --quiet "$rt" "$nt" -- "${fs[@]}"; } 2>/dev/null || r=1
   fi
   [ -z "$d" ] || rm -rf "$d"
-  [ $r = 0 ] || indoubt "$1" 'merge in doubt: the rebuild that brought the change onto main edited it outside the conflicts'
+  if [ $r != 0 ]; then
+    indoubt "$1" 'merge in doubt: the rebuild that brought the change onto main edited it outside the conflicts'
+    return 1
+  fi
+  [ ! -s "$1.whole" ] && git -C "$1" diff --quiet "$rt" "$nt" -- '*.md' && git -C "$1" diff --quiet "$h" "$nt" -- '*.md'
 }
 # A landing that did not land (its reason in t): the one rebuild of a GO card whose change no longer applies to main,
 # or else the one port of a finished loop; else the card blocks. go: next (review the rebuilt or ported change).
@@ -788,11 +793,12 @@ landconflict() {
         || t="${t%%$'\n'*} [the engine could not put the reviewed change back in the worktree. The kept patch is what the failed rebuild left]$([[ $t != *$'\n'* ]] || printf '\n%s' "${t#*$'\n'}")"
       block "$c" "$n" "$wt" "rebase: $t"; return; }
     checked "$c" "$n" "$wt" "$issue" "$sprompt" rebase "$(jq -c --arg r "$why" '. + {reason:$r}' <<<"$t")" || return
-    # A clash in documentation alone (a README) and a rebuild that changed nothing outside it: the review and the test
-    # pass stand (kept, docpass), and only the product checks run before it lands; its tests run whole when it edited
-    # a file outside the conflicts, a second *.md file too (docsdoubt()). A merge session: its files are checked to
-    # parse before any test runs (parsecheck).
-    parsecheck=1; cardgit "$wt" add -A || ! cardhung "$c" "$n" "$wt" rebase || return 0; if [ -n "$docs" ] && [ "$(cardpatch "$wt" ':(exclude)*.md')" = "$docs" ]; then kept=1; docsdoubt "$wt" "$old" "$why"; else docpass=''; fi
+    # A documentation clash may keep the test pass even when its resolution needs review.
+    parsecheck=1; kept=''
+    cardgit "$wt" add -A || ! cardhung "$c" "$n" "$wt" rebase || return 0
+    if [ -n "$docs" ] && [ "$(cardpatch "$wt" ':(exclude)*.md')" = "$docs" ]; then
+      if docsdoubt "$wt" "$old" "$why"; then kept=1; fi
+    else docpass=''; fi
     go=next; return
   fi
   # The port `retry` would start, with no owner action: a card whose review loop finished (its one rebuild done, or a
