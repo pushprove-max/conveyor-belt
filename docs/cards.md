@@ -325,15 +325,17 @@ them, and they go when the card ends. This is the only browser a card may start:
 machine runs one such browser at a time, and each card runs `shots` at most 3 times in each round: the build, then each fix round. When `shots` takes no pictures,
 the card goes on without them.
 
-When a card has a mockup, its build and fix briefs have this line after the mockup line: `If your change touches an
+When a card has a mockup, its build and fix briefs ask for pictures from
+[`review.screenshots.command`](configuration.md) and a list of differences under `Look:`.
+Without that command, the briefs give these instructions after the mockup line: `If your change touches an
 HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in
 spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the
 Board's page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data
 <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board's data with a panels
 object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change),
 skip it.` The line then says that the page's pictures are taken
-with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line. The review
-brief never has the line, because the reviewer does not read pictures.
+with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line.
+On a card with a mockup, the reviewer checks the pictures against it for missing sections, broken controls and layout errors.
 
 A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
 (`claude --resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line

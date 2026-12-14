@@ -600,6 +600,7 @@ cardreview() {
       # review.rereviewWhole share of the change's lines (donewhen.sh fixonly()), or a retried card's (no fixtree: its session may have changed more): then the whole change.
       ins=$rv${fin:+$'\n\n'"$prv"$'\n'"The difference is the file $wt.port."}; rr=''; pinh=''; rm -f "$wt.trust" # pinh: the last review's INHERITED answer, read before this review takes its file (fixvisible()); <worktree>.trust: review() added the security check to this review (trustreview(), lib/trust.sh), which its line records as trust
       [ -z "$refix" ] || [ -z "$fixtree" ] || [[ $ins != "$REVIEWHEAD"* ]] || ! fixonly "$wt" "$refix" || { rr=fix; ins=$FIXREVIEW${ins#"$REVIEWHEAD"}; pinh=$(inheritance "$wt.review"); }
+      [ ! -f "$wt.mockup.html" ] || ins+=$'\n\n'"$(mockupreviewshots "$wt")"
       warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr")"; } \
         && { [ ! -s "$wt.tfixseen" ] || more+=$'\n\n'"$(<"$wt.tfixseen")"; } && { [ ! -s "$wt.fitseen" ] || { t=$(<"$wt.fitseen") && more+=$'\n\n'$t && rseen+=$'\n\n'$t; }; } && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins"); rc=$?; pretold=''; rm -f "$wt.port"; tb=false; [ ! -e "$wt.trust" ] || tb=true # pretold: the section on pretest()'s run, for this review alone
       [ $rc = 0 ] || { warmoff; block "$c" "$n" "$wt" "review $pass: $t"; return; }

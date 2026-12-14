@@ -135,16 +135,53 @@ mockupframes() { # <html file>
     | (if $cls == [] then .f else [$html | styles($cls)] + .f end)
     | join("\n") | if length > $max then "" else . end'
 }
-# The line that asks a build or fix session for pictures of the mockup and of its page (`conveyor.sh shots`,
-# commands/shots.sh), printed by mockupshots() when the card has its mockup copy (cardmockup() above), and nothing for a
-# card with no mockup. The line itself tells a change with no page (a terminal view, an engine change) to skip it: the
-# engine has no fact that tells a page change from another (the owner's ruling of 2026-12-05). cardbuild() and
-# cardfix() (lib/card.sh), and the test fix and check fix (cardfailed(), cardtest(), lib/cardland.sh), put it in their
-# own part of the prompt, after the card prompt that holds the mockup line, never in sprompt: the review reads no picture.
+# Build and fix prompts use the project's command when set. Only the standalone fallback needs an HTML page.
 MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the Board'"'"'s page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board'"'"'s data with a panels object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change), skip it. The page'"'"'s pictures are taken with the Needs you list closed; add `?dock=open` to the page to picture the list.'
 mockupshots() { # <worktree>
   [ -f "$1.mockup.html" ] || return 0
+  touch "$1.shots.start" || return 1
+  if shotsetting mockup && [ -n "$SHOTCMD" ]; then
+    printf 'Run `%s` from the worktree. Compare the screenshots in %s with %s.mockup.html. Report each difference under "Look:". Fix each one the issue does not explain. Do not stage screenshots.\n' "$SHOTCMD" "$SHOTDIR" "$1"
+    return
+  fi
   printf '%s\n' "$MOCKUPSHOTS"
+}
+
+# Both the engine's git wrapper and timed cardgit stage the builder's and reviewer's worktree.
+mockupexcludes() { # <worktree> <pathspec array>
+  local -n specs=$2
+  local SHOTDIR SHOTCMD root dir f
+  shotsetting mockup && [ -n "$SHOTCMD" ] || return 0
+  root=$(cd "$1" && pwd -P) && dir=$(cd "$1/$SHOTDIR" 2>/dev/null && pwd -P) && [[ $dir == "$root"/* ]] || return 0
+  while IFS= read -r -d '' f; do
+    specs+=(":(exclude,literal)${f#"$root"/}")
+  done < <(shotfind "$dir")
+}
+
+mockupreviewshots() { # <worktree>
+  [ -f "$1.mockup.html" ] || return 0
+  local t=${SHOT_TIMEOUT:-120} root dir f n=0 dirs=() start=$1.shots.start
+  printf '# Visual mockup check\nCompare the rendered screenshots with %s.mockup.html. Flag layout or formatting regressions (raw JSON dumps, missing cards or sections, broken controls) as [P1] or [P2].\n' "$1"
+  if shotsetting mockup; then
+    [[ $t =~ ^[0-9]+(\.[0-9]+)?$ && $t =~ [1-9] ]] || t=120
+    if [ -n "$SHOTCMD" ] && ! (touch "$1.shots.capture" && cd "$1" && timeout -k 10 "$t" bash -c "$SHOTCMD" </dev/null >/dev/null 2>&1); then
+      echo 'The screenshot command failed. Report that you could not verify the current rendering.'
+    elif root=$(cd "$1" && pwd -P) && dir=$(cd "$1/$SHOTDIR" 2>/dev/null && pwd -P) && [[ $dir == "$root"/* ]]; then
+      dirs+=("$dir")
+      [ -z "$SHOTCMD" ] || start=$1.shots.capture
+    fi
+  fi
+  [ ! -d "$1.shots" ] || dirs+=("$1.shots")
+  for dir in "${dirs[@]}"; do
+    [ "$dir" != "$1.shots" ] || start=$1.shots.start
+    while IFS= read -r -d '' f; do
+      [[ -f $start && $f -nt $start ]] || continue
+      case ${f,,} in *.png|*.jpg|*.webp) ;; *) continue ;; esac
+      printf '%s\n' "$f"
+      (( ++n < 12 )) || return 0
+    done < <(shotfind "$dir")
+  done
+  [ "$n" -gt 0 ] || echo 'No screenshots are available. Say that you could not check the rendering.'
 }
 # Whether two mockup copies (each a file that may not be there) are the same: both none, or the same bytes.
 mockupsame() { # <copy> <copy>

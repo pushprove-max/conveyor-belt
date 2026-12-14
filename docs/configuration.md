@@ -28,9 +28,14 @@ Some pack settings that this site names:
   `UNPROVEN:` line ([conveyor/README.md](../conveyor/README.md)).
 - `review.wording`: a file with the wording of `/conveyor-belt:review` in place of `conveyor/rules/review.md`.
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
-  approval of a visible change ([Board](board.md#needs-you)). Conveyor does not take screenshots of the change. To
-  get Before screenshots too, set an object in place of the folder: `{"dir": "shots", "command": "npm run shots",
-  "before": true}`. The pack check refuses `before` true with no `command`. When a card stops for your yes, Conveyor runs `command` in a temporary checkout of the card's
+  approval of a visible change ([Board](board.md#needs-you)). To capture pages of an app, set
+  `{"dir": "shots", "command": "npm run shots"}`. Have the command write images to `dir` and tell Git to ignore that folder.
+  On a card with a mockup, Conveyor runs the command from the card's worktree before review. The reviewer gets
+  the mockup and up to 12 PNG, JPG or WebP files from that run and the latest build or fix's `conveyor.sh shots` run.
+  Conveyor leaves the screenshots out of the card's change.
+  Set `SHOT_TIMEOUT` in Conveyor's environment to limit the command in seconds (default 120).
+  To get Before screenshots too, add `"before": true`. The pack check refuses `before` true with no `command`.
+  With `before` on, when a card stops for your yes, Conveyor runs `command` in a temporary checkout of the card's
   base commit, after it links the dependencies. It reads `command` from the pack on main, never from the card's
   change. Each image that `command` writes at the path of a kept screenshot becomes that screenshot's Before image,
   as `beforeFile` in the card's `shots.json`, with the base commit as `baseCommit`. The time limit is

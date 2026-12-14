@@ -440,7 +440,7 @@
         "screenshots": { "description": "A folder of the project, from its checkout's root, where the project's own run writes screenshots (PNG, JPEG, GIF, WebP), or an object with that folder as dir. A card that waits for the owner's yes to a visible change keeps those made since its change last changed, and the Board shows them beside the approval. With before true and a command, Conveyor also runs that command, as main's pack gives it, in a temporary checkout of the card's base commit, and keeps each image there that has the path of a kept screenshot as its Before image. None: no screenshots.", "type": ["string", "object"], "minLength": 1, "required": ["dir"], "additionalProperties": false,
           "properties": {
             "dir": { "description": "The folder of the screenshots, as the string form gives it.", "type": "string", "minLength": 1 },
-            "command": { "description": "The command, run with bash from the top of the temporary checkout of the base commit, that writes the screenshots of main into dir. Its time limit is SHOTS_CMD_TIMEOUT seconds in the engine's environment (120 when not set).", "type": "string", "minLength": 1 },
+            "command": { "description": "The bash command that writes screenshots into dir. It runs in the worktree before review on cards with a mockup (SHOT_TIMEOUT seconds) and in a temporary checkout of the base commit for Before screenshots (SHOTS_CMD_TIMEOUT seconds). Both limits default to 120 seconds.", "type": "string", "minLength": 1 },
             "before": { "description": "true: take the Before screenshots with command. false or none: keep only the screenshots of the change.", "type": "boolean", "default": false }
           } }
       }

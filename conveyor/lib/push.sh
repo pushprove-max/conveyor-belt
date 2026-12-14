@@ -1115,14 +1115,14 @@ tidy() { # <worktree> [keep]
 # out) gives none, and no link in it is followed. With no image, nothing is written.
 SHOTS_MAX=8 SHOT_MAX=$((2 * 1024 * 1024))
 # The pack's review.screenshots (main's pack, as packget reads it), a folder or {dir, command, before}: sets SHOTDIR
-# to the folder and SHOTCMD to the command when before is true (empty otherwise). Fails with no folder, or one that
+# to the folder and SHOTCMD to the command for mockup cards or when before is true. Fails with no folder, or one that
 # is an absolute path or holds a .. part.
 shotsetting() {
   local v
   SHOTDIR='' SHOTCMD=''
   packget review.screenshots v 2>/dev/null && [ -n "$v" ] || return 1
   if [[ $v == '{'* ]] && jq -e 'type == "object"' <<<"$v" >/dev/null 2>&1; then
-    { IFS= read -r -d '' SHOTDIR && IFS= read -r -d '' SHOTCMD; } < <(jq -j '(.dir // ""), "\u0000", (if .before == true then .command // "" else "" end), "\u0000"' <<<"$v") || return 1
+    { IFS= read -r -d '' SHOTDIR && IFS= read -r -d '' SHOTCMD; } < <(jq -j --arg use "${1:-}" '(.dir // ""), "\u0000", (if $use == "mockup" or .before == true then .command // "" else "" end), "\u0000"' <<<"$v") || return 1
   else SHOTDIR=$v; fi
   [ -n "$SHOTDIR" ] && [[ $SHOTDIR != /* && /$SHOTDIR/ != */../* ]]
 }
