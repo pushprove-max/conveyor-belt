@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """note.sh <card> [--ask] <what you do about it> -- `foreman.sh note`: the Foreman's note on a blocked card it takes
-(issue 1685): what it does about the card, one line, and since when (now). /units and the Board show the card as the
+(issue 1685): what it does about the card, one line, and since when (now). /pulse and the Board show the card as the
 Foreman's, with the note and its age, apart from the cards that wait for the owner. --ask: the card waits for the
 owner's answer to a picker; it stays with the cards that need the owner, and says so.
 The note is kept where the card's record is, by ask (common.ask: over ssh when the host file names a target), as
@@ -127,9 +127,9 @@ def write(sid, card, kind, text):
     if put(sid, card, kind, text, recs) != 0:
         return 1
     if kind == "--ask":
-        print(f"note: {card} waits for the owner's answer; /units and the Board say so while it stays blocked")
+        print(f"note: {card} waits for the owner's answer. /pulse and the Board say so while it stays blocked")
     else:
-        print(f"note: {card} shows as the {common.NAME}'s on /units and the Board while it stays blocked")
+        print(f"note: {card} shows as the {common.NAME}'s on /pulse and the Board while it stays blocked")
     return 0
 
 
