@@ -14,13 +14,15 @@
 t_rerunkeptblock() {
   setup '[]'
   local w=$T/$CASE/cards/c7 f
-  for f in a.js b.js; do echo x > "$R/$f"; done
-  cachelistsetup a.js b.js
-  printf '%s\n' 'f(/* one note */ 1);' > "$w/a.js" && printf '%s\n' 'g(1); /* a note */ h();' > "$w/b.js" \
+  # An unclosed comment on a line of its own breaks parsing and must lose the pass.
+  for f in a.js b.js c.js; do echo x > "$R/$f"; done
+  cachelistsetup a.js b.js c.js
+  echo x > "$w/c.js" && printf '%s\n' 'f(/* one note */ 1);' > "$w/a.js" && printf '%s\n' 'g(1); /* a note */ h();' > "$w/b.js" \
     && git -C "$w" add -A && git -C "$w" write-tree > "$T/$CASE/ta" \
     && printf '%s\n' 'f(/* another note, longer */ 1);' > "$w/a.js" && printf '%s\n' 'g(1); /* a note */ k();' > "$w/b.js" \
+    && echo "/*" >> "$w/c.js" \
     && git -C "$w" add -A || fail "the two trees could not be staged"
-  LASTPASS='' cachelistrun 'printf "%s\n" a.js b.js | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
+  LASTPASS='' cachelistrun 'printf "%s\n" a.js b.js c.js | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
   [ "$(paste -sd ' ' - < "$T/$CASE/run.out")" = "a.js" ] \
-    || fail "codesame of a.js (a closed block comment's words changed) and b.js (the code after such a comment changed) did not print a.js alone: $(cat "$T/$CASE/run.out")"
+    || fail "codesame of a.js (a closed block comment's words changed), b.js (the code after such a comment changed) and c.js (unclosed comment) did not print a.js alone: $(cat "$T/$CASE/run.out")"
 }

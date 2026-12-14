@@ -104,7 +104,7 @@ t_umbrellaplain() {
 
 # Bug it catches (the owner's hold of an issue the loop has picked): `control hold 7` while a card of #7 was in flight
 # printed only "saved", which the Foreman read as a stop, though the card ran on and split. Now a line on stderr names
-# the card, says it runs on and that the hold counts for its split parts and the next card. #8, whose card landed, gets
+# the card, says it runs on and that the hold can miss its split parts but counts for the next card. #8, whose card landed, gets
 # no such line, and the hold is saved for both.
 t_holdflight() {
   setup "$(jq -cs . <(issue 7 2026-01-01) <(issue 8 2026-01-01))"
@@ -113,7 +113,7 @@ t_holdflight() {
   local rc=0 out err
   out=$(loop control hold 7 8 2>"$T/holdflight.err") || rc=$?; err=$(<"$T/holdflight.err")
   [ "$rc" = 0 ] && [ "$out" = "conveyor: control hold 7 8: saved" ] || fail "control hold 7 8 exited $rc, printing: $out $err"
-  grep -qxF "conveyor: #7 has card c20261201T000001-x-7 in flight, and the hold does not stop it: the card runs on. The hold counts for the split parts of that card and for the next card of #7" <<<"$err" \
+  grep -qxF "conveyor: #7 has card c20261201T000001-x-7 in flight, and the hold does not stop it: the card runs on. The hold counts for the next card of #7. Split parts inherit it only if the split has yet to read the hold." <<<"$err" \
     || fail "control hold 7, with card c20261201T000001-x-7 in flight, did not say that the card runs on: $err"
   ! grep -q '#8' <<<"$err" || fail "control hold 8, whose card landed, named a card in flight: $err"
   jq -e '.held | contains([7, 8])' "$ST/control.json" >/dev/null || fail "control hold 7 8 did not save both holds: $(cat "$ST/control.json")"

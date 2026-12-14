@@ -113,31 +113,33 @@ t_flakyprunebundle() {
 # Self-heals entry h22eef41395c4. Bug it catches: flakyprune() dropped a case added to the bundle #9 (it holds
 # a.test.sh too) but left the case's Done-when line in #9's body, so the builder was still asked to make the removed
 # case reliable. The line goes; the other lines stay.
+# Pruning must leave an identical line above the Done-when section alone.
 t_flakyprunebundleline() {
   setup '[]'
   jq -cn '{entries: [], filed: [{case: "a.test.sh", issue: 9, area: "other"}, {case: "gone.test.sh: x", issue: 9, area: "other"}]}' > "$ST/flaky.json" \
     && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
-    && jq -cn '{number: 9, title: "Flaky test: a.test.sh fails at random", body: "Fix it.\n\n## Done when\n- The case fails no more.\n- `gone.test.sh: x` fails no more for the cause found, and a case forces that cause.", labels: []}' > "$STUB/filed" \
+    && jq -cn '{number: 9, title: "Flaky test: a.test.sh fails at random", body: "Fix it.\n- `gone.test.sh: x` fails no more for the cause found, and a case forces that cause.\n\n## Done when\n- The case fails no more.\n- `gone.test.sh: x` fails no more for the cause found, and a case forces that cause.", labels: []}' > "$STUB/filed" \
     || fail "the fixture could not be written"
   fx_in 'flakyprune'
-  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n## Done when\n- The case fails no more.' ] \
+  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n- `gone.test.sh: x` fails no more for the cause found, and a case forces that cause.\n\n## Done when\n- The case fails no more.' ] \
     || fail "#9 kept the Done-when line of the dropped case (rc $RC): $(jq -r .body "$STUB/filed"; cat "$T/$CASE/run.out")"
 }
 
 # Self-heals entry h53cbe434e58e. Bug it catches: flakybundle() found only a "## Done when" heading, though the card
 # reads a "# Done when" one too (DWSECT, lib/issueform.sh): #9's section was missed, and a second section was added
 # at the end, which the card does not read. The line goes at the end of #9's "# Done when" section.
+# A duplicate in Notes must not suppress insertion, and an example heading must not trap it in code.
 t_flakybundlehash() {
   setup '[]'
   local c='b.test.sh: two' e
   printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [{case: "a.test.sh: one", issue: 9, area: "other"}]}' > "$ST/flaky.json" && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
-    && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n# Done when\n- The case fails no more.\n\n## Notes\nSee the logs.", labels: []}' > "$STUB/filed" \
+    && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n# Done when\n- The case fails no more.\n~~~\n## Example\n~~~\n\n## Notes\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.", labels: []}' > "$STUB/filed" \
     || fail "the fixture could not be written"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'flaky s3 "$(jq -cn --arg c "'"$c"'" "[{case: \$c}]")"'
-  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n# Done when\n- The case fails no more.\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.\n\n## Notes\nSee the logs.' ] \
+  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n# Done when\n- The case fails no more.\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.\n~~~\n## Example\n~~~\n\n## Notes\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.' ] \
     || fail "#9's \"# Done when\" section did not get the case's line (rc $RC): $(jq -r .body "$STUB/filed"; cat "$T/$CASE/run.out")"
 }
 

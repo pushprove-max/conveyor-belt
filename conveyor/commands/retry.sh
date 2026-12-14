@@ -412,15 +412,15 @@ refileout() { # <issue | card id>
 # or with a depth that cannot be read, they go on the self-heals list (dec), as card() sorts them (isfu, lib/card.sh).
 # Its issue is the one the card was built on: for a card with no GitHub issue, the record cardissueof() (lib/card.sh)
 # reads for it (its entry in TACARDS, its branch, its main-red run): a branch's with the branch and tip of its picked
-# line (cardbranch(), branchkepttip(), lib/lane.sh: a tip git no longer has is refused) and the area of the commit it
-# landed, as its landing read it before main held that change; else GitHub's, read before the lock (GHISSUE).
+# line (cardbranch(), branchkepttip(), lib/lane.sh: a tip git no longer has is refused), against the picked base
+# (the landing parent for older records without a base); else GitHub, read before the lock (GHISSUE).
 # Follow-ups that an earlier try left open are withdrawn first, as
 # revivefiling() (lib/gonewt.sh) withdraws them. A card with a filed line already (a retry whose blocked line was not
 # moved) files nothing again. A failed filing withdraws what it filed and writes no second blocked line (REFILE,
 # landfail()). Fails, the cause said, when the kept review or the issue cannot be read, or a step fails.
 # shellcheck disable=SC2034 # its locals are landfile()'s inputs and outputs (lib/cardland.sh), read there by bash's dynamic scope
 refileup() { # <card> <issue> <kept review, less .review> <the card's lines>
-  local c=$1 n=$2 wt=$3 issue fileup='' dec='' res='' earlyend='' ended ups='' fe d br tip='' ls REFILE=1
+  local c=$1 n=$2 wt=$3 issue fileup='' dec='' res='' earlyend='' ended ups='' fe d br tip='' ls base REFILE=1
   ! jq -se --arg c "$c" 'any(.[]; .card == $c and .step == "filed")' <<<"$4" > /dev/null 2>&1 || return 0
   [ -s "$wt.review" ] || { echo "conveyor: card $c landed, but its kept review $wt.review is not there, so its findings cannot be filed; nothing changed" >&2; return 1; }
   # The pack's labels (names(), lib/prompts.sh) that followups() and testcardissue() read.
@@ -429,7 +429,11 @@ refileup() { # <card> <issue> <kept review, less .review> <the card's lines>
     br=$(cardbranch "$4") ls=$(jq -rs '[.[] | select(.step == "landed")] | last | .sha // "" | strings' <<<"$4" 2>/dev/null)
     [ -z "$br" ] || testcardissue "$c" > /dev/null 2>&1 || { tip=$(branchkepttip "$c" "$4" "" 2>/dev/null) && git cat-file -e "$ls^{commit}" 2>/dev/null; } \
       || { echo "conveyor: card $c landed, but git no longer has the tip of branch $br that its picked line names, or the commit it landed, so the issue its follow-ups are filed under cannot be read; nothing changed" >&2; return 1; }
-    issue=$(cardissueof "$c" 0 "$br" "$tip" "$ls" 2>/dev/null)
+    base=$(jq -rs 'map(select(.step == "picked")) | first | .base // empty' <<<"$4") || return 1
+    if [ -n "$tip" ] && [ -n "$base" ] && ! [[ $base =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+      echo "conveyor: the picked line of card $c names base $base, which is no commit id; nothing changed" >&2; return 1
+    fi
+    issue=$(cardissueof "$c" 0 "$br" "$tip" "${base:-$ls^}" 2>/dev/null)
   else issue=${GHISSUE:-}; fi
   jq -e --argjson n "$n" 'objects | .number == $n' <<<"$issue" > /dev/null 2>&1 || {
     if [ "$n" = 0 ]; then echo "conveyor: card $c landed, but the record that stands in for its issue (its entry in $TACARDS, its branch or its main-red run), which its follow-ups are filed under, could not be read; nothing changed" >&2

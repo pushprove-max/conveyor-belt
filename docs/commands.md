@@ -34,7 +34,7 @@
   hold held, with one line for each part. A part held for another reason (a wait on another part, a hold of its
   own, or a wait for your yes to a visible change) stays held, and its line says why. A hold of an issue that has a
   card in flight does not stop that card: a line names the card and says that it runs on, and that the hold counts
-  for the split parts of that card and for the next card of the issue.
+  for the next card of the issue. Split parts start held only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` after a main-red fix card that a free lane starts, and before the queue order, with no lane or same-file check. When all slots are full, its card takes

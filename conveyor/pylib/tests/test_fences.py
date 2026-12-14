@@ -255,6 +255,9 @@ class HeldLine(unittest.TestCase):
              "guarded": [], "nobenefit": "benefit", "built": "built", "now": 1794312000, "shuts": ["closed by hand"]}
         got = upnext.upnext(xs, [], [], o)
         self.assertEqual([[x["number"], x["hold"]] for x in got], [[1, False], [2, True]])
+        # Removing a trailing example must not make an earlier line the filing notice.
+        xs[1]["body"] += "```\necho ok\n```"
+        self.assertFalse(upnext.upnext(xs, [], [], o)[1]["hold"])
 
 
 if __name__ == "__main__":

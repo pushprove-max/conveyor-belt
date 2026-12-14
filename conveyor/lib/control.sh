@@ -2266,15 +2266,15 @@ control() { # [action [arguments]]
 }
 # The owner's hold of an issue whose card is in flight (open: no landed, closed or blocked line, opencards in
 # CARDPROCJQ, lib/run.sh) does not stop that card. One line on stderr for each such issue, as control()'s other
-# notes after a save, so the one who held it does not take the card for stopped: the hold counts for the parts of a
-# split of the card (they take the issue's hold) and for the issue's next card. Bug: the Foreman held issues a few
+# notes after a save, so the one who held it does not take the card for stopped. The split reads the hold once,
+# so parts already queued can stay queued. Bug: the Foreman held issues a few
 # seconds after the loop picked them, and read the plain "saved" line as a stop. Records that do not read: no line.
 holdflight() { # <issue>...
   local n c
   for n; do
     c=$(stdb ask issue cards "$n" 2>/dev/null | jq -rs --argjson n "$n" "$CARDPROCJQ"'map(select(.issue == $n))
       | [opencards | .[0].card] | join(" ")' 2>/dev/null) || continue
-    [ -z "$c" ] || echo "conveyor: #$n has card $c in flight, and the hold does not stop it: the card runs on. The hold counts for the split parts of that card and for the next card of #$n" >&2
+    [ -z "$c" ] || echo "conveyor: #$n has card $c in flight, and the hold does not stop it: the card runs on. The hold counts for the next card of #$n. Split parts inherit it only if the split has yet to read the hold." >&2
   done
 }
 # control()'s write of an action it makes with jq (not CTLPY): the change f of the record c as read, checked for its

@@ -35,13 +35,14 @@ CARDKIND=$GROWSLICE'def cardkind($fu): ((.labels // []) | map(if type == "object
 # files it), github-issue (any other GitHub issue), else other (a Tests page or suite plan card). Bug: a GitHub issue
 # whose author wrote such a first line, with no follow-up label and no filing card, was counted a split slice.
 # cardorigin($fu; $filed): the same, with $filed the issues the split lines of the card records name as filed
-# (split.filed; pickslices(), lib/pick.sh): such an issue with that first line is a split slice without the label too,
+# (split.filed; pickslices(), lib/pick.sh): such an issue with the note on any line is a split slice without the label too,
 # as splitmade() (lib/slices.sh) still finds it. Bug: an owner who took the label off a slice made it a github-issue.
 def cardorigin($fu; $filed): cardkind($fu) as $c
   | (((.labels // []) | map(if type == "object" then .name else . end) | index($fu)) != null) as $f
   | if $c == "red" then "main-red" elif $c == "release" then "release-fix" elif $c == "heal" or $c == "hand" then "other"
     elif (.label // "" | tostring | startswith("Split part of #"))
-      or ((.number | type) == "number" and ($f or (.number | IN($filed[]))) and (.body // "" | tostring | split("\n")[0:1] | sliceby("[0-9]+")) != null)
+      or ((.number | type) == "number" and (($f and (.body // "" | tostring | split("\n")[0:1] | sliceby("[0-9]+")) != null)
+        or ((.number | IN($filed[])) and (.ownbody // .body // "" | tostring | split("\n") | sliceby("[0-9]+")) != null)))
     then "split-slice"
     elif $c == "followup" or $f then "review-followup"
     elif (.number | type) == "number" and .number > 0 then "github-issue" else "other" end;

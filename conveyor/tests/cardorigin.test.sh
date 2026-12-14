@@ -31,7 +31,8 @@ t_cardoriginslice() {
 # The pick takes #6, the oldest, and names it a split slice.
 t_cardoriginunlabelled() {
   local h='Follow-up of #2: slice 1 of 3. Conveyor card c1-2 split #2 under the rule Split large issues.' n is=()
-  for n in 6 7 8; do is+=("$(issue "$n" "2026-01-0$n" | jq -c --arg h "$h" '.body = "\($h)\n\nDo it."')"); done
+  # A heading above the note must not hide the recorded slice.
+  for n in 6 7 8; do is+=("$(issue "$n" "2026-01-0$n" | jq -c --arg h "$h" '.body = "# Plan\n\($h)\n\nDo it."')"); done
   setup "[$(IFS=,; echo "${is[*]}")]"
   mkdir -p "$ST/archive" && for n in 6:cards.jsonl 7:retried.jsonl 8:archive/ended.jsonl; do
     jq -cn --argjson n "${n%%:*}" '{card: "c\($n)-2", issue: 2, time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: ""}

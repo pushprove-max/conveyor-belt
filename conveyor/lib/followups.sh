@@ -868,47 +868,59 @@ closed() { # <card> <issue> <worktree> <ALREADY-DONE line> [<how>]
 # --unidiff-zero holds it there. Bugs: the whole section stayed, so main's change to a later paragraph of that section
 # failed mainholds()'s reverse apply, though main held the card's change; and with no line after the change, a line the
 # card deletes at the end of the hunk could stay on main and the check still passed.
-pagetrim() { # <the card's copy of the page> < diff
+pagetrim() { # <the card's copy of the page> <diff from the card to main> < diff
   awk 'function flush(  i, j, k, o, w) {
       if (!h) return
       k = 0; for (i = 1; i <= n; i++) if (b[i] ~ /^[-+]/) k = i
       j = k; while (j < n && b[j + 1] ~ /^\\/) j++
       o = 0; w = 0; for (i = 1; i <= j; i++) { if (b[i] ~ /^[ -]/) o++; if (b[i] ~ /^[ +]/) w++ }
       if (!oc) os++; if (!nc) ns++
+      # A new blank line can supply the trailing context while main still has the deleted text.
+      for (i = 1; i <= k; i++) if (b[i] ~ /^-.*[^[:space:]]/ && ((ns + w) SUBSEP substr(b[i], 2)) in kept) bad = 1
       if (ns + w <= fn) { b[++j] = " " F[ns + w]; o++; w++ }
       if (!o) os--; if (!w) ns--
       printf "@@ -%d,%d +%d,%d @@\n", os, o, ns, w
       for (i = 1; i <= j; i++) print b[i]
       h = 0; n = 0 }
     FILENAME == ARGV[1] { F[++fn] = $0; next }
+    FILENAME == ARGV[2] {
+      if (/^@@ /) { split(substr($2, 2), a, ","); at = a[1] + (a[2] == "0" ? 0 : -1) }
+      else if (at && /^\+/) kept[at, substr($0, 2)] = 1
+      next }
     /^@@ / { flush(); m = split(substr($2, 2), x, ","); os = x[1]; oc = m > 1 ? x[2] : 1
       m = split(substr($3, 2), x, ","); ns = x[1]; nc = m > 1 ? x[2] : 1; h = 1; next }
     h && /^[-+ \\]/ { b[++n] = $0; next }
     { flush(); print }
-    END { flush() }' "$1" -
+    END { flush(); if (bad) exit 1 }' "$1" "$2" -
 }
 
 # The cases of the card's own test file <file> that mainholds() runs on main, one a line, from <diff>, the patch's
-# change of it from <commit> to <tree>: of a shell file, those the change adds or changes (testlist.sh owncases()); of
-# a Python file, each `def test...` line it adds, `<class>::<name>` when main's copy has it in a class (the name
-# the pytest reporter gives a case, and the node id lib/filerun.sh runs); of a JavaScript or TypeScript file, the
-# name of each `it(` or `test(` case whose start line it adds. Prints none when it names none: the file then runs whole.
-fitcases() { # <worktree> <commit> <tree> <file> <diff>
-  local p
-  p=$(awk 'h && /^\+/ { print substr($0, 2) } /^@@/ { h = 1 }' <<<"$5")
+# change of it from <commit> to <tree>: of a shell file, those the change adds or changes (testlist.sh owncases()).
+# Python cases keep their class path and JavaScript cases their unescaped names. Read the card's tree because
+# unrelated changes on main can shift case boundaries.
+fitcases() { # <worktree> <commit> <tree> <file> <diff> <scratch>
+  local f=case.${4##*.} p starts
   case $4 in
-    *.sh) [ -z "$3" ] || owncases "$1" "$4" "$2" "$3" || : ;;
+    *.sh) [ -z "$3" ] || owncases "$1" "$4" "$2" "$3" || :; return ;;
+    *.py|*.js|*.mjs|*.cjs|*.jsx|*.ts|*.mts|*.cts|*.tsx) ;;
+    *) return 0 ;;
+  esac
+  git -C "$1" show "$3:$4" > "$6/$f" || return 1
+  starts=$(casestarts "$6" "$f") || return 1
+  # A deletion alone touches the gap after the line named by the hunk.
+  p=$(awk 'FILENAME == ARGV[1] { if (/^@@ /) { n = split(substr($3, 2), a, ","); lo[++k] = a[1]; hi[k] = a[1] + (n == 1 || !a[2] ? 0 : a[2] - 1) } next }
+    FNR > 1 { for (i = 1; i <= k; i++) if (lo[i] <= $2 && hi[i] >= $1) { print $1; break } }' <(printf '%s\n' "$5") - <<<"$starts") || return 1
+  [ -n "$p" ] || return 0
+  case $4 in
     # A class holds the lines after it indented more than it; a blank or comment line ends none.
     *.py) awk 'FNR == NR { a[$0] = 1; next } /^[ \t]*(#|$)/ { next }
         { match($0, /^[ \t]*/); i = RLENGTH; while (n && i <= ind[n]) n-- }
         /^[ \t]*class [A-Za-z_]/ { k = $0; sub(/^[ \t]*class /, "", k); sub(/[^A-Za-z0-9_].*/, "", k); ind[++n] = i; cls[n] = k; next }
-        ($0 in a) && /^[ \t]*(async[ \t]+)?def test[A-Za-z0-9_]*[ \t]*\(/ { k = $0; sub(/^[ \t]*(async[ \t]+)?def /, "", k); sub(/[ \t]*\(.*/, "", k)
-          q = ""; for (j = 1; j <= n; j++) q = q cls[j] "::"; print q k }' <(printf '%s\n' "$p") "$1/$4" ;;
-    # Main's copy read by its case starts (speedproof.sh casestarts()) and their names, escapes and all (casenames():
-    # test('the owner\'s case') is the case "the owner's case"); a start line the patch adds names its case, its quotes off.
-    *.js|*.mjs|*.cjs|*.jsx|*.ts|*.mts|*.cts|*.tsx) awk -F'\t' 'FILENAME == ARGV[1] { a[$0]; next } FILENAME == ARGV[2] { k[$1] = $2; next }
-        (FNR in k) && ($0 in a) && match($0, /^[ \t]*[xf]?(it|test)[ \t.(]/) { print k[FNR] }' <(printf '%s\n' "$p") \
-        <(paste <(casestarts "$1" "$4" | tail -n +2 | cut -f1) <(casenames "$1" "$4")) "$1/$4" | sed -nE "s/^([\"'\`])(.*)\\1\$/\\2/p" ;;
+        (FNR in a) && /^[ \t]*(async[ \t]+)?def test[A-Za-z0-9_]*[ \t]*\(/ { k = $0; sub(/^[ \t]*(async[ \t]+)?def /, "", k); sub(/[ \t]*\(.*/, "", k)
+          q = ""; for (j = 1; j <= n; j++) q = q cls[j] "::"; print q k }' <(printf '%s\n' "$p") "$6/$f" ;;
+    *) paste <(tail -n +2 <<<"$starts" | cut -f1) <(casenames "$6" "$f") \
+        | awk -F'\t' 'FILENAME == ARGV[1] { a[$0]; next } $1 in a { print $2 }' <(printf '%s\n' "$p") - \
+        | sed -nE "s/^([\"'\`])(.*)\\1\$/\\2/p" ;;
   esac | LC_ALL=C sort -u
 }
 # The session that brought a card's change onto main (claim.sh settle()) left no change, and the card is no main-red fix
@@ -923,8 +935,8 @@ fitcases() { # <worktree> <commit> <tree> <file> <diff>
 # 1, doing nothing, for a card with no test file of its own whose Done-when check fails in no way: a Done-when check
 # alone does not show main holds the change (a cited file can be on main without the card's text), and the caller
 # blocks it as before.
-# Each run alone holds only the card's own cases of the file (fitcases()) when they can be named, else the whole file;
-# a file whose run ran none of them (nocases(), lib/testrun.sh, given the card's files as its own: each was skipped
+# A fitcases() error blocks the card. On success, run the cases it names or the whole file if it names none.
+# A file whose run ran none of them (nocases(), lib/testrun.sh, given the card's files as its own: each was skipped
 # or not found) is no proof (issue 3239: a regression in a Python class the host skips, beside cases that pass).
 mainholds() { # <card> <issue> <worktree> <issue json> <commit>
   local c=$1 n=$2 wt=$3 d='' fs=() rs=() f k r why='' sha t p='' err a miss tr z cs
@@ -941,7 +953,8 @@ mainholds() { # <card> <issue> <worktree> <issue json> <commit>
       elif ! a=$(GIT_INDEX_FILE=$d/index git -C "$wt" diff --cached --text --no-ext-diff --no-color -U0 "$5" -- ":(literal)$f" 2>/dev/null); then why+=" the lines the card adds to its test file $f could not be read;"
       elif miss=$(awk 'h && /^\+/ {print substr($0, 2)} /^@@/ {h = 1}' <<<"$a" | grep -vxF -f "$wt/$f"); [ -n "$miss" ]; then
         miss=${miss%%$'\n'*}; why+=" main's copy of its test file $f lacks a line the card adds to it: ${miss:0:200};"
-      elif cs=$(fitcases "$wt" "$5" "$tr" "$f" "$a") && [ -n "$cs" ]; then mapfile -t -O "${#rs[@]}" rs < <(awk -v f="$f" '{ print f "\t" $0 }' <<<"$cs")
+      elif ! cs=$(fitcases "$wt" "$5" "$tr" "$f" "$a" "$d"); then why+=" the changed cases of $f could not be read;"
+      elif [ -n "$cs" ]; then mapfile -t -O "${#rs[@]}" rs < <(awk -v f="$f" '{ print f "\t" $0 }' <<<"$cs")
       else rs+=("$f"); fi
     done
     # No test shows a page holds the card's text: main's copy of each page the patch adds or changes (.md or .rst)
@@ -954,7 +967,8 @@ mainholds() { # <card> <issue> <worktree> <issue json> <commit>
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       GIT_INDEX_FILE=$d/index git -C "$wt" show ":$f" > "$d/page" 2>/dev/null \
-        && a=$(GIT_INDEX_FILE=$d/index git -C "$wt" -c core.attributesFile="$d/attr" diff --cached --text --no-ext-diff --no-color --no-renames -W -U0 "$5" -- ":(literal)$f" 2>/dev/null | pagetrim "$d/page") \
+        && git -C "$wt" diff --text --no-ext-diff --no-color -U0 "$tr" -- ":(literal)$f" > "$d/later" \
+        && a=$(GIT_INDEX_FILE=$d/index git -C "$wt" -c core.attributesFile="$d/attr" diff --cached --text --no-ext-diff --no-color --no-renames -W -U0 "$5" -- ":(literal)$f" 2>/dev/null | pagetrim "$d/page" "$d/later") \
         && [ -n "$a" ] && git -C "$wt" apply -R --check <<<"$a" 2>/dev/null \
         || why+=" main's copy of its page $f does not hold the card's change to it, with the section around it as the card left it;"
     done < <(GIT_INDEX_FILE=$d/index git -C "$wt" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM "$5" -- ':(icase)*.md' ':(icase)*.rst' 2>/dev/null)

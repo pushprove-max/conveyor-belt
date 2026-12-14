@@ -192,14 +192,14 @@ t_askedfiledretrylocal() {
 # The records of land-branch card <card> of branch fix-word picked at <tip>, landed as <landed commit> with filing and
 # leftover, then blocked by the asked-list read, then pushed; its kept filed list names <asked card id>, and its kept
 # review has one P2 finding that names no file.
-branchcard() { # <card> <asked card id> <tip> <landed commit>
+branchcard() { # <card> <asked card id> <tip> <landed commit> [base]
   mkdir -p "$ST/kept/$1" && printf '%064d\t%s\n' 1 "$2" > "$ST/kept/$1/filed" \
     && printf '%s\n' '[P2] The wrong word. Proof: its first line.' 'VERDICT: NO-GO' > "$ST/kept/$1/$1.review" \
     || fail "the kept filed list and review could not be written"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'for s in picked build landed blocked pushed; do
-      jq -cn --arg c '"$1"' --arg s "$s" --arg t '"$3"' --arg h '"$4"' --arg r "$ASKEDUNREAD: a line of another shape" "{card: \$c, issue: 0, step: \$s, time: \"2026-11-01T00:00:00Z\", tokens: {claude: 0, codex: 0}, result: \"ok\", reason: \"\", sha: (if \$s == \"landed\" then \$h else \"\" end)}
-        + (if \$s == \"picked\" then {branch: \"fix-word\", tip: \$t} elif \$s == \"landed\" then {product: true, filing: true, leftover: true} elif \$s == \"blocked\" then {filing: true, reason: \$r, kept: \"kept/\(\$c)\"} else {} end)" >> "$ST/cards.jsonl" || exit 1
+      jq -cn --arg c '"$1"' --arg s "$s" --arg t '"$3"' --arg h '"$4"' --arg base "'${5:-}'" --arg r "$ASKEDUNREAD: a line of another shape" "{card: \$c, issue: 0, step: \$s, time: \"2026-11-01T00:00:00Z\", tokens: {claude: 0, codex: 0}, result: \"ok\", reason: \"\", sha: (if \$s == \"landed\" then \$h else \"\" end)}
+        + (if \$s == \"picked\" then {branch: \"fix-word\", tip: \$t, base: \$base} elif \$s == \"landed\" then {product: true, filing: true, leftover: true} elif \$s == \"blocked\" then {filing: true, reason: \$r, kept: \"kept/\(\$c)\"} else {} end)" >> "$ST/cards.jsonl" || exit 1
     done'
   [ "$RC" = 0 ] || fail "the records of $1 could not be written (exit $RC): $(cat "$T/$CASE/run.out")"
 }
@@ -225,18 +225,19 @@ t_askedfiledretrytipgone() {
 # so the retry failed before its filed line; (E4) retry read the branch's area from the squash merge of its tip into
 # main, which holds the change since the landing, so the area was the map's other (area:plugin), not that of the file
 # it landed (area:engine). c, a land-branch card whose branch tip says `Follow-up depth: 3` (the default cap) and
+# Review adds a.txt before lib/x.sh in sort order. Retry must keep the area of the original tip.
 # lands lib/x.sh, squashed into main, has a kept review with one P2 finding that names no file: `retry <c>` must put
 # it on the self-heals list under area:engine, file no follow-up and end c landed with one filed line naming its
 # asked card id.
 t_askedfiledretrycap() {
-  local c=c20261101T000000-belt-0 fu=c20261031T000000-main-0 tip sha l
+  local c=c20261101T000000-belt-0 fu=c20261031T000000-main-0 tip sha l base
   setup "[]"
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   tune '.labels.areaPaths = {"paths": {"lib/": "area:engine"}, "other": "area:plugin"}'
   mkdir -p "$R/lib" && echo ex > "$R/lib/x.sh" && git -C "$R" add lib/x.sh && git -C "$R" commit -qm 'Fix a word' -m 'Follow-up depth: 3' \
-    && tip=$(git -C "$R" rev-parse HEAD) && git -C "$R" reset -q --soft HEAD^ && git -C "$R" commit -qm 'Fix a word, squashed' \
+    && base=$(git -C "$R" rev-parse HEAD^) && tip=$(git -C "$R" rev-parse HEAD) && git -C "$R" reset -q --soft HEAD^ && echo fix > "$R/a.txt" && git -C "$R" add a.txt && git -C "$R" commit -qm 'Fix a word, squashed' \
     && sha=$(git -C "$R" rev-parse HEAD) || fail "the branch tip and its landing on main could not be made"
-  branchcard "$c" "$fu" "$tip" "$sha"
+  branchcard "$c" "$fu" "$tip" "$sha" "$base"
   loop retry "$c" > "$T/$CASE/retry.out" 2>&1 || fail "retry $c failed: $(cat "$T/$CASE/retry.out")"
   l=$(st "select(.card == \"$c\" and (.step | IN(\"build\", \"landed\", \"filed\", \"blocked\"))) | [.step, (.followups | length?), .asked]" | jq -sc .)
   [ "$l" = "[[\"build\",0,null],[\"landed\",0,null],[\"filed\",0,[\"$fu\"]]]" ] && [ ! -s "$STUB/filed" ] \

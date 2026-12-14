@@ -574,7 +574,7 @@ OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | s
   def fromline: (.body // "" | capture("(?m)^From: (?<l>[A-Za-z0-9][A-Za-z0-9-]*(\\[bot\\])?), who opened the issue this follows up\\.$").l) // null;
   def fromof($owners): openedby($owners) as $b | if $b.role != "you" then $b.login else fromline end;
   def filedheld($fu): ([.labels[]?.name] | index($fu)) != null
-    and (if has("ownbody") then .ownbody else .body // "" end | test("(?:^|\n)Filed held: it names [^\n]*\\s*\\z"));'
+    and (def notice: test("(?:^|\n)Filed held: it names [^\n]*\\s*\\z"); (.body // "" | notice) and (.ownbody // .body // "" | notice));'
 # jq: owncomments($who), the owner's comments of an issue json (its comments, as gh issue view --json comments gives
 # them), [{at, text}] in GitHub's order: each of the OWNER association or by a login of <who>, but the engine's own
 # block comment ("**Blocked: ", blockcomment(), lib/push.sh), which the same account can post. ownersaid()
