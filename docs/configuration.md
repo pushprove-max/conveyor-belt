@@ -35,7 +35,9 @@ Some pack settings that this site names:
   Conveyor leaves the screenshots out of the card's change.
   Set `SHOT_TIMEOUT` in Conveyor's environment to limit the command in seconds (default 120).
   To get Before screenshots too, add `"before": true`. The pack check refuses `before` true with no `command`.
-  With `before` on, when a card stops for your yes, Conveyor runs `command` in a temporary checkout of the card's
+  If a blocked card's kept patch changes product files, Conveyor keeps screenshots even if `rules.visible` is off.
+  If the folder has no images and you set `command`, Conveyor runs it in the card's worktree first.
+  With `before` on, Conveyor then runs `command` in a temporary checkout of the card's
   base commit, after it links the dependencies. It reads `command` from the pack on main, never from the card's
   change. Each image that `command` writes at the path of a kept screenshot becomes that screenshot's Before image,
   as `beforeFile` in the card's `shots.json`, with the base commit as `baseCommit`. The time limit is

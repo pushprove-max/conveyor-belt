@@ -160,11 +160,10 @@ mockupexcludes() { # <worktree> <pathspec array>
 
 mockupreviewshots() { # <worktree>
   [ -f "$1.mockup.html" ] || return 0
-  local t=${SHOT_TIMEOUT:-120} root dir f n=0 dirs=() start=$1.shots.start
+  local root dir f n=0 dirs=() start=$1.shots.start
   printf '# Visual mockup check\nCompare the rendered screenshots with %s.mockup.html. Flag layout or formatting regressions (raw JSON dumps, missing cards or sections, broken controls) as [P1] or [P2].\n' "$1"
   if shotsetting mockup; then
-    [[ $t =~ ^[0-9]+(\.[0-9]+)?$ && $t =~ [1-9] ]] || t=120
-    if [ -n "$SHOTCMD" ] && ! (touch "$1.shots.capture" && cd "$1" && timeout -k 10 "$t" bash -c "$SHOTCMD" </dev/null >/dev/null 2>&1); then
+    if [ -n "$SHOTCMD" ] && ! { touch "$1.shots.capture" && runshotcmd "$1"; }; then
       echo 'The screenshot command failed. Report that you could not verify the current rendering.'
     elif root=$(cd "$1" && pwd -P) && dir=$(cd "$1/$SHOTDIR" 2>/dev/null && pwd -P) && [[ $dir == "$root"/* ]]; then
       dirs+=("$dir")

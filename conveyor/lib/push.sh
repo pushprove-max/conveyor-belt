@@ -1095,9 +1095,9 @@ tidy() { # <worktree> [keep]
   rm -f "$1.awake"
   [ -z "${kwp:-}" ] || warmoff "${1##*/}" # the card's keep-warm ping (kwp, lib/claudelast.sh) ends and its warm line is written before its <worktree>.warm goes below
   local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".warm.live "$1".warm.again "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".live.judge "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".out.codex "$1".out.cxbase "$1".out.clbase "$1".out.noout "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait "$1".lintstop; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".bugproved; rm -rf "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
-# The project's own screenshots of a change that waits for the owner's yes, kept local for the Board: the images
-# (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names, which the project's own run
-# writes (Conveyor takes none of these; beforeshots() takes the Before ones). Each is copied to <kept>/shots named by
+# The project's screenshots of a blocked change, kept local for the Board: the images
+# (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names. With no images there,
+# keepshots() runs the project's command if set. Each is copied to <kept>/shots named by
 # its content (shotcopy()), the first SHOTS_MAX by path, none over SHOT_MAX bytes, with shots.json: {patch: the hash of
 # the kept patch <kept>/<card>.patch, shots: [{file, caption: its path in the folder}]}. The Board shows them only
 # while the card's kept patch is that one.
@@ -1115,7 +1115,7 @@ tidy() { # <worktree> [keep]
 # out) gives none, and no link in it is followed. With no image, nothing is written.
 SHOTS_MAX=8 SHOT_MAX=$((2 * 1024 * 1024))
 # The pack's review.screenshots (main's pack, as packget reads it), a folder or {dir, command, before}: sets SHOTDIR
-# to the folder and SHOTCMD to the command for mockup cards or when before is true. Fails with no folder, or one that
+# to the folder and SHOTCMD to the command in mockup mode (After) or when before is true. Fails with no folder, or one that
 # is an absolute path or holds a .. part.
 shotsetting() {
   local v
@@ -1134,10 +1134,21 @@ shotcopy() { # <image> <folder>
   ext=$(tr '[:upper:]' '[:lower:]' <<<"${1##*.}"); [ "$ext" != jpeg ] || ext=jpg
   h=$(git hash-object -- "$1") && mkdir -p "$2" && cp "$1" "$2/$h.$ext" && printf '%s\n' "$h.$ext"
 }
+runshotcmd() { # <worktree>
+  local t=${SHOT_TIMEOUT:-120}
+  [[ $t =~ ^[0-9]+(\.[0-9]+)?$ && $t =~ [1-9] ]] || t=120
+  (cd "$1" && timeout -k 10 "$t" bash -c "$SHOTCMD" </dev/null >/dev/null 2>&1)
+}
 keepshots() { # <worktree> <kept folder> <card>
   local dir wt s f fs=() ups=() newest=0 up=0 mt n=0 h list=() p i; local -A ds=()
   rm -rf "$2/shots"
-  shotsetting || return 0; dir=$SHOTDIR
+  dir=$SHOTDIR
+  if [ -n "$SHOTCMD" ]; then
+    wt=$(cd "$1" && pwd -P) && s=$(p_realpath "$1/$dir") && [[ $s == "$wt"/* ]] || return 0
+    if [ ! -d "$s" ] || ! IFS= read -r -d '' f < <(shotfind "$s"); then
+      runshotcmd "$1" || return 0
+    fi
+  fi
   wt=$(cd "$1" && pwd -P) && s=$(cd "$1/$dir" 2>/dev/null && pwd -P) && [[ $s == "$wt"/* ]] || return 0
   mapfile -d '' -t fs < <(git -C "$1" diff --cached -z --name-only --no-renames -- . ":(exclude,literal)$dir"
     git -C "$1" ls-files -z -- . ":(exclude,literal)$dir")
@@ -1158,7 +1169,7 @@ keepshots() { # <worktree> <kept folder> <card>
 }
 # The images in a folder, by path, each ended by a NUL: no link, and no folder under a link, is followed.
 shotfind() { find "$1" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' \) -print0 | LC_ALL=C sort -z; } # <folder>
-# The Before screenshots of a card kept for the owner's yes (keepshots() kept its After ones), when the pack's
+# The Before screenshots of a blocked card (keepshots() kept its After ones), when the pack's
 # review.screenshots is {dir, command, before: true}: block() calls it after it releases the card's lock, as the
 # command can run for a long time. The command is main's pack's (shotsetting()), never the card's. It runs with bash,
 # under timeout (GNU's: p_path, lib/portable.sh) for SHOTS_CMD_TIMEOUT seconds (120 when not set), from the top of a
@@ -1441,9 +1452,8 @@ keptsync() { stdb sync "$1/$2.patch" && stdb sync "$1/$2.base" && stdb sync "$1"
 # line's waitSec is the seconds the card waited on other cards, for main to change and for the machine hold or the
 # repair lane (card()'s waitsec and mainsec),
 # as on its landed line, for the drift watch (bench/drift.sh); outside card() it has none.
-# A card that stops for the owner's yes to a visible change keeps the project's own screenshots of it (keepshots()),
-# or, retried on the same kept patch, those of the card it resumes (keptshots()), and, after its lock goes (the
-# command can run for minutes), the Before screenshots of main that pair with them (beforeshots()).
+# After the lock goes, a blocked product change keeps its screenshots (keepshots()) or those of the same
+# patch on a retry (keptshots()), then pairs them with Before screenshots (beforeshots()).
 # BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/run.sh; cardhung(), lib/cardgit.sh), so none is run in it here:
 # its work stays in the worktree, which is left where it is, and no patch of it is made.
 # A worktree left where it is (BLOCKLEAVE, or a change that could not be staged) keeps the reviewed patch beside it
@@ -1473,9 +1483,9 @@ blockspent() { # <worktree>
       '{step: (if $s == "" then "build" else $s end), unread: "what the session spent is not known: its \($f) held no JSON object (a write cut short?)"}'
 }
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
-  local k=$ST/kept/$1 f kept='' left='' stay='' hold='' patch='' pfiles='' pnote='' reason=${4%%$'\n'*} tail='' shown body d size=null sp named=null err ws=null bl hb
+  local k=$ST/kept/$1 f kept='' left='' stay='' hold='' patch='' pfiles='' pnote='' reason=${4%%$'\n'*} tail='' shown body d=0 size=null sp named=null err ws=null bl hb
   # One block of a card at a time: `retry` or `shut` (endcard(), lib/run.sh) and the loop (turnended(), revive()) can
-  # end the same card at once. Each holds the card's lock (<cards>/<card>.block) to its end, and leaves a card that has
+  # end the same card at once. Each holds the card's lock (<cards>/<card>.block) through record(), and leaves a card that has
   # a blocked or closed line by then (exit 2): a second block would stage the worktree the first one removes, and
   # remove the patch the first one kept. A card that landed is still blocked when its findings at the follow-up depth cap cannot be
   # written (cardland.sh). The lock file goes once the blocked line is written, so a block that waited on it finds
@@ -1519,13 +1529,6 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
     # A copy that fails keeps nothing: the worktree, and the patch beside it, stay where they are.
     keeplanding "$1" "$3" "$k" 'the reviewed change its landing kept; any later work is left in the worktree' || :
   fi
-  # The screenshots go only with a patch of the staged change (d 1): they are tied to that patch.
-  [[ $reason != "$YES"* ]] || [ "$d" != 1 ] || [ -z "$kept" ] || keepshots "$3" "$k" "$1"
-  # A retried card (card()'s from and fromk: the card whose kept patch it applied) whose worktree has no screenshots
-  # (the project's run wrote them in the old worktree, not in the patch) keeps that card's, while its change is still
-  # that patch (keptshots()).
-  [[ $reason != "$YES"* ]] || [ "$d" != 1 ] || [ -z "$kept" ] || [ -e "$k/shots" ] || [ -z "${from:-}" ] || [ -z "${fromk:-}" ] \
-    || keptshots "$fromk" "$from" "$k" "$1"
   f=$(grep -Ev "$UNRECORDED" "$3.review" 2>/dev/null)
   # The comment is one argument, and an issue comment at most 65536 characters: it shows the output's last whole lines
   # within 4000 characters (the blocked line keeps all 60), and the findings within the room blockcomment() gives them.
@@ -1562,9 +1565,17 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
     + (if $sc == "" then {} else {speedcheck: ($sc | tonumber)} end) + (if $bc == "" then {} else {class: $bc} end) + (if $bf == "" then {} else {filing: true} end) + (if $ws == null then {} else {waitSec: $ws} end) + (if $d == null then {} else {diff: $d} end) + (if $p == null then {} else {paths: $p} end) + (if $hb == null then {} else {hidden: $hb} end) + $e
     + (if $sp == null then {} else {spent: $sp, tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)}} end)
     + (if ($sp.stalls // 0) > 0 then {stalls: $sp.stalls} else {} end) + (if ($sp.resumed // 0) > 0 then {resumed: $sp.resumed} else {} end)')" && rm -f "$3.spent"
+  [ -z "$bl" ] || { rm -f "$CARDS/$1.block"; exec {bl}>&-; }
+  # Capture can take minutes. Release the lock first, but keep the worktree until After images are safe.
+  local SHOTDIR SHOTCMD
+  if [ "$d" = 1 ] && [ -n "$patch" ] && shotsetting mockup && git -C "$3" diff --cached --no-renames --name-only | productpaths; then
+    keepshots "$3" "$k" "$1"
+    # A retry without new images can reuse the previous card's screenshots while its patch still matches.
+    [ -e "$k/shots" ] || [ -z "${from:-}" ] || [ -z "${fromk:-}" ] || keptshots "$fromk" "$from" "$k" "$1"
+    [ ! -e "$k/shots/shots.json" ] || beforeshots "$3" "$k" "$1"
+  fi
   [ -z "$stay$hold" ] || { cxlastpurge "$3"; mutclear "$3"; }; if [ -n "$hold" ]; then git worktree remove --force "$3" 2>/dev/null; rm -rf "$3".briefs "$3".deps "$3".excerpts "$3".ochome; rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait # cxlastpurge: the Codex session file the record names, before the record goes (tidy() does it for its own)
   elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
-  [ -z "$bl" ] || { rm -f "$CARDS/$1.block"; exec {bl}>&-; }; [[ $reason != "$YES"* ]] || [ "$d" != 1 ] || [ -z "$patch" ] || [ ! -e "$k/shots/shots.json" ] || beforeshots "$3" "$k" "$1"
   # Its reason counted toward a repeat issue (repeatfile(), lib/repeats.sh), in the background: the block does not wait
   # on GitHub. Not with the records' lock (9) or the loop's run lock (8), which it would hold after this process ends.
   repeatfile "$1" "$2" "$reason" </dev/null >/dev/null 8>&- 9>&- &
