@@ -579,6 +579,7 @@ folder. The release commit writes that draft as `docs/releases/<version>.md`.
 
 - The first line is the heading `# <version>`. The next line says in one sentence what the release is about.
 - `##` sections have the name of what a user does or sees, for example Cards, The Board, In Claude Code or Setup.
+  If the root `README.md` has `##` sections, use their names. Otherwise, choose clear names for the changes.
   There are no `###` headings.
 - Each bullet tells one change in plain English: what the user sees or can do now.
 - The notes name no file, script or function, no path, no issue or pull request number, no commit hash and no

@@ -599,13 +599,14 @@ fullfix() { # <commit> <file>
     jq -c --argjson r "$r" '.cases[] | {case, area} + $r' <<<"$b"
   done < <(areabatch "$2.areas") | jq -cs .
 }
-# The names of <commit>'s README.md sections ("## " headings), one a line: the only headings a notes draft may have. A
+# The names of <commit>'s README.md sections ("## " headings), one a line. A
 # heading is no line the trace (reltrace(), commands/release-prep.sh) checks, so a heading of the model's own could carry
 # a claim no source makes into the notes.
 relsections() { # <commit>
   git show "$1:README.md" 2>/dev/null | sed -nE 's/^##[[:space:]]+(.*[^[:space:]])[[:space:]]*$/\1/p'
 }
-# 0 when every heading of the draft <file> (a line that starts with "#", whatever its level, but the title "# <version>")
+# With no README sections and no style text, there are no names to check. Otherwise return 0 when every heading
+# of the draft <file> (a line that starts with "#", whatever its level, but the title "# <version>")
 # names a README section of <commit>, or, with the pack's release.notesStyle (relstyle(), lib/relstyle.sh), is text
 # the style file holds: a heading of the project's own layout, which the model did not make up; else 1, with why on stdout.
 # The style file can name the version with a word of its own ("# Release VERSION" for the draft's "# Release 1.1.0"):
@@ -633,10 +634,12 @@ relheadpat() { # <heading> <version> <placeholder>
   out+=$(sed "$esc" <<<"$l"); printf '%s\n' "$out"
 }
 relheadsrefuse() { # <commit> <file> <version>
-  local h s l k='' p='([A-Z][A-Z._-]*|<[A-Za-z._-]+>|\{[A-Za-z._-]+\})'
-  h=$(grep -E '^#' "$2" | grep -vxE "#[[:space:]]+${3//./\\.}[[:space:]]*" | sed -E 's/^#+[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/' \
-    | grep -vxFf <(relsections "$1") || [ $? = 1 ]) || { echo "the draft's headings could not be read"; return 1; }
+  local h s secs l k='' p='([A-Z][A-Z._-]*|<[A-Za-z._-]+>|\{[A-Za-z._-]+\})'
+  secs=$(relsections "$1")
   s=$(relstyle "$1") || { echo "$s"; return 1; }
+  [ -n "$secs$s" ] || return 0
+  h=$(grep -E '^#' "$2" | grep -vxE "#[[:space:]]+${3//./\\.}[[:space:]]*" | sed -E 's/^#+[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/' \
+    | grep -vxFf <(printf '%s\n' "$secs") || [ $? = 1 ]) || { echo "the draft's headings could not be read"; return 1; }
   if [ -n "$s" ]; then
     while IFS= read -r l; do
       [ -z "$l" ] || grep -qF -- "$l" <<<"$s" \
