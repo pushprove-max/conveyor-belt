@@ -41,7 +41,7 @@ async function page(plan) {
     assert.equal(opt.method, 'POST', url);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
     const a = w.editReply || { status: 200, text: 'OK' };
-    return Promise.resolve({ ok: a.status === 200, status: a.status, text: () => Promise.resolve(a.text) });
+    return Promise.resolve({ ok: a.status === 200 || a.status === 202, status: a.status, text: () => Promise.resolve(a.text) });
   };
   deliver(w, full());
   await settle(); await settle();
@@ -129,6 +129,7 @@ test('Plan lets a picked plan without a batch draft issues after confirmation', 
   assert.equal(draft.textContent, 'Draft Plan & Issues');
   assert.equal(draft.disabled, false);
   assert.equal($(w, '#plan-document-view .plan-start-foot, #plan-file'), null);
+  assert.equal($(w, '.plan-revise'), null);
   assert.equal($(w, '#plan-edit'), null);
   draft.click();
   assert.deepEqual(w.planPosts, []);
@@ -147,9 +148,35 @@ test('View Plan starts the first draft for saved choices while the Plan tab leav
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/draft`, body: { repo: 'sample', rev: 3 } }]);
 });
 
-test('a frozen draft stays readable without reopening the editor', async () => {
+test('Revise plan keeps the instructions and planner seat on refusal and clears the field only on acceptance', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  const input = () => $(w, '#plan-revise-input[aria-label="Modify plan"]');
+  const message = 'Split the last issue into two.';
+  assert.equal($(w, '#plan-revise-send').disabled, true);
+  input().value = message;
+  input().dispatchEvent(new w.Event('input', { bubbles: true }));
+  const effort = $(w, '#plan-planner-effort');
+  effort.value = 'medium';
+  effort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  w.editReply = { status: 409, text: 'Plan changed' };
+  $(w, '#plan-revise-send').click();
+  await settle();
+  const seat = { cli: PLAN.cli, model: PLAN.model, effort: 'medium' };
+  const post = { url: `api/plans/${ID}/draft`, body: { repo: 'sample', rev: PLAN.planRev, message, seat } };
+  assert.deepEqual(w.planPosts, [post]);
+  assert.equal(input().value, message);
+  w.editReply = { status: 202, text: JSON.stringify({ plan: ID, run: 2 }) };
+  input().dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, [post, post]);
+  assert.equal(input().value, '');
+  assert.equal(w.logAsks.length, 1);
+});
+
+test('a frozen draft stays readable without reopening the editor or allowing revisions', async () => {
   const w = await page({ ...PLAN, batchFresh: true, frozen: true });
   assert.equal($(w, '#plan-document-view .plan-md').textContent, 'Saved');
+  assert.equal($(w, '#plan-revise-input, #plan-revise-send'), null);
   assert.equal($(w, '#plan-edit'), null);
 });
 

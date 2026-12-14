@@ -259,6 +259,31 @@
       box.append(h('div', 'plan-bar plan-name-info', 'Save the plan and issues together. A change needs another review. This does not run a model.'), actions, error);
     } catch (e) { fill(ctx, error, e.message); }
   }
+  function reviseBox(h, api) {
+    const { dr, plan: p } = api, box = h('div', 'plan-revise');
+    const input = h('textarea', 'field'), busy = api.busy || dr.live?.id === p.id;
+    dr.reviseText ||= {};
+    input.id = 'plan-revise-input';
+    input.setAttribute('aria-label', 'Modify plan');
+    input.placeholder = 'Tell the planner what to change…';
+    input.rows = 2;
+    input.value = dr.reviseText[p.id] || '';
+    input.disabled = busy;
+    const send = api.button(h, 'Revise plan', 'btn btn-primary', 'plan-revise-send',
+      busy || !input.value.trim(), () => api.revise(input.value));
+    input.addEventListener('input', () => {
+      dr.reviseText[p.id] = input.value;
+      send.disabled = busy || !input.value.trim();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        send.click();
+      }
+    });
+    box.append(input, send);
+    return box;
+  }
   function planSource(h, ctx, api, read) {
     const { plan: p } = api, { source } = read;
     if (!source) return h('p', 'board-from', read.message);
@@ -268,6 +293,7 @@
     card.append(top);
     if (frozen) card.append(h('small', null, 'Filing froze this batch. You can read it here.'));
     else if (!current) card.append(h('small', null, 'The decisions or mockup changed.'));
+    if (!frozen) card.append(reviseBox(h, api));
     if (source.markdown === null) card.append(h('small', null, 'This batch names another plan file. You can read its issues below.'));
     else {
       card.append(window.PLAN_MD.el(h, source.markdown));

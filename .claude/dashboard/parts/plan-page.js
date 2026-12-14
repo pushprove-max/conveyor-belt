@@ -215,7 +215,7 @@
           tell('unknown', 'bad', 'Check Saved plans before you retry. The reply did not identify the run.');
           return;
         }
-        openTaken(dr, a.act, j, sent);
+        openTaken(dr, a, j, sent, status);
         if (a.act === 'start') redraw(repo);
         if (run) followTaken(repo, dr, a, j);
         dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: run ? `${SAID[a.act]} plan ${j.plan}, run ${j.run}.` : t || 'Done.' };
@@ -233,7 +233,9 @@
   }
   // The plan the workspace opens after the server took act, from its answer j (null when not JSON). A start clears the
   // brief and record it sent (sent), and keeps them when they were changed since (CT_SHELL.planStartLeft).
-  function openTaken(dr, act, j, sent) {
+  function openTaken(dr, a, j, sent, status) {
+    const { act } = a;
+    if (status === 202 && act === 'draft' && a.body.message) delete dr.reviseText[a.id];
     const id = j && typeof j.plan === 'string' ? j.plan : null;
     // The workspace goes to the plan the start made, by the id the server returned: the list's newest can be another
     // plan, as two plans started in one second tie on created.
@@ -268,6 +270,18 @@
       body.seat = got.seat;
     }
     armNewest('step', body, `Send on ${seatWords(s || p)}?`, { choices: true, title, reseat: s });
+  }
+  function revise(text) {
+    const { repo } = view, dr = draftOf(repo), p = planOf(repo);
+    if (!p || dr.busy || !text.trim()) return;
+    const reseat = dr.reseat[p.id], body = { rev: p.planRev, message: text.trim() };
+    if (reseat) {
+      const got = CT().planSeatSent(reseat, roleOf(), 'Planner', 'send');
+      if (got.error) { say(repo, 'error', got.error); return paint(); }
+      body.seat = got.seat;
+    }
+    dr.armed = null;
+    send(repo, { act: 'draft', id: p.id, body, reseat });
   }
   // Why a planner turn cannot be sent to plan p now (draft dr), else null.
   const turnCannot = (p, dr) => (!p ? 'Start or resume a plan first: a question goes to its planner.'
@@ -547,7 +561,7 @@
     if (dr.sections[plan.id] === 'document') {
       const { repo } = view;
       const api = { plan, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
-      const file = window.PLAN_FILE.el(h, ctx, { ...api, preflight, approve: approveVisible,
+      const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible,
         review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
         update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
         resolve: (body, label) => armOn('file', plan, label, body),

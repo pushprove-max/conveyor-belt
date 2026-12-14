@@ -459,7 +459,8 @@ button, input { font: inherit; color: inherit; }
 }
 .plan-thumb .shot-thumb { width: 100%; }
 .plan-seats { display: flex; flex-direction: column; gap: var(--sp-2); }
-.plan-seat, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.plan-seat, .plan-bar-row, .plan-revise { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.plan-revise .field { flex: 1 1 20rem; min-width: 0; }
 .plan-seat-name { min-width: 6rem; }
 .plan-seat .field.plan-seat-other { flex: 1 1 14ch; }
 .plan-start-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }

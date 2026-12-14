@@ -786,7 +786,9 @@ If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
 
 **All Plans** returns to the list. **Decisions** shows how many choices you made and how many there are.
-Click **Plan** to read the saved draft. Click **Edit draft** to change it before filing starts.
+Click **Plan** to read the saved draft. Before filing starts, tell the planner what to change in **Modify plan**.
+Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. The Board shows progress and opens the revised draft
+when the planner finishes. To make the changes yourself, click **Edit draft**.
 These tabs keep the last plan you opened. Before you open one, they use a running plan or the first active plan.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
