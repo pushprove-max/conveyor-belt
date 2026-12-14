@@ -808,6 +808,7 @@
     const view = { repo: board?.repo, standing }, read = readOf(board, ctx);
     return {
       standing: standingShown(view, read),
+      showSaved: (saved, value) => savedShown(saved, value, view, read),
       save(args, at) {
         saveStanding(view, read, args, at);
         if (S.d?.repo === view.repo) draw();

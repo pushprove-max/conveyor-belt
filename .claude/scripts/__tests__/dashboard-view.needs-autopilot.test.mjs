@@ -140,8 +140,29 @@ test('Autopilot dismisses both layers and refreshes an open drawer without keepi
   // Extra enabled rules must show the Rules tab's name instead of a raw key.
   assert.equal(rules.querySelectorAll('input:checked')[1].parentElement.textContent, 'Requested fix');
   assert.ok(rules.querySelectorAll('input:checked')[1].disabled);
-  assert.match(guards.textContent, /Engine.*Locked/);
-  assert.equal(guards.querySelector('input'), null);
+  // Locked rows used to leave the owner no way to edit the pack.
+  assert.doesNotMatch(guards.textContent, /Locked/);
+  assert.match(guards.textContent, /Questions mentioning these topics always wait for you\./);
+  w.posts.length = 0;
+  const at = Date.parse(d.updatedAt) + 1000;
+  const headers = { get: name => name === 'X-Answered-At' ? String(at / 1000) : null };
+  w.reply = { ok: true, status: 200, headers, text: async () => 'Applied' };
+  guards.querySelector('[aria-label="Remove Engine"]').click();
+  await settle();
+  assert.match(guards.textContent, /No keywords/);
+  const draft = guards.querySelector('input');
+  draft.value = 'data loss';
+  draft.focus();
+  part.data.autopilot.handledToday++;
+  update();
+  frames(w);
+  assert.equal(w.document.activeElement, draft);
+  assert.match(sections()[2].textContent, /No keywords/);
+  sections()[2].querySelector('form button').click();
+  await settle();
+  assert.ok(sections()[2].querySelector('[aria-label="Remove data loss"]'));
+  assert.deepEqual(w.posts, [['remove', 'Engine'], ['add', 'data loss']].map(args =>
+    ({ url: 'control', body: { action: 'reserved', args, repo: 'sample' } })));
   assert.match(memory.textContent, /Which route\?.*Use \/new/);
   delete part.data.autopilot;
   update();

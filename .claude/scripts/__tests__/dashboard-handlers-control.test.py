@@ -60,6 +60,9 @@ class ForemanControls(unittest.TestCase):
             (['standing', 'first-test-retry', 'on'], ['auto', 'standing', 'first-test-retry', 'on']),
             (['standing', 'push-retry', 'on'], ['auto', 'standing', 'push-retry', 'on']),
             (['standing', 'shut-on-main', 'off'], ['auto', 'standing', 'shut-on-main', 'off']),
+            # Each keyword must reach auto reserved as one argument, even for older pack entries.
+            (['reserved', 'add', "owner's data"], ['auto', 'reserved', 'add', "owner's data"]),
+            (['reserved', 'remove', 'a\u00a0b' * 27], ['auto', 'reserved', 'remove', 'a\u00a0b' * 27]),
             (['undo-auto', ids[0]], ['control', 'hold', '42']),
             (['undo-auto', ids[1]], ['control', 'release', '37']),
         ]:
@@ -98,6 +101,7 @@ class ForemanControls(unittest.TestCase):
             ('retry', '42', '--fresh', '--no-decision'), ('decide', '42', note),
             ('comment-retry', card, note), ('shut', '42'), ('skip-tests', card, 'stop'),
             ('skip-tests', 'bad', 'land'), ('standing', 'unknown', 'on'), ('standing', 'asked-fix', 'yes'),
+            ('reserved', 'add', 'x' * 81), ('reserved', 'remove', 'a\0b'), ('reserved', 'replace', 'topic'),
             ('undo-auto', 'bad'), ('decide', card, '2'),
             *[(action, key, text) for action, key in [('decide', card), ('comment-retry', '42')]
               for text in ('', ' padded', 'two\nlines', note + '!')],

@@ -4,6 +4,24 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh"
 
+# Editing one keyword must not drop inherited protections or let duplicates consume the last slot.
+t_reservededit() {
+  setup '[]'
+  local pack=$R/.conveyor/project.json before term bad
+  before=$(loop auto reserved) || fail "could not read reserved topics"
+  loop auto reserved add '  Café [1]  ' && loop auto reserved add 'CAFÉ [1]' || fail "add keyword"
+  jq -e --argjson old "$before" '.auto.reserved == $old + ["Café [1]"]' "$pack" >/dev/null || fail "lost defaults or duplicated a keyword"
+  loop auto reserved remove ' Café [1] ' && jq -e --argjson old "$before" '.auto.reserved == $old' "$pack" >/dev/null || fail "remove keyword"
+  tune '.auto.reserved = [range(99) | tostring]'
+  printf -v term '%080d' 1
+  for bad in '  ' "$term!" $'line\nbreak' $'tab\t'; do
+    if loop auto reserved add "$bad" 2>/dev/null; then fail "accepted invalid keyword: $bad"; fi
+  done
+  loop auto reserved add "$term" && loop auto reserved add "$term" || fail "valid keyword at the limit"
+  if loop auto reserved add extra 2>/dev/null; then fail "accepted 101 keywords"; fi
+  jq -e --arg term "$term" '.auto.reserved == ([range(99) | tostring] + [$term])' "$pack" >/dev/null || fail "wrong keywords at limit"
+}
+
 # A kept read must not repeat a first retry, bypass a guard or keep stale auto settings.
 t_snaptriage() {
   setup '[]'

@@ -268,6 +268,11 @@
     return !r.void && typeof r.id === 'string' && /^[A-Za-z0-9]+-\d{8}-\d{6}-[0-9a-z]+-[0-9a-z]+$/.test(r.id)
       && typeof r.answer === 'string' && /^(hold|release) #?[1-9]\d{0,8}$/.test(r.answer);
   }
+  function keywordsAfter(terms, op, term) {
+    const word = term.trim();
+    if (op === 'remove') return terms.filter(t => t !== term);
+    return terms.some(t => t.trim().toLowerCase() === word.toLowerCase()) ? terms : [...terms, word];
+  }
   function autopilotLog(a, day, names) {
     const rules = new Map([
       ['review-retry', 'Retry transient review format blocks'],
@@ -564,7 +569,7 @@
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
-    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
     planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

@@ -810,8 +810,9 @@ The bar disappears when no safe actions remain.
   When the change succeeds, that button reads **Undone** until you reload the page.
 - Under **Standing-Yes Rules**, select or clear a checkbox to change a rule. If the change fails,
   the checkbox returns to its previous setting.
-- **Always Ask Me (Hard Guardrails)** lists the topics in the project pack's `auto.reserved` setting.
-  Conveyor never decides on these topics for you. You cannot change a **Locked** guardrail in the drawer.
+- Under **Always Ask Me Keywords**, enter a word or phrase and choose **Add**.
+  Choose **×** on a keyword to remove it from the project pack's `auto.reserved` list.
+  Questions that mention a listed topic wait for your answer.
   Choose the **Questions** tab to see open questions and decisions.
 - **Recent Rulings Memory** shows the last 20 rulings.
 

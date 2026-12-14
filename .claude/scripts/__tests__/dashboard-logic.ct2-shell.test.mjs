@@ -44,6 +44,11 @@ test('Handled today excludes asks and older actions without losing the count bey
   assert.deepEqual(plain(log.today), [action]);
   assert.deepEqual(plain(log.standing.filter((r) => r.on)), [{ label: 'push-retry', on: true }]);
 });
+test('a saved keyword cannot show twice with different case or remove a longer phrase', () => {
+  const terms = ['Data', 'Data loss'];
+  assert.deepEqual(plain(CT.keywordsAfter(terms, 'add', ' data ')), terms);
+  assert.deepEqual(plain(CT.keywordsAfter(terms, 'remove', 'Data')), ['Data loss']);
+});
 test('missing Autopilot data cannot claim OFF or zero handled', () => {
   assert.equal(CT.autopilotLabel(null), 'Autopilot unavailable');
   assert.equal(CT.autopilotLabel({ on: false }), 'Autopilot OFF · — auto-handled · Rules');
