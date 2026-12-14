@@ -126,6 +126,7 @@ If `codex` is on your path or `~/.codex` exists, setup adds five hooks to `~/.co
 If you set `CODEX_HOME`, setup uses that folder instead. It keeps your other hooks.
 In a project with an installed engine, the hooks give Codex the Foreman instructions, start the waiter
 and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
+`codex exec`, other headless runs and subagents skip the startup instructions and leave the Foreman in place.
 Outside Orca, Conveyor runs `codex queue --resume` to wake an idle Codex thread.
 If three attempts fail, Conveyor saves the wake for your next prompt and pauses sends until you receive it.
 If Conveyor cannot run `codex`, you receive wakes at the end of a turn or on your next prompt.
