@@ -399,6 +399,19 @@ cardopen() {
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'
   for more in "$(carried "$n" "$wt" "$c")" "$([ "$n" = 0 ] || healsbrief "$n")"; do [ -z "$more" ] || b+=$'\n\n'"$more"; done # of a card with no GitHub issue, carried() gives only its attempts record
   [ -z "$mline" ] || b+=$'\n\n'"$mline" # the copy of the issue's approved mockup, made before the resume, named in the brief (lib/mockup.sh)
+  local body stamp h stored digest
+  if [[ $issue == *'Plan: '* ]] && body=$(jq -r '.body // ""' <<<"$issue") && body=$(unfenced 0 "" "$body"); then
+    # Filing appends its stamp after any examples in the body.
+    stamp=$(grep -E '^Plan: [^[:space:]]+ [0-9a-f]{12}$' <<<"$body" | tail -n 1)
+    h=${stamp##* }
+    stored=$FILEDPLANS/$h.md
+    if [ -n "$h" ] && [ -e "$stored" ]; then
+      [ -f "$stored" ] && [ ! -d "$wt.plan.md" ] && cp "$stored" "$wt.plan.md" \
+        && digest=$(p_sha256 < "$wt.plan.md") && [[ $digest == "$h"* ]] \
+        || { block "$c" "$n" "$wt" "brief: plan $h changed"; return; }
+      b+=$'\n\n'"Plan (the approved spec): $wt.plan.md"
+    fi
+  fi
   # A follow-up whose parent (or an issue up its chain) has the owner's yes: the brief says so, and the reviewer
   # is asked whether this change stays inside that yes.
   [ -z "$inh$ib" ] || b+=$'\n\n'"$(inherited_brief "$inh$ib")"; [ -z "$inh" ] || rv=$REVIEW$'\n\n'$INHERIT
@@ -463,7 +476,8 @@ cardbuild() {
     # whose cases all pass on main, in their one run (bugproof.sh redgreen()), closes as already done before its build session starts, as redproof() closes one after it. Not with the rule Skip the Test step on (testskip(), lib/testrun.sh): its cases do not run.
     if jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 && ! testskip "$c" && redgreen "$c" "$wt"; then greenclose "$c" "$n" "$wt"; return; fi
     more+=$(startbrief "$wt" "$issue" 2>/dev/null) || :; depsback "$c" "$n" "$wt" || return 0; began "$c" "$n" build # startbrief() gives its own blank line, or nothing; depsback() (lib/pick.sh), the last read of GitHub before the build session, gives the card back for a Depends on line its issue got after the pick
-    local wct; plan=$(planneed "$issue" "$n" "$from" "$c"); redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); [ -z "$t" ] || more=$'\n\n'"$t$more"; t=$(willcheck "$c" "$issue" "" times) || { block "$c" "$n" "$wt" "build: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit t wct; [ -z "$t" ] || more+=$'\n\n'"$t"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more$(planbrief "$plan" "$wt")" "$plan") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh); more holds the build's own sections (the shots line first, mockupshots() in lib/mockup.sh, then willcheck(), lib/willcheck.sh), so a rebuild's prompt below has it too: never sprompt, which the review, the judge and every other session read; the plan section (planbrief(), lib/prompts.sh) goes to the build sessions alone, not to mutsession()'s repair, which runs with no plan
+    plan=$(planneed "$issue" "$n" "$from" "$c") || { block "$c" "$n" "$wt" "build: the engine could not read the issue's size. Check the project pack and retry."; return; }
+    local wct; redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); [ -z "$t" ] || more=$'\n\n'"$t$more"; t=$(willcheck "$c" "$issue" "" times) || { block "$c" "$n" "$wt" "build: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit t wct; [ -z "$t" ] || more+=$'\n\n'"$t"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more$(planbrief "$plan" "$wt")" "$plan") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh); more holds the build's own sections (the shots line first, mockupshots() in lib/mockup.sh, then willcheck(), lib/willcheck.sh), so a rebuild's prompt below has it too: never sprompt, which the review, the judge and every other session read; the plan section (planbrief(), lib/prompts.sh) goes to the build sessions alone, not to mutsession()'s repair, which runs with no plan
     t=$(mutsession "$c" "$n" "$wt" "$sprompt$more" build builder "$t") || { block "$c" "$n" "$wt" "build: $t"; return; }; t=$(willtimed "$wct" "$t"); causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return # checked() starts the keep-warm ping (warmon(), lib/claudelast.sh) that keeps the build's session warm through the checks below and in cardreview(); each repair among them ends it (began()) and starts it again (its own checked())
     # A bug card (the pack's type label): the tests it adds or changes must fail on main's code without the fix
     # (bugproof.sh bugproof(); a change that selects no test of its own is proved by the test files its issue's Done-when names,

@@ -157,6 +157,8 @@ TESTACTS=${STATE%/*}/testactions # the Tests page's sessions, cards and patterns
 REPLAYS=${STATE%/*}/replays.jsonl # each judge replay study the owner ran: its result and its own usage (replay())
 # shellcheck disable=SC2034 # read by commands/mockup.sh and lib/mockup.sh, which conveyor.sh sources beside this file
 MOCKUPS=$ST/mockups # each issue's approved mockup, <issue>.html (mockupput(), commands/mockup.sh; cardmockup(), lib/mockup.sh)
+# shellcheck disable=SC2034 # read by commands/parts.sh and lib/card.sh
+FILEDPLANS=$ST/plans-filed # each approved plan, <sha>.md (planissues(), commands/parts.sh; cardopen(), lib/card.sh)
 # shellcheck disable=SC2034 # read by lib/whole.sh, which lib/slices.sh sources; the snapshot reads it too (wholefailed(), pylib/snapshot/parts.py)
 WHOLE=${STATE%/*}/whole.jsonl # each parent's whole-feature review, a line once it has ended (wrlocked(), lib/whole.sh)
 # The card records' lines the record check refused, set aside (quarantine(), views.sh): {line, field, time, record}.

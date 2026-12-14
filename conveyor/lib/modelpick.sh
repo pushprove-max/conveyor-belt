@@ -52,12 +52,12 @@ cardgroup() {
 # was given back of a card, testcardwas(), lib/testaction.sh, or is a main-red fix card given back of one, redwas(),
 # lib/redfix.sh, kept patch or not) and for an issue whose group
 # (cardgroup()) is medium, large or pipeline; 0 for a small docs or small code issue on its first try. An issue whose
-# group cannot be read gets 0, with why on stderr.
+# group cannot be read stops the build.
 planneed() {
   local g r=$3
   if [ "$2" = 0 ]; then r+=$(testcardwas "$4"; redwas "$4"); else r+=$(stdb ask issue retried "$2" 2>/dev/null | jq -c --argjson n "$2" 'objects | select(.issue == $n)' 2>/dev/null); fi
   [ -z "$r" ] || { echo 1; return 0; }
-  g=$(cardgroup "$1") || { echo "conveyor: the issue's size cannot be read, so its build plans before it edits only as a small card does: not at all" >&2; echo 0; return 0; }
+  g=$(cardgroup "$1") || return 1
   case $g in medium\ * | large\ * | *\ pipeline) echo 1 ;; *) echo 0 ;; esac
 }
 # The judge's fit of its answer to what the pack allows each seat, in jq, with $r the pack's pick lists (pick: {<seat>:

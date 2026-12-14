@@ -326,7 +326,14 @@ planissues() { # <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] 
   [ $miss = 0 ] || { echo "conveyor: planissues: $miss item(s) of the plan $f are in no body and not in its \"## Not filed\" section; nothing filed. Put each in the body of its issue, or ask the owner to put it in \"## Not filed\"" >&2; return 1; }
   [ -z "$mk" ] || nb=$(mockupcover "$mk" "$m" "${raw[@]}") || return
   if [ -n "$chk" ]; then heldcheck "$use" - "$@" || return; echo "conveyor: planissues: the plan $nm and its $(($# / 2)) issues pass each check; nothing filed"; return 0; fi
-  m="Plan: $nm $(p_sha256 < "$f" | cut -c1-12)"
+  local tmp h
+  mkdir -p "$FILEDPLANS" && tmp=$(mktemp "$FILEDPLANS/.plan.XXXXXXXX") && cat "$f" > "$tmp" && chmod 600 "$tmp" \
+    && h=$(p_sha256 < "$tmp") && [ ! -d "$FILEDPLANS/${h:0:12}.md" ] && mv -f "$tmp" "$FILEDPLANS/${h:0:12}.md" || {
+      [ -z "${tmp:-}" ] || rm -f "$tmp"
+      echo "conveyor: planissues: cannot store $nm in $FILEDPLANS; nothing filed" >&2
+      return 1
+    }
+  m="Plan: $nm ${h:0:12}"
   HELDDONE=$fl heldissues "$use" - "$m" "$@" || return
   echo "Plan filed: $rp ${m##* }"
   for t in "${nf[@]}"; do echo "conveyor: not filed, as the plan's \"## Not filed\" section says (tell the owner): $t"; done

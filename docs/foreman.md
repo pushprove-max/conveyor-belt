@@ -908,6 +908,10 @@ refusal names `ask <project> planissues`. Once all the issues are filed, the com
 path is read in the project's main checkout. A plan whose full path holds a control character, such as a line break,
 stops the command before it files an issue.
 
+Conveyor saves a copy of the plan when it files the issues. When a card starts, Conveyor checks the copy against
+the hash on the last `Plan:` line outside code blocks. The builder and reviewer get the path to the checked copy.
+If the copy has changed or Conveyor cannot copy it, the card stops. Older issues with no saved plan still run.
+
 Each issue of a plan gets the last priority label. It does not get the type label that `labels.type` in the pack sets
 (such as `bug`), because the issues of a plan are usually features. Its area label is the area of the first file the
 body names, as for a card the Foreman files. To change these labels, a body can have one `Labels:` line outside a fenced
