@@ -5,8 +5,10 @@ mockupref() { # <body>
   local u
   u=$(unfenced 0 "" "$1" 0 2) || return 2
   if grep -q '^No mockup:' <<<"$u"; then return 1; fi
-  local path="(^|[[:space:](<\"\`='])/[^/[:space:]][^[:space:]]*"
-  grep -Eq "^Mockup:[[:space:]]*stored|^Mockup lines:|(mockup[^[:space:]]*|reports/[^[:space:]]+|$path)\.(html|png)([^[:alnum:]_]|$)" <<<"$u"
+  if grep -Eq '^Mockup:[[:space:]]*stored|^Mockup lines:' <<<"$u"; then return 0; fi
+  u=$(sed -E 's/[^[:space:]]*[<>$][^[:space:]]*//g' <<<"$u") || return 2
+  local path="(^|[[:space:](\"\`='])/[^/[:space:]][^[:space:]]*"
+  grep -Eq "(mockup[^[:space:]]*|reports/[^[:space:]]+|$path)\.(html|png)([^[:alnum:]_]|$)" <<<"$u"
 }
 
 mockupmissing() { # <issue> <body>

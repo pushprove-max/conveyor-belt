@@ -40,10 +40,24 @@ t_mockupcache() {
   jq -e '.held == []' "$ST/control.json" >/dev/null || fail "waived issue still held"
 }
 
-# A stored marker or a local design file can be the only reference in the issue.
+# Template paths used to block issues that only described the mockup mechanism.
+t_mockupplaceholders() {
+  setup '[]'
+  fx_in '. "$HERE/lib/mockup.sh" || exit 2
+    for body in "See <worktree>.mockup.html" "See \$wt.mockup.html"; do
+      rc=0
+      mockupmissing 7 "$body" || rc=$?
+      [ "$rc" = 1 ] || exit 1
+    done'
+  [ "$RC" = 0 ] || fail "template path triggered the missing mockup check"
+}
+
+# A template must not hide a real file or an explicit marker.
 t_mockuprefs() {
   setup '[]'
-  fx_in '. "$HERE/lib/mockup.sh" && mockupref "Mockup: stored" &&
+  fx_in '. "$HERE/lib/mockup.sh" && mockupref "Mockup: stored <file>" &&
+    mockupref "Mockup lines: <lines>" && mockupref "See \$wt.mockup.html and reports/foo/mockup.html" &&
+    mockupref "See mockup-v1.html" && mockupref "See mockup.png" &&
     mockupref "See mockup-v2.html" && mockupref "Design (/tmp/view.png)"'
   [ "$RC" = 0 ] || fail "missed a stored marker, mockup file or absolute path"
 }

@@ -30,6 +30,7 @@
   `--no-mockup` applies only to release. When the card opens, Conveyor blocks the build if the referenced mockup
   is still missing. Store the file or add the `No mockup:` line before you retry the card.
   Conveyor ignores mockup references and exceptions in fenced code blocks.
+  It also ignores file names that contain `<`, `>` or `$`, such as `<worktree>.mockup.html` and `$wt.mockup.html`.
   When Conveyor reads the open issues and an issue is closed, its number leaves the held list. A
   number above every open issue stays: that issue can be newer than the list. If you hold or release an issue after
   Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
