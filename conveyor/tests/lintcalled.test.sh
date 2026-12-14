@@ -23,6 +23,19 @@ calledsetup() { # <body> <change> [<more json>]
   echo old > "$R/.conveyor/lint-traps.sh" && git -C "$R" add -f .conveyor/lint-traps.sh .conveyor/project.json || fail "main's .conveyor/lint-traps.sh"
   fx_wt "$2" .lintrc old
 }
+# A read-only main checkout blocked lint's new blobs and the builder's own index updates.
+t_lintbuilder() {
+  calledsetup 'Edit a.txt' :
+  mkdir "$STUB/stage"
+  # stub: run the brief's lint command and stage a new blob inside the builder sandbox.
+  printf '%s\n' > "$STUB/stage/claude" '#!/usr/bin/env bash' 'echo edited > edited.txt' \
+    'bash "$ENGINE" lint && git add edited.txt'
+  chmod +x "$STUB/stage/claude"
+  fx_in 'export ENGINE=$HERE/conveyor.sh PATH=$STUB/stage:$PATH
+    builder "$FXWT" prompt m medium "" claude'
+  [ "$RC" = 0 ] && [ "$(git -C "$FXWT" show :edited.txt)" = edited ] \
+    || fail "builder could not lint and stage edited.txt ($RC): $(cat "$T/$CASE/run.out" "$FXWT.err" 2>&1)"
+}
 # The split line of card c1 that split #5, filing its part #6, and, given <card>, that card as a part of #5 with no
 # GitHub issue (its entry in the cards record, as splitcards(), lib/slices.sh, writes it).
 splitof5() { # [<card>]

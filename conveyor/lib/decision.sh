@@ -442,8 +442,8 @@ askspent() { # <worktree> <the asking session's fields> [reason] [step: build (t
   else jq -c --arg s "${4:-build}" '{step: $s} + del(.ok)' <<<"$2" > "$1.spent"; fi
 }
 # A card's own process (CONVEYOR_CARDRUN) is refused, and a card session's Edit or Write of a <card>.decided file, or of
-# its <card>.answered mark, is refused by .claude/hooks/decided-write-guard.sh (conveyor/card-settings.json). Neither binds a session's shell: it can
-# write the file, or run decide with CONVEYOR_CARDRUN unset, as the same user; only isolating the session would stop it.
+# its <card>.answered mark, is refused by .claude/hooks/decided-write-guard.sh (conveyor/card-settings.json).
+# buildersandbox() also protects the ledger that askcards() reads to issue decide.
 # `conveyor.sh decide <card> <option number> [--asked <time>]`: the owner's answer to the decision <card> waits on (its last line a
 # decision step, and ASKFILE still in its worktree), an option number of that step. The number goes to
 # <worktree>.decided, which askowner() waits for, and the file is removed, so a second answer finds no decision; then

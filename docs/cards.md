@@ -716,8 +716,12 @@ yourself. `auto decide` leaves it to you. When Conveyor cannot add that decision
 reason names the option. For a card that was blocked already, `decide` keeps no decision, names the option and exits
 with status 1.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
-session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
-that writes that file, or that runs `conveyor.sh decide` with the card's mark removed from its environment.
+session's Edit, Write or MultiEdit of a `<card id>.decided` file. The build and fix sessions run in a sandbox.
+In the cards folder, a session can write only to its worktree, its briefs folder, its guard logs and its commit trailer file.
+The session can write Git objects and update its own worktree index. The rest of the main checkout and the decision
+ledger are read-only.
+The session needs Bubblewrap (`bwrap`) on Linux or `sandbox-exec` on macOS.
+If the sandbox cannot start, the session cannot start.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
 it. This is also true for a card that `conveyor.sh run` started. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and

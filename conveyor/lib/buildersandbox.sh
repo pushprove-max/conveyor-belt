@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Protect every waiting card's answer from the builder and its children, even with CONVEYOR_CARDRUN unset.
+buildersandbox() { # <worktree>
+  local root wt f main ledger dir
+  root=$(cd "$CARDS" && pwd -P) && wt=$(pwd -P) || return 1
+  # askcards() trusts both the decision ledger and its answeredby file. Protect their directory even before either exists.
+  main=$(cd "$MAIN" && pwd -P) || return 1
+  ledger=${CONVEYOR_LEDGER:-$main/.claude/metrics/decisions.jsonl}
+  dir=$(p_realpath "${ledger%/*}") || return 1
+  [[ ( -d $dir || $dir == "$main"/* ) && $dir/ != "$wt/"* && $dir/ != "$wt.briefs/"* ]] \
+    && [ ! -L "$ledger" ] && [ ! -L "${ledger%.jsonl}.answeredby.jsonl" ] || {
+    echo "conveyor: cannot isolate the decision ledger $ledger" >&2; return 1; }
+  [ "$wt" = "$root/${1##*/}" ] && [ ! -L "$wt.briefs" ] || {
+    echo "conveyor: cannot isolate builder writes for $1 in $root" >&2; return 1; }
+  local files=("$wt.trailers" "$wt.guardfail" "$wt.refusals")
+  for f in "${files[@]}"; do
+    [ ! -L "$f" ] && { [ ! -e "$f" ] || [ -f "$f" ]; } || { echo "conveyor: unsafe builder file $f" >&2; return 1; }
+  done
+  # Lint writes blobs, and staging also writes the linked worktree's index.
+  local objects=$main/.git/objects indexdir=$wt
+  if [ -f .git ]; then
+    indexdir=$(git rev-parse --absolute-git-dir) || return 1
+    [[ $indexdir == "$main/.git/worktrees/"* ]] || { echo "conveyor: unexpected Git directory $indexdir" >&2; return 1; }
+  fi
+  if p_darwin; then
+    KEEP+=(sandbox-exec -D "MAIN=$main" -D "OBJECTS=$objects" -D "INDEXDIR=$indexdir"
+      -D "LEDGER=$dir" -D "ROOT=$root" -D "WT=$wt" -D "BRIEFS=$wt.briefs" -D "TRAILERS=${files[0]}" -D "FAIL=${files[1]}" -D "REFUSED=${files[2]}" -p
+      '(version 1) (allow default)
+       (deny file-write* (subpath (param "LEDGER")))
+       (deny file-write* (require-all (subpath (param "MAIN"))
+         (require-not (subpath (param "OBJECTS"))) (require-not (subpath (param "INDEXDIR")))))
+       (deny file-write* (require-all (subpath (param "ROOT"))
+         (require-not (subpath (param "WT"))) (require-not (subpath (param "BRIEFS")))
+         (require-not (literal (param "TRAILERS"))) (require-not (literal (param "FAIL")))
+         (require-not (literal (param "REFUSED")))))')
+  else
+    # A private /proc hides the parent's writable mounts.
+    KEEP+=(bwrap --bind / / --dev /dev --unshare-pid --proc /proc --ro-bind "$main" "$main")
+    for f in "$objects" "$indexdir"; do
+      [ "$f" = "$wt" ] || KEEP+=(--bind "$f" "$f")
+    done
+    [[ $dir == "$main"/* ]] || KEEP+=(--ro-bind "$dir" "$dir")
+    KEEP+=(--ro-bind "$root" "$root"
+      --bind "$wt" "$wt" --bind "$wt.briefs" "$wt.briefs")
+    for f in "${files[@]}"; do
+      : >> "$f" || return 1
+      KEEP+=(--bind "$f" "$f")
+    done
+    KEEP+=(--new-session --die-with-parent --)
+  fi
+}
