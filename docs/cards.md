@@ -257,7 +257,10 @@ read, the build or the fix stops with a block that names the patterns store.
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
 and review briefs each have the line `Mockup (the approved spec): <worktree>.mockup.html. Compare the page you change
-with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. A review follow-up,
+with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. The slice names
+that issue on its `Mockup: stored` line. If the file is missing, store it under the parent issue number before
+you release the slice. **Split large issues** asks the judge to give each slice that changes the
+page a Done-when item that checks the layout, spacing and formatting against the mockup. A review follow-up,
 as an issue or as a card with no issue, gets the mockup of the issue it follows. For a follow-up of a follow-up, the
 card goes back up the chain, up to 5 steps, and takes the first mockup it finds. If the card cannot read an issue
 in that chain, it gets no mockup from that issue. If GitHub's limit stops that read, the card goes back to the queue,

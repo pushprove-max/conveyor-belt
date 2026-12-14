@@ -76,6 +76,16 @@ t_mockupfailloud() {
   [ "$RC" = 0 ] || fail "missing mockup rule in $(cat "$T/$CASE/run.out") (exit $RC)"
 }
 
+# Release demanded a second copy under the slice number and gave the wrong recovery command.
+t_mockupslicegate() {
+  local err rc=0
+  setup "[$(issue 8 2026-01-01 | jq '.body = "Follow-up of #7: slice 1 of 2. Conveyor card c7 split #7 under the rule Split large issues.\n\nMockup: stored (inherited from #7)"')]"
+  err=$(loop control release 8 2>&1) || rc=$?
+  [[ $rc == 2 && $err == *"conveyor.sh mockup 7 <file>"* ]] || fail "wrong recovery for slice #8 ($rc): $err"
+  mkdir -p "$ST/mockups" && echo '<main>Cards</main>' > "$ST/mockups/7.html" || fail "store mockup"
+  loop control release 8 || fail "release refused the parent's stored mockup"
+}
+
 # An already released issue could reach the build without its promised mockup.
 t_mockupopen() {
   setup "[$(issue 7 2026-01-01 | jq '.body = "Mockup: stored"')]"

@@ -65,6 +65,10 @@ SPLITSIZE="$DWINLINE"'def dwsect: [splits("\r?\n")] as $l
      areas: (if $area == "" then 0 else [((.labels // [])[] | .name), ($b | splits("[\\s`\"'"'"'(),;<>]+") | sub("[.:]+$"; ""))]
        | map(select(startswith($area) and length > ($area | length))) | unique | length end),
      chars: ((.title // "") + "\n" + $b | length)}'
+SPLITASKMOCKUP='# Approved mockup
+The slices inherit the approved mockup of the parent issue as <worktree>.mockup.html.
+For every UI slice, include an explicit visual parity item in doneWhen that checks the layout, cards and sections,
+spacing, hierarchy and formatting against <worktree>.mockup.html. Keep the visual requirements alongside the functional checks.'
 SPLITASK='One coding session is about to build the issue below as one change. Large issues often go wrong when they are
 built as one change. Decide whether this issue is better built as 2 to 6 smaller issues (slices), each built,
 reviewed and landed on its own, one after the other.
@@ -135,12 +139,13 @@ splitcall() { # <the control record> <prompt>
 # substitution, never as arguments: the process list shows arguments to other local accounts, and a private issue's
 # decisions are not theirs to read.
 splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {reasons, dropped}>]
-  local f n=0 t p pf i d
-  i=$(saidbody "$(jq -r .number <<<"$1")" "$1" "${who:-}") && d=$(decidedpart "$1") || return 1
+  local f n=0 t p pf i d parent
+  parent=$(jq -r .number <<<"$1") && i=$(saidbody "$parent" "$1" "${who:-}") && d=$(decidedpart "$1") || return 1
   packget split.partFiles pf || pf=split.partFiles
   p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") '($s | fromjson) as $s
     | "# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\($d)\n\n# Its Done-when items\n"
     + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)") | join("\n") | if . == "" then "(none)" else . end)' <<<"$i")
+  p+=$(splitmockup "$parent" "$1" prompt) || return 1
   p+=$'\n\n# The files it names, as they are on main'
   while IFS= read -r f && [ "$n" -lt "$SPLIT_FILES" ]; do
     t=$(git -C "$MAIN" show "refs/heads/$BRANCH:${f#./}" 2>/dev/null) || continue
@@ -292,6 +297,18 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
 # prints shows that a slice's create was sent and GitHub may have saved it, though gh failed.
 SPLITSENT='conveyor: the slice was sent to GitHub'
 splitsent() { echo "$SPLITSENT"; }
+splitmockup() { # <parent number> <issue json> <prompt|stored>
+  local body
+  body=$(jq -r '.body // ""' <<<"$2") || return 1
+  if [ -f "$MOCKUPS/$1.html" ] || mockupref "$body" "$3"; then
+    if [ "$3" = prompt ]; then printf '\n\n%s' "$SPLITASKMOCKUP"
+    else printf 'Mockup: stored (inherited from #%s)\n\n' "$1"; fi
+  elif [ "$?" != 1 ]; then return 1; fi
+}
+splitfrom() { # <parent number> <issue json>
+  splitmockup "$1" "$2" stored || return 1
+  fromtext "$1"
+}
 # The slices of a split, filed as follow-ups of <issue>: its priority, area and type labels and milestone, the follow-up
 # label, a body opening "Follow-up of #<issue>", its Done-when items, the items of the parent it covers, and a `Depends
 # on: #N` line for each slice it depends on. A slice of a grown change (growcheck()) names the files it builds again in
@@ -308,8 +325,9 @@ splitsent() { echo "$SPLITSENT"; }
 # withdrawn one, by this card or one that stopped first); else it prints why, nothing withdrawn, and the exit is 2. Bug:
 # a kept slice that named only the closed one could start before the one in that place landed, also after a restart.
 splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent's place in the pick order; 0: not> [<made json>]
-  local n k i out num nums=() add open='' more=() body held w r=1 pa sa t lost
+  local n k i out num nums=() add open='' more=() body held w r=1 pa sa t lost from
   n=$(jq -r .number <<<"$2") && k=$(jq length <<<"$3") || { echo "the slices could not be read"; return 1; }
+  from=$(splitfrom "$n" "$2") || return 1
   mapfile -t more < <(jq -r --arg a "$AREA" --arg t "$TYPE" --argjson p "$PRIOS" '(.labels // [] | map(.name)
       | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique[] | "--label", .), (.milestone.title // empty | "--milestone", .)' <<<"$2")
   pa=$(jq -r --arg a "$AREA" '.labels // [] | map(.name | select(startswith($a))) | .[0] // empty' <<<"$2")
@@ -330,7 +348,7 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
     # A parent with no area label: each slice has the area of the first file it builds again, else of the file its body
     # names, else the map's other (filearea(), lib/areas.sh).
     out='' sa='' t=$(jq -r --argjson i "$i" '.[$i].files[0]? // empty' <<<"$3")
-    body=$(jq -r --argjson i "$i" --argjson k "$k" --arg c "$1" --arg area "$AREA" --argjson sl "$3" --argjson nums "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}")" --arg from "$(fromtext "$n")" \
+    body=$(jq -r --argjson i "$i" --argjson k "$k" --arg c "$1" --arg area "$AREA" --argjson sl "$3" --argjson nums "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}")" --arg from "$from" \
       '. as $iss | ('"$SPLITSIZE"' | .doneWhen) as $dw | $iss | .number as $n | $sl[$i] as $s | (if $from == "" then "" else $from + "\n\n" end) as $from
       | if $s.files == null then
           "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands or is already done on main.\n\n"
@@ -371,15 +389,16 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
 # stays, the exit is 2). <made>: as
 # splitfile()'s.
 splitcards() { # <card> <issue json> <slices json> <unused: 1 or 0, as splitfile()> [<made json>]
-  local n k i body held ids=() id x labels later=()
+  local n k i body held ids=() id x labels later=() from
   n=$(jq -r .number <<<"$2") && k=$(jq length <<<"$3") || { echo "the slices could not be read"; return 1; }
+  from=$(splitfrom "$n" "$2") || return 1
   held=$(jq -r --argjson n "$n" 'if .held | index($n) != null then "held" else "" end' <<<"$(ctl 2>/dev/null)") || held=''
   labels=$(jq -c --arg a "$AREA" --arg t "$TYPE" --arg f "$FOLLOWUP" --argjson p "$PRIOS" '(.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f]' <<<"$2") \
     || { echo "the labels of #$n could not be read"; return 1; }
   for ((i = 0; i < k; i++)); do
     id=$(jq -r --argjson i "$i" '.[$i] // empty' <<<"${5:-[]}") || { echo "the slices made before could not be read"; return 1; }
     [ -z "$id" ] || { ids+=("$id"); continue; }
-    body=$(jq -r --argjson i "$i" --argjson k "$k" --arg c "$1" --arg area "$AREA" --argjson sl "$3" --argjson ids "$(jq -cn '$ARGS.positional' --args "${ids[@]}")" --arg from "$(fromtext "$n")" \
+    body=$(jq -r --argjson i "$i" --argjson k "$k" --arg c "$1" --arg area "$AREA" --argjson sl "$3" --argjson ids "$(jq -cn '$ARGS.positional' --args "${ids[@]}")" --arg from "$from" \
       '. as $iss | ('"$SPLITSIZE"' | .doneWhen) as $dw | .number as $n | $sl[$i] as $s | (if $from == "" then "" else $from + "\n\n" end) as $from
       | "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands, is already done on main or has its current card shut by you (a slice cut from a grown slice must land).\n\n"
         + $from + "## The Done-when items of #\($n) this slice covers\n" + ($s.covers | map("- D\(.): \($dw[. - 1])") | join("\n"))
@@ -600,6 +619,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   grown=1
   p=${GROWASK//'<files>'/$k}; p=${p//'<limit>'/$lim}
   p+=$'\n\n'$(jq -r '"# The issue: #\(.number) \(.title // "")\n\n\(.body // "")"' <<<"$4")
+  p+=$(splitmockup "${part:-$2}" "$4" prompt) || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
   p+=$'\n\n# The files of the change (lines added, lines removed)\n'$(git -C "$3" diff --cached --no-renames --numstat HEAD -- . ':!*.md')
   d=$(git -C "$3" diff --cached --no-renames HEAD -- . ':!*.md')
   p+=$'\n\n# The change\n'"${d:0:$GROW_DIFF}"; [ "${#d}" -le "$GROW_DIFF" ] || p+=$'\n(the rest of the change is left out)'

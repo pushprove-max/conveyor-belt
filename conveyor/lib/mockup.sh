@@ -1,20 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0
 . "$HERE/lib/issueform.sh" || return 1
 
-mockupref() { # <body>
+mockupref() { # <body> [stored: only a Mockup: stored line]
   local u
   u=$(unfenced 0 "" "$1" 0 2) || return 2
   if grep -q '^No mockup:' <<<"$u"; then return 1; fi
-  if grep -Eq '^Mockup:[[:space:]]*stored|^Mockup lines:' <<<"$u"; then return 0; fi
+  if grep -Eq '^Mockup:[[:space:]]*stored' <<<"$u"; then return 0; fi
+  [ "${2:-}" != stored ] || return 1
+  if grep -q '^Mockup lines:' <<<"$u"; then return 0; fi
   u=$(sed -E 's/[^[:space:]]*[<>$][^[:space:]]*//g' <<<"$u") || return 2
   local path="(^|[[:space:](\"\`='])/[^/[:space:]][^[:space:]]*"
   grep -Eq "(mockup[^[:space:]]*|reports/[^[:space:]]+|$path)\.(html|png)([^[:alnum:]_]|$)" <<<"$u"
 }
 
 mockupmissing() { # <issue> <body>
+  local n=$1 parent u
   [ ! -f "$MOCKUPS/$1.html" ] || return 1
   mockupref "$2" || return
-  echo "conveyor: #$1 refers to a missing mockup. Store it with conveyor.sh mockup $1 <file>."
+  if [[ $2 == *'Mockup: stored (inherited from #'* ]]; then
+    parent=$(sliceparent "$(jq -Rs '{body: .}' <<<"$2")") || return 2
+    u=$(unfenced 0 "" "$2" 0 2) || return 2
+    if [ -n "$parent" ] && grep -Fxq "Mockup: stored (inherited from #$parent)" <<<"$u"; then
+      n=$parent
+      [ ! -f "$MOCKUPS/$n.html" ] || return 1
+    fi
+  fi
+  echo "conveyor: #$1 refers to a missing mockup. Store it with conveyor.sh mockup $n <file>."
 }
 
 # The approved mockup of a card's issue (issue 2036): the file `conveyor.sh mockup` stored (MOCKUPS/<issue>.html,
