@@ -4,8 +4,8 @@
 # batch <file>), so a review covers it with the rest. It is one JSON object, read as an allowlist (PFOK):
 #   {"plan": "<a decision of the plan: its Markdown>", "mockup": "<a mockup of the plan: its approved HTML>" (or null, or
 #   no such key), "issues": [{"title": "...", "body": "..."}, ...]}
-# with 2 to 40 issues: @1 the umbrella, @2 to @N its children, in order. A child whose body has a line outside fenced
-# blocks that starts with `Mockup lines:` (pfuiats()) builds part of the mockup: a UI child, which gets the mockup as its
+# with one standalone issue or 2 to 40 issues: @1 the umbrella, @2 to @N its children, in order. A standalone issue or
+# child whose body has a line outside fenced blocks that starts with `Mockup lines:` (pfuiats()) gets the mockup as its
 # approved one (commands/mockup.sh).
 # Kept with the plan, in PLANS/<id>/filing:
 #   batch.json      the frozen batch, read-only: {plan: {name, sha256}, mockup: {name, sha256} or null, issues: [{at,
@@ -19,7 +19,7 @@
 #                   state, url, number, ready, attached, mockup}]}. An issue's state is pending (not yet asked), filed (its
 #                   link read: reconciled), ambiguous (its create was asked and gave no link, so it may be on GitHub) or
 #                   unfiled (never asked); ready is true once it is held with the built label off; attached is null for @1, else if it is a sub-issue of @1 yet; mockup is
-#                   {sha256, file} once a UI child's mockup is stored, else null.
+#                   {sha256, file} once an issue's mockup is stored, else null.
 #   planissues.err  the errors of the planissues run.
 # Nothing in a batch is filed twice: a filing that stops with an ambiguous issue stays stopped, and a later `plan file`
 # prints the journal and files nothing, until the owner says what GitHub holds for it: `plan file <id> --found <its
@@ -30,7 +30,7 @@ PFOK='def pfname: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 def pftext: type == "string" and (test("\u0000") | not);
 def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["issues", "mockup", "plan"]) == [])
   and (.plan | pfname) and (.mockup == null or (.mockup | pfname))
-  and (.issues | type == "array" and length >= 2 and length <= 40
+  and (.issues | type == "array" and length >= 1 and length <= 40
     and all(.[]; type == "object" and keys == ["body", "title"] and (.title | pftext) and (.body | pftext)));'
 # <file>: the decision batch in the file as one compact JSON line when it is one object of the form PFOK takes, else
 # nothing. Read whole (-s): a second JSON value after the object, or text that is no JSON, refuses the batch, not
@@ -38,10 +38,10 @@ def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["i
 pfbatch() { jq -cs "$PFOK"'if length == 1 and (.[0] | batchok) then .[0] else empty end' "$1" 2> /dev/null; }
 # What a batch that pfbatch refuses is not, as the filing (pffreeze) and a draft turn (plandraftsave, lib/plandraft.sh) say it.
 PFARGMAX=131071 # the most bytes of one argument of a command on Linux (128 KiB with its end): pfplanissues()
-PFBATCHFORM='one JSON object {"plan": "<decision>", "mockup": "<mockup>", "issues": [{"title": "...", "body": "..."}, ...]} with 2 to 40 issues'
+PFBATCHFORM='one JSON object {"plan": "<decision>", "mockup": "<mockup>", "issues": [{"title": "...", "body": "..."}, ...]} with 1 to 40 issues'
 # <batch json>: the ats (1 to N), a JSON array, of the batch's issues whose body has a `Mockup lines:` line outside
 # fenced blocks (mockuplined(), lib/issueform.sh), as planissues reads their ranges. The filing's journal (pfclaim())
-# and the plan list's saved mockup (plansaved(), lib/planrun.sh) read the UI children here; its preview (planbatch())
+# and the plan list's saved mockup (plansaved(), lib/planrun.sh) read the UI issues here; its preview (planbatch())
 # reads the same lines by pfuilines().
 pfuiats() {
   local bs=() k o=()
@@ -71,12 +71,11 @@ pfuiranges() {
     else jq -Rc . <<<"$r"; fi
   done | jq -sc .
 }
-# <folder>: the ats of the UI children of the batch frozen in the folder, a JSON array: none when it has no mockup, else
-# each child (@2 to @N) pfuiats() gives. The journal's ui (pfclaim()) is written from it, on a resumed filing too.
+# <folder>: the standalone issue or children that get the frozen mockup, by position, for new and resumed journals.
 pfuichildren() {
   local b ui
   b=$(<"$1/batch.json") && ui=$(pfuiats "$b") || return 1
-  jq -c --argjson ui "$ui" 'if .mockup == null then [] else [$ui[] | select(. > 1)] end' <<<"$b"
+  jq -c --argjson ui "$ui" 'if .mockup == null then [] elif (.issues | length) == 1 then $ui else [$ui[] | select(. > 1)] end' <<<"$b"
 }
 # <id> <folder> [<artifacts folder>]: the plan's batch frozen in the folder (batch.json, plan/<name>, mockup.html),
 # read-only; exit 2 with why when the plan has no batch, or one that is not of the form PFOK takes, one whose umbrella
@@ -89,7 +88,7 @@ pffreeze() {
   [ -n "$b" ] || { plandie "the decision batch of plan $1 is not $PFBATCHFORM; nothing filed"; return; }
   # The umbrella is not built and gets no mockup, so a range of its own would pass a control that no child builds.
   # A line in a fenced block is an example (mockuplined(), lib/issueform.sh).
-  ! mockuplined "$(jq -r '.issues[0].body' <<<"$b")" \
+  ! mockuplined "$(jq -r 'select(.issues | length > 1) | .issues[0].body' <<<"$b")" \
     || { plandie "plan $1: @1, the umbrella, has a \"Mockup lines:\" line, but it is not built and gets no mockup: move the line to the child that builds those lines; nothing filed"; return; }
   p=$(jq -r .plan <<<"$b") && mk=$(jq -r '.mockup // empty' <<<"$b") || return 1
   [ -f "$a/decision/$p" ] || { plandie "plan $1 has no decision $p, which its batch names as the plan; nothing filed"; return; }
@@ -436,7 +435,7 @@ pfcreate() {
 # `plan file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed]`:
 # the plan's batch filed (pfclaim(), pfcreate()), then each
 # issue held with the built label off (ready), each child attached to @1 as its sub-issue (conveyor.sh parts) and
-# the frozen mockup stored as each UI child's (conveyor.sh mockup), each step recorded in the journal when it is done. A step that fails stops the filing, exit 1;
+# the frozen mockup stored for each UI issue (conveyor.sh mockup), each step recorded in the journal when it is done. A step that fails stops the filing, exit 1;
 # `plan file <id>` again goes on from it (with --found or --not-filed after a create that stopped part way). With
 # --rev (the Board's File sends the planRev it was confirmed on) the claim runs only while the plan is at that planRev,
 # checked under the plan's lock (planat()): a batch drafted again since then is refused, not frozen.
@@ -466,7 +465,7 @@ pffile() {
       || { pfstop "$id" "@$k (#$n) could not be attached to #$p: ${x:0:300}"; pfreport "$id" >&2; plandie "plan $id: @$k (#$n) could not be attached to #$p: ${x:0:300}; run plan file $id again to go on" 1; return; }
     pfjset "$id" '(.issues[] | select(.at == $k)).attached = true' --argjson k "$k" || return 1
   done < <(jq -r '.issues[] | select(.at > 1 and .attached != true) | "\(.at)\t\(.number)"' "$d/journal.json")
-  [ ! -f "$d/mockup.html" ] || s=$(p_sha256 < "$d/mockup.html") || return 1 # a batch with no mockup has no UI child
+  [ ! -f "$d/mockup.html" ] || s=$(p_sha256 < "$d/mockup.html") || return 1 # a batch with no mockup has no UI issue
   while IFS=$'\t' read -r k n; do
     x=$(CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" mockup "$n" "$d/mockup.html" 2>&1 < /dev/null) \
       || { pfstop "$id" "the mockup of @$k (#$n) could not be stored: ${x:0:300}"; pfreport "$id" >&2; plandie "plan $id: the mockup of @$k (#$n) could not be stored: ${x:0:300}; run plan file $id again to go on" 1; return; }
@@ -474,5 +473,6 @@ pffile() {
   done < <(jq -r '.issues[] | select(.ui and .mockup == null) | "\(.at)\t\(.number)"' "$d/journal.json")
   pfjset "$id" '. + {state: "done", pid: null, pstart: null, reason: null}' || return 1
   pfreport "$id"
-  echo "conveyor: plan $id is filed: $(jq -r '"\(.issues | length) issues held, @2 to @\(.issues | length) attached to #\(.issues[0].number), \([.issues[] | select(.mockup != null)] | length) mockups stored"' "$d/journal.json"); the journal is $d/journal.json"
+  echo "conveyor: plan $id is filed: $(jq -r 'if (.issues | length) == 1 then "1 issue held" + (if .issues[0].mockup then ", mockup stored" else "" end)
+    else "\(.issues | length) issues held, @2 to @\(.issues | length) attached to #\(.issues[0].number), \([.issues[] | select(.mockup != null)] | length) mockups stored" end' "$d/journal.json"); the journal is $d/journal.json"
 }

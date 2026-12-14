@@ -921,7 +921,8 @@ After you change the draft, run the review again before you decide on another fi
 Click **File Held Issues**. Conveyor runs preflight unless the current plan and review have already passed.
 If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,
 click **Approve wording** for each change you agree with. Then click **File Held Issues** again.
-Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
+Check the project and the issue count before you confirm filing. For one issue, the Board shows **Standalone**.
+For several issues, it shows **Parent** on the first and **Child** on each part. To check the batch alone, click **Run preflight**.
 Conveyor keeps the issues on hold. If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 

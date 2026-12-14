@@ -248,6 +248,27 @@ t_planchaindraftcontrol() {
   pc_draftbad "$PFB2" "${PFB3/'- "Start": starts'/'- "Open": starts'}" \
     'the draft fails a check of its filing: mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3; '* 'with the Start control in no Controls bullet'
 }
+# A standalone issue was refused as a batch or treated as an umbrella that never gets its mockup.
+t_planstandalone() {
+  local body out
+  pl_setup; pf_bodies
+  pc_picked
+  printf '%s\n' '# Plan' 'Approved mockup: ui.html' '- Draw the start button.' > "$T/$CASE/plan.md"
+  body=${PFB3/written by part 2/written by #1}
+  body=${body/## Done when/$'## Done when\n- The button has a label.\n- Enter starts the plan.'}
+  pl_draft "$(jq -cn --arg b "$body" '[{title: "Start button", body: $b}]')"
+  loop plan draft "$PCID" || fail "the standalone draft did not start"
+  # The draft command returns before its runner saves the batch.
+  pl_wait "$PCID" 'done'
+  pc_list "$PCID" | jq -e '.batch | length == 1 and .[0].ui and .[0].mockupRanges == [[1,5]]' > /dev/null \
+    || fail "the draft preview lost the standalone issue's mockup lines"
+  PFID=$PCID pf_round '[]'
+  loop plan preflight "$PCID" || fail "preflight refused the standalone draft"
+  out=$(loop plan file "$PCID" 2>&1) && [[ $out == *"1 issue held, mockup stored"* ]] \
+    && jq -se 'map(.number) == [100101]' "$STUB/filed" > /dev/null && [ ! -e "$STUB/subs" ] \
+    && jq -e '.held == [100101]' "$ST/control.json" > /dev/null && cmp -s "$ST/mockups/100101.html" "$T/$CASE/ui.html" \
+    || fail "expected one held issue with the approved mockup and no sub-issue: $out"
+}
 # A child at split.doneWhen used to prevent the draft from saving an otherwise valid batch.
 t_planchaindraftsize() {
   pl_setup; pf_bodies

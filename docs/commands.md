@@ -964,7 +964,7 @@ Plans:
   **Save draft** checks the plan and issues together. If a check fails, correct the text in the editor.
   A change saves one new revision without a model run. Review it and run **Preflight** again before filing.
 - `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
-  Keep the same 2 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
+  Keep the same 1 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
   Each field takes up to 131071 bytes of nonblank UTF-8 text without NUL. The JSON limit is 16 MiB.
 - `plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->]`
   asks the planner to write the plan and its issues from your choices and the newest mockup.
@@ -974,13 +974,14 @@ Plans:
   and a `seat` with `cli`, `model` and `effort`. Either field can be left out.
   The planner returns one fenced block that starts with three backticks and the word
   `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
-  `title` and `body`. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
+  `title` and `body`. For a small change that fits in one issue, the planner prefers one standalone issue.
+  It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
   decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started. If there is no numbered version, each draft
   combines the previews (`visualHtml`) of your chosen options into one mockup named `decisions`. The batch names
   that mockup, or uses `null` if none of your choices has a preview. The batch is kept only when `plan file`
-  can read it (2 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
+  can read it (1 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
   each item of the plan is in a body, each control of the mockup is in a `Mockup lines:` range and on a `## Controls`
   bullet, and each body has the required sections and lines. The split settings apply when Conveyor starts a card.
   The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
@@ -1116,12 +1117,13 @@ Plans:
   plan is at another revision: for example, when another session drafted the batch again after you checked it. The
   Board's **File** gives the revision you confirmed. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
-  `mockup` names the approved mockup, and can be left out. `issues` has 2 to 40 issues: `@1` is the umbrella, `@2`
-  to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line outside a fenced code block. The command
+  `mockup` names the approved mockup, and can be left out. `issues` has 1 to 40 issues. A single issue stands alone
+  and can have a `Mockup lines:` line. With several issues, `@1` is the umbrella and `@2` to the last are its children,
+  in order. Conveyor does not build the umbrella, so it cannot have a `Mockup lines:` line outside a fenced code block. The command
   first makes each check of `plan preflight` on a frozen copy of the batch. Then it files the issues held
   (`planissues`), makes sure that each is held and has no built label (the `labels.built` setting), attaches each
-  child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). A `Mockup lines:` line in a fenced code
-  block is an example: it is not checked, and it does not make its issue a UI child. The plan's `filing/journal.json` records each issue's link,
+  child to `@1` (`parts`), and stores the mockup for each issue with a `Mockup lines:` line (`mockup`). The command
+  ignores examples in fenced code blocks. The plan's `filing/journal.json` records each issue's link,
   its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
   go on. When a filing goes on and `planissues` refuses the issues left before it asks GitHub for one, the filing
   stops with no issue ambiguous and exits 2: run `plan file <id>` again when the cause is fixed.
