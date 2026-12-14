@@ -22,6 +22,36 @@ rsstyle() {
   O=$(git -C "$T/$CASE/origin" rev-parse refs/heads/main)
 }
 
+# Bug (#3476): without section names the draft refused every heading before the suite could run.
+rsnosections() {
+  local out
+  git -C "$R" commit -qam 'docs: remove section names' && git -C "$R" push -q "$T/$CASE/origin" HEAD:main || fail "could not push the fixture"
+  relmodel $'# 1.1.0\n\nCards can wait. [#5]\n\n## Scheduling\n\n- Hold a card. [#5]'
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep refused Scheduling: $out"
+  [ "$(cat "$STUB/full-at")" = "$(git -C "$R" rev-parse HEAD)" ] || fail "the suite missed the new commit: $out"
+  grep -qF 'clear, user-facing "## " headings' "$STUB/notes-prompt" && ! grep -qF 'README section' "$STUB/notes-prompt" \
+    || fail "the prompt needs headings a user understands without a README section list"
+}
+t_relstylenoreadme() {
+  relsetup true nonotes
+  git -C "$R" rm -q README.md || fail "could not remove the README"
+  rsnosections
+  rsstyle ''
+  rsunmatched
+}
+t_relstylenosections() {
+  relsetup true nonotes
+  rsunmatched
+  printf '# Fixture\n' > "$R/README.md"
+  rsnosections
+}
+# Either source alone must still reject a heading it does not name.
+rsunmatched() {
+  printf '## Scheduling\n' > "$T/$CASE/bad.md"
+  fx_in '. "$SRC/lib/relstyle.sh"; relheadsrefuse HEAD "$T/$CASE/bad.md" 1.1.0'
+  [ "$RC" = 1 ] && grep -qF 'Scheduling' "$T/$CASE/run.out" || fail "unmatched heading accepted: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#3170): the notes check refused every ### heading, so a project whose layout has ### area headings could not
 # release its notes. With --own-layout a ### heading passes, and the rules on issue numbers and paths stay on; with no
 # switch a ### heading is still refused.

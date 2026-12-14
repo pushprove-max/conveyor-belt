@@ -131,7 +131,7 @@ RELSTYLEHEAD=$'\n\n# The layout of this project\'s release notes\n\n'
 RELNOTESHEAD='Write the release notes of a new release of this project, from the issues that landed since the last release and
 the subjects of its commits, given below. They are for the people who use the project, not for its developers.'
 RELNOTESLAYOUT='- Begin with the line "# VERSION", then one sentence that says what this release is about.
-- Then "## " sections, each named exactly as a README section below is named. No "###" headings, no heading of your own.
+- HEADINGS No "###" headings.
 - Plain-English bullets about the effect for the user, one change per bullet.'
 RELNOTESHIDE='- Leave out changes that only touch tests, refactors or tooling, or put them in one plain line if they change nothing
   a user sees.'
@@ -147,7 +147,8 @@ RELFIRSTHEAD='Write the release notes of the first release of this project: an o
 its docs, given below. There is no earlier release, so list no changes. They are for the people who use the project,
 not for its developers.'
 RELFIRSTLAYOUT='- Begin with the line "# VERSION", then one sentence that says what the project is.
-- Then "## " sections, one for each area of the project, named as the README names its sections. No "###" headings.
+- Then "## " sections, one for each area of the project. Use the "## " section names in the README if it has any.
+  Otherwise use clear names for users. No "###" headings.
 - Plain-English bullets, each about one thing a user can do or see.'
 RELFIRSTSAY='Say nothing the README and the docs do not say.'
 RELFIRST=$RELFIRSTHEAD$'\n'$RELFIRSTLAYOUT' '$RELFIRSTSAY$'\n'$RELRULES$'\n'$RELANSWER
@@ -162,7 +163,7 @@ RELFIRST=$RELFIRSTHEAD$'\n'$RELFIRSTLAYOUT' '$RELFIRSTSAY$'\n'$RELRULES$'\n'$REL
 # With the pack's release.notesStyle (relstyle(), lib/relstyle.sh): the prompt gives the style file's text in place of
 # its layout lines, and the style checks let a ### heading pass (relnotesck()).
 relnotes() { # <version> <last tag, or empty> <commit> <file>
-  local subj ns iss p nums hs t first s
+  local subj ns iss p nums hs t first s secs headings
   if [ -z "$2" ]; then p=$(relfirst "$1" "$3") || { echo "$p"; return 1; }; relask "$p" "$4" || return 1; t=$(relfix "$3" "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
     printf '%s%s' "$t" "$p"; relheadsrefuse "$3" "$4" "$1"; return; fi
   subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \(#[0-9]+\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
@@ -170,8 +171,17 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
   nums=$(grep -oE '(\(#[0-9]+\)$|^Closes #[0-9]+)' <<<"$ns" | grep -oE '[0-9]+' | sort -un)
   iss=$(relissues "$nums") || { echo "the issues could not be read"; return 1; } # the issues and subjects reach jq on stdin or by file: Linux refuses one argument over 128 KiB
   s=$(relstyle "$3") || { echo "$s"; return 1; }
-  if [ -n "$s" ]; then p=$RELNOTESHEAD$'\n'$RELRULES$'\n'$RELNOTESEND$RELSTYLEHEAD$s; else p=${RELNOTES//VERSION/$1}; fi
-  p+=$'\n\n# The README sections\n\n'$(relsections "$3" | sed 's/^/- /')$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
+  secs=$(relsections "$3")
+  if [ -n "$s" ]; then
+    p=$RELNOTESHEAD$'\n'$RELRULES$'\n'$RELNOTESEND$RELSTYLEHEAD$s
+  else
+    headings='Group changes under clear, user-facing "## " headings.'
+    [ -z "$secs" ] || headings='Use only "## " headings named exactly as the README sections below.'
+    p=${RELNOTES//VERSION/$1}
+    p=${p/HEADINGS/$headings}
+  fi
+  [ -z "$secs" ] || p+=$'\n\n# The README sections\n\n'$(sed 's/^/- /' <<<"$secs")
+  p+=$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
     + "\n# The commit subjects\n\n" + $s' <<<"$iss") || { echo "the issues could not be read"; return 1; }
   relask "$p" "$4.raw" || return 1; relraw "$4" "$4.raw" 'the draft'; relsources "$4" "$p"
   first=$(grep -m 1 -v '^[[:space:]]*$' "$4.raw" | cut -c 1-200) # read before reltrace() replaces the raw answer with its kept lines
