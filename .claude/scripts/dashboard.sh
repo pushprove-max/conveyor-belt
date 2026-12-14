@@ -347,9 +347,8 @@ latest_cwd() { grep -F '"cwd":' "$1" 2>/dev/null | jq -rR 'fromjson? | .cwd? | s
 # One lane's worktree on this machine: {present, branch, ahead, subject, first, dirty, tracked, run}. ahead is the commits it
 # has that main does not, subject the newest of them and first the oldest (the title Conveyor gives a card of a
 # branch that names no issue); dirty counts its files with an uncommitted change, new files too, and tracked those of
-# them git already tracks (the changes lane fast land and reset refuse: lanehere, conveyor/lib/lane.sh). run is the newest Claude
-# session in the folder (begun there, or working there now): when it began, when its record last moved, whether
-# that was in the last ACTIVE seconds, and how its first prompt opens. A folder that is not there is {present: false}.
+# them git already tracks (the changes lane fast land and reset refuse: lanehere, conveyor/lib/lane.sh). run is the
+# session updated last across all four CLIs. A folder that is not there is {present: false}.
 lane() { # <worktree>
   local d=$1 br ahead=null subj='' first='' dirty=null tracked=null st f g c cwd run=null
   [ -e "$d/.git" ] || { echo '{"present":false}'; return 0; }
@@ -392,7 +391,10 @@ lane() { # <worktree>
       | {startedAt: $r.s, lastAt: ($last | todate), active: ($now - $last < $active),
          topic: ($r.t | if . then gsub("\\s+"; " ") | .[0:160] else null end)}' "$f" 2>/dev/null) || run=null
   jq -cn --arg b "$br" --argjson a "$ahead" --arg s "$subj" --arg f "$first" --argjson d "$dirty" --argjson t "$tracked" --argjson run "${run:-null}" \
-    'def n: if . == "" then null else . end; {present: true, branch: ($b | n), ahead: $a, subject: ($s | n), first: ($f | n), dirty: $d, tracked: $t, run: $run}'
+    --arg path "$d" --argjson runs "$LANE_RUNS" '
+    def n: if . == "" then null else . end;
+    {present: true, branch: ($b | n), ahead: $a, subject: ($s | n), first: ($f | n), dirty: $d, tracked: $t,
+     run: ([$runs[$path], $run] | max_by(.lastAt))}'
 }
 # The lanes of every record of the host file, in its order: {records: [{repo, fast, research}]}. A lane is read from
 # the folder the record's lanes.fast.worktree or lanes.research.worktree names on this machine (a path starting ~/
@@ -400,11 +402,17 @@ lane() { # <worktree>
 # `conveyor.sh lane fast create` or `lane research create` made it, and each writes its folder into the host file.
 lanes() {
   local cfg=$HOST_FILE recs='[]' repo f r out='[]' LANE_ACTIVE='' g
+  local LANE_RUNS='{}' worktrees=()
   [ -e "$cfg" ] || cfg=$PP_MAIN/conveyor/host.json
   if [ -e "$cfg" ]; then
-    recs=$(jq -ec 'def w: . // "" | if type == "string" then . else error("worktree") end;
+    recs=$(jq -ec --arg home "$HOME" 'def w: . // "" | if type != "string" then error("worktree")
+        elif startswith("~/") then $home + .[1:] else . end;
         [.records // [] | .[] | [(.repo | tostring), (.lanes.fast.worktree | w), (.lanes.research.worktree | w)]]' "$cfg" 2>/dev/null) \
       || { jq -cn '{error: "conveyor/host.json records are not understood"}'; return 0; }
+    mapfile -d '' -t worktrees < <(jq -j '.[] | .[1:][] | select(. != "") | ., "\u0000"' <<<"$recs")
+    if (( ${#worktrees[@]} )); then
+      LANE_RUNS=$(python3 "$HERE/dashboard_lane_run.py" --now "$NOW" --active "$ACTIVE" -- "${worktrees[@]}") || LANE_RUNS='{}'
+    fi
   fi
   # The Claude records that moved in the last ACTIVE seconds, each with its latest cwd, one "<record><tab><cwd>" a
   # line: listed and read once a cycle, not once a lane.
@@ -412,8 +420,6 @@ lanes() {
     LANE_ACTIVE+=$g$'\t'$(latest_cwd "$g")$'\n'
   done < <(find "$HOME/.claude/projects" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mmin -$((ACTIVE / 60)) 2>/dev/null)
   while IFS= read -r -d '' repo && IFS= read -r -d '' f && IFS= read -r -d '' r; do
-    [[ $f != "~/"* ]] || f=$HOME/${f#"~/"}
-    [[ $r != "~/"* ]] || r=$HOME/${r#"~/"}
     f=$([ -z "$f" ] && echo null || lane "$f") && r=$([ -z "$r" ] && echo null || lane "$r") \
       && out=$(jq -c --arg repo "$repo" --argjson f "$f" --argjson r "$r" '. + [{repo: $repo, fast: $f, research: $r}]' <<<"$out") || return 1
   done < <(jq -j '.[] | .[] | ., "\u0000"' <<<"$recs")

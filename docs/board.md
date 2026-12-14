@@ -1333,7 +1333,9 @@ The Board records each successful action in the ruling log.
   for, such as your own sessions.
   The alert shows what was written. It does not say that a write is waste.
 - In **Lanes**, each lane is a card. It shows the project's tag, the lane, its branch, and how many commits are ahead
-  of main and how many files are not committed, each as its own count. Under them is the command for the lane now,
+  of main and how many files are not committed, each as its own count. The last activity comes from the session
+  updated most recently in that worktree across Claude Code, Antigravity, Codex and OpenCode.
+  Under the counts is the command for the lane now,
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
   `land` or `reset` command: commit the change first. A new file alone does not stop them. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
