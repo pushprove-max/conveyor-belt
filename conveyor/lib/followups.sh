@@ -475,26 +475,7 @@ SEENRX='proof:.*\b(seen|observed)\b[^.]*\b(logs?|records?)\b'
 LISTKINDS='["self-heals", "cleanup", "already guarded", "docs drift"]'
 healsfile() { if [ "$1" = 'docs drift' ]; then printf '%s\n' "$DOCSDRIFT"; else printf '%s\n' "$SELFHEALS"; fi; } # <kind>: its list
 healways() { jq -ce '[.properties.decisions.items.anyOf[].properties.heal.enum // empty | .[]] | unique | select(length > 0)' "$CODE/schema/judge.schema.json" 2>/dev/null; } # the ways of healing the judge may name for a self-heals finding (its heal), as a JSON list: heal's enum in schema/judge.schema.json; fails when it cannot be read
-# Whether <reason> names, as file:line, a line of <worktree> that holds text: the check an already-guarded finding names
-# as the one that stops its outcome. A path that leaves the worktree (a leading / or a .. part) names none. An
-# already-guarded ruling whose reason names no such line is harm (guardless()).
-guardat() { # <worktree> <reason>
-  local w f l
-  while IFS= read -r w; do
-    f=${w%:*} l=$((10#${w##*:})) f=${f#./}
-    [[ $f != /* && /$f/ != */../* && $l -ge 1 ]] && [ -f "$1/$f" ] && sed -n "${l}p" "$1/$f" 2>/dev/null | grep -q '[^[:space:]]' && return 0
-  done < <(grep -oE '[A-Za-z0-9_./-]+:[0-9]{1,9}' <<<"$2")
-  return 1
-}
-# The rulings read from stdin, "<n>\t<reason>" a line, of already-guarded findings: prints the JSON list of the n whose
-# reason names no guard found in <worktree> (guardat()). judged() (lib/review.sh) and healsjudge() (lib/heals.sh) rule them harm.
-guardless() { # <worktree>
-  local n r
-  while IFS=$'\t' read -r n r; do guardat "$1" "$r" || printf '%s\n' "$n"; done | jq -cs 'map(tonumber? // empty)'
-}
-# The reason a guardless already-guarded ruling gets added, as it becomes harm.
-# shellcheck disable=SC2034 # read by guardsaid() (lib/review.sh) and healsjudge() (lib/heals.sh)
-GUARDLESS=' (it names no check found at a file:line of the code that stops the outcome, so it is harm)'
+. "$HERE/lib/guardat.sh" || exit 1
 # A finding sorted as self-heals, cleanup or already guarded goes to the self-heals list (SELFHEALS, lib/paths.sh), and
 # one sorted as docs drift to the docs list (DOCSDRIFT), in place of a follow-up or a fix round, once: its id names the
 # card and the finding (h for the self-heals list, d for the docs list), and the same one written again adds no line:
@@ -603,7 +584,7 @@ declinedbuild() { # <id>
 }
 # "Dismiss" and "Dismiss all shown" on the Board's Declined panel: each line named is marked dismissed, {time, by: who
 # dismissed it, "the host" unless --by names them}, and leaves the panel (snapshot: declined). It stays in the list:
-# the reviewer is still told not to raise it when its kind is one donotraise() lists, and the panel's "Show every
+# the reviewer is still told not to raise it when its kind and scope match donotraise(), and the panel's "Show every
 # line" shows it. A line dismissed
 # already keeps its first dismissal. An id the list does not have changes nothing (exit 2).
 declineddismiss() { # [--by <who>] <id>...
@@ -622,17 +603,24 @@ declineddismiss() { # [--by <who>] <id>...
 }
 # What a review of a change is told not to raise, after its instructions: the project's stated limits (the section of
 # the checkout's README.md headed `## Accepted limits`, to the next heading of level one or two; its first 4000
-# characters) and the last 20 declined findings the owner has not asked to be built, each with its reason. Only a line
+# characters) and the last 20 declines in the card area or staged paths still unbuilt, each with its reason. Only a line
 # whose kind (declined(), the kind the judge wrote, JUDGE in review.sh) is `claim wrong`, `cannot happen` or `fixed` is
 # listed: a line of another kind or with no kind (every decline from before kinds were kept, and one by the code or
 # the owner) is not, so a finding raised again is judged again. A concrete wrong output of the change that one of these
 # lines would hide is still written, as a finding `[P<n>] LIMIT CONFLICT: <line> | <input> -> <output>` the judge rules
 # on (judged(), review.sh), keyed on its own input and output, not the listed line (findings(), donewhen.sh).
 # Nothing when the project has neither.
-donotraise() {
+donotraise() { # <worktree> <card issue json>
   local lim dec
   lim=$(awk '/^##? / { on = ($0 ~ /^## +Accepted limits[[:space:]]*$/); next } on' "$MAIN/README.md" 2>/dev/null | sed '/[^[:space:]]/,$!d' | head -c 4000)
-  dec=$(stdb ask lines declined 2>/dev/null | jq -r 'select(.built == null and (.kind | IN("claim wrong", "cannot happen", "fixed"))) | "- \(.why) (the finding: \(.finding[0:300]))"' 2>/dev/null | tail -n 20)
+  dec=$(stdb ask lines declined 2>/dev/null | jq -rn --argjson m "$(areamap)" --arg c "${CARDS:-}" --arg p "$AREA" --argjson issue "$2" \
+    --rawfile paths <(git -C "$1" diff --cached --no-renames --name-only -z) "$AREAJQ"'
+    ($paths | split("\u0000")) as $files
+    | [$issue.labels[]?.name | strings | select(startswith($p))] as $areas
+    | inputs | objects | select(.built == null and (.kind | IN("claim wrong", "cannot happen", "fixed")))
+    | (.finding | strings | fileof($m; $c)) as $file
+    | select(($file | IN($files[])) or ((.area // ($file | areaof($m))) | IN($areas[])))
+    | "- \(.why) (the finding: \(.finding[0:300]))"' 2>/dev/null | tail -n 20)
   [ -n "$lim$dec" ] || return 0
   printf '\n\n# Do not raise these\nA problem named here is no finding and is not written on any line of the review, except as the next sentence says.'
   printf '\nA problem named here is still reported when this change gives a concrete wrong output because of it, as a finding of its level written `[P0|P1|P2|P3] LIMIT CONFLICT: <the listed line> | <the input> -> <the wrong output>`.'

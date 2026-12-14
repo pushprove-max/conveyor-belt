@@ -1,4 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
+
+# Give both the sort on main and the review worktree a real guard at a.txt:1.
+hguard() {
+  echo 'if busy; then exit 1; fi' > "$R/a.txt" && git -C "$R" commit -qm guard -- a.txt || fail "could not set up the guard"
+}
 # Case helpers from heals.test.sh that other case files use too: each file that uses one sources this file.
 
 # An open issue <n> of area:engine with <title> and <body>, as gh lists it.

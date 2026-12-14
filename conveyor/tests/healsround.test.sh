@@ -30,6 +30,7 @@ kinside() { # <kind> <the judge's reason>
   local f='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2' is l
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]"; l=$ST/selfheals.jsonl; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  [ "$1" != 'already guarded' ] || hguard
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' "F1 ACCEPT: $1: $2. Cost to every card: none" | tee "$STUB/judge.1" > "$STUB/judge.2"
   JUDGEISSUE=$is judgeone 8 "$STUB/review" fix

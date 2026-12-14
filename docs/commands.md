@@ -762,7 +762,7 @@ Declined findings:
   finding with another kind, the line takes the new kind and reason.
 - `declined build <id>` files one as an issue.
 - `declined dismiss [--by <who>] <id>...` hides lines from the Board's panel. The reviewer is still told not to raise
-  them when their kind allows that.
+  them when their kind allows that and they match the card's area or a file it changes.
 
 The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-self-heals)):
 

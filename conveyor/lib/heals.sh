@@ -579,7 +579,7 @@ healsheld() { # <the open issues json>
 # The judge's kind of each item with a finding (healsitems() in <folder>/items): its answer read into <folder>/rulings, {n, effect,
 # why} a line, one for each item it gave exactly one readable line; an item it gave none is harm (healsapply()). A
 # finding whose Proof says it was seen in real logs or records is harm whatever it said (SEENRX, lib/followups.sh), as
-# is an already-guarded one whose reason names no check found at a file:line of main (guardless(), lib/followups.sh).
+# is an already-guarded one whose reason names no check found at a file:line of main (guardless(), lib/guardat.sh).
 # Prints the judge's fields (judgecall(), lib/review.sh); fails, printing them with failed, when it gave no answer.
 healsjudge() { # <folder>
   local j x rc ACCT RACCT bad

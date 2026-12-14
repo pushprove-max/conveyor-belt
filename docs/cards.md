@@ -1181,8 +1181,9 @@ An entry that the judge gave no clear way keeps no `heal`. When the judge has an
 this again. When a call fails, the loop tries again one hour later, also after a restart.
 
 A finding whose Proof says that it was seen in real logs or records is `harm`, also when it heals itself. A finding
-with no kind is `harm`, so nothing is lost. An `already guarded` finding is `harm` when its reason names no
-`file:line`, or when that line is not in the code. A finding of a kind that the project always accepts is `harm`,
+with no kind is `harm`, so nothing is lost. For `already guarded`, the reason must name a line of code as
+`file:line`. A comment alone does not count. Conveyor looks for a check such as `if` or `return` on that line
+or one line above or below it. Without that evidence the finding is `harm`. A finding of a kind that the project always accepts is `harm`,
 whatever kind the judge gives it.
 
 - A `harm` finding gets its follow-up at once. On a follow-up card, a `harm` P2 or P3 goes to the self-heals list
@@ -1247,8 +1248,8 @@ finding on a later card (its Proof aside), or rules it `harm` because its Proof 
 the entry is then of that card, so the next batch card waits for it. An entry that leaves is kept, with the date and the reason
 `expired`. The Self-heals tab shows these entries under "Dropped entries", and the Rules tab sets the days. A finding that the judge sorts to the list again takes its entry back. An entry
 that a shut batch card gave back counts its days from that day, like any other. The docs list has no expiry.
-An entry that a landed card fixes on main leaves the list after that landing, of any effect. After a card lands, the loop
-checks each open entry whose finding names a file that the card changed. An entry stays when main still has the line its
+After a card lands, the loop leaves `harm` entries open. It checks each other open entry whose finding names a file
+that the card changed. An entry stays when main still has the line its
 Proof quotes. Otherwise the judge says whether main still has the problem. A fixed entry shows under "Dropped entries" as
 "fixed on main by" and the id of that card. An entry that a batch card holds is not checked, and the docs list is not checked.
 When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next loop turn.
@@ -1353,7 +1354,8 @@ says what a direct check cannot show. The reviewer raises a test with no such co
 finding when the test also breaks one of the fast test rules (see Build).
 
 A project lists what it knowingly lives with under the heading `## Accepted limits` in its own `README.md`. Every
-card's reviewer reads that section and does not raise what it lists. When a card's change gives a concrete wrong
+card's reviewer reads that section and does not raise what it lists. The reviewer also gets up to 20 recent declines
+in the card's area or on files the card changes. When a card's change gives a concrete wrong
 output that a listed limit or a declined finding would hide, the reviewer still reports it as a finding that
 starts with its level and `LIMIT CONFLICT:`, and the judge rules on it as on any finding.
 

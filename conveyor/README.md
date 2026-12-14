@@ -560,8 +560,9 @@ a step run again, a slot over its cap for a short time), text that the next poll
 with no wrong result. `cleanup`: the fix changes nothing that the code does. `already guarded`: another check, which
 the reason names as `file:line`, already stops the bad result. `docs drift`: a guide or README leaves out, or
 describes wrongly, what the code does correctly. A finding whose Proof says that it was seen in real logs or records
-is `harm`, and so is a finding with no kind, and an `already guarded` finding whose `file:line` is not a line of the
-code. The record line keeps the kind of each finding as `effect`. A `harm` finding is filed as a
+is `harm`, and so is a finding with no kind. For `already guarded`, the judge must cite a line of code.
+A comment alone does not count. If Conveyor finds no check on that line or either adjacent line, the finding is
+`harm`. The record line keeps the kind of each finding as `effect`. A `harm` finding is filed as a
 follow-up as before, and the follow-up's body names its kind and the judge's reason in a `Kind:` line.
 The judge keeps P0 and P1 findings of other kinds in the review. It also keeps findings of those kinds outside
 the change or with no location at the first review, or when the review history cannot be read.
@@ -612,7 +613,7 @@ An entry of the self-heals list that no batch card holds, and that nobody saw ag
 (`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire, and a parked `cleanup` entry (a follow-up kept on the list for a harm batch card) does not either. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
 The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at most once a minute, in its self-heals upkeep job.
-An open entry that a landed card fixes on main leaves the list after that landing, of any effect. After a landing, the loop checks each open entry whose
+After a landing, the loop leaves `harm` entries open. It checks each other open entry whose
 finding names a file that the card changed: the entry stays when main still has the line its Proof quotes, and else the judge says whether main still has
 the problem. A fixed entry moves to `healsdropped.jsonl` with the reason `fixed` and the id of the landed card. An entry that a batch card holds is not checked,
 and the docs list is not checked. A failed judge call stops the check for an hour.
@@ -3582,7 +3583,8 @@ settings and functions. The prompt does not name `rules/ste80.md`, and a review 
 
 Every review of a change is told what not to raise, under "Do not raise these" after its instructions: the project's
 stated limits (the section of the checkout's `README.md` headed `## Accepted limits`, its first 4000 characters) and
-the last 20 declined findings the owner has not asked to be built, each as its reason and the finding. Only a line
+the last 20 declined findings in the card's area or on files the card changes. Each comes with its reason.
+Conveyor leaves out findings the owner has asked to build. Only a line
 whose `kind` is `claim wrong`, `cannot happen` or `fixed` is on this list. A line of another kind, or with no kind, is
 not, and a finding raised again from it is judged again. When the change gives a concrete wrong output that a line
 of this list would hide, the reviewer still reports it, as a finding of its level written

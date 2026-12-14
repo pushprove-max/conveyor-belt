@@ -40,6 +40,7 @@ t_kindsjudge() {
   local drift='[P3] b.txt:1 the guide omits the docs list. Proof: a.txt:2' is
   is=$(hissue 7 "[P2] a.txt:1 a follow-up" "$(fubody '[P2] a.txt:1 a follow-up')" conveyor-followup bug P2 area:engine)
   judging "[$is]"
+  hguard
   printf '%s\n' "$clean" "$guard" "$noguard" "$farguard" "$drift" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: cleanup: the name changes nothing the code does. Cost to every card: none' \
     'F2 ACCEPT: already guarded: the check at a.txt:1 stops the outcome. Cost to every card: none' \
@@ -204,6 +205,7 @@ t_insideunguarded() { kblock 'F2 ACCEPT: already guarded: it cannot happen twice
 t_kindssort() {
   local ids
   judging '[]'; rm -f "$ST/healssort.jsonl"
+  hguard
   fx_in 'for x in "board [P3] a.txt:1 a stale comment. Proof: a.txt:1" "engine [P3] a.txt:1 the guide omits it. Proof: a.txt:1" "engine [P2] a.txt:1 no second check. Proof: a.txt:1" "engine [P2] a.txt:1 no lock check. Proof: a.txt:1"; do
       f=${x#* }; tcadd "" "$f" "$(fubody "$f")" "" "Review follow-up of #3" "[\"conveyor-followup\",\"bug\",\"area:${x%% *}\"]" 3 || exit 1; done'
   [ "$RC" = 0 ] || fail "the queued follow-up cards could not be made: $(cat "$T/$CASE/run.out")"

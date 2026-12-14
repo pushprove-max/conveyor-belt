@@ -114,7 +114,7 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW]
   # A review of a change (its instructions begin with REVIEW, or REVIEWOFF, or FIXREVIEW for the review of a fix
   # alone) is told what not to raise, and gets the security check when its staged change touches a trust boundary
   # (trustreview(), lib/trust.sh); the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks, and is not.
-  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise); }
+  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise "$1" "${issue:-null}"); }
   if [ "$agent" = claude ]; then t=$(apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort")
   elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
   else
@@ -424,7 +424,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # is. The reason starts with `harm:`, `self-heals:`, `cleanup:`, `already guarded:` or `docs drift:`; a reason with
 # none leaves effect out, and such a finding is harm, so nothing is lost. A finding of another kind than harm whose
 # Proof says it was seen in real logs or records is harm (SEENRX, lib/followups.sh), its reason saying so; so is an
-# already-guarded one whose reason names no check found at a file:line of the worktree (guardless(), lib/followups.sh).
+# already-guarded one whose reason names no check found at a file:line of the worktree (guardless(), lib/guardat.sh).
 # Only P2 and P3 can go to a list during Judge, and on the first review only inside the change.
 # A finding of a kind kept off the belt (LISTKINDS) outside the change, and on a follow-up card (its issue's body has
 # a "Follow-up depth: N" line, N 1 or more: followups()) an accepted one, is written to its list (healsadd(),
@@ -656,7 +656,7 @@ fixedbefore() { # <worktree>
     | if length == 0 then empty else "# The findings the last fix round was told to fix", .[], "" end' "$1.rounds/findings.jsonl" 2>/dev/null
 }
 # The judge's already-guarded rulings in <worktree>.judge.said whose reason names no check found at a file:line of the
-# worktree (guardless(), lib/followups.sh) become harm: the reason says so, and the finding goes to no list. Fails
+# worktree (guardless(), lib/guardat.sh) become harm: the reason says so, and the finding goes to no list. Fails
 # only when the file cannot be read or written again.
 guardsaid() { # <worktree>
   local bad
