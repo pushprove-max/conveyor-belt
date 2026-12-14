@@ -278,8 +278,8 @@
     const standing = [];
     if (Array.isArray(a?.standing)) {
       const enabled = new Set(a.standing);
-      for (const kind of enabled) if (!rules.has(kind)) rules.set(kind, names.get(kind) ?? kind);
-      for (const [kind, label] of rules) standing.push({ label, on: enabled.has(kind) });
+      for (const [kind, label] of rules) standing.push({ kind, label, on: enabled.has(kind) });
+      for (const kind of enabled) if (!rules.has(kind)) standing.push({ label: names.get(kind) ?? kind, on: true });
     }
     const recent = Array.isArray(a?.recentRulings) ? a.recentRulings : [];
     const today = recent.filter((r) => day && r.source === 'standing' && (r.time ?? r.utc)?.startsWith(day));

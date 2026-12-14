@@ -389,11 +389,7 @@
         const [view, viewRead] = repo === S.d.repo ? [S.d, S.read] : sentFrom ? [sentFrom.d, sentFrom.read] : [null, null];
         if (action === 'prices' && view) S.priceSaved.set(repo, { repo, for: view.prices, at: res.at, over: applied(pricesShown(view, viewRead), list(args)) });
         // A standing kind saved shows at once too, as long.
-        if (action === 'standing' && view) {
-          const [k, o] = list(args);
-          S.standingSaved.set(repo, { repo, for: view.standing, at: res.at,
-            over: list(standingShown(view, viewRead)).filter((x) => x !== k).concat(o === 'on' ? [k] : []) });
-        }
+        if (action === 'standing' && view) saveStanding(view, viewRead, list(args), res.at);
         // A seat's pick list saved shows at once too, as long (`pick models`: set or clear one seat's; each model's
         // word is <model>[=<min>-<max>], either bound empty for none).
         if (action === 'pick-models' && view) {
@@ -803,6 +799,21 @@
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
     presetsPanel, presetHeard, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 
+  function saveStanding(view, read, [kind, value], at) {
+    const over = list(standingShown(view, read)).filter((x) => x !== kind);
+    if (value === 'on') over.push(kind);
+    S.standingSaved.set(view.repo, { repo: view.repo, for: view.standing, at, over });
+  }
+  window.DASH_APP.part('drawer-standing', ({ ctx, board, standing }) => {
+    const view = { repo: board?.repo, standing }, read = readOf(board, ctx);
+    return {
+      standing: standingShown(view, read),
+      save(args, at) {
+        saveStanding(view, read, args, at);
+        if (S.d?.repo === view.repo) draw();
+      },
+    };
+  });
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js).
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
   function bareOf(d) {

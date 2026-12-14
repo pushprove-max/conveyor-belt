@@ -759,6 +759,8 @@ The dock and its push and dependency cards use the Board's light or dark theme.
 Choose **Autopilot** to see today's count, recent actions, standing rules and locked guardrails.
 Under **Handled Today Without Asking**, choose **Undo** to reverse a hold or release on one issue.
 When the change succeeds, that button reads **Undone** until you reload the page.
+Under **Standing-Yes Rules**, select or clear a checkbox to change a rule. If the change fails,
+the checkbox returns to its previous setting. You cannot change a guardrail marked **Locked**.
 The drawer also shows the last 20 rulings. **Always do this** opens the same drawer when you save a rule.
 Choose **Close**, press **Escape** or click outside the drawer to close it.
 For a failed push, choose **Push now** or merge the open landing pull request.

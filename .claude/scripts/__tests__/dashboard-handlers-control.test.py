@@ -10,6 +10,16 @@ import dashboard_handlers as h
 
 
 class ForemanControls(unittest.TestCase):
+    def test_unlogged_standing_save_still_dates_the_change_for_stale_snapshots(self):
+        h.fresh()
+        h.control_setup()
+        _, jar = h.login()
+        with patch.object(h.ds, 'log_ruling', side_effect=OSError):
+            reply = h.ctl(h.act('standing', 'review-retry', 'off'), jar)
+        self.assertEqual(reply.status, 500, reply)
+        self.assertTrue(reply.body.strip().endswith(b'ruling NOT logged'))
+        self.assertGreater(int(reply.headers['X-Answered-At']), 0)
+
     @patch.dict(os.environ)
     def test_recovery_reaches_the_host_with_intact_arguments_and_logs_each_action(self):
         h.fresh()

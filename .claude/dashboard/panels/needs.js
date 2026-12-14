@@ -48,7 +48,7 @@ const farDepsOf = (d) => (d.cards && Array.isArray(d.cards.farDeps) ? d.cards.fa
 // A reply of POST /control or /answer, read as {ok, status, said, taken}: said is the host's answer, trimmed; a reply whose body cannot be read is
 // still its answer (its status says what happened). taken: the host did the action or recorded the answer, a 2xx, or a 5xx that
 // ends "ruling NOT logged" (dashboard_server_handler.py: done, then its ruling log write failed). Any other 5xx may have done nothing.
-const saidOf = (r) => r.text().then((t) => String(t).trim(), () => '').then((t) => ({ ok: r.ok, status: r.status, said: t || `the build machine answered ${r.status}`,
+const saidOf = (r) => r.text().then((t) => String(t).trim(), () => '').then((t) => ({ ok: r.ok, status: r.status, at: window.DASH_APP.answeredAt(r), said: t || `the build machine answered ${r.status}`,
   taken: r.ok || (r.status >= 500 && /ruling NOT logged$/.test(t)) }));
 // POST /control <body>, read by saidOf.
 const controlSaid = (ctx, body) => ctx.post('control', body).then(saidOf,
