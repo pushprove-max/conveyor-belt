@@ -122,6 +122,31 @@ test('Save draft keeps both edits on an uncovered control and shows the revision
   assert.match($(w, '#plan-bar').textContent, /Draft saved · rev 4/);
 });
 
+for (const source of ['log', 'list', 'error']) {
+  test(`Plan removes the stale draft launch banner on completion and keeps errors (${source})`, async () => {
+    const plan = { ...PLAN, batch: null };
+    const w = await page(plan);
+    const bar = () => $(w, '#plan-bar').textContent;
+    w.editReply = { status: 202, text: JSON.stringify({ plan: ID, run: 2 }) };
+    $(w, '#plan-rv-draft').click();
+    let state = 'running';
+    w.plansReply = () => ({ ok: true, json: async () => [w.planPosts.length ? { ...plan, run: 2, state } : plan] });
+    $(w, '#plan-confirm').click();
+    await settle();
+    assert.ok(bar().includes(`Started the draft of the issues of plan ${ID}, run 2.`));
+    if (source === 'list') state = 'done';
+    else if (source === 'log') w.logReply = { events: [{ run: 2, kind: 'end', state: 'done' }], cursor: 1 };
+    else {
+      state = 'stopped';
+      w.logReply = { events: [{ run: 2, kind: 'end', state, reason: 'Cancelled' }], cursor: 1 };
+    }
+    advance(w, 2000);
+    await settle();
+    assert.doesNotMatch(bar(), /Started the draft/);
+    if (source === 'error') assert.match(bar(), /The run ended stopped: Cancelled/);
+  });
+}
+
 test('Plan lets a picked plan without a batch draft issues after confirmation', async () => {
   const w = await page({ ...PLAN, batch: null });
   assert.match($(w, '.plan-doc h2:last-of-type + p').textContent, /No draft yet.*Draft Plan & Issues/);

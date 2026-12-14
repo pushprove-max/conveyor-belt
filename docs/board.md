@@ -904,6 +904,7 @@ Once your choices are saved, **View Plan →** starts the first draft if the pla
 To draft by hand, open the **Plan** tab directly and click **Draft Plan & Issues** at the top.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
 For a manual draft, check the cost and confirm. The draft shows your attached screenshots, settled decisions and numbered tasks.
+The start message disappears when the run ends. If the run fails, the Board shows the error.
 **Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
 to replace the issue body with the decisions and draft.

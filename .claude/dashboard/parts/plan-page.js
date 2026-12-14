@@ -217,8 +217,11 @@
         }
         openTaken(dr, a, j, sent, status);
         if (a.act === 'start') redraw(repo);
-        if (run) followTaken(repo, dr, a, j);
-        dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: run ? `${SAID[a.act]} plan ${j.plan}, run ${j.run}.` : t || 'Done.' };
+        if (run) {
+          followTaken(repo, dr, a, j);
+          dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
+            forRun: { id: j.plan, run: j.run } };
+        } else tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
       }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
       .finally(async () => {
         dr.filingPending = false;
@@ -311,6 +314,7 @@
     const dr = draftOf(repo), reading = () => dr.live === live, stop = (text) => {
       if (dr.live === live) dr.live = null;
       if (text) say(repo, 'error', text, live.id);
+      else if (dr.note?.forRun?.id === live.id && dr.note.forRun.run === live.run) dr.note = null;
       redraw(repo);
       // The last answer can reach the log before the list shows a new revision.
       if (dr.talk[live.id]) dr.talk[live.id].at = null;
@@ -594,6 +598,9 @@
     return right;
   }
   function dropStaleArm(dr, r) {
+    const launch = dr.note?.forRun;
+    const p = launch && CT().planInView(r.list, launch.id);
+    if (p && p.state !== 'running' && (Number.isInteger(p.run) ? p.run : 0) >= launch.run) dr.note = null;
     // A drop says why before the bar's answer, never in its place: that answer (a preflight's refusal, say) may show
     // nowhere else on the page.
     const drop = (text) => { dr.note = dr.note ? { ...dr.note, text: `${text} ${dr.note.text}` } : { word: 'not armed', tone: 'warn', text }; dr.armed = null; };
