@@ -11,6 +11,17 @@ for (const file of ['app-text', 'app-followups', 'app-split', 'units-data']) {
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/' + file + '.js', import.meta.url), 'utf8'), window);
 }
 
+test('Pulse distinguishes split parts without numbering unrelated cards or invalid positions', () => {
+  const { id } = window.UNITS;
+  const name = 'Split part of #3409', part = { n: 2, of: 4 };
+  assert.equal(id({ issue: 0, name, part }), 'Split part of #3409 (2 of 4)');
+  assert.equal(id({ issue: 7, name, part }), '#7');
+  assert.equal(id({ name: 'Split part of #0', part }), 'Split part of #0');
+  for (const bad of [undefined, { n: 0, of: 4 }, { n: 5, of: 4 }, { n: 1.5, of: 4 }, { n: 2, of: '4' }]) {
+    assert.equal(id({ name, part: bad }), name);
+  }
+});
+
 test('card ages use Board units and missing times do not show NaN', () => {
   const building = [{ pickedAt: new Date(Date.now() - 300000).toISOString() }, {}];
   const { belt } = window.UNITS.read({ board: { data: { repo: 'one', building } } });

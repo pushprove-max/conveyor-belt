@@ -1,5 +1,9 @@
 Always:
 - The smallest change that fully solves the issue. No feature, abstraction or option the issue does not ask for; do add the checks and error handling the changed code needs to be correct.
+- Simplify a guard before adding defenses around it. Avoid layers of recovery state machines, quarantines or tests of the tests.
+- Validate untrusted input at entry. Check each invariant once, then trust it in private helpers where the caller enforces it. Keep worktree and sandbox path guards and authentication and authorization checks.
+- Never hide a defect. Do not swallow errors, default invalid or missing required values, silently strip or repair fields, or roll back effects already dispatched. Report the error or retry only with an idempotency key.
+- Change unreleased internal formats directly. Omit compatibility shims unless the issue names a live consumer or stored data you must still support.
 - Before you end, read `git diff HEAD` and new files (`git status -suall`) as the reviewer will. Check these six; fix what you find.
   1. Odd data: each input the change reads, cuts or converts gives a right result when it is empty, missing, stale or has two or more items. Add a test for one of these only where it can give a wrong result in use, not one test for each kind.
   2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment. A test that only repeats a constant or a default value tests nothing.

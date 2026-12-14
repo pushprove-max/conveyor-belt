@@ -210,6 +210,7 @@ test('/pulse keeps open details live and long rows reachable across project pane
       pluginBugs: 2, pluginNotes: [{ text: 'Check `one.js`' }, { text: 'Second note' }] });
     machine.projects.push({ repo: 'widgetshop', mode: 'pause', used: 1, cap: 4 });
     const card = p.belt.data.cards[0];
+    Object.assign(card, { issue: 0, name: 'Split part of #3409', part: { n: 2, of: 4 } });
     card.live = { action: 'Read: first.js' };
     const landed = p.landed.data;
     landed.byRepo = { sample: { count: 9 } };
@@ -255,7 +256,11 @@ test('/pulse keeps open details live and long rows reachable across project pane
     assert.match($('#machine').textContent, /pid 456.*belt watcher · down/);
     const command = 'a'.repeat(500) + '.js';
     card.live.action = 'Read: ' + command;
+    // The Build Matrix must drop a stale split position when the next snapshot omits it.
+    assert.equal($('.mx-row .ident').textContent, 'Split part of #3409 (2 of 4)');
+    delete card.part;
     update('belt');
+    assert.equal($('.mx-row .ident').textContent, 'Split part of #3409');
     assert.ok($('.mx-detail').textContent.includes(command));
     assert.ok([...doc.querySelectorAll('.row')].some(r => r.textContent.includes(command)));
     board.queue[0].title = 'New pick';
