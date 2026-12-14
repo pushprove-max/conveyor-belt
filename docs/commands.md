@@ -49,7 +49,9 @@
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
   has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for
-  your yes. It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
+  your yes. `control now` also refuses an issue that names a missing mockup. Store the file with
+  `conveyor.sh mockup <issue> <file>` and try again.
+  It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
   second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
 - `conveyor.sh control now <card id>` does the same for a card with no GitHub issue, such as a review follow-up. Name

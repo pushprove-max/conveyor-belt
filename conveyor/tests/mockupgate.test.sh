@@ -12,6 +12,11 @@ t_mockupgate() {
     <(issue 7 2026-01-01) <(issue 8 2026-01-01) <(issue 9 2026-01-01))"
   loop control hold 7 8 9 >/dev/null || fail "could not hold the batch"
   before=$(cat "$ST/control.json")
+  # Start now used to drop #8 from held and queue it without its mockup.
+  err=$(loop control now 8 2>&1) || rc=$?
+  [[ $rc == 2 && $err == *"conveyor.sh mockup 8 <file>"* ]] || fail "now 8 exited $rc: $err"
+  [ "$before" = "$(cat "$ST/control.json")" ] || fail "refused now changed control"
+  rc=0
   err=$(loop control release 7 8 2>&1) || rc=$?
   [[ $rc == 2 && $err == *"conveyor.sh mockup 8 <file>"* ]] || fail "release 7 8 exited $rc: $err"
   [ "$before" = "$(cat "$ST/control.json")" ] || fail "refused release changed control"

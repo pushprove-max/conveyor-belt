@@ -2032,7 +2032,7 @@ control() { # [action [arguments]]
         [ -z "$um" ] || declare -F umbrellaparts >/dev/null \
           || { echo "conveyor: the release of an umbrella needs umbrellaparts() (lib/testcardact.sh), which this command did not load; nothing changed" >&2; return 1; }
       elif [ -z "${CONVEYOR_RELEASEBY:-}" ]; then splitrefuse "$c" "$@" || return; fi
-      if [ "$a" = release ] && [ "$nomockup" = 0 ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
+      if [ "$nomockup" = 0 ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
         releasemockups "$@" || return
       fi
       f='.held -= ($v | map(tonumber)) | .startSeen = (.startSeen + ($v | map(tonumber)) | unique)'
@@ -2867,7 +2867,7 @@ releasemockups() { # <issue>...
   . "$HERE/lib/mockup.sh" || return 1
   for n; do
     body=$(ghissue "$n" | jq -er '.body | strings') || {
-      echo "conveyor: cannot read the body of #$n to check its mockup. Try conveyor.sh control release $n again." >&2
+      echo "conveyor: cannot read the body of #$n to check its mockup. Try the command again." >&2
       return 1
     }
     if mockupmissing "$n" "$body" >&2; then return 2
