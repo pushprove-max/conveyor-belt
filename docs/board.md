@@ -808,7 +808,8 @@ The bar disappears when no safe actions remain.
 
 - Under **Handled Today Without Asking**, choose **Undo** to reverse a hold or release on one issue.
   When the change succeeds, that button reads **Undone** until you reload the page.
-- Under **Standing-Yes Rules**, select or clear a checkbox to change a rule. If the change fails,
+- Under **Standing-Yes Rules**, each rule explains what the Foreman or Conveyor can do without asking.
+  Select or clear its checkbox to turn it on or off for the selected project. If the change fails,
   the checkbox returns to its previous setting.
 - Under **Always Ask Me Keywords**, enter a word or phrase and choose **Add**.
   Choose **×** on a keyword to remove it from the project pack's `auto.reserved` list.

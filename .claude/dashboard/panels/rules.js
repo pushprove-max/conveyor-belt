@@ -81,13 +81,18 @@
   const DEPENDS_MAX = 20; // the issues one depends takes (dashboard_server.py)
   // The standing kinds of routine yes (the pack's auto.standing, conveyor/lib/standing.sh): key, name, what it does.
   const STANDING = [
-    ['asked-fix', 'Requested fix','the Foreman files the fix you ask for and queues it at once'],
-    ['review-followup', 'Review follow-up', 'a follow-up that only finishes or corrects a card you approved is queued'],
-    ['release-check', 'Release check', 'a failed check in a release you asked for gets its fix cards, with the cards of failed test files bundled by area, then the release goes on'],
-    ['fixed-block', 'Fixed block', 'a card blocked by a cause that a landed fix removed waits on that fix and is tried again'],
+    ['asked-fix', 'Requested fix', 'The Foreman files the fix you ask for and queues it at once.'],
+    ['review-followup', 'Review follow-up', 'The Foreman queues a follow-up if it only finishes or corrects a card you approved.'],
+    ['release-check', 'Release check', 'The Foreman files fix cards for a failed check in a release you asked for. It groups failed test files by area, then continues the release.'],
+    ['fixed-block', 'Fixed block', 'A card blocked by a cause that a landed fix removed waits on that fix and is tried again.'],
     ['review-retry', 'Auto-retry review findings', 'Land cards and turn review findings into follow-ups instead of blocking. Retry older review-blocked cards once without waking the Foreman.'],
   ];
-  window.DASH_APP.part('standing-names', () => new Map(STANDING));
+  const DRAWER_STANDING = [
+    ...STANDING,
+    ['first-test-retry', 'Retry failed tests', 'The first time tests block a card, the Foreman retries it once.'],
+    ['shut-on-main', 'Close cards already on main', 'The Foreman closes a card when its change is already on main.'],
+    ['push-retry', 'Retry a failed push', 'If a push fails and a retry is safe, the Foreman retries once per commit.'],
+  ];
   // The name and what it does of each rule the Rules tab and the Presets editor both show in full, by its row's data-rule: the one source of both.
   const ROWCOPY = { 'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from your allowed lists. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'A card gets at most this many reviews: a choice, or any whole number from 1 to 50 in Custom. Default 3.'], reviewsmin: ['Least reviews per card', 'A card with findings gets at least this many reviews: until then, minor findings do not end the reviews, and the card fixes them and is reviewed again. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On: once the card has had Least reviews per card, a review that finds only P2 or P3 problems ends the reviews. The card lands, and each finding becomes a follow-up card. Off: the card fixes them in the same card and is reviewed again, up to the most reviews.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."],
     batchsize: ['Batch card size', 'The most entries one batch card of the Self-heals list holds.'],
@@ -808,6 +813,7 @@
     const view = { repo: board?.repo, standing }, read = readOf(board, ctx);
     return {
       standing: standingShown(view, read),
+      kinds: DRAWER_STANDING,
       showSaved: (saved, value) => savedShown(saved, value, view, read),
       save(args, at) {
         saveStanding(view, read, args, at);

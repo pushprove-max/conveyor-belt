@@ -273,18 +273,11 @@
     if (op === 'remove') return terms.filter(t => t !== term);
     return terms.some(t => t.trim().toLowerCase() === word.toLowerCase()) ? terms : [...terms, word];
   }
-  function autopilotLog(a, day, names) {
-    const rules = new Map([
-      ['review-retry', 'Retry transient review format blocks'],
-      ['review-followup', 'Release follow-ups of approved cards'],
-      ['first-test-retry', 'Auto-retry 1st own-test block with scope note'],
-      ['shut-on-main', 'Shut land-branch cards already on main'],
-    ]);
+  function autopilotLog(a, day, kinds) {
     const standing = [];
     if (Array.isArray(a?.standing)) {
       const enabled = new Set(a.standing);
-      for (const [kind, label] of rules) standing.push({ kind, label, on: enabled.has(kind) });
-      for (const kind of enabled) if (!rules.has(kind)) standing.push({ label: names.get(kind) ?? kind, on: true });
+      for (const [kind, label, description] of kinds) standing.push({ kind, label, description, on: enabled.has(kind) });
     }
     const recent = Array.isArray(a?.recentRulings) ? a.recentRulings : [];
     const today = recent.filter((r) => day && r.source === 'standing' && (r.time ?? r.utc)?.startsWith(day));

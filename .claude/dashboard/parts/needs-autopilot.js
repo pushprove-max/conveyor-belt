@@ -121,7 +121,7 @@
     const rules = window.DASH_APP.use('drawer-standing', { ctx, board, standing: data?.standing });
     if (Array.isArray(data?.standing)) data = { ...data, standing: rules.standing };
     // Landed today carries the build machine's day, which can differ from the browser's.
-    const log = window.CT_SHELL.autopilotLog(data, window.DASH_APP.partData('landed')?.day, window.DASH_APP.use('standing-names'));
+    const log = window.CT_SHELL.autopilotLog(data, window.DASH_APP.partData('landed')?.day, rules.kinds);
     const body = drawer.querySelector('.sheet-body');
     const draft = body.querySelector('.keywords input');
     const typing = draft === document.activeElement;
@@ -134,12 +134,16 @@
         const row = h('div', 'drow');
         row.append(ctx.text.fill(h('span'), text, null, new Set(), 'why'), ...end);
         el.append(row);
+        return row.firstChild;
       };
     }
     const handled = section(`Handled Today Without Asking (${log.count})`);
     for (const r of log.today) handled(r.answer, ...undo(ctx, repo, r));
     const rule = section('Standing-Yes Rules');
-    for (const r of log.standing) rule(r.label, ...standing(ctx, repo, r, rules.save));
+    for (const r of log.standing) {
+      const text = rule(r.description, ...standing(ctx, repo, r, rules.save));
+      text.prepend(h('strong', null, r.label), h('br'));
+    }
     section('Always Ask Me Keywords', keywords(ctx, repo, log.reserved, rules, draft));
     if (typing && draft.isConnected) ctx.focusQuiet(draft);
     const recent = section('Recent Rulings Memory (rulings.jsonl)');

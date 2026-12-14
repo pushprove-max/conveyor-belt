@@ -40,7 +40,7 @@ test('Undo sends the selected ruling once and marks only that row after success 
 
 test('Standing rules keep applied saves across stale refreshes and log errors, but roll back a refusal', async () => {
   const d = full(), part = d.panels.needs;
-  part.data.autopilot = { standing: ['review-retry', 'first-test-retry'] };
+  part.data.autopilot = { standing: ['review-retry', 'first-test-retry', 'asked-fix', 'fixed-block'] };
   d.panels.rules.data.standing = part.data.autopilot.standing;
   const w = live({ open: ['needs'], query: '?tab=rules&group=automation&dock=open' }, d);
   const at = Date.parse(d.updatedAt) + 1000;
@@ -57,12 +57,19 @@ test('Standing rules keep applied saves across stale refreshes and log errors, b
   $(w, '#btn-autopilot-drawer').click();
   const box = (label) => $(w, `#needs-autopilot input[aria-label="${label}"]`);
   const post = (kind, value) => ({ url: 'control', body: { action: 'standing', args: [kind, value], repo: 'sample' } });
-  for (const [label, kind, value] of [
-    ['Retry transient review format blocks', 'review-retry', 'off'],
-    ['Release follow-ups of approved cards', 'review-followup', 'on'],
-    ['Auto-retry 1st own-test block with scope note', 'first-test-retry', 'off'],
-    ['Shut land-branch cards already on main', 'shut-on-main', 'on'],
+  // Missing kinds left enabled rules greyed out and hid them entirely once switched off.
+  for (const [label, kind, value, description] of [
+    ['Requested fix', 'asked-fix', 'off', /files the fix you ask for/],
+    ['Release check', 'release-check', 'on', /failed check in a release/],
+    ['Fixed block', 'fixed-block', 'off', /landed fix/],
+    ['Auto-retry review findings', 'review-retry', 'off', /review findings into follow-ups/],
+    ['Review follow-up', 'review-followup', 'on', /card you approved/],
+    ['Retry failed tests', 'first-test-retry', 'off', /first time tests block/],
+    ['Close cards already on main', 'shut-on-main', 'on', /change is already on main/],
+    ['Retry a failed push', 'push-retry', 'on', /once per commit/],
   ]) {
+    assert.equal(box(label).disabled, false, kind);
+    assert.match(box(label).parentElement.textContent, description);
     assert.equal(box(label).checked, value === 'off');
     box(label).click();
     await settle();
@@ -70,10 +77,10 @@ test('Standing rules keep applied saves across stale refreshes and log errors, b
     refresh();
     assert.equal(box(label).checked, value === 'on');
   }
-  const followup = 'Release follow-ups of approved cards';
+  const followup = 'Review follow-up';
   const shown = () => $(w, '#panel-rules-body [data-rule="standing-review-followup"] [aria-pressed="true"]').textContent;
   assert.equal(shown(), 'On');
-  const label = 'Shut land-branch cards already on main';
+  const label = 'Close cards already on main';
   w.reply = { ok: false, status: 400, text: async () => 'Cannot change this rule' };
   box(label).click();
   refresh();
@@ -134,12 +141,8 @@ test('Autopilot dismisses both layers and refreshes an open drawer without keepi
   visible(true);
   const [handled, rules, guards, memory] = sections();
   assert.match(handled.textContent, /Without Asking \(2\).*Retried #418/);
-  const box = rules.querySelector('input:checked');
-  assert.equal(box.disabled, false);
-  assert.match(box.parentElement.textContent, /1st own-test/);
-  // Extra enabled rules must show the Rules tab's name instead of a raw key.
-  assert.equal(rules.querySelectorAll('input:checked')[1].parentElement.textContent, 'Requested fix');
-  assert.ok(rules.querySelectorAll('input:checked')[1].disabled);
+  assert.deepEqual([...rules.querySelectorAll('input:checked:enabled')].map(box => box.getAttribute('aria-label')),
+    ['Requested fix', 'Retry failed tests']);
   // Locked rows used to leave the owner no way to edit the pack.
   assert.doesNotMatch(guards.textContent, /Locked/);
   assert.match(guards.textContent, /Questions mentioning these topics always wait for you\./);
