@@ -8,6 +8,29 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+
+# Declining the only finding used to block immediately without asking again for the missing hold.
+t_dwpromoted() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$PREREVIEW"'issue="{\"body\":\"Done when: Link the page\"}"
+    REVIEW_PAUSE=0 vmode="" rv=$REVIEW pretold="" fixtree="" rounds=0
+    pretest() { :; }; prereview() { go=""; }; began() { :; }; warmon() { :; }; warmoff() { :; }
+    review() {
+      echo try >> "$o"; : > "$1.events"
+      printf "[P2] a.sh:1 D1 does not hold: link missing\nUSER-VISIBLE: no\nVERDICT: NO-GO\n" > "$1.review"
+      echo "{}"
+    }
+    judgeon() { echo "[]"; }
+    judgecall() { echo "F1 DECLINE: other: the page is linked" > "$1.judge"; echo "{}"; }
+    reviewlines() { jq -r .firstTry.reason <<<"$4" >> "$o"; }
+    cardreview'
+  allset
+  [ "$RC" = 0 ] && [ "$(grep -cx try "$T/$CASE/order")" = 2 ] \
+    && [ "$(grep -cF "missing DONE-WHEN: D1 holds" "$T/$CASE/order")" = 2 ] && grep -q "^block:" "$T/$CASE/order" \
+    || fail "expected one retry and a block naming D1 after two declines (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -353,7 +376,7 @@ t_prooflines() {
   judging "[$(issue 7 2026-01-01)]"
   printf '%s\n' '[P1] a.txt:1 wrong word. Proof: p. At a.txt:1: `one`' '[P1] a.txt:1 other. Proof: p. At a.txt:1: `two`' '[P1] a.txt:1 third. Proof: p' \
     'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
-  printf '%s\n' 'F1 DECLINE: claim wrong' 'F2 DECLINE: claim wrong' 'F3 DECLINE: claim wrong' > "$STUB/judge.1"
+  printf 'F%s DECLINE: claim wrong: the word is correct\n' 1 2 3 > "$STUB/judge.1"
   jpasses 1
   [ "$(st 'select(.step == "review") | .proofLines | tojson' | sed -n 1p)" = '{"match":1,"differs":1,"none":1}' ] \
     || fail "the first review's line does not count one finding of each proof line: $(st 'select(.step == "review") | .proofLines | tojson' | sed -n 1p)"

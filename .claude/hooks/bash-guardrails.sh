@@ -158,8 +158,20 @@ Instead: say in your report that serena is missing, and leave the marker alone."
   exit 2 ;;
 esac
 
-# Block node's test runner without the 4 GB heap cap (.claude/rules/tests.md,
-# Heap cap). Root cause of four WSL crashes on 2026-08-24: one uncapped
+heap_block() {
+  local root=${CLAUDE_PROJECT_DIR:-}
+  [ -n "$root" ] || root=$(guard_git rev-parse --show-toplevel) || root=.
+  if [ -f "$root/.claude/rules/tests.md" ]; then
+    echo "BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.
+Instead: npm run test:unit (or npm run test:guards, or npm run test:files -- <file>)." >&2
+  else
+    echo "BLOCKED: Use node --max-old-space-size=4096 --test <file> and remove any larger heap flag." >&2
+  fi
+  exit 2
+}
+
+# Block node's test runner without the 4 GB heap cap.
+# Root cause of four WSL crashes on 2026-08-24: one uncapped
 # `node --test` child grew at 1.45 GB/s to 29 GB and took the workstation.
 # `npm run test:*` carries the cap in the script itself, so it never matches
 # here -- only a bare `node`/`npx tsx` invocation does.
@@ -213,9 +225,7 @@ HEAP_FIX=''
     HEAP_FIX=$((${HEAP_FIX:-0} + 1)); continue
   fi
   if [ -z "$HEAPS" ] || [ -n "$(awk '$1 > 4096' <<<"$HEAPS")" ]; then
-    echo "BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.
-Instead: npm run test:unit (or npm run test:guards, or npm run test:files -- <file>)." >&2
-    exit 2
+    heap_block
   fi
 done < <(printf '%s\n' "$HEAP_CMD" | sed -e 's/&&/\n/g' -e 's/||/\n/g' -e 's/&/\n/g' -e 's/|/\n/g' -e 's/;/\n/g')
 # HEAP_SPOTS = the index just after each `node` word in $1 that a command could start with (at the start, or after a
@@ -251,9 +261,7 @@ if [ -n "${HEAP_FIX:-}" ]; then
   if [ -n "$HEAP_AT" ]; then
     CMD="${CMD:0:HEAP_AT} --max-old-space-size=4096${CMD:HEAP_AT}"
   else
-    echo "BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.
-Instead: npm run test:unit (or npm run test:guards, or npm run test:files -- <file>)." >&2
-    exit 2
+    heap_block
   fi
 fi
 

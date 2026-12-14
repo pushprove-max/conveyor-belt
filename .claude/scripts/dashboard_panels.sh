@@ -396,7 +396,8 @@ PANELS_JQ='
       | (.snap.needsYou.waiting[] | select($now == null or (.card | IN($now.waiting[].card))) | tag($r) | skips($r)),
         ($now.waiting // [] | .[] | select(.card | IN($r.snap.needsYou.waiting[].card) | not) | stopped($r) + {sentence}))) as $waiting
   | ($R // [] | map(. as $r | nowOf($r) as $now
-      | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card))) | tag($r) | skips($r)),
+      | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card)))
+         | if .push == true and $r.snap.health.landingPr.number then .landingPr = $r.snap.health.landingPr else . end | tag($r) | skips($r)),
         ($now.blocked // [] | .[] | select(.card | IN($r.snap.needsYou.blocked[].card) | not) | stopped($r) + {reason, tail: null}
           + (if has("waitsOn") and (.waitsOn | type | IN("string", "null")) then {waitsOn} else {} end)))) as $blocked
   | [$R // [] | .[] | select(nowOf(.) != null) | {repo, at: (.snap.snapshotAt // null), building: ((.snap.recordsNow.building | numbers) // 0)}] as $behind
@@ -458,7 +459,8 @@ PANELS_JQ='
         # the entries of each, read from the snapshot field the list names: a kind the page has no row of its own for
         # shows these.
         kinds: $kinds, entries: ($kinds | map(.from as $f | {key: .kind, value: ($R // [] | map(. as $r | .snap | (try getpath($f) catch null)
-          | (if type == "array" then .[] else . end) | objects | tag($r) | {repo, triage, url, card, issue, name: (.name // null), title, reason, since}))}) | from_entries),
+          | (if type == "array" then .[] else . end) | objects | tag($r)
+          | {repo, triage, url, card, issue, name: (.name // null), title, reason, since} + (if has("dependency") then {dependency, direct} else {} end)))}) | from_entries),
         decisions: $dec.decisions, decisionsError: $dec.error, retrying: $retrying,
         # The cards the host of each record gave back (the retried line of its stream): a blocked card among them waits for its turn,
         # but one a Hold gave back (held true), which waits for its release.

@@ -273,7 +273,7 @@ KIND = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,39}')  # a finding kind the judge
 CARD_SEATS = frozenset({'builder', 'reviewer', 'judge'})  # the seats one issue keeps of its own (`conveyor.sh control card`)
 KINDS_MAX = 20
 # The standing kinds of routine yes, as conveyor.sh's auto standing takes them (conveyor/lib/standing.sh).
-STANDING = frozenset({'asked-fix', 'review-followup', 'release-check', 'fixed-block', 'review-retry', 'shut-on-main', 'first-test-retry'})
+STANDING = frozenset({'asked-fix', 'review-followup', 'release-check', 'fixed-block', 'review-retry', 'shut-on-main', 'push-retry', 'first-test-retry'})
 # One limit of the rule Split large issues, as conveyor.sh's split-limits takes it: a whole number of 1 or more, or default.
 SPLIT_LIMIT = re.compile(r'(doneWhen|files|areas|chars)=(default|[1-9][0-9]{0,8})')
 # An area rule is the pack's area prefix and a name: any label here; conveyor.sh checks the prefix.

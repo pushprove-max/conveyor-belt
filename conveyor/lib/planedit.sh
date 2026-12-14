@@ -20,7 +20,7 @@ planupdateissue() {
 
 # Bound and decode before locking. jq alone replaces invalid UTF-8 with U+FFFD.
 planedit() {
-  local input top
+  local input
   [[ $2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$ && $4 = - ]] || { plandie "Use plan edit $1 --rev <planRev> -."; return; }
   input=$(python3 -c '
 import json, sys
@@ -38,8 +38,7 @@ try:
 except (ValueError, RecursionError):
     sys.exit("Give the draft as one UTF-8 JSON object.")
 ') || return 2
-  top=$(pflastnumber "$1" 2> /dev/null) || top=0
-  planlocked "$1" planat "$1" "$3" planeditsave "$1" "$3" "$input" "$top"
+  planlocked "$1" planat "$1" "$3" planeditsave "$1" "$3" "$input"
 }
 
 planeditsave() (
@@ -57,7 +56,7 @@ planeditsave() (
     { plandie "Keep the issue count. Give Markdown and each title and body nonblank text without NUL, up to $PFARGMAX bytes each."; return; }
   b=$(pfbatch <(jq -c .batch <<<"$edit")) && [ -n "$b" ] || { plandie "The batch must be $PFBATCHFORM."; return; }
   md=$(jq -j '.markdown, "."' <<<"$edit") || return 1
-  why=$(pfdraftcheck "$1" "${md%.}" "$b" "$4") || { plandie "${why:-Could not check the draft.}"; return; }
+  why=$(pfdraftcheck "$1" "${md%.}" "$b") || { plandie "${why:-Could not check the draft.}"; return; }
   if jq -e --rawfile md "$a/plan" --slurpfile old "$a/batch" '.markdown == $md and .batch == $old[0]' <<<"$edit" >/dev/null; then
     echo "Draft unchanged · rev $2"
     return 0

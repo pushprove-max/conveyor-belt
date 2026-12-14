@@ -154,6 +154,15 @@ t_bugprooflatetwo() {
     || fail "a.test.sh and c.test.sh, which both sleep past their 2 s limit, did not give the reason of a run with no failing test (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
 }
 
+# An unmapped page and shell comment have no fix to take out. Missing tests must not block them.
+t_bugproofnotes() {
+  setup '[]'
+  fx_wt 'echo notes > README.md; echo "# note" >> check.sh' check.sh true
+  fx_in 'bugproof c7 "$FXWT" "$(issue 7 2026-01-01)"'
+  [ "$RC" = 0 ] && [ "$(st 'select(.step == "bugproof") | .result')" = skipped ] \
+    || fail "page and comment blocked without a test (exit $RC): $WHY $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (#3198): a bug card whose change has no test file was told to set tests.patterns, though the patterns
 # were right and the session had added no test. Its change is a.txt alone: the reason says the change adds no test and
 # names no tests.patterns.

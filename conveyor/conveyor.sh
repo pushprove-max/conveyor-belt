@@ -44,7 +44,14 @@ exec {LOGFD}>&2
 nofsmonitor || { echo "conveyor: GIT_CONFIG_COUNT=$GIT_CONFIG_COUNT is not a count" >&2; exit 1; }
 # Every git the engine runs, without the loop's run lock (fd 8): the project's hooks git starts (pre-commit, post-checkout,
 # reference-transaction...) are not the loop, and one given the lock could pass it on to a second loop (run()).
-git() { command git "$@" 8>&-; }
+git() {
+  if [[ $# == 4 && $1 == -C && $3 == add && $4 == -A && -f $2.mockup.html ]] && declare -F mockupexcludes >/dev/null; then
+    local excludes=()
+    mockupexcludes "$2" excludes
+    set -- "$@" -- "${excludes[@]}"
+  fi
+  command git "$@" 8>&-
+}
 # The engine, one file a concern under lib/. Every command runs these two first: the main checkout, the installs, the
 # host file, the state and cards folders, the accounts (paths.sh); the state folder made, the move into the main
 # checkout, the record lines (records.sh). The command's script (commands/, below) then sources the other engine files

@@ -40,6 +40,7 @@ t_kindsjudge() {
   local drift='[P3] b.txt:1 the guide omits the docs list. Proof: a.txt:2' is
   is=$(hissue 7 "[P2] a.txt:1 a follow-up" "$(fubody '[P2] a.txt:1 a follow-up')" conveyor-followup bug P2 area:engine)
   judging "[$is]"
+  hguard
   printf '%s\n' "$clean" "$guard" "$noguard" "$farguard" "$drift" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: cleanup: the name changes nothing the code does. Cost to every card: none' \
     'F2 ACCEPT: already guarded: the check at a.txt:1 stops the outcome. Cost to every card: none' \
@@ -66,8 +67,8 @@ t_kindsjudge() {
     || fail "the cleanup entry did not take the later already-guarded ruling and its reason, or a second entry was added: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
 
-# Bugs (issue 1563): at the last review an in-scope P1 the judge sorts as self-heals is not let through at once (go), or
-# is lost rather than listed with the card that landed it; an in-scope harm P1, or one with no kind, is not kept as the
+# A self-heals P1 must stay NO-GO even at the last review or on a repeat. Other bugs this catches (issue 1563):
+# an in-scope harm P1, or one with no kind, is not kept as the
 # P1 the card files (p1); a repeated harm P1 is not known as a repeat (hard); a security P1 (a kind the project always
 # accepts) the judge sorts as cleanup is not harm; a repeat ends the loop while a new P1 of the same review still has
 # its fix round. Since issue 1670 a harm P1 left after its fix round lands as a follow-up, so no case here blocks.
@@ -82,9 +83,8 @@ t_kindsgate() {
   printf '%s\n' 'F1 ACCEPT: harm: the record line is lost. Cost to every card: none' > "$STUB/judge.2"
   printf '%s\n' 'F1 ACCEPT: it is real. Cost to every card: none' > "$STUB/judge.3"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"
-  [ "$(kgate 3 0)" = "$(printf 'go\tgo\t\t\t')" ] || fail "the last review's in-scope self-heals P1 did not land the card: $(kgate 3 0)"
-  [ "$(heals '[.card, .issue, .finding, .effect] | tojson')" = "$(jq -cn --arg f "$f" '["c8", 8, $f, "self-heals"]')" ] \
-    || fail "the landed card's self-heals P1 is not on the self-heals list with card c8: $(cat "$ST/selfheals.jsonl" 2>&1)"
+  [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(kgate 3 0)" = "$(printf 'last\tmax-reviews\t\t\t')" ] && [ ! -s "$ST/selfheals.jsonl" ] \
+    || fail "the last review swept a self-heals P1: $(jr 8) $(kgate 3 0)"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"
   [ "$(kgate 3 0)" = "$(printf 'last\tmax-reviews\t\t%s\t' "$f")" ] || fail "the last review's in-scope harm P1 ($f), after its P1 fix round, did not land the card to file it: $(kgate 3 0)"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"
@@ -100,7 +100,7 @@ t_kindsgate() {
   printf '%s\n' 'F1 ACCEPT: self-heals: the next turn picks it up. Cost to every card: none' 'F2 ACCEPT: harm: the badge hides a stuck card. Cost to every card: none' > "$STUB/judge.6"
   printf '%s\n' 'F1 ACCEPT: harm: the record line is lost. Cost to every card: none' > "$STUB/judge.7"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"
-  [ "$(kgate 1 1)" = "$(printf 'go\tgo\t\t\t')" ] || fail "a repeated in-scope self-heals P1 did not end the loop to land: $(kgate 1 1)"
+  [ "$(kgate 1 1)" = "$(printf 'last\trepeat\t\t\t')" ] || fail "a repeated self-heals P1 did not end as a repeat: $(kgate 1 1)"
   # With a new harm P1 beside the repeat, its fix round follows, as on any review before the last.
   printf '%s\n' "$e" "$new" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"
@@ -205,6 +205,7 @@ t_insideunguarded() { kblock 'F2 ACCEPT: already guarded: it cannot happen twice
 t_kindssort() {
   local ids
   judging '[]'; rm -f "$ST/healssort.jsonl"
+  hguard
   fx_in 'for x in "board [P3] a.txt:1 a stale comment. Proof: a.txt:1" "engine [P3] a.txt:1 the guide omits it. Proof: a.txt:1" "engine [P2] a.txt:1 no second check. Proof: a.txt:1" "engine [P2] a.txt:1 no lock check. Proof: a.txt:1"; do
       f=${x#* }; tcadd "" "$f" "$(fubody "$f")" "" "Review follow-up of #3" "[\"conveyor-followup\",\"bug\",\"area:${x%% *}\"]" 3 || exit 1; done'
   [ "$RC" = 0 ] || fail "the queued follow-up cards could not be made: $(cat "$T/$CASE/run.out")"

@@ -11,7 +11,7 @@
 # per-card seats by issue number ({"<issue>": {builder, reviewer, judge}}, each left out or {model, effort (null: the
 # project's)}, `control card`), which that issue's card runs on in place of the project's (seat(), SEATCARD);
 # judgeOn is whether the judge reads the reviews (judged()), judgeAlways the finding kinds it always accepts and judgeRare
-# the levels (P0 to P3, none by default) at which it may decline a finding as a rare case (judgeprompt()); judgeLight
+# the levels (P2 or P3, none by default) at which it may decline a finding as a rare case (judgerare()); judgeLight
 # is null (the default: off) or the light judge {model, effort (none: medium; agy's default for an Antigravity
 # model)}, `control judge light`, which judges a
 # review with no P0 finding of a change to no pipeline file in place of judge (judgelight(); judged()); heals is
@@ -107,7 +107,7 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
   # --names: in place of the record, the line notwhole() adds of the entries to fix (none: no line). An entry whose
   # removal alone makes the record whole is named; when none is, each entry that is not whole over the defaults, alone
   # or with any one other entry of the record (a pair that is whole only together, as start and startHeld, is not named).
-  local o=(-ce) main='($d * .) | del(.picks, .pickBack) | .rules = ($d.rules * .rules) | select(whole)'
+  local o=(-ce) main='($d * .) | del(.picks, .pickBack, .noMockup) | .rules = ($d.rules * .rules) | select(whole)'
   [ "${1:-}" != --names ] || { shift; o=(-r); main='def ok: try (($d * .) | .rules = ($d.rules * .rules) | whole) catch false;
     if type != "object" then "it is not a JSON object" else . as $r
       | ([keys_unsorted[] | select(. != "rules" or ($r.rules | type) != "object") | [.]] + [$r.rules | objects | keys_unsorted[] | ["rules", .]]) as $ps
@@ -1801,7 +1801,7 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--no-mockup] [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -2010,8 +2010,6 @@ control() { # [action [arguments]]
         f='.now = ([.now[] | select(IN('"$o"'[]))] + $v | unique) | .nowAsked = ((.nowAsked // 0) + 1)
           | .now as $n | .nowAt = ((.nowAt // {}) | with_entries(select(.key | tonumber | IN($n[]))))'
       else
-      local nomockup=0
-      if [ "$a" = release ] && [ "${1:-}" = --no-mockup ]; then nomockup=1; shift; fi
       [ "${1:-}" != --plain ] || { shift; [ $# != 0 ] && nums "$@" || { bad; return; }
         x=$(jq -r '.held as $h | (.released // {}) as $r | [$ARGS.positional[] | select((tonumber | IN($h[]))
           and (($r[.] | type) != "object" or $r[.].changed == null))] | join(" ")' --args "$@" <<<"$c") || return 1
@@ -2032,9 +2030,6 @@ control() { # [action [arguments]]
         [ -z "$um" ] || declare -F umbrellaparts >/dev/null \
           || { echo "conveyor: the release of an umbrella needs umbrellaparts() (lib/testcardact.sh), which this command did not load; nothing changed" >&2; return 1; }
       elif [ -z "${CONVEYOR_RELEASEBY:-}" ]; then splitrefuse "$c" "$@" || return; fi
-      if [ "$nomockup" = 0 ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
-        releasemockups "$@" || return
-      fi
       f='.held -= ($v | map(tonumber)) | .startSeen = (.startSeen + ($v | map(tonumber)) | unique)'
       [ -n "${CONVEYOR_RELEASEBY:-}" ] || { p=$(relsums "$c" "$@") || return 1
         f='((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate) as $t | .held as $h | ($p | fromjson) as $s
@@ -2232,8 +2227,7 @@ control() { # [action [arguments]]
   # the question's, or a hold set after a release, was released by a Foreman's retry (retryagain(), commands/retry.sh).
   case $a in hold) [ "${CONVEYOR_HOLDBY:-}" = ask ] || askother "$@" ;; release | now) askunnote "$@" ;; esac
   [ "$a" != hold ] || [ -n "${CONVEYOR_HOLDBY:-}" ] || holdflight "$@"
-  # A release of an issue the record's held does not list changes nothing there: it is held for another reason, or not
-  # held. Say so on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
+  # Warn on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
   # release after it took the label off (CONVEYOR_UNLABELED) changed the label and released, so it says nothing.
   if [ "$a" = release ] && [ -z "${CONVEYOR_UNLABELED:-}" ]; then
     for x in $(jq -r '.held as $h | $ARGS.positional[] | select(tonumber | IN($h[]) | not)' --args "$@" <<<"$c"); do
@@ -2861,20 +2855,6 @@ nowpicked() { # <names, a JSON list> <card>
   c=$(ctl) && { [[ $(nowof "$c") != *'"'* ]] || { new=$(jq -c --argjson k "$1" '.now -= $k' <<<"$c") && [ -n "$new" ] && ctlput "$c" "$new"; }; } \
     || echo "conveyor: card $2 stays in the control record's now list, though it was picked" >&2
 }
-# Check the whole batch before relsums replaces any kept bodies.
-releasemockups() { # <issue>...
-  local n body
-  . "$HERE/lib/mockup.sh" || return 1
-  for n; do
-    body=$(ghissue "$n" | jq -er '.body | strings') || {
-      echo "conveyor: cannot read the body of #$n to check its mockup. Try the command again." >&2
-      return 1
-    }
-    if mockupmissing "$n" "$body" >&2; then return 2
-    elif [ "$?" != 1 ]; then echo "conveyor: cannot check the mockup of #$n" >&2; return 1; fi
-  done
-}
-
 # For the owner's `control release`: {"<issue>": the sha256 of its body} for each issue the release dates (one the
 # record holds, or each one named under CONVEYOR_UNLABELED) that is open and not the owner's (openedby, lib/paths.sh),
 # its body written to RELBODIES/<issue>.md first; {} when it dates none, with no question to GitHub. When the open

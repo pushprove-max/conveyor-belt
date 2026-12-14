@@ -17,7 +17,7 @@
   const JOURNAL = ['filing', 'stopped', 'done'], ISSUE = ['pending', 'filed', 'ambiguous', 'unfiled'];
   const SEEN = ['none', 'nothing', 'change'], BENEFIT = ['hold', 'missing', 'ok'];
   const REFUSED = 'The stored batch is not one a filing takes. Run preflight to see the batch validator\'s refusal.';
-  // A UI child's mockupRanges as planbatch() gives it: [[a, b]...] of whole numbers, 1 <= a <= b, or the filing's
+  // A UI issue's mockupRanges as planbatch() gives it: [[a, b]...] of whole numbers, 1 <= a <= b, or the filing's
   // refusal of its line (a string).
   const rangesOk = (r) => typeof r === 'string' || (Array.isArray(r) && r.length > 0
     && r.every((x) => Array.isArray(x) && x.length === 2 && Number.isInteger(x[0]) && Number.isInteger(x[1]) && x[0] >= 1 && x[1] >= x[0]));
@@ -26,9 +26,9 @@
   const mockOk = (x, first) => (x.batchMockup === null || typeof x.batchMockup === 'string') && x.batchMockup === first.batchMockup
     && x.batchMockupSha === first.batchMockupSha && (x.batchMockupSha === undefined
       || (x.batchMockup === null ? x.batchMockupSha === null : typeof x.batchMockupSha === 'string' && /^[0-9a-f]{64}$/.test(x.batchMockupSha)));
-  // The batch of plan record p: list, its issues {at, pos, title, body, ui, mockupLines, mockupRanges, batchMockup,
+  // The batch of plan record p: list, its issues {at, pos, role, title, body, ui, mockupLines, mockupRanges, batchMockup,
   // seen, section, approved, benefit} in order (the engine's reading of each, planbatch(); mockupLines the `Mockup
-  // lines:` line of a UI child, else null; mockupRanges its ranges in the batch's mockup as the filing reads them, else
+  // lines:` line of a UI issue, else null; mockupRanges its ranges in the batch's mockup as the filing reads them, else
   // null; batchMockup the name of the mockup the batch names and batchMockupSha its digest, the same on each issue, null
   // with none); refused when a
   // batch is stored that a filing does not take (the
@@ -38,13 +38,14 @@
     const b = obj(p) ? p.batch : null;
     if (b === null || b === undefined) return { list: [], error: '', refused: false };
     if (b === 'refused') return { list: [], error: '', refused: true };
-    const ok = Array.isArray(b) && b.length >= 2 && b.length <= 40 && b.every((x, i) => obj(x) && x.at === i + 1 && typeof x.title === 'string' && typeof x.body === 'string'
+    const ok = Array.isArray(b) && b.length >= 1 && b.length <= 40 && b.every((x, i) => obj(x) && x.at === i + 1 && typeof x.title === 'string' && typeof x.body === 'string'
       && typeof x.ui === 'boolean' && (x.ui ? typeof x.mockupLines === 'string' && rangesOk(x.mockupRanges) : x.mockupLines === null && x.mockupRanges === null)
       && mockOk(x, b[0]) && (!x.ui || x.batchMockup !== null)
       && SEEN.includes(x.seen) && (x.section === null || typeof x.section === 'string') && typeof x.approved === 'boolean'
       && BENEFIT.includes(x.benefit));
-    if (!ok) return { list: [], error: 'The plan list gave a batch that is not a list of 2 to 40 issues of the shape the Board reads, in order, so none is shown.', refused: false };
-    return { list: b.map((x) => ({ ...x, pos: `@${x.at}` })), error: '', refused: false };
+    if (!ok) return { list: [], error: 'The plan list gave a batch that is not a list of 1 to 40 issues of the shape the Board reads, in order, so none is shown.', refused: false };
+    const list = b.map((x) => ({ ...x, pos: `@${x.at}`, role: b.length === 1 ? 'Issue' : x.at === 1 ? 'Parent' : 'Child' }));
+    return { list, error: '', refused: false };
   }
   // The filing journal of plan record p for its batch of n issues: {state, reason, repo, digest, ended, issues by at}, null with none,
   // or error when it is of another shape. ended: its state is filing, but its command no longer runs.
@@ -111,24 +112,24 @@
     if (filing.state === 'filing' && !filing.ended) return no('A filing of the batch runs now.');
     if (a && !answer?.resolution) return no(`The filing stopped: say what GitHub holds for @${a.at} first, as below.`);
     const left = filing.issues.filter((j) => j.state !== 'filed').length;
-    return { ok: true, why: '', label: 'Continue filing', count: `${left} of ${filing.issues.length} issues left to file` };
+    return { ok: true, why: '', label: 'Continue filing', count: `${left} of ${filing.issues.length} ${filing.issues.length === 1 ? 'issue' : 'issues'} left to file` };
   }
   // Whether File may be armed on plan p now, why not, and its button's words.
   function gate(p, st, answer) {
     const b = batchOf(p), { list, error, refused } = b, { filing, error: journalError } = filingOf(p, list.length);
-    const label = counted(b, (n) => `File ${n} held issues`, 'File held issues');
+    const label = counted(b, (n) => n === 1 ? 'File 1 held issue' : `File ${n} held issues`, 'File held issues');
     const no = (why) => ({ ok: false, why, label });
     if (refused) return no(REFUSED);
     if (journalError) return no(journalError);
     if (error || !list.length) return no('The plan has no batch the Board can read: store one as its decision batch.');
     if (filing || answer?.resolution) return continueGate(filing, answer, no);
     const check = (why) => ({ ...no(why), preflight: true });
-    if (!st.pre || st.pre.rev !== p.planRev) return check(`File Held Issues runs Preflight on rev ${p.planRev} first.`);
+    if (!st.pre || st.pre.rev !== p.planRev) return check(`${list.length === 1 ? label : 'File Held Issues'} runs Preflight on rev ${p.planRev} first.`);
     if (st.pre.key !== preKey(p)) return check(CHANGED);
     if (!st.pre.ok) return check('The preflight refused the batch: fix it, then run Preflight again.');
     const ask = list.find((x) => !['none', 'yes'].includes(visibleNeed(x, st.yes[x.at]).need));
     if (ask) return no(`Approve the visible change of ${ask.pos} first.`);
-    return { ok: true, why: '', label, count: `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
+    return { ok: true, why: '', label, count: list.length === 1 ? '1 standalone issue' : `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
   }
   // What to do after a filing that stopped or whose command ended, a line each; none for a journal that did neither.
   function recovery(p, filing) {
@@ -305,9 +306,9 @@
     return card;
   }
   function issueEl(h, ctx, x, j, st, api, raw) {
-    const s = statesOf(x, j, st.yes[x.at]), card = h('article', `plan-file-issue${x.at === 1 ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
+    const s = statesOf(x, j, st.yes[x.at]), card = h('article', `plan-file-issue${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
     card.dataset.at = String(x.at);
-    top.append(ctx.chip(`${x.pos} · ${x.at === 1 ? 'Parent' : 'Child'}`, 'info'));
+    top.append(ctx.chip(`${x.pos} · ${x.role}`, 'info'));
     top.append(fill(ctx, h('strong', 'plan-file-title'), x.title));
     const states = h('div', 'plan-bar-row plan-file-states');
     [['created', 'Created'], ['held', 'Held'], ['attached', 'Attachment'], ['visible', 'Visible change'], ['benefit', 'Benefit'], ['mockup', 'Mockup registration']].forEach(([k, label]) => {
@@ -564,7 +565,7 @@
       actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
         api.busy || !list.length || !p.batchFresh, api.update));
     }
-    if (!draft.primary) actions.append(api.button(h, filing ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file',
+    if (!draft.primary) actions.append(api.button(h, filing || list.length === 1 ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file',
       api.busy || !(g.ok || g.preflight), () => api.file(g.preflight)));
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     const planner = [p.cli, p.model].filter(Boolean).join(' · ');

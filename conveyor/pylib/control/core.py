@@ -177,6 +177,7 @@ def parse(raw, path, d, facts):
             raise Refused("it is not a JSON object")
         r.pop("picks", None)
         r.pop("pickBack", None)
+        r.pop("noMockup", None)
         c = merge(d, r)
         load_control(c)
         why = unwhole(c, facts)

@@ -432,6 +432,16 @@ class Cards(unittest.TestCase):
         self.assertEqual(state(lines), [{"issue": 7, "state": "filing its follow-ups"}])
         self.assertEqual(state(lines + [filed]), [{"issue": 7, "state": "waiting for a fresh issue list"}])
 
+    def test_only_named_shut_dependencies_can_be_removed(self):
+        """Offering Remove for a follow-up fails because it is absent from the waiting issue's Depends on line."""
+        runs = [snapfix.card(f"s{n}", n, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you")
+                for n in (80, 82)]
+        i = snapfix.inputs(*metrics.cardruns(runs, snapfix.NOW, [], 60, YES))
+        i["iss"].append({"number": 81, "title": "waiting", "labels": [], "body": "Depends on: #80, #83"})
+        i["q"]["waiting"] = [{"issue": 81, "title": "waiting", "waitsFor": [82, 80]}]
+        rows = snapmain.out(i)["needsYou"]["shutDeps"]
+        self.assertEqual({x["dependency"]: x["direct"] for x in rows}, {80: True, 82: False})
+
     def test_shut_dep_parent_part_waits_on_a_chain(self):
         """#81 waits for parent #80, whose card the owner shut; #82, the only open part of #80, is released and waits
         for #86, which waits for #85. Bug caught (review): while #85 builds the chain moves with no step of the owner,

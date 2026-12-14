@@ -13,6 +13,22 @@ const A = 'a'.repeat(64), C = 'c'.repeat(64);
 const item = (at, more) => ({ at, title: 't', body: 'b', ui: false, mockupLines: null, mockupRanges: null, batchMockup: 'ui', batchMockupSha: A,
   seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
 
+test('a standalone mockup issue reaches review and File without becoming a parent', () => {
+  const issue = item(1, { ui: true, mockupLines: 'Mockup lines: M1-5', mockupRanges: [[1, 5]] });
+  const p = { planRev: 1, batch: [issue] };
+  const st = { yes: {}, pre: { rev: 1, key: PF.preKey(p), ok: true } };
+  assert.ok(PF.batchOf({ batch: [] }).error);
+  assert.equal(PF.batchOf(p).list[0]?.role, 'Issue');
+  const gate = PF.gate(p, st);
+  assert.equal(gate.ok, true, gate.why);
+  assert.equal(gate.label, 'File 1 held issue');
+  assert.equal(gate.count, '1 standalone issue');
+  const issues = [{ at: 1, title: issue.title, state: 'unfiled', url: null, number: null, ready: false, attached: null, ui: true, mockup: false }];
+  const filing = { state: 'stopped', reason: null, running: false, issues };
+  assert.equal(PF.gate({ ...p, filing }, st).count, '1 of 1 issue left to file');
+  assert.deepEqual(Array.from(PF.batchOf({ batch: [item(1), item(2)] }).list, (x) => x.role), ['Parent', 'Child']);
+});
+
 // Bug it catches: a filed batch froze `ui` with Start on M3; `ui` was then saved again with Cancel on M3, and the map
 // matched the name alone, so the filed issue's chip went on Cancel. The digest the batch was filed with must match.
 test('plan map mockupOf: a version of the batch\'s name but another digest is not drawn', () => {

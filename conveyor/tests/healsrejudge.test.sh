@@ -165,7 +165,7 @@ fxstart() { # <id>|<finding>[|batched]...
   jq -cn --arg s "$s" '{card: "c9-9", issue: 9, step: "landed", time: "2026-12-02T10:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: ""}' >> "$ST/cards.jsonl"
   for e in "$@"; do
     IFS='|' read -r i t b <<<"$e"
-    jq -cn --arg i "$i" --arg t "$t" --arg b "$b" '{id: $i, card: "c1-7", issue: 7, repo: "r", why: "w", effect: "harm", from: "review", finding: $t}
+    jq -cn --arg i "$i" --arg t "$t" --arg b "$b" '{id: $i, card: "c1-7", issue: 7, repo: "r", why: "w", effect: "cleanup", from: "review", finding: $t}
       + if $b == "" then {} else {batched: ($b | tonumber)} end' >> "$ST/selfheals.jsonl"
   done
 }
@@ -174,7 +174,7 @@ fxids() { heals '.id' | paste -sd' ' -; } # the ids left on the list, in order
 # Done when D1 and D2: of entries that name a.sh, the one whose quoted line a.sh no longer has is asked and, judged
 # FIXED, leaves for the dropped record with why fixed and card c9-9; the one whose quoted line a.sh still has stays and
 # is not asked; one that names only b.sh (not changed) and one a batch card holds stay and are not asked. The mark
-# moves to the landed line. Bug: a fixed entry stayed on the list until it expired (for good when harm), so a batch
+# moves to the landed line. Bug: a fixed entry stayed on the list until it expired, so a batch
 # card was sent to fix code already fixed; or an entry main still has, or of a file the card did not change, was asked.
 # Its drop has batch false: the Board's batch sheet (listNow(), parts/heals-sheet.js) counted it as a batch filing.
 t_healsfixed() {

@@ -10,7 +10,7 @@ import type { Line } from './elements'
 import type { Fetched, OwnAt, Research, Seen, State } from './sources'
 
 // Conveyor's board: what needs you, the cards on the belt, the queue, what landed today and the two lanes, as
-// `/units` and a side pane; with the pane on, a toast for a card that newly needs you or lands. One fetch a minute
+// `/pulse` and a side pane; with the pane on, a toast for a card that newly needs you or lands. One fetch a minute
 // reads it all, and the dashboard collector's live feed, when it is fresh, gives the board as it changes; with no
 // feed, a short check every few seconds starts the fetch as soon as a record changes. The pane's Actions tab sends the
 // actions pressed there (units-actions.tsx); the mod writes no file: its only state is atoms (what the views draw).
@@ -48,7 +48,7 @@ const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`
 const overCap = (what: string, size: number, then: string) => `units: ${what} is ${mb(size)}, over the ${mb(MAX_DATA)} cap; ${then}`
 const CUT = `the fetch printed over the ${mb(MAX_DATA)} cap and was cut short`
 const PANE = 'units'
-const WAITING = 'units: reading the Conveyor snapshot'
+const WAITING = 'pulse: reading the Conveyor snapshot'
 // The terminal pane's line under its scroll body.
 const SCROLL_FOOT = 'PgUp PgDn scroll · the tab keeps its place when you go to Actions and back'
 
@@ -407,7 +407,7 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   return { st, fedAt: fed && f ? fed.at : null, fedKey: fed && f ? fed.key : null }
 }
 
-// Polls and /units calls run one after another: a slow fetch must not publish after a newer one. One that has not
+// Polls and /pulse calls run one after another: a slow fetch must not publish after a newer one. One that has not
 // started yet stands for every call made meanwhile: it reads the board as it is when it starts.
 let queue: Promise<unknown> = Promise.resolve()
 let waiting: Promise<void> | undefined
@@ -613,8 +613,8 @@ const publish = async ($: EngineInterface, make: (cur: State | null) => State) =
 
 const turn = async ($: EngineInterface) => update($, frame, f => (f + 1) % 4)
 
-// `ask` is `/units pane on`: it opens again even when the pane is already up, since the session's own open may have been left unplaced.
-// Returns the open's placement when it opened. paneOn: `/units pane on|off` and conveyor-belt:units.open (namedKey).
+// `ask` is `/pulse pane on`: it opens again even when the pane is already up, since the session's own open may have been left unplaced.
+// Returns the open's placement when it opened. paneOn: `/pulse pane on|off` and conveyor-belt:units.open (namedKey).
 const setViews = async ($: EngineInterface, ask = false) => {
   const pane = wanted('pane')
   let placed: { isPlaced?: boolean; reason?: string } | undefined
@@ -627,10 +627,10 @@ const setViews = async ($: EngineInterface, ask = false) => {
 }
 const paneOn = async ($: EngineInterface, on: boolean) => { overrides.pane = on; const placed = await setViews($, true); void tick($).catch(() => undefined); return placed }
 
-// The session's start: find the checkout, register /units, open the pane and start the polls. Registers nothing outside
+// The session's start: find the checkout, register /pulse, open the pane and start the polls. Registers nothing outside
 // a checkout with a Conveyor pack (.conveyor/project.json): the plugin applies to every project on the profile. A pull that changes the mod's
 // files reloads it in a running session: register runs again with these variables fresh and no session.start may
-// follow, so the first of session.start, a redraw or /units in a load begins it, once.
+// follow, so the first of session.start, a redraw or /pulse in a load begins it, once.
 let begun: Promise<void> | undefined
 const begin = async ($: EngineInterface) => {
   const root = await $.session.root()
@@ -643,16 +643,16 @@ const begin = async ($: EngineInterface) => {
   prevSeen = null
   paneUp = false
   await update($, state, () => null)
-  await $.command.register({ name: 'units', description: "Conveyor's board (needs you, the belt, the queue, landed today, the lanes): /units, or /units pane on|off" })
+  await $.command.register({ name: 'pulse', description: "Show the Conveyor board with /pulse or set the side pane with /pulse pane on|off" })
   // The open here is unasked, so the host places it only on a wide terminal (a narrower one leaves it undrawn, with
-  // the reason): the session is told why and that /units pane on, an asked open, places it at any width.
+  // the reason): the session is told why and that /pulse pane on, an asked open, places it at any width.
   const placed = await setViews($)
-  if (placed && placed.isPlaced === false) $.ui.log(`units: the Conveyor pane is not drawn (${placed.reason ?? 'not placed'}); /units pane on tries again`)
+  if (placed && placed.isPlaced === false) $.ui.log(`pulse: the Conveyor pane is not drawn (${placed.reason ?? 'not placed'}); /pulse pane on tries again`)
   // Claude Code's timer is an object with cancel, not a function: calling it made every later begin throw.
   stopPoll?.cancel()
   spin?.cancel()
   spin = undefined
-  // A session with the pane off (a card's own worktree) never fetches until /units, a named key or a row of the
+  // A session with the pane off (a card's own worktree) never fetches until /pulse, a named key or a row of the
   // right-click menu asks for the board there (loadOf). The first fetch
   // is not waited for: it asks another machine, and the session must not start late for it.
   stopPoll = $.clock.every(POLL_MS, () => { if (anyWanted()) void tick($).catch(() => undefined) })
@@ -682,7 +682,7 @@ const begin = async ($: EngineInterface) => {
 }
 // Which begin is the load's latest: an older one's feed folder answering late starts no second clock.
 let begins = 0
-// A begin that fails is not kept: the first session.start, render or /units a minute or more later tries it again
+// A begin that fails is not kept: the first session.start, render or /pulse a minute or more later tries it again
 // (not every redraw, each with a git call).
 let retryAt = 0
 const failed = async ($: EngineInterface) => {
@@ -723,26 +723,26 @@ export const register: Register = (on, options) => {
   setClock(options.time)
 
   // The plugin's one session.start hook (Claude Code refuses a second with no matcher, and session.start takes none):
-  // the /units begin, which never rejects, then the /conveyor-belt:auto band's (auto.tsx).
+  // the /pulse begin, which never rejects, then the /conveyor-belt:auto band's (auto.tsx).
   on('session.start', async ($, e, next) => {
     await ensureBegun($)
     await refreshAutoBand($)
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // The engine ends a command.run hook at 10 s and the fetch can take 75 s: /units starts one and answers at
+  // The engine ends a command.run hook at 10 s and the fetch can take 75 s: /pulse starts one and answers at
   // once from the state the views hold; the views fill when the fetch lands.
-  on('command.run', { command: 'units' }, async ($, e, next) => {
+  on('command.run', { command: 'pulse' }, async ($, e, next) => {
     await ensureBegun($)
     if (!main) return next(e)
     const [which, flip] = e.args.trim().toLowerCase().split(/\s+/)
     if (which === 'pane') {
       const placed = await paneOn($, flip !== 'off')
       const notDrawn = placed && placed.isPlaced === false ? ` (not drawn: ${placed.reason ?? 'not placed'})` : ''
-      return { text: `units pane: ${overrides.pane ? 'on' : 'off'} for this session${notDrawn}` }
+      return { text: `pulse pane: ${overrides.pane ? 'on' : 'off'} for this session${notDrawn}` }
     }
-    // The pane is the one view: any other word (the old `band` and `status` too) is refused, not taken for /units.
-    if (which) return { text: `units: no view "${which}"; only the pane exists: /units, or /units pane on|off` }
+    // The pane is the one view: any other word (the old `band` and `status` too) is refused, not taken for /pulse.
+    if (which) return { text: `pulse: no view "${which}". Use /pulse or /pulse pane on|off` }
     void tick($).catch(() => undefined)
     const s = (await read($, state)) as State | null
     return { text: s ? tableText(await drawnAt($, s), Math.max(40, Number(e.presentation?.columns) || 56)) : WAITING }
@@ -751,7 +751,7 @@ export const register: Register = (on, options) => {
   for (const [key, n] of namedChords(options)) on('ui.key', { key }, async $ => namedKey($, n, loadOf($))).catch(($, e, next) => next(e))
   // The Desktop Code tab's right-click menu: its Conveyor group (menuEl), the pane on or off; e.requestId names the menu.
   on('ui.render', { component: 'ContextMenu' }, async ($, e, next) => (await ensureBegun($), main && (await menuEl($, $.ui.resolve(e), loadOf($), await nameBoardUrl($, main), e.requestId))) || next(e)).catch(($, e, next) => next(e))
-  // /units draws nothing above the prompt. This render, run at each redraw, begins the load and tells a bad chord
+  // /pulse draws nothing above the prompt. This render, run at each redraw, begins the load and tells a bad chord
   // setting once (namedErrors), so a reload with no session.start (an option changed in /config) does both too.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     void Promise.all([ensureBegun($), namedErrors($).catch(() => undefined)])

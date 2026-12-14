@@ -257,7 +257,10 @@ read, the build or the fix stops with a block that names the patterns store.
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
 and review briefs each have the line `Mockup (the approved spec): <worktree>.mockup.html. Compare the page you change
-with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. A review follow-up,
+with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. The slice names
+that issue on its `Mockup: stored` line. A file name in the issue text alone adds no such line or visual checks.
+When the parent has a stored mockup, **Split large issues** asks the judge to give each slice that changes the
+page a Done-when item that checks the layout, spacing and formatting against the mockup. A review follow-up,
 as an issue or as a card with no issue, gets the mockup of the issue it follows. For a follow-up of a follow-up, the
 card goes back up the chain, up to 5 steps, and takes the first mockup it finds. If the card cannot read an issue
 in that chain, it gets no mockup from that issue. If GitHub's limit stops that read, the card goes back to the queue,
@@ -322,15 +325,17 @@ them, and they go when the card ends. This is the only browser a card may start:
 machine runs one such browser at a time, and each card runs `shots` at most 3 times in each round: the build, then each fix round. When `shots` takes no pictures,
 the card goes on without them.
 
-When a card has a mockup, its build and fix briefs have this line after the mockup line: `If your change touches an
+When a card has a mockup, its build and fix briefs ask for pictures from
+[`review.screenshots.command`](configuration.md) and a list of differences under `Look:`.
+Without that command, the briefs give these instructions after the mockup line: `If your change touches an
 HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in
 spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the
 Board's page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data
 <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board's data with a panels
 object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change),
 skip it.` The line then says that the page's pictures are taken
-with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line. The review
-brief never has the line, because the reviewer does not read pictures.
+with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line.
+On a card with a mockup, the reviewer checks the pictures against it for missing sections, broken controls and layout errors.
 
 A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
 (`claude --resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
@@ -410,7 +415,8 @@ command and a copy with another option, and its message names the form that pass
 target and does not write through it. A `node --test` call with no heap flag runs with `--max-old-space-size=4096`
 added, when it is the only `node` call in the command and its `node` is not in quotes. The guard refuses an uncapped
 call in other cases: a second `node` call in the same command, or a quoted `"node"`. It also refuses a call with a heap larger than
-4096, and a call that names no test file.
+4096, and a call that names no test file. The heap warning suggests npm scripts only if the project has
+`.claude/rules/tests.md`.
 
 No Claude session of a card uses Claude Code's auto memory. A card does not read notes that an earlier card kept, and
 it keeps no notes for a later card.
@@ -423,6 +429,12 @@ again, Conveyor blocks the card before review. An older issue may have no such s
 instead, with its text up to the next empty line or heading. Conveyor then cuts that text at each `; ` and checks
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
 the builder's line for it, and the reviewer's answer when the review gave one.
+
+On both `GO` and `NO-GO`, the reviewer writes `DONE-WHEN: D<n> holds` for each active item they confirm.
+They report any item they cannot confirm as a finding. Items keep their original numbers when Conveyor withdraws one.
+A `GO` requires all confirmations, even if the judge declines every finding or Conveyor sets aside all P3 findings.
+If the reviewer gives a `GO` without all confirmations, Conveyor tries once more. If the second `GO` also lacks
+a confirmation, Conveyor blocks the card. The same confirmations must be present for a saved `GO` to stand.
 
 If a card lands with an unmet item in its record, it does not close its issue.
 Its commit says `Refs #N` in place of `Closes #N`, and so does its
@@ -536,6 +548,8 @@ Any other build session that changes no file blocks the card with "the session m
 its reply ends with one of two lines:
 
 - `ALREADY-DONE: <where it is fixed>`: main already does what the issue asks. A reviewer checks this against main.
+  A summary alone does not change a `GO` or add to the finding counts. An open finding marked `[P0]` to `[P3]`
+  or a line that starts with `LIMIT CONFLICT:` changes the verdict to `NO-GO`.
 - `DONE-OUTSIDE: <what it did and where the evidence is>`: the issue asks for no change to a tracked file, and the
   session did the work outside the repository, for example records in the state folder or issues it filed. The
   session's precheck refuses a line that names a path outside `conveyor/state/` (a file name with no folder, such as
@@ -572,7 +586,7 @@ the card is blocked, and the reason gives what the reviewer found.
 Before a build, fix or review session starts, Conveyor checks that the CLI of its seat is on PATH. An update or a
 reinstall can remove a CLI for a short time. So when the CLI is missing, Conveyor reads the host's CLIs again for
 about two minutes. When the CLI is still missing, the card waits in its step and still counts against the card cap. The Board and
-`/units` show the wait as `waiting for <cli>`. When the host's CLIs list that CLI again, the loop starts the step on
+`/pulse` show the wait as `waiting for <cli>`. When the host's CLIs list that CLI again, the loop starts the step on
 the card's kept work in its next turn. You do not retry the card. A seat set to a CLI that this
 host never had blocks the card at once, and the reason names the seat and the CLI. When the only record of Claude
 Code is an empty `claude` entry that an engine up to v1.9 wrote in the host's CLI report, Conveyor reads the host's
@@ -612,7 +626,7 @@ When the cause is the sign-in (it expired, it is missing or it was refused), the
 example `build: Claude Code's own sign-in expired`, then `run claude /login (or set up the proxy route), then conveyor.sh
 control resume`. A session through a proxy or the API names that route and its base URL instead, for example
 `build: the proxy at http://localhost:4141 refused the call`, with the proxy's answer below. The loop pauses at that first card, so the next cards do not fail in the same way. Cards that already
-started go on. The Board, `/units` and `conveyor.sh foreman status` show the pause with that reason. When you resume
+started go on. The Board, `/pulse` and `conveyor.sh foreman status` show the pause with that reason. When you resume
 (`conveyor.sh control resume`, or Resume on the Board), each card that the sign-in stopped goes back to the queue,
 once for each issue, once for each red main commit for the main-red fix cards of that commit, and once for the entry
 of a card with no GitHub issue, such as a Self-heals batch or a review follow-up: the next card of that entry does
@@ -876,9 +890,9 @@ lands when it makes the same policy change. A different policy change stops for 
 
 A yes gives a condition in one form only: `condition:`, in any case, with the condition after it, as in
 `Visible change approved: <owner>, <date>; condition: <text>`. **Approve with this condition** on the Board writes
-this form. All other words in the line are notes, and they change nothing. When the rule "visible changes need the
-owner's yes" is on, a yes with a condition has the kept patch reviewed against the condition, with no build, before
-it lands. A yes with no condition lands the kept patch with no build and no review.
+this form. All other words in the line are notes, and they change nothing. Even with **Approve visible changes**
+off, the reviewer checks the kept patch against any approval conditions before it lands, with no build.
+With no conditions, your yes lets the kept patch land with no build and no review.
 
 When a kept patch that you approved no longer applies to main, one session brings it onto main. Then one review reads
 that port alone, the tests run, and the card lands. The card goes through the full review loop instead when the issue
@@ -1125,7 +1139,7 @@ defect, not "only a test gap". A change that writes its own copy of a helper, pa
 project already has is a P2 finding for the judge too.
 
 Each decline has a kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case`,
-`not this change` or `other`. The declined list keeps it beside the reason. A finding that repeats a declined one is
+`not this change` or `other`. The judge rejects `rare case` and `other` for P0 and P1. If the reason does not start with a known kind and a colon, the finding stands. The declined list keeps the kind beside the reason. A finding that repeats a declined one is
 declined as a repeat, with the earlier kind, when that kind is `claim wrong`, `cannot happen` or `fixed`, or when the
 defect is fixed on main now. A repeat is the same claim about the same code, with only a value in its proof different (a width,
 a count, a name, a time). The judge also sees the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of
@@ -1169,8 +1183,9 @@ An entry that the judge gave no clear way keeps no `heal`. When the judge has an
 this again. When a call fails, the loop tries again one hour later, also after a restart.
 
 A finding whose Proof says that it was seen in real logs or records is `harm`, also when it heals itself. A finding
-with no kind is `harm`, so nothing is lost. An `already guarded` finding is `harm` when its reason names no
-`file:line`, or when that line is not in the code. A finding of a kind that the project always accepts is `harm`,
+with no kind is `harm`, so nothing is lost. For `already guarded`, the reason must name a line of code as
+`file:line`. A comment alone does not count. Conveyor looks for a check such as `if` or `return` on that line
+or one line above or below it. Without that evidence the finding is `harm`. A finding of a kind that the project always accepts is `harm`,
 whatever kind the judge gives it.
 
 - A `harm` finding gets its follow-up at once. On a follow-up card, a `harm` P2 or P3 goes to the self-heals list
@@ -1183,17 +1198,19 @@ whatever kind the judge gives it.
   change a commit that is on main. Before its `Proof:`, such a finding names a trailer or the commit message, and no
   file other than the card's trailers file. Its proof can name any file. The card's `filed` line keeps it in its
   `commitonly` field.
-- A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
-  finding goes to the docs list, also on a line that the card changed. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
-  review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
+- The judge keeps P0 and P1 findings in the review even when it marks them `self-heals`, `cleanup`,
+  `already guarded` or `docs drift`. At the first review it also keeps findings of these kinds outside the change
+  or with no location. If Conveyor cannot read the review history, it uses the first review rules.
+- For P2 and P3, `self-heals`, `cleanup` and `already guarded` go to the self-heals list. A `docs drift` finding
+  goes to the docs list. On a follow-up card an inside finding of these kinds goes to its list at once.
+  The review shows each listed finding as a `SELFHEALS:` line with its kind and the judge's reason.
 - On a card that is not a follow-up, an accepted finding in the card's own change that is `self-heals`, `cleanup`,
   `already guarded` or `docs drift` gets one fix round first. At the card's first review, such a finding makes the
   review give NO-GO and the fix round gets it, also when it is P2 or P3 and `new-p2` would end the loop. The review's record marks the finding with `round1: true` on its line of the
-  judge's `accepted` list. At each later review of the card, such a finding goes to its list, also when it is the
-  same finding again. So it never blocks the card.
-- After that round, a finding in the card's own change that is not `harm` never stops a review. When each accepted
-  finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
-  finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
+  judge's `accepted` list.
+- At a later review, when each accepted finding is P2 or P3 and its kind is
+  `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
+  finding goes to its list. When a P0 or P1, a `harm` finding, or a finding with no kind, is beside
   them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. When that review ends the
   loop with `new-p2`, no fix round follows: a P0 or P1 `docs drift` finding does not stop `new-p2`. A finding that cannot be
   written to its list is a finding with no kind. If such a finding is still open after the last review, it goes to
@@ -1233,8 +1250,8 @@ finding on a later card (its Proof aside), or rules it `harm` because its Proof 
 the entry is then of that card, so the next batch card waits for it. An entry that leaves is kept, with the date and the reason
 `expired`. The Self-heals tab shows these entries under "Dropped entries", and the Rules tab sets the days. A finding that the judge sorts to the list again takes its entry back. An entry
 that a shut batch card gave back counts its days from that day, like any other. The docs list has no expiry.
-An entry that a landed card fixes on main leaves the list after that landing, of any effect. After a card lands, the loop
-checks each open entry whose finding names a file that the card changed. An entry stays when main still has the line its
+After a card lands, the loop leaves `harm` entries open. It checks each other open entry whose finding names a file
+that the card changed. An entry stays when main still has the line its
 Proof quotes. Otherwise the judge says whether main still has the problem. A fixed entry shows under "Dropped entries" as
 "fixed on main by" and the id of that card. An entry that a batch card holds is not checked, and the docs list is not checked.
 When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next loop turn.
@@ -1339,7 +1356,8 @@ says what a direct check cannot show. The reviewer raises a test with no such co
 finding when the test also breaks one of the fast test rules (see Build).
 
 A project lists what it knowingly lives with under the heading `## Accepted limits` in its own `README.md`. Every
-card's reviewer reads that section and does not raise what it lists. When a card's change gives a concrete wrong
+card's reviewer reads that section and does not raise what it lists. The reviewer also gets up to 20 recent declines
+in the card's area or on files the card changes. When a card's change gives a concrete wrong
 output that a listed limit or a declined finding would hide, the reviewer still reports it as a finding that
 starts with its level and `LIMIT CONFLICT:`, and the judge rules on it as on any finding.
 
@@ -1584,8 +1602,8 @@ test that fails again gets a test fix session and a review, as in any card. The 
 review gave a verdict and the issue text is the text that review read. When the issue text has changed, the card runs one
 session and a review. A card blocked in a fix session also runs one session and a review. When the kept patch no longer
 applies to main, one session brings it onto main, and a review follows. When the issue's section `## What customers or
-staff will see` has changed since that review, the card is built from nothing. When the rule "visible changes need the
-owner's yes" is on, and a `Visible change approved:` line with a condition has come or been edited since that review,
+staff will see` has changed since that review, the card is built from nothing. If you added or edited a
+`Visible change approved:` line with a condition since that review,
 the card first runs one review of the kept patch, with no build session. This is so only when the rest of the issue
 text is the text that review read. When the issue text has changed outside the approval lines too, the card runs one
 session and then a review.
@@ -1738,7 +1756,7 @@ By default, Conveyor lands each card and pushes when you press
 and the loop pushes main on its own after each landing. Each push goes through the project's own pre-push hook.
 
 The push closes the issue of each card that it carries. With **Push on landing** off, the issue of a landed card stays
-open until you push. The Board and `/units` show it as "landed, not pushed", and the queue does not list it. A parent issue, such
+open until you push. The Board and `/pulse` show it as "landed, not pushed", and the queue does not list it. A parent issue, such
 as an issue that **Split large issues** split, does not wait for the push. The loop closes it when each of its parts
 is closed or landed on main, and it removes the hold on it. A part that landed with Done-when items not met keeps
 the parent open while the part is open.
@@ -1758,11 +1776,12 @@ needs `test.fileCommand`, or a `test.list` form that can give the test command o
 on without the run. With `push.check` off, or the Rules tab's **Test before a push** Off, the push goes on without
 the run too ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). These two do not apply while the
 Rules tab's **Push after a combined test run** is On. Then the run always runs before the push, and when it cannot run
-one file, the push is held.
+one file, the push is held. If Conveyor cannot read the pack, the landing records or the commits to check,
+it reports the error and holds the push. The last tested commit stays the same.
 
 Each push writes the pre-push hook's output, as it comes, to a log of its own: `pushlogs/<time>-<process>.log` in the
 state folder (`conveyor.sh state-dir` prints it). Conveyor keeps the newest 20 logs. Push now also writes the path of
-its push's log to `pushnow.log` in the state folder. While a push runs, the Board (under Push now) and `/units`
+its push's log to `pushnow.log` in the state folder. While a push runs, the Board (under Push now) and `/pulse`
 (under the belt) show the commit and what runs: the tests before the push, the wait for the push's worktree,
 dependencies and test slot, the pre-push hook, the end of `git push`, or, after the remote has the commit, the wait
 for GitHub. They also show the push's process, when that part started, the time it has run and the newest line of

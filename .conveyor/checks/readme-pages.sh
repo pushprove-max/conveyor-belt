@@ -12,7 +12,7 @@
 # - internals: a second product name ("Conveyor Belt" in text, outside code and URLs: the product is Conveyor), or a
 #   name a contributor needs and a user never types (an environment variable CONVEYOR_*, a `.test.` file, a
 #   conveyor/lib/ path) on a user page; on the README also "host file", "pack" or "seat", words a new user does not
-#   know, and no /units section that links docs/units.md.
+#   know, and no /pulse section that links docs/units.md.
 # - links: a link in a page to a file or heading that is not there, and a reference in any tracked file (the release notes, docs/releases/*.md, aside) to a README or
 #   docs page heading ("conveyor/README.md, The test step", "docs/setup.md, Run") whose heading is gone.
 # Then fixtures: a paragraph with three tells, a page set missing one name, a page with each leftover and a dead
@@ -301,7 +301,7 @@ def leftovers(name, text):
 
 def internals(name, text, front):
     """A second product name in a page's text, a contributor's name anywhere in it, and on the front page (front) the
-    internal words and a missing /units section."""
+    internal words and a missing /pulse section."""
     out = []
     for i, line in enumerate(prose(text), 1):
         line = re.sub(r"\]\([^)]*\)|(?:src|srcset|href)=\"[^\"]*\"|https?://\S+", "", line)
@@ -318,10 +318,10 @@ def internals(name, text, front):
         if front:
             for m in re.finditer(r"\bhost files?\b|\bpacks?\b|\bseats?\b", line, re.I):
                 out.append("%s:%d: says %s, a word a new user does not know" % (name, i, m.group(0)))
-    # The /units part: a section or a part of one (## or ###) whose heading names /units, such as All features'
-    # "The Board, /units, Foreman, ...", and that links docs/units.md.
-    if front and not re.search(r"(?ms)^#{2,3} [^\n]*/units[^\n]*\n(?:(?!^#{2,3} ).)*\]\(docs/units\.md\)", text):
-        out.append("%s: has no /units section that links docs/units.md" % name)
+    # The /pulse part: a section or a part of one (## or ###) whose heading names /pulse, such as All features'
+    # "The Board, /pulse, Foreman, ...", and that links docs/units.md.
+    if front and not re.search(r"(?ms)^#{2,3} [^\n]*/pulse[^\n]*\n(?:(?!^#{2,3} ).)*\]\(docs/units\.md\)", text):
+        out.append("%s: has no /pulse section that links docs/units.md" % name)
     return out
 
 def slug(h):
@@ -426,14 +426,14 @@ want = ["(make.sh)", "(invented project)", "fixed number", "has no such heading"
 if len(got) != len(want) or not all(any(w in g for g in got) for w in want):
     fails.append("the leftovers fixture gave %s, not one failure for each of %s" % (got, want))
 # Bug (#635): user pages said "Conveyor Belt" beside "Conveyor", named the engine's environment variables, test
-# files and lib/ paths, and the front page used the internal words and had no /units section.
+# files and lib/ paths, and the front page used the internal words and had no /pulse section.
 got = internals("README.md", "# Conveyor Belt\n\nSet `CONVEYOR_MAIN`. Run `hooks/units-fetch.test.sh`.\n"
                 "Setup writes the host file and the pack. Each seat has a model.\n"
-                "See [it](https://example.com/conveyor-belt) and `conveyor-belt@conveyor-belt`.\n\n## /units\n\nIt shows the belt.\n", True)
-want = ["Conveyor Belt", "CONVEYOR_MAIN", "units-fetch.test.sh", "host file", "pack,", "seat,", "no /units section"]
+                "See [it](https://example.com/conveyor-belt) and `conveyor-belt@conveyor-belt`.\n\n## /pulse\n\nIt shows the belt.\n", True)
+want = ["Conveyor Belt", "CONVEYOR_MAIN", "units-fetch.test.sh", "host file", "pack,", "seat,", "no /pulse section"]
 if len(got) != len(want) or not all(any(w in g for g in got) for w in want):
     fails.append("the internals fixture gave %s, not one failure for each of %s" % (got, want))
-got = internals("docs/x.md", "Edit `conveyor/lib/x.sh`. The pack and the host file hold it. See [/units](units.md).\n", False)
+got = internals("docs/x.md", "Edit `conveyor/lib/x.sh`. The pack and the host file hold it. See [/pulse](units.md).\n", False)
 if len(got) != 1 or "conveyor/lib/x.sh" not in got[0]:
     fails.append("a docs page with a conveyor/lib/ path gave %s, not that path alone" % got)
 # Bug: release notes naming a page heading that was renamed since failed every later card, though no card can change them.

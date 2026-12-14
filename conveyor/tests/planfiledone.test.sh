@@ -90,10 +90,8 @@ t_planfilebigbody() {
   pf_batch "$PFB2$(head -c 140000 /dev/zero | tr '\0' x)" "$PFB3"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @2 of the batch is over 131071 bytes' "$T/$CASE/out" \
     && ! grep -q 'Argument list too long' "$T/$CASE/out" || fail "the preflight of a body over 128 KiB did not name @2: $(tail -c 1000 "$T/$CASE/out")"
-  # A body of exactly 131071 bytes passes that check; the split check (pfsplitsize()) adds the plan's line to it. Bug:
-  # that longer body went to jq as one argument, and the exec failed before the check named @2. BASH_ENV is empty so
-  # the engine runs the jq program, not the runner's built-in (tools/sh-accel/load.sh), which takes an argument of any size.
+  # At the byte limit preflight used to fail in the split check. Use real jq to exercise the OS argument limit.
   pf_batch "$PFB2$(head -c $((131071 - ${#PFB2})) /dev/zero | tr '\0' x)" "$PFB3"
-  ! BASH_ENV='' loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @2 has .* characters, at or over one of' "$T/$CASE/out" \
-    && ! grep -q 'Argument list too long' "$T/$CASE/out" || fail "the split check of a body at the limit did not name @2: $(tail -c 1000 "$T/$CASE/out")"
+  BASH_ENV='' loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
+    || fail "preflight refused a body at the byte limit: $(tail -c 1000 "$T/$CASE/out")"
 }

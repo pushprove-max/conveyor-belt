@@ -25,8 +25,8 @@
 // or staff will see" names a change waits here before it is built (cards.before: null when it was not read):
 // the section's text and the same three actions; approved, it is picked in its turn; declined, it is held.
 // A follow-up whose finding names a pipeline file (how cards are built, reviewed, fixed, tested, landed or pushed) is
-// filed held and listed here (cards.pipeline) with its "Cost to every card:" line until the owner queues it (Queue,
-// one click with Undo: POST /control release, then hold) or closes it (Close, on a second click: POST /control close).
+// filed held and listed here (cards.pipeline). The owner can release, hold or close it. Older snapshots without
+// triage keep Queue with Undo and the two-click Close.
 // An issue whose Depends on: line names another repository's issue (owner/repo#N) that GitHub would not give (no
 // access, not found) waits as if it were open, and is listed here (cards.farDeps) with the line and what gh said.
 // An action the host took greys its entry in place, its buttons gone, saying what it waits for ("Retried, waiting for
@@ -277,7 +277,8 @@ window.DASH_APP.panel({
       if (groupOf(key)) continue;
       const group = h('section', 'group'), decisions = groupOf('decisions'); group.dataset.group = key;
       group.append(h('h3', 'group-title', title), h('p', 'warn-note'), h('ul', 'rows'));
-      if (decisions) el.insertBefore(group, decisions); else el.append(group);
+      const before = key === 'pushes' ? groupOf('shutDeps') || decisions : decisions;
+      el.insertBefore(group, before || null);
     }
     // A blocked card its host already gave back (retried: the record's retried lines, read at once, before the
     // snapshot that drops the card) waits for its new card: it is drawn anew, with no buttons, until that snapshot.
@@ -384,7 +385,7 @@ window.DASH_APP.panel({
     // left it; a row drawn anew for the same card (retried) opens it when the old one was open (opened). A push that keeps failing is not a card to retry (its card has landed): the loop pushes again by itself;
     // one that failed its check (c.check names it) is pushed again only once a fix lands on main, and by the loop only
     // while Push on landing is on (owed(), conveyor/lib/push.sh): the hint says both, as the row does not read the rule. Once its
-    // fix card landed (c.fix.state; listed then only while the rule is off or no loop runs), it says Push now. It, and a card already retried, has no buttons: what happens next is said under the failure.
+    // fix card landed (c.fix.state; listed then only while the rule is off or no loop runs), it says Push now.
     // A landed fix: the check as code with the chip "on main", and its fix card with the chip "landed", then the step to take.
     const fixedFacts = (c) => { const facts = h('span', 'fact-row'), card = typeof c.fix.card === 'string' ? c.fix.card : ''; facts.append(h('span', 'fact-label', 'The fix for'), ctx.text.named('test', String(c.check)), ctx.chip('on main', 'ok'), ...(card ? [h('span', 'fact-label', 'Fix card'), ctx.text.named('card', card), ctx.chip('landed', 'ok')] : [])); return facts; };
     const retryHint = (c, n, again) => {
@@ -410,8 +411,8 @@ window.DASH_APP.panel({
       li.append(lead);
       const triage = !again && askPart.triageRow(c, 'blocked', ctx, sendChoice);
       if (triage) li.append(triage);
-      const more = h('details', 'block-more');
-      more.append(h('summary', null, 'The full reason and every step'));
+      const more = triage ? triage.querySelector('.block-more') : h('details', 'block-more');
+      if (!triage) more.append(h('summary', null, 'The full reason and every step'));
       if (rest) more.append(rest);
       if (acts && (!triage || c.triage.recommended.action === 'review')) {
         const fix = fixOf(c);
@@ -612,6 +613,7 @@ window.DASH_APP.panel({
     };
     // A follow-up that changes a pipeline file, held until the owner releases it: what its fix costs every card.
     const pipelineRow = (x) => {
+      if (x.triage && Number.isSafeInteger(x.issue) && x.issue > 0) return askPart.opsRow(x, ctx, sendChoice, 'pipeline');
       const li = h('li', 'row'), head = h('div', 'row-main');
       head.append(ctx.issueLink(x), h('span', 'title', x.title || 'untitled'), ctx.chip('Pipeline change: held', 'warn'));
       const meta = h('p', 'row-meta');
@@ -759,7 +761,11 @@ window.DASH_APP.panel({
           if (ok) return { ok: true, msg: 'Answered: it leaves Needs you in about a minute.' };
           return { ok: false, msg: status >= 500 ? said : `Not recorded: ${said}` };
         }), () => ({ ok: false, msg: 'Not recorded: the build machine did not answer. Make sure that it is on. Then try again.' }))
-        .then(({ ok, msg }) => { if (!ok) lock(false); note.textContent = msg; });
+        .then(({ ok, msg }) => {
+          if (!ok) lock(false);
+          if (ok && note.closest('.triage')) note.replaceChildren(ctx.chip('Handled', 'ok'));
+          else note.textContent = msg;
+        });
     };
     const decisionRow = (x) => {
       const li = h('li', 'row'), head = h('div', 'row-main');
@@ -769,23 +775,25 @@ window.DASH_APP.panel({
       if (x.repo) meta.append(ctx.tag(x.repo));
       meta.append(h('span', null, x.id), ctx.since(x.askedAt, ' ago'));
       li.append(head, meta);
-      const triage = askPart.triageRow(x, 'decisions', ctx, sendChoice);
-      if (triage) {
-        li.append(triage);
-        if (!['answer', 'review'].includes(x.triage.recommended.action)) return li;
+      const draft = draftOf(x), was = ctx.kept('draft', draft);
+      const answer = typeof was === 'string' ? was : '';
+      const triage = askPart.triageRow(x, 'decisions', ctx, sendChoice, !!answer);
+      const form = triage?.querySelector('.answer') || h('div', 'answer');
+      const note = triage?.querySelector('.answer-note') || h('p', 'answer-note');
+      const field = triage?.querySelector('.field') || h('input', 'field');
+      const typed = triage?.querySelector('.btn-primary') || h('button', 'btn btn-primary', 'Answer');
+      const controls = triage ? [...triage.querySelectorAll(askPart.actionControls)] : [field, typed];
+      if (!triage) {
+        note.setAttribute('aria-live', 'polite');
+        field.type = 'text'; field.maxLength = 500; field.placeholder = x.proposedDefault || 'Your answer';
       }
-      const form = h('div', 'answer'), note = h('p', 'answer-note');
-      note.setAttribute('aria-live', 'polite');
-      const field = h('input', 'field');
-      field.type = 'text'; field.maxLength = 500; field.placeholder = x.proposedDefault || 'Your answer';
       field.setAttribute('aria-label', `Answer to ${x.id}`);
       // The answer typed and not yet sent is kept through a reload of the page, by the decision.
-      const draft = draftOf(x), was = ctx.kept('draft', draft);
-      if (typeof was === 'string') field.value = was;
+      field.value = answer;
       field.addEventListener('input', () => ctx.keep('draft', draft, field.value));
       let options = Array.isArray(x.options) ? x.options : [];
       if (!options.length && x.proposedDefault) options = [x.proposedDefault];
-      const typed = h('button', 'btn btn-primary', 'Answer'), controls = [field, typed];
+      if (triage && !['answer', 'review'].includes(x.triage.recommended.action)) options = [];
       // An option's text is one span (its sentences run on and wrap). Two answers that differ only in spaces must look apart: a code span keeps its padding, and a space at an end, which a button does not show, is drawn as ␣.
       const ends = (s) => (s ? [h('span', 'option-space', s.replace(/\s/g, '␣'))] : []), part = (o) => /^(\s*)([\s\S]*?)(\s*)$/.exec(o);
       options.forEach((o, i) => { // The default has a chip: a text mark can be another option's own text.
@@ -796,13 +804,16 @@ window.DASH_APP.panel({
       typed.type = 'button';
       typed.addEventListener('click', () => send(x, field.value.trim(), note, controls));
       field.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(x, field.value.trim(), note, controls); });
-      form.append(field, typed);
-      li.append(form, note);
+      if (triage) li.append(triage);
+      else {
+        form.append(field, typed);
+        li.append(form, note);
+      }
       return li;
     };
     // A blocked card's output, drawn at each refresh: a longer one replaces it, and "Show output" opened stays open.
     // Its findings' places open the lines its last review kept (the time of that review's record).
-    // before: the output the row had before ctx.renew, which draws a changed "The full reason and every step" anew
+    // before: the output the row had before ctx.renew, which draws changed details anew
     // without it (a new Time): its "Show output" opened stays open.
     const outputOf = (li, c, before) => {
       const rv = c.track && Array.isArray(c.track.records) ? c.track.records.filter((s) => s && /^review \d/.test(s.name)).pop() : null;
@@ -810,7 +821,7 @@ window.DASH_APP.panel({
       const was = more.querySelector(':scope > details.output') || before || null, out = ctx.output(c.tail, c.card, null, was, ctx.text.repoOf(c), c.repo, rv ? rv.at : null);
       // The same output (out is was) stays where it is: taken out and put back, it lost the focus in it.
       if (was && was !== out) was.remove();
-      // In "The full reason and every step", after the explanation and what Retry does, before where it stopped.
+      // After the explanation and what Retry does, before where it stopped.
       if (out && out.parentNode !== more) more.insertBefore(out, more.querySelector(':scope > .stopped, :scope > .track6, :scope > .track-detail, :scope > .reviews'));
       more.hidden = more.children.length < 2;
     };
@@ -827,7 +838,19 @@ window.DASH_APP.panel({
       return li;
     };
     const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), asks: (x) => askPart.askRow(x, ctx, cardLink(x), sendChoice), decisions: decisionRow };
-    make.pushes = make.blocked;
+    make.pushes = (x) => {
+      const li = askPart.opsRow(x, ctx, sendChoice);
+      if (x.check) li.querySelector('.diag-strip').append(retryHint(x));
+      const more = h('details', 'block-more');
+      more.append(h('summary', null, 'Inspect diag & logs'), ...history(x));
+      more.hidden = !x.tail && more.children.length < 2;
+      li.dataset.card = `${x.repo}\n${x.card}`;
+      more.open = opened.has(li.dataset.card);
+      li.append(more);
+      return li;
+    };
+    make.shutDeps = (x) => [x.issue, x.dependency].every((n) => Number.isSafeInteger(n) && n > 0)
+      ? askPart.opsRow(x, ctx, sendChoice) : entryRow(x);
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
     for (const key of Object.keys(items)) {
       const g = el.querySelector(`[data-group="${key}"]`), warn = g.querySelector('.warn-note');

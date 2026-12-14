@@ -48,6 +48,14 @@ t_doneoutsideissue() {
     || fail "a card of issue 7 done outside the repository, its review a GO, did not close issue 7 with the comment and a closed line: $(cat "$T/$CASE/run.out") $(st 'select(.card == "'"$DOC"'") | "\(.step) \(.reason)"' | tr '\n' ,) closed: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
 }
 
+# A DONE-OUTSIDE review could close the issue without confirming its Done-when item.
+t_doneoutsidemissinghold() {
+  dosetup 7 'issue="{\"body\":\"Done when: File the issue\"}" REVIEW_PAUSE=0; cat "$STUB/review.1" > "$STUB/review.2"'
+  [ ! -s "$STUB/closed" ] && [ "$(wc -l < "$STUB/reviews")" -eq 2 ] \
+    && grep -qF 'without one clear verdict' <<<"$(st 'select(.step == "blocked") | .reason')" \
+    || fail "expected a retry and a block for a GO without D1: $(cat "$T/$CASE/run.out") $(st '.reason')"
+}
+
 # Bug it catches: a keep-warm ping still pending when a DONE-OUTSIDE card closed had its warm line written by clean()
 # after the closed line (append, not record()), so the card's last step read warm, not closed. The ping's warm line
 # comes first, and the closed line is the card's last. The ping: a background `tail -f /dev/null` as kwp's process, with its line in

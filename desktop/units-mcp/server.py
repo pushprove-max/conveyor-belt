@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""/units for Claude Desktop's Chat tab: an MCP App server over stdio, Python 3 standard library only.
+"""/pulse for Claude Desktop's Chat tab: an MCP App server over stdio, Python 3 standard library only.
 
-One tool, `units`: it runs hooks/units-fetch.sh as /units runs it (hooks/units.tsx, in the checkout, with no mode),
+One tool, `units`: it runs hooks/units-fetch.sh as /pulse runs it (hooks/units.tsx, in the checkout, with no mode),
 reads its answer with a port of the parse in hooks/sources.ts (parseFetch, and the parts of boardOf and headerModel
-the head needs), and with the weekly limit in the Board's limit.json gives the head lines /units prints as its text, and
+the head needs), and with the weekly limit in the Board's limit.json gives the head lines /pulse prints as its text, and
 the fetch's answer as its structured content, each record's snapshot with its own field names, and each belt card's
-step and step bar as /units draws them (belt_bars), and each card waiting for a yes to a visible change with its Before and After pictures as base64 PNG (pictures).
+step and step bar as /pulse draws them (belt_bars), and each card waiting for a yes to a visible change with its Before and After pictures as base64 PNG (pictures).
 The tool names the view
 ui://conveyor/units, view.html beside this file, which Desktop draws. It only reads.
 
 Usage: server.py [<checkout>]: the project's main checkout, where the fetch runs (default: the one this file is in).
-The fetch is the one /units runs: the install of the project's engine, else the plugin's own beside this file.
+The fetch is the one /pulse runs: the install of the project's engine, else the plugin's own beside this file.
 """
 import base64
 import json
@@ -29,13 +29,14 @@ URI = "ui://conveyor/units"
 MIME = "text/html;profile=mcp-app"
 # The line of view.html that view_html() fills with the Board's metrics read.
 VIEW_PART = '<script data-part="metrics-read"></script>'
-# /units draws its text at the session's columns, else 56 (hooks/units.tsx): the Chat tab has no columns.
+# /pulse draws its text at the session's columns, else 56 (hooks/units.tsx): the Chat tab has no columns.
 WIDTH = 56
 # As hooks/units.tsx waits for the fetch.
 FETCH_TIMEOUT = 75
+PULSE = "/pulse"
 TOOL = {
     "name": "units",
-    "title": "Conveyor /units",
+    "title": f"Conveyor {PULSE}",
     "description": "Conveyor's board: what needs you, the belt, the queue and today's dollars, for every project of "
                    "this machine's host file. It only reads.",
     "inputSchema": {"type": "object", "properties": {}},
@@ -218,7 +219,7 @@ def _truthy(v):
 
 
 def followups_of(j):
-    """A record's open follow-ups, as followups() of .claude/dashboard/parts/app-followups.js counts them for /units
+    """A record's open follow-ups, as followups() of .claude/dashboard/parts/app-followups.js counts them for /pulse
     (sources.ts followupsOf): (on the belt, to build next, held, follow-up issues queued), each counted once. The
     queued cards are counted in record order: followups() puts them in pick order, but each has its own card id and
     no issue, so the order changes no count."""
@@ -277,12 +278,12 @@ def limit_text(limit, now):
 
 
 def head_lines(host, recs, unread, limit_line="weekly limit not read", w=WIDTH):
-    """The head /units prints (sources.ts headerModel), with limit_line (limit_text) as its limit."""
+    """The head /pulse prints (sources.ts headerModel), with limit_line (limit_text) as its limit."""
     day_usd, left_out, est = day_of(recs, unread)
     def today(short=False):
         return "today partial" if day_usd is None else f"today {price_text(day_usd, left_out, est, short)}"
     lt = loop_text(recs)
-    left, at_host = "CONVEYOR" + (f" · {lt}" if lt else ""), f"  ● {host}"
+    left, at_host = PULSE + (f" · {lt}" if lt else ""), f"  ● {host}"
     beside = fitting([today() + at_host, today(), today(True) + at_host, today(True)], w, left)
     fits = cols(beside) + 3 <= w and cols(left) + cols(beside) + 2 <= w
     day = beside if fits else fitting([today(), today(True)], w)
@@ -320,7 +321,7 @@ def _track(v):
 
 
 def step_bar(x, test_skip):
-    """A belt card's step and bar, as /units draws them (sources.ts stepBars): step, the name of the step it is in
+    """A belt card's step and bar, as /pulse draws them (sources.ts stepBars): step, the name of the step it is in
     (None when the card names none), done of steps (6, or 5 when its project skips Test: the snapshot's testSkip), and
     the card's review round and stepAt as the snapshot gives them. The steps done are those the track marks done or
     skipped; with no track, those before the card's step."""
@@ -344,7 +345,7 @@ def belt_bars(recs):
 
 # A picture goes in the structured content only up to 400 KB: the content holds it whole, as base64.
 PIC_BYTES = 400 * 1024
-# A picture not found is asked for again a minute later, as /units asks (units-actions.tsx PIC_RETRY_MS).
+# A picture not found is asked for again a minute later, as /pulse asks (units-actions.tsx PIC_RETRY_MS).
 PIC_RETRY = 60
 SHOT = re.compile(r"[0-9a-f]{40,64}\.png")
 HASH = re.compile(r"[0-9a-f]{40,64}")
@@ -379,7 +380,7 @@ def pictures(recs, read):
     """Each card waiting for a yes to a visible change, with its record's repo, in the records' order: {repo, card,
     before, after}, each picture {alt, png}: png the base64 of its PNG (read(repo, card, file) gives its bytes or None;
     png_b64), None when there is none to show, and the view shows its alt: `Before: <base commit>` (`Before: none
-    taken` with no base commit) and `After: the card's change`, as /units names them."""
+    taken` with no base commit) and `After: the card's change`, as /pulse names them."""
     out = []
     for repo, j in recs:
         for x in j["needsYou"]["waiting"]:
@@ -393,7 +394,7 @@ def pictures(recs, read):
 
 
 def read_shot(fetch, checkout, repo, card, file):
-    """A card's kept picture, as /units reads one (units-actions.tsx fileOf and readPic): the fetch's file mode finds it,
+    """A card's kept picture, as /pulse reads one (units-actions.tsx fileOf and readPic): the fetch's file mode finds it,
     or copies it from a build machine to ~/.cache/conveyor/units/<card>/, and prints its path; at most PIC_BYTES + 1
     bytes of it (one larger is not shown). None when the fetch has no file mode (it would run a whole fetch), or it
     finds no file."""
@@ -494,7 +495,7 @@ def fetch_path(checkout, env):
 
 
 def fetch(checkout):
-    """The fetch's answer, run as /units runs it; None when it did not run."""
+    """The fetch's answer, run as /pulse runs it; None when it did not run."""
     try:
         r = subprocess.run(["bash", str(fetch_path(checkout, os.environ))], cwd=checkout, capture_output=True, timeout=FETCH_TIMEOUT, check=False)
     except (OSError, subprocess.SubprocessError):
@@ -555,7 +556,7 @@ def read_limit(checkout):
 
 def view_html():
     """view.html with the Board's read of Cost by step, Time in each step and By model, which the view shares with the
-    Board and /units (.claude/dashboard/parts/metrics-read.js), in the view's marker script: Desktop draws the view
+    Board and /pulse (.claude/dashboard/parts/metrics-read.js), in the view's marker script: Desktop draws the view
     from this one text. The part is the one beside the server, as `conveyor.sh setup desktop` bundles it, else the
     plugin's own (the server run from the plugin's checkout). OSError when either file cannot be read; ValueError when
     the view has no marker or the part would end the script early."""
@@ -591,7 +592,7 @@ def answer(msg, checkout):
         pics.done()
         return r
     if method == "resources/list":
-        return {"resources": [{"uri": URI, "name": "Conveyor /units", "mimeType": MIME}]}
+        return {"resources": [{"uri": URI, "name": TOOL["title"], "mimeType": MIME}]}
     if method == "resources/read":
         if params.get("uri") != URI:
             return (-32602, f"no resource {params.get('uri')!r}")

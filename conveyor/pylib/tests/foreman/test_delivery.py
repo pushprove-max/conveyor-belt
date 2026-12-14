@@ -293,8 +293,7 @@ fi
         self.assertTrue(common.pending_put("next prompt\n"))
         self.assertIn("next prompt", hook("UserPromptSubmit", prompt="hello")["hookSpecificOutput"]["additionalContext"])
 
-    def test_antigravity_worker_restart(self):
-        """An idle agy restart killed the waiter and its watchers before the next prompt."""
+    def agy_worker(self):
         self.interactive_engine()
         launcher, error = common_claim.agy_hook_launcher()
         self.assertFalse(error)
@@ -307,6 +306,38 @@ fi
         fd = os.open(ready, os.O_RDWR | os.O_NONBLOCK)
         self.addCleanup(os.close, fd)
         os.environ["CONVEYOR_FOREMAN_WATCHERS"] = 'echo "$$ $CONVEYOR_FOREMAN_SESSION_PID" > "$HOME/ready"; exec sleep 120'
+        return launcher, worker, fd
+
+    def test_orca_provider_recycle(self):
+        """Orca killed detached processes by tree token and the waiter followed the recycled provider."""
+        launcher, worker, fd = self.agy_worker()
+        provider = Path(self.t, "orca-provider-exec")
+        shutil.copy("/bin/sh", provider)
+        os.environ.update(ORCA_PROVIDER_TREE="tok", ORCA_AGENT_SESSION_ID="s1", ORCA_CLI_COMMAND="/bin/true")
+        # Only real parents exercise the hook's PID walk and the environment inherited across exec.
+        subprocess.run([provider, "-c", '"$@"; exit $?', "provider",
+                        worker, "-c", 'echo $$ > "$HOME/worker"; "$0" PostToolUse; exit $?', launcher],
+                       input=json.dumps({"conversationId": "s1", "cwd": common.CONVEYOR_MAIN}),
+                       cwd=self.t, text=True, timeout=10, check=True)
+        folder = Path(common.FD)
+        ready = select.select([fd], [], [], 5)[0]
+        relay, _, owner = (folder / "orca-relay.pid").read_text().split()
+        self.assertEqual(owner, str(os.getpid()))
+        self.assertTrue(ready)
+        watcher, host = os.read(fd, 128).decode().split()
+        waiter, _, parent, sid = (folder / "waiter.pid").read_text().splitlines()[0].split()
+        self.assertEqual((parent, host, sid), (owner, owner, "s1"))
+        self.assertEqual((folder / "agy.pid").read_text().split(), [Path(self.t, "worker").read_text().strip(), sid])
+        for child in (relay, waiter, watcher):
+            args = common._out(["ps", "eww", "-p", child, "-o", "command="])
+            self.assertTrue("ORCA_AGENT_SESSION_ID=s1" in args, child)
+            self.assertFalse("ORCA_PROVIDER_TREE=" in args, child)
+        Path(common.MARK).write_text("s2\n")
+        self.assertTrue(common_claim._free(common.FD + "/waiter.lock", 5))
+
+    def test_antigravity_worker_restart(self):
+        """An idle agy restart killed the waiter and its watchers before the next prompt."""
+        launcher, worker, fd = self.agy_worker()
         record = Path(common.FD, "waiter.pid")
 
         # Only separate workers exercise the installed hook's parent walk across process exit.
@@ -404,8 +435,15 @@ fi
                 mock.patch.object(common, "_out", return_value=ps), mock.patch.object(common, "mine", return_value=[("alpha", self.t)]), \
                 mock.patch.object(common, "ask", return_value=(0, "")) as ask:
             waiter.write_text("50 - 20 agy\nstarted\n")
-            self.assertEqual(note.main(args), 0)
-            self.assertEqual(ask.call_args.args[2:], ("foreman", "note", "agy", *args))
+            # Both success messages used to send users to the removed /units command.
+            for command, kind in ((args, "--ask"), ([args[0], "Checking"], "--does")):
+                with self.subTest(command=command), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(note.main(command), 0)
+                    ask.assert_called_once()
+                    self.assertEqual(ask.call_args.args[2:], ("foreman", "note", "agy", command[0], kind, command[-1]))
+                    ask.reset_mock()
+                    self.assertIn("/pulse", out.getvalue())
+                    self.assertNotIn("/units", out.getvalue())
             waiter.write_text("50 - 40 agy\n")
             self.assertEqual(note.main(args), 1, "live but unrelated process")
             waiter.write_text("50 - 20 other\n")
@@ -414,7 +452,7 @@ fi
             Path(self.t, "sessions").mkdir()
             Path(self.t, "sessions/30.json").write_text('{"sessionId":"other"}')
             self.assertEqual(note.main(args), 1, "nested Claude session must take precedence")
-            ask.assert_called_once()
+            ask.assert_not_called()
 
     def check_antigravity_wakes(self, hook, resumed):
         stop = {"continuationActive": False, "terminationReason": "NO_TOOL_CALL"}

@@ -27,7 +27,7 @@
 # those models. An OpenCode review's
 # cost (usage.cost) is the sum when both attempts report one, else none. A second failure fails with both
 # reasons, side by side on its first line (block() keeps that line as the reason), the second's output after it; the
-# first's is in firstTry. A review that answered, GO or NO-GO, never runs again.
+# first's is in firstTry. A GO needs all active holds, including after judged() and minor().
 # A review's record with its failed first attempt $f ({reason, spent}) folded in, as reviewed() and stopped() write it.
 BOTHTRIES="$TRYFOLD"'
   . + {firstTry: $f} | addapi($f.spent) | (if ($f.spent.sec | type) == "number" then .sec = ((.sec | numbers) // 0) + $f.spent.sec else . end) | keepfirst($f.spent) | addreqs($f.spent) | addmisses($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
@@ -50,13 +50,41 @@ reusable() { # <card> <patch> <main> <seen> <tree>
   stdb ask lastreview "$1" 2>/dev/null | jq -ce --arg p "$2" --arg m "$3" --arg s "$4" --arg t "$5" 'select(.patch == $p and .main == $m and .seen == $s and (.tree // "") == $t and (.result | IN("GO", "NO-GO")) and ([.judge | objects | .accepted[]? | objects | select(.round1 == true)] == []))
       | {reused: .time} + ({model, effort} | del(.[] | nulls)) + (if (.usage | type) == "object" then {usage: (.usage | map_values(0))} else {} end)' 2>/dev/null
 }
-reviewed() { # <worktree> <brief> [instructions]: prints and fails as review() does
-  local t u rc x s r kn n=0
-  rm -f "$1.stalled"; t=$(review "$@"); rc=$?
+reviewactive() { # <issue json>
+  local -a DWGONE
+  dwgoneargs
+  jq -ce "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts | [range(1; length + 1)] - dwgone($b)' <<<"$1"
+}
+reviewholds() { # <review file>
+  sed -n 's/^DONE-WHEN: D\([1-9][0-9]*\) holds[[:space:]]*$/\1/p' "$1" | jq -sc 'unique'
+}
+reviewverdict() { # <review file> <active Done-when numbers>
+  local v
+  v=$(verdict "$1")
+  if [ "$v" = GO ] && [ "$2" != '[]' ] && ! reviewholds "$1" | jq -e --argjson active "$2" '$active - . == []' >/dev/null; then
+    v=none
+  fi
+  echo "$v"
+}
+reviewproblem() { # <review file> <active Done-when numbers>, after reviewverdict returned none
+  local missing
+  if [ "$(verdict "$1")" = GO ]; then
+    missing=$(reviewholds "$1" | jq -r --argjson active "$2" '$active - . | map("DONE-WHEN: D\(.) holds") | join(", ")')
+    echo "the GO is missing $missing"
+  else
+    echo "the review ended without one clear verdict"
+  fi
+}
+reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [first attempt promoted to GO without holds]
+  local t u rc x s r kn n=0 ins=${3:-$REVIEW}
+  [ "${4:-[]}" = '[]' ] || ins+=$'\nFor both GO and NO-GO, write one line `DONE-WHEN: D<n> holds` for each active Done-when item you verified. Report any item that does not hold as a finding. Use these original item numbers: '"$4"
+  rm -f "$1.stalled"
+  if [ -n "${5:-}" ]; then t=$5; rc=0
+  else t=$(review "$1" "$2" "$ins"); rc=$?; fi
   if [ $rc = 0 ]; then
-    [ "$(verdict "$1.review")" = none ] || { printf '%s\n' "$t"; return 0; }
+    [ "$(reviewverdict "$1.review" "${4:-[]}")" = none ] || { printf '%s\n' "$t"; return 0; }
     # One that ended cleanly with no verdict keeps its events and err (reviewkeep()); what is not kept is set aside below (reviewleft()).
-    kn=$(reviewkeep "$1" ""); x=$(jq -c --arg k "$kn" '{reason: ("the review ended without one clear verdict" + $k), spent: .}' <<<"$t")
+    kn=$(reviewkeep "$1" ""); x=$(jq -c --arg k "$(reviewproblem "$1.review" "${4:-[]}")$kn" '{reason: $k, spent: .}' <<<"$t")
   elif [ $rc = 2 ]; then
     x=$(jq -cn --arg r "$t" --slurpfile s "$1.spent" '{reason: $r, spent: ($s[0] | del(.step))}' 2>/dev/null) || x=$(jq -cn --arg r "$t" '{reason: $r}')
   else printf '%s\n' "$t"; return 1; fi
@@ -68,8 +96,8 @@ reviewed() { # <worktree> <brief> [instructions]: prints and fails as review() d
   # .firsttry.new until its events are gone, so stopped() never reads them on top of it. Its err goes with them, kept or
   # set aside by reviewleft(), so a stop in the pause keeps no err with no events (stopped(), reviewkeep()).
   printf '%s\n' "$x" > "$1.firsttry.new"; reviewleft "$1" "$kn"; rm -f "$1.spent" "$1.events" "$1.err"; mv -f "$1.firsttry.new" "$1.firsttry"; sleep "$REVIEW_PAUSE"
-  u=$(review "$@"); rc=$?
-  [ $rc != 0 ] || [ "$(verdict "$1.review")" = none ] || { jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$u"; return 0; }
+  u=$(review "$1" "$2" "$ins"); rc=$?
+  [ $rc != 0 ] || [ "$(reviewverdict "$1.review" "${4:-[]}")" = none ] || { jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$u"; return 0; }
   [ $rc != 0 ] || { jq -c '{step: "review"} + .' <<<"$u" > "$1.spent"; kn=$(reviewkeep "$1" ""); u="the review ended without one clear verdict$kn"; }
   [ ! -e "$1.stalled" ] || n=$((n + 1))
   s=$(jq -ce objects "$1.spent" 2>/dev/null) || s='{"step":"review"}'
@@ -86,7 +114,7 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW]
   # A review of a change (its instructions begin with REVIEW, or REVIEWOFF, or FIXREVIEW for the review of a fix
   # alone) is told what not to raise, and gets the security check when its staged change touches a trust boundary
   # (trustreview(), lib/trust.sh); the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks, and is not.
-  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise); }
+  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise "$1" "${issue:-null}"); }
   if [ "$agent" = claude ]; then t=$(apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort")
   elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
   else
@@ -233,9 +261,9 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }
-# The prompt of a review with no full shell (claudereview, opencodereview): its instructions, then where to read what a
+# The prompt of a review with no full shell: its instructions, then where to read what a
 # shell would show it, put in a folder beside the worktree (<worktree>.rv) given to it alone: the staged change, and
-# the port's difference and the fix rounds when the brief names them; then the worktree's AGENTS.md (Codex reads it by
+# the mockup, frames, screenshots, plan, port's difference and any fix rounds the brief names; then the worktree's AGENTS.md (Codex reads it by
 # itself), opened once and read from that open file, whose path must resolve in the worktree and which must itself be a regular file of the worktree (its device and inode, read from the open file itself with `stat -` as macOS's /dev/fd/N gives another device, found there by a walk that follows no link: a compare by path follows links again and can be raced). Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
 noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   local p a='' fd='' k d
@@ -243,6 +271,14 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   p=$3$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   [ ! -e "$1.port" ] || { cp "$1.port" "$1.rv/port.diff" && p+=" The difference the review of a port reads (the file $1.port) is the file $1.rv/port.diff: read it there."; } \
     || { echo "the port's difference could not be written for the review"; return 1; }
+  [ ! -f "$1.mockup.html" ] || { cp "$1.mockup.html" "$1.rv/mockup.html" && p+=" The approved mockup ($1.mockup.html) is at $1.rv/mockup.html: read it there."; } \
+    || { echo "the approved mockup could not be written for the review"; return 1; }
+  [ ! -f "$1.mockup.frames.txt" ] || { cp "$1.mockup.frames.txt" "$1.rv/mockup.frames.txt" && p+=" The mockup frames ($1.mockup.frames.txt) are at $1.rv/mockup.frames.txt: read them there."; } \
+    || { echo "the mockup frames could not be written for the review"; return 1; }
+  [ ! -d "$1.shots" ] || { cp -R "$1.shots" "$1.rv/shots" && p+=" The screenshots in $1.shots are in $1.rv/shots: read them there."; } \
+    || { echo "the screenshots could not be written for the review"; return 1; }
+  [ ! -f "$1.plan.md" ] || { cp "$1.plan.md" "$1.rv/plan.md" && p+=" The approved plan ($1.plan.md) is at $1.rv/plan.md: read it there."; } \
+    || { echo "the approved plan could not be written for the review"; return 1; }
   # A review after a fix of review findings names that fix's diff in the card's fix rounds (donewhen.sh rereview()).
   [[ $2 != *"$1.rounds/"* ]] || { cp -R "$1.rounds" "$1.rv/rounds" && p+=" The files of the folder $1.rounds this review names are in the folder $1.rv/rounds: read them there."; } \
     || { echo "the fix rounds could not be written for the review"; return 1; }; case ${5:-} in '' | noagents) ;; *) echo "noshell: unknown flag $5 (it takes noagents)"; return 1 ;; esac
@@ -364,7 +400,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # declined on this issue's cards (the declined list, DECLINED, holds them); the review after a fix round also gets the findings
 # that round was told to fix, each with the judge's earlier reason when the judge gave a readable line for it (fixedbefore()). It marks each finding accepted, declined or
 # outside (real, but not caused by the card's change), with a one-line reason, and declines a finding at any level (P0 to P3) only when its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed on main ("rare case" is
-# no reason, except at a level the control record's judgeRare names: judgeprompt(); a P3 is not declined for being minor). A declined finding becomes a line `DECLINED:
+# no reason except at P2 or P3 when judgeRare names that level; a P3 is not declined for being minor). A declined finding becomes a line `DECLINED:
 # <finding> (judge: <reason>)` of the review, which is no finding (NOTFINDING): it causes no fix round and no
 # follow-up, and a review left with no finding is a GO; it goes to the declined list (declined(), by: "judge", why: the reason, kind: the kind the reason starts with, JUDGE, when it starts with one;
 # `claim wrong` for a `LIMIT CONFLICT:` line, a wrong output a do-not-raise line would hide: donotraise()). An outside finding becomes a line `OUTSIDE: <finding> (judge: <reason>)`
@@ -396,7 +432,8 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # is. The reason starts with `harm:`, `self-heals:`, `cleanup:`, `already guarded:` or `docs drift:`; a reason with
 # none leaves effect out, and such a finding is harm, so nothing is lost. A finding of another kind than harm whose
 # Proof says it was seen in real logs or records is harm (SEENRX, lib/followups.sh), its reason saying so; so is an
-# already-guarded one whose reason names no check found at a file:line of the worktree (guardless(), lib/followups.sh).
+# already-guarded one whose reason names no check found at a file:line of the worktree (guardless(), lib/guardat.sh).
+# Only P2 and P3 can go to a list during Judge, and on the first review only inside the change.
 # A finding of a kind kept off the belt (LISTKINDS) outside the change, and on a follow-up card (its issue's body has
 # a "Follow-up depth: N" line, N 1 or more: followups()) an accepted one, is written to its list (healsadd(),
 # lib/followups.sh: the self-heals list, or the docs list for docs drift) in place of a follow-up or a fix round: it
@@ -445,7 +482,7 @@ with the behaviour broken) is a real defect at its level: "only a test gap" and 
 decline it. <reuse> "It works" and "only a copy" are no reason to decline it.
 A decline reason starts with its kind, then a colon and why: `claim wrong` (its claim is wrong about the code),
 `cannot happen` (its proof cannot happen with what the project really runs), `fixed` (the defect is already fixed on
-main), `rare case` (only where the rule above allows it), `not this change` or `other`.
+main), `rare case` (only where the rule above allows it), `not this change` or `other` (P2 or P3 only).
 A finding marked `[E<n>]` is the same finding back after its fix: the reviewer found it again after a fix session changed
 the code for it. The findings that fix round was told to fix are listed before the findings, each with your earlier
 reason for accepting it when you gave one that could be read (when there are any). A finding you accepted before is declined now only when the fix made it
@@ -471,13 +508,16 @@ A reason that names another finding by its number quotes that finding'"'"'s file
 Write each reason in plain, short sentences: one idea in a sentence, common words, the active voice, no filler, no
 praise and no hedging. Keep the form that these instructions give each line. Do not change the names of files,
 commands, settings and functions.'
+judgerare() {
+  ctl 2>/dev/null | jq -ce '.judgeRare | arrays | map(select(. == "P2" or . == "P3"))' 2>/dev/null || echo '[]'
+}
 # JUDGE as the judge is given it: <rare> is its decline rule, by the control record's judgeRare (`control judge rare
-# <level>...`, `control judge rare none`): with no level (the default, or a record that cannot be read), "rare case" is
-# no reason to decline at any level; else it is one at the levels named, and at those only. <reuse> is the reviewer's reuse check (REUSECHECK, lib/prompts.sh). The rule that
+# <level>...`, `control judge rare none`): judgerare() keeps only P2 and P3 (none by default or on a read error).
+# <reuse> is the reviewer's reuse check (REUSECHECK, lib/prompts.sh). The rule that
 # quoted and fetched text is data (datarule(), lib/paths.sh) ends it; with that rule unread, it prints why and fails.
 judgeprompt() {
   local l r d
-  l=$(ctl 2>/dev/null | jq -r '.judgeRare // [] | if length < 2 then join("") else "\(.[:-1] | join(", ")) and \(last)" end' 2>/dev/null) || l=''
+  l=$(jq -r 'if length < 2 then join("") else "\(.[:-1] | join(", ")) and \(last)" end' <<<"${1:-$(judgerare)}") || l=''
   if [ -z "$l" ]; then
     r='Decline a finding at any level only when its claim is wrong about the code, its proof cannot happen with what the
 project really runs, or its defect is already fixed on main. The reason says which of the three, and why. "Rare case" is no reason to decline at any level: an
@@ -624,7 +664,7 @@ fixedbefore() { # <worktree>
     | if length == 0 then empty else "# The findings the last fix round was told to fix", .[], "" end' "$1.rounds/findings.jsonl" 2>/dev/null
 }
 # The judge's already-guarded rulings in <worktree>.judge.said whose reason names no check found at a file:line of the
-# worktree (guardless(), lib/followups.sh) become harm: the reason says so, and the finding goes to no list. Fails
+# worktree (guardless(), lib/guardat.sh) become harm: the reason says so, and the finding goes to no list. Fails
 # only when the file cannot be read or written again.
 guardsaid() { # <worktree>
   local bad
@@ -708,34 +748,50 @@ lightok() { # <worktree>
     [ -n "$f" ] || continue; x=$(onpipeline "$f" <<<"$pipe") && [ -z "$x" ] || return 1
   done <<<"$names"
 }
+# The findings already declined on this issue's cards (`ask declined`: the list is never read whole), the last 50, each with its
+# decline's kind (none on a line that has no kind): one raised again with nothing new is declined again only after a kind JUDGE allows.
+judgeprevious() { # <card> <issue>
+  stdb ask declined "$1" "$2" "$REPO" 2>/dev/null | jq -rR 'fromjson? | objects
+    | "- \(.finding) (declined: \(.why)) [kind: \(.kind // "none")]"' 2>/dev/null | awk '!seen[$0]++' | tail -n 50
+}
+# Rules shared by direct list entries and the sweep of all accepted findings.
+JUDGELIMITS='def level: .finding | capture("\\[(?<p>P[0-3])\\]").p // "P1";
+def listable: (level | IN("P2", "P3")) and ($r1 != "" or .place == "inside");
+def decline: capture("^(?<k>[^:]+):[[:space:]]*[^[:space:]]").k | ascii_downcase;
+def refused($d; $e):
+  level as $p
+  | if $d.d == "DECLINE" then
+      ($d.r | decline // "") as $kind
+      | (($kind | IN("claim wrong", "cannot happen", "fixed", "not this change"))
+         or ($kind == "other" and ($p | IN("P2", "P3")))
+         or ($kind == "rare case" and ($p | IN($rare[]))) | not)
+    else $d.d == "OUTSIDE" and ($e | IN($k[])) and (listable | not) end;'
 # The review beside the worktree, judged: prints the review's fields, with judge (above) when the judge was asked.
 # The judge is the light one (judgelight()) when the record sets one the pack allows and lightok() holds, else the
 # judge seat (judgeseat()). It never fails: whatever goes wrong, the review stands as the reviewer wrote it.
 judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the tree of the card's first ruling>]]]
-  local wt=$3 ja before outside readat j why f back fu area r1 light stood='' je='' jr
+  local wt=$3 ja before outside readat j why f back fu area r1 light stood='' je='' jr rare
   ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
     || { healsnone "$1" "$wt" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2; printf '%s\n' "$5"; return 0; }
   # fu: the card is a review follow-up (its issue's "Follow-up depth: N", N 1 or more); area: its issue's area label,
-  # which its self-heals list entries keep; r1: this is a later review of the card, not its first (an earlier review line of the card with a verdict), records that cannot be read counting as one: a finding of a kind kept off the belt inside its change then goes to its list, as before issue 3037.
+  # which its self-heals list entries keep; r1: this is a later review of the card, not its first (an earlier review line of the card with a verdict). With unreadable records, keep the first review protections.
   fu=$(jq -r '[.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0 | if . > 0 then "1" else "" end' <<<"${6:-null}" 2>/dev/null) || fu=''
-  area=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"${6:-null}" 2>/dev/null) || area=''; r1=$(stdb ask card "$1" 2>/dev/null | jq -rn --arg c "$1" '[inputs | objects | select(.card == $c and .step == "review" and (.result | IN("GO", "NO-GO")))] | if length > 0 then "1" else "" end' 2>/dev/null) || r1=1
-  # The findings already declined on this issue's cards (`ask declined`: the list is never read whole), the last 50, each with its
-  # decline's kind (none on a line that has no kind): one raised again with nothing new is declined again only after a kind JUDGE allows. readat: its time.
-  readat=$(clock); before=$(stdb ask declined "$1" "$2" "$REPO" 2>/dev/null | jq -rR 'fromjson? | objects
-    | "- \(.finding) (declined: \(.why)) [kind: \(.kind // "none")]"' 2>/dev/null | awk '!seen[$0]++' | tail -n 50)
+  area=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"${6:-null}" 2>/dev/null) || area=''; r1=$(stdb ask card "$1" 2>/dev/null | jq -rn --arg c "$1" '[inputs | objects | select(.card == $c and .step == "review" and (.result | IN("GO", "NO-GO")))] | if length > 0 then "1" else "" end' 2>/dev/null) || r1=''
+  rare=$(judgerare)
+  readat=$(clock); before=$(judgeprevious "$1" "$2")
   back=$(fixedbefore "$wt"); [ -z "$back" ] || back+=$'\n\n'; outside=$(outsideruled "$1" "$2"); [ -z "$outside" ] || outside+=$'\n\n'
   if ! { judgemarks "$wt" "$ja" > "$wt.judge.marks" && jq -e 'length > 0' "$wt.judge.marks" > /dev/null; } 2>/dev/null; then
     j=$(jq -cn '{failed: "the findings could not be read for the judge"}'); stood=1
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
     ! { light=$(judgelight) && lightok "$wt" || light=''
-      j=$(fs=$(judgefindings "$wt" "${7:-}" "${8:-}"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$fs"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
+      j=$(fs=$(judgefindings "$wt" "${7:-}" "${8:-}"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt "$rare")" "$4"$'\n\n'"$back$before$outside$fs"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
   # What it said of each finding: its last decision line, an accepted one with its reason and cost,
   # else the finding is accepted. Another line that starts with its number (a
   # summary such as `F1 is a real problem`) does not cancel its last decision line. A line for no finding of the
   # review is dropped. A line's bullet or list number (`- `, `1. `, `1) `) is not read. None read at all fails the answer. An always-accepted kind beats a decline and an OUTSIDE.
   # An ACCEPT or OUTSIDE reason's leading kind (`harm:`, `self-heals:`, `cleanup:`, `already guarded:` or `docs drift:`)
   # is its effect, taken off the reason (HARMRULE); heals marks the ones that go to a list (above, and HEALSEVERY). After `self-heals:`, a word of healways() and a colon is its heal, taken off too (any other word stays in the reason).
-  elif ! jq -cn --slurpfile m "$wt.judge.marks" --rawfile a "$wt.judge" --arg seen "$SEENRX" --arg fu "$fu" --arg r1 "$r1" --argjson k "$LISTKINDS" --argjson hw "$(healways || echo '[]')" 'def rx: "^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*[^[:space:]].*)$";
+  elif ! jq -cn --slurpfile m "$wt.judge.marks" --rawfile a "$wt.judge" --argjson rare "$rare" --arg seen "$SEENRX" --arg fu "$fu" --arg r1 "$r1" --argjson k "$LISTKINDS" --argjson hw "$(healways || echo '[]')" "$JUDGELIMITS"'def rx: "^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*[^[:space:]].*)$";
       ($a | split("\n") | map(gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*]+$"; "") | select(test("^F[0-9]+")))) as $said
       | ($said | map(capture(rx))) as $all
       | ($m[0] | map(. as $x | [$all[] | select((.n | tonumber) == $x.n)] as $d
@@ -752,15 +808,16 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
              elif $always then $ek.r + " (it is a \($x.kind) finding, a kind the project always accepts, so it is harm)" else $ek.r end) as $er
           | if ($d.d == "ACCEPT" or $x.kind != null) and ($rc.c == null or $rc.r == "") then null
             else {n: $x.n, finding: $x.finding, place: $x.place}
-              + (if $d.d == "ACCEPT" then {accept: true, reason: ($er // $rc.r), cost: $rc.c}
+              + (if $x.kind == null and ($x | refused($d; $e)) then {accept: true, reason: "ruling not allowed at \($x | level) here: \($d.r)", cost: null}
+                 elif $d.d == "ACCEPT" then {accept: true, reason: ($er // $rc.r), cost: $rc.c}
                  elif $x.kind != null then {accept: true, reason: "always accepted: a \($x.kind) finding (the judge \(if $d.d == "OUTSIDE" then "found it outside the change" else "declined it" end): \($rc.r))", cost: $rc.c}
                  elif $d.d == "OUTSIDE" then {accept: false, outside: true, reason: ($er // $d.r)}
-                 else {accept: false, outside: false, reason: $d.r} + (if $x.finding | test("^[[:space:]]*(\\[[^\\]]*\\][[:space:]]*)*LIMIT CONFLICT:") then {kind: "claim wrong"} else (($d.r | capture("^(?<k>claim wrong|cannot happen|fixed|rare case|not this change|other):"; "i") | {kind: (.k | ascii_downcase)}) // {}) end) end)
+                 else {accept: false, outside: false, reason: $d.r} + (if $x.finding | test("^[[:space:]]*(\\[[^\\]]*\\][[:space:]]*)*LIMIT CONFLICT:") then {kind: "claim wrong"} else (($d.r | decline | {kind: .}) // {}) end) end)
               + (if $e == null then {} else {effect: $e} end) + (if $e == "self-heals" and $ek.h != null then {heal: $ek.h} else {} end)
-              + (if $e != null and $e != "harm" and $x.kind == null and ($d.d == "OUTSIDE" or $fu != "") then {heals: true} else {} end) + (if $d.d == "ACCEPT" and $x.kind == null and $x.place == "inside" and ($e | IN($k[])) and $fu == "" and $r1 == "" then {round1: true} else {} end) end
+              + (if $e != null and $e != "harm" and $x.kind == null and ($x | listable) and ($d.d == "OUTSIDE" or $fu != "") then {heals: true} else {} end) + (if $d.d == "ACCEPT" and $x.kind == null and $x.place == "inside" and ($e | IN($k[])) and $fu == "" and $r1 == "" then {round1: true} else {} end) end
           else null end)
           // {n: $x.n, finding: $x.finding, place: $x.place, accept: true, undecided: true, reason: "the judge gave no line for this finding that could be read", cost: null}))) as $s
-      | ($fu == "" and any($s[]; .accept) and all($s[] | select(.accept); .effect | IN($k[])) and (any($s[]; .round1) | not)) as $every
+      | ($fu == "" and any($s[]; .accept) and all($s[] | select(.accept); listable and (.effect | IN($k[]))) and (any($s[]; .round1) | not)) as $every
       | if all($s[]; .undecided) then error("none") else {whole: (all($s[]; .undecided | not) and ($all | length) == ($said | length) and ($all | unique_by(.n | tonumber) | length) == ($s | length)),
         d: (if $every then $s | map(if .accept then .heals = true else . end) else $s end)} + (if $every then {every: true} else {} end) end' > "$wt.judge.said" 2>/dev/null; then
     j=$(jq -c --rawfile r "$wt.judge" '. + {failed: "the answer of the judge holds no decision line that could be read", decided: 0, raw: ($r | .[-2000:])}' <<<"$j"); stood=1

@@ -3,6 +3,50 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A product file outside the test map used to count as proof without a test.
+t_unmappedbug() {
+  setup '[]'
+  fx_wt 'echo true > unmapped.sh' b.txt one
+  # shellcheck disable=SC2016
+  fx_in 'bugproof c7 "$FXWT" "$(issue 7 2026-01-01)"; r=$?; echo "$BUGWHY"; exit $r'
+  [ "$RC" = 1 ] && grep -q 'focused test' "$T/$CASE/run.out" || fail "unmapped bug returned $RC: $WHY $(cat "$T/$CASE/run.out")"
+}
+
+# Solo used to skip the hidden run, even though the builder could not run it.
+t_solohidden() {
+  setup '[]'
+  fx_wt 'echo two >> a.txt' b.txt one
+  # shellcheck disable=SC2016
+  fx_in 'c=c7 n=7 wt=$FXWT issue=$(issue 7 2026-01-01) docpass="" br="" sprompt="" mk="" sec=0
+    redbrief() { :; }; settle() { :; }
+    CARDCTL="{\"cap\":1,\"rules\":{\"teststep\":\"solo\",\"teststeponly\":false}}"
+    ctl() { echo "$CARDCTL"; }
+    parsecheck=""
+    lintgate() { :; }; contractgate() { :; }; began() { :; }; pushgate() { :; }; checks() { :; }
+    orderfix() { :; }; treecheck() { :; }; ownland() { return 1; }
+    hiddentest() { HIDDENREC="{\"pass\":true}"; }
+    record() { echo "$5"; exit; }
+    cardlanding'
+  jq -e '.hidden.pass and (.reason | contains("Off with 1 card"))' "$T/$CASE/run.out" >/dev/null || fail "solo bypassed hidden tests: $(cat "$T/$CASE/run.out")"
+}
+
+# A failed pack or history read must not clear a push or replace the previous pass.
+t_pushreadfail() {
+  setup '[]'
+  local reader
+  for reader in packget stdb "git rev-list"; do
+    # shellcheck disable=SC2016
+    fx_in 'cd "$R"; reader="'"$reader"'"; echo previous > "$PUSHED.tested"
+      pushcheck() { return 0; }; pushall() { return 1; }
+      packget() { [ "$reader" != packget ] || return 1; fc=bash; tc=bash; lm=""; }
+      stdb() { [ "$reader" != stdb ]; }
+      git() { [ "$reader" != "git $1" ] && command git "$@"; }
+      pushtests c7 7 HEAD; r=$?
+      [ "$r" = 1 ] && [ "$(cat "$PUSHED.tested")" = previous ]'
+    [ "$RC" = 0 ] && grep -Fq "$reader" "$T/$CASE/run.out" || fail "$reader failure did not hold push and preserve pass: $(cat "$T/$CASE/run.out")"
+  done
+}
+
 # Full auto gave the second review block back to land without review.
 t_noreviewland() {
   setup "[$(issue 7 2026-01-01)]"
@@ -20,6 +64,15 @@ t_noreviewland() {
   CONVEYOR_LEDGER=$ledger CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" list | jq -e --arg id "blocked-$c" \
     'any(.[]; .id == $id and (.question | contains("blocked by its review again")))' >/dev/null \
     || fail "no second review decision for $c: $(cat "$T/$CASE/run.out")"
+}
+
+# The engine already reviews Markdown edits. Only the comments still said the old review stood.
+t_rebuildguidance() {
+  local file
+  for file in "$SRC/lib/card.sh" "$SRC/lib/claim.sh"; do
+    grep -Ei '^ *#.*(markdown|\.md).*edit.*(needs|requires).*review' "$file" >/dev/null \
+      || fail "$file must explain that a Markdown edit needs review even when tests still stand"
+  done
 }
 
 # A Markdown resolution needs review even when the rest of the patch is unchanged and the merge is not in doubt.

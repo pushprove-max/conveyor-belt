@@ -7,9 +7,11 @@
 # from its own package. [args] (the pack's test.report.args) go to the runner right after its own words (to a
 # JavaScript runner, with npm's `--` before them left out).
 #   .js .mjs .cjs .jsx .ts .mts .cts .tsx  under a package.json: `npx --no vitest run <absolute path> --exclude
-#                     **/<file name>?*` (not a file whose name goes on past it) when that
-#                     package or the checkout's lists vitest, else `npx --no jest --runTestsByPath <path>` for jest,
-#                     else `bun test ./<path>` with a bun.lock or bun.lockb there, else `node --test <path>`
+#                     **/<file name>?*` (not a file whose name goes on past it) when the
+#                     nearest package with a runner lists vitest. For Jest and Mocha use the file's own package path:
+#                     `npx --no jest --runTestsByPath <path>` or `npx --no mocha <path>`.
+#                     `npx --no playwright test <absolute path regex>`
+#                     Else bun test with a Bun lock, else node --test except for .ts and .tsx.
 #   .py               under pyproject.toml, setup.py, setup.cfg, pytest.ini or tox.ini: `pytest --tb=native <path>`
 #   *_test.go         under go.mod: `go test -count=1 ./<the file's folder>`, its package only
 #   tests/<name>.rs   of a crate (Cargo.toml): `cargo test --test <name>`, that test target only
@@ -29,7 +31,7 @@
 # The cases the run's list (CONVEYOR_TEST_RERUN) names of the file in `fail<TAB><file><TAB><case>` lines, unless one
 # such line names the file with no case, are the run's filter. A filter runs the cases each runner below matches to
 # it, so a name that is no exact case name of the file runs none, unless that runner also matches part of a name:
-# node --test, vitest, jest and bun: -t or --test-name-pattern `(^| )(<cases>)$`, as they match a case's name with its
+# JavaScript runners: -t, --grep or --test-name-pattern `(^| )(<cases>)$`, as they match a case's name with its
 # suites' names before it, and a failed case is named alone (testfails()), so it also runs a case whose name ends with
 # a space and one of <cases>; pytest: the node ids <path>::<case>, each that case only; go: -run `^(<cases>)$` and
 # cargo: --exact <case>..., each the whole name; rspec: -e <case> each, which runs every case whose name holds it;
@@ -63,10 +65,6 @@ near() { # <name>...
     [ "$d" != . ] || return 1
   done
 }
-# Whether package.json in <folder> lists the package <name> as a dependency.
-dep() { # <folder> <name>
-  jq -e --arg n "$2" '[.dependencies, .devDependencies] | any(objects | has($n))' "$1/package.json" >/dev/null 2>&1
-}
 # <cases> as one regular expression that matches each of them whole, its special characters escaped.
 # fnclash: allow whole: filerun.sh runs only as its own script (bash filerun.sh), never sourced beside views.sh's whole()
 whole() { # <case>...
@@ -87,23 +85,40 @@ fi
 b=() t=()
 case $f in
   *.js|*.mjs|*.cjs|*.jsx|*.ts|*.mts|*.cts|*.tsx)
-    d=$(near package.json) || none "no package.json holds it"
+    d=$(near package.json) || none "no package.json holds it to select a runner"
+    pw=playwright
+    p=$d
+    while :; do
+      if [ -f "$p/package.json" ]; then
+        runner=$(jq -r --args '[.dependencies, .devDependencies] as $deps |
+          first($ARGS.positional[] as $n | select($deps | any(objects | has($n))) | $n) // empty' \
+          vitest jest mocha "@$pw/test" "$pw" < "$p/package.json") || none "cannot read $p/package.json"
+        [ -z "$runner" ] || break
+      fi
+      [ "$p" != . ] || break
+      case $p in */*) p=${p%/*} ;; *) p=. ;; esac
+    done
     r=${f#"$d"/}
     # The pack's report args are written for its test command, after npm's `--` when that runs an npm script
     # (reportguess(), lib/setup.sh). The runner here runs with no npm, so that `--` is left out: jest would take the
     # words after it as no options, and vitest would get no file to run.
     [ "${extra[0]:-}" != -- ] || extra=("${extra[@]:1}")
-    if dep "$d" vitest || dep . vitest; then
+    if [ "$runner" = vitest ]; then
       # vitest reads the path as a filter on the paths of its files: b.test.ts would also run b.test.tsx. So the files
       # whose name goes on past this one's are left out (--exclude, the name's glob characters escaped).
       x=$(printf '%s' "${f##*/}" | sed 's/[][\\*?(){}!+@|]/\\&/g')
       b=(npx --no vitest run); t=("$PWD/$f" --exclude "**/$x?*")
-    elif dep "$d" jest || dep . jest; then b=(npx --no jest); t=(--runTestsByPath "$r")
+    elif [ "$runner" = jest ]; then b=(npx --no jest); t=(--runTestsByPath "$r")
+    elif [ "$runner" = mocha ]; then b=(npx --no mocha); t=("$r")
+    elif [ -n "$runner" ]; then b=(npx --no "$pw" test); t=("$(whole "$PWD/$f")")
     elif [ -e "$d/bun.lock" ] || [ -e "$d/bun.lockb" ] || [ -e bun.lock ] || [ -e bun.lockb ]; then b=(bun test); t=("./$r")
+    elif [[ $f == *.ts || $f == *.tsx ]]; then none "no TypeScript test runner found in package.json files through the repository root"
     else b=(node --test); t=("$r"); fi
     # These runners match a case's whole name, its suites' names before it: a case named alone matches at its end.
     if [ ${#cs[@]} = 0 ]; then :; else x=$(whole "${cs[@]}"); x="(^| )${x#^}"
-      if [ "${b[0]}" = node ]; then t=("--test-name-pattern=$x" "${t[@]}"); else t+=(-t "$x"); fi; fi ;;
+      if [ "${b[0]}" = node ]; then t=("--test-name-pattern=$x" "${t[@]}")
+      elif [[ $runner == mocha || ${b[2]:-} == "$pw" ]]; then t+=(--grep "$x")
+      else t+=(-t "$x"); fi; fi ;;
   *.py)
     d=$(near pyproject.toml setup.py setup.cfg pytest.ini tox.ini) || none "no pyproject.toml, setup.py, setup.cfg, pytest.ini or tox.ini holds it"
     # --tb=native: Python's own traceback (`File "<absolute path>", line <n>`), the frames testfails() reads a

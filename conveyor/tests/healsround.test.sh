@@ -3,9 +3,9 @@
 # timeout: 120
 # Engine cases: one fix round for an accepted finding of a kind kept off the belt inside the card's change (issue 3037).
 # At the card's first review such a finding is a finding: NO-GO, and the fix round gets it, its line of the judge's
-# record marked round1. At a later review (the card has an earlier review line with a verdict) it goes to its list as before
-# (issue 1576), so it never blocks a card. A finding outside the change, and every finding of a follow-up card, goes
-# to its list at the first review. judging(), judgeone(), jf(), jr() and jrecord() are helpers/judge.sh's;
+# record marked round1. At a later review a P2 or P3 can go to its list. On the first review only an inside
+# finding on a follow-up card can go straight to its list.
+# judging(), judgeone(), jf(), jr() and jrecord() are helpers/judge.sh's;
 # hissue(), fubody() and heals() helpers/heals.sh's.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -30,6 +30,7 @@ kinside() { # <kind> <the judge's reason>
   local f='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2' is l
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]"; l=$ST/selfheals.jsonl; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  [ "$1" != 'already guarded' ] || hguard
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' "F1 ACCEPT: $1: $2. Cost to every card: none" | tee "$STUB/judge.1" > "$STUB/judge.2"
   JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
@@ -52,7 +53,7 @@ t_insideguarded() { kinside 'already guarded' 'the check at a.txt:1 stops the ou
 # finding is harm gives no round1; an inside self-heals finding at the second review then got a fix round of its own
 # (NO-GO). It must go to the self-heals list as a SELFHEALS line, with GO.
 t_roundlater() {
-  local h='[P1] a.txt:2 the record line is lost. Proof: a.txt:2' f='[P1] a.txt:2 the poll waits one turn more. Proof: a.txt:2' is
+  local h='[P1] a.txt:2 the record line is lost. Proof: a.txt:2' f='[P2] a.txt:2 the poll waits one turn more. Proof: a.txt:2' is
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]"
   printf '%s\n' "$h" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
@@ -83,9 +84,16 @@ t_roundnoreuse() {
   [ "$RC" = 0 ] || fail "reusable() did not reuse the same review line with no round1, so the case above proves nothing: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches (issue 3037): the one fix round reached findings it is not for. An accepted self-heals finding outside
-# the change (b.txt:1, a file the card did not change), or one inside it on a follow-up card ("Follow-up depth: 1"),
-# must go to the self-heals list at the first review, with GO and no round1, as before.
+# The first review used to sweep a finding in an untouched file or with no location to GO.
+t_roundoutside() {
+  judging "[$(issue 8 2026-01-01 P1 area:engine)]"
+  printf '%s\n' '[P3] b.txt:1 the guide waits one turn more. Proof: b.txt:1' '[P2] missing retry rule' 'VERDICT: NO-GO' > "$STUB/review"
+  printf 'F%s ACCEPT: self-heals: the next turn picks it up. Cost to every card: none\n' 1 2 > "$STUB/judge.1"
+  judgeone 8 "$STUB/review"
+  [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(jf 8 '.judge.accepted | map(.place) | tojson')" = '["outside","none"]' ] && [ ! -s "$ST/selfheals.jsonl" ] \
+    || fail "first review swept a finding outside the change: $(jr 8)"
+}
+# A follow-up still lists an inside P3 without another fix round.
 kfirstlist() { # <the finding> <the issue json>
   judging "[$2]"
   printf '%s\n' "$1" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
@@ -96,7 +104,6 @@ kfirstlist() { # <the finding> <the issue json>
     && [ "$(jf "$n" '[.judge.selfheals[]?.round1] | tojson')" = '[null]' ] && [ "$(heals .finding)" = "$1" ] \
     || fail "the first review of issue $n's card with the accepted self-heals finding '$1' did not give GO with it on the self-heals list and no round1: $(jf "$n" .judge) $(jr "$n") $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
-t_roundoutside() { kfirstlist '[P3] b.txt:1 the guide waits one turn more. Proof: b.txt:1' "$(issue 8 2026-01-01 P1 area:engine)"; }
 t_roundfollowup() {
   kfirstlist '[P3] a.txt:2 the poll waits one turn more. Proof: a.txt:2' "$(hissue 7 "[P2] a.txt:1 a follow-up" "$(fubody '[P2] a.txt:1 a follow-up')" conveyor-followup bug P2 area:engine)"
 }

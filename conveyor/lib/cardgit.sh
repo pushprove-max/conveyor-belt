@@ -14,6 +14,11 @@
 cardgit() { # <worktree> <git subcommand and its arguments>
   local w=$1 rc; shift
   rm -f "$w.githung"
+  if [[ $# == 2 && $1 == add && $2 == -A && -f $w.mockup.html ]]; then
+    local excludes=()
+    mockupexcludes "$w" excludes
+    set -- "$@" -- "${excludes[@]}"
+  fi
   GITWAIT=$STUCK gonegit "$w" "$@"; rc=$?
   [ "$rc" != 124 ] || printf 'git %s did not end in %ss, so the engine stopped it\n' "$*" "$STUCK" > "$w.githung"
   return "$rc"

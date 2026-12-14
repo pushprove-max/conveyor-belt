@@ -48,6 +48,7 @@ class ForemanControls(unittest.TestCase):
             (['skip-tests', card, 'land'], None),
             (['skip-tests', card, 'fix'], None),
             (['standing', 'first-test-retry', 'on'], ['auto', 'standing', 'first-test-retry', 'on']),
+            (['standing', 'push-retry', 'on'], ['auto', 'standing', 'push-retry', 'on']),
             (['standing', 'shut-on-main', 'off'], ['auto', 'standing', 'shut-on-main', 'off']),
             (['undo-auto', ids[0]], ['control', 'hold', '42']),
             (['undo-auto', ids[1]], ['control', 'release', '37']),

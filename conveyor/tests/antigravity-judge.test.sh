@@ -11,7 +11,7 @@ agyfinishfx() {
   judging "[$(issue 7 2026-01-01)]"; agystub
   tune '.models.allowed.antigravity = ["gem-1"]'
   loop control judge antigravity gem-1 >/dev/null || fail "could not set the agy judge"
-  printf '%s\n' '[P1] a.txt:2 wrong path' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' '[P2] a.txt:2 wrong path' 'VERDICT: NO-GO' > "$STUB/review"
   echo finish > "$STUB/tool"
   cat > "$STUB/agy-cmd" <<'SH'
 cmd=$(jq -er '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' .agents/hooks.json) || exit 1
@@ -74,7 +74,7 @@ t_agyrefused() {
 t_ocjudgetext() {
   ocsetup
   loop control judge on >/dev/null && loop control judge opencode prov/mod-1 >/dev/null || fail "could not set the OpenCode judge"
-  printf '%s\n' '[P1] a.txt:2 wrong path' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' '[P2] a.txt:2 wrong path' 'VERDICT: NO-GO' > "$STUB/review"
   node --input-type=module - "$SRC/opencode/v2/server.mjs" > "$STUB/refusal" <<'JS' || fail "OpenCode guard did not refuse finish"
 const guard = (await import(process.argv[2])).default
 let before

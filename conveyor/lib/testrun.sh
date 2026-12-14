@@ -457,7 +457,7 @@ failfast() { [ "$(jq -r '.rules.failfast' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>
 # nochange()), which decide more than a pass. A card's sessions do not read the rule: their own test runs are
 # the rule Only the Test step runs tests' (teststeponly(), lib/prompts.sh). Nor does a run that is no card's: the
 # run before a push (lib/pushrun.sh) and a release's run as before.
-# The rule Test step at solo (rules.teststep) skips the step the same way for <card>, while all four hold at the
+# The rule Test step at solo (rules.teststep) skips the card's own tests but keeps hidden tests while all four hold at the
 # step itself: the live record (never the card's CARDCTL: a rule turned back On, or a cap raised, since the card
 # started holds from its next step) has teststep solo and the cap in force (capnow()) 1; the record the card started
 # on (CARDCTL, which its sessions read: teststeponly(), lib/prompts.sh) has the rule Only the Test step runs tests
@@ -490,7 +490,7 @@ soloalone() { # <card>
       else to_entries[] | select(.value.ended != true and .value.pid != null) | [.key, .value.pid, .value.started] | @tsv end' 2>/dev/null) || return 1
   while IFS=$'\t' read -r id p t; do [ "$id" != -landed ] || return 1; [ -z "$id" ] || [ "$id" = "$1" ] || ! p_alive "$p" "$t" || return 1; done <<<"$rs"
 }
-TESTSKIPON='the rule Skip the Test step is on: no test ran' TESTSKIPSOLO='the rule Test step is Off with 1 card and Cards at once is 1: no test ran'
+TESTSKIPON='the rule Skip the Test step is on: no test ran' TESTSKIPSOLO="the rule Test step is Off with 1 card and Cards at once is 1: the card's own tests did not run"
 # shellcheck disable=SC2034 # used in lib/cardland.sh and lib/bugproof.sh; TESTSKIPHEALS in lib/cardland.sh, the Test step of `heals fix`'s landing (landbranch() heals-fix, lib/lane.sh)
 TESTSKIPPED=$TESTSKIPON TESTSKIPHEALS='heals fix lands comment and doc text that passed its proof and checks: no test ran'
 # Of the test files <file>... linked to a card's change (testsel() narrow: listcmd(); and those of the bug-card check,

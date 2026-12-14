@@ -40,6 +40,7 @@ FACTS = ["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue","followup","t
 RECORD = {"held": [3, 5, 8], "order": [5, "c20260101T000000-p-9"], "released": {"8": "2026-01-01T00:00:00Z", "5": "x"},
           "lanes": [["issue"], [], ["test", "red"]], "now": [6], "nowAsked": 2, "nowAt": {"6": 2},
           "rules": {"never": ["area:old"], "P2": False}, "pickBack": {"at": "2026-01-01T00:00:00Z", "reason": "r"},
+          "noMockup": [3, 5],
           "signin": "a failed sign-in", "newer": {"text": "caf\u00e9 \u007f \u0001", "n": [1, -2]}}
 
 
@@ -322,6 +323,7 @@ class Actions(Base):
         self.assertEqual([r["rules"][k] for k in ("never", "healsdays", "batchsize", "cardusd", "pushbatchwhen", "serena", "P2", "pick")],
                          [["area:new"], 7, 5, 0, "02:30", ["build", "review"], True, "shadow"])
         self.assertNotIn("pickBack", r)
+        self.assertNotIn("noMockup", r)
         for args in (("P4=off",), ("healsdays=3651",), ("batchsize=21",), ("serena=all",), ("area:x y=on",)):
             with self.subTest(args=args):
                 self.assertEqual(self.act("rules", *args, keys=["prefix=area:"])[0], 2)
@@ -402,8 +404,6 @@ HERE=$R CODE=$R STATE=$S/cards.jsonl CONTROL=$S/control.json HOLDLOG=$S/holds-dr
 eval "$(sed -n "/^PYMOD='/,/^import runpy/p" "$R/lib/records.sh")"
 eval "$(grep '^CAP0=' "$R/lib/paths.sh")"
 . "$R/lib/control.sh" || exit 99
-MOCKUPS=$S/mockups
-ghissue() { echo '{"body":""}'; }
 names() { :; }; openissues() { echo '[]'; }; endedrecs() { :; }; turncards() { :; }; packget() { printf -v "$2" %s 'area:'; }
 movedlocked() { :; }; blockclear() { :; }; signinback() { :; }; splitunnote() { :; }; askother() { :; }; askunnote() { :; }; wakeloop() { echo "$a" >> "$S/woke"; }
 nowrefuse() { echo '[6,7]'; }; relsums() { echo '{"5":"'"$(printf 'a%.0s' {1..64})"'"}'; }; stdb() { [ "$1" = sync ]; }
@@ -446,7 +446,9 @@ class Parity(Base):
         got = []
         for x in p.stdout.splitlines():
             line, rc, out, ctl, holds = x.split("\t")
-            got.append((line, rc, sha(rc, json.loads(out), json.loads(ctl), json.loads(holds))))
+            # Ordinary actions must leave waivers empty. Check the new bytes separately from the original jq hashes.
+            record = json.loads(ctl)
+            got.append((line, rc, sha(rc, json.loads(out), record, json.loads(holds))))
         return got
 
     def test_each_core_action_is_byte_for_byte_the_jq(self):

@@ -31,7 +31,9 @@ AGYSET='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips
 # names, through a shell, each call on stdin as agy gives it ({toolCall: {name, args}}).
 t_agybuild() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
-  agysetup "[$(issue 7 2026-01-01 | jq -c '.body = "body of 7\n\n## Done when\n- a.txt has a second line"')]"; echo "$GO" > "$STUB/review.1"; tune '.tunables.buildTimeout = 900'
+  agysetup "[$(issue 7 2026-01-01 | jq -c '.body = "body of 7\n\n## Done when\n- a.txt has a second line"')]"
+  printf '%s\n' 'DONE-WHEN: D1 holds' "$GO" > "$STUB/review.1"
+  tune '.tunables.buildTimeout = 900'
   out=$(loop control model antigravity gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo (it takes low, medium, high, xhigh, max)' <<<"$out" \
     || fail "control model antigravity gem-1 turbo: the builder was given an effort agy does not take: $out"
   # Bug: a model typed by its name with no effort at its end (the Board's Other…) took every effort agy takes, though
@@ -83,7 +85,7 @@ EOF
   g=$(cat "$STUB/agy-guard")
   [ "$(grep -c '^run_command	$' <<<"$g")" = 1 ] || fail "the allowed command (cat a.txt) was refused, or more than one command was let through: $g"
   [ "$(grep -c '^replace_file_content	$' <<<"$g")" = 1 ] || fail "an allowed edit of a.txt was refused: $g"
-  grep -qF 'run_command	{"decision":"deny","reason":"BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
+  grep -qF 'run_command	{"decision":"deny","reason":"BLOCKED: Use node --max-old-space-size=4096 --test <file> and remove any larger heap flag.' <<<"$g" \
     || fail "the call run_command {CommandLine: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
   # A rewrite is given back for agy to run (overwrite), never refused: a guard that counts a command's runs as it
   # rewrites it (test-changed.sh) would refuse the retry of a refused one as a second run.
@@ -221,7 +223,7 @@ t_agyreview() {
   cat > "$STUB/agy-cmd" <<'EOF'
 paste -sd ' ' "$STUB/agy-args" >> "$STUB/agy-calls"; pwd >> "$STUB/agy-dirs"; m=$(sed -n '/^--model$/{n;p;}' "$STUB/agy-args")
 p=$(jq -r .message.content "$STUB/agy-in")
-if [[ $p == 'You are the judge of a code review.'* ]]; then printf '%s\n' "$p" > "$STUB/agy-judged"; r='F1 DECLINE: the proof needs a stub built to misbehave'
+if [[ $p == 'You are the judge of a code review.'* ]]; then printf '%s\n' "$p" > "$STUB/agy-judged"; r='F1 DECLINE: cannot happen: the proof needs a stub built to misbehave'
   cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command // empty' .agents/hooks.json 2>/dev/null)
   jq -cn --arg d "$PWD" '{conversationId: "c2", workspacePaths: [$d], toolCall: {name: "write_to_file", args: {TargetFile: "a.txt", CodeContent: "x"}}}' \
     | { [ -z "$cmd" ] || bash -c "$cmd"; } > "$STUB/agy-judge-guard" 2>/dev/null
@@ -291,7 +293,7 @@ EOF
     || fail "the agy judge given the whole staged change in its message was not, or was told to read its file too: $(grep -n 'staged change\|Read it there' "$STUB/agy-judged")"
   # Bug: dropping that read line with all of judgediffsay()'s lead also dropped agysay(), the searches its guard lets through.
   [ "$(grep -c 'Your shell runs one read-only search a call' "$STUB/agy-judged")" = 1 ] || fail "the inline agy judge's prompt does not name its read-only searches (agysay()) once: $(grep -n 'Your shell' "$STUB/agy-judged")"
-  [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined[0].reason')" = 'the proof needs a stub built to misbehave' ] && grep -q '^DECLINED: \[P1\] a.txt:2 wrong word' "$wt.review" \
+  [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined[0].reason')" = 'cannot happen: the proof needs a stub built to misbehave' ] && grep -q '^DECLINED: \[P1\] a.txt:2 wrong word' "$wt.review" \
     || fail "the agy review's finding, or the agy judge's decline of it, was not read as the other CLIs' are: $(jr 7) $(jf 7 .judge)"
   [ "$(jf 7 '.judge | [.model, .tokens, .usage, .stats.turns] | tojson')" = '["gem-2-0427",{"claude":47},{"input":40,"write":0,"write1h":0,"read":60,"output":7},1]' ] \
     || fail "what the agy judge used is not on the review's fields: $(jf 7 '.judge | tojson')"

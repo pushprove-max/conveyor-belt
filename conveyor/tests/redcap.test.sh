@@ -66,7 +66,7 @@ for minutes in (10, 20):
 t_redcap() {
   local lp t red='select(.step == "picked") | if .mainRed then "red\(.mainRed[0:1])" else .issue end'
   setup "$(jq -cs . <(issue 1 2026-01-01 P1) <(issue 5 2026-01-05 P1))"
-  echo "$GO" > "$STUB/review.1"; mkdir -p "$T/$CASE/cards"; loop control cap 1 >/dev/null || fail "cap 1 was refused"
+  printf '%s\n' 'DONE-WHEN: D1 holds' "$GO" > "$STUB/review.1"; mkdir -p "$T/$CASE/cards"; loop control cap 1 >/dev/null || fail "cap 1 was refused"
   tune '.tunables.poll = 1'; watchturns
   # A fix card (its worktree ends -0) is labelled as a P0 bug: the first (its card id in building.0) adds a line to
   # a.txt, and main's red case (the run on main, mainrun-cmd) holds that a.txt has that line, so it fails on main's code

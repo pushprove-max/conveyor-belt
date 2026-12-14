@@ -1,9 +1,11 @@
-# /units: Conveyor's board inside Claude Code
+# Pulse
 
 ## The Dashboard side pane
 
-With any CLI, open [the Board's side pane](board.md#the-dashboard-side-pane) at `/units`.
-To see one project, replace `sample` in `/units?project=sample` with its name.
+Pulse shows Conveyor's board beside any CLI. On [the Board](board.md#the-dashboard-side-pane), choose the
+**Open Pulse** side pane icon. On a narrow screen, choose **Menu → Open Pulse**.
+Both open `/pulse` in a new tab.
+To see one project, replace `sample` in `/pulse?project=sample` with its name.
 The header shows cost and work rate. Five tabs sit below the card counts. Press **1** for **Board**,
 **2** for the actions tab, **3** for **Belt**, **4** for **Needs** or **5** for **Landed**.
 Press **m** to open or close **Machine** at the bottom. It shows the Foreman's waiter and watchers.
@@ -20,8 +22,11 @@ Press **Esc** to return to the card.
 
 ## In Claude Code
 
+Run `/pulse` to see the board once. Run `/pulse pane on` to keep it open beside your session.
+Run `/pulse pane off` to close the pane.
+
 The plugin's `hooks/units.tsx` (registered by `hooks/index.tsx`, the hooks module `hooks/hooks.json` names under `modules`) shows Conveyor's board in
-two places: `/units` and a side pane (`Conveyor`). With the pane on, a toast also shows when a card newly needs you or
+two places: the `/pulse` command and a side pane (`Conveyor`). With the pane on, a toast also shows when a card newly needs you or
 lands. The pane sends the actions you press on its actions tab, and writes no file. It comes with the plugin: there
 is nothing else to install.
 
@@ -31,12 +36,12 @@ host file (its settings file), whether or not the session's project is the plugi
 
 ## What it shows
 
-This list is what `/units` prints. The pane shows the same board in a different layout: [The pane](#the-pane) tells
+This list is what `/pulse` prints. The pane shows the same board in a different layout: [The pane](#the-pane) tells
 how. The projection line of METRICS is the one estimate of what is to come: every other figure was measured. A `~` before
 dollars shows a price that is an estimate ([Estimates and gaps](#estimates-and-gaps)). A figure is never cut: figures are
 right-aligned and the title is what gives way.
 
-- A head: `CONVEYOR`, dollars today and the Conveyor host (`● buildbox`; when the view is too narrow for
+- A head: `/pulse`, dollars today and the Conveyor host (`● buildbox`; when the view is too narrow for
   both, the host gives way, and when it is narrower still, a gap shows as `+` after the dollars); then the weekly limit with its
   reset (`weekly limit 94% · resets 1d 18h`) and the counts on the belt and queued. In a narrow view, the dollars
   today or their gap can take a line of their own between these two lines
@@ -46,11 +51,11 @@ right-aligned and the title is what gives way.
   can pick now, and `held` is those that you hold. A card that a rule skips, or that waits on an open issue or a
   release, is in neither. A card on the belt that the queue still lists counts once, on the belt. When the figures
   do not fit beside the weekly limit, they go on a line of their own under the head, and wrap between whole figures.
-  With no follow-up, they do not show. In `/units` a
+  With no follow-up, they do not show. In `/pulse` a
   dim line under the head gives how many findings the review's judge declined today (`judge declined 3 findings today`), from the
   snapshot's declined list (its `declined` and `declinedRest` lines by the judge, by this machine's day, each line
   once).
-- **METRICS**, in `/units` only, under the head and above `NEEDS YOU`: two blocks, the last 24 hours and then the last
+- **METRICS**, in `/pulse` only, under the head and above `NEEDS YOU`: two blocks, the last 24 hours and then the last
   7 days. Each rate is per running hour. A running hour is a clock hour in which a step ran, priced or not, or a card
   landed. A paused loop does not make an hour idle while a card in work spends. Every other hour is idle, and no rate
   counts it. Each block has these lines:
@@ -85,12 +90,12 @@ right-aligned and the title is what gives way.
   estimate, and `+` when a step has no price. A snapshot from an engine that gives no rates shows no METRICS lines.
 - **The Foreman**, under the head: `Foreman listening`, or `Foreman not listening` with the reason (`not the Foreman
   session`, `waiter starting again`, `waiter down: <why>`, `no waiter running`, `waiter on an old install`, `watcher
-  down: <name>`; `docs/foreman.md` says what each one means). In `/units` (in the pane, under Machine details) a dim
+  down: <name>`; `docs/foreman.md` says what each one means). In `/pulse` (in the pane, under Machine details) a dim
   line under it gives the session that has the role, the waiter's process and version, and the state of each watcher.
   A narrow view wraps that line onto more lines, so no watcher is lost.
   A project where no session has the
   Foreman role and no Foreman is set up shows no Foreman line. [Foreman](foreman.md) tells what each reason means.
-- **The whole suite**, in `/units` and the pane, under the head: while a release suite or a full test run is in
+- **The whole suite**, in `/pulse` and the pane, under the head: while a release suite or a full test run is in
   progress, a line for it with the kind (`release 1.2.0` or `full test`), the short commit and the time it has run, and
   under it the cases done and the failures until now, once there are counts to show (`release 1.2.0 · a1b2c3d · running
   12m`, then `140 cases done · 2 failures`). While a
@@ -111,7 +116,7 @@ right-aligned and the title is what gives way.
   that uses the passed suite of `release-prep` from the record on this machine shows the same counts. A release that
   uses only the `release-prep` status of the commit on GitHub runs no suite, and shows no machine part and no counts. On a narrow
   pane, the parts after the commit go onto more lines, so that no part is cut. A suite on this machine has no machine part.
-- **The test map**, in `/units` under the head and in the pane under Machine details: one line. While setup or a whole run on main makes the
+- **The test map**, in `/pulse` under the head and in the pane under Machine details: one line. While setup or a whole run on main makes the
   map, the line shows the test files run so far, the time so far and a bar
   (`Test map: 12 of 40 test files · 3m ▰▰▰▱▱▱▱▱▱▱`). A narrow view cuts the text and keeps the bar. After the run, the
   line shows the state of the map:
@@ -121,7 +126,7 @@ right-aligned and the title is what gives way.
   - not made yet: `Test map: not made yet · run /conveyor-belt:setup to make it`.
   - off: `Test map: off`, when `test.map` is `off` in `.conveyor/project.json`.
   - failed: `Test map: failed: <why>`, when the last run that made the map failed, or stopped before it ended.
-- **An old engine**, in `/units` and the pane, above the test map: when the project runs an older Conveyor commit on
+- **An old engine**, in `/pulse` and the pane, above the test map: when the project runs an older Conveyor commit on
   this machine than the newest one it can take, the line `doctor` prints (`Conveyor runs an old engine here: ...`), in
   red. A narrow view wraps it between words, so the command at its end stays whole. While a take of the newer commit
   runs and has not refused it, the line says so in its place (`Conveyor takes the plugin's main now: ...`).
@@ -129,10 +134,10 @@ right-aligned and the title is what gives way.
 
   A checkout with no `.conveyor/project.json` shows no test map line
   ([The test map](configuration.md#the-test-map)).
-- **The judge**, in `/units` only: a card (needing you, on the belt or landed) whose latest review the judge ran on has
+- **The judge**, in `/pulse` only: a card (needing you, on the belt or landed) whose latest review the judge ran on has
   a dim line `judge: 2 accepted, 1 declined`, with ` · GO from declines only` when the GO came from the judge declining
   every finding. A latest review the judge did not run on (off, failed, nothing to judge) has no such line.
-- **Kept work**, in `/units`: a card (needing you, or on the belt) that took up the kept patch of an earlier card of
+- **Kept work**, in `/pulse`: a card (needing you, or on the belt) that took up the kept patch of an earlier card of
   its issue has a dim line that names that card, as its start line gives it:
   `resumed from the kept patch of card <card>: one session, then review`. A card of an issue with no kept patch has
   no such line.
@@ -228,7 +233,7 @@ right-aligned and the title is what gives way.
   so a card ID is never broken across lines. A cost with a gap that has no room on its line shows as
   `$4.10+`, with the dollars and the gap on a line under it. A text in place of the cost (such as
   `Landed, waiting for Push landed`) that has no room beside the issue is left out, so the issue stays on its row.
-- **The measurements of a card**, in `/units` under each card that needs you, the same fields as the Board's per-card
+- **The measurements of a card**, in `/pulse` under each card that needs you, the same fields as the Board's per-card
   detail, less two that only the Board shows (what the card waited on in the queue, with the time under each cause,
   and the card whose landing broke main), in two lines: where its time went (`lead`, `cycle`, `queued`, `slot wait`, `build`, `review`, `fix`,
   `tests`, `landing`, `to push`, `waiting on you`), then what it made and cost (files and lines changed, findings by
@@ -241,12 +246,12 @@ right-aligned and the title is what gives way.
   checkout's project as its own, the card is not shown.
 - **RESEARCH LANE**: working or idle, with the time of its last activity.
 
-A lane with no worktree on this machine is not shown: not in `/units` and not in the pane.
+A lane with no worktree on this machine is not shown: not in `/pulse` and not in the pane.
 
-`/units` prints all of it in full. A card of the session's own project shows its issue alone; a card of any other
+`/pulse` prints all of it in full. A card of the session's own project shows its issue alone; a card of any other
 project carries its project's name (`widgetshop#12`). In a checkout that no record names, every card carries its
 project's name.
-A loop that is not picking says so after `CONVEYOR` in the header (`shop paused`, `shop stopped`, `shop paused by guard`, `shop: no loop process`), from the snapshot's health, so
+A loop that is not picking says so after `/pulse` in the header (`shop paused`, `shop stopped`, `shop paused by guard`, `shop: no loop process`), from the snapshot's health, so
 `conveyor.sh control pause` or `stop` shows there; a running loop adds nothing. A loop that paused itself, after a
 sign-in failed, shows the reason after the state (`shop paused: build: Claude Code's own sign-in expired; ...`).
 A loop with too little free disk in the card folder shows `shop paused: free disk 2.4 GB under the 3 GB floor`
@@ -259,7 +264,7 @@ model. A running step uses the project's prices from the latest snapshot. If you
 uses the built-in price for that model, if it has one.
 
 Sometimes the tokens of a step cannot be read in full, for example when a review times out before its turn
-ends. Such a step gets an estimate, and `/units` puts `~` before the dollars (`~$4.12`):
+ends. Such a step gets an estimate, and `/pulse` puts `~` before the dollars (`~$4.12`):
 
 - When the step counted some of its tokens, the estimate is those tokens at the price of the model that used them. The
   real cost can be higher.
@@ -271,15 +276,15 @@ Some of these steps cannot get an estimate: their model has no price, or no step
 on their model in those 30 days. A step that counted some tokens never gets the median: when its model has no price,
 it gets no estimate. Such a step has no price. The card then shows the dollars of its priced steps and the gap:
 `$4.10 + 1 step not priced`. Those dollars do not include the steps with no price. The header's `today` and the `LANDED TODAY`
-heading show the day in the same way. When the header's `today` has no room beside `CONVEYOR` and the state of a loop
+heading show the day in the same way. When the header's `today` has no room beside `/pulse` and the state of a loop
 that is not picking, it shows as `today $4.10+`, and the dollars and the gap go on a line under it. When `today $4.10+`
-has no room there either, `today` and its dollars go on a line of their own under `CONVEYOR`. In a pane too
+has no room there either, `today` and its dollars go on a line of their own under `/pulse`. In a pane too
 narrow for that text, it shows as `$4.10 + 1 not priced`.
 
 ## The pane
 
 The pane shows the board as tables, from top to bottom. A line that is wider than the pane is cut, unless
-this page says that it wraps. Before the first fetch answers, the pane shows `units: reading the Conveyor snapshot`.
+this page says that it wraps. Before the first fetch answers, the pane shows `pulse: reading the Conveyor snapshot`.
 Some lines wrap at their spaces when they are wider than the pane. These are that message, a line about what could
 not be read, a fetch error and the snapshot age note. These wrap too, so no number or count is cut:
 
@@ -296,7 +301,7 @@ not be read, a fetch error and the snapshot age note. These wrap too, so no numb
 
 A word wider than the pane breaks between whole characters.
 
-- **The head**: `/units` as a filled label, the Conveyor host in bold and, on the right, `DAY SPEND` and the dollars
+- **The head**: `/pulse` as a filled label, the Conveyor host in bold and, on the right, `DAY SPEND` and the dollars
   today. The label and the host are not cut for the dollars. When the pane is too narrow for all of it, the dollars
   show without `DAY SPEND`. When it is narrower still, a gap shows as `+` after the dollars (`$4.10+`), and the
   dollars and the gap go on a line under the head. When `$4.10+` does not fit next to the host, the dollars show only
@@ -313,7 +318,7 @@ A word wider than the pane breaks between whole characters.
   that the loop can pick now. An issue that waits for a release is not in this count. `WAITING` counts the issues that wait on another card.
   When the line is wider than the pane, the dots lose their spaces. When it is still too wide, the band wraps to two
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
-  With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
+  With an open follow-up, the follow-ups figures of the `/pulse` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
 - **The tabs**, under the count band: `Board`, the actions tab, `On the belt`, `Needs you` and `Landed`. The pane
   opens on Board in each session. Click a tab, or press `1` (Board), `2` (the actions tab), `3` (On the belt), `4`
@@ -339,12 +344,12 @@ A word wider than the pane breaks between whole characters.
   the problem leaves the count. A line in the file that already has `filed as #<n>` is not counted.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
-  the test map line and the weekly limit. When the link is wider than the pane, the pane shows `its file: see /units`
-  in its place. `/units` and the pane in Claude Desktop show the whole link.
+  the test map line and the weekly limit. When the link is wider than the pane, the pane shows `its file: see /pulse`
+  in its place. `/pulse` and the pane in Claude Desktop show the whole link.
 - The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
-- **ON THE BELT**, in the On the belt tab: the same heading for each project as in `/units`, own project first and a
+- **ON THE BELT**, in the On the belt tab: the same heading for each project as in `/pulse`, own project first and a
   blank line between two projects, with the dim line of each other project after the last heading. Under each
-  heading, two lines for each card of that project: its title line, as in `/units`, and under it the step line on one
+  heading, two lines for each card of that project: its title line, as in `/pulse`, and under it the step line on one
   line: a spinner, the name of the step that runs and where the card is in its steps
   (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done (`▰▰▱▱▱▱▱▱▱▱`). A project with the
   rule "Skip the Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card
@@ -420,7 +425,7 @@ A word wider than the pane breaks between whole characters.
   GitHub issue can still be picked then. With nothing ready and
   nothing waiting it reads `the queue is empty`, and with a queue GitHub did not list, `not read: GitHub did not list the
   issues`. Then the count of cards with no GitHub issue, and the follow-up cards to build next, as under QUEUE in
-  `/units`. The held-back line follows. Such issues count there as `bad Depends on` (`held back: 1 bad Depends on ·
+  `/pulse`. The held-back line follows. Such issues count there as `bad Depends on` (`held back: 1 bad Depends on ·
   96 held`), together, and the text of the line does not show. When its counts do not fit on one line, they go on
   to more lines, so none is lost. A reason too wide for one line goes on to more lines at its spaces. A word wider
   than the line breaks between whole characters.
@@ -428,7 +433,7 @@ A word wider than the pane breaks between whole characters.
   it landed, `✓`, the issue and its title, and on the right the last verdict and its round, then its cost (or
   `pushing`, `issue open` or `not pushed`): `2:41 PM ✓ #2863 Snapshot rebuild records why it was killed  GO r2  $4.20`.
   The verdict is green for `GO` and in the warning colour for any other verdict (`NO-GO r1`). It is the same text
-  as in `/units`. A card with no review shows no verdict. A title too long for the row is cut first. When the
+  as in `/pulse`. A card with no review shows no verdict. A title too long for the row is cut first. When the
   verdict and the cost do not both fit, the row shows the cost and leaves out the verdict. A card that still waits shows `waiting` there, and what it waits for (such as
   `Landed, waiting for Push landed`) on the line under its row. A card closed as already fixed shows `already fixed`
   before its cost, in the place of the verdict. The card of an issue that was split into parts shows `split, not built` there while its parts
@@ -442,7 +447,7 @@ A word wider than the pane breaks between whole characters.
   at its spaces. A word wider than the line breaks between whole characters.
 
 A section with nothing to show has one dim line: `nothing on the belt`, `nothing waiting`, `nothing landed today`.
-The pane and `/units` write times of day in the form that the Board's **Time** setting gives, or the `time` setting
+The pane and `/pulse` write times of day in the form that the Board's **Time** setting gives, or the `time` setting
 ([Settings](#settings)).
 
 ### The Needs you tab
@@ -603,7 +608,7 @@ a line that names the line, and no `[ Fix ]`.
 In the terminal you can give three actions your own keys. Each action has no key until you set one in `/config`,
 under the plugin:
 
-- `unitsOpen`: `conveyor-belt:units.open` opens the pane, the same as `/units pane on`.
+- `unitsOpen`: `conveyor-belt:units.open` opens the pane, the same as `/pulse pane on`.
 - `unitsPushNow`: `conveyor-belt:units.pushNow` presses `[ Push now ]` of the session's own project.
 - `unitsPauseAfterCurrent`: `conveyor-belt:units.pauseAfterCurrent` presses `[ Pause after current ]` of the
   session's own project.
@@ -650,8 +655,7 @@ right-click menu ([In Claude Desktop](#in-claude-desktop)).
 
 ## In Claude Desktop
 
-Claude Desktop's Chat tab can show the board as a card in the chat. Ask Claude for Conveyor's board, and the card
-shows:
+In Claude Desktop's Chat tab, ask Claude for Conveyor's board. The `/pulse` card shows:
 
 - Five figures: On belt, Ready, Waiting, Needs you and Day spend.
 - Three tabs: **Needs you** with its count, **On the belt** with the count of cards on the belt, and **Landed** with
@@ -685,7 +689,7 @@ shows:
   the foot line says `no read has worked yet:` with why the read failed.
 
 The card only reads: it has no buttons that act on a card. To approve, retry or close a card, use the Board or the
-pane. Claude also gets the board as text, the head lines that `/units` shows.
+pane. Claude also gets the board as text, the head lines that `/pulse` shows.
 
 To install it, run `conveyor.sh setup desktop` in your project's checkout. It writes the file
 `conveyor-units.mcpb` in the `desktop` folder of the state folder. On macOS, it opens the file, and Claude Desktop
@@ -697,7 +701,7 @@ the host file when you start it from the Dock. It also keeps the shell's `PATH`.
 Homebrew folders of the GNU tools to that `PATH` when they are not on it. Run the command again after you update the plugin or change one of
 these variables.
 
-The Code tab of Claude Desktop runs the plugin itself, with `/units` and the pane, the same as Claude Code. It does
+The Code tab of Claude Desktop runs the plugin itself, with `/pulse` and the pane, the same as Claude Code. It does
 not need this file. In the Code tab, the whole pane scrolls, and the head and the tabs do not stay at the top
 ([The pane](#the-pane)). The tabs are one row of buttons side by side, and the tab in use is the filled one. When they
 do not fit the pane's width, the row shows the tab in use and `+4 more`, one under the other when the two do not fit
@@ -723,7 +727,7 @@ the pane off too. Then each menu reads the board when it opens and shows only **
 ends, and each click reads the board again before it sends. A toast shows what each click did.
 
 A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
-then `/clear`, to get the `/units` and the pane of the new version. When a newer version is installed than the one
+then `/clear`, to get the `/pulse` and the pane of the new version. When a newer version is installed than the one
 the session runs, the session start tells you to do this.
 
 ## Settings
@@ -735,8 +739,8 @@ on opening the Board only one time: the first time, and only when its **Time** i
 no **Time** from a browser yet.
 
 The pane has its option in `/config`, under the plugin: `pane`, `auto`, `on` or `off`. `auto` is on in main, where the
-Foreman runs, off in every other worktree (a card's, a lane's). `/units pane on|off` sets it for the current session.
-`/units` has no other view: any other word after `/units` shows that only the pane exists.
+Foreman runs, off in every other worktree (a card's, a lane's). The [pane commands](#in-claude-code) apply only to the current session.
+For any other view, Claude Code shows how to use `/pulse` and the pane commands.
 
 `unitsOpen`, `unitsPushNow` and `unitsPauseAfterCurrent`, in `/config` under the plugin, are the keys of three actions,
 empty by default ([Your own keys](#your-own-keys)).
@@ -746,14 +750,14 @@ The toasts go with the pane: with the pane on, a toast shows when a card newly n
 
 With `pane` on, the pane opens when a session starts. Claude Code places a pane that opens by itself only in a wide
 terminal. In a narrower one the pane waits, not drawn, and the session shows one line with the reason Claude Code gives
-and says that `/units pane on` tries again. `/units pane on` places the pane at any width. `motion` (`off` by default, or `on`) turns the mark
+and says that `/pulse pane on` tries again. `/pulse pane on` places the pane at any width. `motion` (`off` by default, or `on`) turns the mark
 of each card in the pane's WORKER ACTIVITY, and the cell of each running step in BUILD MATRIX, `◐ ◓ ◑ ◒` once a
 second; off, the mark stands still.
 
 ## What it reads
 
-One fetch a minute while the pane is on, and one each time `/units` is typed (a session with the pane off fetches
-nothing until then); a `/units` typed while a fetch is still waiting to start starts none of its own.
+One fetch a minute while the pane is on, and one each time `/pulse` is typed (a session with the pane off fetches
+nothing until then); a `/pulse` typed while a fetch is still waiting to start starts none of its own.
 
 How fast the views follow the belt: with the live feed (below) running, a change is in the views within about
 2 seconds. With no live feed, the mod makes a short check every 5 seconds: for each record, one checksum of its
@@ -775,7 +779,7 @@ The fetch is
 `hooks/units-fetch.sh`, run in the main checkout. It reads the machine's host file, `~/.config/conveyor/host.json`
 (under `$XDG_CONFIG_HOME` when that is set; else the checkout's `conveyor/host.json`), as the Board reads it:
 
-- `conveyor.sh snapshot` of every record the host file names, from the clone its `main` names, in one command, each snapshot cut on that machine to the parts `/units` and the pane draw. The
+- `conveyor.sh snapshot` of every record the host file names, from the clone its `main` names, in one command, each snapshot cut on that machine to the parts `/pulse` and the pane draw. The
   command runs on this machine when the session's checkout is a record of the host file, or that clone; else over ssh
   to the host file's `ssh` target. Each record's snapshot is the last one Conveyor made, or a new one after a check
   found that record changed; when it is more than a minute
@@ -809,7 +813,7 @@ answer is on stdout. Any other exit means not done, and the reason is on stderr.
 
 The live feed. Where the Board runs, it keeps `stream.json` in its own folder from one long-lived `conveyor.sh watch`
 per record, the same stream the Board shows, and beside it `units-feed.json`: the same, with each snapshot cut to the
-parts `/units` and the pane draw, so the Tests page's history does not grow it. The mod reads `units-feed.json`. It names that folder at the session's start the way
+parts `/pulse` and the pane draw, so the Tests page's history does not grow it. The mod reads `units-feed.json`. It names that folder at the session's start the way
 `.claude/scripts/dashboard.sh` does, from the Board job installed on this machine (the Mac's
 `~/Library/LaunchAgents/com.conveyor.dashboard.plist`, else `~/.config/systemd/user/dashboard.service`), with the job's
 own settings, not the session's: the Board's folder in its project's state folder. When it cannot be named (no Board
@@ -836,7 +840,7 @@ Then three reads on this machine:
 - The 7-day limit, from the Board's limit file `limit.json` in the same folder as the feed (the `usedPct` and
   `resetsAt` of its health panel's limit, and the `projectedPct` of its projection for the METRICS projection line,
   which the Board writes there each time it writes `data.js`), read again only
-  when the file's write time changes. `/units` never reads `data.js`, whatever its size. With no folder named, or a
+  when the file's write time changes. `/pulse` never reads `data.js`, whatever its size. With no folder named, or a
   `limit.json` that holds no limit, `weekly limit not read`. A folder with `data.js` and no `limit.json` comes from a
   Board on an older engine: the limit shows as not read, and a line under the board says
   `units: the Board's folder has data.js but no limit.json (the Board runs an older engine); the usage limit is not read`.
@@ -844,8 +848,8 @@ Then three reads on this machine:
   that makes the map writes how far it is in `.conveyor/test-map.run.json`, beside the map. When Conveyor for this
   checkout runs on a build machine, the map is that machine's: `conveyor.sh testmap` runs there over `ssh`. With no
   live feed, it runs in the same `ssh` command as the snapshots. With a feed, it runs in an `ssh` command of its own.
-  The live feed can also give the map, but only when the Board reads the same machine that `/units` reads the map
-  from. When `/units` reads the map over `ssh`, the Board must use the same `ssh` target. When `/units` reads the map
+  The live feed can also give the map, but only when the Board reads the same machine that `/pulse` reads the map
+  from. When `/pulse` reads the map over `ssh`, the Board must use the same `ssh` target. When `/pulse` reads the map
   on this machine, the Board must read this machine too, with no `ssh` target. The `host` names are not compared. The
   map is in the snapshot of the feed's record whose main is this checkout's main. With a build machine, that main is
   the one that your host file gives this checkout's folder name, and the feed's record is found by that main alone. A
@@ -854,16 +858,16 @@ Then three reads on this machine:
   this checkout, its stream is down, or that record's snapshot is rebuilding, the map is read as with no feed.
   The map is also read as with no feed when the Board reads a build machine and does not say that it dated the
   snapshot by its own clock. An older Board does not say this.
-  When `/units` read the map that way and the stream comes back with a snapshot made before that read, `/units` keeps
+  When `/pulse` read the map that way and the stream comes back with a snapshot made before that read, `/pulse` keeps
   the map it read until the feed has a newer snapshot.
-  An engine that `plugin.commit` pins to an older version does not say which machine its map is on. Then `/units`
+  An engine that `plugin.commit` pins to an older version does not say which machine its map is on. Then `/pulse`
   asks the plugin's own engine for the map, which reads it as with no feed. When that engine says the map is on the
-  machine that the Board reads, `/units` shows no warning. When it gives no answer, or cannot reach the machine the map is
-  on, `/units` does not take the feed's map,
+  machine that the Board reads, `/pulse` shows no warning. When it gives no answer, or cannot reach the machine the map is
+  on, `/pulse` does not take the feed's map,
   also when the Board reads this machine, and a line under the board says `units: the
   test map is not shown: this project's engine is too old to say which machine the map is on; a project that follows
   releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in
-  .conveyor/project.json, move it to a commit of v1.12.0 or later`. While that line shows, `/units` shows no test map.
+  .conveyor/project.json, move it to a commit of v1.12.0 or later`. While that line shows, `/pulse` shows no test map.
 - The Research lane's last activity: the newest write to a Claude session log of its folder
   (`~/.claude/projects/<that path with dashes>/*.jsonl`, under `$CLAUDE_CONFIG_DIR` in place of `~/.claude` when that
   is set; a name over 200 characters is cut to its first 200, a dash and a hash, as Claude Code names the folder); it

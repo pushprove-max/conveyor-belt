@@ -32,6 +32,6 @@ for d in "${root%/*}"/*/; do
   newest=$(printf '%s\n%s\n' "$newest" "$v" | sort -V | tail -n 1)
 done
 [ "$newest" != "$loaded" ] || exit 0
-jq -cn --arg m "Conveyor $newest is installed, but this session runs $loaded: run /reload-plugins, then /clear, to load /units and the pane of $newest." \
+jq -cn --arg m "Conveyor $newest is installed, but this session runs $loaded: run /reload-plugins, then /clear, to load /pulse and the pane of $newest." \
   '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $m}}'
 exit 0

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Run the Stop waiter outside the interactive turn.
+unset ORCA_PROVIDER_TREE
 here=$(cd "${BASH_SOURCE[0]%/*}/../conveyor/foreman" && pwd -P) || exit 1
 . "$here/lib.sh"
 relay=${0##*/}

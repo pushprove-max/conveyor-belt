@@ -7,10 +7,13 @@ Foreman, and a filter and a sort by project on every list.
 
 ## The Dashboard side pane
 
-For a narrow pane beside your CLI, open `/units` or `/units/`. When the Board is 1100 pixels wide or less,
-you can also choose **Menu → Open /units side view**.
+Pulse shows the belt in a narrow pane you can put beside your CLI.
+On desktop, choose the **Open Pulse** icon between **Preferences** and **Keys** in the top strip.
+It looks like a window with a shaded pane on the right.
+At 1100 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
+You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
 The pane shows all projects. The controls act on the primary project unless you select a project.
-Open `/units?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
+Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 
 If you use SSH and the host's checkout is absent from this machine, the Board looks for a local checkout
 of the same project. It checks registered Foremen with a session first, then the other registered Foremen,
@@ -169,7 +172,7 @@ the note under **Pause all projects** say what the button does, at each width.
   count, "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is
   "Conveyor Board".
   The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the actions tab of the
-  `/units` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
+  `/pulse` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The pause is saved within seconds of your click, also while
     a turn picks cards. When the pause is not saved and you picked another project before the answer came, the line
@@ -322,7 +325,7 @@ the note under **Pause all projects** say what the button does, at each width.
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
     with its step. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or
     a slice) is still open. When some done parts are still open on GitHub, the count says how many: `8 of 9 done, 5
-    not closed yet`. `/units` shows the same count in PICK ORDER. Open the row to see each part as landed, building, waiting or blocked. Each done part shows as landed. A part in Held or Queue has
+    not closed yet`. `/pulse` shows the same count in PICK ORDER. Open the row to see each part as landed, building, waiting or blocked. Each done part shows as landed. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)). In the Control Tower
     v2, a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
     at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**
@@ -518,7 +521,7 @@ Preferences, in the top strip, sets how the Board writes times and dates, in thi
 - **Date**: mm/dd/yyyy (the default) or dd/mm/yyyy.
 
 All the Board's times and dates use these settings, **Account & Security** and the Belt 3D clock too. A change shows at
-once. The `/units` pane on the Board's machine also uses the last **Time** you set. When the Board cannot send a
+once. The `/pulse` pane on the Board's machine also uses the last **Time** you set. When the Board cannot send a
 **Time** change to its machine, it sends it again the next time you open the Board in this browser. With two Board tabs
 open, a change in one tab does not undo a choice that you made in the other.
 
@@ -703,7 +706,7 @@ On the right of the strip:
 On a tablet (701 to 1100 pixels wide), the strip is one row. The destinations scroll sideways in their own box,
 between the name and the buttons on the right, and fade out at the right edge. **Show** gives only the project's
 name, and **Machine Pulse** gives only the machine's state: click it for the rest. **⌘K**, **Account**,
-**Preferences**, **Keys** and **User Guide** are in **Menu**.
+**Preferences**, **Open Pulse**, **Keys** and **User Guide** are in **Menu**.
 
 On a tablet or a phone, **Needs you** is always in the first row. At 0 it is green, with a check mark and "0". The
 line of tiles under the strip has no **Needs you** tile, so you see the count one time.
@@ -733,7 +736,7 @@ One popover, modal or drawer shows at a time: the one you open closes the one be
 is open, `Tab` stays in it, the page behind it does not take a click, and the keys of the page do nothing. A popover
 under a button of the strip does not do this. `Esc` closes what is open, and the focus goes back to the button that
 opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
-**Preferences**, **Open /units side view**, the keys and the user guide, and **Restart feed** during a feed fault.
+**Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
 The **Needs you** dock is on the right of each view, and it is open when the page opens. With `dock=closed` in the
@@ -742,21 +745,39 @@ page reads this part only when it opens, and does not change it in the address. 
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
 **System & Queue Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
-count shows a dash. Each section has a border around its head and its groups.
-**System & Queue Alerts** holds each other kind, each under its own title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
+count shows a dash. **System & Queue Alerts** holds the other kinds. When the only alerts are failed pushes
+or shut dependencies, each card has its own heading in place of the section heading.
+When every held pipeline change has the **NEW · AUTO-FILED** badge, the Board shows each card's heading
+and hides the **Pipeline changes held for you** heading and count.
+The dock header shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
 **Needs you** tile and `n` hide the dock and show it again. The **Needs You** heading shows how many items are open. Choose **All** to see them all,
 **Blocked** for blocked cards or **Questions** for asks and decisions. **Ops & Deps** includes push failures,
 dependencies and system alerts. **Held Intake** shows approvals, held pipeline changes and issues from others.
+The dock and its push and dependency cards use the Board's light or dark theme.
+For a failed push, choose **Push now** or merge the open landing pull request.
+**Always do this** saves `push-retry` so the Foreman can retry a safe push once per failed head.
+For a shut dependency, you can close the waiting issue. If its `Depends on:` line names the shut issue,
+you can also remove that dependency and release the waiting issue.
+Conveyor waits for the removal to succeed before it sends the release.
 The filters stay in view as you scroll. **Autopilot** shows whether it is on and how many items it handled today.
 When Conveyor suggests an action for a blocked card, question or decision, it shows the reason and any
 earlier answer it used. Choose the green **Recommended** button or one of the other actions.
+Choose **Custom…** to type up to 500 characters. For a blocked card, **Run** posts your comment on the issue
+and retries the card. Blocked cards without an issue have no **Custom…** button.
+For a question or decision, **Run** sends your text as the answer. Choose **Custom…** again to hide the field.
+For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
+When Conveyor offers **Always do this**, choose it to turn on the standing rule for this project.
+You can still act on the current card.
+Choose **Inspect diag & logs** to see why Conveyor recommends the action. If the card has a log, choose
+**Show output** to read it. Choose **Inspect diag & logs** again to close the details.
 **Handled** means the build machine accepted the action. The card can still block again.
 **Run 3 Safe Recommended** runs the safe actions across all categories in the current project scope.
 The count drops when you send an action on a card. If the build machine refuses it, the count goes back up.
 Conveyor skips items with a guardrail and hides the green bar when no safe actions remain.
-On a phone or a narrow window, the dock is over the page, at most 440
-pixels wide. Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
+On a phone or a narrow window, the dock is over the page. It fills the width when it shows only failed pushes
+or shut dependencies. Otherwise it is at most 440 pixels wide.
+Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
@@ -896,6 +917,7 @@ Once your choices are saved, **View Plan →** starts the first draft if the pla
 To draft by hand, open the **Plan** tab directly and click **Draft Plan & Issues** at the top.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
 For a manual draft, check the cost and confirm. The draft shows your attached screenshots, settled decisions and numbered tasks.
+The start message disappears when the run ends. If the run fails, the Board shows the error.
 **Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
 to replace the issue body with the decisions and draft.
@@ -909,9 +931,13 @@ P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to h
 Click **Close** or click outside the drawer to return to the draft. If you accepted a finding, edit the draft yourself.
 After you change the draft, run the review again before you decide on another finding.
 
-Click **File Held Issues**. Conveyor runs preflight unless the current plan and review have already passed.
+For one standalone issue, the Board shows **@1 · Issue**. Click **File 1 held issue**.
+For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part.
+Click **File Held Issues** for that batch.
+
+Conveyor runs preflight unless the current plan and review have already passed.
 If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,
-click **Approve wording** for each change you agree with. Then click **File Held Issues** again.
+click **Approve wording** for each change you agree with. Then click the filing button again.
 Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
 Conveyor keeps the issues on hold. If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
@@ -1028,7 +1054,8 @@ The Board records each successful action in the ruling log.
   code, with an **N more** button that shows the other names in the line); the first finding of its
   review, the first failed test file with its first failure line, or, when a run of the project's checks failed before
   any test ran, the output of those checks; the next step; what **Fix** does, when it has Fix; then its
-  buttons. Under the buttons, open **The full reason and every step** to read the other findings and
+  buttons. Under the buttons, open **Inspect diag & logs** (or **The full reason and every step** on a card
+  without a recommendation) to read the other findings and
   their full proof, what Retry does, the card's output, the step where it failed, its track, every step and its
   reviews. It stays open or closed as you left it when the Board reads Conveyor again. A card that the project's
   checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in
@@ -1110,7 +1137,7 @@ The Board records each successful action in the ruling log.
   ("Foreman: traced run in progress, then hand land and retry · 5 min ago"). These cards come after the cards that
   wait for you. A card that waits for your answer to the Foreman's picker
   stays with the others and shows "Waits for your answer:" and the note. The Board reads the note from the
-  snapshot, as /units does. A retried card shows "Retried, waiting for its turn" with no note. A card that you hold
+  snapshot, as /pulse does. A retried card shows "Retried, waiting for its turn" with no note. A card that you hold
   shows Blocked with no note, and keeps the Undo of the Hold. A landed or shut
   card leaves Needs you. When the Foreman session that wrote the note ends or loses the role, the note goes away
   within five minutes, and a card that is still blocked shows as Blocked again.
@@ -1133,8 +1160,9 @@ The Board records each successful action in the ruling log.
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
   it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The images stay on the machines of the Board and Conveyor. Conveyor does not take
   screenshots of the change, so a project without them shows none.
-- **Queue and Close.** Each entry under "Pipeline changes held for you" has a **Queue** button, which releases
-  the issue (`conveyor.sh control release`), and a **Close** button.
+- **Held Intake.** For a pipeline change that Conveyor filed, click **Release** with the issue number to queue it,
+  **Keep held** to leave it on hold or **Close as stale noise** to close it. Each takes one click. Only that row
+  shows **Handled**. Older snapshots without triage show **Queue** and **Close**.
 - **Dependencies that cannot land.** An issue that waits for another issue whose card was shut shows here. No card
   builds that issue, so the wait does not end. The line says who shut the card and what to do: run
   `conveyor.sh retry <issue>` to build it, or remove it from the `Depends on:` line. When the shut issue is an open
@@ -1605,8 +1633,8 @@ one control, and the value in force is the selected part.
      match. Click a model, or press Enter for the first one, to pick it. To set a model that the list does not have,
      type its full name and press **Save**: the field then shows "(not listed)" under it. A Fix seat and a Test fix
      seat of a preset work the same way. On a phone, the field and its list take the full width of the row. The
-     Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn a level on
-     to let the Judge decline a finding at that level as a rare case. **Findings the Judge always accepts** lists the
+     Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn P2 or P3 on
+     to let the Judge decline a finding at that level as a rare case. P0 and P1 have no effect. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
      change that is not saved, the row shows the model in force: the label **In force**, then the measures **CLI**,
      **Model** and **Effort**. A model that the CLI does not list has "(not listed)" after it, and then the line also
@@ -1670,8 +1698,8 @@ one control, and the value in force is the selected part.
      the tests of the change. Off is `testskip=on`: a card's Test step runs no test, and the run of its tests before its
      first review does not run either. The card lands after its review, and its test line says that no test ran. The
      track of each card of the project shows five steps, with no Test step, unless its Test step failed or is in work.
-     **Skip Test step at 1 card at once** is Off by default. On (`teststep=solo`), a card has no Test step while Cards
-     at once lets only one card run. When it lets more cards run, the Test step runs again, and the row says why.
+     **Skip Test step at 1 card at once** is Off by default. On (`teststep=solo`), Conveyor skips the card's own tests
+     while Cards at once lets only one card run. Hidden tests still run. When the limit rises, the Test step runs again.
      On the belt, a card whose Test step ran no test (either of these rules) shows the
      Test step as skipped and "waiting to land" in Test and Landing, until a new Test run starts. The build and fix
      sessions still run their own tests. Conveyor refuses **Run the Test step** Off while Run tests in the Test step only is
@@ -1883,8 +1911,8 @@ tells you why it did nothing.
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
 will see stops until its issue has a `Visible change approved:` line, or a parent issue that it inherits the yes from
 (follow-ups and split slices) has one and the review says that the change is part of the change approved there. A card with no GitHub issue stops until its card has that line, or until it inherits a parent's yes as above. Approve in
-Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the tab says "off: visible changes land
-without your yes".
+Needs you adds the line to the issue, or, when there is no issue, to the card. Off, the reviewer still checks
+the visible change the issue describes and any conditions on your approval. A difference stops the card for your yes.
 
 **Send landed cards to** is **Main** or **Pull request**. Until you set it, it shows the pack's `push.landAs`. Main pushes the
 landed cards to the default branch. Pull request pushes them to the branch `conveyor/landing`, and one pull request
@@ -2134,7 +2162,7 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
 
 When a list has more than five of these cards, they are one row with their count. Click the row to see them. When the
 Board cannot read these cards, it shows the issues and the line "Conveyor could not read the cards with no GitHub
-issue." When GitHub does not list the open issues, Queue forecast and the Held column still show these cards. `/units` shows how many of
+issue." When GitHub does not list the open issues, Queue forecast and the Held column still show these cards. `/pulse` shows how many of
 these cards wait.
 
 ## Held issues and dependencies
@@ -2312,7 +2340,7 @@ The Rules tab's **Auto-push landed cards** rule is Off by default. Conveyor land
 press **Push landed** or **Push now**. Turn the rule On, and Conveyor pushes each card on its own after it lands.
 With **Batch pushes after combined tests** On too, it pushes the cards together after their combined test run passes.
 
-With the rule Off, a card that landed leaves the belt. It is not in On the belt, Belt 3D or `/units` ON THE BELT. Landed
+With the rule Off, a card that landed leaves the belt. It is not in On the belt, Belt 3D or `/pulse` ON THE BELT. Landed
 today shows it as "Landed, waiting for Push landed", and Push and tests counts it in "N landed, not pushed". Its Push
 step stays to come until you press Push landed or Push now. A card that landed on an earlier day and is not pushed
 yet stays in the count "N landed, not pushed". When its GitHub issue is still open, the Held column of Held and
@@ -2425,7 +2453,7 @@ Conveyor: a project whose `main` has a `docs/releases/` folder. Other projects d
 with Conveyor, the panel says "No project releases with Conveyor."
 
 An address that ends with `#release-notes` opens the Release panel, though the panel starts collapsed. The release
-notes link in `/units` has this address. With `?notes=<version>` in the address, the version field of the project that
+notes link in `/pulse` has this address. With `?notes=<version>` in the address, the version field of the project that
 `?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
 with that draft shows it. The other projects show their next version. The page then goes to the notes of that version:
 of the project that `?notesOf=` names, or of the first project that shows that version.
@@ -2519,10 +2547,10 @@ To release from the panel:
 1. Make sure that the field has the version to release.
 2. If **Release** says "needs the release notes draft <version>.md in the state folder", click **Draft notes**.
    Conveyor writes the draft to `release/<version>.md` in the state folder, then runs the suite on the head of `main`.
-   No card starts, and nothing waits. The notes show under step 1. In `/units`, the line `Release notes <version>`
+   No card starts, and nothing waits. The notes show under step 1. In `/pulse`, the line `Release notes <version>`
    on the actions tab ends with a Board address that names the project and the version and ends in
    `#release-notes`. That address opens this panel at those notes, under step 1 of that project
-   ([/units](units.md#the-actions-tab)). For a version whose notes are already on `main`,
+   ([/pulse](units.md#the-actions-tab)). For a version whose notes are already on `main`,
    step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
    click **Save and check**. **Edit** opens the notes as they are saved now, with the edits from other tabs. Above the box, the
    **Edit | Preview** switch shows the text in the box as the notes show, or the box again. The box opens at

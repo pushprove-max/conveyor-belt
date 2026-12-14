@@ -39,17 +39,67 @@
     if (choice.action === 'unblock' && args[1] === '--hold') return [args[0]];
     return args;
   }
-  function triageRow(x, kind, ctx, sent) {
+  const actionControls = 'button:not(.save-rule), input';
+  function submission(x, ctx, sent, box, fill) {
+    const { h } = ctx, note = h('div', 'answer-note');
+    note.setAttribute('role', 'status');
+    const submit = async (action, args, option) => {
+      const lock = (on) => { for (const b of box.querySelectorAll(actionControls)) b.disabled = on; };
+      lock(true);
+      note.textContent = 'Sending…';
+      let result = await sent(ctx, { repo: x.repo, action, args }, x);
+      if (action === 'depends' && result.ok) {
+        result = await sent(ctx, { repo: x.repo, action: 'release', args: [args[0]] });
+      }
+      note.replaceChildren();
+      if (!result.ok) {
+        lock(result.taken);
+        fill(note, result.taken ? result.said : `Not done: ${result.said}`);
+        return;
+      }
+      note.append(ctx.chip('Handled', 'ok'));
+      if (option) note.append(' ', sentNote(Number(option) - 1));
+    };
+    return { note, submit };
+  }
+  function triageControls(x, kind, ctx, sent, box, fill) {
+    const { h } = ctx;
+    const toggle = h('button', 'btn', 'Custom…'), wrap = h('div', 'answer custom-wrap');
+    const field = h('input', 'field'), run = h('button', 'btn btn-primary', 'Run');
+    toggle.type = run.type = 'button';
+    field.maxLength = 500;
+    field.placeholder = 'Type custom instruction, scope comment, or decision answer...';
+    field.setAttribute('aria-label', 'Custom instruction');
+    wrap.append(field, run);
+    const show = (open) => {
+      wrap.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open && field.isConnected) ctx.focusInto(field);
+    };
+    toggle.addEventListener('click', () => show(wrap.hidden));
+    const { note, submit } = submission(x, ctx, sent, box, fill);
+    // decisionRow connects the same bar to the decision's draft and /answer.
+    if (kind !== 'decisions') run.addEventListener('click', () => {
+      const text = field.value.trim();
+      if (!text) { ctx.focusInto(field); return; }
+      if (kind === 'blocked') submit('comment-retry', [String(x.issue), text]);
+      else if (/^\d+$/.test(text)) submit('decide', optionArgs(x, text), text);
+      else submit('decide', [x.card, text]);
+    });
+    return { toggle, wrap, note, show, submit };
+  }
+  function triageRow(x, kind, ctx, sent, open = false) {
     if (!x.triage) return null;
     const { h } = ctx, { diag, ruling } = x.triage;
-    const box = h('div', 'triage'), form = h('div', 'answer'), note = h('div', 'answer-note');
-    note.setAttribute('role', 'status');
+    const box = h('div', 'triage'), form = h('div', 'answer');
     const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why');
     if (diag) box.append(fill(h('div', 'diag-strip why-block'), diag));
     if (ruling) {
       const citation = [ruling.utc, ruling.question, ruling.answer].filter(Boolean).join(' · ');
       if (citation) box.append(fill(h('p', 'hint precedent'), `Precedent: ${citation}`));
     }
+    const { toggle, wrap, note, show, submit } = triageControls(x, kind, ctx, sent, box, fill);
+    show(open);
     choices(x, kind).forEach((choice, i) => {
       const { action, label } = choice;
       const args = controlArgs(x, choice);
@@ -60,34 +110,116 @@
       b.dataset.act = JSON.stringify([x.repo, action, args]);
       if (!i) b.append(h('strong', null, 'Recommended'), ' ');
       fill(b, label || action);
-      b.addEventListener('click', async () => {
+      b.addEventListener('click', () => {
         const row = b.closest('li');
         if (action === 'review' || action === 'answer') {
-          const more = row.querySelector('.block-more');
+          if (kind === 'decisions') return show(true);
+          const more = row.querySelector(':scope > .block-more');
           if (more) { more.hidden = false; more.open = true; }
-          const target = row.querySelector('.block-more summary, .field, .rec-btn[data-option]');
+          const target = row.querySelector(':scope > .block-more summary, .rec-btn[data-option]');
           if (target) ctx.focusInto(target);
+          else show(true);
           return;
         }
-        const lock = (on) => { for (const button of form.children) button.disabled = on; };
-        lock(true);
-        note.textContent = 'Sending…';
-        const result = await sent(ctx, { repo: x.repo, action, args }, x);
-        note.replaceChildren();
-        if (!result.ok) {
-          lock(result.taken);
-          fill(note, result.taken ? result.said : `Not done: ${result.said}`);
-          return;
-        }
-        note.append(ctx.chip('Handled', 'ok'));
-        if (action === 'decide') note.append(' ', sentNote(Number(args[1]) - 1));
+        submit(action, args, b.dataset.option);
       });
       if (action === 'decide') b.dataset.option = args[1];
       form.append(b);
     });
     if (!form.querySelector('.rec-btn')) return null;
-    box.append(form, note);
+    box.append(form);
+    if (kind !== 'blocked' || x.issue > 0) {
+      form.append(toggle);
+      box.append(wrap);
+    }
+    standingControls(x, ctx, sent, form, fill);
+    box.append(note, triageDetails(x, kind, ctx, fill));
     return box;
+  }
+  function opsDiagnostic(x, h, fill, kind) {
+    const diag = h('div', 'diag-strip');
+    const { diag: reason, guardrail, recommended } = x.triage || {};
+    if (kind === 'pipeline' && x.cost) {
+      if (reason && reason !== x.title) diag.append(fill(h('div'), reason));
+      diag.append(fill(h('div'), `Cost to every card: ${x.cost}`));
+    } else diag.append(fill(h('div'), reason || x.reason || x.tail || ''));
+    const why = kind === 'pipeline' && guardrail ? `Guardrail: ${guardrail}` : guardrail || recommended?.why;
+    if (why) diag.append(fill(h('div', 'ruling-line'), why));
+    return diag;
+  }
+  function opsRow(x, ctx, sent, kind) {
+    const { h } = ctx, { push, issue, dependency, triage } = x;
+    const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why-said');
+    const li = h('li', 'row ops-item'), head = h('div', 'item-title');
+    const box = h('div', 'triage'), form = h('div', 'act-row'), { note, submit } = submission(x, ctx, sent, box, fill);
+    const button = (label, action, args, cls) => {
+      const b = h('button', 'btn ' + cls, label);
+      b.type = 'button';
+      b.dataset.act = JSON.stringify([x.repo, action, args]);
+      b.addEventListener('click', () => submit(action, args));
+      form.append(b);
+    };
+    if (kind === 'pipeline') {
+      const badge = ctx.chip('NEW · AUTO-FILED', 'quiet');
+      badge.classList.add('auto-filed');
+      head.append(badge, fill(h('span'), `#${issue} ${x.title || 'untitled'}`));
+      button('Close as stale noise', 'close', [String(issue)], 'rec-btn btn-ok');
+      button(`Release #${issue}`, 'release', [String(issue)], 'alt-btn');
+      button('Keep held', 'hold', [String(issue)], 'alt-btn');
+    } else if (push) {
+      const pr = x.landingPr?.number, merge = Number.isSafeInteger(pr) && pr > 0;
+      const n = x.unpushed?.length, commits = n === 1 ? 'commit' : 'commits';
+      const title = merge ? `Landing PR #${pr}` : x.title || x.card;
+      head.append(ctx.chip('PUSH BLOCKED', 'bad'), fill(h('span'), n ? `${title} (${n} landed ${commits} waiting)` : title));
+      button(n ? `Push now · Pushes ${n} ${commits}` : 'Push now', 'push-now', [], 'rec-btn btn-ok');
+      if (merge) button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
+      if (triage) standingControls(x, ctx, sent, form, fill);
+    } else {
+      head.append(ctx.chip('DEP SHUT', 'warn'), fill(h('span'), `#${issue} ${x.title || 'untitled'} waits on closed #${dependency}`));
+      if (x.direct === true) button(`Remove dep #${dependency} & release`, 'depends', [String(issue), 'remove', String(dependency)], 'rec-btn btn-ok');
+      button(`Close #${issue}`, 'close', [String(issue)], 'alt-btn');
+    }
+    head.append(ctx.tag(x.repo));
+    box.append(form, note);
+    li.append(head, opsDiagnostic(x, h, fill, kind), box);
+    return li;
+  }
+  function standingControls(x, ctx, sent, form, fill) {
+    const { h } = ctx, { alwaysRule } = x.triage;
+    if (typeof alwaysRule?.kind === 'string' && alwaysRule.kind) {
+      const save = fill(h('button', 'btn save-rule'), 'Always do this');
+      const status = h('span', 'hint');
+      status.setAttribute('role', 'status');
+      const args = [alwaysRule.kind, 'on'];
+      save.type = 'button';
+      save.title = alwaysRule.label || alwaysRule.kind;
+      save.dataset.act = JSON.stringify([x.repo, 'standing', args]);
+      save.addEventListener('click', async () => {
+        save.disabled = true;
+        status.replaceChildren();
+        save.dispatchEvent(new window.CustomEvent('open-drawer', { bubbles: true }));
+        // Saving a rule leaves the card available for its own action.
+        const result = await sent(ctx, { repo: x.repo, action: 'standing', args });
+        if (result.ok) fill(status, 'Rule saved');
+        else {
+          save.disabled = false;
+          fill(status, `Not done: ${result.said}`);
+        }
+      });
+      form.append(save, status);
+    }
+  }
+  function triageDetails(x, kind, ctx, fill) {
+    const { h } = ctx, { diag, recommended } = x.triage;
+    const more = h('details', 'block-more');
+    more.append(fill(h('summary'), 'Inspect diag & logs'));
+    const why = recommended.why || diag || recommended.label;
+    if (why) more.append(fill(h('div', 'why-block'), why));
+    if (kind !== 'blocked' && x.tail) {
+      const output = ctx.output(x.tail, x.card, null, null, ctx.text.repoOf(x), x.repo);
+      if (output) more.append(output);
+    }
+    return more;
   }
   // The row of card x; link: the card's link, as Needs you draws it for its other cards; sent: Needs you's POST
   // /control, read as {ok, said} (controlSaid, panels/needs.js).
@@ -134,5 +266,5 @@
   function sentNote(i) {
     return `Sent option ${i + 1}. The card goes on with it, unless its dollar limit is spent: then it blocks. The Board shows which in about a minute.`;
   }
-  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow }));
+  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote, choices, triageRow, opsRow, actionControls }));
 })();

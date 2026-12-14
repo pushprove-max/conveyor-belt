@@ -38,11 +38,13 @@ zeromark() { # <worktree>
 }
 # Whether the staged change of <worktree> changes code: a file that is not a document (.md, .txt, .rst, as
 # testpaths() of lib/issues.sh reads a document) and whose change is not of its comments or blank lines alone
-# (codesame(), lib/testlines.sh). Fails on a change of documents or comments alone, and when the change cannot be read.
+# (codesame(), lib/testlines.sh). Returns 1 for documents or comments alone, 2 if the diff or tree cannot be read.
 zerocode() { # <worktree>
-  local fs=() t
-  mapfile -t fs < <(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- . ':(exclude,icase)*.md' ':(exclude,icase)*.txt' ':(exclude,icase)*.rst' 2>/dev/null)
-  [ ${#fs[@]} != 0 ] && t=$(git -C "$1" write-tree 2>/dev/null) || return 1
+  local fs=() t paths
+  paths=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- . ':(exclude,icase)*.md' ':(exclude,icase)*.txt' ':(exclude,icase)*.rst' 2>/dev/null) || return 2
+  [ -n "$paths" ] || return 1
+  mapfile -t fs <<<"$paths"
+  t=$(git -C "$1" write-tree 2>/dev/null) || return 2
   [ "$(printf '%s\n' "${fs[@]}" | codesame "$1" HEAD "$t" | grep -c .)" -lt ${#fs[@]} ]
 }
 # cardtest() (lib/cardland.sh), after the card's own run passed: a run that ran nothing as no test file is linked to the

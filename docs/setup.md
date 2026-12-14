@@ -418,6 +418,10 @@ From a shell, in your project's checkout, the same steps are
 `conveyor.sh setup [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
 then `conveyor.sh doctor`.
 
+In Claude Code, run [`/pulse`](units.md#in-claude-code) to see the board.
+With any CLI, you can open [Pulse on the Board](board.md#the-dashboard-side-pane) at `/pulse`.
+For one project, replace `sample` in `/pulse?project=sample` with the project name.
+
 To see the board in the Chat tab of Claude Desktop, run `conveyor.sh setup desktop` in your project's checkout
 ([In Claude Desktop](units.md#in-claude-desktop)).
 
@@ -466,7 +470,7 @@ does a take first and waits for it. The take installs the newest commit it can, 
 commit. The hook shows one line that says so.
 
 When the project runs an older commit than the newest one it can take, `conveyor.sh doctor`, the Foreman's start and
-`/units` show one line:
+`/pulse` show one line:
 
 ```text
 Conveyor runs an old engine here: commit 0543507, and the plugin's main is at 9f8e7d6 · last take that worked: 2026-11-16T05:10:00Z · last failure: <the reason> · to take it, run: cd <the main checkout> && bash <conveyor.sh> take
@@ -474,7 +478,7 @@ Conveyor runs an old engine here: commit 0543507, and the plugin's main is at 9f
 
 The line gives the commit the project runs, the newest commit, the time of the last take that worked, the reason the
 last background take failed, and the command that takes the newest commit now. Run that command in a terminal. If it
-fails too, its output says why. `doctor` reads the newest commit from GitHub. The Foreman and `/units` use the newest
+fails too, its output says why. `doctor` reads the newest commit from GitHub. The Foreman and `/pulse` use the newest
 commit that the last take found.
 
 One take runs at a time. A take that starts while another one runs stops at once and does not wait. A later take

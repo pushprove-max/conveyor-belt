@@ -293,14 +293,16 @@ growpart() { # <card>
 # and one for each earlier slice it depends on. Prints {filed: [], cards: their ids}; when one cannot be made, prints
 # why and fails, the ones made before it taken out again (splitdrop(): when one stays, the exit is 2).
 growparts() { # <card> <parent issue> <part issue json> <slices json>
-  local k i body held labels ids=() id x
+  local k i body held labels ids=() id x mockup
+  mockup=$(splitmockup "$2" stored)
   k=$(jq length <<<"$4") || { echo "the slices could not be read"; return 1; }
   held=$(jq -r --arg c "$1" 'first(.cards[]? | select(.card == $c)) | if .held == true then "held" else "" end' "$TACARDS" 2>/dev/null) || held=''
   labels=$(jq -c --arg a "$AREA" --arg t "$TYPE" --arg f "$FOLLOWUP" --argjson p "$PRIOS" '(.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f]' <<<"$3") \
     || { echo "the labels of split part $1 could not be read"; return 1; }
   for ((i = 0; i < k; i++)); do
-    body=$(jq -rn --argjson i "$i" --argjson k "$k" --arg c "$1" --argjson n "$2" --argjson sl "$4" --argjson ids "$(jq -cn '$ARGS.positional' --args "${ids[@]}")" \
+    body=$(jq -rn --arg mockup "$mockup" --argjson i "$i" --argjson k "$k" --arg c "$1" --argjson n "$2" --argjson sl "$4" --argjson ids "$(jq -cn '$ARGS.positional' --args "${ids[@]}")" \
       '$sl[$i] as $s | "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c), a split part of #\($n), moved this part out of its change, which grew past the pack'"'"'s split.partFiles files, under the rule Split large issues: card \($c) lands without it.\n\n"
+        + (if $mockup == "" then "" else $mockup + "\n\n" end)
         + "## The files of that change this slice builds again\n" + ($s.files | map("- " + .) | join("\n"))
         + "\n\nDepends on: \($c)" + ($s.dependsOn | map("\nDepends on: \($ids[. - 1])") | join(""))
         + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))') \

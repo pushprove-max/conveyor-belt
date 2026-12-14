@@ -3,17 +3,41 @@
 // fails and a draw that changes nothing: what the sub-view ribbon, Menu, the Action Dock and the Tests panel show.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { full, next, tick, cases, panel, iso, settle, TA } from './dashboard-view.helpers.mjs';
+import { cssAt, full, next, tick, cases, panel, iso, settle, TA } from './dashboard-view.helpers.mjs';
 import { v2, live, two, showAt, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
-test('Menu opens the standalone /units page without replacing the full Board', () => {
-  const w = v2();
+function checkPulse(w, link) {
+  const board = w.location.href;
+  assert.equal(link.rel, 'noopener');
+  let opened;
+  w.addEventListener('click', e => {
+    if (!e.defaultPrevented) opened = [link.getAttribute('href'), link.target];
+    e.preventDefault();
+  }, { once: true });
+  link.click();
+  assert.deepEqual(opened, ['/pulse', '_blank']);
+  assert.equal(w.location.href, board);
+}
+
+test('Open Pulse on desktop opens /pulse without replacing the full Board', () => {
+  const w = v2({ width: 1101 });
+  w.document.head.appendChild(w.document.createElement('style')).textContent = cssAt(1101);
+  const link = $(w, '#customize-open + a[aria-label="Open Pulse"]');
+  assert.equal(link.nextElementSibling.id, 'btn-keys');
+  assert.notEqual(w.getComputedStyle(link).display, 'none');
+  checkPulse(w, link);
+});
+
+test('Open Pulse in the narrow Menu opens /pulse without a duplicate shortcut or replacing the Board', () => {
+  const w = v2({ width: 1100 });
+  w.document.head.appendChild(w.document.createElement('style')).textContent = cssAt(1100);
+  assert.equal(w.getComputedStyle($(w, '.top-right a[href="/pulse"]')).display, 'none');
   $(w, '#btn-mobile-menu').click();
-  const link = $(w, '#menu-pop a[href="units.html"]');
-  assert.equal(link.textContent, 'Open /units side view');
-  assert.equal(link.target, '_blank');
+  const link = $(w, '#menu-pop a[href="/pulse"]');
+  assert.equal(link.textContent, 'Open Pulse');
+  checkPulse(w, link);
 });
 
 // Bug it catches: the ribbon read the Board's part with app.project(), which gives the host's own part while the

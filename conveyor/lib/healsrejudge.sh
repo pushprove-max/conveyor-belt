@@ -207,7 +207,7 @@ HEALSFIXEDJQ='def fixquotes: [capture("^.*At (?<f>[A-Za-z0-9_./-]+):[0-9]{1,9}: 
 # the `<time> <card>...` of the last landed line of <w>/lands whose entries are all in ask (each card of that second the
 # mark <mark> or this pass finished), or null, part: null or the [{card, id}] this pass asked of the landed line after
 # last (below), done: the [{card, id}] the mark keeps, those of <w>/done whose card this pass did not finish and part}. An entry is an open one of the self-heals list (no batch card holds it;
-# any effect) that names a file a landed card changed. It is not asked when the line its proof quotes is still in that
+# effect other than harm) that names a file a landed card changed. It is not asked when the line its proof quotes is still in that
 # file in main's checkout (a line that holds the text, white space made one space), and is asked when it quotes none.
 # It is asked with each card of <w>/lands (in time order, those past the limit too: main as the judge reads it holds
 # each of them) that changed a file it names, and the judge names the one that fixed it: neither the card that removed
@@ -221,7 +221,7 @@ HEALSFIXEDJQ='def fixquotes: [capture("^.*At (?<f>[A-Za-z0-9_./-]+):[0-9]{1,9}: 
 healsfixedpick() { # <w> <mark>
   local w=$1 m=$2 p
   if [ -e "$SELFHEALS" ]; then
-    jq -c --slurpfile l "$w/lands" "$HEALSONE$AREAJQ$HEALSFIXEDJQ"'([$l[].files[]] | unique) as $all | select(type == "object" and .batched == null and (.id | type) == "string")
+    jq -c --slurpfile l "$w/lands" "$HEALSONE$AREAJQ$HEALSFIXEDJQ"'([$l[].files[]] | unique) as $all | select(type == "object" and .batched == null and .effect != "harm" and (.id | type) == "string")
       | ((.finding | strings) // "") as $t | {id, finding: ($t | one), quotes: ($t | fixquotes), files: ($t | fixfiles)} | select(any(.files[]; IN($all[])))' "$SELFHEALS" > "$w/entries" || return 1
   else : > "$w/entries"; fi
   while IFS= read -r p; do
@@ -245,7 +245,7 @@ healsfixedpick() { # <w> <mark>
 # its commit's change (git show), in the worktree's folder .conveyor-landed: a Claude or OpenCode judge has no shell, so it
 # cannot read main's history, and only the changes tell which card fixed an entry. An entry the call's answer gives exactly one line `<id> FIXED <card>`,
 # with <card> one of the cards it was asked with, leaves the list (healsgone() <ids> fixed <card>, under the list's
-# lock, only when it is still open); OPEN, FIXED with no card or another card, no line, two lines or any other line
+# lock, only when still open and not harm); OPEN, FIXED with no card or another card, no line, two lines or any other line
 # leaves it open. A failed call stops the calls, closes those of the calls before it, and fails.
 healsfixedask() { # <w>
   local w=$1 n i rc=0 x k s ACCT RACCT
@@ -278,7 +278,9 @@ healsfixedask() { # <w>
     # Each process substitution closes the lock's fd 9 first: the shell does not wait for it to end, and one still
     # running held the lock past this block, so the turn's healsexpire() (flock -n) expired nothing.
     while IFS= read -r x; do
-      healsgone "$(jq -c --arg c "$x" '[.[] | select(.card == $c) | .id]' <(exec 9>&-; jq -sc . "$w/fixed"))" fixed "$x" || exit 1
+      ids=$(jq -c --arg c "$x" --slurpfile live "$SELFHEALS" '[.[] | select(.card == $c) | .id] - [$live[] | objects | select(.effect == "harm") | .id]' \
+        <(exec 9>&-; jq -sc . "$w/fixed")) || exit 1
+      healsgone "$ids" fixed "$x" || exit 1
     done < <(exec 9>&-; jq -rs 'map(.card) | unique[]' "$w/fixed")
     echo "conveyor: closed $((k - $(wc -l < "$SELFHEALS"))) entries of the self-heals list that main now fixes" >&2 ) 9>>"$SELFHEALS.lock" || rc=1
   return $rc

@@ -2,7 +2,7 @@
 # `conveyor.sh foreman note <session> <card> --does | --ask <text>` and `conveyor.sh foreman note <session> renew`: the
 # Foreman's notes on this record's blocked cards (issue 1685), kept in NOTES in the record's state folder, on the
 # machine that prints its snapshot (snapprint, commands/snapshot.sh, which names the file and NOTELEASE too), so
-# /units and the Board show them wherever the Foreman runs. The Foreman runs both by its ask (foreman/lib.sh), from its
+# /pulse and the Board show them wherever the Foreman runs. The Foreman runs both by its ask (foreman/lib.sh), from its
 # own machine: `foreman.sh note` (foreman/note.sh) writes one, and its Conveyor watcher (watch-conveyor.sh renewnotes)
 # renews them at each poll while the terminal or Claude session holds the role.
 # NOTES: line 1 "<session> <renewed: epoch seconds>", line 2 one JSON object {<card>: {note, ask, since}}. snapprint

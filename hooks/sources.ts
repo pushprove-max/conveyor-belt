@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// What /units shows, read from one fetch: the Conveyor snapshot (`conveyor.sh snapshot`) of every record the
+// What /pulse shows, read from one fetch: the Conveyor snapshot (`conveyor.sh snapshot`) of every record the
 // host file (~/.config/conveyor/host.json) names, the Fast lane's worktree, the Research lane's last session activity and
 // the Board's usage limit. This module parses those texts and turns them into the lines each view draws; it reads nothing itself.
 import { C, clockOf, cols, fitWidth, fmtSec, fmtStep, gauge, modelName, plain, resetIn, since, spread, tokens, usd, workMark } from './elements'
@@ -8,7 +8,7 @@ import type { Line, Seg } from './elements'
 import '../.claude/dashboard/parts/app-followups.js'
 // The Board's one source of a split's umbrella rules (splitUmbrella, splitNotBuilt): it sets DASH_SPLIT.
 import '../.claude/dashboard/parts/app-split.js'
-// The Board's one read of a window's Cost by step, Time in each step and By model, which /units shares with the Board
+// The Board's one read of a window's Cost by step, Time in each step and By model, which /pulse shares with the Board
 // and the Desktop view (rateWinOf): it sets DASH_METRICS_READ.
 import '../.claude/dashboard/parts/metrics-read.js'
 
@@ -385,7 +385,7 @@ const mergeQueues = (queues: Queued[][]): Queued[] => {
 // The rule the pick (conveyor/jq/upnext.jq, baddeps in conveyor/lib/prompts.sh) gives an issue whose Depends on line
 // is not a list of issues after the exact `Depends on:` (a list such as `Depends on: #7, #9` is not held): one with no
 // #N, one with more after its #N (`Depends on: #12 13`), or a near form that names a #N (`Depends on #12`). The rule
-// is a sentence that holds the whole line, up to 200 characters. /units counts these under BAD_DEPS, as one rule however the lines differ, and lists each issue in PICK
+// is a sentence that holds the whole line, up to 200 characters. /pulse counts these under BAD_DEPS, as one rule however the lines differ, and lists each issue in PICK
 // ORDER's Waiting table with BAD_DEPS_ROW, which names the form and not a missing #N: the line itself is not shown.
 const BAD_DEPS_RULE = /^the line "[\s\S]*", not a list of issues in the form #N$/
 const BAD_DEPS = 'bad Depends on', BAD_DEPS_ROW = 'a Depends on line not in the form Depends on: #N'
@@ -441,7 +441,7 @@ const rateWinOf = (x: any): RateWin | null => {
     hours: x.hours, runningHours: x.runningHours, landed: num(x.landed) ?? 0, usd: num(x.usd), leftOut: num(x.leftOut) ?? 0, estimate: num(x.estimate) ?? 0,
     cardsPerHour: num(x.cardsPerHour), usdPerHour: num(x.usdPerHour), perLandedUsd: num(x.perLandedUsd),
     cycleSec: num(t.cycleSec?.p50), firstReviewPass: num(t.firstReviewPass), blockRate: num(t.blockRate),
-    // /units writes a step's name in lower case, as its other lines.
+    // /pulse writes a step's name in lower case, as its other lines.
     byStep: metricsRead.stepCosts(x).map(s => ({ name: s.name.toLowerCase(), usd: s.usd, share: s.share, per: s.per })),
     stepSec: metricsRead.stepTimes(x).map(s => ({ name: s.name.toLowerCase(), p50: s.p50, p90: s.p90 })),
     models: metricsRead.models(x).map(({ id, ...m }) => ({ ...m, name: id === null ? 'other' : modelName(id) })),
@@ -638,7 +638,7 @@ export const boardOf = (f: Fetched | null, cut: string | null = null): Pick<Stat
   return boardFrom(name, f.records, f.own)
 }
 
-// The dashboard collector's live feed: its units-feed.json (stream.json with each snapshot cut to what /units draws),
+// The dashboard collector's live feed: its units-feed.json (stream.json with each snapshot cut to what /pulse draws),
 // which it rewrites with each change Conveyor's host streams and at least every 10 s.
 // `{host, local, ssh, records: [{repo, main, snap, retried}], stream: {live, heardAt, error}}` (main: the record's main checkout,
 // empty when the feed names none; retried: the cards its host's last retried line names, held or not, [{card, ...}]; local: true on
@@ -1155,16 +1155,17 @@ const foremanDetail = (detail: string, w: number): Line[] => {
   out.push(cur.trimEnd())
   return out.map(t => fitWidth([{ t, d: true }], w))
 }
+const PULSE = '/pulse'
 // The plugin problems' file as a file:// URL, which the terminal opens, indented two. The URL itself is never cut or
-// broken, as a cut URL opens the wrong file: /units shows it whole. The pane (pane) draws a Link with no label to it
+// broken, as a cut URL opens the wrong file: /pulse shows it whole. The pane (pane) draws a Link with no label to it
 // only when the whole URL fits: a terminal with no hyperlinks draws a labeled Link as the label and then the whole URL.
-// When it does not fit, a short line points to /units; Desktop, which wraps text and takes no file:// Link, shows the
+// When it does not fit, a short line points to /pulse; Desktop, which wraps text and takes no file:// Link, shows the
 // whole URL as text there (dt).
 const bugsLink = (bugs: PluginBugs, w: number, pane: boolean): Line => {
   const url = `file://${encodeURI(bugs.path)}`
   if (!pane) return [{ t: `  ${url}`, d: true }]
   return cols(url) <= w - 2 ? [{ t: '  ', d: true }, { t: url, u: url, d: true }]
-    : [{ t: '  ', d: true }, { t: plain(fitWidth([{ t: 'its file: see /units' }], w - 2)), dt: url, d: true }]
+    : [{ t: '  ', d: true }, { t: plain(fitWidth([{ t: `its file: see ${PULSE}` }], w - 2)), dt: url, d: true }]
 }
 // The indicator and the lines under it. None where no Foreman is expected. The plugin problems the Foreman noted
 // follow, with a link to their file (bugsLink): only the owner can fix or file them in the plugin's repository.
@@ -1180,7 +1181,7 @@ export const foremanModel = (s: State, w: number, pane = false): Line[] => [
   ] : []),
 ]
 
-// The test map's one line, in /units and the pane: while a run makes it, how many of its test files have run and for
+// The test map's one line, in /pulse and the pane: while a run makes it, how many of its test files have run and for
 // how long, with a bar at the right edge (kept whole, the text cut first); else its state. None when neither the fetch nor the feed gave one.
 export const testMapModel = (s: State, w: number): Line[] => {
   const m = s.testMap
@@ -1196,7 +1197,7 @@ export const testMapModel = (s: State, w: number): Line[] => {
   return [fitWidth(line, w)]
 }
 
-// The old-engine line, in /units and the pane, as doctor prints it: wrapped at the width between words and never cut,
+// The old-engine line, in /pulse and the pane, as doctor prints it: wrapped at the width between words and never cut,
 // so the command that fixes it can be copied whole (a path wider than the view stays whole on its own line). A
 // wrapped line is indented two. None when the fetch printed none.
 export const engineModel = (s: State, w: number): Line[] => {
@@ -1233,7 +1234,7 @@ const item = (mark: Seg, name: Seg, details: Seg[], right: Seg[], w: number): Li
 const todaySeg = (snap: Snap, short = false): Seg => { const d = dayDollars(snap, short); return d === null ? { t: 'today partial', c: C.cost } : { t: `today ${d}`, c: C.cost, b: true } }
 // The first of the right parts given, widest first, that spread() keeps at w columns (it drops one wider than w - 3)
 // and that leaves the left part given beside it whole (spread() cuts the left to make room for the right: at 40
-// columns, `today $4.50 + 2 steps not priced` cut `CONVEYOR · shop paused` to six columns); the last when none is.
+// columns, `today $4.50 + 2 steps not priced` would cut `/pulse · shop paused` to six columns); the last when none is.
 const fitting = (rights: Seg[][], w: number, left: Line = []): Seg[] =>
   rights.find(r => cols(plain(r)) + 3 <= w && cols(plain(left)) + cols(plain(r)) + 2 <= w) ?? (rights.at(-1) as Seg[])
 // A loop that is not picking, as its control record makes it: `shop paused`, `shop: no loop process`.
@@ -1265,7 +1266,7 @@ const followParts = (snap: Snap): string[] => {
 }
 const loopSegs = (snap: Snap): Seg[] => (loopText(snap) ? [{ t: ' · ' }, { t: loopText(snap), c: C.you, b: true }] : [])
 
-// The head: CONVEYOR, today's cost and the host (the cost on a line of its own, or its gap on one, when the width
+// The head: /pulse, today's cost and the host (the cost on a line of its own, or its gap on one, when the width
 // is short: headerModel); then the weekly limit with its reset, and the counts on the belt and queued, and the
 // follow-ups figures (followParts()).
 const queuedText = (snap: Snap) => (snap.queue === null ? 'queue not read' : `${snap.queue.length}${snap.queueMore ? '+' : ''} queued`)
@@ -1277,12 +1278,12 @@ const limitLine = (s: State): Line => {
 export const headerModel = (s: State, snap: Snap, w: number): Line[] => {
   const limit = limitLine(s), counts = `${snap.belt.length} on belt · ${queuedText(snap)}`, fu = followParts(snap)
   // A board is only drawn from a snapshot the host just gave: the host named here answered. The day's dollars stay where
-  // the host and they do not both fit beside CONVEYOR and a loop that is not picking (spread() drops a right part that
+  // the host and they do not both fit beside /pulse and a loop that is not picking (spread() drops a right part that
   // is too wide): alone, then in the short form (`$4.10+`) with the host and alone. When not even that fits beside them,
   // the day's dollars go on a line of their own under them, so a paused loop is never cut. With the short form, the
   // day's known dollars and gap go whole on a line of their own under it (gapRow), as in the pane.
   const host: Seg[] = [{ t: '  ' }, { t: '●', c: C.ok }, { t: ` ${s.host}` }]
-  const left: Line = [{ t: 'CONVEYOR', c: C.head, b: true }, ...loopSegs(snap)]
+  const left: Line = [{ t: PULSE, c: C.head, b: true }, ...loopSegs(snap)]
   const beside = fitting([[todaySeg(snap), ...host], [todaySeg(snap)], [todaySeg(snap, true), ...host], [todaySeg(snap, true)]], w, left)
   const fits = cols(plain(beside)) + 3 <= w && cols(plain(left)) + cols(plain(beside)) + 2 <= w
   const day = fits ? beside : fitting([[todaySeg(snap)], [todaySeg(snap, true)]], w)
@@ -1452,11 +1453,11 @@ const stepBars = (b: Belt, snap: Snap, now: number, w: number): Line[] => {
 // in bold, then when it was picked up, its overall time so far and its cost, right-aligned. 2: the step line
 // (stepBars), which the pane draws as a spinner and a bar. 3: the six steps as one track. 4: the round ("round 1 of
 // 3"), each finished round's verdict with its counts, and the measured time in the step it is in. No time is
-// estimated. In /units, a latest review the judge ran on adds its counts on a dim line. While a step streams, its live
+// estimated. In /pulse, a latest review the judge ran on adds its counts on a dim line. While a step streams, its live
 // fields follow on a dim line of their own.
 // A belt card's title line: the issue and its short title in bold, then when it was picked up, its overall time so far
 // and its cost, right-aligned. Where the cost in full does not fit beside the issue, it is `$4.10+`, its known dollars
-// and gap on a line under it. ON THE BELT's in /units and in the pane.
+// and gap on a line under it. ON THE BELT's in /pulse and in the pane.
 const beltTitle = (s: State, b: Belt, w: number): Line[] => {
   const all = overallOf(b, s.now)
   const times: Seg[] = [...(b.start !== null ? [{ t: `${whenOf(b.start, s.now)} · `, d: true }] : []), ...(all !== null ? [{ t: `${fmtSec(all)} · `, d: true }] : [])]
@@ -1678,7 +1679,7 @@ export const queueModel = (snap: Snap, w: number): Line[] => {
 // Of the cards with no GitHub issue, the follow-up cards (followupsOf()): how many are to build next and held, then
 // the next five to build, numbered in pick order, each the finding's words only (no level tag, no place), cut to fit,
 // with its level right-aligned; then how many more. None without a follow-up card to build next or held. lead: as
-// cardLines()'s, ' ' in /units and '' in the pane.
+// cardLines()'s, ' ' in /pulse and '' in the pane.
 const followRows = (snap: Snap, w: number, lead: string): Line[] => {
   const f = snap.followups
   if (!f || !(f.next.length + f.held)) return []
@@ -1708,7 +1709,7 @@ export const deployModel = (s: State, snap: Snap, w: number): Line[] => [
 // What a closed landed row says in place of its verdict: a split's umbrella with parts to land was split, not built
 // (as the Board's `Split, not built` chip); any other closed card was already fixed.
 const closedLabel = (l: Landed) => l.notBuilt ? 'split, not built' : 'already fixed'
-// A landed card's verdict run, the one the /units text view and the pane's LANDED TODAY rows both draw: the closed
+// A landed card's verdict run, the one the /pulse text view and the pane's LANDED TODAY rows both draw: the closed
 // label for a closed card; the last review's verdict (`no verdict` when it has none) in the success colour for GO and
 // the warning colour otherwise, and its round (`GO r2`); none for a card with no review round.
 const landedVerdict = (l: Landed): Seg[] => {
@@ -1716,7 +1717,7 @@ const landedVerdict = (l: Landed): Seg[] => {
   return l.closed ? [{ t: closedLabel(l), d: true }]
     : last ? [{ t: last.verdict || 'no verdict', c: last.verdict === 'GO' ? C.ok : C.you }, { t: ` r${last.round}`, d: true }] : []
 }
-// The right side of a LANDED TODAY row, the one the /units text view (landedModel) and the pane (landedTable) both
+// The right side of a LANDED TODAY row, the one the /pulse text view (landedModel) and the pane (landedTable) both
 // draw: the verdict run (run) and the cost, or what shows in its place (state), where both fit beside the row's lead
 // (keep: the columns of its time, check mark and reference), so the title gives way first; else the cost alone, the
 // verdict left out, where it fits beside the lead; else, with under, nothing (the pane puts it on the line under the
@@ -1731,7 +1732,7 @@ const landedRight = (l: Landed, run: Seg[], state: Seg | null, keep: number, w: 
   const fits = fitsBeside(keep, w)
   return both.find(fits) ?? bare.find(fits) ?? (under || state ? [] : bare.at(-1) ?? [])
 }
-// `+<n> more` for the landings of the day's count (landedCount) that the rows shown leave out: LANDED TODAY's in /units
+// `+<n> more` for the landings of the day's count (landedCount) that the rows shown leave out: LANDED TODAY's in /pulse
 // and the pane's Landed tab; none when every landing is shown.
 const moreLanded = (snap: Snap, shown: Landed[]): Line[] =>
   (snap.landedCount > landings(shown) ? [empty(`+${snap.landedCount - landings(shown)} more`)] : [])
@@ -1882,7 +1883,7 @@ export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.su
 // period before when either period has one of those. Under the rates, the Board's parts (boardParts). The projection
 // line is in the 24-hour block only, wraps whole
 // figures, and leaves out the weekly limit when the limit file gives no projection or its reset has passed. Only in
-// /units: the pane has none.
+// /pulse: the pane has none.
 const BLOCK_CHARS = '▁▂▃▄▅▆▇█'
 const sparkOf = (v: (number | null)[]): string => {
   const have = v.filter((x): x is number => x !== null), lo = Math.min(...have), hi = Math.max(...have)
@@ -1986,7 +1987,7 @@ const board = (s: State, snap: Snap, w: number, short: boolean, frame: number): 
   ...(notesOf(s).length ? [[], ...notesOf(s).map((n): Line => [{ t: n, c: C.you }])] : []),
 ]
 
-// `/units`: every section in full. A snapshot that cannot be read is one plain line, and the Foreman indicator: the
+// `/pulse`: every section in full. A snapshot that cannot be read is one plain line, and the Foreman indicator: the
 // Foreman's state is read from its folder, not from the snapshot.
 // A record's kept snapshot over a minute old says its age, counted at the time the view is drawn.
 export const ageNotes = (s: State): string[] =>
@@ -2237,13 +2238,13 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
 // LANDED TODAY (the live belt mockup): the five most recent, a row each: the clock time it landed, ✓, the card's ID
 // and short title, and on the right its last verdict and round (`GO r2`, landedVerdict) and its cost (or `pushing`,
 // `issue open`, `waiting` or `not pushed`), `already fixed` in place of the verdict for a card closed as already fixed;
-// the title is what gives way, then the verdict, which the row leaves out to keep the cost (landedRight, as the /units
+// the title is what gives way, then the verdict, which the row leaves out to keep the cost (landedRight, as the /pulse
 // text view). The cost is the short form (`$4.10+`) where the whole text does not fit, with the known dollars and the
 // gap on the line under the row (gapLine). A pane with no room for the cost alone beside the time and the ID gives it
 // on the line under the row in full (dollarsLine). What it waits for (a track label such as
 // "Landed, waiting for Push landed") goes on a line of its own under its row. all: every card of the snapshot, not
 // the five (the pane's Landed tab), and under them `+<n> more` for the cards of the day's count the snapshot leaves
-// out (it keeps the most recent rows only), as the /units table's LANDED TODAY.
+// out (it keeps the most recent rows only), as the /pulse table's LANDED TODAY.
 export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
   const shown = all ? snap.landed : snap.landed.slice(0, NEXT)
   const rows = shown.flatMap((l): Line[] => {
@@ -2253,7 +2254,7 @@ export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
     const time: Seg = { t: ` ${l.at ? clockOf(l.at) : 'time?'} `, d: true }
     const lead: Seg[] = [time, { t: '✓ ', c: C.ok }, { t: `${l.issue ? ref(l) : idOf(l)} `, c: C.name, b: true }]
     const title = kindOf(l)?.title || shortTitle(l.title)
-    // Its verdict run before its cost (landedVerdict, as the /units text view's rows): the last verdict and its round,
+    // Its verdict run before its cost (landedVerdict, as the /pulse text view's rows): the last verdict and its round,
     // or for a closed card, which did not land, its closed label (already fixed, or a split's umbrella). No right part
     // puts it on the line under the row.
     const end = state ?? cost(l)
@@ -2297,12 +2298,12 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
   const status: Seg[] = [...(s.foreman ? [{ t: foremanText(s.foreman), c: s.foreman.ok ? C.ok : C.you, b: !s.foreman.ok }] : []), ...loopSegs(snap)]
   if (!s.foreman && status.length) status.shift()
   const bugs: Seg | null = s.pluginBugs ? { t: `! ${count(s.pluginBugs.n, 'plugin problem')}`, c: C.you, b: true } : null
-  // The day's spend, the widest form that leaves the head room and the `/units` label and host whole beside it
+  // The day's spend, the widest form that leaves the head room and the `/pulse` label and host whole beside it
   // (spread() drops a right part too wide, and cuts the left for the rest): with its label, then the dollars and the
   // gap in full alone, then the short form (`$4.10+`) with and without the label. None where even the short form would
-  // cut the host (at 24 columns, ` /units  buildbox` and `$4.50+` need 25): the head is the label and the host alone.
+  // cut the host (at 24 columns, ` /pulse  buildbox` and `$4.50+` need 25): the head is the label and the host alone.
   const spends: Line[] = [dayDollars(snap) ?? 'partial', dayDollars(snap, true) ?? 'partial'].flatMap(t => [[{ t: 'DAY SPEND ', d: true }, { t, c: C.cost, b: true }], [{ t, c: C.cost, b: true }]])
-  const head: Line = [{ t: ' /units ', c: C.head, b: true, i: true }, { t: ' ' }, { t: s.host, b: true }]
+  const head: Line = [{ t: ` ${PULSE} `, c: C.head, b: true, i: true }, { t: ' ' }, { t: s.host, b: true }]
   const spend = spends.find(r => cols(plain(r)) + 3 <= w && cols(plain(head)) + cols(plain(r)) + 2 <= w) ?? null
   // Where only the short form fits, or none, the day's dollars, and the known dollars and gap, go on a line of their own
   // under the head (gapRow).
@@ -2325,7 +2326,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     rule(w),
     ...countBand([{ t: `${snap.belt.length} ON BELT`, b: true }, { t: `${ready} READY`, b: true }, { t: `${counts.waiting} WAITING`, b: true },
       { t: `${snap.needs.length} NEEDS YOU`, b: true, ...(snap.needs.length ? { c: C.you } : {}) }], w),
-    // The follow-ups figures, as /units gives them after its counts (followParts()), on lines of their own.
+    // The follow-ups figures, as /pulse gives them after its counts (followParts()), on lines of their own.
     ...wrapParts(followParts(snap), w, ''),
     rule(w),
   ]

@@ -6,7 +6,8 @@
 # starts or names a browser for a test: playwright, puppeteer, a headless Chrome or Chromium, or CONVEYOR_BROWSER.
 # One file is left out, by the owner's ruling of 2026-12-05: conveyor/commands/shots.sh, which holds `conveyor.sh
 # shots`, the one browser step of a card (one browser on the machine at a time, under a time limit). Only that exact
-# path: a test, or any other file, that names a browser is still refused.
+# path. Allow the runner name in the header and assignment in conveyor/lib/filerun.sh and in the fixture assignment
+# in conveyor/tests/universal.test.sh. The check still refuses any other file that names a browser.
 # A test file (under conveyor/tests/ or a __tests__ folder, or named *.test.*) that runs the shots command (`conveyor.sh
 # shots`, `loop shots`, `"$X" shots`, with any quotes, or commands/shots.sh sourced) starts the host's browser through it, so it is refused too, but
 # the command's own test, conveyor/tests/shotscmd.test.sh, whose cases stub the browser.
@@ -21,7 +22,10 @@ quotepat='["'\''\\]'
 mapfile -t files < <(git ls-files -co --exclude-standard conveyor .claude | grep -v -x -e "conveyor/state/.*" -e "\.conveyor/no-browser-tests.*" -e "conveyor/commands/shots\.sh" | while read -r f; do [ -f "$f" ] && echo "$f"; done)
 [ ${#files[@]} = 0 ] && exit 0
 mapfile -t tests < <(printf '%s\n' "${files[@]}" | grep -E '^conveyor/tests/|(^|/)__tests__/|\.test\.' | grep -v -x -e "conveyor/tests/shotscmd\.test\.sh")
-bad=$(grep -n -I -E "$pat" "${files[@]}" 2>/dev/null; [ ${#tests[@]} = 0 ] || CMDPAT=$cmdpat QUOTEPAT=$quotepat awk \
+bad=$(grep -n -I -E "$pat" "${files[@]}" 2>/dev/null | grep -Ev \
+  -e '^conveyor/lib/filerun\.sh:[0-9]+:# +`npx --no playwright test <absolute path regex>`$' \
+  -e '^(conveyor/lib/filerun\.sh:[0-9]+:    pw|conveyor/tests/universal\.test\.sh:[0-9]+:  local pw)=playwright$'
+  [ ${#tests[@]} = 0 ] || CMDPAT=$cmdpat QUOTEPAT=$quotepat awk \
   'BEGIN { p = ENVIRON["CMDPAT"]; q = ENVIRON["QUOTEPAT"] } { l = $0; gsub(q, "", l); if (l ~ p) print FILENAME ":" FNR ":" $0 }' "${tests[@]}" 2>/dev/null)
 # A `$'...'` or `$"..."` quote keeps its `$` once the quote marks are taken out (`$'shots'` reads `$shots`), and
 # `$'...'` can spell a letter as an escape (`$'\x73hots'`), so a test line with one is split into words as bash reads

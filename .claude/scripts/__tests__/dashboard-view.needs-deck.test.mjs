@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, full, settle } from './dashboard-view.helpers.mjs';
+import { cases, contrast, cssBlock, cssVars, full, settle } from './dashboard-view.helpers.mjs';
 import { live, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -10,11 +10,11 @@ test('Triage sends the clicked action for its own card and question, then marks 
   const bump = 'Bump to $30 & retry kept · ~$2 to land';
   const options = ['Per-IP + route (60/min)', 'Global pool (300/min)'];
   const since = '2026-11-09T10:00:00Z';
-  cards.blocked = [13, 14, 15].map((issue) => ({
+  cards.blocked = [13, 14, 15, 20].map((issue) => ({
     ...cards.blocked[0], issue, card: `c2-${issue}`,
     triage: { diag: 'Reached the `USD` cap.', recommended: { label: bump, action: 'retry', args: [issue, '--usd', 30] } },
   }));
-  cards.asks = [16, 17, 18].map((issue) => ({
+  cards.asks = [16, 17, 18, 22, 21].map((issue) => ({
     repo: 'sample', issue, card: `c3-${issue}`, question: 'Which rate limit?', options, since,
     triage: {
       diag: 'Choose a limit.', ruling: { question: 'Limit by route?', answer: 'Yes' },
@@ -26,6 +26,7 @@ test('Triage sends the clicked action for its own card and question, then marks 
     },
   }));
   decisions[0].triage = { diag: 'Choose a release.', recommended: { label: 'Answer', action: 'answer', args: [decisions[0].id] } };
+  decisions[0].triage.alwaysRule = { kind: 'first-test-retry' };
   const w = live({ open: ['needs'] }, d);
   const deck = $(w, '.needs-deck-canvas');
   assert.equal(deck.querySelector('[data-group="blocked"] .diag-strip code').textContent, 'USD');
@@ -34,6 +35,14 @@ test('Triage sends the clicked action for its own card and question, then marks 
   assert.equal(decision.querySelector('.diag-strip').textContent, 'Choose a release.');
   decision.querySelector('.rec-btn').click();
   assert.equal(w.document.activeElement, decision.querySelector('.field'));
+  // Reload must show the restored draft without another click on Custom.
+  const input = decision.querySelector('.field');
+  input.value = 'Still checking';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const reload = live({ open: ['needs'], session: w.sessionStorage }, d);
+  const restored = $(reload, '[data-group="decisions"] .custom-wrap');
+  assert.equal(restored.querySelector('input').value, input.value);
+  assert.equal(restored.hidden, false);
   async function click(group, index, label, action, args) {
     const row = deck.querySelectorAll(`[data-group="${group}"] .triage`)[index];
     const button = [...row.querySelectorAll(index ? '.alt-btn' : '.rec-btn')]
@@ -51,17 +60,99 @@ test('Triage sends the clicked action for its own card and question, then marks 
   await click('asks', 0, 'Option 1: Per-IP + route (60/min) · Isolates noisy IPs', 'decide', ['c3-16', '1', '--asked', since]);
   await click('asks', 1, 'Option 2: Global pool (300/min)', 'decide', ['c3-17', '2', '--asked', since]);
   await click('asks', 2, 'Shut card', 'shut', ['c3-18']);
-  // A refusal must leave the other choices available without a false Handled badge.
+  // Custom must send the typed text to the right endpoint, never the recommended option.
+  async function custom(group, text, expected, index = -1) {
+    const row = [...deck.querySelectorAll(`[data-group="${group}"] .triage`)].at(index);
+    const toggle = [...row.querySelectorAll('button')].find((b) => b.textContent === 'Custom…');
+    const wrap = row.querySelector('.custom-wrap');
+    if (group === 'decisions') toggle.click(); // Recommended already opened the answer field.
+    assert.equal(wrap.hidden, true);
+    toggle.click();
+    assert.equal(wrap.hidden, false);
+    const field = wrap.querySelector('input');
+    assert.equal(field.placeholder, 'Type custom instruction, scope comment, or decision answer...');
+    assert.equal(field.maxLength, 500);
+    field.value = text;
+    field.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const run = wrap.querySelector('button');
+    assert.equal(run.textContent, 'Run');
+    run.click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0), [expected]);
+    assert.equal(row.querySelector('.answer-note .chip').textContent, 'Handled');
+    assert.equal(row.querySelector('.rec-btn').disabled, true);
+  }
+  await custom('blocked', 'Only fix tests', { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['20', 'Only fix tests'] } });
+  await custom('asks', 'Per user', { url: 'control', body: { repo: 'sample', action: 'decide', args: ['c3-21', 'Per user'] } });
+  // The server refuses a typed option number without the question time.
+  await custom('asks', '2', { url: 'control', body: { repo: 'sample', action: 'decide', args: ['c3-22', '2', '--asked', since] } }, -2);
+  const { id, askedAt, repo } = decisions[0];
+  // A disabled save button must not block the decision answer.
+  const save = decision.querySelector('.save-rule');
+  save.click();
+  await settle();
+  assert.ok(save.disabled);
+  w.posts.splice(0);
+  await custom('decisions', 'Ship tomorrow', { url: 'answer', body: { id, askedAt, repo, answer: 'Ship tomorrow' } });
+  // A slice without an issue can retry by card, but cannot post a custom comment.
+  cards.blocked.push({ ...cards.blocked[0], card: 'c4-0', issue: 0,
+    triage: { recommended: { action: 'retry', label: 'Retry', args: ['c4-0'] } } });
+  cards.blocked.shift(); // Keep both new cards on the first page of five.
   cards.blocked.push({ ...cards.blocked[0], card: 'c4-19', issue: 19,
     triage: { safe: true, diag: 'Tests failed.', recommended: { action: 'retry', label: 'Retry', args: [19] } } });
   w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  const slice = [...deck.querySelectorAll('[data-group="blocked"] .triage')].at(-2);
+  assert.doesNotMatch(slice.textContent, /Custom…/);
+  assert.equal(slice.querySelector('.custom-wrap'), null);
+  slice.querySelector('.rec-btn').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo: 'sample', action: 'retry', args: ['c4-0'] } }]);
+  // A refusal must leave the other choices available without a false Handled badge.
   w.replies = { control: { ok: false, status: 409, text: async () => 'Already queued' } };
-  const retry = deck.querySelectorAll('[data-group="blocked"] .rec-btn')[3];
+  const retry = [...deck.querySelectorAll('[data-group="blocked"] .rec-btn')].at(-1);
   retry.click();
   await settle();
   assert.equal(retry.disabled, false);
   assert.equal(retry.closest('.triage').querySelector('.answer-note').textContent, 'Not done: Already queued');
   assert.equal(deck.querySelector('.batch-bar').hidden, false);
+});
+
+test('Saving a standing rule emits open-drawer without handling the card or leaving stale diagnostics after SSE', async () => {
+  const d = full(), part = d.panels.needs, card = part.data.cards.blocked[0];
+  card.tail = 'step two failed';
+  card.triage = {
+    safe: true, diag: 'Tests failed.', alwaysRule: { kind: 'first-test-retry' },
+    recommended: { action: 'comment-retry', args: [card.issue, card.tail], label: 'Retry', why: 'Check `step two`.' },
+  };
+  const w = live({ open: ['needs'] }, d);
+  const row = () => $(w, '.needs-deck-canvas [data-group="blocked"] .triage').closest('li');
+  const save = [...row().querySelectorAll('button')].find((b) => b.textContent === 'Always do this');
+  let trigger;
+  w.addEventListener('open-drawer', (e) => { trigger = e.target; }, { once: true });
+  save.click();
+  await settle();
+  assert.deepEqual(w.posts, [{ url: 'control', body: { repo: card.repo, action: 'standing', args: ['first-test-retry', 'on'] } }]);
+  assert.equal(trigger, save);
+  assert.equal(row().querySelector('.rec-btn').disabled, false);
+  // A refused retry must not allow a second POST for the saved rule.
+  w.replies = { control: { ok: false, status: 409, text: async () => 'Already queued' } };
+  row().querySelector('.rec-btn').click();
+  await settle();
+  assert.match(row().querySelector('.answer-note').textContent, /Already queued/);
+  assert.ok(save.disabled);
+  const more = row().querySelector('.block-more'), summary = more.querySelector('summary');
+  assert.equal(summary.textContent, 'Inspect diag & logs');
+  summary.click();
+  assert.ok(more.open);
+  assert.equal(more.querySelector('.why-block code').textContent, 'step two');
+  assert.match(more.querySelector('.output').textContent, /step two failed/);
+  summary.click();
+  assert.equal(more.open, false);
+  card.triage.diag = 'Tests failed again.';
+  card.triage.alwaysRule = null;
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
+  assert.equal(row().querySelector('.diag-strip').textContent, card.triage.diag);
+  assert.doesNotMatch(row().textContent, /Always do this/);
 });
 
 test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar after sending', async () => {
@@ -103,6 +194,97 @@ test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar af
     { url: 'control', body: { repo: 'sample', action: 'push-now', args: [] } },
   ]);
   assert.ok(bar.hidden);
+});
+
+test('Push and Dependencies keep light-theme links and focus visible on the card and its reason', () => {
+  // jsdom cannot resolve the inherited theme variables in the nested dock rules.
+  const light = cssVars(cssBlock(':root {'));
+  const card = { ...light, ...cssVars(cssBlock('.needs-deck-canvas .ops-item {')) };
+  for (const ground of ['surface', 'surface-2']) {
+    assert.ok(contrast(card.accent, card[ground]) >= 4.5, `link on ${ground}`);
+    assert.ok(contrast(card.focus, card[ground]) >= 3, `focus on ${ground}`);
+  }
+  assert.match(cssBlock('& .dock-body {'), /background: var\(--bg\)/);
+});
+
+test('Ops targets the row’s project and waits for removal before releasing or marking the issue handled', async () => {
+  const d = full(), { cards, entries } = d.panels.needs.data;
+  const repo = 'bookshop';
+  cards.blocked = [416, 417].map((number) => ({
+    repo, card: `c3-${number}`, push: true, landingPr: { number },
+    unpushed: [1, 2, 3].map((issue) => ({ issue })),
+    triage: { diag: 'Main has changes to push.', recommended: { action: 'push-now', args: [] }, alwaysRule: { kind: 'push-retry' } },
+  }));
+  entries.shutDeps = [409, 410].map((dependency) => ({
+    repo, issue: 422, dependency, direct: dependency === 409, card: `c1-${dependency}`, title: 'Export audit CSV',
+  }));
+  const w = live({ open: ['needs'] }, d);
+  const rows = (group) => w.document.querySelectorAll(`.needs-deck-canvas [data-group="${group}"] .ops-item`);
+  const [merge, push] = rows('pushes'), [remove, close] = rows('shutDeps');
+  assert.doesNotMatch(close.textContent, /Remove dep/, 'a follow-up cannot be removed from Depends on');
+  const click = async (row, label) => {
+    const b = [...row.querySelectorAll('button')].find((el) => el.textContent === label);
+    assert.ok(b && !b.disabled, label);
+    b.click();
+    await settle();
+    return b;
+  };
+  const post = (action, ...args) => ({ url: 'control', body: { repo, action, args } });
+  let trigger;
+  w.addEventListener('open-drawer', (e) => { trigger = e.target; }, { once: true });
+  const save = await click(push, 'Always do this');
+  assert.equal(trigger, save);
+  assert.match(push.textContent, /Rule saved/);
+  assert.doesNotMatch(push.textContent, /Handled/);
+  await click(push, 'Push now · Pushes 3 commits');
+  assert.match(push.textContent, /Handled/);
+  await click(merge, 'Merge PR #416');
+  assert.match(merge.textContent, /Handled/);
+  await click(close, 'Close #422');
+  assert.match(close.textContent, /Handled/);
+  assert.deepEqual(w.posts.splice(0), [
+    post('standing', 'push-retry', 'on'), post('push-now'), post('merge-pr', '416'), post('close', '422'),
+  ]);
+  const label = 'Remove dep #409 & release', depends = post('depends', '422', 'remove', '409');
+  w.reply = { ok: false, status: 409, text: async () => 'Issue changed' };
+  await click(remove, label);
+  assert.deepEqual(w.posts.splice(0), [depends]);
+  assert.match(remove.textContent, /Issue changed/);
+  let accept;
+  w.reply = new Promise((resolve) => { accept = resolve; });
+  await click(remove, label);
+  assert.deepEqual(w.posts, [depends]);
+  assert.doesNotMatch(remove.textContent, /Handled/);
+  delete w.reply;
+  accept({ ok: true, status: 200, text: async () => 'Removed' });
+  await settle();
+  assert.deepEqual(w.posts, [depends, post('release', '422')]);
+  assert.match(remove.textContent, /Handled/);
+});
+
+test('Held Intake sends the selected issue and never marks a sibling handled', async () => {
+  const d = full(), repo = 'bookshop';
+  d.panels.needs.data.cards.pipeline = [424, 425, 426, 427].map((issue) => ({
+    repo, issue, title: 'Repeated block', cost: 'One check', triage: { diag: 'Repeated block', guardrail: 'Pipeline' },
+  }));
+  const w = live({ open: ['needs'] }, d);
+  const rows = [...w.document.querySelectorAll('.needs-deck-canvas [data-group="pipeline"] .ops-item')];
+  assert.equal(rows.length, 4);
+  assert.match(rows[0].textContent, /Cost to every card: One check/);
+  const handled = new Set();
+  for (const [index, label, action, issue] of [
+    [2, 'Close as stale noise', 'close', '426'],
+    [1, 'Release #425', 'release', '425'],
+    [0, 'Keep held', 'hold', '424'],
+  ]) {
+    const button = [...rows[index].querySelectorAll('button')].find((b) => b.textContent === label);
+    assert.ok(button && !button.disabled, label);
+    button.click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo, action, args: [issue] } }]);
+    handled.add(index);
+    rows.forEach((row, i) => assert.equal(row.querySelector('.answer-note').textContent, handled.has(i) ? 'Handled' : '', label));
+  }
 });
 
 test('Needs You keeps untriaged cards, separates push failures and refreshes the selected deck on a panel event', () => {

@@ -24,13 +24,7 @@
 ## Issues
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
-  them be built again. If an issue names a missing mockup, Conveyor refuses the whole list. Store the file with
-  `conveyor.sh mockup <issue> <file>` and try again. To release without it, use
-  `conveyor.sh control release --no-mockup <issue>...` or add a line that starts with `No mockup:` to the issue.
-  `--no-mockup` applies only to release. When the card opens, Conveyor blocks the build if the referenced mockup
-  is still missing. Store the file or add the `No mockup:` line before you retry the card.
-  Conveyor ignores mockup references and exceptions in fenced code blocks.
-  It also ignores file names that contain `<`, `>` or `$`, such as `<worktree>.mockup.html` and `$wt.mockup.html`.
+  them be built again.
   When Conveyor reads the open issues and an issue is closed, its number leaves the held list. A
   number above every open issue stays: that issue can be newer than the list. If you hold or release an issue after
   Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
@@ -50,8 +44,7 @@
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
   has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for
-  your yes. `control now` also refuses an issue that names a missing mockup. Store the file with
-  `conveyor.sh mockup <issue> <file>` and try again.
+  your yes.
   It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
   second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
@@ -266,7 +259,7 @@
   section. Each body also needs one `## Done when` section with a `- <item>` bullet. The command checks every body
   before it files a part, so a body that fails a check files no part. The Foreman's `foreman.sh ask <project> parts
   <parent> --new ...` refuses a body with no `## Done when` section before it runs the command: it names the part, ends
-  with exit 2, and files no part. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
+  with exit 2, and files no part. The Board and `/pulse` get the parent of each issue in the queue, on the belt and in Needs you, and one
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
 - `conveyor.sh control guard-5h <1-100|off>` sets the five-hour Claude usage guard. For example,
   `conveyor.sh control guard-5h 80` pauses new picks at 80% even if the weekly guard is off.
@@ -693,10 +686,11 @@ Tests:
   high. Then it prints their paths. The mockup also gets pictures of each view that a click on one of its Plan stage
   buttons or tabs opens, as `mockup-<n>-<width>.png` for the nth view. When a stage is locked until a plan opens, `shots`
   first clicks the first button that unlocks it, such as **Open interactive example**. For each of these views, a line
-  on stderr names the clicks that opened it. When the plugin copy cannot load `jsdom`, `shots` shows the
-  mockup's file with its scripts off and no other view, and says so on stderr. The page can have an address part (`index.html?tab=rules`). When that part has no
+  on stderr names the clicks that opened it. Without `jsdom`, `shots` can still picture a static mockup.
+  For a mockup with scripts, it names the missing `jsdom` and exits 1.
+  The page can have an address part (`index.html?tab=rules`). On the Board, when that part has no
   `dock`, `shots` adds `dock=closed`, so the Board's pictures show the page and not the **Needs you** dock over it.
-  Give `dock=open` (`index.html?dock=open`) to picture the dock. A page with no dock ignores the part. `--data` gives the
+  Give `dock=open` (`index.html?dock=open`) to picture the dock. Other pages keep their address. `--data` gives the
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
@@ -769,7 +763,7 @@ Declined findings:
   finding with another kind, the line takes the new kind and reason.
 - `declined build <id>` files one as an issue.
 - `declined dismiss [--by <who>] <id>...` hides lines from the Board's panel. The reviewer is still told not to raise
-  them when their kind allows that.
+  them when their kind allows that and they match the card's area or a file it changes.
 
 The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-self-heals)):
 
@@ -971,7 +965,7 @@ Plans:
   **Save draft** checks the plan and issues together. If a check fails, correct the text in the editor.
   A change saves one new revision without a model run. Review it and run **Preflight** again before filing.
 - `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
-  Keep the same 2 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
+  Keep the same 1 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
   Each field takes up to 131071 bytes of nonblank UTF-8 text without NUL. The JSON limit is 16 MiB.
 - `plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->]`
   asks the planner to write the plan and its issues from your choices and the newest mockup.
@@ -981,17 +975,17 @@ Plans:
   and a `seat` with `cli`, `model` and `effort`. Either field can be left out.
   The planner returns one fenced block that starts with three backticks and the word
   `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
-  `title` and `body`. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
+  `title` and `body`. For a small change that fits in one issue, the planner prefers one standalone issue.
+  It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
   decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started. If there is no numbered version, each draft
   combines the previews (`visualHtml`) of your chosen options into one mockup named `decisions`. The batch names
   that mockup, or uses `null` if none of your choices has a preview. The batch is kept only when `plan file`
-  can read it (2 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
+  can read it (1 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
   each item of the plan is in a body, each control of the mockup is in a `Mockup lines:` range and on a `## Controls`
-  bullet, the sections and lines of each body, and the size of each issue under the split settings (`split-limits`).
-  When GitHub cannot be read, the size check counts each `Depends on: @<k>` as the shortest issue number, and
-  `plan preflight` counts it again. The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
+  bullet, and each body has the required sections and lines. The split settings apply when Conveyor starts a card.
+  The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
   example of each. These rules come with the plugin. When the message of a draft does not end with the rules as they
   are now, for example a draft that started before an update, `plan resume` sends the message again with them. When they are missing, `plan draft` and a `plan resume` of a
   draft start no turn, exit 2 and say so. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
@@ -1118,21 +1112,19 @@ Plans:
   (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside
   a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
-  repository), a child at or over one of the pack's split thresholds (the `split` settings in
-  `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the number that
-  the filing gives `@<k>` (the last issue number GitHub gave in the repository, deleted issues included, plus k), or a
-  repository that `gh` files in and cannot read.
+  repository), or a repository that `gh` files in and cannot read.
 - `plan file <id> [--rev <planRev>]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
   artifact <id> decision batch <file>`), so the review reads it too. With `--rev`, the command files nothing when the
   plan is at another revision: for example, when another session drafted the batch again after you checked it. The
   Board's **File** gives the revision you confirmed. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
-  `mockup` names the approved mockup, and can be left out. `issues` has 2 to 40 issues: `@1` is the umbrella, `@2`
-  to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line outside a fenced code block. The command
+  `mockup` names the approved mockup, and can be left out. `issues` has 1 to 40 issues. A single issue stands alone
+  and can have a `Mockup lines:` line. With several issues, `@1` is the umbrella and `@2` to the last are its children,
+  in order. Conveyor does not build the umbrella, so it cannot have a `Mockup lines:` line outside a fenced code block. The command
   first makes each check of `plan preflight` on a frozen copy of the batch. Then it files the issues held
   (`planissues`), makes sure that each is held and has no built label (the `labels.built` setting), attaches each
-  child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). A `Mockup lines:` line in a fenced code
-  block is an example: it is not checked, and it does not make its issue a UI child. The plan's `filing/journal.json` records each issue's link,
+  child to `@1` (`parts`), and stores the mockup for each issue with a `Mockup lines:` line (`mockup`). The command
+  ignores examples in fenced code blocks. The plan's `filing/journal.json` records each issue's link,
   its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
   go on. When a filing goes on and `planissues` refuses the issues left before it asks GitHub for one, the filing
   stops with no issue ambiguous and exits 2: run `plan file <id>` again when the cause is fixed.
