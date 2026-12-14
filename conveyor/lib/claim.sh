@@ -8,8 +8,9 @@
 # so same-file changes to different parts of a file neither wait for nor go past each other, as cards on different
 # files. Documentation files (*.md, README.md among them) are never shared: a claim names none, so they make no card
 # wait (the owner, 2026-11-13: nearly every card changes README.md); two cards whose edits to one conflict meet that at
-# landing, where the later one's rebuild session resolves it, its review and test pass standing when that session left
-# its change outside documentation as it was (settle(), card()). A claim goes with the
+# landing. When landconflict() rebuilds a card after a documentation clash, a *.md edit needs fresh review but
+# the test pass can stand if the patch outside documentation is unchanged. A merge in doubt or a change outside
+# documentation requires fresh review and tests (docsdoubt(), cardlanding()). A claim goes with the
 # worktree, and counts only while its card's process is alive and the card is on the belt: picked (its picked line is
 # in the card records) and not landed, closed or blocked. A card that blocked, or whose lines `retry` moved out, is
 # not running, and a card that waited on it would hold its slot for good. A card holds its files (held) from a claim it did not

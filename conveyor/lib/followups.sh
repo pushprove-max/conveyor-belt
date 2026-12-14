@@ -35,6 +35,7 @@
 # files of the card's own change (ownonly()) is filed and not held: it only finishes or corrects the change the owner approved.
 # Its release is logged in the ruling log, source "standing", kind review-followup; one that cannot be logged is held.
 # One that holds a word of auto.reserved is not let through: it goes on the self-heals list with PIPERES as the reason.
+# A second review block after review-retry goes to the owner in Needs you. Auto files no follow-up for it.
 # For a legacy review-land retry, rlpick() releases the finding (rlfind) unless the whole finding holds a word
 # of auto.reserved or an item of the owner's profile: that one is filed held (the control record holds its issue, as
 # `control hold` does, as it is filed after the card lands: landfile(), lib/cardland.sh), and the snapshot lists it in Needs you (pipeline) while it is held.

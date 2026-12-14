@@ -552,8 +552,9 @@ cardreview() {
     # last review's NO-GO), so there is no review here and no review line. A review after this is this card's first. So too `heals fix`'s branch (landbranch() heals-fix, lib/lane.sh): its proof, checks and judge stand for the review, a GO written as its review file (a write that fails leaves it reviewed).
     res=$(verdict "$wt.review"); vis=$(visible "$wt.review" any); pass=0; pretested=1 # pretested: a card that starts from a kept review runs no tests before a review (pretest())
   elif [ -n "$kept" ]; then
-    # Back from the landing rebuild with its change outside documentation (*.md) the one its last review read: that
-    # review stands (kept), with no review session and no review line, and no review is counted.
+    # landconflict() keeps the review only for a documentation clash with the same non-Markdown patch, no doubt
+    # about the merge and no *.md difference from either the reviewed tree or main. With kept set, no review runs
+    # or counts. A Markdown edit needs fresh review even when the test pass stands (docpass).
     res=$(verdict "$wt.review"); vis=$(visible "$wt.review" "$vmode"); pass=$((pass - 1)); kept=''
   else
     # Same-file cards review in parallel: no claim and no wait before a review. They line up only to land (at

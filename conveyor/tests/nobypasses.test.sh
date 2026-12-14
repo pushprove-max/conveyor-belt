@@ -22,6 +22,15 @@ t_noreviewland() {
     || fail "no second review decision for $c: $(cat "$T/$CASE/run.out")"
 }
 
+# The engine already reviews Markdown edits. Only the comments still said the old review stood.
+t_rebuildguidance() {
+  local file
+  for file in "$SRC/lib/card.sh" "$SRC/lib/claim.sh"; do
+    grep -Ei '^ *#.*(markdown|\.md).*edit.*(needs|requires).*review' "$file" >/dev/null \
+      || fail "$file must explain that a Markdown edit needs review even when tests still stand"
+  done
+}
+
 # A Markdown resolution needs review even when the rest of the patch is unchanged and the merge is not in doubt.
 t_reviewmarkdown() {
   setup "[$(issue 7 2026-01-01)]"

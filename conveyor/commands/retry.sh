@@ -254,7 +254,8 @@ usdraise() { # <issue> <dollars>
   c=$(ctl) && new=$(jq -c --arg n "$1" --argjson u "$2" '.usdraise = ((.usdraise // {}) + {($n): $u})' <<<"$c") && ctlput "$c" "$new" \
     || { echo "conveyor: issue #$1 is given back, but the control record could not be written, so its dollar limit is not raised: once its card blocks again, run \`conveyor.sh retry $1 --usd $2\` again" >&2; return 1; }
 }
-# The legacy review-land path checks these conditions under the lock. Auto no longer requests this retry.
+# After review-retry gives an issue back once, a second review block goes to the owner in Needs you, even with auto on.
+# Only the legacy review-land path checks these conditions under the lock.
 # Auto must be on (scope full) with the standing kind review-retry on; the issue's last blocked card is blocked by
 # its review after review-retry gave the issue back, and no retry by review-land came since (reviewlanded()); its
 # reason names no P0 and no word or item of auto.reserved or the owner's profile (landable(), lib/views.sh); its issue
@@ -533,7 +534,7 @@ retryagain() { # <issue | card id> [fresh]
   # umbrellas() then closes and releases it (splitrefuse(), lib/control.sh, refuses the release). Bug: the retry gave
   # the slices back, then failed on that refusal of the umbrella's release.
   [ "$u" != 0 ] || { echo "conveyor: #$1 stays held by its split until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land)"; return 0; }
-  # A retry by the Foreman, by a standing rule (review-retry: the watcher's and needsretry()'s, review-land) or by auto
+  # A retry by the Foreman, by review-retry (the watcher's and needsretry()'s), by legacy review-land or by auto
   # decide's answer to a decision (decision, needsask()) gives the card back and leaves the hold: only the owner's retry
   # releases an issue the owner held, dated in released as the owner's (control()). Bug: they released the hold, so
   # the loop picked an issue the owner never released. The hold of the card's question the owner answered (ab, above)
