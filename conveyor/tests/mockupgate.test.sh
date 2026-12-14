@@ -62,6 +62,20 @@ t_mockuprefs() {
   [ "$RC" = 0 ] || fail "missed a stored marker, mockup file or absolute path"
 }
 
+# Missing files let builders invent layouts and reviewers pass them. The prompts are the engine output.
+t_mockupfailloud() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in '
+    rules=$(cardrules "{}") || exit 1
+    missing="*cannot read*mockup*visual spec*in the worktree*<worktree>.mockup.html*"
+    [[ $rules == $missing"stop and ask the owner"*"missing mockup file"*"Name the path"*"Do not invent layout"* ]] || { echo "build/fix"; exit 2; }
+    for prompt in REVIEW REVIEWOFF; do
+      [[ ${!prompt} == $missing"improvised UI markup"*"report a [P1]"* ]] || { echo "$prompt"; exit 3; }
+    done'
+  [ "$RC" = 0 ] || fail "missing mockup rule in $(cat "$T/$CASE/run.out") (exit $RC)"
+}
+
 # An already released issue could reach the build without its promised mockup.
 t_mockupopen() {
   setup "[$(issue 7 2026-01-01 | jq '.body = "Mockup: stored"')]"

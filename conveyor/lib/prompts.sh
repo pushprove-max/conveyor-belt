@@ -304,6 +304,8 @@ Proof: <proof>`. The levels:
 - P2: a real defect with a limited effect.
 - P3: a real but minor defect with no wrong result that users or the next card meet (for example a misleading
   name or message, a small inconsistency, or dead code the change left).
+If you cannot read a mockup or visual spec cited by the issue in the worktree or at `<worktree>.mockup.html`
+and the card improvised UI markup without it, report a [P1] finding.
 A finding whose fix changes no behaviour (a comment, dead code, a redundant check) has the mark `[cleanup]` after
 its level and any other mark, as `[P3][cleanup] file:line what. Proof: <proof>`: its follow-up is a cleanup, with no
 test that must fail. When the issue has a line that starts `Cleanup:`, a change to what the code does is a finding.
