@@ -215,7 +215,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   o=$(p_realpath "$1.review.new"); rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only # o: the answer file (-o) by its real path, as Codex refuses one with a symlink in it ("Not a directory"): a main checkout named through a symlink (`lane fast land`) puts one in the cards folder's path
   [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
   (cd "$1" && codexargs && serenaargs "$1" review codex && reviewbin && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
-    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
+    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$(rulesfirst "$1" "$3$SERENA_SAY" "$2")" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
   watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
   # With no Codex sandbox (codexsb()), a write the review made is undone: the worktree is put back to the change it was given.
   [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
@@ -260,6 +260,15 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   jq -c '{step: "review"} + .' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
+}
+# Keep cardprompt's rules ahead of card-specific instructions and paths for prompt caching.
+rulesfirst() { # <worktree> <instructions> <brief>
+  local h=$'# Rules\n\n' m=$'\n\nConveyor card '"${1##*/}. "
+  if [[ $3 == "$h"*"$m"* ]]; then
+    printf '%s\n\n%s%s%s' "${3%%"$m"*}" "$2" "$m" "${3#*"$m"}"
+  else
+    printf '%s\n\n%s' "$2" "$3"
+  fi
 }
 # The prompt of a review with no full shell: its instructions, then where to read what a
 # shell would show it, put in a folder beside the worktree (<worktree>.rv) given to it alone: the staged change, and
@@ -307,7 +316,7 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   command -v opencode >/dev/null || { echo "the reviewer is the OpenCode model $4, and OpenCode (opencode) is not on PATH: install OpenCode 2.x (npm install -g @opencode/cli) and sign in to its providers (opencode auth login), or set another reviewer (conveyor.sh control reviewer)"; return 1; }
   p=$(noshell "$1" "$2" "$3") || { echo "$p"; return 1; }
   sec=$SECONDS
-  (ocrun "$1" "$4" "$5" <<<"$p"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
+  (ocrun "$1" "$4" "$5" <<<"$(rulesfirst "$1" "$p" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" "" "$5" opencode; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   ocidkeep "$1" "$1.events" # its session, kept (--archived) as a build's is, for tidy() to delete (ocpurge(), lib/claudelast.sh)
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
@@ -359,7 +368,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   sec=$SECONDS # CLAUDE_DYN: set by reviewtools() (claudedyn(), lib/control.sh)
   (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
     --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" \
-    <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
+    <<<"$(rulesfirst "$1" "$p$SERENA_SAY" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" "" "$5" claude; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$SESSIONREAD" "$1.events" 2>/dev/null | tail -n 1)

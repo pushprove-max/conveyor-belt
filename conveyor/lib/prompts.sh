@@ -295,7 +295,7 @@ FIXREVIEW='Review the fix of the last review'"'"'s findings, not the whole stage
 its earlier review. The fix'"'"'s diff and the findings it was told to fix are under `# This review follows a fix`
 below. The staged change (`git diff --cached`) and the issue below are context for the fix only.'
 REVIEWT=$REVIEWHEAD' Do not run tests or
-builds. Do not write that tests or builds were not run. The card rules, under `# Rules` below when a card has them,
+builds. Do not write that tests or builds were not run. The card rules, under `# Rules` above when a card has them,
 are the builder'"'"'s standard: hold the change to them. Their lines about how to write a reply are for the builder only.
 Report only what is wrong with this change for this issue, one line each: `[P0|P1|P2|P3] file:line what.
 Proof: <proof>`. The levels:

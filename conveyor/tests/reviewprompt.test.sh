@@ -6,6 +6,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
@@ -84,7 +85,7 @@ t_reviewprompt() {
   tr '\n' ' ' < "$a" > "$a.flat"
   for l in 'One mistake is one finding: name the other places in the same finding.' \
     'Do not write that tests or builds were not run.' \
-    "The card rules, under \`# Rules\` below when a card has them, are the builder's standard: hold the change to them. Their lines about how to write a reply are for the builder only." \
+    "The card rules, under \`# Rules\` above when a card has them, are the builder's standard: hold the change to them. Their lines about how to write a reply are for the builder only." \
     'Each proof ends with `At <file:line>: ` and the text of that line in backticks: the one line of the worktree that makes the proof true.' \
     'Thirteen checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.' \
     '- A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.'; do
@@ -538,4 +539,35 @@ t_truststop() {
     && echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\"}" > "$w.events" && stopped c7-7 7'
   [ "$(st 'select(.step == "review") | .trust')" = true ] \
     || fail "stopped c7-7 7 on a review whose c7-7.trust says it got the checklist: its line lacks trust: true: $(st 'select(.step == "review")') $(cat "$T/$CASE/run.out")"
+}
+
+# Card-specific instructions and diff paths used to break the shared rules prefix on each CLI.
+t_reviewrulesfirst() {
+  agysetup '[]'; fx_wt : b.txt one
+  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" || fail "c8's worktree could not be made"
+  echo "$GO" > "$STUB/opencode-answer"
+  echo "$GO" > "$STUB/review.1"
+  echo "$GO" > "$STUB/review.2"
+  # stub: keep the review prompt that the shared Codex stub discards
+  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/brief"; echo x|' "$STUB/codex"
+  cat > "$STUB/agy-cmd" <<'EOF'
+jq -r .message.content "$STUB/agy-in" > "$STUB/brief"
+jq -cn '{event: "result", result: {status: "SUCCESS", response: "GO", usage: {input_tokens: 10, output_tokens: 2}}}'
+EOF
+  # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
+  fx_in 'rules=$(printf "first rule\n\nsecond rule")
+    printf -v prefix "# Rules\n\n%s\n\n" "$rules"
+    for cli in claude codex opencode antigravity; do for c in c7 c8; do
+      ins=$REVIEW; [ $c = c7 ] || printf -v ins "%s\n\n%s\n\n%s" "$REVIEW" "$INHERIT" "$HELD"
+      m=m; [ $cli != opencode ] || m=opencode:p/m; [ $cli != antigravity ] || m=gem-1
+      rm -f "$STUB/brief"
+      REVIEW_TIMEOUT=60 "${cli}review" "$CARDS/$c" "$(cardprompt "$c" "header $c" "$rules" "brief $c")" "$ins" "$m" low
+      p=$(<"$STUB/brief")
+      printf -v suffix "Conveyor card %s. header %s\n\nbrief %s" "$c" "$c" "$c"
+      [[ $p == "$prefix"*"$ins"*"$suffix" ]] || {
+        echo "$cli review of $c lost the shared rules prefix, instructions or brief: ${p:0:300}"
+        exit 1
+      }
+    done; done'
+  [ "$RC" = 0 ] || fail "$(tail -n 5 "$T/$CASE/run.out")"
 }

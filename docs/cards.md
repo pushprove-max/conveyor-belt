@@ -186,7 +186,8 @@ Claude and OpenAI prompt caches match a prompt from its start. So cards with the
 prompt start up to the first area rule file. Cards with the lean build start have no area rule file, so they share the
 same prompt start up to the line `Conveyor card`. A new session reads the shared rules from the cache and does not
 write them to it again. A fix that continues its session from the cache gets only its new part, not the
-card prompt again.
+card prompt again. A review on any CLI gets its own instructions after the rules and before the line `Conveyor card`,
+so reviews of cards with the same rules also share the same prompt start up to the end of the rules.
 
 When the issue has a `## Chain` section, the brief has a `# Chain tests` section after the card record, with the text
 of `conveyor/rules/chain.md`: each Chain bullet is one test case that calls the real command or route. The review

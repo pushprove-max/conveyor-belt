@@ -128,8 +128,8 @@ landextra() { # <left json> <yesfrom json, or none> <rollout json>
   [ "$3" = '[]' ] || x=$(jq -c --argjson r "$3" '. + {rollout: $r}' <<<"${x:-"{}"}")
   printf '%s\n' "$x"
 }
-# The sessions' and the reviewer's prompt (plan section 10, the same text), each with its own part after it: the rules, then the brief from its line
-# `Conveyor card <card>. <header>`. Rules first: the Claude and OpenAI prompt caches match by prefix, so cards share them up to the first area rule file.
+# Sessions and reviewers share the rules and brief (plan section 10). For reviews, rulesfirst() inserts the review
+# instructions between the rules and `Conveyor card <card>. <header>`. Rules come first so prompt caches can match the shared prefix.
 cardprompt() { # <card> <header> <rules> <brief>
   local rhead="Conveyor card $1. $2"$'\n\n'
   printf '%s' $'# Rules\n\n'"$3"$'\n\n'"$rhead${4#"$rhead"}"
