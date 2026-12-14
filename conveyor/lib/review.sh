@@ -27,7 +27,7 @@
 # those models. An OpenCode review's
 # cost (usage.cost) is the sum when both attempts report one, else none. A second failure fails with both
 # reasons, side by side on its first line (block() keeps that line as the reason), the second's output after it; the
-# first's is in firstTry. A review that answered, GO or NO-GO, never runs again.
+# first's is in firstTry. A GO needs all active holds, including after judged() and minor().
 # A review's record with its failed first attempt $f ({reason, spent}) folded in, as reviewed() and stopped() write it.
 BOTHTRIES="$TRYFOLD"'
   . + {firstTry: $f} | addapi($f.spent) | (if ($f.spent.sec | type) == "number" then .sec = ((.sec | numbers) // 0) + $f.spent.sec else . end) | keepfirst($f.spent) | addreqs($f.spent) | addmisses($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
@@ -50,13 +50,41 @@ reusable() { # <card> <patch> <main> <seen> <tree>
   stdb ask lastreview "$1" 2>/dev/null | jq -ce --arg p "$2" --arg m "$3" --arg s "$4" --arg t "$5" 'select(.patch == $p and .main == $m and .seen == $s and (.tree // "") == $t and (.result | IN("GO", "NO-GO")) and ([.judge | objects | .accepted[]? | objects | select(.round1 == true)] == []))
       | {reused: .time} + ({model, effort} | del(.[] | nulls)) + (if (.usage | type) == "object" then {usage: (.usage | map_values(0))} else {} end)' 2>/dev/null
 }
-reviewed() { # <worktree> <brief> [instructions]: prints and fails as review() does
-  local t u rc x s r kn n=0
-  rm -f "$1.stalled"; t=$(review "$@"); rc=$?
+reviewactive() { # <issue json>
+  local -a DWGONE
+  dwgoneargs
+  jq -ce "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts | [range(1; length + 1)] - dwgone($b)' <<<"$1"
+}
+reviewholds() { # <review file>
+  sed -n 's/^DONE-WHEN: D\([1-9][0-9]*\) holds[[:space:]]*$/\1/p' "$1" | jq -sc 'unique'
+}
+reviewverdict() { # <review file> <active Done-when numbers>
+  local v
+  v=$(verdict "$1")
+  if [ "$v" = GO ] && [ "$2" != '[]' ] && ! reviewholds "$1" | jq -e --argjson active "$2" '$active - . == []' >/dev/null; then
+    v=none
+  fi
+  echo "$v"
+}
+reviewproblem() { # <review file> <active Done-when numbers>, after reviewverdict returned none
+  local missing
+  if [ "$(verdict "$1")" = GO ]; then
+    missing=$(reviewholds "$1" | jq -r --argjson active "$2" '$active - . | map("DONE-WHEN: D\(.) holds") | join(", ")')
+    echo "the GO is missing $missing"
+  else
+    echo "the review ended without one clear verdict"
+  fi
+}
+reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [first attempt promoted to GO without holds]
+  local t u rc x s r kn n=0 ins=${3:-$REVIEW}
+  [ "${4:-[]}" = '[]' ] || ins+=$'\nFor both GO and NO-GO, write one line `DONE-WHEN: D<n> holds` for each active Done-when item you verified. Report any item that does not hold as a finding. Use these original item numbers: '"$4"
+  rm -f "$1.stalled"
+  if [ -n "${5:-}" ]; then t=$5; rc=0
+  else t=$(review "$1" "$2" "$ins"); rc=$?; fi
   if [ $rc = 0 ]; then
-    [ "$(verdict "$1.review")" = none ] || { printf '%s\n' "$t"; return 0; }
+    [ "$(reviewverdict "$1.review" "${4:-[]}")" = none ] || { printf '%s\n' "$t"; return 0; }
     # One that ended cleanly with no verdict keeps its events and err (reviewkeep()); what is not kept is set aside below (reviewleft()).
-    kn=$(reviewkeep "$1" ""); x=$(jq -c --arg k "$kn" '{reason: ("the review ended without one clear verdict" + $k), spent: .}' <<<"$t")
+    kn=$(reviewkeep "$1" ""); x=$(jq -c --arg k "$(reviewproblem "$1.review" "${4:-[]}")$kn" '{reason: $k, spent: .}' <<<"$t")
   elif [ $rc = 2 ]; then
     x=$(jq -cn --arg r "$t" --slurpfile s "$1.spent" '{reason: $r, spent: ($s[0] | del(.step))}' 2>/dev/null) || x=$(jq -cn --arg r "$t" '{reason: $r}')
   else printf '%s\n' "$t"; return 1; fi
@@ -68,8 +96,8 @@ reviewed() { # <worktree> <brief> [instructions]: prints and fails as review() d
   # .firsttry.new until its events are gone, so stopped() never reads them on top of it. Its err goes with them, kept or
   # set aside by reviewleft(), so a stop in the pause keeps no err with no events (stopped(), reviewkeep()).
   printf '%s\n' "$x" > "$1.firsttry.new"; reviewleft "$1" "$kn"; rm -f "$1.spent" "$1.events" "$1.err"; mv -f "$1.firsttry.new" "$1.firsttry"; sleep "$REVIEW_PAUSE"
-  u=$(review "$@"); rc=$?
-  [ $rc != 0 ] || [ "$(verdict "$1.review")" = none ] || { jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$u"; return 0; }
+  u=$(review "$1" "$2" "$ins"); rc=$?
+  [ $rc != 0 ] || [ "$(reviewverdict "$1.review" "${4:-[]}")" = none ] || { jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$u"; return 0; }
   [ $rc != 0 ] || { jq -c '{step: "review"} + .' <<<"$u" > "$1.spent"; kn=$(reviewkeep "$1" ""); u="the review ended without one clear verdict$kn"; }
   [ ! -e "$1.stalled" ] || n=$((n + 1))
   s=$(jq -ce objects "$1.spent" 2>/dev/null) || s='{"step":"review"}'

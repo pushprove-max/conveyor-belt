@@ -533,9 +533,33 @@ cardbuild() {
 }
 # A review's lines (<card> <issue> <result> <the review line>): the judge's line (step judge, of review: the judge's model, effort, sec, tokens, usage and stats, the CLI its seat ran it on (cli), and judgedAt, when its call ended (judged()); unread when its call ran (sec) and gave no usage, as one that timed out, so its tokens are not read as zero, or the judge call's own unread (judgecall(): its usage only part of what it used); result failed with its reason when the judge failed; none when the line has no judge with a model: no finding, or a reused review), then the review line with its bookSec (bookstamp(), lib/records.sh), which stays the newest of the pass. The review line's judge field is unchanged: replay and the snapshot read it.
 reviewlines() { local j; j=$(jq -c '.judge | objects | select(.model | strings | . != "") | {of: "review"} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "stats", "unread", "judgedAt", "cli"))) + (if has("sec") and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$4" 2>/dev/null); [ -z "$j" ] || record "$1" "$2" judge "$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")" "$j"; record "$1" "$2" review "$3" "$(bookstamp "$4")"; }
+# A fresh review and its judge share one retry, even when the judge or minor() turns a NO-GO into a GO.
+freshreview() {
+  # The review right after a fix of review findings also sees what that fix was told and changed (donewhen.sh rereview()):
+  # not part of seen, so a fix that changed nothing still reuses the last review, unless that review has a round1 finding (reusable(), lib/review.sh). It reviews the fix alone, its
+  # instructions opening with FIXREVIEW in place of REVIEWHEAD, unless the fix touches more than the pack's
+  # review.rereviewWhole share of the change's lines (donewhen.sh fixonly()), or a retried card's (no fixtree: its session may have changed more): then the whole change.
+  ins=$rv${fin:+$'\n\n'"$prv"$'\n'"The difference is the file $wt.port."}; rr=''; pinh=''; rm -f "$wt.trust" # pinh: the last review's INHERITED answer, read before this review takes its file (fixvisible()); <worktree>.trust: review() added the security check to this review (trustreview(), lib/trust.sh), which its line records as trust
+  [ -z "$refix" ] || [ -z "$fixtree" ] || [[ $ins != "$REVIEWHEAD"* ]] || ! fixonly "$wt" "$refix" || { rr=fix; ins=$FIXREVIEW${ins#"$REVIEWHEAD"}; pinh=$(inheritance "$wt.review"); }
+  warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr")"; } \
+    && { [ ! -s "$wt.tfixseen" ] || more+=$'\n\n'"$(<"$wt.tfixseen")"; } && { [ ! -s "$wt.fitseen" ] || { t=$(<"$wt.fitseen") && more+=$'\n\n'$t && rseen+=$'\n\n'$t; }; } && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active"); rc=$?
+  local attempt
+  for attempt in 1 2; do
+    [ $rc = 0 ] || { warmoff; rm -f "$wt.port"; block "$c" "$n" "$wt" "review $pass: $t"; return; }
+    # The judge (judged()): a finding it declines is no finding from here on, and a review left with none is a GO; the issue tells it whether the card is a follow-up, and its area. It reads the card's prompt with reviewseen()'s section (rseen) and the fast resolver's merge (<worktree>.fitseen: what the merge may have dropped from the card), not the rereview() part: fixedbefore() gives it the last fix round's findings. While it runs, <worktree>.reviewed holds the review's fields (its usage; began() drops it), as a bench reads its cost (SWE_LIVES). REVIEWWHOLE=yes tells it this review read the whole change (not the fix alone, rr=fix, nor a port's difference, fin): its GO with no finding line takes each entry the card's reviews listed whose own file:line, the first it cites, is in a file the code changed since off its list (healsnone(), lib/review.sh).
+    redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(REVIEWWHOLE=$([ -n "$rr$fin" ] || echo yes) judged "$c" "$n" "$wt" "$sprompt$rseen" "$t" "$issue" "$fixtree" "${ftree:-}"); warmoff; [ -n "${ftree:-}" ] || ! judgeruled "$t" || ftree=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; ! jq -e '.judge.stalled | strings' <<<"$t" >/dev/null 2>&1 || { jq -c '{step: "review"} + . | .stalls = ((.stalls // 0) + 2)' <<<"$t" > "$wt.spent"; block "$c" "$n" "$wt" "review $pass: $(jq -r .judge.failed <<<"$t")"; return; } # a judge that stalled twice (judgecall(): judge.stalled) blocks the card, as a review that stalled twice does (reviewed()), its line priced with the review's fields and the judge's stalls added
+    # The P3 findings it leaves, with the rule P3 off, are listed only (minor()).
+    minor "$wt"
+    [ "$attempt" = 1 ] && [ "$active" != '[]' ] && [ ! -e "$wt.firsttry" ] && [ "$(verdict "$wt.review")" = GO ] && [ "$(reviewverdict "$wt.review" "$active")" = none ] || break
+    warmon "$c" "$n" "$wt"
+    t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active" "$t"); rc=$?
+  done
+  pretold=''; rm -f "$wt.port"; tb=false; [ ! -e "$wt.trust" ] || tb=true # pretold: the section on pretest()'s run, for this review alone
+  go=''
+}
 # One pass's review: the review gate and the checks before a review, then a review session and its judge, or the
 # review it reuses or keeps, its verdict in res and its line, still to be written, in rline. go: '', or prereview()'s or pretest()'s (next: a fix round, no review).
-# shellcheck disable=SC2034 # it declares one variable of its own (pc): docpass, as the rest, is card()'s, read in lib/cardland.sh
+# shellcheck disable=SC2034 # pc and active are local: docpass, as the rest, is card()'s, read in lib/cardland.sh
 cardreview() {
   redbrief "$c" "$n" "$br"
   # A staged change that is no change (emptychange(): a main-red fix card's links alone too) goes to nochange().
@@ -548,15 +572,18 @@ cardreview() {
   local pc=${parsecheck:-}
   go=end; mergeparse; sx=$?; [ -z "${parsecheck:-}" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; kept=''; refix=''; [ "$mode" != land ] || mode=''; }; return $sx; }
   lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 1) return ;; 2) lintfixed=1; parsecheck=$pc;! emptychange "$c" "$n" "$wt" "$br" || { ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; nochange "$c" "$n" "$wt" "$sprompt"; return; }; kept=''; docpass=''; refix=''; [ "$mode" != land ] || mode='' ;; esac; bugreproof "$c" "$n" "$wt" "$issue" "review $pass" || return # a bug card's proved test that a fix, test-fix or rebase session changed is proved again before this review or landing (bugcase.sh)
+  local active
+  active=$(reviewactive "$issue") \
+    || { block "$c" "$n" "$wt" "review $pass: the engine could not read the Done-when items"; return; }
   if [ "$mode" = land ] || { [ -n "${LANDHEALSFIX:-}" ] && printf '%s\n' 'USER-VISIBLE: no' 'VERDICT: GO' > "$wt.review"; }; then
     # Landing from the kept patch: the kept review is this change's review, and it let the card land (a GO, or a
     # last review's NO-GO), so there is no review here and no review line. A review after this is this card's first. So too `heals fix`'s branch (landbranch() heals-fix, lib/lane.sh): its proof, checks and judge stand for the review, a GO written as its review file (a write that fails leaves it reviewed).
-    res=$(verdict "$wt.review"); vis=$(visible "$wt.review" any); pass=0; pretested=1 # pretested: a card that starts from a kept review runs no tests before a review (pretest())
+    res=$(reviewverdict "$wt.review" "$active"); vis=$(visible "$wt.review" any); pass=0; pretested=1 # pretested: a card that starts from a kept review runs no tests before a review (pretest())
   elif [ -n "$kept" ]; then
     # landconflict() keeps the review only for a documentation clash with the same non-Markdown patch, no doubt
     # about the merge and no *.md difference from either the reviewed tree or main. With kept set, no review runs
     # or counts. A Markdown edit needs fresh review even when the test pass stands (docpass).
-    res=$(verdict "$wt.review"); vis=$(visible "$wt.review" "$vmode"); pass=$((pass - 1)); kept=''
+    res=$(reviewverdict "$wt.review" "$active"); vis=$(visible "$wt.review" "$vmode"); pass=$((pass - 1)); kept=''
   else
     # Same-file cards review in parallel: no claim and no wait before a review. They line up only to land (at
     # settle() below), and a card is reviewed again there only when an earlier landing changed the lines it changed,
@@ -594,23 +621,11 @@ cardreview() {
           <(git -C "$wt" diff --cached --binary --no-renames | sed '/^index /d') > "$wt.port"
         [ $? -le 1 ] || { rm -f "$wt.port"; block "$c" "$n" "$wt" "review $pass: the engine could not compare the port with the kept patch"; return; }
       fi
-      # The review right after a fix of review findings also sees what that fix was told and changed (donewhen.sh rereview()):
-      # not part of seen, so a fix that changed nothing still reuses the last review, unless that review has a round1 finding (reusable(), lib/review.sh). It reviews the fix alone, its
-      # instructions opening with FIXREVIEW in place of REVIEWHEAD, unless the fix touches more than the pack's
-      # review.rereviewWhole share of the change's lines (donewhen.sh fixonly()), or a retried card's (no fixtree: its session may have changed more): then the whole change.
-      ins=$rv${fin:+$'\n\n'"$prv"$'\n'"The difference is the file $wt.port."}; rr=''; pinh=''; rm -f "$wt.trust" # pinh: the last review's INHERITED answer, read before this review takes its file (fixvisible()); <worktree>.trust: review() added the security check to this review (trustreview(), lib/trust.sh), which its line records as trust
-      [ -z "$refix" ] || [ -z "$fixtree" ] || [[ $ins != "$REVIEWHEAD"* ]] || ! fixonly "$wt" "$refix" || { rr=fix; ins=$FIXREVIEW${ins#"$REVIEWHEAD"}; pinh=$(inheritance "$wt.review"); }
-      [ ! -f "$wt.mockup.html" ] || ins+=$'\n\n'"$(mockupreviewshots "$wt")"
-      warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr")"; } \
-        && { [ ! -s "$wt.tfixseen" ] || more+=$'\n\n'"$(<"$wt.tfixseen")"; } && { [ ! -s "$wt.fitseen" ] || { t=$(<"$wt.fitseen") && more+=$'\n\n'$t && rseen+=$'\n\n'$t; }; } && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins"); rc=$?; pretold=''; rm -f "$wt.port"; tb=false; [ ! -e "$wt.trust" ] || tb=true # pretold: the section on pretest()'s run, for this review alone
-      [ $rc = 0 ] || { warmoff; block "$c" "$n" "$wt" "review $pass: $t"; return; }
-      # The judge (judged()): a finding it declines is no finding from here on, and a review left with none is a GO; the issue tells it whether the card is a follow-up, and its area. It reads the card's prompt with reviewseen()'s section (rseen) and the fast resolver's merge (<worktree>.fitseen: what the merge may have dropped from the card), not the rereview() part: fixedbefore() gives it the last fix round's findings. While it runs, <worktree>.reviewed holds the review's fields (its usage; began() drops it), as a bench reads its cost (SWE_LIVES). REVIEWWHOLE=yes tells it this review read the whole change (not the fix alone, rr=fix, nor a port's difference, fin): its GO with no finding line takes each entry the card's reviews listed whose own file:line, the first it cites, is in a file the code changed since off its list (healsnone(), lib/review.sh).
-      redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(REVIEWWHOLE=$([ -n "$rr$fin" ] || echo yes) judged "$c" "$n" "$wt" "$sprompt$rseen" "$t" "$issue" "$fixtree" "${ftree:-}"); warmoff; [ -n "${ftree:-}" ] || ! judgeruled "$t" || ftree=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; ! jq -e '.judge.stalled | strings' <<<"$t" >/dev/null 2>&1 || { jq -c '{step: "review"} + . | .stalls = ((.stalls // 0) + 2)' <<<"$t" > "$wt.spent"; block "$c" "$n" "$wt" "review $pass: $(jq -r .judge.failed <<<"$t")"; return; } # a judge that stalled twice (judgecall(): judge.stalled) blocks the card, as a review that stalled twice does (reviewed()), its line priced with the review's fields and the judge's stalls added
-      # The P3 findings it leaves, with the rule P3 off, are listed only (minor()).
-      minor "$wt"
+      ins=$rv; [ ! -f "$wt.mockup.html" ] || ins+=$'\n\n'"$(mockupreviewshots "$wt")"
+      rv=$ins freshreview; sx=$?; [ -z "$go" ] || return $sx; go=end
     fi
     scr=$refix; refix=''; rm -f "$wt.tfixbase" "$wt.tfixafter" "$wt.tfixcases" "$wt.tfixpart" "$wt.tfixseen" "$wt.fitseen" # the test fix's section (tfixseen(), lib/failat.sh) and the fast resolver's merge's (fithigh(), lib/claim.sh), in the review above, not in seen, are this review's alone, reused or not
-    pvis=${vis:-}; res=$(verdict "$wt.review"); vis=$(visible "$wt.review" "$vmode"); unclear=''; [ "$rr" != fix ] || vis=$(fixvisible "$wt.review" "$vis" "$pvis" "$pinh") || { block "$c" "$n" "$wt" "review $pass: the engine could not keep the last review's USER-VISIBLE answer in the review of the fix"; return; } # fixvisible(): a fix review's no leaves the last yes standing
+    pvis=${vis:-}; res=$(reviewverdict "$wt.review" "$active"); vis=$(visible "$wt.review" "$vmode"); unclear=''; [ "$rr" != fix ] || vis=$(fixvisible "$wt.review" "$vis" "$pvis" "$pinh") || { block "$c" "$n" "$wt" "review $pass: the engine could not keep the last review's USER-VISIBLE answer in the review of the fix"; return; } # fixvisible(): a fix review's no leaves the last yes standing
     [ -n "$vis" ] || { [ "$res" = none ] || unclear=": it does not hold exactly one USER-VISIBLE line, written as asked"; res=none; }
     [ "$res" = none ] || [ ! -d "$wt.rounds" ] || { : > "$wt.rounds/answered"; [ "$rr" = reused ] || : > "$wt.rounds/told"; } # a review with a verdict answered the fix rounds before it, until the next round (donewhen.sh rounded()): told, which resumeplan() reads, not for a reused one, written before the round (bug: a retry's first review lost the round's finding ids and diff); answered, which keptrep() reads, for a reused one too, as the loop blocks on its repeats
     # A NO-GO's line names the findings that came back after a fix round told to fix them (survived: id, rounds), for the Board.
@@ -626,11 +641,17 @@ cardreview() {
     # The line is written once the loop's end is known (stop, below); a review with no verdict blocks with it here. Its tail, the review's recorded lines (no USER-VISIBLE or VERDICT line; their last 60, TAIL in records.sh), as the reason is cut at 1500 characters: on a NO-GO, and on a GO with an OUTSIDE, SELFHEALS or DECLINED line, which the Board lists.
     # Its rollout: the actions its ROLLOUT lines name; on a GO of a review session of the whole change or of the fix alone (not a port's difference or a reused review), [] when it names none, as that GO says the change needs none (cardready(), lib/cardland.sh); one of the fix alone was told the actions in force (rereview()). Bug: its GO naming none kept a NO-GO's migration the fix took out. Its scope: fix for a review of the fix alone (fixonly()), reused for a last review that stands (reusable()), whole otherwise; the one review of a port (fin: it reads the port's difference from the kept patch, <worktree>.port) has portDiff true in place of a scope, a name an older check leaves for a newer reader where a scope it does not know is bad (pylib/schema.py), so a count can tell what each review read.
     rline=$(grep -Ev "$UNRECORDED" "$wt.review" | jq -cRs --arg res "$res" --argjson t "$t" --arg v "$vis" --argjson k "$(counts "$wt.review")" --arg p "$cpid" --arg ct "$ctree" --arg m "$chead" --arg s "$cseen" --argjson sv "${sv:-[]}" --argjson sc "$sc" --argjson an "${an:-[]}" --argjson tr "$tb" --arg rr "$(if [ -n "$fin" ]; then echo port; else printf '%s' "$rr"; fi)" \
-      --argjson ro "$(rollouts "$wt.review" ROLLOUT)" --argjson h "$(sed -n 's/^DONE-WHEN: D\([0-9][0-9]*\) holds[[:space:]]*$/\1/p' "$wt.review" | jq -sc 'unique')" --argjson ex "${ex:-[]}" --argjson pl "$(proofline "$wt" | jq -Rsc 'split("\n") | {match: map(select(. == "match")) | length, differs: map(select(. == "differs")) | length, none: map(select(. == "none")) | length}')" --argjson gosession "$([ "$res" = GO ] && [ "$rr" != reused ] && [ -z "$fin" ] && echo true || echo false)" \
+      --argjson ro "$(rollouts "$wt.review" ROLLOUT)" --argjson h "$(reviewholds "$wt.review")" --argjson ex "${ex:-[]}" --argjson pl "$(proofline "$wt" | jq -Rsc 'split("\n") | {match: map(select(. == "match")) | length, differs: map(select(. == "differs")) | length, none: map(select(. == "none")) | length}')" --argjson gosession "$([ "$res" = GO ] && [ "$rr" != reused ] && [ -z "$fin" ] && echo true || echo false)" \
       'sub("\n+$"; "") as $r | $t + {reason:$r,visible:$v,counts:$k,proofLines:$pl,patch:$p,main:$m,seen:$s} + (if $ct == "" then {} else {tree: $ct} end) + (if $res == "NO-GO" or ($r | test("(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ")) then {tail: $r} else {} end) + (if $sv == [] then {} else {survived: $sv} end) + (if $sc then {sameClass: true} else {} end) + (if $an == [] then {} else {answers: $an} end) + (if $h == [] then {} else {doneWhenHolds: $h} end) + (if $ro != [] or $gosession then {rollout: $ro} else {} end) + (if $ex == [] then {} else {excerpts: $ex} end) + (if $tr then {trust: true} else {} end) + (if $rr == "port" then {portDiff: true} else {scope: (if $rr == "" then "whole" else $rr end)} end)')
     [ -n "$rline" ] || rline='{}' # the grep finds no line in a review of only unrecorded lines: that is no failure
-    [ "$res" != none ] || { reviewlines "$c" "$n" "$res" "$rline"; block "$c" "$n" "$wt" "review $pass ended without one clear verdict$unclear"; return; }
+    if [ "$res" = none ]; then
+      reviewlines "$c" "$n" "$res" "$rline"
+      if [ -n "$unclear" ]; then block "$c" "$n" "$wt" "review $pass ended without one clear verdict$unclear"
+      else block "$c" "$n" "$wt" "review $pass: $(reviewproblem "$wt.review" "$active")"; fi
+      return
+    fi
   fi
+  [ "$res" != none ] || { block "$c" "$n" "$wt" "review $pass ended without one clear verdict"; return; }
   lrelint=1 go='' # a review stands for the change (card()'s lrelint)
 }
 # What follows the review (afterreview()): its line is written (with why the loop ended: ended), then the card is shut (privshut(), lib/cardland.sh), blocks on a NO-GO with no finding or at a fix round whose work folder is gone, goes to a fix round (go: next) or goes on to land (go: '').

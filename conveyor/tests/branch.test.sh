@@ -470,7 +470,8 @@ t_branchprivmsg() {
   fx_in 'splitcards c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$(jq -cn --arg t "Slice for Zed in '"$H"'/x" "[{title: \$t, doneWhen: [\"a\"], covers: [1], dependsOn: []}]")" 1'
   local out a c; a=$(jq -r '.cards[0].id' "$(nicards)")
   [ "$RC" = 0 ] && [ -n "$a" ] && [ "$a" != null ] || fail "splitcards could not register the slice (exit $RC): $(cat "$T/$CASE/run.out")"
-  lane "$a" b.txt bee 'fix(tooling): the slice'; echo "$GO" > "$STUB/review.1"
+  lane "$a" b.txt bee 'fix(tooling): the slice'
+  printf '%s\n' 'DONE-WHEN: D1 holds' "$GO" > "$STUB/review.1"
   out=$(loop land-branch "$a") || fail "land-branch $a (a registered slice) in a public repository did not land: $out"
   c=$(newest)
   [ "$(jq -c --arg a "$a" '.cards[] | select(.id == $a) | .card' "$(nicards)")" = "\"$c\"" ] \

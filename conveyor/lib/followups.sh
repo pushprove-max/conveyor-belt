@@ -743,7 +743,9 @@ nochange() { # <card> <issue> <worktree> <brief>
     [ -z "$err" ] || { ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim, but its line names no evidence that the review can read, so it was not reviewed: ${err% }" "$kept $said"; return; }; ev=$(outsidefacts "$line" "$n" "$(p_stat "$wt.before" | cut -d' ' -f2)"); fi
   began "$c" "$n" review
   kept=" Its session's output and the last error output (of its review, when the review started) are kept in kept/$c/."
-  t=$(reviewed "$wt" "$4$ev"$'\n\n# The session changed nothing and ended its reply with this line\n'"$said" "$ins") \
+  local active
+  active=$(reviewactive "${issue:-"{}"}") || { ncblock "$c" "$n" "$wt" "review: the engine could not read the Done-when items" "$kept"; return; }
+  t=$(reviewed "$wt" "$4$ev"$'\n\n# The session changed nothing and ended its reply with this line\n'"$said" "$ins" "$active") \
     || { ncblock "$c" "$n" "$wt" "review of the session's ${said%%:*} line: $t" "$kept"; return; }
   res=$(verdict "$wt.review")
   # The review line carries its bookSec (bookstamp(), lib/records.sh), as reviewlines() (lib/card.sh) writes it for a change's review.

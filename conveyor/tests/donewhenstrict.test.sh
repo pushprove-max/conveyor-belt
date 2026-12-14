@@ -23,3 +23,27 @@ t_dwunmet() {
   [ "$RC" = 1 ] && grep -qF 'failed again after its one fix session: D1 was reported not met: missing link' "$T/$CASE/run.out" \
     || fail "expected a block for the still-unmet item after a fix (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+# A GO could omit D3 or count withdrawn D2 in its place, even on a kept review.
+t_dwreviewholds() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$PREREVIEW"'issue="{\"body\":\"## Done when\\n- Link the page\\n- Mutation score 90%\\n- Check the link\"}"
+    REVIEW_PAUSE=0 vmode="" mode=land
+    review() {
+      echo try >> "$o"
+      printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nDONE-WHEN: D%s holds\nVERDICT: GO\n" "$last" > "$1.review"
+      echo "{}"
+    }
+    last=2
+    reviewed "$wt" brief "" "[1,3]" && exit 1
+    cardreview
+    [ "$go" = end ] || exit 2
+    last=3
+    reviewed "$wt" brief "" "[1,3]" || exit 3
+    cardreview
+    [ -z "$go" ] && [ "$res" = GO ]'
+  [ "$RC" = 0 ] && [ "$(paste -sd "|" "$T/$CASE/order")" = "try|try|block: review 0 ended without one clear verdict|try" ] \
+    || fail "expected two tries and a kept review block without D3, then GO with D1 and D3 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}

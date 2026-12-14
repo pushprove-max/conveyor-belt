@@ -429,6 +429,12 @@ instead, with its text up to the next empty line or heading. Conveyor then cuts 
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
 the builder's line for it, and the reviewer's answer when the review gave one.
 
+On both `GO` and `NO-GO`, the reviewer writes `DONE-WHEN: D<n> holds` for each active item they confirm.
+They report any item they cannot confirm as a finding. Items keep their original numbers when Conveyor withdraws one.
+A `GO` requires all confirmations, even if the judge declines every finding or Conveyor sets aside all P3 findings.
+If the reviewer gives a `GO` without all confirmations, Conveyor tries once more. If the second `GO` also lacks
+a confirmation, Conveyor blocks the card. The same confirmations must be present for a saved `GO` to stand.
+
 If a card lands with an unmet item in its record, it does not close its issue.
 Its commit says `Refs #N` in place of `Closes #N`, and so does its
 part of the pull request with Land as `pr`, and the merge of that pull request does not close the issue. When the

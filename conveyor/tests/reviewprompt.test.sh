@@ -8,6 +8,29 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+
+# Declining the only finding used to block immediately without asking again for the missing hold.
+t_dwpromoted() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$PREREVIEW"'issue="{\"body\":\"Done when: Link the page\"}"
+    REVIEW_PAUSE=0 vmode="" rv=$REVIEW pretold="" fixtree="" rounds=0
+    pretest() { :; }; prereview() { go=""; }; began() { :; }; warmon() { :; }; warmoff() { :; }
+    review() {
+      echo try >> "$o"; : > "$1.events"
+      printf "[P2] a.sh:1 D1 does not hold: link missing\nUSER-VISIBLE: no\nVERDICT: NO-GO\n" > "$1.review"
+      echo "{}"
+    }
+    judgeon() { echo "[]"; }
+    judgecall() { echo "F1 DECLINE: other: the page is linked" > "$1.judge"; echo "{}"; }
+    reviewlines() { jq -r .firstTry.reason <<<"$4" >> "$o"; }
+    cardreview'
+  allset
+  [ "$RC" = 0 ] && [ "$(grep -cx try "$T/$CASE/order")" = 2 ] \
+    && [ "$(grep -cF "missing DONE-WHEN: D1 holds" "$T/$CASE/order")" = 2 ] && grep -q "^block:" "$T/$CASE/order" \
+    || fail "expected one retry and a block naming D1 after two declines (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codelink.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
