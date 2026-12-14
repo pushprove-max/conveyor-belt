@@ -930,6 +930,14 @@ In Claude Code the filing hook does not hold back a feature issue when the Forem
 can still file a plan's issues one at a time with `gh issue create` or `foreman.sh ask <project> card`.
 `foreman.sh plan-drop <plan-file>` still runs, but no filing waits for it.
 
+Before `control release`, the Foreman checks each UI issue filed without `planissues --mockup`, including issues you or another session handed off.
+The Foreman looks for a mockup in the issue body, including a reference to an `.html` or `.png` file or a local path.
+The build machine may have no access to that path.
+
+If the issue names a mockup, the Foreman runs `ask <project> mockup <issue> <file>` with the local HTML file.
+If the Foreman cannot find the HTML, the picker asks you for it.
+The issue stays on hold until Conveyor confirms that it stored the mockup on the build machine.
+
 ### A blocked card that the Foreman takes
 
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it
