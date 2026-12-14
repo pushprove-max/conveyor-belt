@@ -24,7 +24,11 @@
 ## Issues
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
-  them be built again. When Conveyor reads the open issues and an issue is closed, its number leaves the held list. A
+  them be built again. If an issue names a missing mockup, Conveyor refuses the whole list. Store the file with
+  `conveyor.sh mockup <issue> <file>` and try again. To release without it, use
+  `conveyor.sh control release --no-mockup <issue>...` or add a line that starts with `No mockup:` to the issue.
+  Conveyor ignores mockup references and exceptions in fenced code blocks.
+  When Conveyor reads the open issues and an issue is closed, its number leaves the held list. A
   number above every open issue stays: that issue can be newer than the list. If you hold or release an issue after
   Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
   comes back held, if Conveyor read the open issues while it was closed. If Conveyor did not read them in that time,

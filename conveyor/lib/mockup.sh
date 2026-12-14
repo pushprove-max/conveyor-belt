@@ -1,4 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
+. "$HERE/lib/issueform.sh" || return 1
+
+mockupref() { # <body>
+  local u
+  u=$(unfenced 0 "" "$1" 0 2) || return 2
+  if grep -q '^No mockup:' <<<"$u"; then return 1; fi
+  local path="(^|[[:space:](<\"\`='])/[^/[:space:]][^[:space:]]*"
+  grep -Eq "^Mockup:[[:space:]]*stored|^Mockup lines:|(mockup[^[:space:]]*|reports/[^[:space:]]+|$path)\.(html|png)([^[:alnum:]_]|$)" <<<"$u"
+}
+
+mockupmissing() { # <issue> <body>
+  [ ! -f "$MOCKUPS/$1.html" ] || return 1
+  mockupref "$2" || return
+  echo "conveyor: #$1 refers to a missing mockup. Store it with conveyor.sh mockup $1 <file>."
+}
+
 # The approved mockup of a card's issue (issue 2036): the file `conveyor.sh mockup` stored (MOCKUPS/<issue>.html,
 # commands/mockup.sh), copied to <worktree>.mockup.html, beside the worktree so no `git add` takes it (tidy(),
 # lib/push.sh, removes it with the card's other files; block() keeps it, below), and the brief line that names it (cardopen(), lib/card.sh). Copied
