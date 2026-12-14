@@ -461,7 +461,9 @@ cardbuild() {
       more+=" The card was blocked: ${was:0:600}"
     fi
     [ "$mode" != stale ] || more=$'\n\n# The kept patch of blocked card '"$from"$' cannot be read\nBuild the issue\'s change on main as it is now. The patch is the file '"$fromk/$from.patch"$': git cannot parse it, so it was not applied; read what you can of it there for what was already worked out. The card was blocked: '"${was:0:600}"
-    keptrep; [ -z "$rep" ] || more+=$'\n\n'"$(again "$rep")"; more+=${adfix:-}; ! t=$(bugfirst "$issue") || more+=$'\n\n'"$t" # a bug card reproduces first (bugproof.sh bugfirst())
+    keptrep; [ -z "$rep" ] || more+=$'\n\n'"$(again "$rep")"
+    [ -z "${adfix:-}" ] || more+=$'\n\n'"$ADFIX"$'\n'"$adfix"
+    ! t=$(bugfirst "$issue") || more+=$'\n\n'"$t" # a bug card reproduces first (bugproof.sh bugfirst())
     [ -z "$sf" ] || { t=$(speedbrief "$c" "$wt" "$sf" "$issue") && more+=$'\n\n'"$t"; } \
       || { block "$c" "$n" "$wt" "brief: the engine could not read the project pack for the split allowance of $sf"; return; }; t=$(surveytimes "$issue" "$wt") || { block "$c" "$n" "$wt" "build: $t"; return; }; [ -z "$t" ] || more+=$'\n\n'"$t" # a survey card's files timed by the engine, outside buildTimeout (lib/survey.sh)
     # A main-red fix card (its entry in the main-red record names it, with no push block: redfix.sh pushred(), whose check its cases passing does not make pass)

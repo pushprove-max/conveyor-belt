@@ -580,7 +580,8 @@ When the reviewer answers GO, Conveyor closes the issue and the card ends as `cl
 `DONE-OUTSIDE`, the issue's closing comment is the session's report, and the card's reason starts "Done outside
 the repository". When the reviewer answers NO-GO to an `ALREADY-DONE` line for the first time and lists findings, the
 card is built again, and the build session gets the reviewer's findings. A NO-GO with no findings blocks the card. Its change is checked and reviewed like any build's change. If it
-changes nothing again, its reply goes the same way as above, and a second NO-GO blocks the card. The reason of that
+changes nothing again and says `ALREADY-DONE`, the reviewer checks the first findings against main and the full
+reply from the second build. A second NO-GO blocks the card. The reason of that
 block starts "the second session, told the reviewer's findings, made no change". When the reviewer answers NO-GO to a `DONE-OUTSIDE` line, or gives no clear verdict,
 the card is blocked, and the reason gives what the reviewer found.
 
