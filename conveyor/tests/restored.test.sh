@@ -295,6 +295,20 @@ t_checkfixtestfile() {
     || fail "the check fix session (exit $RC) saw no checks' failure in <worktree>.test, or the earlier run's: $(cat "$STUB/seen" "$T/$CASE/run.out" 2>&1)"
 }
 
+# Bug it catches: a card editing one of these state readers got no records and state rules.
+t_statereaderrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the state area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/records-state.md") && [ -n "$expected" ] || exit 1
+    for name in control heals mainred run packread; do
+      path=conveyor/lib/$name.sh
+      rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
+        { echo "$path did not receive records-state.md"; exit 1; }
+    done'
+  [ "$RC" = 0 ] || fail "State reader card rules: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: Plan controls and shell navigation got no comparison guidance in a card's rules.
 t_plancontrolrules() {
   setup '[]'
