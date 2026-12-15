@@ -130,8 +130,9 @@ def hostread(main):
 def freshwaits(repo, main):
     """_waits()'s waits, {cards: {<card id>: waitsFor}, issues: {"<n>": waitsFor}}, of the queue (its cards and its
     holding) of a snapshot of record repo built after this call (`snapshot --fresh`: one built before it can predate a
-    `control depends`, a landing or a shut); None when none is built in the ask limit or it does not read."""
-    rc, out = common.ask(repo, main, "snapshot", "--fresh", limit=common.ask_limit())
+    `control depends`, a landing or a shut); None when the snapshot times out or does not read."""
+    # Allow for a minute-long build already holding the lock, our own fresh build and the host round trip.
+    rc, out = common.ask(repo, main, "snapshot", "--fresh", limit=max(180, common.ask_limit()))
     try:
         q = loads(out).get("queue") if rc == 0 else None
     except (ValueError, AttributeError):
