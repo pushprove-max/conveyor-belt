@@ -233,7 +233,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   [ -n "$run" ] || run=$(liveusage)
   # Its seconds and, from its stream, its turns (turns completed) and its tool calls by kind (the items that
   # are not a message or reasoning).
-  f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$REVIEWREAD" "$1.events" 2>/dev/null | tail -n 1) \
+  f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" --rawfile roll "${roll:-/dev/null}" "$REVIEWREAD" "$1.events" 2>/dev/null | tail -n 1) \
     && [ -n "$f" ] || f=''
   if [ $rc = 0 ] && [ -s "$1.review.new" ] && mv -f "$1.review.new" "$1.review"; then
     if [ -n "$f" ] && jq -e '.stats.turns > 0' <<<"$f" >/dev/null; then rm -f "$roll"; routed "$f" codex && return 0; fi
@@ -609,7 +609,7 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
     d=$(acctenv "${RACCT:-$ACCT}") || { jq -cn --arg r "$d" '{failed: $r}'; return 1; }
     rm -rf "$1.rv"; mkdir "$1.rv" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
     judgerun "$1" "$model" "$effort" judgeclaude "$@"; rc=$?; sec=$((SECONDS - s0)); ! judgeout "$1" || return 1; rm -rf "$1.rv"
-    f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread, ok} | del(.[] | nulls)' 2>/dev/null)
+    f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, cacheFirst, stats, unread, ok} | del(.[] | nulls)' 2>/dev/null)
     [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
       && jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "result")] | last | '"$HEALSONE$jl" "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
     # Should a write get through all the same, the worktree is put back to the change the review read.
@@ -639,8 +639,9 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
     # With no Codex sandbox (codexsb()), the worktree is put back after the judge, as after an OpenCode one.
     [ "${CODEX_SB[0]}" = -s ] || [ -z "$t" ] || cxputback "$1" "$t" || rc=1
     rm -rf "$1.rv"; [ ${#js[@]} = 0 ] || [ $rc != 0 ] || { p=$(jq -Rrs "$HEALSONE"'{structured_output: (fromjson? // null)} | '"$jl" "$1.judge" 2>/dev/null) && [ -n "$p" ] && printf '%s\n' "$p" > "$1.judge"; }
-    roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || { run=$(cxtotal "$roll"); rm -f "$roll"; }
-    f=$(jq -cRn --arg m "${mid:-$model}" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$REVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats} | .stats.models = [.model]' 2>/dev/null) # REVIEWREAD gives model and stats in each object
+    roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || run=$(cxtotal "$roll")
+    f=$(jq -cRn --arg m "${mid:-$model}" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" --rawfile roll "${roll:-/dev/null}" "$REVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '.stats.models = [.model]' 2>/dev/null)
+    [ -z "$roll" ] || rm -f "$roll"
   fi
   return 0 # a read above that failed (no events: a try ended before its CLI) leaves f empty, and is no failure to start
 }

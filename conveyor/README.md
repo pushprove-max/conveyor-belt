@@ -888,7 +888,7 @@ Codex's events fill the same live record as Claude's: turns (each item it comple
 change; not the notices Codex gives as error items), the action (the item it started last, a command with its text),
 the last output, and usage: the running total from the session file Codex keeps under its home while the turn runs,
 then the turn's own usage once it completes, as input, cache reads and output (reasoning counted in it).
-Session and review records split input into fresh input, cache writes and cache reads. If Codex omits the write
+Session, review and judge records split input into fresh input, cache writes and cache reads. If Codex omits the write
 count, Conveyor records zero writes. `tokens.codex` counts fresh input, writes and output. `cacheHit` is the
 share of all input read from the cache. The Board prices the step at the model's list price.
 A session stopped or timed out before its turn
@@ -1038,10 +1038,11 @@ date.
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
 | `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` of the Codex folder (`CODEX_HOME`, else `~/.codex`), with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
+| `token_usage_record` lines in the same session file, with `payload.usage.input_tokens` and `payload.usage.cached_input_tokens` | `jq/reviewread.jq` reads the first request for `cacheFirst` in `codexreview()`, `judgetry()` and `stopuse()` | none | not run with a live Codex |
 | `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/codexread.jq` (`diag.compactions`), for `session1()` and `stopped()` | none | not seen: no run has shown the compaction |
 | `session_meta` line's `payload.cli_version`, and `payload.service_tier` of a `session_meta` or `turn_context` line or `payload.thread_settings.service_tier` of an `event_msg` line of `payload.type: "thread_settings_applied"`, in the session file of a thread | `jq/codexread.jq` (`diag.cli`, `diag.serviceTier`), for `session1()` and `stopped()` | none | not seen: no check run has read them |
 | `item.completed` items of `type: "command_execution"` with `aggregated_output`, and of `type: "mcp_tool_call"` with `result` | `jq/codexread.jq` (`diag`: the size of each output, never its text) | none | not seen: no check run has read them |
-| `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, optional `cache_write_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD` (`cacheFirst` of the first turn), `watch()` | 0.171.0 | 2026-12-02 |
+| `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, optional `cache_write_input_tokens`, `output_tokens`) | `jq/codexread.jq`, `jq/reviewread.jq` (first completed turn when the first request is missing), `watch()` | 0.171.0 | 2026-12-02 |
 | `item.started`, `item.completed` with `item.type`. In a build session, `watch()` and `jq/codexread.jq` do not count an `error` item as a turn. In a review, `watch()` counts each completed item as a turn, an `error` item too, and `REVIEWREAD` counts an `error` item as a tool call of the kind `error` | `jq/codexread.jq`; `REVIEWREAD`; `watch()` | 0.171.0 | 2026-12-02: `builder()`'s call gave two `error` items, warnings of `--dangerously-bypass-hook-trust` |
 | `item.type: "command_execution"` with `item.command` | `watch()` | 0.171.0 | 2026-12-02 |
 | `item.type: "agent_message"` with `item.text` | `lib/testaction.sh`: `TATEXT` (for `tarun()`) reads `item.text`; `watch()` reads only the type: it shows "writing" for a build, fix or rebase, and "agent message" for a review | 0.171.0 | 2026-12-02 |
@@ -1218,8 +1219,11 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   Each Claude session line (build, fix, judge, warm) keeps in `stats` the count of its requests (`requests`) and
   `readBands`, which splits the requests by the size of their context: `lt50k` (under 50K tokens), `k50to150k` and
   `gt150k` (over 150K). A request's context is its input, cache write and cache read tokens. Each band has `n`, the
-  requests in it, and `read`, their cache read tokens. A Codex review line keeps `cacheFirst`, `{input, cached}` of its
-  first turn, where `input` counts the cached tokens too. `claude.readBands` sums the bands of the range's build, fix
+  requests in it, and `read`, their cache read tokens. A Claude judge keeps the first request's cache reads and writes
+  in `cacheFirst` as `{read, write}`. A Codex review or judge keeps `{input, cached}` in `cacheFirst` from the first
+  `token_usage_record` in the rollout file. The input count includes cached tokens. If the file or record is missing,
+  Conveyor uses the first completed turn. With neither source, it leaves out `cacheFirst`.
+  `claude.readBands` sums the bands of the range's build, fix
   and judge lines, by step. `claude.requestsP50` is the median of `requests` of those lines, by step.
   `codex.firstCachedPct` is the median of `cached` as a percent of `input` of the `cacheFirst` of the Codex lines.
   A line written before these fields has none of them, and these readings leave it out.

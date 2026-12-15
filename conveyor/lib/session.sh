@@ -361,15 +361,7 @@ OPENCODEREAD=$(<"$CODE/jq/opencoderead.jq")
 SESSIONREAD=$CPDEFS$(<"$CODE/jq/sessionread.jq")
 CODEXUSAGE=$(<"$CODE/jq/codexusage.jq") || return 1
 CODEXREAD=$CPDEFS$CODEXUSAGE$(<"$CODE/jq/codexread.jq")
-# What a Codex review's events say of it: its tokens and split (the turns completed, else $run, the running
-# total its session file held), and its turns and tool calls by kind (the items that are not a message or reasoning), and cacheHit, the share of input read from the cache (null when no input). Nothing when no usage is there. cacheFirst: its first completed turn's {input (all its input tokens, cached among them), cached}, as a Claude line's keeps its first request's cache; none when no turn completed ($run is a running total, not a first turn).
-REVIEWREAD=$CODEXUSAGE'[inputs | fromjson? // empty] as $all
-  | ([$all[] | select(.type == "item.completed") | .item.type // "item"]) as $it
-  | ($all | map(select(.type == "turn.completed") | .usage | objects)) as $t
-  | (if ($t | length) > 0 then $t elif $run != null then [$run] else [] end)
-  | codexusage | objects
-  | {tokens: codextokens, usage: ., model: $m, effort: $e, sec: $s, stats: {cacheHit: codexhit,
-    turns: ($t | length), tools: ($it | map(select(IN("agent_message", "reasoning", "item") | not)) | group_by(.) | map({key: .[0], value: length}) | from_entries)}} + (if ($t | length) > 0 then {cacheFirst: ($t[0] | {input: (.input_tokens // 0), cached: (.cached_input_tokens // 0)})} else {} end)'
+REVIEWREAD=$CODEXUSAGE$(<"$CODE/jq/reviewread.jq") || return 1
 # What an OpenCode run's events (opencode run --format json) say of it, always one object: the usage each step reports
 # when it ends (step_finish: input, output, reasoning, cache read and write, each apart from the others, and cost, the
 # dollars OpenCode prices them at), summed. usage is {input, write, read, output, cost}, reasoning counted as output, as
@@ -431,9 +423,10 @@ stopuse() { # <card> <issue>
       f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$OCREVIEWREAD" "$wt.events" 2>/dev/null | tail -n 1 | jq -c 'del(.effort)' 2>/dev/null) ;;
     review:*) [ -s "$wt.events" ] || return 0
       # A review stopped before its turn completed: its running total from its session file (as review() reads it), else its live file's.
-      roll=$(rollout "$wt.events"); [ -z "$roll" ] || { run=$(cxtotal "$roll"); rm -f "$roll"; }
+      roll=$(rollout "$wt.events"); [ -z "$roll" ] || run=$(cxtotal "$roll")
       [ -n "$run" ] || run=$(liveusage "$wt.live")
-      f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" --argjson run "${run:-null}" "$REVIEWREAD" "$wt.events" 2>/dev/null | tail -n 1 | jq -c 'del(.effort)' 2>/dev/null) ;;
+      f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" --argjson run "${run:-null}" --rawfile roll "${roll:-/dev/null}" "$REVIEWREAD" "$wt.events" 2>/dev/null | tail -n 1 | jq -c 'del(.effort)' 2>/dev/null)
+      [ -z "$roll" ] || rm -f "$roll" ;;
     *) return 0 ;;
   esac; fi
   [ -n "$f" ] || f=$(jq -cn --argjson s "${s:-0}" --arg m "$m" '{model: $m, sec: $s, unread: "the output of the stopped session could not be read"}')
