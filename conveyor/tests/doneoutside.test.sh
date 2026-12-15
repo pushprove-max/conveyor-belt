@@ -163,6 +163,14 @@ t_doneoutsideslashword() {
     || fail "outsidebad on '$bad' did not refuse /tmp/shot.png alone: $(cat "$T/$CASE/run.out")"
 }
 
+# A refusal without the issue template leaves the builder guessing where to put evidence.
+t_doneoutsidetemplate() {
+  local form='DONE-OUTSIDE: <what>; evidence: #<issue>'
+  setup '[]'
+  fx_in "outsidebad 'DONE-OUTSIDE: filed'; outsidebad 'DONE-OUTSIDE: filed; evidence: #8 /tmp/shot.png'"
+  [ "$(grep -Fc "$form" "$T/$CASE/run.out")" = 2 ] || fail "missing issue template in refusals: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (self-heals batch): precheck's outsidebad() refused `conveyor/state/` itself as "not in
 # conveyor/state/", while outsidefacts() reads that path, the whole state folder, for the review.
 t_doneoutsidestatedir() {

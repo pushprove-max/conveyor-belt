@@ -554,7 +554,8 @@ its reply ends with one of two lines:
   A summary alone does not change a `GO` or add to the finding counts. An open finding marked `[P0]` to `[P3]`
   or a line that starts with `LIMIT CONFLICT:` changes the verdict to `NO-GO`.
 - `DONE-OUTSIDE: <what it did and where the evidence is>`: the issue asks for no change to a tracked file, and the
-  session did the work outside the repository, for example records in the state folder or issues it filed. The
+  session did the work outside the repository, for example records in the state folder or issues it filed.
+  For an issue, use `DONE-OUTSIDE: <what>; evidence: #<issue>`. The
   session's precheck refuses a line that names a path outside `conveyor/state/` (a file name with no folder, such as
   `c1.trailers`, too) that is not an issue comment's link, or no path in `conveyor/state/` (a state file, or the state folder itself), no issue and no comment. When the
   line has an evidence part (`; evidence:`), the precheck reads paths only after it, so a word with a slash before it is not a path. When the
