@@ -2321,6 +2321,8 @@ in these lists, in order, with the judge skipping the reviewer's CLI:
 
 A model of `models.allowed.antigravity` is an `agy` model name, as `agy models` lists it. An issue's own seats
 ([Settings for one card](#settings-for-one-card)) can use these models too.
+If you omit `models.allowed`, Conveyor offers four Antigravity models by default:
+`gemini-4-neon-low`, `gemini-4-neon-medium`, `gemini-4-neon-high` and `gemini-4-neon-xhigh`.
 
 A model that a seat runs, or that the project's model list has, can have no price. The model list is
 `models.allowed` when you set it, with the Codex models that Codex reports added to its `codex` list when that list has a model in it. When you do not, it is Conveyor's built-in models, with the Codex models that Codex

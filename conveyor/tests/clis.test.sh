@@ -264,6 +264,18 @@ firstdefaults() {
   [ "$(<"$CONTROL")" = "$(jq -c 'del(.defaults)' "$CODE/lib/control-defaults.json")" ]
 }
 
+# Neon must be selectable both with this project's pack and with no model list.
+t_clisneon() {
+  cliengine '{}' 'neonchoices' || fail "missing Neon choices: $(cat "$STUB/eng.out")"
+}
+neonchoices() {
+  local PACK choices
+  for PACK in "$SRC/../.conveyor/project.json" "$STUB/missing"; do
+    modelsallowed choices || return 1
+    jq -e '.antigravity == ["gemini-4-neon-" + ("low","medium","high","xhigh")]' <<<"$choices" || return 1
+  done
+}
+
 # A Claude-only host dropped the login for the Codex reviewer the container installs.
 t_clisarm() {
   cliengine '{}' 'firstarm'
