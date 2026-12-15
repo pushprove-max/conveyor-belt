@@ -374,15 +374,12 @@
     b.addEventListener('click', fn);
     return b;
   }
-  function bar() {
-    const d = S.d, h = S.ctx.h, c = ctl();
-    const mode = c ? c.mode : null;
+  function projectState(d, h) {
     // What the next pick does, and who stopped the picks (why: in one line, with how to start them again), as Start now says it too.
     const { st, why } = pickState();
     const [said, tone] = STATES[st] || [String(st || 'not read'), 'quiet'];
     // A loop paused while a check run goes is paused for it.
     const word = st === 'paused' && running() ? `Paused for ${running().name}` : said;
-    const el = h('div', 'board-bar');
     const state = h('div', 'board-state');
     state.dataset.state = st || '';
     const chip = S.ctx.chip(word, tone);
@@ -393,7 +390,13 @@
     else if (d.commit) S.ctx.tip(chip, `${word}: Conveyor started on its code of commit ${d.commit.slice(0, 7)}`);
     if (st === d.state && d.reason) state.append(h('span', 'board-from', d.reason));
     if (why) state.append(S.ctx.text.fill(h('span', 'board-paused'), why, null, new Set(), 'paused'));
-    el.append(state);
+    return state;
+  }
+  function bar() {
+    const d = S.d, h = S.ctx.h, c = ctl();
+    const mode = c ? c.mode : null;
+    const el = h('div', 'board-bar');
+    el.append(projectState(d, h));
     // Each control names the project it acts on, and Stop now its cost: how many cards in progress it sends back to
     // the queue (the snapshot's building and review cards). A card the engine's stop leaves running (stays, from the server: landed, filing
     // its follow-ups, the slices of a split or landing, or filed them) is not counted.
@@ -419,7 +422,10 @@
     // What the two controls do, printed under them at phone width (ct-shell.css, .phone-note), where no hover text shows.
     // Stopped, Stop now is disabled, so the note says nothing of it.
     el.append(h('p', 'phone-note', `${mode === 'run' ? 'Pause after current: the cards in progress finish, and Conveyor picks nothing new.' : `Resume ${repo}: Conveyor picks again.`}${mode === 'stop' ? '' : ' Stop now: the cards in progress end and go back to the queue.'}`));
-
+    el.append(weeklyLimit(d, h));
+    return el;
+  }
+  function weeklyLimit(d, h) {
     // The weekly limit with the guard's mark on it (the guard is set on the Rules tab): the guard of the record the
     // state above was read with (stateRecord), so the pause line and the meter never name two guards.
     const g = stateRecord().g, guard = g && num(g.guard) !== null ? g.guard : null;
@@ -438,8 +444,7 @@
     lim.append(h('span', 'board-label', 'Weekly Claude limit used'), meter, h('span', 'board-value', pct === null ? 'not read' : `${Math.round(pct * 10) / 10}%`));
     if (guard === null) lim.append(h('span', 'board-from', 'no automatic pause set'));
     else if (d.guard && d.guard.missing) lim.append(h('span', 'board-from', 'no reading on the build machine: nothing pauses for the limit'));
-    el.append(lim);
-    return el;
+    return lim;
   }
   // A two-step control (Stop now, Remove the label): the first click arms it, the second acts; it forgets the first
   // after ms (Close issue on the Queue page's bar waits longer: guarded() in parts/board-push.js). One arming at a time:
@@ -485,7 +490,7 @@
     // Its result once it ended: fail, the other result, or none.
     if (r.ended != null) head.append(S.ctx.chip(...(r.result === 'fail' ? ['Failed', 'bad'] : r.result ? ['Passed', 'ok'] : ['Ended', 'quiet'])));
     // Its facts as parts (count tiles, measures, a lane's name as code: DASH_APP.text).
-    const done = num(r.done) ?? 0, all = num(r.all) ?? lanes.length, T = S.ctx.text, lane = (l) => T.named('lane', String(l.name));
+    const done = num(r.done) ?? 0, all = num(r.all) ?? lanes.length, T = S.ctx.text;
     const prog = h('div', 'board-ctl');
     prog.append(T.measure('Lanes', done, all));
     if (num(r.leftSec) !== null && r.ended == null) prog.append(T.measure('Left', `~${S.ctx.took(r.leftSec)}`));
@@ -493,6 +498,11 @@
     counts.append(T.count(n('passed'), 'passed', 'ok'), T.count(n('failed'), 'failed', 'bad'), T.count(n('running'), 'running', 'info'), T.count(n('queued'), 'queued'));
     if (n('reused')) counts.append(T.count(n('reused'), 'reused'));
     tile.append(head, prog, counts);
+    appendLanes(tile, key, lanes);
+    return tile;
+  }
+  function appendLanes(tile, key, lanes) {
+    const h = S.ctx.h, lane = (l) => S.ctx.text.named('lane', String(l.name));
     const failed = lanes.filter((l) => l && l.state === 'failed');
     if (failed.length) {
       const p = h('p', 'board-check-failed', 'Failed: ');
@@ -526,7 +536,6 @@
         button(`Show all (${lanes.length})`, 'btn-quiet', 'lanes-all', `Show all ${lanes.length} lanes`, () => { S.lanesShown[key] = 'all'; draw(); }));
     }
     tile.append(det);
-    return tile;
   }
   // Held, grouped by reason: a count a group, open and closed by the owner (a long one starts closed). got: the held
   // cards the filter keeps; all: every held card; cards: the held cards with no GitHub issue (heldCardsOf).
@@ -607,29 +616,30 @@
       list.setAttribute('aria-labelledby', head.id);
       col.append(list, h('div', 'board-followups'));  // the queued follow-up cards with no issue (followGroups)
     }
-    if (key === 'held' || key === 'queue') {
-      col.addEventListener('dragover', (e) => {
-        if (!S.dragging) return;
-        // A sorted Queue gives a card of its own no place (drop, below): it takes no such drop.
-        if (key === 'queue' && S.dragging.col === 'queue' && sorted('queue')) return;
-        e.preventDefault();
-        if (!col.classList.contains('over')) { elOf(PART).querySelectorAll('.over').forEach((x) => x.classList.remove('over')); col.classList.add('over'); }
-      });
-      col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
-      col.addEventListener('drop', (e) => {
-        const drag = S.dragging;
-        if (!drag) return;
-        e.preventDefault();
-        col.classList.remove('over');
-        S.dragging = null;
-        const on = e.target && e.target.closest ? e.target.closest('.bcard') : null;
-        const target = on && on.dataset.col === 'queue' && Number(on.dataset.issue) !== drag.item.issue ? (lanes().queue || []).find((x) => String(x.issue) === on.dataset.issue) : null;
-        if (key === 'held' && drag.col === 'queue') hold(drag.item);
-        else if (key === 'queue' && drag.col === 'held') dropOnQueue(drag.item, sorted('queue') ? null : target);
-        else if (key === 'queue' && drag.col === 'queue' && target && !waiting(drag.item) && !sorted('queue')) place(drag.item, target);
-      });
-    }
+    if (key === 'held' || key === 'queue') bindDrops(col, key);
     return col;
+  }
+  function bindDrops(col, key) {
+    col.addEventListener('dragover', (e) => {
+      if (!S.dragging) return;
+      // A sorted Queue gives a card of its own no place (drop, below): it takes no such drop.
+      if (key === 'queue' && S.dragging.col === 'queue' && sorted('queue')) return;
+      e.preventDefault();
+      if (!col.classList.contains('over')) { elOf(PART).querySelectorAll('.over').forEach((x) => x.classList.remove('over')); col.classList.add('over'); }
+    });
+    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
+    col.addEventListener('drop', (e) => {
+      const drag = S.dragging;
+      if (!drag) return;
+      e.preventDefault();
+      col.classList.remove('over');
+      S.dragging = null;
+      const on = e.target && e.target.closest ? e.target.closest('.bcard') : null;
+      const target = on && on.dataset.col === 'queue' && Number(on.dataset.issue) !== drag.item.issue ? (lanes().queue || []).find((x) => String(x.issue) === on.dataset.issue) : null;
+      if (key === 'held' && drag.col === 'queue') hold(drag.item);
+      else if (key === 'queue' && drag.col === 'held') dropOnQueue(drag.item, sorted('queue') ? null : target);
+      else if (key === 'queue' && drag.col === 'queue' && target && !waiting(drag.item) && !sorted('queue')) place(drag.item, target);
+    });
   }
 
   // Draws the bar and the two columns. A card that is still on the board, in another column or at another place in
@@ -660,11 +670,7 @@
       fit();
       return;
     }
-    const a = document.activeElement, from = a ? Array.from(S.at).find(([, p]) => p.el.contains(a)) : null;
-    // The focus a pending action took (its control was off) comes back when the controls do.
-    const keep = (from ? { panel: from[0], issue: a.closest('.bcard') && a.closest('.bcard').dataset.issue, col: a.closest('.bcard') && a.closest('.bcard').dataset.col, act: a.dataset.act || null, card: a.classList.contains('bcard'), filter: a.dataset.filter || null,
-      parent: a.closest('.board-parent') && a.closest('.board-parent').dataset.issue, part: a.closest('.board-part') && a.closest('.board-part').dataset.part, link: a.matches('.board-parent > summary a.issue'), node: a } : null) || S.keep;
-    S.keep = null;
+    const { keep, from } = takeFocus();
     if (top) {
       if (!top.querySelector('.board-top')) top.replaceChildren(h('div', 'board-top'), noteLine(LOOP));
       rows(top.querySelector('.board-top'), [bar()]);
@@ -678,20 +684,31 @@
     if (el) cards(el, motion);
     const to = keep && at(keep.panel);
     if (to) {
-      // The card in the column the focus was in, else (it moved) the card where it is now.
-      const c = keep.issue ? (keep.col && to.querySelector(`.bcard[data-col="${keep.col}"][data-issue="${keep.issue}"]`)) || to.querySelector(`.bcard[data-issue="${keep.issue}"]`) : null;
-      // In a parent's row: its part's link (by the part), else the summary's issue link, else its summary; a part of
-      // the row that changed is drawn anew.
-      const row = keep.parent ? to.querySelector(`.board-parent[data-issue="${keep.parent}"]`) : null;
-      const inRow = row && (keep.part ? row.querySelector(`.board-part[data-part="${keep.part}"] [data-act="part-card"]`) : row.querySelector(keep.link ? ':scope > summary a.issue' : ':scope > summary'));
-      // A control the draw kept (rows()) takes the focus back itself: the lookups below find the first control of its
-      // kind, which is another pin's Move up or the other column's Show more.
-      const kept = keep.node && keep.node.isConnected && to.contains(keep.node) ? keep.node : null;
-      const again = kept || (keep.parent ? inRow : keep.filter ? to.querySelector(`[data-filter="${keep.filter}"]`) : keep.card ? c : (keep.act ? (c || to).querySelector(`[data-act="${keep.act}"]`) : null));
+      const again = focusTarget(to, keep);
       if (again && !again.disabled) S.ctx.focusQuiet(again);
       else if (S.busy) S.keep = keep;
     } else if (keep && !from) S.keep = keep;  // kept for a panel not drawn now
     fit();
+  }
+  function takeFocus() {
+    const a = document.activeElement, from = a ? Array.from(S.at).find(([, p]) => p.el.contains(a)) : null;
+    // The focus a pending action took (its control was off) comes back when the controls do.
+    const keep = (from ? { panel: from[0], issue: a.closest('.bcard') && a.closest('.bcard').dataset.issue, col: a.closest('.bcard') && a.closest('.bcard').dataset.col, act: a.dataset.act || null, card: a.classList.contains('bcard'), filter: a.dataset.filter || null,
+      parent: a.closest('.board-parent') && a.closest('.board-parent').dataset.issue, part: a.closest('.board-part') && a.closest('.board-part').dataset.part, link: a.matches('.board-parent > summary a.issue'), node: a } : null) || S.keep;
+    S.keep = null;
+    return { keep, from };
+  }
+  function focusTarget(to, keep) {
+    // The card in the column the focus was in, else (it moved) the card where it is now.
+    const c = keep.issue ? (keep.col && to.querySelector(`.bcard[data-col="${keep.col}"][data-issue="${keep.issue}"]`)) || to.querySelector(`.bcard[data-issue="${keep.issue}"]`) : null;
+    // In a parent's row: its part's link (by the part), else the summary's issue link, else its summary; a part of
+    // the row that changed is drawn anew.
+    const row = keep.parent ? to.querySelector(`.board-parent[data-issue="${keep.parent}"]`) : null;
+    const inRow = row && (keep.part ? row.querySelector(`.board-part[data-part="${keep.part}"] [data-act="part-card"]`) : row.querySelector(keep.link ? ':scope > summary a.issue' : ':scope > summary'));
+    // A control the draw kept (rows()) takes the focus back itself: the lookups below find the first control of its
+    // kind, which is another pin's Move up or the other column's Show more.
+    const kept = keep.node && keep.node.isConnected && to.contains(keep.node) ? keep.node : null;
+    return kept || (keep.parent ? inRow : keep.filter ? to.querySelector(`[data-filter="${keep.filter}"]`) : keep.card ? c : (keep.act ? (c || to).querySelector(`[data-act="${keep.act}"]`) : null));
   }
   // The Board panel: the row that filters, the splits (open issues, follow-ups()), the tab's line and the columns.
   function cards(el, motion) {
