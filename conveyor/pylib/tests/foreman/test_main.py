@@ -455,12 +455,12 @@ class SubagentModel(unittest.TestCase):
     def test_interactive_hooks(self):
         # Setup left interactive Antigravity without hooks. It must also keep other groups and unreadable settings.
         hooks = Path(os.environ["CONVEYOR_AGY_HOOKS"])
-        hooks.write_text('{"orca-status":{}}')
+        hooks.write_text('{"other-status":{}}')
         self.assertEqual(self.setup(...)[0], 0)
         launcher = Path(self.tmp.name, "conveyor", "agy-hook.sh")
         self.assertTrue(os.access(launcher, os.X_OK))
         config = json.loads(hooks.read_text())
-        self.assertEqual(config["orca-status"], {})
+        self.assertEqual(config["other-status"], {})
         payload = json.dumps({"cwd": self.tmp.name, "conversationId": "s1", "invocationNum": 0})
         # Antigravity rejects matcher groups on non-tool events and leaves the session without hooks.
         expected = {}

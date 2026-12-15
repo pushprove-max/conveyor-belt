@@ -441,7 +441,7 @@ def ctl(body, jar, origin=U, ctype=J, path='/control'):
 
 def fresh():
     """An empty state for one case: the folders, the store with max (admin, password PW) alone, the server's memory
-    cleared, the served folder with the page and the login files, an orca-ide stub that records every call."""
+    cleared, and the served folder with the page and the login files."""
     for d in (T, M, A):
         shutil.rmtree(d, ignore_errors=True)
     for d in (OUT, F, BIN, A, os.path.join(M, 'home'), os.path.join(M, 'config'), os.path.join(M, '.claude', 'metrics'),
@@ -457,5 +457,3 @@ def fresh():
     # The login page's files; ct-shell.css is there too, so its 302 with no login is the guard's, not a missing file's.
     for f in ('login.html', 'login.js', 'focus.js', 'login.css', 'ct-shell.css', 'icon.svg'):
         shutil.copy(os.path.join(VIEW, f), OUT)
-    write(os.path.join(BIN, 'orca-ide'), f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{F}/sends"\necho \'{{"ok":true}}\'\n', 0o755)
-    write(os.path.join(F, 'sends'), '')

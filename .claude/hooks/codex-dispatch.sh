@@ -117,7 +117,7 @@ mkdir -p "${LOG%/*}" 2>/dev/null
 # `eval` that repo's `.claude/settings.json` commands on the first tool call.
 # Claude Code runs those same hooks only after its own trust prompt; this is
 # the matching gate. A linked worktree counts when its MAIN checkout is
-# trusted -- the Orca worktrees are not in that table themselves, and a
+# trusted -- reviewer worktrees are not in that table themselves, and a
 # ROOT-only test would silently un-guard every reviewer pane.
 #
 # Both exits below are 0 on purpose, and neither is a could-not-run: an

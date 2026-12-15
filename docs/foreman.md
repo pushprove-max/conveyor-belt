@@ -158,8 +158,8 @@ For interactive OpenCode v2, run `conveyor.sh setup --foreman`. If `opencode` is
 `~/.config/opencode` exists, setup installs `~/.config/opencode/plugins/conveyor-foreman.js`.
 If you set `XDG_CONFIG_HOME`, it replaces `~/.config`. In a project with an installed engine,
 the plugin gives a new top-level session its Foreman instructions. Say “take on the Foreman role”
-to claim the session. The plugin checks the waiter at each step and tool call. Outside Orca,
-it listens for wakes even while the session sits idle. If OpenCode refuses a wake three times,
+to claim the session. The plugin checks the waiter at each step and tool call.
+It listens for wakes even while the session sits idle. If OpenCode refuses a wake three times,
 the plugin saves it for the next turn and pauses sends until the wake leaves the queue.
 The terminal Foreman keeps its private OpenCode profile.
 
