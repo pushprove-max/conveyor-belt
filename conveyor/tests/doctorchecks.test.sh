@@ -15,6 +15,23 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/setup.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fakebrew.sh"
 
+# One tracked manifest is not a plugin. The warning must not fail doctor or persist once either remedy is in place.
+t_doctorversion() {
+  local X out p; doctordone
+  p=$S/.claude-plugin
+  mkdir -p "$p" && echo '{}' > "$p/plugin.json" && echo '{}' > "$p/marketplace.json" \
+    && git -C "$S" add .claude-plugin/plugin.json || fail "could not track the first manifest"
+  out=$(cd "$S" && bash "$X" doctor) || fail "doctor failed with no version command: $out"
+  grep -q '^warning: .*conveyor.sh release.*version files unchanged.*release.versionCommand in .conveyor/project.json' <<<"$out" || fail "doctor missed the warning: $out"
+  git -C "$S" add .claude-plugin/marketplace.json || fail "could not track the marketplace"
+  out=$(cd "$S" && bash "$X" doctor) || fail "doctor failed for a plugin: $out"
+  [[ $out != *release.versionCommand* ]] || fail "doctor warned for a plugin: $out"
+  git -C "$S" rm -q --cached .claude-plugin/marketplace.json \
+    && jq '.release.versionCommand = "true"' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" || fail "could not set the version command"
+  out=$(cd "$S" && bash "$X" doctor) || fail "doctor failed with a version command: $out"
+  [[ $out != *release.versionCommand* ]] || fail "doctor warned with a version command: $out"
+}
+
 # A pin that is not a full commit id can climb out of the versions folder: doctor never offers a folder it names for
 # removal, here one that exists outside it. Its doctor run is also of bug #17: on Debian or Ubuntu with no python3-venv,
 # setup cannot make the Board's virtualenv, and doctor's fix, "run setup", failed the same way: with no virtualenv, the

@@ -1815,6 +1815,7 @@ doctor() {
   t=$(jq -r --argjson g "$PACKGONE" 'objects | keys_unsorted[] | select(IN($g[]))' "$PACK" 2>/dev/null) || t=''
   while IFS= read -r e; do [ -z "$e" ] || echo "note: $e is no longer used; take it out of $PACK"; done <<<"$t"
   areadoctor "$PACK" # a warning when it has no path-to-area map (lib/areas.sh)
+  { declare -F relversionwarn >/dev/null || . "${BASH_SOURCE[0]%/*}/relversion.sh"; } && relversionwarn
   # The pack's release.notesStyle, as release-prep and release read it (lib/relstyle.sh): nothing when it is not set.
   { declare -F relstyledoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/relstyle.sh"; } && relstyledoctor || bad=1
   # The pack's test-file globs: they must find the project's tests (testcheck()).

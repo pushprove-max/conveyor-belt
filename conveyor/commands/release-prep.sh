@@ -606,6 +606,7 @@ releaseprep() { # <version>
   relstart release-prep "$v" || return 1
   # The commit `release` releases is the remote's head of the branch, and the tags are the remote's; with Merge PR release, the head of LANDING (relhead(), lib/push.sh), which relfixes() (lib/fulltest.sh) reads too.
   sha=$(relhead prep) || return 1
+  relversionwarn "$sha"
   if [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ]; then
     echo "conveyor: release-prep: the suite runs on $REMOTE/$BRANCH (${sha:0:12})"
   else
@@ -649,7 +650,7 @@ relatmerge() { # <n>
 }
 release() { # <version>
   local v=$1 sha last c rc out terms m='' name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
-  local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
+  local P=$RELPLUGIN M=$RELMARKET tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
   [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
   relother release "$v" && rellock release "$v" || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
   relstart release "$v" || return 1
@@ -720,7 +721,7 @@ release() { # <version>
     fi
   fi
   if ! pl=$(git ls-tree --name-only "$sha" -- "$P" "$M"); then why+=("the files of ${sha:0:12} could not be listed, so it is not known whether it is a Claude Code plugin")
-  elif [ "$pl" = "$M"$'\n'"$P" ]; then pm=("$P" "$M"); name=$(jq -r .name "$P" 2>/dev/null) && [ -n "$(jq --arg n "$name" '.plugins[] | select(.name == $n)' "$M" 2>/dev/null)" ] || why+=("$M has no entry for the plugin $P names")
+  elif relplugin "$pl"; then pm=("$P" "$M"); name=$(jq -r .name "$P" 2>/dev/null) && [ -n "$(jq --arg n "$name" '.plugins[] | select(.name == $n)' "$M" 2>/dev/null)" ] || why+=("$M has no entry for the plugin $P names")
   elif [ -n "$pl" ]; then why+=("${sha:0:12} tracks $pl but not $([ "$pl" = "$P" ] && echo "$M" || echo "$P"): a Claude Code plugin tracks both, and a project that is not one tracks neither"); fi # neither: no version or marketplace pin is written
   # Over a red suite: only release-prep's failed suite of this version on this very commit (the record's red).
   if [ -n "$RELANY" ]; then

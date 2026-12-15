@@ -245,7 +245,10 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    When the pack has no `test.checkCommand`, the release goes on and prints `conveyor: the pack has no
    test.checkCommand: the files release.versionCommand changed are released unchecked`. When the release stops, the
    checkout has none of the command's changes, and each file it changed is as it was before. A `release-run stop` while the
-   command or the checks run also leaves none. When
+   command or the checks run also leaves none. If your project does not track both plugin files and you leave
+   `release.versionCommand` unset in `.conveyor/project.json`, `conveyor.sh doctor` and `conveyor.sh release-prep`
+   warn that the release will leave your version files unchanged. The warning does not stop either command.
+   You can also read it in `release/run.log` in the cards folder. When
    the pack does not set it, a project that is not a plugin gets the line `conveyor: the pack has no
    release.versionCommand: the release changes no version file`. Then the command makes the annotated tag. When there is no change to commit, the tag is on the commit
    that the suite checked. For a plugin, it then pins the marketplace entry to the commit of that tag. It pushes

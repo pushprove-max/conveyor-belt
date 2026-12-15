@@ -12,6 +12,29 @@
 # same (relversionstop()).
 RELVF=() RELVOLD=() RELVSNAP='' RELVON=''
 declare -gA RELVHAD=() RELVPRE=()
+RELPLUGIN=.claude-plugin/plugin.json
+RELMARKET=.claude-plugin/marketplace.json
+relplugin() { # <tracked manifests in git order>
+  [ "$1" = "$RELMARKET"$'\n'"$RELPLUGIN" ]
+}
+relversionwarn() { # [<release-prep commit>], else doctor's checkout
+  local cmd files note log
+  packget release.versionCommand cmd || { echo "not checked: could not read release.versionCommand" >&2; return 0; }
+  [ -z "$cmd" ] || return 0
+  if [ -n "${1:-}" ]; then files=$(git ls-tree --name-only "$1" -- "$RELPLUGIN" "$RELMARKET")
+  else files=$(git -C "$MAIN" ls-files -- "$RELPLUGIN" "$RELMARKET"); fi \
+    || { echo "not checked: could not list the tracked plugin files" >&2; return 0; }
+  relplugin "$files" && return 0
+  note="warning: conveyor.sh release will leave your version files unchanged. To update them, set release.versionCommand in .conveyor/project.json."
+  echo "$note"
+  if [ -n "${1:-}" ]; then
+    log=$CARDS/release/run.log
+    # release-run already sends stdout to the log. Save it before p_fdis redirects stdout in its command substitution.
+    if ! p_fdis 3 "$log" 3>&1; then
+      echo "$note" >> "$log" || echo "conveyor: could not write the warning to $log" >&2
+    fi
+  fi
+}
 relversion() { # <version> <privacy terms file, or empty> <non-empty for a Claude Code plugin>
   local cmd c o rc f out hits=() ex=() lim=${CONVEYOR_TEST_RELVSEC:-120}
   RELVF=() RELVOLD=() RELVHAD=() RELVPRE=()
