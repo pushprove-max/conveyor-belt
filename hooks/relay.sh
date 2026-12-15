@@ -4,7 +4,7 @@
 unset ORCA_PROVIDER_TREE
 here=$(cd "${BASH_SOURCE[0]%/*}/../conveyor/foreman" && pwd) || exit 1
 . "$here/lib.sh"
-waiter_install "$here"
+waiter_install "$here/waiter.sh"
 relay=${0##*/}
 relay=${relay%.sh}
 sid=$1
