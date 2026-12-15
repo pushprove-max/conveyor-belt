@@ -56,6 +56,9 @@ Type `/away` to use the rules in the file that `foreman.away` names in your host
 cannot be read, nothing changes. These rules give the Foreman no new permissions. Use `/back`
 to stop using them. They also stop when you type `/auto off` or leave the terminal.
 
+You can ask about token usage, password tests or reasoning effort and refer to `stdout` and `stderr`.
+The terminal Foreman pauses if it finds credentials in a message, a belt wake, an answer or an edit.
+
 When the Foreman asks a question, the Board shows the same choices. Press a number to select an option.
 For several choices, press each number once. Press Tab to type an answer or add a note to several choices.
 Press Enter to confirm. The terminal shows the ruling ID. Escape cancels without approval.

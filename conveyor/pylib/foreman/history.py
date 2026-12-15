@@ -26,9 +26,8 @@ from . import (
 
 LIMIT = 16_777_216
 FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
-SECRET = re.compile(r"(?i)bearer\s|password|credential|api[_-]?key|token|secret|gh[pousr]_|github_pat_|\bsk-|"
-                    r"://[^/ ]+@|authorization|private[_ -]key|\breasoning\b|\bthinking\b|\b(?:stdout|stderr)\b")
-PRIVATE_OUTPUT = re.compile(files.PRIVATE.pattern + r"|authorization|\b(?:reasoning|thinking|stdout|stderr)['\"]?\s*[:=]")
+SECRET = re.compile(files.PRIVATE.pattern + r"|authorization['\"]?\s*[:=]|\bsk-[\w-]+")
+PRIVATE_OUTPUT = re.compile(SECRET.pattern + r"|\b(?:reasoning|thinking|stdout|stderr)['\"]?\s*[:=]")
 
 
 def private_output(value):
@@ -426,7 +425,7 @@ class History:
             return self.sent[key]
         value = request["edit"]
         valid = files.valid_edit(value)
-        if private_output(value) or (valid and SECRET.search(value["path"])):
+        if private_output(value):
             raise step.Pause("Remove credentials from the edit.")
         if not valid:
             return "Use path, old and new strings for one Foreman edit. Give only the file name in path."
