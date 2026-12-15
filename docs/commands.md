@@ -424,10 +424,11 @@ Cards:
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
   `control heals check.first|check.second <model> [<effort>]` sets the model of the first or second reader of
-  `heals check`: a model that the pack's `models.allowed` lists for the reviewer on claude, codex or opencode. A model
+  `heals check`. Choose a model that the pack's `models.allowed` lists for the reviewer on claude, codex, opencode or antigravity. A model
   the pack does not allow, or an effort that its CLI does not take, is refused with the reason, and nothing changes.
   An OpenCode model is checked by one OpenCode run first, as an OpenCode builder seat is, and an effort or model
-  OpenCode refuses is not saved. With no effort, the reader runs at medium, and an OpenCode model runs with no variant. `control heals check.first
+  OpenCode refuses is not saved. With no effort, Claude and Codex run at medium, OpenCode runs with no variant
+  and Antigravity uses the model's own effort. `control heals check.first
   default` takes the setting off, and the reader runs on its default model again.
   `control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets the model of a step of `heals fix` in the
   same way. The judge only reads, so it takes a model that `models.allowed` lists for the reviewer. The fixer and the
@@ -878,9 +879,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   other entry of the run stays on the list with the mark `fix` and the reason. When a landing fails, no entry of the
   run leaves the list, and the record gives the reason. The models are the ones that `control heals fix.fixer`,
   `fix.judge` and `fix.second` set, else the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`
-  ([Self-heals fix](configuration.md#self-heals-fix)), else the defaults in `control-defaults.json`,
-  at medium effort when no effort is set. Each session runs on the CLI of its model: claude, codex or
-  opencode. The fixer and the second model can change files only in their worktree, and the judge only reads. A
+  ([Self-heals fix](configuration.md#self-heals-fix)), else the defaults in `control-defaults.json`.
+  Each session runs on the CLI of its model, with the same effort rules as `heals check`.
+  The fixer and the second model can change files only in their worktree, and the judge only reads. A
   session that fails or gives no answer is started one more time. A Claude session is not started again when its
   output says a usage limit or a refused login. When the pack's model is not in a list of `models.allowed` for its
   step, the command exits 2 and names it. One run at a time, and none while a `heals check`

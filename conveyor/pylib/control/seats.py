@@ -170,7 +170,7 @@ HEALSTEPS = {"check.first": "reviewer", "check.second": "reviewer", "fix.fixer":
 def heals(c, a, args, o):
     """heals <step> <model> [effort] | heals <step> default: the model of a Self-heals step (heals.check.first or
     second, heals.fix.fixer, judge or second), a model the pack's models.allowed (o's allowed) lists for the step's
-    kind (HEALSTEPS) on Claude, Codex or OpenCode, at an effort its CLI takes (cardok()); default takes it off."""
+    kind (HEALSTEPS), at an effort its CLI takes (cardok()); default takes it off."""
     if not 2 <= len(args) <= 3 or args[0] not in HEALSTEPS or (args[1] == "default" and len(args) != 2):
         bad(a, args)
     ks = HEALSTEPS[args[0]]
@@ -185,9 +185,6 @@ def heals(c, a, args, o):
         why = cardok(al, need(o, a, "efforts")[0], f"Self-heals {args[0]} step", args[1], f, ks)
         if why:
             raise Refused(f"conveyor: {why}; nothing changed", 2)
-        g = of(okmodels(al, ks), args[1])
-        if g not in ("claude", "codex", "opencode"):
-            raise Refused(f"conveyor: {args[1]} runs on {g}, and a Self-heals step runs on claude, codex or opencode; nothing changed", 2)
         part[step] = {"model": args[1], "effort": f or None}
     if part:
         h[kind] = part

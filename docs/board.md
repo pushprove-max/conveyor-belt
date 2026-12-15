@@ -1712,7 +1712,7 @@ one control, and the value in force is the selected part.
      is **Default** with the model that the step uses when you set none. A fix step uses the pack's model if set.
      Other steps use the defaults in `control-defaults.json` or the first Claude model in force
      ([Self-heals fix](configuration.md#self-heals-fix)). The other entries are the models that the pack allows on
-     claude, codex or opencode: the reviewer's models for the two readers and the judge, which only read, and the
+     claude, codex, opencode or [Antigravity](rules.md). The menus show the reviewer's models for the two readers and the judge, which only read, and the
      builder's models for the fixer and the larger model, which change files. The effort menu shows when a model is
      picked. A change of a menu sends it at once (`conveyor.sh control heals <step> <model> [<effort>]`, or `default`,
      [Commands](commands.md)). The setup does not ask these rows.

@@ -948,9 +948,9 @@ the first Claude model in that list and uses it for the run. This leaves your se
   With a `control heals fix.*` setting, the Board gives no estimate until a run on it is done.
 
 Each step runs on the CLI of its model, at the effort that its `control heals` setting gives. With no such effort, it
-runs at medium effort, and an OpenCode model runs with no variant. The pack's `fixer` and `second` must be models that
-`models.allowed` lists for the builder, and its `judge` a model that it lists for the reviewer, on claude, codex or
-opencode. A model in the `claude` list of `models.allowed` is also taken, and runs on claude. When a model is in no such
+runs at medium effort on Claude and Codex. OpenCode runs with no variant and Antigravity uses the model's own effort.
+The pack's `fixer` and `second` must be models that `models.allowed` lists for the builder, and its `judge` a model
+that it lists for the reviewer. A model in the `claude` list of `models.allowed` is also taken, and runs on claude. When a model is in no such
 list, `heals fix` does not start and names it.
 
 A run lands the passed changes of its judge and of its second model on the branches `heals-fix/<run id>/judge` and

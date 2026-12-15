@@ -2163,7 +2163,7 @@ control() { # [action [arguments]]
           f='.cards[$v[0]][$v[1]] = {model: $v[2]} + (if $v[3] == null then {} else {effort: $v[3]} end)'; fi
       fi ;;
     # The model of a Self-heals step (heals.check.first or second, heals.fix.fixer, judge or second, healsmodel(),
-    # lib/healscheck.sh): a model the pack's models.allowed lists on Claude, Codex or OpenCode for the reviewer (a step
+    # lib/healscheck.sh): a model the pack's models.allowed lists for the reviewer (a step
     # that reads only: check.first, check.second, fix.judge) or the builder (one that changes files: fix.fixer,
     # fix.second), at an effort its CLI takes (heals() of pylib/control/seats.py, which refuses any other; an OpenCode
     # model the list holds for the step is first run once at its effort by occheck(), before the lock, as the builder
