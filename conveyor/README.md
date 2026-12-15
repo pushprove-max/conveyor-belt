@@ -3273,17 +3273,22 @@ and every process it started, and frees its slot; its record says stopped.
 one case of a test file of main, for example `claude:<model>:high codex:<model>:medium`. Each debugger is a test
 action of its own: it takes a place of the 3 that run at once, and waits as queued when there is none. Its record is
 a session's, with `action` debug, `case`, its own `cli`, `model` and `effort`, and `round`, the id of the first
-debugger of the same command. Each debugger works in a worktree of its own of the commit of main at the ask, and it
-can run commands and change files there. It can write only in the worktree, `/tmp` and `$TMPDIR`: `codex` runs in its
-`workspace-write` sandbox, and `claude` runs its commands in the Claude Code sandbox and does not start when that
-sandbox cannot start. The Claude Code sandbox lets a command in a linked worktree write the main checkout's `.git`
-folder, so the debugger's settings deny writes to that folder: a debugger cannot move a branch of main. It runs the case alone: the run list (`CONVEYOR_TEST_RERUN`) and `CONVEYOR_TEST_CASES`
+debugger of the same command. Each debugger can run commands and change files in its own detached worktree
+at the commit of main when you asked.
+
+`codex` and `claude` can write only in the worktree, `/tmp` and `$TMPDIR`. Codex uses its `workspace-write` sandbox.
+Claude runs commands in the Claude Code sandbox and cannot start without it. Conveyor denies Claude writes to
+the main checkout's `.git` folder because the sandbox normally allows them in a linked worktree.
+`antigravity` and `opencode` use the builder sandbox. It protects the main checkout and other cards but allows
+writes outside the worktree and temporary folders.
+
+Each debugger runs the case alone. The run list (`CONVEYOR_TEST_RERUN`) and `CONVEYOR_TEST_CASES`
 name only that case, and `test.fileCommand` (or Conveyor's own runner when the pack sets none) runs it. Its brief asks for the root
 cause with evidence, the smallest fix that keeps every check, the fault (test or engine), and 10 runs in a row after
 the fix. It asks for a report of at most 80 lines with the headings Cause, Evidence, Fault, Runs and Fix, in that
 order. The report is `<id>.txt`. `<id>.diff` is the diff of the worktree against that commit, kept before the
 worktree is removed. When the diff cannot be written, the debugger ends `failed`, and its worktree stays. A debugger
-runs for 45 minutes at most. A debugger runs on `claude` or `codex`. The command refuses (exit 2) a 4th debugger, a
+runs for 45 minutes at most. The command refuses (exit 2) a 4th debugger, a
 case the file does not have by its whole name, a path that is not a test file of main, an effort
 that the CLI does not take, and a CLI that this host does not have. Then it starts nothing. It prints the id of each
 debugger, one on a line. A case name in fixture text, such as a heredoc or a quoted string, is not a case of the

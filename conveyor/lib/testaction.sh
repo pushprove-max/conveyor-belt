@@ -636,7 +636,8 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
   printf '%s\n' "$out"
 }
 # One action's session, in the background: its record written first (running, pid this process), its CLI run under
-# TESTACTION_TIMEOUT (a debugger's, lib/testdebug.sh: TADEBUGLIMIT, with tools that run commands and write in its worktree alone: tadebugbox()) with its text going to <id>.txt as it comes, and its record written last with how it ended.
+# TESTACTION_TIMEOUT (TADEBUGLIMIT for a debugger) with its text going to <id>.txt as it comes, and its record
+# written last with how it ended. Antigravity and OpenCode debuggers use buildersandbox().
 # A TERM (tastop()) ends the session: its CLI's process group is told to end, and killed 10 s later if it has not.
 tarun() { # <the record> <worktree> <prompt>
   local r=$1 wt=$2 f tp='' tx txp stopped='' rc=0 t0=$EPOCHSECONDS state v=null why=null hv='{}' k acct cli model effort id me=$BASHPID px='' keep='' how lim=$TESTACTION_TIMEOUT tools=Read,Grep,Glob pm=default sb=read-only box=() bx
@@ -652,6 +653,16 @@ tarun() { # <the record> <worktree> <prompt>
   exec {tx}> >(tee -a "$f.events" | jq --unbuffered -Rrj "$TATEXT" >> "$f.txt"); txp=$!
   ( unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; export PATH=$CARDS/testactions/bin:$PATH
     [ -z "$px" ] || export PROXY_NOW=1
+    if [[ $how == debug && $cli == @(antigravity|opencode) ]]; then
+      cd "$wt" && buildersandbox "$wt" debug && mkdir -p "$wt.briefs" && cardsettings "$wt.settings" || exit 1
+      export CLAUDE_PROJECT_DIR=$wt CONVEYOR_BRIEFS=$wt.briefs
+      if [ "$cli" = opencode ]; then
+        ocready "$wt" >&2 && ocexec "$wt" "$lim" "$model" "$effort"
+      else
+        agyready "$wt" >&2 && agyexec "$lim" "$model" "$effort" --dangerously-skip-permissions
+      fi
+      exit 1
+    fi
     case $cli in
       claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
         cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$pm" \
@@ -674,6 +685,9 @@ tarun() { # <the record> <worktree> <prompt>
   [ -z "$stopped" ] && [ -z "$px" ] && loginfallback "$rc" "$cli" "$f.events" "$f.err" || break
   px=1
   done
+  if [[ $how == debug && $cli == @(antigravity|opencode) ]]; then
+    rm -rf "$wt.briefs" "$wt.settings" "$wt.trailers" "$wt.guardfail" "$wt.refusals" "$wt.opencode.json" "$wt.ochome"
+  fi
   if [ -n "$stopped" ]; then state=stopped
   elif [ $rc = 124 ] || { [ $rc = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"
   elif [ $rc = 0 ]; then state=done

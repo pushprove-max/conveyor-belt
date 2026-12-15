@@ -2,8 +2,8 @@
 // The Tests panel's debug runs: Debug a case and the Debug run box. Part of panels/tests.js, which asks for it by name
 // (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
 // Debug, on each case of a line of an opened file's Failures (and on each of its flaky cases), opens the "Debug a case"
-// box under that list: 1 to TADEBUGMAX debugger rows (the snapshot's testActions.debug), each a CLI (those of the host's CLIs a debugger runs on: claude and codex,
-// the engine's sessions that may write), a model (the CLI's own models with the pack's for it, as the Tests model's
+// box under that list: 1 to TADEBUGMAX debugger rows (the snapshot's testActions.debug), each a CLI on the host,
+// a model (the CLI's own models with the pack's for it, as the Tests model's
 // list, or one typed when it lists none) and an effort (the CLI's), the first row the Tests model's when it runs on one
 // of them, then the run's limits in two lines; "Start <n> debuggers" sends POST control {action: testaction, args: [debug, file, case, <cli>:<model>:<effort>...]}
 // (`conveyor.sh testaction debug`), Cancel closes it.
@@ -24,7 +24,6 @@
   // What this part uses of panels/tests.js and its parts, set when tests.js asks for the part (DASH_APP.part, at the end).
   let S, list, obj, num, button, field, say, send, CAME, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
     ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw;
-  const CLIS = ['claude', 'codex'];  // the CLIs a debugger runs on (tadebug(), conveyor/lib/testdebug.sh)
   // The limits of a debug run, as the engine's start command reads them (the snapshot's testActions.debug: TADEBUGMAX
   // debuggers of one Start, TADEBUGLIMIT seconds each, TAMAX test actions at once); null for one the snapshot lacks.
   const limits = () => obj(ta().debug) || {};
@@ -37,7 +36,7 @@
 
   // ---- Debug a case ----
   const clis = () => obj(S.d.clis) || {};
-  const installed = () => CLIS.filter((c) => obj(clis()[c]));
+  const installed = () => Object.keys(clis()).filter((c) => obj(clis()[c]));
   const strs = (xs) => list(xs).filter((x) => typeof x === 'string' && x);
   const modelsOf = (cli) => window.CT_SHELL.roleModels(ta(), cli, obj(clis()[cli]));
   const effortsOf = (cli) => (obj(clis()[cli]) ? strs(clis()[cli].efforts) : []);
@@ -54,7 +53,7 @@
       draw();
     });
     b.dataset.case = c;
-    if (!installed().length) { b.disabled = true; b.title = 'A debugger runs on claude or codex, and the build machine has neither.'; }
+    if (!installed().length) { b.disabled = true; b.title = 'The build machine has no CLI for a debugger.'; }
     return b;
   }
   function pick(act, label, opts, value, fn) {

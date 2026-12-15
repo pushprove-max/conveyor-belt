@@ -656,6 +656,7 @@ BUILDNOTOOLS=Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteT
 CLAUDENOTOOLS=Task,Bash,TaskOutput,TaskStop,KillShell,Edit,MultiEdit,Write,Read,Glob,Grep,LS,NotebookRead,WebFetch,WebSearch,TodoWrite,ExitPlanMode,EnterPlanMode,AskUserQuestion,Skill,SlashCommand,ToolSearch,LSP,EnterWorktree,ExitWorktree,TaskCreate,TaskGet,TaskList,TaskUpdate,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool,WaitForMcpServers,EndConversation,DesignSync,ReportFindings,PowerShell,Config,$BUILDNOTOOLS
 sq() { local q="'"; printf "'%s'" "${1//$q/$q\\$q$q}"; } # <word>: it single-quoted for a shell
 . "$HERE/lib/buildersandbox.sh" || exit 1
+. "$HERE/lib/ocexec.sh" || exit 1
 builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: claude, opencode, codex or antigravity> [Claude or OpenCode session id, Codex thread or agy conversation to resume]
   local h a=() j=(--json)
   cd "$1" && mkdir -p "$1.briefs" || exit 1; ! h=$(sgbindir) || export PATH="$h:$PATH" # PATH: the plugin's bin/ when ast-grep is installed (bin/ast-grep runs: sgbindir(), lib/agy.sh), for each CLI, so the session runs `ast-grep` by name: a card session loads no plugin, so its CLI puts no bin/ there
@@ -674,9 +675,8 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec "${j[@]}" "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
-    opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1 XDG_CONFIG_HOME=$1.ochome OPENCODE_DISABLE_CLAUDE_CODE=1; unset OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT OPENCODE_PERMISSION; a=(--standalone --archived); [ -z "${7:-}" ] || a+=(--session "$7") # the session it resumes (session1())
-      clifallback opencode "$3" 2> "$1.err" || exit 1
-      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "$(ocmodel "$3" "$4")" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
+    opencode) clifallback opencode "$3" 2> "$1.err" || exit 1
+      ocexec "$1" "$BUILD_TIMEOUT" "$3" "$4" "${7:-}" <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2${SERENA_SAY-}" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
     *) proxyenv && acctrun "$5" || exit 1; claudeargs "$1.settings"; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_ARGS: claudeargs(), lib/control.sh; the cap, above; BUILDLEAN: session1()
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \

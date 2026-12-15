@@ -375,7 +375,7 @@ MAX_TEST_LIST_BODY = TEST_FILES_MAX * MAX_CONTROL_BODY
 TEST_FILE = re.compile(r'[A-Za-z0-9._@+][A-Za-z0-9._@+/-]{0,299}')
 # A debugger of a debug run, as `conveyor.sh testaction debug` takes it (and checks again): a CLI that writes, a model, an effort.
 # (MODEL and EFFORTS come from the base part, run in this namespace: globals() names them where a linter reads this file alone.)
-DEBUGGER = re.compile('(claude|codex):(' + globals()['MODEL'].pattern + '):(' + '|'.join(sorted(globals()['EFFORTS'])) + ')')
+DEBUGGER = re.compile('(' + '|'.join(sorted(globals()['SEAT_CLIS'])) + '):(' + globals()['MODEL'].pattern + '):(' + '|'.join(sorted(globals()['EFFORTS'])) + ')')
 # A browser's time zone, as its IANA name (America/New_York, Etc/GMT+5), as `conveyor.sh testaction explain --time` takes it.
 ZONE = re.compile(r'(?=.{1,64}$)[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*')
 # A price as typed, one word: `conveyor.sh prices set` checks it is $ per million tokens and says why it is not, so the

@@ -4,8 +4,8 @@
 # as a judge is (taask(), taqueue()): each takes a place of the TAMAX running test actions. Each record
 # ($TESTACTS/<id>.json) is a session's (lib/testaction.sh) with action "debug", case, its own cli, model and effort,
 # limit TADEBUGLIMIT (the seconds its session may run) and round (the id of the first debugger of the same ask). Each
-# works in a detached worktree of its own of commit, main at the ask ($CARDS/testactions/<id>), which it may write, and
-# nothing out of it but the temp folders (tadebugstart(), tadebugbox()), and runs the case alone through the run list (<worktree>.rerun, `fail<TAB><file><TAB><case>`, read
+# works in its own writable detached worktree of main at the ask ($CARDS/testactions/<id>). tarun() selects the
+# sandbox for each CLI. The debugger runs the case alone through the run list (<worktree>.rerun, `fail<TAB><file><TAB><case>`, read
 # by the pack's test.fileCommand or by Conveyor's own runner, lib/filerun.sh; and CONVEYOR_TEST_CASES,
 # `<file><TAB><case>`, which a runner that runs a card's named cases reads) with <worktree>.run, which its brief
 # (TADEBUG) names. Its report is <id>.txt; <id>.diff is its worktree's diff against commit, kept before the worktree
@@ -13,8 +13,8 @@
 # A debugger past TADEBUGMAX, a path that is no test file of main, a case the file does not define at that commit by its
 # whole name (of a case a template builds, one of the names its loops build: casetemplates(); a name that fits a
 # template whose loops do not write its values is refused, naming the template's line), or a file whose
-# cases cannot be read (casenames(), lib/speedproof.sh), or a debugger that names no CLI a writable session runs on (claude or codex: the
-# OpenCode agent of a test action reads only, ocrun()), an effort that CLI does not take (EFFORTS) or a CLI this host
+# cases cannot be read (casenames(), lib/speedproof.sh), or a debugger that names a CLI outside CLINAMES,
+# an effort that CLI does not take (EFFORTS) or a CLI this host
 # does not have (seatready()) is refused (exit 2) before any record is written: nothing starts. Sourced by
 # commands/testaction.sh, whose queue (tastart()) starts a debugger.
 TADEBUGMAX=3 TADEBUGLIMIT=2700
@@ -86,7 +86,7 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
     echo "conveyor: $f has no case \"$c\" on $BRANCH; no session started" >&2; return 2
   fi
   for s; do
-    tamodel debugger 'claude codex' "$s" || return
+    tamodel debugger "$CLINAMES" "$s" || return
     rs+=("$(jq -cn --arg c "$cli" --arg m "$model" --arg e "$effort" '{cli: $c, model: $m, effort: $e}')")
   done
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
