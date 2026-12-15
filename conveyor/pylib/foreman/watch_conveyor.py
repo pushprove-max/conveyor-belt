@@ -90,6 +90,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 
 from ..snapshot.acts import Bad, lines, values
 from ..snapshot.facts import old_after, readtext, snapold
@@ -244,6 +245,16 @@ def ended():
     return pid != "" and not alive(pid)
 
 
+@contextmanager
+def defer_stop():
+    """The waiter can send TERM as soon as the wake appears. Finish saving its keys first."""
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
 class Poll:
     """One poll of every record: run() is 0 when a wake was put in pending, 2 when one was due but the session's
     process has ended, else 1."""
@@ -307,14 +318,15 @@ class Poll:
         held = [_landed(x) for x in self.cur if f(x, 2) == "held landing" and f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
         rows = [x for x in rows + heldtext(held) if x != ""]
         lt = self.reminders(rows) if late else []
-        if not common.pending_put(wake(rows) + "".join(x + "\n" for x in lt)):
-            return 1
-        self.lates += lt
-        try:
-            with open(R.SEEN, "a", encoding="utf-8", errors="surrogateescape") as fh:
-                fh.write("".join(f"{f(x, 0)}/{f(x, 1)}\n" for x in rows))
-        except OSError:
-            return 1
+        with defer_stop():
+            if not common.pending_put(wake(rows) + "".join(x + "\n" for x in lt)):
+                return 1
+            self.lates += lt
+            try:
+                with open(R.SEEN, "a", encoding="utf-8", errors="surrogateescape") as fh:
+                    fh.write("".join(f"{f(x, 0)}/{f(x, 1)}\n" for x in rows))
+            except OSError:
+                return 1
         self.sent += rows
         return 0
 
@@ -451,14 +463,14 @@ class Poll:
         s = common_wake.lines_of(R.SEEN)
         new = [x for x in self.cur if f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
         # A new wake also names each blocked card an earlier wake holds that no session has got (reminders()).
-        if new:
-            if ended():
-                return 2
-            late = self.reminders(new)
-            if not common.pending_put(wake(new) + "".join(x + "\n" for x in late)):
+        if new and ended():
+            return 2
+        late = self.reminders(new) if new else []
+        with defer_stop():
+            if new and not common.pending_put(wake(new) + "".join(x + "\n" for x in late)):
                 return 1
-        if not write(R.SEEN, "".join(f"{f(x, 0)}/{f(x, 1)}\n" for x in self.cur if f(x, 1) != "")):
-            return 1
+            if not write(R.SEEN, "".join(f"{f(x, 0)}/{f(x, 1)}\n" for x in self.cur if f(x, 1) != "")):
+                return 1
         if not (write(R.HELDF, "".join(x + "\n" for x in self.hnew)) if self.hnew else (rm(R.HELDF) or True)):
             return 1
         if not all(donesave(repo) for repo, _ in R.RECS):

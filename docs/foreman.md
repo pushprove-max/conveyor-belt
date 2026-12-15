@@ -572,6 +572,7 @@ seconds again:
   ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)).
 - A project is idle, with nothing on the belt and nothing to pick, on two polls in a row: the wake says "Conveyor is
   idle". If cards or issues wait for you to release them, the idle line gives their total.
+  A watcher restart alone does not repeat an idle wake or a wake for the same held cards.
   When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
   end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A blocked card or
   a change that waits for your yes, found in the same poll, does not wait for this read: its wake comes first. A project that is
