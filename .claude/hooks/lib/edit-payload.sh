@@ -105,9 +105,7 @@ hook_edit_triples() {
 # THE SIZE SHAPE. A content guard asks what TEXT a call writes; a size
 # guard asks what the call does to a file's LENGTH, and neither the pairs nor
 # the triples can answer that: a Write states the whole file, while an insertion
-# whose old text is empty looks identical to it in both. file-size-cop.sh kept a
-# private jq over `.tool_input.edits` for exactly this, and a second definition
-# is how eleven guards went blind to MultiEdit for a month. One record per path:
+# whose old text is empty looks identical to it in both. One record per path:
 #
 #   <path base64>\twrite\t<lines the file will have>
 #   <path base64>\tedit\t<net lines this call adds to the file on disk>

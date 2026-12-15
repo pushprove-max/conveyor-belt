@@ -1,7 +1,5 @@
 .claude/dashboard/panels/bench.js
 .claude/hooks/bash-guardrails.sh
-.claude/hooks/new-test-file-guard.sh	loadTypeScript
-.claude/hooks/new-test-file-guard.sh	main
 conveyor/bench/swe.sh
 conveyor/commands/release-prep.sh	release
 conveyor/lib/claim.sh	settle

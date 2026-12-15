@@ -26,7 +26,7 @@ Instead: git checkout .claude/hooks/lib/strip-quoted.sh, then run the command ag
 . "${BASH_SOURCE[0]%/*}/../../conveyor/lib/portable.sh" 2>/dev/null
 type p_realpath >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/lib/portable.sh, so it cannot judge a path. Restore it (git checkout conveyor/lib/portable.sh) and retry.
 Instead: git checkout conveyor/lib/portable.sh, then run the command again." >&2; exit 2; }
-# split_search_segments, seg_words, load_words and shq, shared with mac-test-refusal.sh. Without them no segment is read.
+# split_search_segments, seg_words, load_words and shq. Without them no segment is read.
 . "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" 2>/dev/null
 type load_words >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load .claude/hooks/lib/shell-words.sh, so it cannot screen this command. Restore it (git checkout .claude/hooks/lib/shell-words.sh) and retry.
 Instead: git checkout .claude/hooks/lib/shell-words.sh, then run the command again." >&2; exit 2; }

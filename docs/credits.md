@@ -38,8 +38,8 @@ Conveyor features are built on these works, which Conveyor does not copy:
 - The npm packages, from `package.json`:
   - [`jsdom`](https://github.com/jsdom/jsdom) by the jsdom contributors, MIT licence, renders the Board's page in its
     view tests.
-  - [`typescript`](https://github.com/microsoft/TypeScript) by Microsoft, Apache-2.0 licence: its parser reads test
-    files for the new-test-file hook (`.claude/hooks/new-test-file-guard.sh`).
+  - [`typescript`](https://github.com/microsoft/TypeScript) by Microsoft, Apache-2.0 licence, compiles
+    `hooks/units.tsx` for the tests.
   - [`eslint`](https://github.com/eslint/eslint) by the ESLint contributors, MIT licence, checks the Board's
     JavaScript in the lint step (`.conveyor/lint-js.sh`).
   - [`@eslint/js`](https://github.com/eslint/eslint/tree/main/packages/js) by the ESLint contributors, MIT licence,
