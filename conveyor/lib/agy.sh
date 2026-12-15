@@ -184,7 +184,7 @@ agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <e
   serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
   # Told of the file of the staged change only when the message does not hold it whole (judgediffsay(), lib/judgerun.sh).
   p=$2$SERENA_SAY; [ -z "${JUDGEINLINE:-}" ] || p+=$'\n\n'"$(agysay)."; p+=$(judgediffsay "$1" "$(agysay)")
-  (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec))
+  (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$(rulesfirst "$1" "$p" "$3")" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec))
   [ ! -s "$1.rv/refused" ] || refused=$(<"$1.rv/refused")
   rm -rf "$1.rv"
   # A card's judge call (review, fix or build) keeps its conversation for tidy() to clean; a replay's or sort's

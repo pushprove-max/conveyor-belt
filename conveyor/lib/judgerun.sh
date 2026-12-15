@@ -60,12 +60,12 @@ judgeclaude() { # <worktree> <instructions> <the brief and the findings>
   cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
     && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$model" --effort "$effort" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
       --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${js[@]}" \
-      <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
+      <<<"$(rulesfirst "$1" "$p" "$3")" > "$1.judge.events" 2> "$1.judge.err"
 }
 judgeoc() { # <worktree> <instructions> <the brief and the findings>
   judgediff "$1" || return 1
   judgeact "$1" "${CALLACT:-the judge reads the findings}"
-  ocrun "$1" "$model" "$effort" <<<"$2$(judgediffsay "$1" "You have no shell")"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
+  ocrun "$1" "$model" "$effort" <<<"$(rulesfirst "$1" "$2$(judgediffsay "$1" "You have no shell")" "$3")" > "$1.judge.events" 2> "$1.judge.err"
 }
 judgecodex() { # <worktree> <instructions> <the brief and the findings>
   local m t
@@ -78,7 +78,8 @@ judgecodex() { # <worktree> <instructions> <the brief and the findings>
   # The answer file (-o) by its real path, as a review's is (codexreview(), lib/review.sh): Codex refuses a symlink in it.
   cd "$1" && codexargs && serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" codex && reviewbin && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
     && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$m" \
-      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$(p_realpath "$1.judge")" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
+      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$(p_realpath "$1.judge")" - \
+      <<<"$(rulesfirst "$1" "$2$SERENA_SAY" "$3")" > "$1.judge.events" 2> "$1.judge.err"
 }
 # The section the review right after the card's test run before its first review (pretest(), lib/cardland.sh: pretold)
 # reads after the trailers and D<n> lines, never part of what a reused review compares (cardreview()'s cseen, lib/card.sh):
