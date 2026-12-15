@@ -220,6 +220,8 @@
     "parts/plan-*.js": ".conveyor/rules/board-plan.md",
     "parts/ct-shell*.js": ".conveyor/rules/board-plan.md",
     "conveyor/foreman/filing-*.sh": ".conveyor/rules/guards.md",
+    "conveyor/pylib/foreman/filing*.py": ".conveyor/rules/guards.md",
+    "conveyor/pylib/foreman/common_filing.py": ".conveyor/rules/guards.md",
     "conveyor/foreman/stop.sh": ".conveyor/rules/foreman-process.md",
     "conveyor/foreman/watch-*.sh": ".conveyor/rules/foreman-process.md",
     "conveyor/foreman/waiter.sh": ".conveyor/rules/foreman-process.md",

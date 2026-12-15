@@ -324,6 +324,21 @@ t_foremanprocessrules() {
   [ "$RC" = 0 ] || fail "Foreman card rules: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: only the filing shims got guard rules, leaving Python gate edits with records rules alone.
+t_filingguardrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the filing area rules"
+  fx_in 'for file in filing.py filing_plan.py filing_heredoc.py common_filing.py; do
+    rules=$(cardrules "{\"title\":\"conveyor/pylib/foreman/$file\"}") || exit 1
+    for rule in guards records-state; do
+      expected=$(cat "$MAIN/.conveyor/rules/$rule.md") && [ -n "$expected" ] &&
+        [[ $rules == *"$expected"* ]] || { echo "$file did not receive $rule"; exit 1; }
+    done
+  done'
+  [ "$RC" = 0 ] || fail "filing card rules: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: Plan controls and shell navigation got no comparison guidance in a card's rules.
 t_plancontrolrules() {
   setup '[]'
