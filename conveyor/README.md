@@ -1885,7 +1885,12 @@ file, so its CPU seconds are not start-up. When the run is not used, fails or gi
 the pack's `test.splitAllowance` (default 1). The reason of a refused split says which: the file the allowance was
 measured on, or the pack's value and why. It measures only when the sum is over the old file's median.
 
-A project whose test command prints no `TESTRUN sec` lines records no test times. The plugin ships a helper for it, `conveyor/tools/testtime.sh <file> -- <command>...`: it runs the command
+When `test.fileCommand` runs a file outside a worker pool, Conveyor uses the times in the test log. For files
+run side by side, it also reads the command's output. If neither gives CPU seconds for a whole file, Conveyor
+measures clock and CPU seconds itself. It skips this measurement for runs of selected cases. Optimize can then
+compare the whole file with its run on main.
+
+For a suite command that prints no times, use `conveyor/tools/testtime.sh <file> -- <command>...`. It runs the command
 once, then prints the file's `TESTRUN sec` line, with its clock seconds and its CPU seconds (the user plus system time
 of all the command started); the command's output and exit code stay its own. A test script that runs the test files
 one by one, writing `== <file>` and `-- ok|FAIL <file>` lines to its log in `CONVEYOR_TEST_LOG`, copies the helper
