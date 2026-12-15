@@ -915,16 +915,16 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
       # --json: its events go to err, the usage of each turn among them (codexread.jq), for a caller that records the call (pickcall()).
       (cd "$d" && codexargs && codexsb read-only sandbox && exec timeout --kill-after=10 "$2" codex exec --json --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$3\"" \
         -c 'web_search="disabled"' "${js[@]}" -o "$d/answer" - <<<"$p" > "$d/err" 2>&1 8>&- 9>&-); rc=$? ;;
-    opencode) (REVIEW_TIMEOUT=$2 ocrun "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
+    opencode) (REVIEW_TIMEOUT=$2 ocrun "$d" "$model" "$3" <<<"$p" > "$d/events" 2> "$d/err" 8>&- 9>&-); rc=$?
       [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;
     # agy reads only, in the scratch folder (agyready readonly, lib/agy.sh).
     antigravity) s=$(agyready "$d" readonly) || { echo "$s"; return 1; }
-      (REVIEW_TIMEOUT=$2 agyro "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
+      (REVIEW_TIMEOUT=$2 agyro "$d" "$model" "$3" <<<"$p" > "$d/events" 2> "$d/err" 8>&- 9>&-); rc=$?
       [ $rc != 0 ] || jq -Rrn "$AGYANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;
     *) rc=1 ;;
   esac
   # Its login failed and the proxy is the builder's fallback: asked again at once through the proxy.
-  a=$d/answer; [ "$agent" != claude ] || a=$d/raw
+  case $agent in claude) a=$d/raw ;; opencode|antigravity) a=$d/events ;; *) a=$d/answer ;; esac
   ! loginfallback "$rc" "$agent" "$a" "$d/err" || { PROXY_NOW=1 askmodel "$@"; return; }
   [ "$agent" = claude ] || return $rc
   # Claude's JSON answer: its result is the answer (asked with a schema, its structured_output, as JSON, when it has one). One that is

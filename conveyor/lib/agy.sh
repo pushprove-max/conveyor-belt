@@ -53,6 +53,7 @@ agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin
   local m e=() mo=() t=$1; m=$(jq -Rsc '{event: "user", message: {content: sub("\n$"; "")}}') || exit 1
   [ -z "$2" ] || mo=(--model "$2"); [ -z "${3:-}" ] || e=(--effort "$3")
   shift $(($# < 3 ? $# : 3))
+  clifallback antigravity || exit 1
   unset CONVEYOR_AGY_FORM
   local flag
   for flag in "$@"; do [ "$flag" != --json-schema ] || export CONVEYOR_AGY_FORM=1; done
@@ -149,6 +150,7 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.events" 2>/dev/null | tail -n 1)
   jq -e 'objects | has("ok")' <<<"$f" >/dev/null 2>&1 \
     || f=$(jq -cn --arg m "$4" --arg e "$5" --argjson s "$sec" '{model: $m, effort: $e, sec: $s, unread: "the review output could not be read", ok: false}')
+  f=$(routed "$f" antigravity)
   if [ $rc = 0 ] && [ "$(jq -r .ok <<<"$f")" = true ] && jq -Rrn "$AGYANSWER" "$1.events" > "$1.review.new" 2>/dev/null && [ -s "$1.review.new" ] && mv -f "$1.review.new" "$1.review"; then
     jq -e 'has("tokens")' <<<"$f" >/dev/null && jq -c 'del(.ok)' <<<"$f" && return 0
     # One that reported no token usage, or failed (below), keeps its events and err as a failed OpenCode review's are (reviewkeep()).
@@ -158,8 +160,10 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
     jq -Rrn "$AGYANSWER" "$1.events" > "$1.review.new" 2>/dev/null
     [ "$(verdict "$1.review.new")" != none ] || no=2; fi
   # A review that never began its work, and wrote no verdict (no: 2), says why (nostart()).
-  [ "$no" != 2 ] || ! nostart "$rc" "$f" "$1.events" "$1.err" antigravity "$4" reviewer "" "$1" \
-    || { signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f"); }
+  if [ "$no" = 2 ] && nostart "$rc" "$f" "$1.events" "$1.err" antigravity "$4" reviewer "" "$1"; then
+    if proxyfallback antigravity; then retryreview antigravityreview "$kn" "$sec" "$@"; return; fi
+    signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
+  fi
   jq -c '{step: "review"} + del(.ok)' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s$refused"; return "${no:-1}"

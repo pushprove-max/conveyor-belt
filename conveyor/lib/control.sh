@@ -983,16 +983,72 @@ except urllib.error.HTTPError as e:
     print("fails (HTTP %d%s)" % (e.code, ": " + plain(msg) if msg else ""))
 except Exception as e: print("fails (%s)" % plain(getattr(e, "reason", e)))' "$1" "$2" 2>/dev/null || echo "fails (no answer)"
 }
+# A host proxy takes precedence over the CLI's direct API key. Never send that key to a proxy.
+cliproxy() { # <antigravity|opencode>
+  local p='' k=${HOST%/*}/keys/$1.key
+  if [ -f "$HOST" ]; then
+    p=$(jq -c --arg c "$1" '.[$c + "Proxy"] // empty' "$HOST") || return 1
+  fi
+  if [ -n "$p" ]; then
+    jq -c 'select(.kind != "subscription") | if .kind == "api" and .keyFile == null then .keyFile = $k else . end' --arg k "$k" <<<"$p"
+  elif [ -f "$k" ]; then
+    jq -cn --arg k "$k" '{kind:"api", keyFile:$k}'
+  fi
+}
+# Apply the selected route in the process that will exec the CLI.
+clifallback() { # <antigravity|opencode> [opencode:provider/model]
+  [ -n "${PROXY_NOW:-}" ] || [ "$(proxyroute "$1")" = proxy ] || return 0
+  local p b provider KEY_V KEY_FROM
+  p=$(cliproxy "$1") && [ -n "$p" ] || { echo "no $1 fallback route" >&2; return 1; }
+  b=$(jq -er 'if .kind == "api" and .baseUrl == null then ""
+    elif .kind == "proxy" or (has("kind") | not) then .baseUrl | strings | select(test("^https?://[^/\\s@]+(/[^\\s]*)?$"))
+    else empty end' <<<"$p") || { echo "check ${1}Proxy kind and baseUrl in $HOST" >&2; return 1; }
+  routekey "$p"
+  if [ -z "$KEY_V" ]; then
+    [ -n "$b" ] && jq -e 'has("keyFile") or has("keyEnv") | not' <<<"$p" >/dev/null || { echo "$KEY_FROM" >&2; return 1; }
+    KEY_V=$NOKEY
+  fi
+  if [ "$1" = antigravity ]; then
+    export GEMINI_API_KEY=$KEY_V
+    unset GOOGLE_GEMINI_BASE_URL
+    [ -z "$b" ] || export GOOGLE_GEMINI_BASE_URL=$b
+    AGYSETTINGS=$(jq -c '.modelProvider = "gemini"' <<<"$AGYSETTINGS") || return 1
+  else
+    provider=${2#opencode:}
+    export OPENCODE_API_KEY=$KEY_V
+    [ -n "${OPENCODE_CONFIG_CONTENT:-}" ] || OPENCODE_CONFIG_CONTENT='{}'
+    OPENCODE_CONFIG_CONTENT=$(jq -c --arg p "${provider%%/*}" --arg b "$b" '
+      .provider[$p].options.apiKey = "{env:OPENCODE_API_KEY}"
+      | if $b == "" then . else .provider[$p].options.baseURL = $b end' <<<"$OPENCODE_CONFIG_CONTENT") || return 1
+    export OPENCODE_CONFIG_CONTENT
+  fi
+}
 # The route set for the role a session started now runs as (PROXY_ROLE: builder, the default, or reviewer) on <cli>
-# (claude, the default, or codex): subscription, fallback or proxy; nothing when no proxy is set for that CLI.
-proxyrole() { # [claude|codex]
-  local p; if [ "${1:-claude}" = codex ]; then p=$(codexproxyset); else p=$(claudeproxy); fi; [ -n "$p" ] || return 0
-  jq -r --arg r "${PROXY_ROLE:-builder}" '(.roles // {})[$r] | if IN("subscription", "fallback") then . else "proxy" end' <<<"$p"
+# (claude by default): subscription, fallback or proxy; nothing when no proxy is set for that CLI.
+proxyrole() { # [cli]
+  local p default=proxy
+  if [[ ${1:-} == @(antigravity|opencode) ]]; then
+    p=$(cliproxy "$1") || return 1
+    default=fallback
+  elif [ "${1:-claude}" = codex ]; then p=$(codexproxyset)
+  else p=$(claudeproxy)
+  fi
+  [ -n "$p" ] || return 0
+  jq -r --arg r "${PROXY_ROLE:-builder}" --arg d "$default" '
+    (.roles // {})[$r] | if . == null then $d elif IN("subscription", "fallback") then . else "proxy" end' <<<"$p"
 }
 # The route a session started now takes: proxy, subscription (a fallback proxy not in use yet, or a role set to the
 # subscription), or nothing when no proxy is set. PROXY_NOW set: this try is the one through the fallback proxy.
-# pylib.control works it out (route() of pylib/control/routes.py), given the pack's models.claudeProxy.
-proxyroute() { # [claude|codex]
+# pylib/control/routes.py resolves Claude and Codex routes.
+proxyroute() { # [cli]
+  if [[ ${1:-} == @(antigravity|opencode) ]]; then
+    case $(proxyrole "$1") in
+      fallback) if [ -n "${PROXY_NOW:-}" ]; then echo proxy; else echo subscription; fi ;;
+      subscription) echo subscription ;;
+      proxy) echo proxy ;;
+    esac
+    return
+  fi
   local m=''; [ "${1:-claude}" = codex ] || packget models.claudeProxy m 2>/dev/null || m=''
   routepy "${1:-claude}" "$m"
 }

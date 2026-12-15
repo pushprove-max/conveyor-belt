@@ -322,7 +322,28 @@ When the pack already has a size entry, setup writes no new entry and changes no
 
 Setup asks these questions again on each run until the pack has a `lint` field.
 
-Setup also looks for a second route for the CLI of each role, the builder and the reviewer, when that CLI has no route
+For Antigravity and OpenCode, set a second route by hand. By default, if the CLI cannot sign in before work starts,
+Conveyor tries the call once more on that route.
+
+- For direct API access, put the key on the first line of `~/.config/conveyor/keys/antigravity.key` or
+  `~/.config/conveyor/keys/opencode.key`. You must own the file. Set its mode to `600` with `chmod`.
+  Conveyor sets `modelProvider` to `gemini` and supplies `GEMINI_API_KEY` for the Antigravity retry.
+  For OpenCode, use a key for the provider in the model name. Conveyor supplies it through `OPENCODE_API_KEY`.
+- For a proxy, add the entry for your CLI to `~/.config/conveyor/host.json`. The proxy must accept requests
+  for Gemini or for the selected OpenCode provider. A proxy takes precedence over the direct key file.
+  If it needs a key, add `keyFile` with the path of its own mode 600 file inside the proxy entry.
+
+```json
+{
+  "antigravityProxy": {"kind": "proxy", "baseUrl": "http://localhost:4141"},
+  "opencodeProxy": {"kind": "proxy", "baseUrl": "http://localhost:4242"}
+}
+```
+
+To use the proxy from the first call, add `"roles": {"builder": "proxy", "reviewer": "proxy"}` inside the
+CLI's proxy entry. Set a role to `subscription` to use only the login. If you omit a role, it uses `fallback`.
+
+For Claude and Codex, setup looks for a second route for the CLI of each role, the builder and the reviewer, when that CLI has no route
 in the host file. Before you have a pack, setup uses the first [model in force](configuration.md#models) for each role.
 For Codex, it looks only when Codex is installed. A second route is one of these:
 

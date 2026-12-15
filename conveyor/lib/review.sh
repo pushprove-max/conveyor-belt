@@ -210,6 +210,14 @@ retrysec() { # <worktree> <sec> <exit> <line>
   [ "$3" != 0 ] || { plussec "$2" "$4"; return; }
   [ -s "$1.spent" ] && x=$(plussec "$2" "$(<"$1.spent")") && printf '%s\n' "$x" > "$1.spent"; printf '%s\n' "$4"
 }
+retryreview() { # <review function> <kept note> <seconds> <review arguments ...>
+  local fn=$1 s sec=$3 f rc
+  if [ "$fn" = codexreview ]; then s=$(nostartsaid "$2" "$4"); else s=$(nostartkept "$2"); fi
+  shift 3
+  f=$(PROXY_NOW=1 "$fn" "$@"); rc=$?; f=$(retrysec "$1" "$sec" "$rc" "$f")
+  [ $rc != 0 ] || { printf '%s\n' "$f"; return 0; }
+  bothsaid "$s" "$f"; return $rc
+}
 codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex review, ending as review() says
   local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o
   o=$(p_realpath "$1.review.new"); rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only # o: the answer file (-o) by its real path, as Codex refuses one with a symlink in it ("Not a directory"): a main checkout named through a symlink (`lane fast land`) puts one in the cards folder's path
@@ -250,11 +258,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   # A review that never began its work, and wrote no verdict (no: 2), says why (nostart()). One whose own login failed,
   # with the proxy as the reviewer's fallback, runs again at once through the proxy (proxyfallback()).
   if [ "$no" = 2 ] && nostart "$rc" "$f" "$1.events" "$1.err" codex "$model" reviewer "" "$1"; then
-    if proxyfallback codex; then
-      s=$(nostartsaid "$kn" "$1"); f=$(PROXY_NOW=1 codexreview "$@"); no=$?; f=$(retrysec "$1" "$sec" "$no" "$f")
-      [ $no != 0 ] || { printf '%s\n' "$f"; return 0; }
-      bothsaid "$s" "$f"; return $no
-    fi
+    if proxyfallback codex; then retryreview codexreview "$kn" "$sec" "$@"; return; fi
     signinstop review; s=$(nostartsaid "$kn" "$1"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
   fi
   jq -c '{step: "review"} + .' <<<"$f" > "$1.spent"
@@ -305,6 +309,7 @@ ocrun() { # <worktree> <opencode:provider/model> <effort> [edit: edit allowed to
   p=$(jq -cn --arg rv "$1.rv/**" --argjson e "$e" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow"} + (if $e then {edit: "allow", external_directory: {"*": "deny"}} else {external_directory: {"*": "deny", ($rv): "allow"}} end)') || return 1
   OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" --arg g "$g" '{permission: $p, default_agent: $g, agent: {($g): {mode: "primary", permission: $p}}}') || return 1
   export OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG=1
+  clifallback opencode "$2" || return 1
   cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent "$g" "${m[@]}"
 }
 # One OpenCode review, called by review() and ending as it does, run as claudereview() runs one: the same prompt,
@@ -322,6 +327,7 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$OCREVIEWREAD" "$1.events" 2>/dev/null | tail -n 1)
   jq -e objects <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$4" --arg e "$5" --argjson s "$sec" '{model: $m, effort: $e, sec: $s, unread: "the review output could not be read"}')
+  f=$(routed "$f" opencode)
   if [ $rc = 0 ] && jq -Rrn "$OPENCODEANSWER" "$1.events" > "$1.review.new" 2>/dev/null && [ -s "$1.review.new" ] && mv -f "$1.review.new" "$1.review"; then
     jq -e 'has("tokens")' <<<"$f" >/dev/null && printf '%s\n' "$f" && return 0
     # One that reported no token usage, or failed (below), keeps its events and err as a failed Codex review's are (reviewkeep()): a run again overwrites both; clean() removes them with the card.
@@ -334,8 +340,10 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
     jq -Rrn "$OPENCODEANSWER" "$1.events" > "$1.review.new" 2>/dev/null
     [ "$(verdict "$1.review.new")" != none ] || no=2; fi
   # A review that never began its work, and wrote no verdict (no: 2), says why (nostart()).
-  [ "$no" != 2 ] || ! nostart "$rc" "$f" "$1.events" "$1.err" opencode "$4" reviewer "" "$1" \
-    || { signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f"); }
+  if [ "$no" = 2 ] && nostart "$rc" "$f" "$1.events" "$1.err" opencode "$4" reviewer "" "$1"; then
+    if proxyfallback opencode; then retryreview opencodereview "$kn" "$sec" "$@"; return; fi
+    signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
+  fi
   jq -c '{step: "review"} + .' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
@@ -392,11 +400,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   # login failed, with the proxy as its fallback, runs again at once through the proxy (proxyfallback()).
   if [ "$no" = 2 ] && nostart "$rc" "$f" "$1.events" "$1.err" claude "$4" reviewer "${RACCT:-$ACCT}" "$1"; then
     routedone 0
-    if proxyfallback; then
-      s=$(nostartkept "$kn"); f=$(PROXY_NOW=1 claudereview "$@"); no=$?; f=$(retrysec "$1" "$sec" "$no" "$f")
-      [ $no != 0 ] || { printf '%s\n' "$f"; return 0; }
-      bothsaid "$s" "$f"; return $no
-    fi
+    if proxyfallback; then retryreview claudereview "$kn" "$sec" "$@"; return; fi
     signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
   else routedone 1; fi
   jq -c '{step: "review"} + del(.ok, .cause)' <<<"$f" > "$1.spent"
