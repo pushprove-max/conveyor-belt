@@ -113,23 +113,23 @@ t_mainredholdzero() {
 # a.test: one, runs its tests at once.
 t_mainredholdtests() {
   redholdsetup
-  redholdnow 'mainred c1 "a.test: one" a.test "$s"; n=0; mkdir -p "${TACARDS%/*}"; echo "{\"cards\": [{\"id\": \"t1\", \"file\": \"a.test\", \"card\": \"c7\", \"foreman\": true}]}" > "$TACARDS"' \
+  redholdnow 'mainred c1 "a.test: one" a.test "$s"; n=0; mkdir -p "${TACARDS%/*}"; echo "{\"cards\": [{\"id\": \"t1\", \"file\": \"a.test\", \"title\": \"Tests page: a.test\", \"card\": \"c7\", \"foreman\": true}]}" > "$TACARDS"' \
     "the Tests page card c7 about a.test, with main failing a.test: one"
 }
 
 # Bug it catches: the exemption of t_mainredholdtests taken too wide or read loosely. redhere() for card c7, with main's
 # entry failing `a.test: one` and the file b.test: only a Tests page card record that names c7 as its card now with one
-# of those files, marked as a Foreman session's (foreman), lets it run. No record, an empty one, c7 about another file, another card about a.test, c7 only in an
+# of those files, with a Foreman repair title and mark, lets it run. No record, an empty one, c7 about another file, another card about a.test, c7 only in an
 # entry's earlier cards (was), a file that is a whole case name, c7 about a.test with no foreman mark, and a record that
 # is not json each leave it waiting. Each record but the unmarked one has the foreman mark, so it waits for its own fault alone.
 t_redheretests() {
   setup "[$(issue 7 2026-01-01)]"
   fx_in 'cd "$R" || exit 8; LOOPFIX=1; s=$(git rev-parse "refs/heads/$BRANCH"); mkdir -p "${TACARDS%/*}"
     echo "{\"reds\": [{\"sha\": \"$s\", \"cases\": [{\"case\": \"a.test: one\"}, {\"case\": \"b.test\"}], \"card\": \"cfix\"}]}" > "$MAINRED"
-    for r in none "{\"cards\": []}" "{\"cards\": [{\"file\": \"z.test\", \"card\": \"c7\", \"foreman\": true}, {\"file\": \"a.test\", \"card\": \"c8\", \"foreman\": true}]}" \
-      "{\"cards\": [{\"file\": \"b.test\", \"card\": \"c9\", \"was\": [\"c7\"], \"foreman\": true}]}" "{\"cards\": [{\"file\": \"a.test: one\", \"card\": \"c7\", \"foreman\": true}]}" \
-      "{\"cards\": [{\"file\": \"a.test\", \"card\": \"c7\"}]}" "not json" \
-      "{\"cards\": [{\"file\": \"z.test\", \"card\": \"c8\"}, {\"file\": \"a.test\", \"card\": \"c7\", \"foreman\": true}]}" "{\"cards\": [{\"file\": \"b.test\", \"card\": \"c7\", \"foreman\": true}]}"; do
+    for r in none "{\"cards\": []}" "{\"cards\": [{\"file\": \"z.test\", \"title\": \"Tests page: z.test\", \"card\": \"c7\", \"foreman\": true}, {\"file\": \"a.test\", \"title\": \"Tests page: a.test\", \"card\": \"c8\", \"foreman\": true}]}" \
+      "{\"cards\": [{\"file\": \"b.test\", \"title\": \"Tests page: b.test\", \"card\": \"c9\", \"was\": [\"c7\"], \"foreman\": true}]}" "{\"cards\": [{\"file\": \"a.test: one\", \"title\": \"Tests page: a.test: one\", \"card\": \"c7\", \"foreman\": true}]}" \
+      "{\"cards\": [{\"file\": \"a.test\", \"title\": \"Tests page: a.test\", \"card\": \"c7\"}]}" "not json" \
+      "{\"cards\": [{\"file\": \"z.test\", \"title\": \"Tests page: z.test\", \"card\": \"c8\"}, {\"file\": \"a.test\", \"title\": \"Tests page: a.test\", \"card\": \"c7\", \"foreman\": true}]}" "{\"cards\": [{\"file\": \"b.test\", \"title\": \"Tests page: b.test\", \"card\": \"c7\", \"foreman\": true}]}"; do
       if [ "$r" = none ]; then rm -f "$TACARDS"; else printf "%s\n" "$r" > "$TACARDS"; fi
       if redhere c7 > /dev/null; then echo "waits: $r"; else echo "runs: $r"; fi
     done'
@@ -330,6 +330,6 @@ t_mainredholdshut() {
 t_mainredholdolder() {
   redask 'LOOPFIX=1; git commit -q --allow-empty -m newer || exit 8; old=$s; s=$(git rev-parse "refs/heads/$BRANCH")
     echo "{\"reds\": [{\"sha\": \"$old\", \"cases\": [{\"case\": \"a.test: one\"}], \"card\": \"cold\"}, {\"sha\": \"$s\", \"cases\": [{\"case\": \"b.test: two\"}], \"card\": \"cnew\"}]}" > "$MAINRED"
-    echo "{\"cards\": [{\"file\": \"a.test\", \"card\": \"c7\", \"foreman\": true}]}" > "$TACARDS"; ask older'
+    echo "{\"cards\": [{\"file\": \"a.test\", \"title\": \"Tests page: a.test\", \"card\": \"c7\", \"foreman\": true}]}" > "$TACARDS"; ask older'
   [ "$(cat "$T/$CASE/run.out")" = 'older: runs' ] || fail "the Tests page card for the older entry's a.test waited on the entry of main's commit: $(cat "$T/$CASE/run.out")"
 }

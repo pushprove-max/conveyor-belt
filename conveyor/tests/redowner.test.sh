@@ -67,15 +67,22 @@ t_redowner() {
     v="{\"mainRun\": {\"sha\": \"$s\"}, \"verdicts\": [{\"case\": \"a.test: one\", \"verdict\": \"main\"}]}"
     # asked <label> <CONVEYOR_FOREMAN> [<jq edit: to a record of an older engine> [<control action>...]]
     asked() { local l=$1 fm=$2 e=${3:-.} a; shift 2; shift $(($# > 0)); rm -f "$TACARDS"
-      CONVEYOR_FOREMAN=$fm CLAUDE_CODE_SESSION_ID="" testissue a.test "Optimize the test file a.test" body > /dev/null 2>&1 || exit 8
+      local title="Fix a.test failing on main"
+      case $l in
+        owner|older|olderowner|optimize) title="Optimize the test file a.test" ;;
+        speed) title="Speed up the test file a.test" ;;
+      esac
+      CONVEYOR_FOREMAN=$fm CLAUDE_CODE_SESSION_ID="" testissue a.test "$title" body > /dev/null 2>&1 || exit 8
       jq -c "$e" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8
       for a; do testcardact "$a" "$(jq -r ".cards[0].id" "$TACARDS")" > /dev/null 2>&1 || exit 8; done
       jq -c ".cards[0].card = \"c7\"" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8
       if redhere c7 > /dev/null; then printf "%s: waits " "$l"; else printf "%s: runs " "$l"; fi
       redelse c7 0 "" "$v" null > /dev/null; echo "redelse $?"; }
     asked owner ""; asked older 1 "del(.cards[0].foreman, .cards[0].held)"; asked olderowner "" "del(.cards[0].foreman)" hold release
+    # Foreman maintenance cards must wait, or a failure on main blocks them as failed repairs.
+    asked optimize 1 . release; asked speed 1 . release
     asked olderforeman 1 "del(.cards[0].foreman)" release; asked foreman 1
     append "$(line cfix 0 closed ok "{\"reason\": \"$OWNSHUT\"}")" || exit 8; asked shut 1'
-  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'owner: waits redelse 1' 'older: waits redelse 1' 'olderowner: waits redelse 1' 'olderforeman: runs redelse 2' 'foreman: runs redelse 2' 'shut: runs redelse 2')" ] \
-    || fail "a.test failing on main, a card on it asked by the owner, one with no foreman mark (an older engine's record), an older owner's record held then released, an older Foreman's record released, one by a Foreman session, then one after shut of the fix card: not waits/1 three times, then runs/2 three times: $(tr '\n' ';' < "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'owner: waits redelse 1' 'older: waits redelse 1' 'olderowner: waits redelse 1' 'optimize: waits redelse 1' 'speed: waits redelse 1' 'olderforeman: runs redelse 2' 'foreman: runs redelse 2' 'shut: runs redelse 2')" ] \
+    || fail "expected owner and maintenance cards to wait (1), only Foreman repairs to run (2): $(cat "$T/$CASE/run.out")"
 }
