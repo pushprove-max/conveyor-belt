@@ -44,6 +44,8 @@ ENTRY=(
   .claude/scripts/decision.sh '.claude/scripts/__tests__/dashboard*.test.*' '.claude/scripts/__tests__/decision*.test.*'
 )
 HOOKS=(git-safety bash-guardrails dependency-addition-guard bugfix-test-lock adversarial-review-gate plan-before-edit)
+# Older projects still name these retired hooks in .claude/settings.json.
+HOOKS+=(bash-write-rules file-size-cop literal-secret-warning new-test-file-guard suite-rerun-guard)
 # The plugin's hooks: hooks/hooks.json runs each one through shim.sh, so both ship, and so does every hook it names
 # (PLUGIN, below), with its tests; the plugin's manifest, whose file fields Claude Code reads.
 ENTRY+=(shim.sh hooks/hooks.json .claude-plugin/plugin.json)
