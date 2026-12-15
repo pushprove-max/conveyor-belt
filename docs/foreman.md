@@ -143,6 +143,10 @@ it listens for wakes even while the session sits idle. If OpenCode refuses a wak
 the plugin saves it for the next turn and pauses sends until the wake leaves the queue.
 The terminal Foreman keeps its private OpenCode profile.
 
+To sign in to the private Antigravity profile, run the command the Foreman shows.
+It starts `agy` in your terminal. To use an API key instead, set `modelProvider` to `gemini`
+in the settings file the Foreman names and set `GEMINI_API_KEY`.
+
 For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
 `~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,

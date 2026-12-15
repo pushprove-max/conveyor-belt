@@ -91,7 +91,14 @@ def login(cli, binary):
     env = profile(cli)
     env["PATH"] += os.pathsep + bindir
     template = shlex.quote(scratch_root() + "/foreman.XXXXXXXX")
-    args = ["--standalone", "auth", "login"] if cli == "opencode" else ["login"]
-    cmd = ["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), binary, *args]
-    return (f'(umask 077 && dir=$(/usr/bin/mktemp -d {template}) && '
-            'trap \'/bin/rmdir "$dir"\' EXIT && cd "$dir" && ' + shlex.join(cmd) + ')')
+    cmd = ["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), binary]
+    if cli == "opencode":
+        cmd.extend(["--standalone", "auth", "login"])
+    elif cli != "antigravity":
+        cmd.append("login")
+    command = (f'(umask 077 && dir=$(/usr/bin/mktemp -d {template}) && '
+               'trap \'/bin/rmdir "$dir"\' EXIT && cd "$dir" && ' + shlex.join(cmd) + ')')
+    if cli == "antigravity":
+        return (command + "\nSign in interactively in agy. Or set modelProvider to gemini in "
+                f"{env['HOME']}/.gemini/antigravity-cli/settings.json and set GEMINI_API_KEY.")
+    return command
