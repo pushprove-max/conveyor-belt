@@ -139,10 +139,10 @@ agyready() { # <worktree> [readonly] [refused tool file]
 antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
   local rc sec f s p no='' kn='' refused=''
   s=$(agyready "$1" readonly "$1.rv/refused") || { echo "the reviewer is the Antigravity model $4, and its session cannot start: $s; or set another reviewer (conveyor.sh control reviewer)"; return 1; }
-  p=$(noshell "$1" "$2" "$3" "$(agysay)" noagents) || { echo "$p"; return 1; }
   serenaargs "$1" review antigravity # Serena by the rule Serena (lib/serena.sh): its .agents/mcp_config.json and SERENA_SAY
+  p=$(noshell "$1" "$2" "$3$SERENA_SAY" "$(agysay)" noagents) || { echo "$p"; return 1; }
   sec=$SECONDS
-  (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$(rulesfirst "$1" "$p$SERENA_SAY" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
+  (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$(rulesfirst "$1" "$p" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" antigravity "$5" antigravity; rc=$?; sec=$((SECONDS - sec))
   [ ! -s "$1.rv/refused" ] || refused=", the guard refused the tool $(<"$1.rv/refused")"
   rm -rf "$1.rv"; agyidkeep "$1" "$1.events" # its conversation, which tidy() cleans (lib/claudelast.sh)
