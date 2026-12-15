@@ -801,13 +801,15 @@
     if (!k || !k.ctl) return;
     S.kept.delete(repo); S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.ctlHolds = k.ctlHolds === true;
   };
-  // The answers snapshot view, read at read, makes old (render).
-  const retire = (view, read) => {
+  // The answers the latest snapshot makes old (render).
+  const retire = (read) => {
     // A dependency answered shows on the card until a snapshot begun at or after the answer (with no time, the next).
     S.depSaid.forEach((v, k) => { if (v.at === null || (read !== null && read >= v.at)) S.depSaid.delete(k); });
-    // A merged pull request of this project stays off until a snapshot begun at or after the merge's answer (with no
-    // time, the next) no longer lists it (mergeFree); another project's hold stays.
-    mergeFree(S.merged, view.repo, view.landingPr, read);
+    // Each project has its own read time. A missing record says nothing about its pull request.
+    for (const repo of S.merged.keys()) {
+      const part = shared.partOf(repo);
+      if (part) mergeFree(S.merged, repo, part.landingPr, readOf(part, S.ctx));
+    }
   };
   // A part that differs from the one drawn only in readAt (key: its text with no readAt) while nothing waits on that time (render).
   const idleOn = (drawn, view, key) => drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged.size || S.depSaid.size);
@@ -825,7 +827,7 @@
     if (S.d && view.repo !== S.d.repo) switchTo(view.repo);
     else if (!S.d) firstKept(view.repo);
     d = view;
-    retire(view, read);
+    retire(read);
     if (turnedAway(read)) { S.turned = true; draw(undefined, true); return; }
     // An answer to Pause, Resume or Stop (S.ctlHolds) shows until a snapshot begun at or after it
     // has its mode, or, after CTL_HOLD_MS, until one begun at or after it (a change made elsewhere). A part with no
