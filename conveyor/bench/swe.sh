@@ -421,7 +421,7 @@ swe_history() {
       revision: ($a.revision // null), sessions: (if $a.kind == "agent" and $a.revision == null then $a.sessions // 1 else null end),
       effort: ($a.kind == "agent" and $a.revision == null and $a.effort == true),
       spec: (if $s != null then $s elif $a.kind == "conveyor" then {kind: "conveyor"} + ($a | {seats, rules, policy} | with_entries(select(.value != null)))
-        elif $a.offered != false and ($a.model | type) == "string" and $m != "" and (($a.login // []) | IN(["claude"], ["codex"])) then {kind: "agent", recipe: $a.name, cli: $a.login[0], model: $m}
+        elif $a.offered != false and ($a.model | type) == "string" and $m != "" and (($a.login // []) | IN(["claude"], ["codex"], ["antigravity"])) then {kind: "agent", recipe: $a.name, cli: $a.login[0], model: $m}
         else null end)}]' <<<"$arms")
   done
   ! swe_guarded || gc=true; ! swe_guarded 1 || ga=true
@@ -819,7 +819,7 @@ swe_task() { # <task json>
   swe_phase 'Preparing image'
   swe_h image "$(jq -r .image <<<"$1")" > /dev/null 2>&1 || { echo "not run: its Docker image could not be fetched or built"; return; }
   # The image's size in bytes, kept with the result; null when Docker does not say it.
-  sz=$(docker image inspect --format '{{.Size}}' "$(jq -r .image <<<"$1")" 2>/dev/null | grep -E '^[0-9]+$' | head -n 1)
+  sz=$(docker image inspect --format '{{.Size}}' "$(jq -r .image <<<"$1")" 2>/dev/null | grep -E '^[0-9]+$' | sed -n '1p')
   swe_phase 'Setting up'
   mkdir -p "$SWE_DIR/work" && swe_sandbox "$1" "$sb" 2> "$SWE_DIR/work/$id.err" \
     || { echo "not run: its repository could not be fetched at the base commit: $(head -c 300 "$SWE_DIR/work/$id.err")"; return; }
@@ -1098,7 +1098,7 @@ swe_runs() { # archive | restore | delete <run>...
 }
 swe_runsdo() { # archive | restore | delete <ids json>
   local v=$1 ids=$2 id l p gone=() said
-  id=$(jq -r --argjson ids "$ids" 'select(.state == "running" and (.id | IN($ids[]))) | .id' "$SWE_DIR/live.json" 2>/dev/null | head -n 1)
+  id=$(jq -r --argjson ids "$ids" 'select(.state == "running" and (.id | IN($ids[]))) | .id' "$SWE_DIR/live.json" 2>/dev/null | sed -n '1p')
   [ -z "$id" ] || { echo "conveyor: run $id has not ended: stop it first (\`conveyor.sh bench swe stop $id\`)" >&2; return 1; }
   id=$({ cat "$SWE_DIR/runs.jsonl" 2>/dev/null; :; } | jq -Rnr --argjson ids "$ids" '$ids - [inputs | fromjson? | objects | .id] | first // empty')
   [ -z "$id" ] || { echo "conveyor: no SWE-bench run $id" >&2; return 1; }
@@ -1179,6 +1179,37 @@ swe_side() { # <A or B>
     | {at: (.at // ""), key: (input_filename | split("/") | .[-2])}] | max_by(.at) | .key // empty' "$SWE_DIR"/results/*/*.json 2>/dev/null)
   [ -n "$SIDE_KEY" ] || { echo "conveyor: $1 has no results" >&2; return 1; }
 }
+swe_summarycli() {
+  local cli cmd
+  for cli in claude codex antigravity; do
+    [ -z "${SWE_SUMMARY_CLI:-}" ] || [ "$cli" = "$SWE_SUMMARY_CLI" ] || continue
+    cmd=${cli/antigravity/agy}
+    if command -v "$cmd" >/dev/null; then echo "$cli"; return; fi
+    if [ -n "${SWE_SUMMARY_CLI:-}" ]; then echo "conveyor: install $cmd for Compare readings" >&2; return 1; fi
+  done
+  if [ -n "${SWE_SUMMARY_CLI:-}" ]; then echo "conveyor: set SWE_SUMMARY_CLI to claude, codex or antigravity" >&2
+  else echo "conveyor: install claude, codex or agy for Compare readings" >&2; fi
+  return 1
+}
+swe_summary() ( # <cli> <engine folder or empty> <A> <B> <facts>
+  local d
+  d=$(mktemp -d) || exit 1
+  trap 'rm -rf "$d"' EXIT
+  cd "$d" || exit 1
+  set -o pipefail
+  { if [ -n "$2" ]; then printf 'Two versions of an engine that builds code changes'; else printf 'Two ways of building code changes (%s and %s)' "$3" "$4"; fi
+    printf ' ran one SWE-bench task; one resolved it and one did not. From these facts only, say in two or three plain sentences why the runs most likely went apart. Do not guess beyond the facts.\n\n'
+    printf '%s\n' "$5"; } |
+    case $1 in
+      claude) CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 timeout 300 claude -p --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence ;;
+      codex) timeout 300 codex exec --ephemeral --skip-git-repo-check --ignore-user-config --sandbox read-only --disable shell_tool \
+        -c 'web_search="disabled"' -c 'hooks.PreToolUse=[{matcher=".*",hooks=[{type="command",command="exit 2"}]}]' - ;;
+      antigravity)
+        mkdir .agents && echo '{"mcpServers":{}}' > .agents/mcp_config.json &&
+          jq -n --arg c "echo '{\"decision\":\"deny\"}'" '{summary:{PreToolUse:[{matcher:"*",hooks:[{type:"command", command:$c}]}]}}' > .agents/hooks.json || exit 1
+        agyexec 300 "" | jq -Rern "$AGYANSWER" ;;
+    esac
+)
 # Two sides that both run an engine are told the engine changes to the stage where their runs went apart; for any
 # other two, changes is null. Each side's totals have cost, the list price of its results on those tasks (costsum: a
 # result kept before costs were has none, so it is unknown, never $0). steps: the stages whose engine files a commit
@@ -1193,7 +1224,7 @@ swe_diff() { # <A> <B> [--json]
   if [ -n "$ca" ] && [ -n "$cb" ]; then
     { installed "$cb" || install "$cb" "$(swe_src)" > /dev/null; } && e=$VERSIONS/$cb || { echo "conveyor: engine $2 could not be installed to read its stages" >&2; return 1; }
   fi
-  local mp=''
+  local mp='' cli
   if [ -n "$e" ] && sm=$(bash "$HERE/bench/stagemap.sh" "$e/conveyor" 2>/dev/null); then
     mp=1; local lg; lg=$(git -C "$e" log --format= --name-only "$ca...$cb" -- conveyor 2>/dev/null) \
       && steps=$(awk -F '\t' 'NR == FNR { if ($0 != "") c[$0] = 1; next } ("conveyor/" $1) in c { n = split($2, s, ","); for (i = 1; i <= n; i++) print s[i] }' \
@@ -1214,11 +1245,13 @@ swe_diff() { # <A> <B> [--json]
       {task: $t, apart: $s, a: ($a | facts), b: ($b | facts), changes: $ch, versions: [$va, $vb]}')
     if [ -s "$d/$id.txt" ]; then why=$(cat "$d/$id.txt")
     else
-      # A text answer only: no tools, none of the user's settings or MCP servers, no auto memory (as acctrun(),
-      # lib/paths.sh: --setting-sources "" does not turn it off), and no session kept.
-      why=$({ if [ -n "$e" ]; then printf 'Two versions of an engine that builds code changes'; else printf 'Two ways of building code changes (%s and %s)' "$va" "$vb"; fi
-        printf ' ran one SWE-bench task; one resolved it and one did not. From these facts only, say in two or three plain sentences why the runs most likely went apart. Do not guess beyond the facts.\n\n'
-        printf '%s\n' "$n"; } | CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 timeout 300 claude -p --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence 2>/dev/null) && [ -n "$why" ] && printf '%s\n' "$why" > "$d/$id.txt" || why=''
+      if [[ ! -v cli ]]; then cli=$(swe_summarycli) || cli=''; fi
+      why=''
+      if [ -n "$cli" ]; then
+        why=$(swe_summary "$cli" "$e" "$va" "$vb" "$n") && [ -n "$why" ] && printf '%s\n' "$why" > "$d/$id.txt" || {
+          echo "conveyor: could not save a reading for $id" >&2; why=''
+        }
+      fi
     fi
     flips=$(jq -c --argjson n "$n" --arg w "$why" '. + [$n + {reading: (if $w == "" then null else $w end)}]' <<<"$flips")
   done <<<"$ids"

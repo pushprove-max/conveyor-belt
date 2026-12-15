@@ -8,6 +8,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -110,7 +111,7 @@ t_benchpromptcheck() {
 # already exists (beside live cards); an engine version is $SRC itself or a copy of its state/, so each replay copies
 # the live loop's records (GBs on a build checkout) past the run's temp share.
 t_benchreplay() {
-  setup '[]'
+  agysetup '[]'
   local d=$T/$CASE in=$T/$CASE/in at=$T/$CASE/at v1=$T/$CASE/v1 out
   # The engine the case's versions are made from: $SRC with a state/ as a build checkout has one, so a version made
   # with its state/ shows on every checkout, not only on one the loop runs in.
@@ -141,7 +142,7 @@ t_benchreplay() {
   # Bug too: a shim that drops a probe (no run of the real CLI) gives its caller no answer: the shim's output and exit
   # are the shared stub's own (its help text; for `codex features list`, its refusal with exit 2).
   local probe a got want
-  for probe in 'claude --help' 'codex features list' 'opencode run --help'; do
+  for probe in 'claude --help' 'codex features list' 'opencode run --help' 'agy models'; do
     read -ra a <<<"$probe"
     [ -x "$d/a/bin/${a[0]}" ] || fail "the replay made no shim for ${a[0]}: $(ls "$d/a/bin")"
     got=$("$d/a/bin/${a[0]}" "${a[@]:1}" < /dev/null 2>&1; echo "exit $?")
@@ -149,6 +150,10 @@ t_benchreplay() {
     [ "$got" = "$want" ] || fail "the probe '$probe' was not run as the CLI: the shim gave [$got], the CLI [$want]"
     [ "$(wc -l < "$d/a/launches")" = 2 ] && [ ! -e "$d/a/prompt.3" ] || fail "the probe '$probe' was counted as a session: $(tr '\n' ' ' < "$d/a/launches")"
   done
+  # An agy review was invisible to replay even when its prompt reached the CLI.
+  echo 'echo answered' > "$STUB/agy-cmd"
+  [ "$("$d/a/bin/agy" -p '' <<<review)" = answered ] && [ "$(tail -1 "$d/a/launches")" = agy ] && [ "$(cat "$d/a/prompt.3")" = review ] \
+    || fail "replay missed the agy launch or its prompt"
   out=$(rp "$v1" b) && out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/b/snap") && [ "$out" = exact ] || fail "two replays on one engine are not exact: $out"
   # The second engine version: one byte more in the review's instructions.
   copy_engine "$d/v2" && sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$d/v2/lib/prompts.sh" \

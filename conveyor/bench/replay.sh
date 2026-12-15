@@ -9,7 +9,7 @@
 # engine folder, must not exist: the replay makes them and removes them when it ends, so it runs in a container (or
 # under a scratch folder), never beside live cards. Everything else it writes is under <out>: a clone of <main> (with
 # <main>'s .conveyor/ pack copied over it), the state, the config, TMPDIR and the CLI shims.
-# Each launch of a reviewer CLI (claude, codex, opencode) goes through a shim in
+# Each launch of a reviewer CLI (claude, codex, opencode, agy) goes through a shim in
 # <out>/bin that adds a line to <out>/launches and keeps the prompt it read on stdin as <out>/prompt.<n>, then runs
 # the CLI found on PATH before the replay began: a fixture CLI in tests, the real one in the container. Every retry,
 # reviewed()'s second attempt and each apitries() try alike, is a launch, so the count is the replay's sessions. The
@@ -44,7 +44,7 @@ git -C "$OUT/main" worktree add -q --detach "$WT" HEAD
 [ ! -f "$IN/trailers" ] || cp "$IN/trailers" "$WT.trailers"
 [ ! -f "$IN/context/port.diff" ] || cp "$IN/context/port.diff" "$WT.port"
 [ ! -d "$IN/context/rounds" ] || cp -R "$IN/context/rounds" "$WT.rounds"
-for c in claude codex opencode; do
+for c in claude codex opencode agy; do
   r=$(command -v "$c" 2>/dev/null) || continue
   printf '#!/usr/bin/env bash\ncase "${1:-}:${2:-}" in --version:*|--help:*|debug:*|models:*|features:*|*:--help) exec %q "$@" ;; esac\nn=$(( $(wc -l < %q) + 1 ))\necho %q >> %q\nexec %q "$@" < <(tee %q.$n)\n' \
     "$r" "$OUT/launches" "$c" "$OUT/launches" "$r" "$OUT/prompt" > "$OUT/bin/$c"
