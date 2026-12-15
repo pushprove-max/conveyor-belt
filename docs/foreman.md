@@ -128,6 +128,8 @@ In a project with an installed engine, the hooks give Codex the Foreman instruct
 and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
 `codex exec`, other headless runs and subagents skip the startup instructions and leave the Foreman in place.
 Outside Orca, Conveyor runs `codex queue --resume` to wake an idle Codex thread.
+Before each wait, the Codex and Orca relays check which version the project uses.
+If that version is installed, the relay uses its waiter. Otherwise it keeps the current waiter.
 If three attempts fail, Conveyor saves the wake for your next prompt and pauses sends until you receive it.
 If Conveyor cannot run `codex`, you receive wakes at the end of a turn or on your next prompt.
 The terminal Foreman uses a private Codex profile with hooks off.
@@ -570,6 +572,7 @@ seconds again:
   ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)).
 - A project is idle, with nothing on the belt and nothing to pick, on two polls in a row: the wake says "Conveyor is
   idle". If cards or issues wait for you to release them, the idle line gives their total.
+  A watcher restart alone does not repeat an idle wake or a wake for the same held cards.
   When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
   end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A blocked card or
   a change that waits for your yes, found in the same poll, does not wait for this read: its wake comes first. A project that is
@@ -1056,9 +1059,10 @@ same words: a line that says `it should succeed` stays when the filed line says 
 different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/pulse` then show "N plugin problems noted", with
 the path of that file.
 
-The watchers run from the Conveyor version that the project uses. When the project moves to a new version, as when
-it follows the plugin's main and a new commit lands, the watchers stop within a minute and start again from the new
-version. A card that lands while the version changes still wakes the Foreman. An update does not delete a version
+Before the first poll, the waiter switches to the project's Conveyor version if it is installed. If the project
+changes versions later, the watchers stop within a minute and start again from the new version. A terminal session
+keeps its version until it saves the active call and closes the connection.
+A card that lands while the version changes still wakes the Foreman. An update does not delete a version
 that the Foreman's watchers still use. A later update deletes it, after those watchers stop.
 
 ### One card's state

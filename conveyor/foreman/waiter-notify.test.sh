@@ -70,6 +70,22 @@ run_session "$here/../../hooks/opencode-hook.sh" wait <<<'{"cwd":".","session_id
 [ "$(<relay-env)" = 1 ]
 echo 'ok Orca, Codex and OpenCode push relays disable desktop notifications'
 
+# A stale relay's first poll could erase wake keys recorded by the newer install.
+old=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+new=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+versions=$XDG_DATA_HOME/conveyor/versions
+for commit in "$old" "$new"; do
+  mkdir -p "$versions/$commit"
+  ln -s "$here/.." "$versions/$commit/conveyor"
+done
+echo "{\"plugin\":{\"commit\":\"$new\"}}" > .conveyor/project.json
+export WATCH='read -r _ commit _ < waiter.pid
+echo "$commit" >> polls
+kill "$CONVEYOR_FOREMAN_SESSION_PID"'
+CONVEYOR_MAIN=$tmp run_session "$versions/$old/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1"}'
+[ "$(head -1 polls)" = "$new" ]
+echo 'ok only the new waiter polls after an update'
+
 # The terminal also uses the held loop. A restart proves it handled the wake without a desktop alert.
 export WATCH='if [ -f pending/terminal.wake ]; then
   touch restarted

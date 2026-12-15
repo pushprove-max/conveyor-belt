@@ -51,10 +51,10 @@
 # (after a claim) relays them again. A stop of the same session in another process (it was resumed) drops them when its
 # transcript shows a turn the wake opened (lib.sh wake_opened), and relays them again when it shows none (the process
 # quit before the hook's exit 2).
-# The waiter and its watchers run from the install the shim started it from (versions/<commit>). Once a minute it
-# reads the commit the project runs now (its pack's plugin.commit, else for a pack that follows the plugin its
-# conveyor-engine.json commit, as shim.sh reads them); when that is another installed commit, it stops its watchers
-# and runs again from that install, in this same process, so no wake is missed while the install moves. An update of
+# Every waiter checks the project's commit once a minute (its pack's plugin.commit, else for a pack that follows
+# the plugin its conveyor-engine.json commit, as shim.sh reads them). A terminal waiter sends reload <commit> to
+# the terminal when the commit changes. Other waiters also check before starting watchers. If another installed
+# commit is selected, they stop any running watchers and run again from that install in the same process. An update of
 # the install (lib/install.sh, prune) keeps the version folder waiter.pid names while this waiter's pid runs: each
 # waiter lists its Foreman folder in the machine's foremen file (lib/paths.sh FOREMEN), which every prune reads. When
 # its install is gone all the same and the project's commit is not installed to move to, it stops its watchers, puts
@@ -134,21 +134,7 @@ TPATH=''
 [ -n "$terminal" ] || TPATH=$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)
 KEY=''
 [ -n "$MODE" ] || KEY=${CONVEYOR_FOREMAN_STOP-$(stop_key "$TPATH")}
-# FROM: the commit of the install this copy runs from, by the path it was started by (the shim's, links not
-# followed); empty when it runs from a checkout, which never moves.
-VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions
-FROM=${SELF%/conveyor/foreman/waiter.sh}
-[ "${FROM%/*}" = "$VERSIONS" ] && [[ ${FROM##*/} =~ ^[0-9a-f]{40}$ ]] && FROM=${FROM##*/} || FROM=''
-# The terminal also needs to know about a missing pin so it leaves pending work alone.
-moved() {
-  local c
-  [ -n "$FROM" ] || return 1
-  c=$(jq -r '.plugin.commit // empty | strings' "$CONVEYOR_MAIN/.conveyor/project.json" 2>/dev/null)
-  [ -n "$c" ] || c=$(jq -r '.commit // empty | strings' "$CONVEYOR_MAIN/.git/conveyor-engine.json" 2>/dev/null)
-  [[ $c =~ ^[0-9a-f]{40}$ && $c != "$FROM" ]] || return 1
-  [ -n "$terminal" ] || [ -f "$VERSIONS/$c/conveyor/foreman/waiter.sh" ] || return 1
-  printf '%s' "$c"
-}
+waiter_install "${SELF%/waiter.sh}"
 LOG=$FD/waiter.log
 log() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$*" >> "$LOG"; } 2>/dev/null
 # newest: the waiter.sh of the newest version folder under VERSIONS (by the folder's time), else this copy.
@@ -181,6 +167,10 @@ if [ "$MODE" = --check ] && [ -e "$FD/waiter.lock" ] && ! flock -n "$FD/waiter.l
   { read -r _ _ osp _ < "$FD/waiter.pid"; } 2>/dev/null
   [[ ${osp:-} =~ ^[0-9]+$ ]] && ! kill -0 "$osp" 2>/dev/null || exit 0
   osp='' # read again below, when the lock is still held
+fi
+# An old watcher's first poll can erase wake keys that only the new install knows.
+if [ -z "$terminal" ] && new=$(moved); then
+  CONVEYOR_FOREMAN_STOP=$KEY exec bash "$VERSIONS/$new/conveyor/foreman/waiter.sh" "$MODE" <<<"$IN"
 fi
 session_pid
 # waiter.pid (in the Foreman's folder, lib.sh FD), "<pid> <commit it runs from, - from a checkout> <session's process>
@@ -531,7 +521,7 @@ while :; do
   [ "$MODE" = --held ] || ! deliver || { stop_all; handoff; exit 2; }
   # The install moved: the watchers stop, and the waiter of the new install takes this one's place (its exec 7>>
   # closes this waiter.lock, so its flock takes it; a held one keeps its fd 7), with this one's renew time.
-  if new=$(moved); then
+  if new=$(moved "$terminal"); then
     if [ -n "$terminal" ]; then
       # Keep this install pinned until the terminal saves the active call and closes its pipe.
       printf 'reload %s\n' "$new" || onterm

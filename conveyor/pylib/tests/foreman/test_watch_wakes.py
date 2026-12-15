@@ -18,10 +18,12 @@ import io
 import json
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from functools import partial
 from unittest import mock
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
@@ -55,6 +57,35 @@ class Watcher(unittest.TestCase):
 
 
 class PollLog(Watcher):
+    def test_waiter_stop_cannot_lose_a_published_key(self):
+        """A waiter can stop the watcher as soon as the wake appears, making the next poll repeat it."""
+        R.RECS = []
+        seen_at_stop = []
+        original = common.pending_put
+
+        def publish(text):
+            self.assertTrue(original(text))
+            signal.raise_signal(signal.SIGTERM)
+            return True
+
+        def stop(*_):
+            seen_at_stop.append(common_wake.lines_of(R.SEEN))
+
+        previous = signal.signal(signal.SIGTERM, stop)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        for repo in ("early", "last"):
+            with self.subTest(repo=repo), mock.patch.object(W, "ended", return_value=False):
+                poll = W.Poll(NOW)
+                poll.cur = [f"{repo}\tidle\tidle\t\t{repo} is idle"]
+                send = partial(poll.putnow, poll.cur) if repo == "early" else poll.run
+                key = f"{repo}/idle"
+                with mock.patch.object(common, "pending_put", return_value=False):
+                    self.assertEqual(send(), 1)
+                    self.assertNotIn(key, common_wake.lines_of(R.SEEN))
+                with mock.patch.object(common, "pending_put", publish):
+                    self.assertEqual(send(), 0)
+                self.assertIn(key, seen_at_stop.pop())
+
     def test_stale_health_delays_a_new_block_but_a_refresh_must_not_repeat_its_wake(self):
         R.RECS = [("alpha", self.t)]
         block = {"card": "c1", "issue": 7, "since": W.utc(NOW - 1), "reason": "tests failed"}
