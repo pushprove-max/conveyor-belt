@@ -14,8 +14,9 @@ from ..tables import flushed
 from . import client, common, picker, step
 
 NOTES = {"state.md", "rules.md", "owner-way.md"}
-IMAGES = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".gif": b"GIF8"}
-LIMIT = 32768
+IMAGES = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".webp": b"RIFF"}
+IMAGE_LIMIT = 10 * 1024 * 1024
+LIMIT = 65536
 PRIVATE = re.compile(r"(?i)(?:password|credential|api[_-]?key|token|secret)['\"]?\s*[:=]|private[_ -]?key|"
                      r"\b(?:bearer\s+\S+|gh[pousr]_|github_pat_|sk-[\w-]{12,})|://[^/ ]+@")
 
@@ -48,7 +49,7 @@ def _wait(path):
     return path in {f"await-{repo}.txt" for repo, _ in common.mine(quiet=True) or []}
 
 
-def _source(root, path, owner):
+def _source(root, path):
     if root == "procedures":
         return common.FHERE, "procedures.md"
     if root == "D":
@@ -60,23 +61,21 @@ def _source(root, path, owner):
                 path.startswith("docs/") and path.endswith(".md")):
             return os.path.dirname(common.CODE), path
         raise ValueError
-    return _project(root, path, owner)
+    return _project(root, path)
 
 
-def _project(root, path, owner):
+def _project(root, path):
     checkout = dict(common.mine(quiet=True) or []).get(root)
-    words = re.findall(r"""(?<!\S)(?:"[^"]*"|'[^']*'|\S+)(?!\S)""", owner)
-    if not checkout or not any(word in (path, f'"{path}"', f"'{path}'") for word in words):
+    if not checkout:
         raise ValueError
     path = path.removeprefix(checkout + "/")
     ext = Path(path).suffix.lower()
-    selected = (ext in IMAGES or ext in {".html", ".htm"} or
-                ext in {".md", ".txt", ".log", ".csv", ".json"} and re.search(r"\b(plan|report)\b", owner, re.IGNORECASE))
     if os.path.isabs(path) or ext in {".pem", ".p12", ".pfx", ".key", ".env", ".kdbx"}:
         raise ValueError
-    if (not selected or ".claude" in path.lower().split("/")) and subprocess.run(
-            ["git", "-C", checkout, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", path],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+    tracked = subprocess.run(
+        ["git", "-C", checkout, "--literal-pathspecs", "ls-files", "-z", "--", path],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+    if tracked.returncode or tracked.stdout != os.fsencode(path) + b"\0":
         raise ValueError
     return checkout, path
 
@@ -89,7 +88,7 @@ def read(history, value):
         return "Use root, path, offset and length for one read."
     root, path, offset, length = (value[k] for k in ("root", "path", "offset", "length"))
     if (not all(isinstance(x, str) and x and not SECRET.search(x) for x in (root, path))
-            or type(offset) is not int or offset < 0 or type(length) is not int or not 1 <= length <= LIMIT
+            or type(offset) is not int or offset < 0 or type(length) is not int or length < 1
             or any(not p or p in (".", "..") or root != "manual" and (
                    p.lower().startswith(".env") or p.lower() in {
                        ".git", ".ssh", ".aws", ".config", ".netrc", ".npmrc", ".gnupg", ".conveyor", ".foreman",
@@ -98,9 +97,11 @@ def read(history, value):
                    for p in path.lstrip("/").split("/"))):
         return "Check the evidence path and byte range."
     try:
-        owner = history.active[0]
-        folder, relative = _source(root, path, owner["data"].get("text", "") if owner["kind"] == "owner" else "")
+        folder, relative = _source(root, path)
         directory, name = os.path.split(relative)
+        suffix = Path(name).suffix.lower()
+        if length > (IMAGE_LIMIT if suffix in IMAGES else LIMIT):
+            return "Check the evidence path and byte range."
         with _directory(os.path.join(folder, directory)) as fd, _open(fd, name) as f:
             size = os.fstat(f.fileno()).st_size
             history._put("read", {"root": root, "path": path, "size": size, "utc": int(time.time())})
@@ -108,9 +109,11 @@ def read(history, value):
                 body = procedure_section(f.read(), path)[offset:offset + length]
             else:
                 body = os.pread(f.fileno(), length, offset)
-        suffix = Path(name).suffix.lower()
+        if suffix == ".gif":
+            return "Cannot attach GIF files. The image was not inspected."
         if suffix in IMAGES:
-            if offset or len(body) != size or not body.startswith(IMAGES[suffix]):
+            if (offset or len(body) != size or not body.startswith(IMAGES[suffix])
+                    or suffix == ".webp" and body[8:12] != b"WEBP"):
                 return "Cannot attach this image in one range. It was not inspected."
             return suffix, body
         text = body.decode("utf-8", "replace")
@@ -118,7 +121,7 @@ def read(history, value):
             return json.dumps({"evidence": text}, ensure_ascii=False)
     except (OSError, ValueError, OverflowError):
         pass
-    return "Cannot read this evidence. Check the project and the path the owner named."
+    return "Cannot read this evidence. Check the path and make sure Git tracks the project file."
 
 
 def valid_edit(value):
@@ -138,7 +141,7 @@ def _ruling(rows, line):
     answer = row.get("answer")
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError
-    return rid, text.strip(), answer, row.get("question") if row["source"] == "ask" else None
+    return rid, text.strip(), answer
 
 
 def _citations(fd, path, before, changed, current):
@@ -148,14 +151,12 @@ def _citations(fd, path, before, changed, current):
         rows = [json.loads(line) for line in f]
     prior = [] if path == "state.md" else [line for line in before.splitlines() if line.strip()]
     after = [line for line in changed.splitlines() if line.strip()]
-    if path != "state.md" and not after:
-        raise ValueError
-    replacements = []
     used = set(re.findall(r"ruling:\s*([\w.-]+)", current))
+    replacements = 0
     for line in after:
         if path == "state.md" and "ruling:" not in line:
             continue
-        rid, text, answer, question = _ruling(rows, line)
+        rid, text, answer = _ruling(rows, line)
         if path != "state.md":
             if text not in (answer, "- " + answer):
                 raise ValueError
@@ -164,10 +165,11 @@ def _citations(fd, path, before, changed, current):
             elif rid in used:
                 raise ValueError
             else:
-                replacements.append(question)
+                replacements += 1
             used.add(rid)
-    for line in prior:
-        replacements.remove(f"What should replace this line in {path}? {line}")
+    if len(prior) > replacements:
+        for line in prior:
+            _ruling(rows, line)
 
 
 def _replace(fd, path, body):

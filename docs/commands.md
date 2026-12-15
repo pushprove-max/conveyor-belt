@@ -214,8 +214,8 @@
   the command writes the text, the command says which card and exits 1: that card can be built without the
   decision. An id that names no card is
   refused: the command says it is no card id. It refuses a decision that is only a number
-  when the card does not wait on a question that its build session asked: give the decision in words. When a build on
-  another CLI than Claude Code asked a question and the card blocked, the card keeps that question. Then a number
+  when the card does not wait on a question that its build session asked: give the decision in words. If the saved
+  build record is missing or invalid, the card blocks and keeps the question. Then a number
   keeps the text of that option as the decision, and words keep the words. A number that is not one of the options is
   refused, and the line says how many options there are. On such a card of a GitHub issue, the decision is kept in
   `decided/<issue>.md` in the state folder, under `## Owner decisions`, and the brief of each next card of the issue
@@ -424,10 +424,11 @@ Cards:
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
   `control heals check.first|check.second <model> [<effort>]` sets the model of the first or second reader of
-  `heals check`: a model that the pack's `models.allowed` lists for the reviewer on claude, codex or opencode. A model
+  `heals check`. Choose a model that the pack's `models.allowed` lists for the reviewer on claude, codex, opencode or antigravity. A model
   the pack does not allow, or an effort that its CLI does not take, is refused with the reason, and nothing changes.
   An OpenCode model is checked by one OpenCode run first, as an OpenCode builder seat is, and an effort or model
-  OpenCode refuses is not saved. With no effort, the reader runs at medium, and an OpenCode model runs with no variant. `control heals check.first
+  OpenCode refuses is not saved. With no effort, Claude and Codex run at medium, OpenCode runs with no variant
+  and Antigravity uses the model's own effort. `control heals check.first
   default` takes the setting off, and the reader runs on its default model again.
   `control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets the model of a step of `heals fix` in the
   same way. The judge only reads, so it takes a model that `models.allowed` lists for the reviewer. The fixer and the
@@ -561,7 +562,7 @@ Tests:
   fastest first, 12 at most. `keep` holds the other candidates, the `release tier` files, the files of `test.control`,
   and each file that a kept test file loads (a shell `.` or `source` line, an import or require, or a Python import).
   `remove` holds the `never failed` files. `undecided` holds the files with no run or too few runs, which stay. A file
-  that a kept file loads, or that `pipelineFiles` or `test.cardSpine` names, never goes in `remove`. You can change
+  that a kept file loads, or that `pipelineFiles`, `test.spineHelpers` or `test.cardSpine` names, never goes in `remove`. You can change
   the lists in the file. With fewer than 3 runs of the whole suite on record, the command writes nothing and says
   "not enough runs on record to judge the test files".
 - `tests reset report --board` writes the same report, with the test files that load each file, the plan file and
@@ -590,7 +591,7 @@ Tests:
   file committed on main: commit the plan to approve it. With `--plan`, it applies the plan only when the committed
   plan file has that git blob id. The Board's apply gives the id of the plan that it shows. It puts the tag `archive/pre-test-reset` on main's head. Then it makes the
   branch `tests-reset` from main's head. On that branch, the `remove` files are gone, and the pack's
-  `test.cardSpine` holds the `spine` files, each also in `pipelineFiles`. When the pack already sets
+  `test.cardSpine` holds the `spine` files. The command leaves `pipelineFiles` unchanged. When the pack already sets
   `test.cardSpine`, the command keeps that Spine and adds no file to it. The command prints each line of the branch
   that still names a removed file, so that you can correct it on the branch. It lands nothing and does not change
   main or the control rules. Land the branch with `land-branch tests-reset`. Its last line names the rules that the
@@ -601,7 +602,7 @@ Tests:
   - `--plan` names a plan that is not the committed plan file: "the plan committed on main is not the plan
     reviewed".
   - `remove` holds more than 80% of the test files. Give `--large` to go on.
-  - `remove` holds a file that `test.cardSpine`, `pipelineFiles` or `test.control` names.
+  - `remove` holds a file that `test.cardSpine`, `test.spineHelpers`, `pipelineFiles` or `test.control` names.
   - there is no replay file, the plan changed after the replay, or main added, deleted or changed a file other than
     the plan file after the replay: "run tests reset replay first, or give --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
@@ -878,9 +879,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   other entry of the run stays on the list with the mark `fix` and the reason. When a landing fails, no entry of the
   run leaves the list, and the record gives the reason. The models are the ones that `control heals fix.fixer`,
   `fix.judge` and `fix.second` set, else the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`
-  ([Self-heals fix](configuration.md#self-heals-fix)), else the defaults in `control-defaults.json`,
-  at medium effort when no effort is set. Each session runs on the CLI of its model: claude, codex or
-  opencode. The fixer and the second model can change files only in their worktree, and the judge only reads. A
+  ([Self-heals fix](configuration.md#self-heals-fix)), else the defaults in `control-defaults.json`.
+  Each session runs on the CLI of its model, with the same effort rules as `heals check`.
+  The fixer and the second model can change files only in their worktree, and the judge only reads. A
   session that fails or gives no answer is started one more time. A Claude session is not started again when its
   output says a usage limit or a refused login. When the pack's model is not in a list of `models.allowed` for its
   step, the command exits 2 and names it. One run at a time, and none while a `heals check`
@@ -1178,16 +1179,24 @@ Plans:
 Lanes and the Foreman:
 
 - `lane fast create | review | land | reset [--drop <sha>] | tell <message>` and `lane research create`
-  ([Lanes](lanes.md)).
+  ([Lanes](lanes.md)). For research, set `cli`, `model` and `effort` under `lanes.research` in
+  `.conveyor/project.json`. Choose `claude` (default), `codex`, `opencode` or `antigravity`. Use the command
+  that `create` prints to keep the session from calling your MCP servers.
 - `foreman [--new] [<claude argument>...]` starts Claude Code by default. Run it at the root of the main checkout,
   outside a card or lane. The project must have a pack and a record in the host file.
   Use `foreman --cli <name> [--new]` to choose `claude`, `codex`, `opencode` or `antigravity` (the `agy` command)
   for this launch only. The builder and reviewer keep their settings. Only Claude accepts extra arguments.
   It resumes the last session if it can, unless you give `--new`.
   For the other three commands, Conveyor makes a private folder under `clients/<name>` in the group's Foreman
-  folder. Run the command with your choice of CLI to check the installed version. None of the three has passed
-  the [live check](foreman.md) yet. An unlisted version stops before it takes the role. If Conveyor prints
-  a sign-in command, run it in a terminal. Keep your usual settings and credentials where they are.
+  folder. Conveyor checks the [minimum version](foreman.md) before the CLI takes the role.
+  You can use your usual CLI sign-in or an API key from your shell. The private folder keeps
+  your hooks, MCP servers and plugins out of the session. If Conveyor prints a sign-in command,
+  run it in a terminal and start the Foreman again.
+  The [terminal Foreman](foreman.md) can read tracked project files without an exact path in your
+  message. It needs a valid ruling to add, change or delete a rule or profile line.
+  Codex and Antigravity can take a tracked PNG, JPG, JPEG or WebP image up to 10 MiB.
+  An eligible retry under [Standing yes](foreman.md#standing-yes) runs without a question.
+  For a retry outside that rule, select **Approve** or **Decline**.
 - `foreman status [<project>]` prints the state of the Foreman's projects as short text ([Foreman](foreman.md)).
 - `foreman note-drop <line>` removes each line equal to `<line>` from the Foreman's `plugin-bugs.md` and prints how
   many it removed. `<line>` is one note line that starts with `- `. When it removes none, it prints 0, and this is not
@@ -1229,6 +1238,14 @@ Setup and the engine:
 - `wording adversarial|review` prints the review wording.
 - `clis` reads each CLI's models again and prints them. The CLIs are claude, codex, opencode and antigravity (the
   `agy` command), each one that is installed.
+- `clis --smoke [<cli>...]` checks the CLIs you name, or all four if you name none. For example,
+  `conveyor.sh clis --smoke codex antigravity` checks Codex and agy. It checks the version, flags and read-only
+  guards in a temporary folder, with 15 seconds per check. It sends no prompt and uses no paid tokens.
+  Each check prints `PASS` or `FAIL`. A missing CLI prints `SKIP`. If any check fails, the command exits nonzero.
+- `clis --smoke --paid [<cli>...]` also sends one prompt to each installed CLI you select. This can cost money.
+  Each CLI has 60 seconds in its own temporary folder to return `{"ok":true}`. OpenCode gets the JSON schema
+  in the prompt. The other CLIs get it through a command flag. For example, `conveyor.sh clis --smoke --paid codex`
+  runs the free checks and the paid check for Codex alone.
 
 Reading the belt:
 
@@ -1404,8 +1421,8 @@ GitHub and releases:
 - `control fix-session resume` or `control fix-session fresh` sets where a review fix or a test fix runs: in the
   card's build session (`resume`, the default) or in a new session with the same prompt (`fresh`)
   ([The control record](configuration.md#the-control-record)).
-- `control build-prompt full` or `control build-prompt lean` sets how a card's Claude Code build session starts: with
-  all card rules and tools (`full`, the default) or with the short rules and the file and shell tools only (`lean`).
+- `control build-prompt full` gives each builder all card rules by default. `control build-prompt lean` gives each
+  builder the short rules. Only Claude Code also gets a short system prompt and just the file and shell tools.
   A card keeps the value it started with. Any other word is refused with the usage text
   ([The lean build start](cards.md#the-lean-build-start)).
 - `control suite-machine local` runs the release suite on this machine, the default.

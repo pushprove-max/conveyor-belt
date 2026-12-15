@@ -152,10 +152,13 @@ First install the requirements, then sign in, before step 1:
    give each rule its reason, use plain statements, and copy no other file's text: name the file instead.
    `CLAUDE.md` is read by the builder, the fixer, the Foreman and the lanes; `AGENTS.md` is read by the Codex reviewer
    and names `CLAUDE.md` for the project's content (read it first) rather than repeating it, adding only what a
-   reviewer needs beyond it. Show each file you wrote, and give the user the one command that commits it, on the
-   default branch, in that folder: `git -C <that folder> add CLAUDE.md AGENTS.md && git -C <that folder> commit -m
-   "Add the agent instruction files" -- CLAUDE.md AGENTS.md` (naming only the files you wrote, both times; the paths
-   after `--` keep out anything else staged in that folder). Do not run it yourself.
+   reviewer needs beyond it. If you wrote no files, go to step 6. Otherwise, show each file you wrote and ask once
+   with AskUserQuestion ("Commit CLAUDE.md / AGENTS.md on <default branch> now?", yes / no). Name only the files
+   you wrote in the question and in both path lists below. On no, stage and commit nothing.
+   On yes, check that `git -C <that folder> branch --show-current` reports the pack's `defaultBranch`. If it does
+   not, explain why you skipped the commit and go to step 6. On a match, run
+   `git -C <that folder> add CLAUDE.md AGENTS.md && git -C <that folder> commit -m "Add the agent instruction files" -- CLAUDE.md AGENTS.md`.
+   Keep the paths after `--` to exclude other staged changes. Show the result or error.
 6. When doctor printed no `missing:` line other than the `CLAUDE.md` and `AGENTS.md` ones and the
    `missing: the plugin mattpocock-skills@claude-plugins-official` one (the user said Not now, or its install failed), ask the user "Start Conveyor now as this machine's service?" (yes / no)
    and, beside it, when doctor printed the `warning: the Board is not running` line, "Start the Board now?" (yes / no).

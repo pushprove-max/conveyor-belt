@@ -34,6 +34,13 @@ class PatternScan(unittest.TestCase):
         # conveyor-argv: the host's arguments, each ended by a NUL, so an argument that holds a newline is one here.
         return dh.read(os.path.join(F, 'conveyor-argv')).split('\0')[:-1]
 
+    def test_debug_forwards_both_writable_clis_and_rejects_a_fourth(self):
+        args = ['debug', 'tests/x.test.sh', 'one', 'antigravity:neon:high', 'opencode:vendor/model:medium', 'codex:m:low']
+        self.assertEqual(self.ctl(act('testaction', *args)), 200, self.out)
+        self.assertEqual(self.ran(), ['testaction', *args])
+        fresh_control()
+        self.assertEqual((self.ctl(act('testaction', *args, 'claude:m:low')), calls()), (400, ''))
+
     def test_accepted_payloads_reach_their_command(self):
         # Bug it catches: a pattern scan action refused as no action (400), sent as another command, or with its
         # arguments split or joined (an edited body of two lines must reach the host as one argument). The boundary

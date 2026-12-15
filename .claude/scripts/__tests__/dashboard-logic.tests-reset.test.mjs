@@ -75,7 +75,7 @@ test('totalsOf: Spine files and time, kept with undecided, removed and its share
 test('applyOf: the branch, the files removed and the leftover lines of the apply', () => {
   const out = ['conveyor: tests reset apply: the replay found 0 past bug(s) that this plan would miss (tests reset replay lists them)',
     'conveyor: tests reset apply: tagged main\'s head 0123456789ab as archive/pre-test-reset',
-    'conveyor: tests reset apply: made the branch tests-reset: 2 test file(s) removed, 1 file(s) in test.cardSpine and pipelineFiles',
+    'conveyor: tests reset apply: made the branch tests-reset: 2 test file(s) removed, 1 file(s) in test.cardSpine',
     'Lines of the branch that still name a removed file (2): correct each on the branch', 'docs/a.md:3:run old.test.sh', 'b.sh:9:. ./n.test.sh',
     'conveyor: tests reset apply: nothing landed and main is unchanged: land the branch with conveyor.sh land-branch tests-reset',
     'The two tiers expect the rule Skip the Test step off (conveyor.sh control rules testskip=off) and the rule nightly off (conveyor.sh control rules nightly=off); this command changed no rule.'].join('\n');

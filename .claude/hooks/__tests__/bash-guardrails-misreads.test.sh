@@ -49,6 +49,23 @@ check 0 "sed \$'a\\\\\\n-i' conveyor/conveyor.sh" 'the -i line is inside the sed
 check 2 "sed -i 's/a/b/' conveyor/conveyor.sh" 'a real -i word still writes conveyor/conveyor.sh'
 check 0 "printf '%s\\n' alpha | grep -F \$'alpha\\n-r'" 'the -r line is inside the pattern, so grep reads stdin alone'
 check 2 "printf '%s\\n' alpha | grep -rF alpha" 'a real -r word searches the working folder'
+mkdir "$T/p/.conveyor"
+pack="$T/p/.conveyor/project.json"
+aws='aws sts get-caller-identity'
+split='env -S "aws sts get-caller-identity"'
+echo '{}' > "$pack"
+check 0 "$aws" 'a project without the fence can use its default profile'
+check 2 "env -S '\${X}sed -i s/a/b/ conveyor/conveyor.sh'" 'an unset X can expose an in-place edit'
+echo '{"guards":{"awsProfileFence":false}}' > "$pack"
+check 0 "$aws" 'false must leave the fence off'
+check 0 "$split" 'a disabled fence must allow a readable unprofiled call'
+check 2 'true && env --unknown echo ok' 'an unknown env option in a later segment can hide the command'
+echo '{"guards":{"awsProfileFence":"true"}}' > "$pack"
+check 2 'aws --profile dev sts get-caller-identity' 'a mistyped switch must fail even with a profile'
+echo '{"guards":{"awsProfileFence":true}}' > "$pack"
+check 2 "$aws" 'the enabled fence must refuse the default profile'
+check 0 'aws --profile dev sts get-caller-identity' 'the fence must allow a named profile'
+check 2 "$split" 'env -S must not bypass the enabled fence'
 # An env option value Bash can expand into more words (a glob here) may hold -u AWS_PROFILE: the AWS prefix check
 # refuses it, as strip_prefix no longer marks such a value.
 check 2 'AWS_PROFILE=dev env -C /tm* aws sts get-caller-identity' 'a glob in an env option value can drop the profile'

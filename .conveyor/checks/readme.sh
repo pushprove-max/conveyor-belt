@@ -50,7 +50,7 @@ done
 # authors has no behaviour to run, so its text is checked: the
 # ceiling, and the placement order with each file it names there.
 c=$SRC/CONTRIBUTING.md
-grep -qF 'The core file stays at 2,100 words or fewer' "$c" || fail "CONTRIBUTING.md states no ceiling for card-core.md"
+grep -qF 'The core file stays at 2,560 words or fewer' "$c" || fail "CONTRIBUTING.md states no ceiling for card-core.md"
 # Each item is checked whole, with its number, so a swap of two items' texts (each rule and its place) fails too.
 # Bug: the rule the code or the docs already state came last, after three places that fit every rule by its scope,
 # so the first place that fits was never "none" and such a rule went into a rule file. It comes first.

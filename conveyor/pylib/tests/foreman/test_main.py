@@ -176,6 +176,14 @@ class AskPlanMockup(unittest.TestCase):
 
 
 class Launch(unittest.TestCase):
+    def test_antigravity_sign_in_without_nonexistent_agy_login(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "FD", tmp):
+            guidance = main.client.login("antigravity", os.path.join(tmp, "agy"))
+        self.assertNotIn("agy login", guidance)
+        self.assertIn("/agy)", guidance)
+        self.assertIn("interactively", guidance)
+        self.assertIn("GEMINI_API_KEY", guidance)
+
     def _check_profile_and_state(self, fd, cli, message):
         self.assertIn(f"{cli} cannot start", message)
         home = os.path.realpath(fd) + "/clients/" + cli

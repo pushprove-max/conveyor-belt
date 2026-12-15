@@ -55,8 +55,7 @@
   // modelSettings whose models it takes]. A step that only reads takes the reviewer's, one that changes files the builder's.
   const HEALS = [['check.first', 'Check: first reader', 'reviewer'], ['check.second', 'Check: second reader', 'reviewer'],
     ['fix.fixer', 'Fix: fixer', 'builder'], ['fix.judge', 'Fix: judge', 'reviewer'], ['fix.second', 'Fix: larger model', 'builder']];
-  // The models a Self-heals step takes from seat s: those the pack allows the seat on claude, codex or opencode.
-  const healsChoices = (s) => listOf(s && s.choices).filter((c) => typeof c === 'string' && ['claude', 'codex', 'opencode'].includes(cliOf(s, c)));
+  const healsChoices = (s) => listOf(s && s.choices).filter((c) => typeof c === 'string' && cliOf(s, c));
   // The model step key runs on: {model, effort, set}. set: the control record's heals (heals) names a model for it
   // that the pack still allows the step's seat (ms: modelSettings, or its reviewer and builder; with none given, any
   // model), as healsmodel() (lib/healscheck.sh) passes over one it no longer allows; else the model is the step's

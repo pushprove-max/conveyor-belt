@@ -13,6 +13,10 @@ mode and the engine the project runs (`plugin`, [Setup](setup.md#following-relea
 ([Build](cards.md#build)). When `.conveyor/card-rules.md` is present, every card also reads the project's own rules
 from it, after the plugin's rules.
 
+If an upgrade or another card adds a field to both the pack and its schema, a card already running ignores
+that field. It still checks the fields it knows and rejects names that neither schema lists.
+`conveyor.sh check` checks the whole pack against the schema of the engine it runs.
+
 Some pack settings that this site names:
 
 - `review.proof`: the proof a review finding needs. `any`, the default, takes any proof that can be reproduced. `real`
@@ -649,8 +653,9 @@ Use `conveyor.sh tests spine` to see and change the list:
 - After each change, the command asks whether to commit the pack, as `conveyor.sh setup pack-commit` does. Add
   `--commit yes` or `--commit no` to give the answer at once.
 
-The setting is a list of paths from the repository root, one string for each test file. You can also edit it in
-`.conveyor/project.json`, but then you must also put each file in `pipelineFiles` and commit the file.
+You can also edit `test.cardSpine` in `.conveyor/project.json`. List each test file by its path from the repository
+root and commit the files. List shared helpers in `test.spineHelpers`. `tests reset` protects files in both lists
+even if you leave them out of `pipelineFiles`.
 `conveyor.sh doctor` names each file of the list that git does not track, and says when the rule Skip the Test step
 is on.
 
@@ -947,9 +952,9 @@ the first Claude model in that list and uses it for the run. This leaves your se
   With a `control heals fix.*` setting, the Board gives no estimate until a run on it is done.
 
 Each step runs on the CLI of its model, at the effort that its `control heals` setting gives. With no such effort, it
-runs at medium effort, and an OpenCode model runs with no variant. The pack's `fixer` and `second` must be models that
-`models.allowed` lists for the builder, and its `judge` a model that it lists for the reviewer, on claude, codex or
-opencode. A model in the `claude` list of `models.allowed` is also taken, and runs on claude. When a model is in no such
+runs at medium effort on Claude and Codex. OpenCode runs with no variant and Antigravity uses the model's own effort.
+The pack's `fixer` and `second` must be models that `models.allowed` lists for the builder, and its `judge` a model
+that it lists for the reviewer. A model in the `claude` list of `models.allowed` is also taken, and runs on claude. When a model is in no such
 list, `heals fix` does not start and names it.
 
 A run lands the passed changes of its judge and of its second model on the branches `heals-fix/<run id>/judge` and
@@ -1732,8 +1737,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   `conveyor.sh control fix-session resume|fresh` sets it, as does Fix session on the Rules tab. Each fix line in the
   card records shows the value it ran with as `fixSession`: `resume`, `fresh`, or `lost` when no session was there to
   resume. `conveyor.sh perf --range <range> --json` compares the values ([Commands](commands.md)),
-- `buildPrompt`: how a Claude Code build session starts, `full` (all card rules and tools) or `lean` (the short rules
-  and the file and shell tools only). A record without it reads as `full`. `conveyor.sh control build-prompt full|lean`
+- `buildPrompt`: the card rules each builder gets, `full` (all rules) or `lean` (short rules).
+  A record without it reads as `full`. `conveyor.sh control build-prompt full|lean`
   sets it, as does Build prompt on the Rules tab ([The lean build start](cards.md#the-lean-build-start)),
 - `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again for test files that failed in a
   push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
@@ -2245,7 +2250,7 @@ in a shell), and a search for strings, comments or settings to grep. It can
 use only Serena's search tools: Serena's tools that change files or run commands are not open to it. Serena starts
 with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
 project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex session gets
-Serena's search tools alone. An Antigravity build or fix session gets no Serena, and neither does an OpenCode session. An Antigravity review or judge gets Serena from the file
+Serena's search tools alone. OpenCode sessions get no Serena. Antigravity sessions that the rule names get Serena from
 `.agents/mcp_config.json` in the card's worktree, which never joins the change. When the worktree has its own file there,
 when git does not ignore that file, or when a symbolic link that git sees in the worktree leads out of it, that session
 starts without Serena. When Serena is not installed on the build machine, the
@@ -2321,6 +2326,8 @@ in these lists, in order, with the judge skipping the reviewer's CLI:
 
 A model of `models.allowed.antigravity` is an `agy` model name, as `agy models` lists it. An issue's own seats
 ([Settings for one card](#settings-for-one-card)) can use these models too.
+If you omit `models.allowed`, Conveyor offers four Antigravity models by default:
+`gemini-4-neon-low`, `gemini-4-neon-medium`, `gemini-4-neon-high` and `gemini-4-neon-xhigh`.
 
 A model that a seat runs, or that the project's model list has, can have no price. The model list is
 `models.allowed` when you set it, with the Codex models that Codex reports added to its `codex` list when that list has a model in it. When you do not, it is Conveyor's built-in models, with the Codex models that Codex

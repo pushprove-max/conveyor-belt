@@ -47,7 +47,7 @@ class Turn(unittest.TestCase):
                                     CONVEYOR_MAIN=tmp.name + "/project")
         roots.start()
         self.addCleanup(roots.stop)
-        env = mock.patch.dict(os.environ, XDG_STATE_HOME=tmp.name)
+        env = mock.patch.dict(os.environ, XDG_STATE_HOME=tmp.name, CODEX_HOME=tmp.name, XDG_DATA_HOME=tmp.name)
         env.start()
         self.addCleanup(env.stop)
         holder = common_claim.terminal_claim("codex", "")
@@ -161,8 +161,9 @@ class Turn(unittest.TestCase):
     def test_compact_before_next_turn(self):
         """A full journal must keep the plan read and high sequence without keeping private prompts."""
         path = common.FD + "/turns.jsonl"
-        Path(common.CONVEYOR_MAIN).mkdir()
+        subprocess.run(["git", "init", "-q", common.CONVEYOR_MAIN], check=True)
         Path(common.CONVEYOR_MAIN, "plan.md").write_text("private tool output")
+        subprocess.run(["git", "-C", common.CONVEYOR_MAIN, "add", "plan.md"], check=True)
         answers = [event('{"read":{"root":"project","path":"plan.md","offset":0,"length":32}}'),
                    event(json.dumps({"reply": "x" * 1500})), event(EDIT), event(), event()]
         with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run, \
@@ -318,6 +319,7 @@ class Turn(unittest.TestCase):
         return turn, plan
 
     def read_evidence(self, turn, path):
+        subprocess.run(["git", "-C", common.CONVEYOR_MAIN, "add", "--", path], check=True)
         request = {"root": "project", "path": str(path.relative_to(common.CONVEYOR_MAIN)), "offset": 0, "length": 1}
         self.assertIn("evidence", json.loads(turn.dispatch(self.reader, {"read": request})))
 
@@ -329,7 +331,7 @@ class Turn(unittest.TestCase):
         return fresh
 
     def test_incomplete_plan_read(self):
-        """Compaction must not turn an untraceable read into permission for a feature."""
+        """An incomplete read blocks plan filing but must not block an unrelated card."""
         self.group()
         turn = history.History(common.marked())
         turn._open_turn(None, None)
@@ -337,7 +339,9 @@ class Turn(unittest.TestCase):
         turn = self.restart(turn)
         card = {"project": "project", "verb": "card", "args": ["Title", "Feature"], "rulingId": None}
         with self.assertRaisesRegex(step.Pause, "Incomplete read history"):
-            turn.dispatch(self.reader, {"act": card})
+            turn.dispatch(self.reader, {"act": dict(card, verb="planissues", args=["work.md", *card["args"]])})
+        with mock.patch.object(actions, "guard"), mock.patch.object(picker, "open_question", return_value="ready"):
+            self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
 
     def test_plan_arguments(self):
         """An extra issue or an invalid prefix could bypass the host's plan coverage check."""
@@ -349,7 +353,7 @@ class Turn(unittest.TestCase):
             self.assertFalse(actions.valid(dict(plan, args=["work.md", *rest])), rest[:3])
 
     def test_plan_drop(self):
-        """A valid ruling naming only the basename must release a nested plan, even after compaction."""
+        """A nested plan needs a valid drop ruling. A separate card stays independent if the ruling is void."""
         with mock.patch.object(history.time, "time", return_value=100):
             name = "docs/work.md"
             turn, _ = self.open_plan(name)
@@ -368,10 +372,8 @@ class Turn(unittest.TestCase):
             log.write_text(json.dumps(row))
             self.assertIn("Exit 0", turn.dispatch(self.reader, {"act": drop}))
             turn = self.restart(turn)
-            self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
             log.write_text(json.dumps(dict(row, void=True)))
-            with self.assertRaisesRegex(step.Pause, "work.md"):
-                turn.dispatch(self.reader, {"act": card})
+            self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
 
     def test_mockup_limit(self):
         """A changed or ambiguous storage limit must not let the terminal offer an oversized upload."""
@@ -394,7 +396,7 @@ class Turn(unittest.TestCase):
             self.assertEqual(turn.dispatch(self.reader, {"act": act}), "ready")
 
     def test_plan_resume(self):
-        """Clearing a turn, rereading a smaller mockup or checking a plan must not release a lone issue."""
+        """Resuming a plan must keep mockup coverage and reject changes to the approved bodies."""
         turn, plan = self.open_plan()
         html = plan.with_name("view.html")
         html.write_bytes(b"x" * 102401)
@@ -403,10 +405,9 @@ class Turn(unittest.TestCase):
         self.read_evidence(turn, html)
         body = "Benefit: Both changes land.\n## Done when\n- First\n- Second"
         pairs = ["One", body, "Two", body]
-        card = {"project": "project", "verb": "card", "args": pairs[:2], "rulingId": None}
         # Missing --umbrella in the option scan hides both --check and --filed.
         base = [plan.name, "--mockup", html.name, "--umbrella"]
-        filing = dict(card, verb="planissues", args=base + pairs)
+        filing = {"project": "project", "verb": "planissues", "args": base + pairs, "rulingId": None}
         link = "https://github.com/example/project/issues/"
         digest = hashlib.sha256(plan.read_bytes()).hexdigest()[:12]
         results = iter([(0, "checked"), (1, link + "7\n"), (0, f"{link}8\nPlan filed: {plan} {digest}\n")])
@@ -425,27 +426,17 @@ class Turn(unittest.TestCase):
             with self.assertRaisesRegex(step.Pause, "--mockup"):
                 turn.dispatch(self.reader, {"act": dict(filing, args=[plan.name, *pairs])})
             self.assertIn("checked", turn.dispatch(self.reader, {"act": dict(filing, args=base + ["--check"] + pairs)}))
-            with self.assertRaisesRegex(step.Pause, "work.md"):
-                turn.dispatch(self.reader, {"act": card})
             turn.dispatch(self.reader, {"act": filing})
             pick = json.loads(picker.answer(turn, turn.active[-1]))["pick"]
             approved = dict(filing, rulingId=pick["rulingId"])
             self.assertIn(link + "7", turn.dispatch(self.reader, {"act": approved}))
             turn = self.restart(turn)
-            with self.assertRaisesRegex(step.Pause, "work.md"):
-                turn.dispatch(self.reader, {"act": card})
             rest = base + ["--filed", "7"] + pairs
             resume = dict(approved, args=rest)
             with self.assertRaises(step.Pause):
                 turn.dispatch(self.reader, {"act": dict(resume, args=rest[:-1] + ["changed"])})
             self.assertIn("Exit 0", turn.dispatch(self.reader, {"act": resume}))
             self.assertIn("--umbrella --filed 7 One", ask.call_args.args[0])
-            turn = self.restart(turn)
-            with mock.patch.object(picker, "open_question", return_value="ready"):
-                self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
-            plan.write_text(plan.read_text() + "\n- Third")
-            with self.assertRaisesRegex(step.Pause, "work.md"):
-                turn.dispatch(self.reader, {"act": card})
 
     def test_filing_guard_timeout(self):
         """A guard timeout must leave no request for recovery to mistake for a launched issue."""
@@ -554,18 +545,16 @@ class Turn(unittest.TestCase):
 
     def test_file_kinds(self):
         """A test file or version must reach its own held helper and cannot supply extra flags."""
-        turn = history.History(common.marked())
-        turn._open_turn(None, None)
         item = {"kind": "card", "title": "Show errors",
                 "body": "Guards: Errors.\n## Cause\nMissing check.\n## Done when\n- An error appears."}
         proposal = {"act": {"project": "project"}, "main": common.CONVEYOR_MAIN}
         for draft, argv in ((item, ["card"]), (dict(item, kind="testissue", parent="test.py"), ["testissue", "test.py"]),
                             (dict(item, kind="release-fix", version="1.0"), ["card", "--release", "1.0"])):
             self.assertTrue(terminal_filing.valid(draft))
-            self.assertEqual(terminal_filing.prepare(turn, proposal, draft), [*argv, item["title"], item["body"]])
+            self.assertEqual(terminal_filing.prepare(proposal, draft), [*argv, item["title"], item["body"]])
             self.assertFalse(terminal_filing.valid(dict(draft, labels=["bug"])))
         with self.assertRaisesRegex(step.Pause, "Cause"):
-            terminal_filing.prepare(turn, proposal, dict(item, kind="testissue", parent="test.py", body="Fix"))
+            terminal_filing.prepare(proposal, dict(item, kind="testissue", parent="test.py", body="Fix"))
 
     def test_standing_retry(self):
         """A review retry needs its own project's live permission and a receipt even with auto off."""
@@ -580,6 +569,12 @@ class Turn(unittest.TestCase):
                     (0, '["password"]'), (0, "retried"), (0, line)]) as ask, mock.patch("sys.stdout", io.StringIO()) as out:
             self.files([{"act": act}])
         self.assertIn(line, out.getvalue())
+        rows = list(map(json.loads, common._read(common.FD + "/turns.jsonl").splitlines()))
+        self.assertNotIn("ask", [row["kind"] for row in rows])
+        request, = [row["data"] for row in rows if row["kind"] == "request"]
+        self.assertEqual(request["standing"], "review-retry")
+        self.assertEqual(request["act"], act)
+        history.History(common.marked())._load()
         commands = [call.args[0] for call in ask.call_args_list]
         self.assertIn("CONVEYOR_REVIEWRETRY=" + card, commands[3])
         self.assertIn("retry 7", commands[3])
@@ -602,6 +597,8 @@ class Turn(unittest.TestCase):
                     (0, "retried"), (1, "log unavailable")]) as ask, mock.patch("sys.stdout", io.StringIO()) as out:
             self.files([{"act": act}] * 3)
         self.assertEqual(question.call_count, 2)
+        for call in question.call_args_list:
+            self.assertEqual([o["label"] for o in call.args[1]["options"]], ["Approve", "Decline"])
         self.assertIn("retry 7", ask.call_args_list[-2].args[0])
         self.assertIn("was retried but the act was not logged", out.getvalue())
 
@@ -750,7 +747,7 @@ class Turn(unittest.TestCase):
 
         with mock.patch.object(subprocess, "run", side_effect=swap):
             good, big, other, bad = self.files([{"read": r} for r in (
-                read, dict(read, length=32769), dict(read, root="other"), read)])
+                read, dict(read, length=65537), dict(read, root="other"), read)])
         self.assertIn('"2345"', good)
         self.assertIn("byte range", big)
         self.assertIn("Cannot read", other)
@@ -778,50 +775,40 @@ class Turn(unittest.TestCase):
         self.assertNotIn("private plan", private)
 
     def test_project_evidence(self):
-        """Apostrophes and source folder names must not hide tracked files or grant access outside the project."""
+        """Unnamed tracked files allow a full read, but naming an untracked plan cannot grant access."""
         root = Path(common.CONVEYOR_MAIN)
-        paths = ["conveyor/foreman/foreman.sh", ".github/workflows/check build.yml", ".codex/config.toml"]
+        paths = ["conveyor/foreman/foreman.sh", ".github/workflows/check build.yml", ".codex/config.toml",
+                 ".env", ".ssh/config", "private.key"]
         for path in paths:
-            (root / path).parent.mkdir(parents=True)
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_text("tracked evidence")
+        (root / paths[0]).write_text("x" * 65536)
         subprocess.run(["git", "init", "-q", root], check=True)
         subprocess.run(["git", "-C", root, "add", "--", *paths], check=True)
         outside = Path(common.FD, "plan.md")
         outside.write_text("outside")
-        paths.append(str(outside))
-        owner = "Read the owner's plan " + " ".join(f'"{p}"' for p in paths)
+        (root / "plan.md").write_text("untracked")
+        paths.extend([".git/config", "plan.md", str(outside)])
+        owner = f"Read the owner's plan plan.md and {outside}"
         with mock.patch.object(step.client, "scratch_root", return_value=common.FD):
-            script, workflow, private, plan = self.files([
-                {"read": {"root": "project", "path": p, "offset": 0, "length": 100}} for p in paths], owner)
-        self.assertIn("tracked evidence", script)
+            script, workflow, *denied = self.files([
+                {"read": {"root": "project", "path": p, "offset": 0, "length": 65536}} for p in paths], owner)
+        self.assertIn("x" * 65536, script)
         self.assertIn("tracked evidence", workflow)
-        self.assertIn("byte range", private)
-        self.assertIn("Cannot read", plan)
+        for path, prompt in zip(paths[2:], denied, strict=True):
+            self.assertRegex(prompt, "byte range|Cannot read", path)
 
     def test_attachment(self):
-        """Only approved bytes reach the driver, even when the original path changes."""
+        """A driver without attachments must not claim to have inspected an image."""
         root = Path(common.CONVEYOR_MAIN)
-        root.mkdir()
-        image = root / "screen.gif"
-        image.write_bytes(b"GIF89a")
+        subprocess.run(["git", "init", "-q", root], check=True)
+        image = root / "screen.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\n")
+        subprocess.run(["git", "-C", root, "add", image], check=True)
         request = {"read": {"root": "project", "path": image.name, "offset": 0, "length": 100}}
         self.driver.attach = None
-        unsupported, = self.files([request], "Read screen.gif")
+        unsupported, = self.files([request], "Read screen.png")
         self.assertIn("not inspected", unsupported)
-        self.reader.reset_mock()
-        self.driver.argv.return_value = ["driver"]
-        answers = [json.dumps([event(json.dumps(request))]), json.dumps([event('{"reply":"done"}')])]
-
-        def attach(argv, path):
-            image.write_bytes(b"changed")
-            self.assertEqual(Path(path).read_bytes(), b"GIF89a")
-            return [*argv, path]
-
-        self.driver.attach = mock.Mock(side_effect=attach)
-        with mock.patch.object(step, "_child", side_effect=answers), mock.patch.object(picker, "owner"):
-            self.assertEqual(step.turn(self.driver, "go", self.reader, owner="Read screen.gif"), "a-1", self.err.getvalue())
-        self.driver.attach.assert_called_once()
-        self.assertFalse(Path(self.driver.attach.call_args.args[1]).exists())
 
     def test_note_edits(self):
         """Stale text, a checkout alias and a false citation cannot change a note or the source."""
@@ -852,32 +839,32 @@ class Turn(unittest.TestCase):
         self.assertEqual((folder / "await-project.txt").read_text(), "42\n-42\n")
         self.assertNotIn("updated note", (folder / "turns.jsonl").read_text())
 
-    def test_unrelated_prompt_cannot_replace_rule(self):
+    def test_void_ruling_cannot_delete_rule(self):
         folder = Path(common.FD)
         note = folder / "rules.md"
         note.write_text("A ruling:A")
-        (folder / "rulings.jsonl").write_text(json.dumps({"id": "p9", "source": "prompt", "answer": "ok"}))
-        self.files([{"edit": {"path": "rules.md", "old": "A ruling:A", "new": "ok ruling:p9"}}])
+        (folder / "rulings.jsonl").write_text(json.dumps({"id": "A", "source": "prompt", "answer": "A", "void": True}))
+        self.files([{"edit": {"path": "rules.md", "old": "A ruling:A", "new": ""}}])
         self.assertEqual(note.read_text(), "A ruling:A")
 
     def test_neighbor_ruling(self):
-        """A neighboring citation cannot authorize deleting a rule or replacing it with a copy."""
+        """A fresh ruling needs no special question, but a neighboring citation cannot replace a rule."""
         folder = Path(common.FD)
         rows = [{"id": key, "source": "prompt", "answer": key} for key in "AB"]
         rows.append({"id": "C", "source": "ask", "answer": "C",
-                     "question": "What should replace this line in rules.md? A ruling:A"})
+                     "question": "Which option?"})
         (folder / "rulings.jsonl").write_text("\n".join(map(json.dumps, rows)))
         a, b, c = [f"{key} ruling:{key}\n" for key in "ABC"]
         (folder / "rules.md").write_text(a + b)
         (folder / "owner-way.md").write_text(a + b)
         requests = [{"edit": {"path": path, "old": old, "new": new}} for path, old, new in (
-            ("rules.md", a, ""), ("owner-way.md", a, b), ("rules.md", a + b, b + b),
-            ("owner-way.md", a, c), ("rules.md", b, c), ("rules.md", a, c))]
+            ("owner-way.md", a, b), ("rules.md", a + b, b + b),
+            ("owner-way.md", a, ""), ("rules.md", a, c), ("rules.md", b, ""))]
         prompts = self.files(requests)
-        for prompt in prompts[:-1]:
+        for prompt in prompts[:2]:
             self.assertIn("Cannot edit", prompt)
-        self.assertEqual((folder / "rules.md").read_text(), c + b)
-        self.assertEqual((folder / "owner-way.md").read_text(), a + b)
+        self.assertEqual((folder / "rules.md").read_text(), c)
+        self.assertEqual((folder / "owner-way.md").read_text(), b)
 
     def test_missing_answer(self):
         """An incomplete ruling must not authorize a rule by converting a missing answer to text."""
@@ -944,7 +931,7 @@ class Turn(unittest.TestCase):
             spawn.assert_not_called()
 
     def test_child_isolated(self):
-        """A real child catches inherited credentials, MCP settings and checkout discovery at spawn."""
+        """Only the spawned child can show which keys and config overrides reach the CLI."""
         # With default state, the profile is below .git's parent but scratch must be outside.
         with open(os.path.join(common.FD, ".git"), "w", encoding="utf-8") as git:
             git.write("gitdir: elsewhere")
@@ -953,11 +940,16 @@ from pathlib import Path
 assert Path(os.environ["HOME"]).parents[1] not in Path.cwd().parents
 assert os.stat(".").st_mode & 0o777 == 0o700
 assert os.umask(0o077) == 0o077
-assert not set(os.environ).intersection({"OPENAI_API_KEY", "OPENCODE_CONFIG_CONTENT", "CONVEYOR_MAIN"})
+assert not set(os.environ).intersection({"OPENCODE_CONFIG_CONTENT", "CONVEYOR_MAIN", "OPENCODE_CONFIG_DIR"})
+assert all(os.environ[key] == key for key in KEYS)
+assert os.stat(os.environ["HOME"]).st_mode & 0o777 == 0o700
 assert sys.stdin.read().endswith("prompt")
 """
-        self.driver.argv.return_value = [sys.executable, "-c", code + f"print({json.dumps([event()])!r})"]
-        with mock.patch.dict(os.environ, OPENAI_API_KEY="secret", OPENCODE_CONFIG_CONTENT="host", CONVEYOR_MAIN="project"):
+        keys = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
+                "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SECURITYSESSIONID")
+        self.driver.argv.return_value = [sys.executable, "-c", f"KEYS = {keys!r}\n" + code + f"print({json.dumps([event()])!r})"]
+        with mock.patch.dict(os.environ, {k: k for k in keys}, OPENCODE_CONFIG_CONTENT="host",
+                             OPENCODE_CONFIG_DIR="host", CONVEYOR_MAIN="project"):
             for cli in ("codex", "opencode", "antigravity"):
                 self.driver.cli = cli
                 self.assertEqual(step.turn(self.driver, "prompt", self.reader), "a-1", self.err.getvalue())

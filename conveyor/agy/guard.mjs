@@ -232,9 +232,9 @@ export const decide = (settings, dir, read) => { try {
   const tc = call && typeof call.toolCall === "object" && call.toolCall ? call.toolCall : {}
   const tool = tc.name, args = tc.args && typeof tc.args === "object" ? tc.args : {}
   if (tool === "finish" && settings === "--readonly" && process.env.CONVEYOR_AGY_FORM === "1") yes()
-  // An MCP tool call: only a read-only session's call of the Serena Conveyor gave it, and of its tools (./mcp.mjs).
+  // Both session modes may call only the Serena search tools Conveyor gave them.
   if (ismcp(tool)) {
-    const why = mcpwhy(tool, args, settings === "--readonly", dir)
+    const why = mcpwhy(tool, args, dir)
     if (!why) yes()
     no(`conveyor: ${why}`)
   }

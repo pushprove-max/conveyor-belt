@@ -10,10 +10,19 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
   lane never pushes. `lane fast review` previews its change with the card reviewer. `lane fast land` lands it as one
   card, reviewed and tested as any card is. `lane fast reset` sets the lane to main once that card has landed. Only the
   owner can land and reset: both refuse in a Foreman session and inside a card.
-- **Research lane**, read-only. `conveyor.sh lane research create` makes a worktree whose shell runs every command in
-  an operating-system sandbox, with no network. The sandbox can write only `reports/`, the lane's own folder and the
-  temp folder. The lane files issues only through its own filing command, and they stay held until the owner releases
-  them (`conveyor/README.md`, Research lane).
+- **Research lane**, read-only. `conveyor.sh lane research create` makes the worktree and prints the command to
+  start the session. Use that command each time. Run `create` again after you change the lane or MCP settings.
+
+Set `lanes.research` in `.conveyor/project.json`. Choose a `model` from the builder list for the selected `cli`
+on this machine and set `effort`. For example, use `"cli": "codex"` with a model from `models.allowed.codex-builder`.
+
+- `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration. Claude runs shell
+  commands without network access. Its sandbox can write only `reports/`, the lane's folder and the temp folder.
+- `codex` starts read-only. The command turns off MCP servers from the user and worktree settings.
+- `opencode` uses a separate configuration folder and an empty MCP list. It skips project settings.
+  Give the model as `opencode:<provider>/<model>` and the variant as `effort`.
+- `antigravity` starts `agy` with an empty workspace MCP list. Its read-only hook refuses MCP calls, including
+  calls to servers that agy loads from your global settings.
 
 In either lane, give each issue a `Benefit:` or `Guards:` line. Under `## Done when`, list results you can verify,
 one per bullet. Add `## Cause` for a fix. If you include `## What to build`, add `## Design`. Conveyor checks these
@@ -33,9 +42,9 @@ and `git commit -am "message"`.
 The hook checks the command you enter. It cannot see inside scripts or expand Git aliases.
 If it cannot tell where a `cd` or `git -C` leads, it treats the folder as a possible Fast lane.
 
-## Each session starts on current main
+## When a lane moves to main
 
-When a session starts in a lane, the lane gets the project's main from origin first. A session that goes on after a
+When a Claude session starts in a lane, the lane gets the project's main from origin first. A session that goes on after a
 compaction does not start again, so its lane does not move.
 
 - The research lane moves to origin's main. Its tracked files stay read-only, and `reports/` stays as it is.
@@ -53,7 +62,7 @@ A session in a lane can send a message to the project's Foreman: a finding, a qu
 The session's start tells it the command.
 
 - In the fast lane: `conveyor.sh lane fast tell '<message>'`. It works only in the fast lane's checkout.
-- In the research lane: `research-file --tell '<message>'`. The lane's shell has no network, so this command is the
+- In the research lane with Claude: `research-file --tell '<message>'`. The lane's shell has no network, so this command is the
   way out.
 
 The message comes to the Foreman in its next wake, as one line that names the lane. When no Foreman runs, it comes at

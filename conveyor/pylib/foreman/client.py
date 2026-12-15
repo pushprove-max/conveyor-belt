@@ -1,12 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Private Foreman client roots. Only engine drivers can verify a native policy."""
 import os
+import re
 import shlex
 import stat
 import subprocess
+import tempfile
 from pathlib import Path
 
 from . import common
+
+API_KEYS = ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY")
+_SESSION = ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SECURITYSESSIONID",
+            "__CF_USER_TEXT_ENCODING", "GNOME_KEYRING_CONTROL")
 
 
 def _outside_checkout(path):
@@ -46,7 +52,7 @@ def _private(parent, name):
     return path
 
 
-def profile(cli):
+def _directories(cli):
     if cli not in common.CLIENTS or not common.FD:
         raise ValueError("unknown Foreman client or missing state folder")
     root = os.path.realpath(common.FD)
@@ -57,6 +63,47 @@ def profile(cli):
     elif cli == "opencode":
         for key in ("CONFIG", "DATA", "CACHE", "STATE"):
             env[f"XDG_{key}_HOME"] = _private(home, key.lower())
+    return env
+
+
+def _auth(source, folder):
+    target = Path(folder, "auth.json")
+    saved = target.parent.parent / ".foreman-auth.json"
+    if not source.is_absolute():
+        raise ValueError(f"expected an absolute credential path at {source}")
+    # A regular auth.json belongs to a private CLI login.
+    if target.is_symlink():
+        if target.readlink() != saved:
+            raise ValueError(f"unexpected credential link at {target}")
+    elif target.exists():
+        return
+    try:
+        data = source.read_bytes()
+    except FileNotFoundError:
+        if target.is_symlink():
+            target.unlink()
+            saved.unlink(missing_ok=True)
+        return
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        copy = Path(tmp, "auth.json")
+        copy.write_bytes(data)
+        copy.chmod(0o400)
+        copy.replace(saved)
+    if not target.is_symlink():
+        target.symlink_to(saved)
+
+
+def profile(cli):
+    env = _directories(cli)
+    env.update((key, os.environ[key]) for key in (*API_KEYS, *_SESSION) if key in os.environ)
+    if cli == "codex":
+        root = common._env("CODEX_HOME", os.path.join(common._home(), ".codex"))
+        _auth(Path(root, "auth.json"), env["CODEX_HOME"])
+        if env.get("OPENAI_API_KEY") and not Path(env["CODEX_HOME"], "auth.json").exists():
+            env["CODEX_API_KEY"] = env["OPENAI_API_KEY"]
+    elif cli == "opencode":
+        root = common._env("XDG_DATA_HOME", os.path.join(common._home(), ".local/share"))
+        _auth(Path(root, "opencode/auth.json"), _private(env["XDG_DATA_HOME"], "opencode"))
     return env
 
 
@@ -77,21 +124,31 @@ def probe(driver, cwd, env, *args):
                     + login(driver.cli, driver.path)) from exc
 
 
-def version_allowed(cli, output, qualified):
+def version_allowed(cli, output, min_version):
     version = output.removesuffix(b"\n")
     if not version or b"\n" in version or b"\r" in version:
         return False
     target = os.environ.get("CONVEYOR_FOREMAN_LIVE_CHECK")
-    return version in qualified or target == f"{cli}:{os.fsdecode(version)}"
+    if target == f"{cli}:{os.fsdecode(version)}":
+        return True
+    match = re.search(rb"(\d+)\.(\d+)\.(\d+)", version)
+    return match is not None and tuple(map(int, match.groups())) >= min_version
 
 
 def login(cli, binary):
     bindir = _outside_checkout(os.path.dirname(binary))
     binary = _outside_checkout(binary)
-    env = profile(cli)
+    env = _directories(cli)
     env["PATH"] += os.pathsep + bindir
     template = shlex.quote(scratch_root() + "/foreman.XXXXXXXX")
-    args = ["--standalone", "auth", "login"] if cli == "opencode" else ["login"]
-    cmd = ["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), binary, *args]
-    return (f'(umask 077 && dir=$(/usr/bin/mktemp -d {template}) && '
-            'trap \'/bin/rmdir "$dir"\' EXIT && cd "$dir" && ' + shlex.join(cmd) + ')')
+    cmd = ["/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()), binary]
+    if cli == "opencode":
+        cmd.extend(["--standalone", "auth", "login"])
+    elif cli != "antigravity":
+        cmd.append("login")
+    command = (f'(umask 077 && dir=$(/usr/bin/mktemp -d {template}) && '
+               'trap \'/bin/rmdir "$dir"\' EXIT && cd "$dir" && ' + shlex.join(cmd) + ')')
+    if cli == "antigravity":
+        return (command + "\nSign in interactively in agy. Or set modelProvider to gemini in "
+                f"{env['HOME']}/.gemini/antigravity-cli/settings.json and set GEMINI_API_KEY.")
+    return command

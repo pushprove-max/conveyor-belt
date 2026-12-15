@@ -84,6 +84,49 @@ hfc_run() { # one fix, to its runner's end: it holds the list's check lock until
 }
 hfc_why() { echo "record: $(cat "$ST/healsfix.json" 2>&1) run: $(cat "$ST"/healsfix-*.jsonl 2>&1) log: $(tail -c 2000 "$ST/healsfix.log" 2>&1)"; }
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
+
+# Antigravity used to be refused. Run both commands to check the hooks in the shared copy and the fix worktrees.
+t_healsagy() {
+  hfc_setup
+  agystub
+  tune '.models.allowed.antigravity = ["gem-1", "gem-2-high"] | .heals.fix.second = "gem-2-high"'
+  loop control heals check.first gem-2-high >/dev/null && loop control heals fix.fixer gem-1 high >/dev/null \
+    && loop control heals fix.judge gem-1 >/dev/null || fail "control heals refused an allowed Antigravity model"
+  cat > "$STUB/agy-cmd" <<'EOF'
+case ${PWD##*/} in
+  main) answer="OPEN: the comment still says adds two" ;;
+  clean) answer="missed: the comment still needs work" ;;
+  wt.*)
+    if [[ " $* " == *" --model gem-1 "* ]]; then
+      printf '%s\n' '#!/usr/bin/env bash' '# prints two' 'echo $((1 + 1))' > src/a.sh
+      answer="FIXED: corrected the comment"
+    else answer="STALE: the code has changed"; fi ;;
+esac
+if [[ " $* " == *" --sandbox "* ]]; then
+  grep -q -- '--readonly' .agents/hooks.json || exit 1
+else
+  [ -s "$PWD.settings" ] && grep -q '"Stop"' .agents/hooks.json || exit 1
+fi
+args="$*"
+echo "${PWD##*/} ${args##*--model }" >> "$STUB/heals-agy"
+jq -cn --arg r "h-a $answer" '{event:"result",result:{status:"SUCCESS",response:$r,usage:{input_tokens:100,output_tokens:7}}}'
+EOF
+  hfc_entry
+  loop heals check >/dev/null && flock -w 100 "$ST/healscheck.lock" true \
+    && jq -e '.state == "done" and .models.first.open == 1' "$ST/healscheck.json" >/dev/null \
+    || fail "the Antigravity reader lost its verdict: $(cat "$ST/healscheck.json")"
+  hfc_run
+  # Neither writable run can answer permission prompts in print mode.
+  [ "$(cat "$STUB/heals-agy")" = 'main gem-2-high --sandbox
+wt.0 gem-1 --effort high --dangerously-skip-permissions
+clean gem-1 --sandbox
+wt.0 gem-2-high --dangerously-skip-permissions' ] \
+    || fail "wrong Antigravity model, effort or permissions: $(cat "$STUB/heals-agy")"
+  jq -e '.fixer.verdict == "FIXED" and .proof.pass and .judge.grade == "missed" and .second.verdict == "STALE"' "$ST"/healsfix-*.jsonl >/dev/null \
+    || fail "the Antigravity fix or verdicts were lost: $(hfc_why)"
+}
+
 # Bug it catches: an unset fixer ran a model no longer in force, or the Board named a different default.
 t_healsfixdefaults() {
   local d want out

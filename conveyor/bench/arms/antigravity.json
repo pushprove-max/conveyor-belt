@@ -1,0 +1,12 @@
+{
+  "label": "Antigravity alone",
+  "kind": "agent",
+  "model": "",
+  "effort": true,
+  "login": ["antigravity"],
+  "preflight": "agy --version",
+  "run": "agy -p \"$(cat \"$SWE_PROMPT\")\" --disable-slash-commands --output-format stream-json --dangerously-skip-permissions ${SWE_MODEL:+--model \"$SWE_MODEL\"} ${SWE_EFFORT:+--effort \"$SWE_EFFORT\"}",
+  "fired": "any(.event == \"result\" and .result.status == \"SUCCESS\")",
+  "tokens": "map(select(.event == \"result\") | .result.usage | (.input_tokens // 0) + (.output_tokens // 0)) | add",
+  "sessions": 1
+}

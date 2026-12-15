@@ -5,11 +5,17 @@ what needs you: blocked cards, changes that wait for your yes, stuck cards and p
 project.
 
 Run `conveyor.sh foreman --cli <name>` to select `codex`, `opencode` or `antigravity` for this
-session. None of the three has passed the live check yet. An unlisted version leaves the role alone.
+session. Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Conveyor checks the first
+`X.Y.Z` in the output of `--version`. If the version is missing or too old, the current Foreman keeps the role.
 Use `conveyor.sh foreman --cli claude` to start Claude Code.
 
-For a listed version, run the sign-in command that Conveyor shows for the private profile.
-Start the Foreman again. Codex uses a read-only sandbox and leaves your usual profile alone.
+Codex and OpenCode use a read-only copy of your usual `auth.json` unless you signed in
+to the private profile. Antigravity can use your system keyring. Conveyor passes
+`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `OPENROUTER_API_KEY`
+from your shell to the CLI. Codex uses `OPENAI_API_KEY` only when it has no `auth.json`.
+Conveyor keeps hooks, MCP servers and plugins separate.
+If Conveyor asks you to sign in, run the command it shows and start the Foreman again.
+Codex uses a read-only sandbox.
 The picker sends your answer back to the same thread. Use `--new` to start a new thread.
 Waiting for a wake costs no model turns. Each step that asks the model what to do next uses a turn.
 
@@ -22,8 +28,8 @@ or says `new`. Conveyor blocks native tools in a private folder and leaves the p
 If the ID changes, a permission prompt stalls the turn or no successful result arrives, the wake
 stays in the queue. If the conversation is missing, run `conveyor.sh foreman --cli antigravity --new`.
 
-Before a release can list an exact version of Codex, OpenCode or Antigravity, the owner must authorize
-a separate [live check](../CONTRIBUTING.md#foreman-live-check) in a disposable project.
+To test an older build, get the owner's approval for a [live check](../CONTRIBUTING.md#foreman-live-check)
+in a disposable project.
 Use one conversation, one synthetic wake, one terminal
 answer and one resume. File no real issues. Record the version and compare the conversation ID before
 and after resume. Check the ruling log for only the terminal answer. Check that no inherited tool ran
@@ -56,6 +62,9 @@ Type `/away` to use the rules in the file that `foreman.away` names in your host
 cannot be read, nothing changes. These rules give the Foreman no new permissions. Use `/back`
 to stop using them. They also stop when you type `/auto off` or leave the terminal.
 
+You can ask about token usage, password tests or reasoning effort and refer to `stdout` and `stderr`.
+The terminal Foreman pauses if it finds credentials in a message, a belt wake, an answer or an edit.
+
 When the Foreman asks a question, the Board shows the same choices. Press a number to select an option.
 For several choices, press each number once. Press Tab to type an answer or add a note to several choices.
 Press Enter to confirm. The terminal shows the ruling ID. Escape cancels without approval.
@@ -63,11 +72,13 @@ If you type a message instead, the Foreman declines the question and reads your 
 If you close the terminal, the open question comes back when you restart. An answer on the Board takes
 precedence over a later answer in the terminal.
 
-To show the terminal Foreman a tracked file, name its project and give the exact path in your message.
-Put quotes around a path with spaces. For a plan or report, say which it is. You can also name an HTML
-mockup or an image. These files must be in the project.
-The Foreman reads up to 32,768 bytes at a time. An image must fit in one read and the CLI must accept
-attachments. The Foreman can also read the installed manual, a procedure by heading and its own notes.
+The terminal Foreman can read files that Git tracks in the group's projects. You need not name the path.
+Git must also track plans, reports, HTML mockups and images. The Foreman refuses private paths such as
+`.env`, `.ssh` and `.git`. It does not follow symbolic links.
+The Foreman reads up to 65,536 bytes of text at a time. Codex and Antigravity can take a tracked
+PNG, JPG, JPEG or WebP image up to 10 MiB. The Foreman gives the CLI a private copy for that step.
+OpenCode tells you when it cannot inspect an image.
+The Foreman can also read the installed manual, a procedure by heading and its own notes.
 It records the path, size and time of a read. It leaves the file contents out of the turn log.
 
 Ask for status across the group or name a project and a blocked card to check. The terminal Foreman
@@ -83,6 +94,7 @@ last pitfalls report. After seven days it runs the check again. You get one ques
 
 The terminal checks each proposed retry against the project's current standing rules. For an eligible
 review block, it retries once and shows the **Done without asking** line, even when auto is off.
+It records `review-retry` as the standing rule in `turns.jsonl` before it sends the retry.
 For other retries, decisions, shut, hold or release, check the project, machine and arguments in the question.
 Select **Approve** to allow that action once. Typing the word does not approve it.
 You can also type `hold <project> <issue number>` as your whole message. That order can only set a hold.
@@ -93,9 +105,10 @@ The work stays held until you approve a release. If the command fails after it p
 that issue before you ask for another. The terminal does not repeat the filing.
 
 The terminal Foreman can change its own `state.md`, `rules.md` and `owner-way.md`. A rule or profile
-line must quote your answer and cite its ruling. To replace a line, the Foreman must ask what should
-replace it and show you the file name and the full line. Your answer supplies the new text.
-It cannot delete a rule or profile line. The Foreman can append an issue number to
+line that it adds or changes must quote your answer and cite a valid ruling that no other line in
+that file uses. You can give the answer in your own words without a special question. To delete a
+line, the Foreman must match it with its valid ruling citation. A void ruling does not count.
+The Foreman can append an issue number to
 `await-<project>.txt` to wait for it or a negative number to cancel. It cannot edit the checkout.
 
 If the Foreman driver cannot confirm which conversation answered, it pauses and leaves the work pending.
@@ -142,6 +155,10 @@ to claim the session. The plugin checks the waiter at each step and tool call. O
 it listens for wakes even while the session sits idle. If OpenCode refuses a wake three times,
 the plugin saves it for the next turn and pauses sends until the wake leaves the queue.
 The terminal Foreman keeps its private OpenCode profile.
+
+If Antigravity cannot use your keyring, run the sign-in command the Foreman shows.
+It starts `agy` in your terminal. To use an API key instead, set `modelProvider` to `gemini`
+in the settings file the Foreman names and set `GEMINI_API_KEY`.
 
 For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
@@ -932,9 +949,9 @@ then select **Approve** once for the whole plan. If filing stops, the Foreman us
 it filed. With the same files and issue bodies, it can use your approval again. It checks all the bodies
 and resumes at the first unfiled title.
 
-Clearing the conversation leaves the plan open. A check alone leaves it open too. Until the Foreman files
-the plan, it cannot file a separate feature in that project. To set the plan aside, select **Drop** when
-the Foreman asks about that file. A mockup over 100 KiB when read still needs coverage if it shrinks.
+A mockup over 100 KiB when read still needs coverage if it shrinks.
+After reading a plan, the terminal Foreman can still file a separate card or add new parts to an issue
+with `parts <parent> --new`.
 
 In Claude Code the filing hook does not hold back a feature issue when the Foreman's session has opened a plan file. The Foreman
 can still file a plan's issues one at a time with `gh issue create` or `foreman.sh ask <project> card`.

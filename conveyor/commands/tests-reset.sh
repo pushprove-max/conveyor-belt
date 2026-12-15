@@ -25,9 +25,9 @@ RESETLIMIT=300   # the seconds one test file of replay runs at most
 RESETBOARD=$ST/testsreset.json  # the Board's copy of the report (report --board), which the snapshot's tests.reset reads
 # The plan's one shape, as replay, apply, save and report --board read it: an object with the four lists of paths.
 RESETSHAPE='select(type == "object" and all(.spine, .keep, .remove, .undecided; type == "array" and all(.[]; type == "string")))'
-# The first remove path of a plan that the pack names by its path ($named: its test.cardSpine, pipelineFiles and
+# The first remove path of a plan that the pack names by its path ($named: its test.cardSpine, test.spineHelpers, pipelineFiles and
 # test.control entries), as save and apply refuse it: the pack would name a file the branch no longer has.
-RESETNAMED='def resetnamed($named): first(.remove[] as $x | select($named | index([$x])) | "\($x) is in remove, and the pack names it in test.cardSpine, pipelineFiles or test.control");'
+RESETNAMED='def resetnamed($named): first(.remove[] as $x | select($named | index([$x])) | "\($x) is in remove, and the pack names it in test.cardSpine, test.spineHelpers, pipelineFiles or test.control");'
 resetusage() { echo "usage: conveyor.sh tests reset report [--board] | tests reset plan | tests reset save <plan json> | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay] [--plan <blob id>]" >&2; exit 2; }
 
 # {whole: the whole-suite runs read, rows: [{file, med, runs, fails, recent, cards, last, class}]}, one row for each
@@ -167,19 +167,19 @@ resetreport() {
 # `tests reset plan`: RESETPLAN, {spine, keep, remove, undecided}, from resetrows(). spine: the spine candidates by
 # median run time, then path, the first RESETSPINE; keep: the other candidates, the release tier, the pack's
 # test.control and each file the kept files load (resetloads()); remove: the never-failed files that no kept file loads
-# and that neither pipelineFiles nor test.cardSpine names; undecided: no run on record and too few runs, kept. A file
+# and that the Spine lists and pipelineFiles do not name; undecided: no run on record and too few runs, kept. A file
 # is in one list. Refuses, writing nothing, with fewer than RESETWHOLE whole-suite runs.
 resetplan() {
-  local o pf tc sj base loads t
+  local o pf tc sj helpers base loads t
   o=$(resetrows) || return 1
   if [ "$(jq '.whole' <<<"$o")" -lt "$RESETWHOLE" ]; then
     echo "conveyor: tests reset plan: $RESETFEW: $(jq '.whole' <<<"$o") whole-suite run(s) on record, $RESETWHOLE needed; nothing written" >&2
     return 1
   fi
-  packget pipelineFiles pf test.control tc test.cardSpine sj || { echo "conveyor: tests reset plan: the project pack could not be read" >&2; return 1; }
-  base=$(jq -c --argjson pf "${pf:-null}" --argjson tc "${tc:-null}" --argjson sj "${sj:-null}" --argjson n "$RESETSPINE" '
+  packget pipelineFiles pf test.control tc test.cardSpine sj test.spineHelpers helpers || { echo "conveyor: tests reset plan: the project pack could not be read" >&2; return 1; }
+  base=$(jq -c --argjson pf "${pf:-null}" --argjson tc "${tc:-null}" --argjson helpers "${helpers:-[]}" --argjson sj "${sj:-null}" --argjson n "$RESETSPINE" '
     def strs: arrays | [.[] | strings];
-    . as $o | ($pf | strs // []) as $pf | ($tc | strs // []) as $tc | ($sj | strs // []) as $sj
+    . as $o | ($pf | strs // []) as $pf | ($tc | strs // []) as $tc | (($sj // []) + ($helpers // [])) as $sj
     | ([.rows[] | select(.class == "spine candidate")] | sort_by(.med, .file) | map(.file)) as $cand
     | {spine: $cand[:$n], keep: ($cand[$n:] + [$o.rows[] | select(.class == "release tier") | .file] + $tc),
        undecided: [$o.rows[] | select(.class | IN("no run on record", "too few runs")) | .file],
@@ -233,7 +233,7 @@ resetboard() {
 # pack names (RESETNAMED), as apply does, and a remove path that a kept file (spine, keep, undecided) loads
 # (resetloads()), as plan never removes one.
 resetsave() { # <plan json>
-  local pl tr all x kept t pf tc sj
+  local pl tr all x kept t pf tc sj helpers
   pl=$(jq -ce "$RESETSHAPE"' | select(keys == ["keep", "remove", "spine", "undecided"])' <<<"$1" 2>/dev/null) \
     || { echo "conveyor: tests reset save: the plan is not an object of the lists spine, keep, remove and undecided of paths alone; nothing written" >&2; return 1; }
   tr=$(testtracked) && all=$(git -C "$MAIN" -c core.quotePath=false ls-files) \
@@ -247,9 +247,9 @@ resetsave() { # <plan json>
       // first($all | group_by(.)[] | select(length > 1) | "\(.[0]) is in two lists, or twice in one")
       // empty' <<<"$pl") || return 1
   [ -z "$x" ] || { echo "conveyor: tests reset save: $x; nothing written" >&2; return 1; }
-  packget pipelineFiles pf test.control tc test.cardSpine sj || { echo "conveyor: tests reset save: the project pack could not be read; nothing written" >&2; return 1; }
-  x=$(jq -r --argjson pf "${pf:-null}" --argjson tc "${tc:-null}" --argjson sj "${sj:-null}" "$RESETNAMED"'
-    resetnamed([($sj, $pf, $tc) | arrays | .[] | strings]) // empty' <<<"$pl") || return 1
+  packget pipelineFiles pf test.control tc test.cardSpine sj test.spineHelpers helpers || { echo "conveyor: tests reset save: the project pack could not be read; nothing written" >&2; return 1; }
+  x=$(jq -r --argjson pf "${pf:-null}" --argjson tc "${tc:-null}" --argjson helpers "${helpers:-[]}" --argjson sj "${sj:-null}" "$RESETNAMED"'
+    resetnamed([($sj, $helpers, $pf, $tc) | arrays | .[] | strings]) // empty' <<<"$pl") || return 1
   [ -z "$x" ] || { echo "conveyor: tests reset save: $x; nothing written" >&2; return 1; }
   if [ "$(jq '.remove | length' <<<"$pl")" != 0 ]; then
     kept=$(jq -r '(.spine + .keep + .undecided)[]' <<<"$pl" | resetloads) \
@@ -395,13 +395,12 @@ resetapplytree() { # <head> <remove json> <pack text> <message>
 # main: apply reads that blob, never the file in main's folder. It refuses, changing nothing: with --plan (the Board's
 # apply, the committedId of the report it reviewed), a committed plan of another blob id; a plan that is not four lists of paths, a
 # spine or remove path that is no test file of main's head (testtracked()), a remove path in another list or that the
-# pack names (test.cardSpine, pipelineFiles, test.control), a remove list
+# pack names (test.cardSpine, test.spineHelpers, pipelineFiles, test.control), a remove list
 # over 80% of the test files without --large, no replay file for this plan (RESETREPLAY's `plan` is the blob id replay
 # read) or a replay of a head that is no commit or whose files differ from main's head's, but the plan file (a test or
 # code file added, deleted or changed since) unless --no-replay, and an existing RESETTAG or RESETBRANCH. Then it makes RESETBRANCH from main's head with the
-# remove files gone and the pack's test.cardSpine set to the plan's spine, each spine file also put in pipelineFiles as
-# `tests spine add` puts it (spineadd(), SPINEADD in commands/tests.sh); a pack whose test.cardSpine lists a file keeps it, and gets no
-# spine. RESETTAG on main's head and the branch are made in one ref change. It prints each line of the branch that
+# remove files gone. It uses the plan's spine only if the pack has no Spine files and leaves pipelineFiles alone.
+# RESETTAG on main's head and the branch are made in one ref change. It prints each line of the branch that
 # names a removed file by its name (a word match, so a file of the same name elsewhere shows too), but those of the
 # plan and replay files, which name them by design; it lands nothing, and never writes the control record.
 RESETTAG=archive/pre-test-reset
@@ -431,10 +430,10 @@ resetapply() { # [--large] [--no-replay] [--plan <blob id>]
     || { echo "conveyor: tests reset apply: $rel on $BRANCH is not an object with the lists spine, keep, remove and undecided of paths; nothing changed" >&2; return 1; }
   tr=$(testtracked "$MAIN" "$head") || { echo "conveyor: tests reset apply: the test files of $BRANCH could not be read; nothing changed" >&2; return 1; }
   pack=$(git -C "$MAIN" show "$head:.conveyor/project.json" 2>/dev/null) || { echo "conveyor: tests reset apply: $BRANCH has no committed .conveyor/project.json; nothing changed" >&2; return 1; }
-  # A remove file the pack names by its path (its Spine, a pipelineFiles entry, test.control) would leave the pack
+  # A remove file the pack names by its path (its Spine or helpers, a pipelineFiles entry, test.control) would leave the pack
   # naming a file the branch no longer has: the Test step stops on a Spine file that is gone.
   x=$(jq -r --rawfile tr <(printf '%s\n' "$tr") --argjson pk "$pack" "$RESETNAMED"'($tr | split("\n") | map(select(. != ""))) as $tr
-    | [($pk.test.cardSpine, $pk.pipelineFiles, $pk.test.control) | arrays | .[] | strings] as $named
+    | [($pk.test.cardSpine, $pk.test.spineHelpers, $pk.pipelineFiles, $pk.test.control) | arrays | .[] | strings] as $named
     | first((.spine + .remove)[] | select(IN($tr[]) | not) | "\(.) in the plan is no test file of the branch")
       // first(.remove[] as $x | select((.spine + .keep + .undecided) | index([$x])) | "\($x) is in remove and in another list")
       // resetnamed($named)
@@ -462,7 +461,7 @@ resetapply() { # [--large] [--no-replay] [--plan <blob id>]
     || { echo "conveyor: tests reset apply: the tag $RESETTAG exists: a reset was applied before; nothing changed" >&2; return 1; }
   ! git -C "$MAIN" rev-parse -q --verify "refs/heads/$RESETBRANCH" > /dev/null \
     || { echo "conveyor: tests reset apply: the branch $RESETBRANCH exists; nothing changed" >&2; return 1; }
-  new=$(jq --argjson s "$(jq -c .spine <<<"$pl")" "$SPINEADD"'if (.test.cardSpine // []) != [] then . else spineadd($s) end' <<<"$pack") \
+  new=$(jq --argjson s "$(jq -c .spine <<<"$pl")" 'if (.test.cardSpine // []) != [] or $s == [] then . else .test.cardSpine = ($s | reduce .[] as $f ([]; if index([$f]) then . else . + [$f] end)) end' <<<"$pack") \
     && packcheck "$BRANCH:.conveyor/project.json" "$new" "$(<"$SCHEMA")" || { echo "conveyor: tests reset apply: the pack could not be changed; nothing changed" >&2; return 1; }
   if [ -n "$norep" ]; then echo "conveyor: tests reset apply: --no-replay given: no past bug was checked against the plan"
   else echo "conveyor: tests reset apply: the replay found $miss past bug(s) that this plan would miss (tests reset replay lists them)"; fi
@@ -470,7 +469,7 @@ resetapply() { # [--large] [--no-replay] [--plan <blob id>]
     && printf 'create refs/tags/%s %s\ncreate refs/heads/%s %s\n' "$RESETTAG" "$head" "$RESETBRANCH" "$c" | git -C "$MAIN" update-ref --stdin \
     || { echo "conveyor: tests reset apply: the branch $RESETBRANCH and the tag $RESETTAG could not be made; nothing changed" >&2; return 1; }
   echo "conveyor: tests reset apply: tagged $BRANCH's head ${head:0:12} as $RESETTAG"
-  echo "conveyor: tests reset apply: made the branch $RESETBRANCH: $n test file(s) removed, $(jq -r --argjson o "$pack" 'if ($o.test.cardSpine // []) != [] then "the Card Spine kept as it was" else "\(.spine | length) file(s) in test.cardSpine and pipelineFiles" end' <<<"$pl")"
+  echo "conveyor: tests reset apply: made the branch $RESETBRANCH: $n test file(s) removed, $(jq -r --argjson o "$pack" 'if ($o.test.cardSpine // []) != [] then "the Card Spine kept as it was" else "\(.spine | length) file(s) in test.cardSpine" end' <<<"$pl")"
   x=''; [ "$n" = 0 ] || x=$(git -C "$MAIN" -c core.quotePath=false grep -n -I -w -F -f <(jq -r '.remove[] | split("/")[-1]' <<<"$pl" | sort -u) "$c" -- ":(exclude)$rel" ":(exclude)${RESETREPLAY#"$MAIN"/}" 2>/dev/null | sed "s/^$c://")
   if [ -n "$x" ]; then echo "Lines of the branch that still name a removed file ($(grep -c . <<<"$x")): correct each on the branch"; printf '%s\n' "$x"
   else echo "No line of the branch names a removed file"; fi

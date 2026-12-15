@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# The rule Build prompt (buildPrompt of the control record): full, the default, or lean, the lean start of a Claude
-# Code build or fix session. Sourced by lib/prompts.sh, so each caller that loads the card rules loads it too.
+# The rule Build prompt (buildPrompt of the control record): full, the default, or lean for any builder.
+# Sourced by lib/prompts.sh, so each caller that loads the card rules loads it too.
 
 # The only tools of a Claude session with the rule Build prompt lean (builder(), lib/session.sh), and of its keep-warm
 # ping (warmping(), lib/claudelast.sh).
@@ -8,9 +8,8 @@
 LEANTOOLS=Bash,Read,Edit,Write
 # The rule Build prompt (buildPrompt of the control record the card started on, CARDCTL, else the one in force): lean
 # when it is the word lean; full for each other value, and for a record with no such key or that cannot be read. With
-# lean, session1() (lib/session.sh) starts each Claude session of the card with the short rules (leanargs()),
-# LEANTOOLS, the system prompt of leansystem() and no Serena; a session of another agent, a review and the judge stay
-# as they are.
+# lean, session1() (lib/session.sh) gives each builder the short rules (leanargs()). Only Claude gets
+# LEANTOOLS, the system prompt of leansystem() and no Serena.
 buildlean() { [ "$(jq -r '.buildPrompt' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = lean ]; }
 # The text of LEANSYSTEM (lib/paths.sh), the --system-prompt of a Claude session with the rule Build prompt lean
 # (builder(), lib/session.sh) and of its keep-warm ping (warmping(), lib/claudelast.sh). Fails, printing why, when the
@@ -36,7 +35,7 @@ cardrulesout() { # <rules>
     || { echo "the card rules could not be made for the rule Only the Test step runs tests"; return 1; }
   printf '%s' "$r"
 }
-# <prompt> as a Claude session of card <card> gets it with the rule Build prompt lean: a card prompt (cardprompt(),
+# <prompt> as a builder of card <card> gets it with the rule Build prompt lean: a card prompt (cardprompt(),
 # lib/card.sh: `# Rules`, the card rules, then the line `Conveyor card <card>. `) gets the short rules (LEANRULES,
 # lib/paths.sh, through cardrulesout() as the card rules go) in place of its card rules; any other prompt (a fix's
 # delta) stays as it is. The card prompt itself stays whole: a review and the judge read it with the full rules.
@@ -49,7 +48,7 @@ leanprompt() { # <prompt> <card>
   printf '%s' "$h$r$m${1#*"$m"}"
 }
 # session1()'s arguments (lib/session.sh: <worktree> <prompt> [step] [seat] [delta] [card prompt] ...) for a lean
-# Claude session, in LEANA: its prompt <2> and card prompt <6> through leanprompt(), the rest as given, so a fix that
+# builder session, in LEANA: its prompt <2> and card prompt <6> through leanprompt(), the rest as given, so a fix that
 # resumes the build is told the same card prompt the build was (fixwarm(), lib/claudelast.sh). Fails, printing why.
 leanargs() {
   local p c=''; p=$(leanprompt "$2" "${1##*/}") || { echo "$p"; return 1; }

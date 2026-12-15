@@ -14,7 +14,7 @@
 #   policy     (conveyor) the review policy the arm sets over the control record's: judgeOn (the judge reads the
 #              reviews), judgeAlways (the finding kinds it always accepts) and P0 to P3 (rules.P0 and so on), each
 #              optional; what it leaves out is the control record's (swe_pack)
-#   login      the subscription logins the arm uses: "claude" (the builder's account, `control account`), "codex";
+#   login      the logins the arm uses: "claude" (the builder's account, `control account`), "codex", "antigravity";
 #              a conveyor arm's container is given the login of each seat's CLI as well (swe_logins)
 #   install    shell run first in the task's container, as the bench user (HOME /bench, ~/.local/bin on PATH)
 #   preflight  shell run in the container after install: exit 0 when the arm's tools are in place and signed in
@@ -56,7 +56,8 @@ swe_choices() {
   packget models.allowed a 2>/dev/null || return 1; [ -n "$a" ] || s=engine
   modelsallowed a || return 1
   jq -c --arg s "$s" --argjson e "$EFFORTS" "$OKMODELS"'okmodels("builder") as $b | okmodels("reviewer") as $r
-    | {source: $s, builder: $b, reviewer: $r, agent: {claude: ($b.claude + ($r.claude - $b.claude)), codex: ($b.codex + ($r.codex - $b.codex))}, efforts: $e}' <<<"$a"
+    | {source: $s, builder: $b, reviewer: $r, efforts: $e,
+       agent: (reduce ("claude", "codex", "antigravity") as $k ({}; .[$k] = ($b[$k] + ($r[$k] - $b[$k]))))}' <<<"$a"
 }
 # `bench swe arms save <name> <spec>`: checks a saved arm's choices against the project's (swe_choices) and keeps it as
 # a new revision, $SWE_DIR/arms/<id>.json, {id, name, at, spec}, never written again: saving under the same name makes
@@ -66,7 +67,7 @@ swe_choices() {
 #                                   optional); rules "engine" or "project" (optional, swe_pack); policy {judgeOn: true
 #                                   or false, judgeAlways: [kind words, as `control judge always` takes them], P0 to P3:
 #                                   true or false}, each optional
-#   {kind: "agent", recipe: <host agent arm>, cli: <claude | codex>, model, effort}   effort optional, one of the
+#   {kind: "agent", recipe: <host agent arm>, cli: <claude | codex | antigravity>, model, effort}   effort optional, one of the
 #                                   CLI's; the recipe must take it (its effort field), and its run gets it as $SWE_EFFORT
 # A model the project does not allow that seat (or that CLI, for an agent) is refused, nothing kept: a saved arm cannot
 # add a model to the project's choices (swe_pack adds a host arm's seat models to the sandbox's list, never a saved one's).
@@ -114,7 +115,7 @@ swe_armwhy() { # <name> <spec json, an object>
         (($s | keys) - ["kind", "recipe", "cli", "model", "effort"]) as $x
         | if $x != [] then "an agent arm takes kind, recipe, cli, model and effort only, not \($x | join(", "))"
           elif ($s.recipe | type) != "string" or ($s.recipe | test("^[a-z0-9][a-z0-9-]*$") | not) then "the recipe must name an agent arm"
-          elif ($c.agent | has($s.cli | tostring) | not) then "an agent arm runs on claude or codex, not \($s.cli | tojson)"
+          elif ($c.agent | has($s.cli | tostring) | not) then "an agent arm runs on claude, codex or antigravity, not \($s.cli | tojson)"
           elif ($s.model | type) != "string" or ($c.agent[$s.cli] | index([$s.model])) == null then "the project does not allow \($s.model | tojson) on \($s.cli)"
           elif ($s | has("effort")) and (($s.effort | type) != "string" or ($c.efforts[$s.cli] | index([$s.effort])) == null) then "\($s.cli) takes no effort \($s.effort | tojson)"
           else empty end
@@ -242,7 +243,7 @@ swe_logins() { # <arm json>
         | $b, $r, (if $c.judgeOn == true and $r != null then [try judgenow($c; $r)] | first else null end), fixseat($c; "fix"; $b), fixseat($c; "testFix"; $b)
         | .agent? // empty' <<<"$a")
   fi
-  jq -r --arg x "$x" '[(.login // [])[], ($x | splits("\n")) | select(IN("claude", "codex"))] | unique | join(" ")' <<<"$1"
+  jq -r --arg x "$x" '[(.login // [])[], ($x | splits("\n")) | select(IN("claude", "codex", "antigravity"))] | unique | join(" ")' <<<"$1"
 }
 swe_logindest() { case $1 in claude) echo .claude/.credentials.json ;; codex) echo .codex/auth.json ;; esac; }
 # A trial's container: the task's image; the sandbox mounted at its own path (and, for a conveyor arm, the engine's
@@ -256,12 +257,20 @@ swe_logindest() { case $1 in claude) echo .claude/.credentials.json ;; codex) ec
 swe_box() { # <container> <image> <sb> <logins, space-separated> [<engine folder>]
   local h l f m=() rc=0
   [ -z "${5:-}" ] || m=(-v "$5:$5:ro")
+  [[ " $4 " != *" antigravity "* ]] || m+=(-e GEMINI_API_KEY)
   docker create --name "$1" --user "$(id -u):$(id -g)" -e "HOME=$SWE_HOME" --cpus "$(swe_set .cpus)" --memory "$(swe_set .memory)" \
     -v "$3:$3" "${m[@]}" --entrypoint sleep "$2" infinity > /dev/null || return 1
   h=$(mktemp -d) || return 1
   mkdir -p "$h/home/.claude" "$h/home/.codex" "$h/home/.local/bin" && chmod 700 "$h/home" \
     && printf '[user]\n\tname = Conveyor bench\n\temail = bench@example.com\n' > "$h/home/.gitconfig" || rc=1
-  for l in $4; do [ "$rc" = 0 ] && f=$(swe_login "$l") && cp "$f" "$h/home/$(swe_logindest "$l")" || rc=1; done
+  for l in $4; do
+    if [ "$l" = antigravity ]; then
+      # The host keyring cannot travel with agy. Check the provider the trial will use.
+      mkdir -p "$h/home/.gemini/antigravity-cli" &&
+        echo '{"modelProvider":"gemini"}' > "$h/home/.gemini/antigravity-cli/settings.json" &&
+        HOME="$h/home" agysignin && cp "$(command -v agy)" "$h/home/.local/bin/agy" || rc=1
+    else f=$(swe_login "$l") && cp "$f" "$h/home/$(swe_logindest "$l")" || rc=1; fi
+  done
   [ "$rc" = 0 ] && docker cp -a "$h/home/." "$1:$SWE_HOME" > /dev/null || rc=1
   rm -rf "$h"; [ "$rc" = 0 ] || return 1
   docker start "$1" > /dev/null && docker exec -u 0 "$1" sh -c "echo 'bench:x:$(id -u):$(id -g)::$SWE_HOME:/bin/bash' >> /etc/passwd"
@@ -537,6 +546,11 @@ swe_preflight() { # <arm json> <image> <engine's conveyor.sh, conveyor kind> <lo
   elif why=$(swe_savedwhy "$a") && [ -n "$why" ]; then :
   else
     for l in $4; do
+      if [ "$l" = antigravity ]; then
+        command -v agy >/dev/null || { why="install agy on this machine"; break; }
+        [ -n "${GEMINI_API_KEY:-}" ] || { why="set GEMINI_API_KEY for Antigravity in the test container"; break; }
+        continue
+      fi
       f=$(swe_login "$l") && [ -s "$f" ] && continue
       why="no $l login on this machine: ${f:+${f/#$HOME/\~} is missing; }sign in with $l (on macOS a Claude login kept in the Keychain has no such file)"; break
     done

@@ -11,7 +11,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/askfiling.sh" # DKFILE, dkfollow: a question with a FILE: option
 
 # dfblock: $DKC (dkfollow) blocked, with DKFILE kept as the question its build asked (askkept()), as askowner() keeps
-# the question of a build on another CLI, so that decide answers it.
+# the question of a build without a valid session record, so that decide answers it.
 dfblock() {
   mkdir -p "$ST/kept/$DKC" && printf '%s\n' "$DKFILE" > "$ST/kept/$DKC/decision.json" || fail "the kept question of $DKC could not be written"
   jq -cn --arg c "$DKC" --argjson n "$DKN" '{card: $c, issue: $n, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: it asked"}' >> "$ST/cards.jsonl"

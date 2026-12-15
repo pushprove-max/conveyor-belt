@@ -80,6 +80,12 @@ test('healsAtDefault: a step set to its default model at the default effort is a
   assert.equal(at({ effort: 'high' }), false);
 });
 
+test('healsOf keeps an allowed Antigravity fixer instead of showing the default', () => {
+  const builder = { choices: ['gem-1'], allowed: { antigravity: ['gem-1'] } };
+  const heals = { fix: { fixer: { model: 'gem-1' } } };
+  assert.equal(seats.healsOf(heals, DEFAULTS, 'fix.fixer', { builder }).model, 'gem-1');
+});
+
 // Bug it catches (#3087 review): a saved fixer the pack no longer allows the builder read as the fixer, so the button
 // named it and the estimate was withheld, while healsmodel() passes over it and runs the step on its default.
 test('healsOf: a saved model the pack no longer allows the step\'s seat runs on the default', () => {

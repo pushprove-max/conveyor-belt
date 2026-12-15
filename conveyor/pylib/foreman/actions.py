@@ -120,12 +120,14 @@ def valid_files(data):
     return isinstance(data.get("files"), str) and bool(re.fullmatch(pattern, data["files"]))
 
 
-def receipt(act, digest=None, target=None):
+def receipt(act, digest=None, target=None, *, standing=False):
     data = {"act": act, "sha256": hashlib.sha256(json.dumps(act["args"], separators=(",", ":")).encode()).hexdigest()}
     if digest:
         data["files"] = digest
     if target:
         data["target"] = target
+    if standing:
+        data["standing"] = "review-retry"
     return data
 
 
@@ -231,8 +233,9 @@ def page(history, key):
     body = history.sent[key]
     if not body:
         return "This action already returned."
-    more = "\n[more pages]" if len(body) > files.LIMIT else ""
-    text = body[:files.LIMIT - len(more)].decode("utf-8", "ignore")
+    limit = 32768
+    more = "\n[more pages]" if len(body) > limit else ""
+    text = body[:limit - len(more)].decode("utf-8", "ignore")
     history.sent[key] = body[len(text.encode()):]
     return text + more
 
@@ -305,7 +308,7 @@ def _propose(history, proposal, check, key):
     log = ["auto", "act", "review-retry", f"retried #{number}: its card {card} was blocked by its review"]
     for command in (argv, log):
         check([common_claim.launcher_path(), "ask", repo, *command])
-    call = history._put("request", receipt(act))
+    call = history._put("request", receipt(act, standing=True))
     rc, output = _ask(repo, proposal, argv, None, card)
     if not rc:
         rc, line = _ask(repo, proposal, log, None)
@@ -373,7 +376,7 @@ def _recheck_pack(proposal, check):
 
 def _prepare(history, proposal, verb, args, rid):
     if verb == "file":
-        return terminal_filing.prepare(history, proposal, args[0]), None
+        return terminal_filing.prepare(proposal, args[0]), None
     argv = arguments(verb, args)
     body = filing_plan.terminal(history, proposal, argv, rid) if verb in (*FILINGS, "plan-drop") else None
     return argv, body

@@ -837,7 +837,7 @@ to `guard.sh`.
 
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |
-| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `shell` call; a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
+| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; the guard refuses an `aws` call without a named profile (`AWS_PROFILE` or `--profile`) only if you set `guards.awsProfileFence` to `true` in `.conveyor/project.json`. The check is off by default. When on, it also applies when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `shell` call; a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
 | Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit` and `write` call, given as Claude's Edit and Write, and on each file of a `patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `opencode run` denies its question tool, and the plugin refuses it |
@@ -904,7 +904,7 @@ session runs. A refusal is exit 2 with the hook's message, which Codex gives the
 
 | Guard | Claude session | Codex session |
 | --- | --- | --- |
-| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks | PreToolUse hooks, matcher `Bash` | the hook runs them on each command (Codex names its shell tool `Bash`); a command a hook rewrites runs as rewritten. Commands run without a terminal (`--disable unified_exec_tty`), so their input is closed: Codex's `write_stdin`, which types into a command already running and is given no PreToolUse hook, can then only wait for more output, and keys sent with it are refused by Codex ("stdin is closed for this session"), so no command typed into a running shell gets past the guards. A Codex that does not know the feature fails to start rather than run with it on |
+| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; the guard refuses an `aws` call without a named profile (`AWS_PROFILE` or `--profile`) only if you set `guards.awsProfileFence` to `true` in `.conveyor/project.json`. The check is off by default. When on, it also applies when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks | PreToolUse hooks, matcher `Bash` | the hook runs them on each command (Codex names its shell tool `Bash`); a command a hook rewrites runs as rewritten. Commands run without a terminal (`--disable unified_exec_tty`), so their input is closed: Codex's `write_stdin`, which types into a command already running and is given no PreToolUse hook, can then only wait for more output, and keys sent with it are refused by Codex ("stdin is closed for this session"), so no command typed into a running shell gets past the guards. A Codex that does not know the feature fails to start rather than run with it on |
 | Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the hook runs them on each file of an `apply_patch` call (Codex's file tool), read as for OpenCode (`opencode/screen.mjs`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch, and a patch that does not read as one is refused |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path; Codex has no Read tool (it reads with commands, which a Claude session's Bash may do too) |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `codex exec` does not run `request_user_input`, and the hook refuses it |
@@ -1076,11 +1076,11 @@ When setup first writes `lanes.research` in the pack, it takes the model and eff
 setup names the first model on the list and writes it in the pack. Setup keeps a model you already set.
 
 `conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the host
-file's `lanes.research.worktree` (default: `<main checkout>-research`), whose `.claude/settings.local.json` sets the
-model and effort of the pack's `lanes.research`, the 1-hour prompt cache, the lane's shell and the lane's hooks. Run
-again, it rewrites the settings and keeps the worktree. If `lanes.research.model` is outside the Claude models in
-force, `create` lists those models and stops before it changes the worktree or settings. Start the lane with
-`claude` in that worktree.
+file's `lanes.research.worktree` (default: `<main checkout>-research`). If `lanes.research.model` is outside the
+builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
+changes the worktree or settings. Run it again to update the settings and keep the worktree. Use the command it
+prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,
+effort, 1-hour prompt cache, shell and hooks.
 
 Each `lane ... create` (`lane fast create` too) writes the lane's folder into the host file, in the record of the
 project's checkout: `records[].lanes.research.worktree` or `records[].lanes.fast.worktree`. The Board reads each
@@ -1088,7 +1088,7 @@ project's lanes from there, on the machine it runs on. The record is the one who
 such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
 fails the command.
 
-The research lane is read-only by its shell, `lanes/research-bash`, which Claude Code runs for every Bash call: an
+With Claude, the research lane uses `lanes/research-bash` for every Bash call. The shell runs in an
 operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's folder and
 the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the worktree
 (a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says
@@ -1106,7 +1106,7 @@ filing command refuses the issue before it is posted and gives the reason. When 
 cause, the filing command prints a note below the issue's link. The lane sends a message to
 the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
-At each session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
+At each Claude session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
 to origin's main: it fetches the pack's `defaultBranch` from the pack's `remote`, makes the tracked files writable,
 checks out that commit with no branch, and makes them read-only again by the rule `create` uses. The start text then
 says where the lane's code is. When the fetch fails or takes over 20 seconds, the lane stays where it was, and the
@@ -1749,6 +1749,9 @@ suite. A card's run never adds to the map; the whole test on main and
 run collects (Node and Python), with no second run of the suite.
 In this repository, the Card Spine (`test.cardSpine`) picks the tests of a card: each Spine file and the test files
 that the card's change adds or changes, each run alone by `.conveyor/test-file.sh` (`test.fileCommand`).
+The pack's `test.spineHelpers` lists up to 100 files the Spine tests share, by path from the repository root.
+`tests reset` keeps the files in both lists. It leaves `pipelineFiles` unchanged. A review finding on a helper
+gets pipeline review only when `pipelineFiles` covers its path.
 
 ### When a full test run is allowed
 
@@ -2390,9 +2393,10 @@ and the card blocks. Each `Stop` hook runs behind `guardrun.sh`, one hook at a t
 for the dispatcher is the sum of its hooks' timeouts, plus 10 seconds for each hook, so the dispatcher ends a hook
 that hangs before Claude Code does.
 
-The dispatcher does not start five of the generic hooks on a call that the hook's own first check lets pass:
+The dispatcher starts `adversarial-review-gate.sh` on every Bash call. It can skip four generic hooks when their
+first check would let the call pass:
 `git-safety.sh` when the command has no `git`, `machine-service-guard.sh` when it has no `systemctl`,
-`adversarial-review-gate.sh` when it has no `deploy.sh`, `dependency-addition-guard.sh` when a Bash command names no
+`dependency-addition-guard.sh` when a Bash command names no
 `npm`, `yarn`, `pip` or `uv` or an edit's path names no `package.json`, `requirements` or `pyproject`, and
 `ruling-cite-gate.sh` when an edit's absolute path has no `.claude`, no `..` and no symlink on the way. Quotes and
 backslashes in the command do not hide a word. A hook is skipped only when its command is the one the card's settings
@@ -3269,17 +3273,22 @@ and every process it started, and frees its slot; its record says stopped.
 one case of a test file of main, for example `claude:<model>:high codex:<model>:medium`. Each debugger is a test
 action of its own: it takes a place of the 3 that run at once, and waits as queued when there is none. Its record is
 a session's, with `action` debug, `case`, its own `cli`, `model` and `effort`, and `round`, the id of the first
-debugger of the same command. Each debugger works in a worktree of its own of the commit of main at the ask, and it
-can run commands and change files there. It can write only in the worktree, `/tmp` and `$TMPDIR`: `codex` runs in its
-`workspace-write` sandbox, and `claude` runs its commands in the Claude Code sandbox and does not start when that
-sandbox cannot start. The Claude Code sandbox lets a command in a linked worktree write the main checkout's `.git`
-folder, so the debugger's settings deny writes to that folder: a debugger cannot move a branch of main. It runs the case alone: the run list (`CONVEYOR_TEST_RERUN`) and `CONVEYOR_TEST_CASES`
+debugger of the same command. Each debugger can run commands and change files in its own detached worktree
+at the commit of main when you asked.
+
+`codex` and `claude` can write only in the worktree, `/tmp` and `$TMPDIR`. Codex uses its `workspace-write` sandbox.
+Claude runs commands in the Claude Code sandbox and cannot start without it. Conveyor denies Claude writes to
+the main checkout's `.git` folder because the sandbox normally allows them in a linked worktree.
+`antigravity` and `opencode` use the builder sandbox. It protects the main checkout and other cards but allows
+writes outside the worktree and temporary folders.
+
+Each debugger runs the case alone. The run list (`CONVEYOR_TEST_RERUN`) and `CONVEYOR_TEST_CASES`
 name only that case, and `test.fileCommand` (or Conveyor's own runner when the pack sets none) runs it. Its brief asks for the root
 cause with evidence, the smallest fix that keeps every check, the fault (test or engine), and 10 runs in a row after
 the fix. It asks for a report of at most 80 lines with the headings Cause, Evidence, Fault, Runs and Fix, in that
 order. The report is `<id>.txt`. `<id>.diff` is the diff of the worktree against that commit, kept before the
 worktree is removed. When the diff cannot be written, the debugger ends `failed`, and its worktree stays. A debugger
-runs for 45 minutes at most. A debugger runs on `claude` or `codex`. The command refuses (exit 2) a 4th debugger, a
+runs for 45 minutes at most. The command refuses (exit 2) a 4th debugger, a
 case the file does not have by its whole name, a path that is not a test file of main, an effort
 that the CLI does not take, and a CLI that this host does not have. Then it starts nothing. It prints the id of each
 debugger, one on a line. A case name in fixture text, such as a heredoc or a quoted string, is not a case of the
@@ -3930,8 +3939,7 @@ transcript is still there, the launcher reopens that conversation (`claude --res
 a fresh session and asks you whether to take over. The default is **Leave it**.
 
 `conveyor.sh foreman --cli <name>` selects `codex`, `opencode` or `antigravity` (`agy`) for one launch.
-Conveyor checks the exact CLI version
-before it claims the role and again before each step. No version is available yet. Codex, OpenCode and
-Antigravity each need a separate [live check](../docs/foreman.md) with the owner's approval.
-For a listed version, sign in with the command shown for the private profile. Press a number
+Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Before the [Foreman](../docs/foreman.md)
+claims the role and again before each step, Conveyor checks the first `X.Y.Z` in the output of `--version`.
+If Conveyor asks you to sign in, run the command it shows for the private profile. Press a number
 and Enter to answer in the picker. Waiting costs no model turns. Each action can take another turn.

@@ -6,6 +6,61 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/swebench.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
+
+# An Antigravity revision could neither be saved nor receive its login, model and effort in the trial.
+t_sweagy() {
+  swe; agystub
+  local id out
+  ln -s "$SRC/bench/arms/antigravity.json" "$CONVEYOR_BENCH_ARMS/antigravity.json" || fail "no recipe"
+  out=$(GEMINI_API_KEY='' loop bench swe arms check antigravity 2>&1)
+  [[ $out == *GEMINI_API_KEY* ]] || fail "no missing-key diagnosis: $out"
+  tune '.models.allowed.antigravity = ["gem-1"]'
+  id=$(loop bench swe arms save Gem '{"kind":"agent","recipe":"antigravity","cli":"antigravity","model":"gem-1","effort":"high"}' 2>&1) || fail "save: $id"
+  cat > "$STUB/agy-cmd" <<'EOF'
+[ "$1" != --version ] || exit 0
+[ "$GEMINI_API_KEY" = fixture ] && jq -e '.modelProvider == "gemini"' "$HOME/.gemini/antigravity-cli/settings.json" >/dev/null || exit 1
+[[ $* == *"--model gem-1 --effort high"* ]] || exit 1
+echo 'print("hello")' > hello.py
+echo '{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":2,"output_tokens":1}}}'
+EOF
+  out=$(GEMINI_API_KEY=fixture loop bench swe arms check "$id" 2>&1) && [[ $out == *"$id: ready"* ]] || fail "Antigravity trial: $out"
+}
+
+# Compare used Claude even on a Codex-only PATH, and ignored the chosen summary CLI.
+t_swesummary() {
+  agysetup '[]'
+  local b=$ST/bench/swe/results out i
+  unset SWE_SUMMARY_CLI
+  for i in a b; do
+    mkdir -p "$b/$i"
+    jq -nc --arg i "$i" '{task:"private",arm:$i,label:$i,resolved:($i=="a"),sessions:1,tokens:1,minutes:1,
+      steps:(if $i=="a" then [] else [{step:"review",result:"NOGO",tail:"missing check"}] end)}' > "$b/$i/private.json"
+    jq '.task="second"' "$b/$i/private.json" > "$b/$i/second.json"
+  done
+  # stub: catch missing tool guards, a generic prompt or findings filtered out for Codex.
+  cat > "$STUB/codex" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == exec && $* == *"--disable shell_tool"* && $* == *"hooks.PreToolUse="*"exit 2"* ]] || exit 1
+p=$(cat)
+[[ $p == *"Two ways of building code changes (a and b)"*"one resolved it and one did not"*"missing check"* ]] && echo compared
+EOF
+  chmod +x "$STUB/codex"
+  nocmd claude "$T/$CASE/noclaude" || fail "could not hide Claude"
+  # A missing CLI used to print two errors per flip, with no way to fix the missing command.
+  out=$(nocmd codex "$T/$CASE/nocodex" && nocmd agy "$T/$CASE/noagy" && loop bench swe diff a b --json 2>"$b/error") &&
+    jq -e '[.flipped[].reading] == [null,null]' <<<"$out" >/dev/null &&
+    [ "$(cat "$b/error")" = "conveyor: install claude, codex or agy for Compare readings" ] || fail "Compare without a CLI: $out $(cat "$b/error")"
+  out=$(loop bench swe diff a b --json) && [ "$(jq -r '.flipped[0].reading' <<<"$out")" = compared ] || fail "Compare without Claude: $out"
+  cat > "$STUB/agy-cmd" <<'EOF'
+[[ $* == *"--print-timeout 300s"* ]] || exit 1
+grep -q 'missing check' "$STUB/agy-in" || exit 1
+cmd=$(jq -er '.summary.PreToolUse[] | select(.matcher=="*").hooks[0].command' .agents/hooks.json) &&
+  bash -c "$cmd" | jq -e '.decision == "deny"' >/dev/null || exit 1
+echo '{"event":"result","result":{"status":"SUCCESS","response":"override"}}'
+EOF
+  out=$(SWE_SUMMARY_CLI=antigravity loop bench swe diff b a --json) && [ "$(jq -r '.flipped[0].reading' <<<"$out")" = override ] || fail "summary override: $out"
+}
 
 # Bug: when a card's build and review both started between two reads of the tail, and the second read already held
 # the judge's live record, swe_stepof() gave Building and Judging, and the tail never showed Reviewing. A read with

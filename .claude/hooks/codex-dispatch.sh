@@ -181,8 +181,7 @@ hook_commands() {
 # dropped for that run, on every tool. A new guard is dropped for a read-only
 # run unless it is added here. Warning: the read-only proof below is then the
 # only thing between a write-capable run and almost no guards; never loosen it.
-# mac-test-refusal.sh protects the Mac itself, as bash-guardrails.sh does (the ruling's reason for keeping that one).
-READ_ONLY_KEEP=' bash-guardrails.sh mac-test-refusal.sh suite-rerun-guard.sh '
+READ_ONLY_KEEP=' bash-guardrails.sh '
 
 # Whether THIS run is read-only, decided once per dispatch and only when a
 # guard off the keep-list comes up, or a Bash call may be a cp (below). Codex's payload names no sandbox (its permission_mode

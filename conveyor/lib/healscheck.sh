@@ -31,10 +31,10 @@
 HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKAGAIN=20
 # A Self-heals step's model, {agent, model, effort}. Its kind is the okmodels() list it takes: builder for a step that
 # changes files (fix.fixer, fix.second), else reviewer. The control record's heals.<kind>.<step> (`control heals`) when
-# the pack's models.allowed still lists its model for the step's kind on claude, codex or opencode, at its effort,
-# else medium (an OpenCode one at none, no variant, as the builder seat takes it); else, for a fix step, the pack's
+# the pack's models.allowed still lists its model for the step's kind, at its effort,
+# else medium (OpenCode and Antigravity: none); else, for a fix step, the pack's
 # heals.fix.<step>, on the CLI whose list of that kind holds it, or on claude when models.allowed.claude holds it, at
-# medium (OpenCode: none); else the default from control-defaults.json on claude at medium. Fails for a step it does not know,
+# medium (OpenCode and Antigravity: none); else the default from control-defaults.json on claude at medium. Fails for a step it does not know,
 # and with 2, saying why, for a pack's heals.fix.<step> that no such list holds.
 healsmodel() { # <check.first | check.second | fix.fixer | fix.judge | fix.second>
   local c a p='' r w d
@@ -42,14 +42,14 @@ healsmodel() { # <check.first | check.second | fix.fixer | fix.judge | fix.secon
   [[ $1 != fix.* ]] || packget "heals.$1" p 2>/dev/null || { echo "conveyor: the project pack could not be read" >&2; return 1; }
   r=$(jq -ce --argjson c "$c" --arg s "$1" --arg p "$p" "$SEATNOW"'
     . as $a | ($s | split(".")) as [$k, $n] | (try $c.heals[$k][$n] catch null) as $o
-    | (if $s | IN("fix.fixer", "fix.second") then "builder" else "reviewer" end) as $kind | (okmodels($kind) | {claude, codex, opencode}) as $ok
+    | (if $s | IN("fix.fixer", "fix.second") then "builder" else "reviewer" end) as $kind | okmodels($kind) as $ok
     | def cli($m): [$ok | to_entries[] | select(.value | index($m)) | .key] | first;
-      def run($g; $m; $e): {agent: $g, model: $m, effort: ($e // (if $g == "opencode" then "" else "medium" end))} | ocmark;
+      def run($g; $m; $e): {agent: $g, model: $m, effort: ($e // (if $g | IN("opencode", "antigravity") then "" else "medium" end))} | ocmark;
       (if ($o | type) == "object" and ($o.model | type) == "string" then cli($o.model) else null end) as $g
     | if $g != null then run($g; $o.model; $o.effort)
       elif $p != "" then (cli($p) // (if ($a.claude // []) | index($p) then "claude" else null end)) as $h
         | if $h != null then run($h; $p; null)
-          else {why: "heals.\($s) is \($p), which the pack'"'"'s models.allowed does not list for the \($kind) on claude, codex or opencode (it lists \([$ok[][]] | join(", ") | if . == "" then "none" else . end))"} end
+          else {why: "heals.\($s) is \($p), which the pack'"'"'s models.allowed does not list for the \($kind) on claude, codex, opencode or antigravity (it lists \([$ok[][]] | join(", ") | if . == "" then "none" else . end))"} end
       else run("claude"; null; null) end' <<<"$a") || return 1
   if jq -e 'has("model") and .model == null' <<<"$r" > /dev/null; then
     d=$(healsdefault "$1" "$a") || return 1
@@ -146,7 +146,7 @@ healscheckstart() {
   # a removal to the folder it names, outside the copy. The copy is read-only (a link in it is not followed), so a
   # call whose CLI lets a write through still changes nothing of it.
   w=$(mktemp -d) && mkdir "$w/main" && git -C "$MAIN" archive --format=tar "$sha" -- . ':(exclude,glob).claude/settings*.json' | tar -x -C "$w/main" \
-    && chmod -R a-w "$w/main" || { healscheckrm "${w:-/nonexistent}"; echo "conveyor: the copy of $BRANCH could not be made; no check started" >&2; return 1; }
+    || { healscheckrm "${w:-/nonexistent}"; echo "conveyor: the copy of $BRANCH could not be made; no check started" >&2; return 1; }
   # Each entry carries its list (self: the self-heals list, docs: the docs list), where its verdict is written at the end.
   q=$HEALSONE'select(type == "object" and .batched == null and (.id | type) == "string")
     | {list: $k, id, time: (.time | strings), finding: ((.finding | strings) // "" | one), sightings: (.sightings // 0)}'
@@ -191,6 +191,11 @@ healscheckrun() { # <w> <the record>
   HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn # CLAUDE_DYN, CLAUDE_HL (lib/control.sh)
   # Each step's model, read at the start: a `control heals` while the check runs is for the next one.
   m1=$(healsmodel check.first) && m2=$(healsmodel check.second) || { HCWHY="the models of the check's steps could not be read"; rc=1; }
+  # All groups share the copy. Install the guard once before making it read-only.
+  if [ "$rc" = 0 ] && jq -es 'any(.agent == "antigravity")' <<<"$m1 $m2" >/dev/null; then
+    HCWHY=$(agyready "$w/main" readonly) || rc=1
+  fi
+  [ "$rc" != 0 ] || chmod -R a-w "$w/main" || { HCWHY="the copy of $BRANCH could not be made read-only"; rc=1; }
   # The record keeps the model and effort of each reader: the Board names the model, and prices the next check from
   # this one only on the same models at the same efforts.
   [ $rc != 0 ] || healscheckset --argjson a "$m1" --argjson b "$m2" \
@@ -220,7 +225,7 @@ healscheckrm() { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; } # <w>
 # One step's calls: the entries of file <entries> in groups, HEALSCHECKAT calls at once, each group's verdicts added to
 # <w>/<name>.v and the record written after each. A group whose call fails (or gives no answer) is started once more,
 # HEALSCHECKAGAIN seconds after, while the other calls go on; not a Claude call whose output says a usage limit or a
-# refused login (healschecklimit()): a Codex or OpenCode call gets the second try in each case. Each call runs on
+# refused login (healschecklimit()): other CLIs get the second try in each case. Each call runs on
 # <step>'s CLI ({agent, model, effort}, healsmodel()) in the copy of main (healsrun()). Returns 0; 2 when stopped; 1 when
 # a group's last try failed (HCWHY says which, HCFAILED is the base path of its files), the other calls stopped.
 healscheckstep() { # <name> <step> <entries>
@@ -302,13 +307,13 @@ healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wa
 # <folder> on <base>.ask, after <delay> seconds, with the lock descriptor of the check or the fix (HCLOCK, HFLOCK)
 # closed, <seconds> at most, Claude on the account HCACCT names. It reads only: Claude with the tools Read, Grep and
 # Glob and no settings or MCP servers, Codex in its read-only sandbox, OpenCode as the review's read-only run (ocrun(),
-# lib/review.sh). With write (a step of the fix that changes files), it may also change files in <folder>, and only
+# lib/review.sh), Antigravity with the shared read-only hook and sandbox. With write, it may change files in <folder>, and only
 # there: Claude with the tool Edit too, in permission mode acceptEdits; Codex in the build's sandbox (codexsb
 # workspace-write) less /tmp and $TMPDIR, which a build may write in but which hold the run's other worktrees and
-# files; OpenCode with edit allowed too and no folder outside (ocrun() edit). It leaves the same three
+# files; OpenCode with edit allowed too and no folder outside (ocrun() edit); Antigravity with the card guards. It leaves the same three
 # files for each CLI: <base>.ans, the answer text (none when it gave no answer or only blank text), <base>.use, the call's usage as a step
-# line {step, model, usage, tokens or stats, time, cli}, read by its CLI's own reader (SESSIONREAD, CODEXREAD and
-# OPENCODEREAD, lib/session.sh), with unread (why) when its usage could not be read, or only in part, so the run's cost
+# line {step, model, usage, tokens or stats, time, cli}, read by its CLI's own reader (SESSIONREAD, CODEXREAD,
+# OPENCODEREAD or AGYREAD), with unread (why) when its usage could not be read, or only in part, so the run's cost
 # is unknown (stepsusd(), lib/records.sh), and <base>.err, its errors; <base>.out keeps the
 # CLI's own output. A TERM (healscheckkill()) is passed to the CLI, and the files are still left. Exits with the CLI's
 # exit (124: its timeout).
@@ -338,7 +343,15 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
       (cd "$2" && codexargs && exec timeout --kill-after=30 "$4" codex exec --json --skip-git-repo-check "${sb[@]}" "${CODEX_PX[@]}" \
         -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$3.ans" -) < "$3.ask" & p=$! ;;
     opencode) (REVIEW_TIMEOUT=$4 ocrun "$2" "$model" "$effort" "${6:+edit}") < "$3.ask" & p=$! ;;
-    *) echo "a Self-heals step runs on claude, codex or opencode, not ${agent:-none}" >&2; exit 1 ;;
+    antigravity) (
+      if [ "${6:-}" = write ]; then
+        cardsettings "$2.settings" && agyready "$2" >&2 && cd "$2" && slot_keepwords &&
+          agyexec "$4" "$model" "$effort" --dangerously-skip-permissions
+      else
+        REVIEW_TIMEOUT=$4 agyro "$2" "$model" "$effort"
+      fi
+    ) < "$3.ask" & p=$! ;;
+    *) echo "a Self-heals step runs on claude, codex, opencode or antigravity, not ${agent:-none}" >&2; exit 1 ;;
   esac
   [ -z "$term" ] || kill -TERM "$p" 2>/dev/null
   wait "$p"; rc=$?
@@ -354,6 +367,10 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write]]
       d=$(rollout "$3.out"); [ -z "$d" ] || d=$(cxtotal "$d")
       jq -Rcn --arg m "$model" --arg e "$effort" --argjson s 0 --argjson run "${d:-null}" --arg now "$(clock)" "$CODEXREAD"' | {step: "judge", model, time: $now, cli: "codex"}
         + if .tokens != null then {usage, tokens} else {unread: "the call output holds no token usage"} end' "$3.out" > "$3.use" ;;
+    antigravity) jq -Rcn --arg m "$model" --arg e "$effort" --argjson s 0 --arg now "$(clock)" "$AGYREAD"' | . + {step: "judge", time: $now, cli: "antigravity"}' "$3.out" > "$3.use" || exit 1
+      if [ "$rc" = 0 ]; then
+        jq -e .ok "$3.use" >/dev/null && jq -Rrn "$AGYANSWER" "$3.out" > "$3.ans" || exit 1
+      fi ;;
     opencode) [ "$rc" != 0 ] || jq -Rrn "$OPENCODEANSWER" "$3.out" > "$3.ans" || rm -f "$3.ans"
       jq -Rcn --arg m "$model" --argjson s 0 --arg now "$(clock)" "$OPENCODEREAD"' | {step: "judge", model, time: $now, cli: "opencode"}
         + (if .tokens != null then {usage, tokens} else {} end) + (if (.unread | type) == "string" then {unread} else {} end)' "$3.out" > "$3.use" ;;

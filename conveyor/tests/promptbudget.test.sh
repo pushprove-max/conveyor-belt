@@ -30,8 +30,10 @@ promptcount() { # <file> <count> <literal blocks...>
 # Catch rule growth, duplicate instructions and rules sent to the wrong role.
 t_promptbudget() {
   ckpt after_nogo
-  local dir=$T/$CASE core=$SRC/rules/card-core.md words
-  words=$(wc -w < "$core") && [ "$words" -le 2560 ] || fail "card-core.md exceeds 2560 words: $words"
+  local dir=$T/$CASE core=$SRC/rules/card-core.md words limit=2,560
+  # A stale guide led reviewers to flag cards below the enforced ceiling.
+  promptcount "$SRC/../CONTRIBUTING.md" 1 "The core file stays at $limit words or fewer"
+  words=$(wc -w < "$core") && [ "$words" -le "${limit/,/}" ] || fail "card-core.md exceeds $limit words: $words"
   issue 7 2026-01-01 > "$dir/issue" || fail "could not write the fixture issue"
   jq -r '"# Issue #\(.number): \(.title)\n\n\(.body)"' "$dir/issue" > "$dir/brief" || fail "could not make the brief"
   fx_in "$(declare -f promptcount told)"'

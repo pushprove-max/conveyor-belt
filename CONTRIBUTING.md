@@ -61,7 +61,7 @@ as the commit's author. To sign off commits you made already, run `git rebase --
 - Every card is given the core card rules, `conveyor/rules/card-core.md` (with the rule `teststeponly` on, a shorter
   paragraph replaces its test-run paragraph), so each word in it costs every card, but the words of that paragraph
   cost only the cards that get it.
-  The core file stays at 2,100 words or fewer (`wc -w`). A pack's card rules are the project's to size. A new rule
+  The core file stays at 2,560 words or fewer (`wc -w`). A pack's card rules are the project's to size. A new rule
   goes in the first place that fits, in this order:
   1. A rule that a session can find by reading the code or the docs goes in none of the rule files below.
   2. A rule for every card of every project goes in `conveyor/rules/card-core.md`.
@@ -170,12 +170,21 @@ Windows under WSL is not named as supported: no test runs on it.
 ## Foreman live check
 
 Get the owner's approval and use a disposable project for the [Foreman check](docs/foreman.md#foreman).
-Run `codex --version`, `opencode --version` or
-`agy --version`. For each launch in the check, put the CLI name and the full version line in
-`CONVEYOR_FOREMAN_LIVE_CHECK`. For example, if Codex prints `codex-cli 0.177.3`, run
-`CONVEYOR_FOREMAN_LIVE_CHECK='codex:codex-cli 0.177.3' conveyor.sh foreman --cli codex`.
+Conveyor compares the first `X.Y.Z` from `--version` with the driver's `MIN_VERSION`.
+At or above that minimum, launch the Foreman normally. To test an older build, run
+`codex --version`, `opencode --version` or `agy --version`. Set `CONVEYOR_FOREMAN_LIVE_CHECK`
+to the CLI name, a colon and the exact output line. For example, if Codex prints `codex-cli 0.176.0`, run
+`CONVEYOR_FOREMAN_LIVE_CHECK='codex:codex-cli 0.176.0' conveyor.sh foreman --cli codex`.
 Use `opencode:` for OpenCode and `antigravity:` for agy. Keep the setting local to the command.
+Check that an existing Codex or OpenCode sign-in, the Antigravity keyring or an API key
+works without another login. Check that the CLI ignores host hooks, MCP servers and plugins.
 If Conveyor asks you to sign in, use the command it shows and repeat the launch.
+For the file check, ask about tracked source without naming the path. Check that the terminal Foreman
+refuses an untracked plan even when you name it. Use a valid ruling to change a line in `rules.md`
+or `owner-way.md`, then delete the line with its citation.
+Check that an eligible retry records `review-retry` in `turns.jsonl` and that a retry without
+standing approval offers Approve and Decline. With Codex and Antigravity, ask about a tracked
+PNG, JPG, JPEG or WebP image up to 10 MiB and check the answer against the image.
 
 ## License
 

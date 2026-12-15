@@ -25,18 +25,13 @@ folder, the usual edit). Programs started were counted with `strace -f -e trace=
 | `adversarial-review-gate.sh` | 10/11, 10/11 | 10/11, 10/10 | 10/10, 10/11 | 8/9, 8/9 |
 | `ask-records-decision.sh` | 9/9, 9/9 | 9/9, 9/9 | 9/9, 9/9 | 9/9, 9/9 |
 | `bash-guardrails.sh` | **54/58, 31/33** | **53/58, 33/35** | **54/58, 31/33** | 6/6, 6/6 |
-| `bash-write-rules.sh` | 6/6, 6/6 | 6/6, 6/6 | 6/6, 6/7 | 6/6, 6/6 |
 | `board-open.sh` | 4/4, 4/4 | 4/4, 4/4 | 4/4, 4/4 | 4/4, 4/4 |
 | `bugfix-test-lock.sh` | 6/6, 6/6 | 6/6, 6/6 | 6/6, 6/6 | 6/6, 6/6 |
 | `codex-dispatch.sh` | 6/7, 6/6 | 6/6, 6/7 | 6/6, 6/7 | 6/7, 6/6 |
 | `dependency-addition-guard.sh` | 31/37, 31/37 | 32/38, 32/38 | 32/35, 33/35 | 10/11, 10/11 |
-| `file-size-cop.sh` | 8/9, 8/9 | 8/8, 8/8 | 8/8, 8/8 | 9/10, 9/10 |
 | `git-safety.sh` | 6/6, 6/6 | 6/6, 6/6 | 6/6, 6/6 | 6/6, 6/7 |
-| `literal-secret-warning.sh` | 7/7, 7/7 | 7/7, 7/7 | 7/7, 7/7 | 10/12, 10/12 |
-| `new-test-file-guard.sh` | 9/9, 9/9 | 9/9, 9/9 | 9/9, 9/9 | 9/9, 9/9 |
 | `ruling-cite-gate.sh` | 68/71, 7/7 | 68/71, 7/7 | 68/71, 7/7 | **74/78, 13/14** |
 | `ruling-log.sh` | 7/7, 6/7 | 7/7, 7/7 | 6/7, 6/7 | 6/7, 7/7 |
-| `suite-rerun-guard.sh` | 11/12, 11/12 | 32/34, 32/34 | 10/11, 10/11 | 6/6, 6/6 |
 | `worker-ask-guard.sh` | 12/13, 12/13 | 12/13, 12/13 | 12/13, 12/12 | 12/12, 12/12 |
 
 Each cell is before, after. A hook on an input it is not registered for mostly exits at once; those cells are the
@@ -60,5 +55,4 @@ cost of starting it.
   some twenty programs (git, jq and the engine's `state-dir`) on every call; it is now named only once an added line
   in memory or the rules folder cites a ruling, the only time the log is read. `--id` names it as before.
 
-`dependency-addition-guard.sh` (31 ms) and `suite-rerun-guard.sh` on a test command (32 ms) are left as they are: about
-the same as `bash-guardrails.sh` now, and not by a wide margin above the others.
+`dependency-addition-guard.sh` took 31 ms, about the same as `bash-guardrails.sh`.

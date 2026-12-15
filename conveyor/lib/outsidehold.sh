@@ -76,13 +76,14 @@ endline() { # <reply>
 # prints these (commands/precheck.sh), and nochange() blocks such a line before its review (lib/followups.sh).
 outsidebad() { # <reply>
   local said ev w ok=''
+  local hint='Make the change in the repository, or name the record, issue or comment. For an issue, use DONE-OUTSIDE: <what>; evidence: #<issue>'
   said=$(endline "$1")
   [[ $said == "DONE-OUTSIDE:"* ]] || return 0
   ev=${said#DONE-OUTSIDE:}; [[ ! $ev =~ (^|;)[[:space:]]*evidence:(.*) ]] || ev=${BASH_REMATCH[2]}
   [ -z "$(outsidenums "$said")" ] && [ -z "$(outsidecomments "$said")" ] || ok=1
   while IFS= read -r w; do
     if [[ $w =~ ^$OUTSIDESTATEPATH$ && $w != *..* ]] || [[ $w =~ ^$OUTSIDECOMMENTLINK$ ]]; then ok=1
-    else printf 'The DONE-OUTSIDE line names %s, which is not in conveyor/state/: its review reads only records in conveyor/state/, issues named as #<number> and issue comments named as #<number> comment <id> or by their link. Make the change in the repository, or name the record, the issue or the comment.\n' "$w"; fi
+    else printf 'The DONE-OUTSIDE line names %s, which is not in conveyor/state/. The review reads only state records, issues and issue comments named as #<number> comment <id> or by their link. %s\n' "$w" "$hint"; fi
   done < <(tr -s '[:space:]' '\n' <<<"$ev" | sed -E "s/^[\`\"'(<[]+//; s/[\`\"'),;:.>]+\$//" | grep -E '/|[^.]\.[[:alpha:]][[:alnum:]]+(:[0-9]+)?$')
-  [ -n "$ok" ] || echo 'The DONE-OUTSIDE line names no record in conveyor/state/, no issue as #<number> and no issue comment: its review has no evidence to read. Make the change in the repository, or name the record, the issue or the comment.'
+  [ -n "$ok" ] || echo "The DONE-OUTSIDE line names no record in conveyor/state/, no issue as #<number> and no issue comment. $hint"
 }

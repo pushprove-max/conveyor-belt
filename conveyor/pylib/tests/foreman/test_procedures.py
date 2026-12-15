@@ -45,6 +45,41 @@ class Procedures(Base):
             pick = json.loads(picker.answer(self.turn, call))["pick"]
         return self.turn.dispatch(None, {"act": dict(act, rulingId=pick["rulingId"])})
 
+    def test_engineering_words_are_not_credentials(self):
+        text = "Check token usage, password test, reasoning effort, authorization, stdout and stderr."
+        secrets = ("password=test", '"api_key": "example"', "Authorization: Basic example",
+                   "Bearer example", "ghp_example", "github_pat_example", "sk-example",
+                   "https://user@example.com", "-----BEGIN " + "RSA PRIVATE KEY-----")
+        for value in secrets:
+            with self.subTest(owner=value), self.assertRaisesRegex(step.Pause, "credentials"):
+                self.turn.begin(None, value, None)
+            with self.subTest(wake=value), self.assertRaisesRegex(step.Pause, "credentials"):
+                self.turn.begin(None, None, value)
+        with mock.patch.object(picker, "owner"):
+            self.assertEqual(self.turn.begin(None, text, None), 0)
+        self.turn = history.History(self.turn.mark)
+        self.assertEqual(self.turn.begin(None, None, text), 0)
+
+        def edit(line):
+            return self.turn.dispatch(None, {"edit": {"path": "state.md", "old": "", "new": line}})
+
+        with mock.patch.object(history.files, "edit", return_value="saved"):
+            for value in (*secrets, "reasoning: hidden", "thinking=hidden", "stdout: raw", "stderr: raw"):
+                with self.subTest(edit=value), self.assertRaisesRegex(step.Pause, "credentials"):
+                    edit(value)
+            self.assertEqual(edit(text), "saved")
+
+        self.ask.return_value = (0, "ask: Commit the pack?\n+one")
+        call = self.turn.dispatch(None, {"act": {"project": "alpha", "verb": "pack-commit",
+                                                "args": [], "rulingId": None}})
+        with mock.patch.object(picker, "_input") as choice:
+            for value in secrets:
+                choice.return_value = ([], value)
+                with self.subTest(answer=value), self.assertRaisesRegex(step.Pause, "credentials"):
+                    picker.answer(self.turn, call)
+            choice.return_value = ([], text)
+            self.assertEqual(json.loads(picker.answer(self.turn, call))["pick"]["answer"], text)
+
     def test_serial(self):
         """Prep must keep the selected order even when the project runs in parallel."""
         def ask(repo, main, *args, **kwargs):

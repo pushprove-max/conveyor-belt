@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the rule Build prompt (buildPrompt of the control record the card started on, CARDCTL): how a Claude
+# Engine cases: the rule Build prompt (buildPrompt of the control record the card started on, CARDCTL): how a
 # build or fix session starts with it full, absent or lean (buildlean(), leanprompt() and leanargs(),
 # lib/buildprompt.sh; session1() and builder(), lib/session.sh), and the command that sets it, `control build-prompt`
 # (lib/control.sh).
@@ -11,6 +11,9 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # shellcheck source=conveyor/tests/helpers/serena.sh
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
 # Issue 7, the rule Serena on for build and fix sessions with a stub serena on PATH (so a session that keeps Serena
 # shows it in its arguments), the builder model m, and card c7's worktree ($FXWT).
@@ -20,9 +23,9 @@ bpsetup() {
 }
 # One session on c7's worktree as card() runs it, with CARDCTL the control record changed by the jq filter <filter>:
 # its prompt is the card prompt cardopen() makes (cardrules(), cardprompt()), kept in $T/$CASE/<name>.card; its card
-# settings file (cardsettings()) is copied to $T/$CASE/<name>.settings. The claude stub's prompt is then copied to
+# settings file (cardsettings()) is copied to $T/$CASE/<name>.settings. The CLI stub's prompt is then copied to
 # $T/$CASE/<name>.brief and its arguments, with the worktree's path as WT, to $T/$CASE/<name>.args.
-bprun() { # <name> <filter> [<step> <seat>]
+bprun() { # <name> <filter> [<step> <seat> [<brief file> <args file>]]
   printf '%s' "$2" > "$T/$CASE/$1.filter"; rm -f "$STUB/sessions" "$STUB/brief"
   fx_in 'CARDCTL=$(ctl | jq -c -f "$T/$CASE/'"$1"'.filter") && [ -n "$CARDCTL" ] || exit 3
     cardsettings "$FXWT.settings" && cp "$FXWT.settings" "$T/$CASE/'"$1"'.settings" || exit 4
@@ -30,7 +33,7 @@ bprun() { # <name> <filter> [<step> <seat>]
     t=$(session "$FXWT" "$p" '"${3:-build} ${4:-builder}"') || exit 6
     record c7 7 '"${3:-build}"' ok "$t"' # the card's step line, as checked() writes it from session()'s fields
   [ "$RC" = 0 ] || fail "the $1 session or its step line failed ($RC): $(cat "$T/$CASE/run.out")"
-  cp "$STUB/brief" "$T/$CASE/$1.brief" && sed "s|$FXWT|WT|g" "$STUB/sessions" > "$T/$CASE/$1.args" || fail "the $1 session did not start claude"
+  cp "$STUB/${5:-brief}" "$T/$CASE/$1.brief" && sed "s|$FXWT|WT|g" "$STUB/${6:-sessions}" > "$T/$CASE/$1.args" || fail "the $1 session did not start its CLI"
   # The step line's buildPrompt, or null with none.
   jq -r --arg s "${3:-build}" 'select(.card == "c7" and .step == $s) | .buildPrompt' "$ST/cards.jsonl" | tail -n 1 > "$T/$CASE/$1.bp"
 }
@@ -96,6 +99,39 @@ bplean() { # <name> [teststep]
   else
     [[ "$(cat "$T/$CASE/$1.brief")" == $'# Rules\n\n'"$(cat "$SRC/rules/card-lean.md")"$'\n\nConveyor card c7. '* ]] || fail "the $1 prompt does not start with the text of card-lean.md: $(head -c 600 "$T/$CASE/$1.brief")"
   fi
+}
+
+# Bug: a non-Claude builder got full rules on lean cards or received Claude's tool and system prompt flags.
+bpcli() {
+  issue 7 2026-01-01 > "$T/$CASE/issue7"
+  bprun "$1" '.buildPrompt = "lean"' build builder "$2" "$3"
+  bprec "$1" lean
+  local prompt
+  if [ "$1" = antigravity ]; then
+    prompt=$(jq -ser 'select(length == 1 and .[0].event == "user") | .[0].message.content' "$T/$CASE/$1.brief") || fail "expected one agy user message"
+  else
+    prompt=$(cat "$T/$CASE/$1.brief")
+  fi
+  [[ $prompt == *$'# Rules\n\n'"$(cat "$SRC/rules/card-lean.md")"$'\n\nConveyor card c7. the header'*'the brief'* ]] \
+    || fail "$1 did not get the lean rules and brief"
+  [ -s "$T/$CASE/$1.args" ] && ! grep -Eq -- '--(tools|system-prompt)([ =]|$)' "$T/$CASE/$1.args" || fail "$1 arguments: $(cat "$T/$CASE/$1.args")"
+}
+t_buildpromptcodex() {
+  cxsetup; fx_wt : b.txt one
+  export -f cxstart cxrollof
+  cat > "$STUB/cx-cmd" <<'EOF'
+cxstart th-1 100 60 7
+echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7}}'
+EOF
+  bpcli codex cx-brief cx-args
+}
+t_buildpromptopencode() {
+  ocwarm
+  bpcli opencode oc-brief oc-run
+}
+t_buildpromptagy() {
+  agywarm
+  bpcli antigravity brief1 calls
 }
 
 # Bug it catches: with buildPrompt lean, a Claude build still got the full card rules, all tools or Serena; or the

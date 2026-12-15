@@ -531,7 +531,7 @@
   }
   // Self-heals: the model and effort of each step of the Self-heals tab's two runs (HEALS, parts/board-seats.js), each a
   // row of menus (seatMenus): first "Default: <model>", the model the step runs on when the record names none (the
-  // snapshot's healsModels), then the models the pack allows the step's seat on claude, codex or opencode. A change of a
+  // snapshot's healsModels), then the models the pack allows the step's seat. A change of a
   // menu sends `control heals <key> <model> [<effort>]`, or `control heals <key> default`.
   function rulesHealsModels(el, d) {
     const h = S.ctx.h, ms = d.modelSettings, name = 'Self-heals', what = 'the models of Check which are fixed and Fix comments, on the Self-heals tab';

@@ -132,7 +132,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # or part (Needs you's Change Done-when on a blocked split part: `conveyor.sh part <card id> amend --done-when <file>`,
 # the file holding the items sent, one `- <text>` a line; part_ok(), part_script()),
 # or the Tests page's actions: testaction (`conveyor.sh testaction`: judge, explain or run one file, stop one, debug
-# one case of a file with 1 to 3 debuggers, each <cli>:<model>:<effort>, cli claude or codex; an
+# one case of a file with 1 to 3 debuggers, each <cli>:<model>:<effort> from the seat CLIs; an
 # explain sends --time <zone> <12-hour | 24-hour>, the browser's time zone and its Time setting, first), tests
 # (its seat), mutate (Mutation check: `conveyor.sh mutate ask <file>...`, one ask for a list of files), testrules (Auto-file: `conveyor.sh testrules on|off|guard|set`), flaky-off (Keep a case off: `conveyor.sh
 # flaky off`, which files no issue), test-close (an issue closed with a comment, then `conveyor.sh flaky closed`) and test-issue (`conveyor.sh testissue`: an issue filed about a file with the title and body sent,

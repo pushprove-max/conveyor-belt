@@ -215,6 +215,10 @@ files, for example `node --test checks/*.js`, setup does not ask. Go test and ca
 targets, not test files, so setup does not ask for them. The answer is `--file-command yes|no`. If your pack already
 sets `test.fileCommand`, setup does not ask.
 
+In `.conveyor/project.json`, list the [Card Spine](configuration.md#the-card-spine) tests in `test.cardSpine`.
+List up to 100 shared files they load in `test.spineHelpers`. Give each path from the repository root.
+`tests reset` keeps both lists of files. A helper needs no entry in `pipelineFiles` for this protection.
+
 Setup also tells you when the project has no `.conveyor/test-machine.sh`. That bash script installs what your suite
 needs on a bare Linux box. Conveyor runs it on the machine that runs a release's suite, when you set that machine to an
 ssh box or a Namespace devbox ([Where the suite runs](releases.md#where-the-suite-runs)). It runs as the box's user, which
@@ -318,7 +322,28 @@ When the pack already has a size entry, setup writes no new entry and changes no
 
 Setup asks these questions again on each run until the pack has a `lint` field.
 
-Setup also looks for a second route for the CLI of each role, the builder and the reviewer, when that CLI has no route
+For Antigravity and OpenCode, set a second route by hand. By default, if the CLI cannot sign in before work starts,
+Conveyor tries the call once more on that route.
+
+- For direct API access, put the key on the first line of `~/.config/conveyor/keys/antigravity.key` or
+  `~/.config/conveyor/keys/opencode.key`. You must own the file. Set its mode to `600` with `chmod`.
+  Conveyor sets `modelProvider` to `gemini` and supplies `GEMINI_API_KEY` for the Antigravity retry.
+  For OpenCode, use a key for the provider in the model name. Conveyor supplies it through `OPENCODE_API_KEY`.
+- For a proxy, add the entry for your CLI to `~/.config/conveyor/host.json`. The proxy must accept requests
+  for Gemini or for the selected OpenCode provider. A proxy takes precedence over the direct key file.
+  If it needs a key, add `keyFile` with the path of its own mode 600 file inside the proxy entry.
+
+```json
+{
+  "antigravityProxy": {"kind": "proxy", "baseUrl": "http://localhost:4141"},
+  "opencodeProxy": {"kind": "proxy", "baseUrl": "http://localhost:4242"}
+}
+```
+
+To use the proxy from the first call, add `"roles": {"builder": "proxy", "reviewer": "proxy"}` inside the
+CLI's proxy entry. Set a role to `subscription` to use only the login. If you omit a role, it uses `fallback`.
+
+For Claude and Codex, setup looks for a second route for the CLI of each role, the builder and the reviewer, when that CLI has no route
 in the host file. Before you have a pack, setup uses the first [model in force](configuration.md#models) for each role.
 For Codex, it looks only when Codex is installed. A second route is one of these:
 
@@ -408,8 +433,9 @@ does not stop Conveyor, but its sessions then know your project only from the ca
 `/conveyor-belt:setup` asks if it should write an optimized one. On yes, it writes the file from your project: what
 the project is, its layout, its languages, how its tests run, its conventions and where its other docs are. It keeps
 only what a session cannot learn from the code, and `AGENTS.md` points to `CLAUDE.md` instead of repeating it. It
-shows you the file and gives the command that commits it; commit it yourself. On no, it writes nothing. Setup never
-changes a `CLAUDE.md` or an `AGENTS.md` that is already there.
+shows you the files it wrote and asks if you want to commit them. On yes, setup commits only those files if the
+main checkout is on the default branch. On no, it leaves them uncommitted. If you decline to write a file, setup
+skips it. Setup never changes a `CLAUDE.md` or an `AGENTS.md` that is already there.
 
 - `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md).
 - `--pin` pins a new project to the commit of the plugin copy, in place of following releases (below).

@@ -17,18 +17,49 @@ PACK_OK=()
 SCHEMA_OWN='' SCHEMA_RD=''
 { IFS= read -r -d '' SCHEMA_OWN; SCHEMA_RD=$?; } 2>/dev/null <"$SCHEMA"
 # shellcheck disable=SC2034 # NAMED: read by names() (lib/prompts.sh), cleared here when the pack's or the schema's text changes
-packok() { # sets PACK_T and SCHEMA_T to the pack's and the schema's text, and checks it when it is not the kept one
-  local a b
+packok() { # PACK_T is the checked copy. PACK_OK keeps the exact file text.
+  local a b raw='' card=''
   [ -f "$PACK" ] || { echo "conveyor pack: $PACK: no such file" >&2; return 1; }
-  PACK_T='' SCHEMA_T=$SCHEMA_OWN b=$SCHEMA_RD
+  SCHEMA_T=$SCHEMA_OWN b=$SCHEMA_RD
   [ -n "$b" ] || { echo "conveyor pack: the schema $SCHEMA could not be read when the engine's code was loaded" >&2; return 1; }
-  { IFS= read -r -d '' PACK_T; a=$?; } <"$PACK" || return 1
+  { IFS= read -r -d '' raw; a=$?; } <"$PACK" || return 1
   [ "$a$b" = 11 ] || { echo "conveyor pack: $PACK, or the schema $SCHEMA: not readable JSON: it holds a NUL byte" >&2; return 1; }
-  [ "${#PACK_OK[@]}" = 2 ] && [ "$PACK_T" = "${PACK_OK[0]}" ] && [ "$SCHEMA_T" = "${PACK_OK[1]}" ] && return 0
-  NAMED=''
-  a=$(packcheck "$PACK" "$PACK_T" "$SCHEMA_T" 2>&1) || { printf '%s\n' "$a" >&2; packnewer "$a" >&2; return 1; }
+  [ "${CMD_RUN:-}" = check.sh ] || card=${CONVEYOR_CARDRUN:-${LOOPCARD:-}}
+  [ "${#PACK_OK[@]}" = 2 ] && [ "$raw" = "${PACK_OK[0]}" ] && [ "$SCHEMA_T" = "${PACK_OK[1]}" ] \
+    && { [ -n "$card" ] || [ "$PACK_T" = "$raw" ]; } && return 0
+  NAMED='' PACK_OK=() PACK_T=$raw
+  if ! a=$(packcheck "$PACK" "$raw" "$SCHEMA_T" 2>&1); then
+    if [ -z "$card" ] || ! PACK_T=$(packtrim "$a"); then
+      printf '%s\n' "$a" >&2; packnewer "$a" >&2; return 1
+    fi
+    packcheck "$PACK" "$PACK_T" "$SCHEMA_T" || return 1
+  fi
   packall || return 1
-  PACK_OK=("$PACK_T" "$SCHEMA_T")
+  PACK_OK=("$raw" "$SCHEMA_T")
+}
+# Match diagnostics to actual JSON paths: a model name can itself contain dots.
+packtrim() { # <packcheck errors>
+  local schema=$MAIN/conveyor/schema/pack.schema.json p live status
+  [[ $1 == *': not a field of the schema' ]] || return 1
+  if [ -n "$OWN" ]; then
+    p=$(packruns)
+    [[ $p =~ ^[0-9a-f]{40}$ && $p != "$OWN" ]] || return 1
+    schema=$VERSIONS/$p/conveyor/schema/pack.schema.json
+  fi
+  [ -f "$schema" ] || return 1
+  { IFS= read -r -d '' live; status=$?; } <"$schema" || return 1
+  [ "$status" = 1 ] && [ "$live" != "$SCHEMA_OWN" ] || return 1
+  jq -ce --slurpfile newer "$schema" --arg prefix "conveyor pack: $PACK: " --rawfile errors <(printf %s "$1") '
+    def field: map(if type == "number" then "[\(.)]" else ".\(.)" end) | join("");
+    def declared:
+      . as $path | reduce $path[:-1][] as $k ($newer[0];
+        if ($k | type) == "number" then .items else .properties[$k] // .additionalProperties end)
+      | (.properties[$path[-1]] | type) == "object";
+    select(($newer | length) == 1)
+    | (reduce paths as $p ({}; .[$prefix + ($p | field) + ": not a field of the schema"] += [$p])) as $index
+    | ($errors | split("\n") | map($index[.])) as $matches
+    | select(all($matches[]; length == 1 and (.[0] | declared)))
+    | delpaths($matches | map(.[0]))' <<<"$PACK_T"
 }
 # The commit the project runs, read as plain JSON, never through this engine's check (a pack for newer Conveyor fails
 # that check, and the commit is what names the newer Conveyor), chosen as engine_at() (foreman/lib.sh) chooses: for a

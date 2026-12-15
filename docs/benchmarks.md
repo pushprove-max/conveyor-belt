@@ -122,7 +122,7 @@ else: it has no shell and no web tools, so it cannot run the tests. `--solo` is 
 
 ## Arms
 
-An arm is one way to build a task: Conveyor, Claude alone, Codex alone, or Claude Code with a plugin or a method.
+An arm is one way to build a task. Choose Conveyor, Claude, Codex, Antigravity or Claude Code with a plugin or a method.
 Each arm is one JSON file in `conveyor/bench/arms/`. The file names the arm's kind, the logins it uses, how it is
 installed in a task's container, the command that builds one task with no one at the keyboard, and a preflight
 check.
@@ -139,6 +139,7 @@ arms on the same tasks. With no `--arm`, the run uses the `conveyor` arm.
 | --- | --- | --- | --- |
 | `conveyor` | Conveyor, on the seats of the control record | Node.js, the Claude Code and Codex CLIs, jq 1.8.1, git 2.56.1 (first on the `PATH`) and the engine version. The preflight fails when jq is older than 1.8 or git is older than 2.36 | Claude, and Codex when a seat uses Codex |
 | `conveyor-codex-claude` | Conveyor, with Codex as the builder and Claude as the reviewer | The same as `conveyor` | Claude and Codex |
+| `antigravity` | One Antigravity session on its default model | The host's `agy` command | Gemini API key |
 | `solo` | One Claude session, with no shell (the same as `--solo`) | The Claude Code CLI | Claude |
 | `solo-review` | One Claude session, then one more Claude session that reviews the change and fixes it | The Claude Code CLI | Claude |
 | `codex-sol` | One Codex session on gpt-6.2-sol, with no review | Node.js and the Codex CLI | Codex |
@@ -176,7 +177,7 @@ session that fixes the card's tests when they fail. When you leave `fix` or `tes
 project's own setting for it, and the builder when the project has none. Each seat takes `cli`, `model` and, if you want, `effort`. The test command and the official grade use no
 model. An engine version that has no `fix` or `testFix` seat cannot run an arm that sets one: the check and the
 start refuse the arm and tell you why. Choose a newer engine version. A Conveyor arm can also take
-`rules` and `policy`. An agent arm takes `recipe`, `cli` (`claude` or `codex`, the CLI that the recipe signs in to),
+`rules` and `policy`. An agent arm takes `recipe`, `cli` (`claude`, `codex` or `antigravity`, as the recipe requires),
 `model` and, if you want, `effort`. The recipe's CLI runs on that model and effort. Without `effort`, the CLI uses
 its own default effort. The save refuses a recipe that does not run on the CLI you chose, or that cannot pass an
 effort to its CLI when you choose one. Each agent arm in the table above that is offered takes an effort.
@@ -209,8 +210,9 @@ When you save the same name again with other choices, you get a new ID. The earl
 `bench swe arms show` still shows it. A run keeps the ID of the arm that it used.
 
 You can choose only the models that the project allows. The builder, `fix` and `testFix` take the builder models of the `models.allowed`
-setting in `.conveyor/project.json`: `claude`, `codex-builder` and `opencode`. The reviewer and the judge take the
-review models: `codex`, `claude-reviewer` and `opencode`. An agent arm takes the models of both lists for its CLI.
+setting in `.conveyor/project.json`. The builder list includes `claude`, `codex-builder`, `opencode` and `antigravity`.
+The reviewer and judge use `codex`, `claude-reviewer`, `opencode` and `antigravity`. An agent arm takes the models
+of both lists for its CLI.
 Conveyor chooses logins from the [models in force](configuration.md#models) for the container. The container installs
 Codex, so a Codex reviewer needs a login even if the host has no Codex. The effort must be one that
 the CLI takes. Conveyor does not save an arm with a choice that is not permitted, and it tells you why. A saved arm
@@ -234,8 +236,12 @@ install puts a `codex` command first on the `PATH`. It runs `codex exec` without
 through unchanged. Thus the Codex sessions of every Conveyor version can read and run commands in the container.
 The official harness grades the patch of every arm in the same way.
 
-An arm uses the subscription logins that the cards use. The Claude login is the one of the builder's account
-(`conveyor.sh control account`). The Codex login is the one in `~/.codex`. Conveyor copies the login files into the
+For an Antigravity arm or seat, install `agy` on the host and export `GEMINI_API_KEY`. Conveyor copies `agy` into
+the Linux container and sets its provider to `gemini`. The command must run on the container's platform. The container
+gets the key in its environment. It cannot use the host's keyring.
+
+Claude uses the builder's account (`conveyor.sh control account`). Codex uses the login in `~/.codex`.
+Conveyor copies the login files into the
 container when it starts the container, and removes the container when the task ends. A login is never put into an
 image, the repository, a log or a result.
 
@@ -281,7 +287,7 @@ An arm shows one of these states:
 An arm fires when its method runs. Each arm's file says what shows that in the arm's output. For example, `caveman` and
 `ponytail` fire when the session ran the plugin's command, `superpowers` and `everything-claude-code` fire when the
 session used one of the plugin's skills or agents, `chisle` (on in every session) fires when the session loaded it,
-and Codex fires when its session completed a turn. When an arm does not
+Codex fires when its session completes a turn and Antigravity fires when its result reports success. When an arm does not
 fire in a task, that task is a failure of the arm. This is also true when its install or its command failed. The task
 is not skipped, and the run does not grade the change.
 
@@ -320,6 +326,11 @@ To read older results, give their results key. It shows:
 - a short explanation of each flipped task from one model call, given only the facts above, and labelled as the
   model's reading;
 - the totals of each version, and the run-to-run noise for that number of tasks.
+
+For a new reading, Compare uses the first command it finds on the host, in order, `claude`, `codex`, then `agy`.
+Set `SWE_SUMMARY_CLI` to `claude`, `codex` or `antigravity` to choose one. Each call has 300 seconds and cannot use
+tools. Each command gets the same facts, including the review findings. If none is installed, Compare still shows
+the results and any readings it saved earlier.
 
 On the Board, the [Benchmarks tab](board.md#benchmarks-tab) shows the same runs, results and Compare on seven pages:
 a scoreboard of the arms, the versions of the Conveyor arm, Compare, the run that goes now, one task across every arm,

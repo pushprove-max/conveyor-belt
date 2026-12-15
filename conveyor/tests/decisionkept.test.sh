@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: a build session on another CLI than Claude Code asks a decision with options (lib/decision.sh). Its
+# Engine cases: a build session without a valid session ID asks a decision with options (lib/decision.sh). Its
 # card blocks with its checked question kept (askkept()), and `conveyor.sh decide <card> <option number>` keeps that
 # option as the owner's decision for the card's next build (decidekept()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -15,7 +15,7 @@ DKASK='{"question": "Which line goes in a.txt?", "options": ["Put one in a.txt",
 # DKWHY: the block reason askowner() gives, which dkask sets once it has the card id the reason names.
 # dkask [7]: tcsetup and one card with no GitHub issue, picked; or, with 7, GitHub issue 7 open and its card's
 # picked line. The card id in $DKC, its issue in $DKN. Its build stands in for a Codex one: the worktree holds a
-# decision file of 3 options and a .claudelast that names a Codex thread. askowner() runs on it as cardbuild() runs it
+# decision file of 3 options and a .claudelast that lacks the thread ID. askowner() runs on it as cardbuild() runs it
 # (buildsession(), askall()), and the card is blocked with its reason, as cardbuild() blocks it.
 dkask() {
   local b=$'Add a line to a.txt.\n\n## Done when\n- a.txt has the line'
@@ -32,19 +32,19 @@ dkask() {
   fi
   # Self-heals list. Bug it catches: the reason said only that a Claude build can ask, not that the question was kept
   # and that decide answers it.
-  DKWHY="it asked the owner a decision, but only a Claude build session can ask and go on with the answer; its question is kept: \`conveyor.sh decide $DKC <option number>\` keeps the answer for the card's next build"
+  DKWHY=".conveyor/decision.json asks for a decision, but the saved build record is missing or invalid; its question is kept: \`conveyor.sh decide $DKC <option number>\` keeps the answer for the card's next build"
   local w=$T/$CASE/cards/$DKC # the worktree: CONVEYOR_CARDS of loop() (lib.sh)
   mkdir -p "$w/.conveyor" && printf '%s\n' "$DKASK" > "$w/.conveyor/decision.json" \
-    && jq -cn '{id: "th-1", agent: "codex", end: 0, ctx: 1, model: "cx-1", account: "", step: "build"}' > "$w.claudelast" \
+    && jq -cn '{agent: "codex", end: 0, ctx: 1, model: "cx-1", account: "", step: "build"}' > "$w.claudelast" \
     || fail "the asking session's files could not be written"
   fx_in 'askowner '"$DKC $DKN"' "$CARDS/'"$DKC"'" "{\"model\":\"cx-1\",\"sec\":1}"; echo "ask: $?"'
   [ "$(tail -n 1 "$T/$CASE/run.out")" = 'ask: 1' ] && [ "$(head -n 1 "$T/$CASE/run.out")" = "$DKWHY" ] \
     && [ "$(jq -c . "$ST/kept/$DKC/decision.json" 2>&1)" = "$(jq -c . <<<"$DKASK")" ] \
-    || fail "askowner() of a Codex build did not refuse it with its reason, or kept no question: $(cat "$T/$CASE/run.out") $(cat "$ST/kept/$DKC/decision.json" 2>&1)"
+    || fail "askowner() of a build without an ID did not refuse it with its reason, or kept no question: $(cat "$T/$CASE/run.out") $(cat "$ST/kept/$DKC/decision.json" 2>&1)"
   jq -cn --arg c "$DKC" --argjson n "$DKN" --arg r "build: $DKWHY" '{card: $c, issue: $n, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: $r}' >> "$ST/cards.jsonl"
 }
 
-# D1 of #2721. Bug it catches: the card a Codex, OpenCode or other non-Claude build blocked kept no decision record,
+# D1 of #2721. Bug it catches: the card blocked by a missing session ID kept no decision record,
 # so `decide <card> 2` was refused ("waits on no decision its build session asked") and the owner's choice of its
 # options reached no build. decide 2 keeps option 2's text, and the brief of the next card after `retry` holds it
 # under the owner's decisions; options 1 and 3 are not in it.

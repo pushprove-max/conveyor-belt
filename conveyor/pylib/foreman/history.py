@@ -26,9 +26,8 @@ from . import (
 
 LIMIT = 16_777_216
 FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
-SECRET = re.compile(r"(?i)bearer\s|password|credential|api[_-]?key|token|secret|gh[pousr]_|github_pat_|\bsk-|"
-                    r"://[^/ ]+@|authorization|private[_ -]key|\breasoning\b|\bthinking\b|\b(?:stdout|stderr)\b")
-PRIVATE_OUTPUT = re.compile(files.PRIVATE.pattern + r"|authorization|\b(?:reasoning|thinking|stdout|stderr)['\"]?\s*[:=]")
+SECRET = re.compile(files.PRIVATE.pattern + r"|authorization['\"]?\s*[:=]|\bsk-[\w-]+")
+PRIVATE_OUTPUT = re.compile(SECRET.pattern + r"|\b(?:reasoning|thinking|stdout|stderr)['\"]?\s*[:=]")
 
 
 def private_output(value):
@@ -48,8 +47,10 @@ def _request(data):
     if not isinstance(data, dict):
         return False
     if "sha256" in data:
+        standing = "standing" in data
         return (actions.valid(data.get("act")) and actions.valid_files(data)
-                and data == actions.receipt(data["act"], data.get("files"), data.get("target"))
+                and (not standing or data["act"]["verb"] == "retry" and data["act"]["rulingId"] is None)
+                and data == actions.receipt(data["act"], data.get("files"), data.get("target"), standing=standing)
                 and not private_output(data))
     if len(data) != 1 or next(iter(data)) not in ("act", "edit"):
         return False
@@ -426,7 +427,7 @@ class History:
             return self.sent[key]
         value = request["edit"]
         valid = files.valid_edit(value)
-        if private_output(value) or (valid and SECRET.search(value["path"])):
+        if private_output(value):
             raise step.Pause("Remove credentials from the edit.")
         if not valid:
             return "Use path, old and new strings for one Foreman edit. Give only the file name in path."

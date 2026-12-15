@@ -39,13 +39,15 @@ args = sys.argv[1:]
 '''
 CODEX = HEADER + r'''
 if args == ["--version"]:
-    print("codex-cli 0.177.3")
+    print("VERSION")
     sys.exit()
 home = Path(os.environ["CODEX_HOME"])
 if args == ["login", "status"]:
+    assert "CODEX_API_KEY" not in os.environ
     sys.exit(int((home / "signed-out").exists()))
 assert home == Path.home() / ".codex" and home.parent.name == "codex"
-assert "OPENAI_API_KEY" not in os.environ
+if "OPENAI_API_KEY" in os.environ:
+    assert os.environ["CODEX_API_KEY"] == "inherited"
 assert args[0] == "exec" and args[args.index("--sandbox")+1] == "read-only"
 assert "--ignore-user-config" in args and "--dangerously-bypass-hook-trust" not in args
 assert "shell_tool" in args and "hooks" in args and "mcp_servers={}" in args
@@ -70,7 +72,7 @@ else:
 '''
 OPENCODE = HEADER + r'''
 if args == ["--version"]:
-    print("opencode v2.4.3")
+    print("VERSION")
     sys.exit()
 home = Path(os.environ["XDG_DATA_HOME"])
 assert home == Path.home() / "data" and home.parent.name == "opencode"
@@ -87,7 +89,10 @@ if args == ["--standalone", "debug", "config"]:
                       {"type":"document","info":{"update":"disable","permissions":rules,"plugins":[]}}]))
     sys.exit()
 if args == ["--standalone", "auth", "list", "--format", "json"]:
-    print('[]' if (home / "signed-out").exists() else '[{"connections":[{"type":"credential","id":"cred_1"}]}]')
+    if os.environ.get("OPENAI_API_KEY"):
+        print('[{"connections":[{"type":"env","name":"OPENAI_API_KEY"}]}]')
+    else:
+        print('[]' if (home / "signed-out").exists() else '[{"connections":[{"type":"credential","id":"cred_1"}]}]')
     sys.exit()
 sid = "ses_private1"
 session = home / sid
@@ -114,7 +119,7 @@ if (config / "hooks.json").exists():
     subprocess.run(json.loads((config / "hooks.json").read_text())["command"], shell=True, check=True)
 assert home.name == "antigravity" and not (config / "mcp_config.json").exists()
 if args == ["--version"]:
-    print("1.5.25")
+    print("VERSION")
     sys.exit()
 if args == ["usage", "--json"]:
     print("{}")
@@ -193,24 +198,64 @@ if not prompt.endswith("unfinished"):
 '''
 
 
+class Credentials(Base):
+    def test_only_auth_follows_host_sign_in(self):
+        """Copying a whole host profile would load hooks, plugins and MCP servers in the private client."""
+        Path(common.FD).mkdir()
+        for cli, source, destination in (
+            ("codex", ".codex", ".codex"), ("opencode", ".local/share/opencode", "data/opencode"),
+        ):
+            host = Path(self.t, source)
+            host.mkdir(parents=True)
+            for name in ("hooks.json", "config.toml", "mcp.json", "plugins"):
+                (host / name).touch()
+            auth = host / "auth.json"
+            with mock.patch.dict(os.environ, {"HOME": self.t, "OPENAI_API_KEY": "inherited"}, clear=True):
+                for token in ("first", "renewed"):
+                    auth.write_text(token)
+                    env = terminal.client.profile(cli)
+                    # CODEX_API_KEY would bill the shell key ahead of the saved sign-in.
+                    self.assertNotIn("CODEX_API_KEY", env)
+                    private = Path(env["HOME"], destination)
+                    self.assertEqual(list(private.iterdir()), [private / "auth.json"])
+                    self.assertEqual((private / "auth.json").read_text(), token)
+                    self.assertEqual((private / "auth.json").stat().st_mode & 0o777, 0o400)
+                auth.unlink()
+                env = terminal.client.profile(cli)
+                self.assertFalse((private / "auth.json").exists())
+                if cli == "codex":
+                    self.assertEqual(env["CODEX_API_KEY"], "inherited")
+
+
 class Codex(Base):
-    cli, module, version = "codex", codex, b"codex-cli 0.177.3"
+    cli, module = "codex", codex
+    older, floor, newer = "codex-cli 0.176.99", "codex-cli 0.177.0", "codex-cli 0.177.4"
     script, key, sid = CODEX, "CODEX_HOME", "01931234-abcd-7000-8000-000000000001"
 
     def home(self):
         return Path(terminal.client.profile(self.cli)[self.key])
 
-    def binary(self):
-        os.environ.update(XDG_STATE_HOME=self.t, OPENAI_API_KEY="inherited", OPENCODE_SERVER_URL="other")
+    def binary(self, version):
+        os.environ.update(XDG_STATE_HOME=self.t, CODEX_HOME=self.t + "/host", XDG_DATA_HOME=self.t + "/data",
+                          OPENAI_API_KEY="inherited", DBUS_SESSION_BUS_ADDRESS="inherited-bus", OPENCODE_SERVER_URL="other")
         binary = Path(self.t, self.cli)
-        binary.write_text(f"#!{sys.executable}\n" + self.script)
+        binary.write_text(f"#!{sys.executable}\n" + self.script.replace("VERSION", version))
         binary.chmod(0o700)
         return str(binary)
 
-    def test_unavailable(self):
-        """An unqualified version must report unavailable before offering to replace a live holder."""
+    def test_version(self):
+        """Only the first triple counts, even if a newer runtime follows an old CLI."""
         os.environ.pop("CONVEYOR_FOREMAN_LIVE_CHECK", None)
-        binary = self.binary()
+        for line, allowed in [(self.floor, True), (self.newer, True), (self.older, False),
+                              (self.older + " (runtime 9.0.0)", False), ("unknown", False)]:
+            with self.subTest(line=line):
+                self.assertEqual(terminal.client.version_allowed(self.cli, line.encode(), self.module.MIN_VERSION),
+                                 allowed)
+
+    def test_unavailable(self):
+        """An old version must report unavailable before offering to replace a live holder."""
+        os.environ.pop("CONVEYOR_FOREMAN_LIVE_CHECK", None)
+        binary = self.binary(self.older)
         with mock.patch.object(main, "_launch_ok", return_value=binary), \
                 mock.patch.object(common_claim, "terminal_claim") as claim, mock.patch("sys.stderr", io.StringIO()) as err:
             self.assertEqual(common_claim.claim("live"), 0)
@@ -221,19 +266,21 @@ class Codex(Base):
             self.assertIn("unavailable", err.getvalue())
             self.assertEqual(common.marked(), "live")
             (self.home() / "signed-out").touch()
-            with mock.patch.object(self.module, "QUALIFIED", (self.version,)):
-                self.assertEqual(main.launch(["--cli", self.cli]), 1)
+            self.binary(self.floor)
+            del os.environ["OPENAI_API_KEY"]
+            self.assertEqual(main.launch(["--cli", self.cli]), 1)
             self.assertIn("Sign in", err.getvalue())
+            self.assertNotIn("inherited", err.getvalue())
             claim.assert_not_called()
 
     def test_live_check(self):
-        """Empty release lists must allow only the exact live check to reach takeover."""
-        binary = self.binary()
+        """Only the exact live check lets an older build reach takeover."""
+        binary = self.binary(self.older)
         self.assertEqual(common_claim.claim("live"), 0)
         with mock.patch.object(main, "_launch_ok", return_value=binary), \
                 mock.patch.object(terminal.start, "running", return_value=True), \
                 mock.patch("builtins.input", return_value="") as prompt:
-            target = f"{self.cli}:{self.version.decode()}"
+            target = f"{self.cli}:{self.older}"
             os.environ["CONVEYOR_FOREMAN_LIVE_CHECK"] = target + "0"
             self.assertEqual(main.launch(["--cli", self.cli]), 1)
             prompt.assert_not_called()
@@ -244,14 +291,13 @@ class Codex(Base):
 
     def connect(self):
         Path(common.FD).mkdir(exist_ok=True)
-        os.environ["CONVEYOR_FOREMAN_LIVE_CHECK"] = f"{self.cli}:{self.version.decode()}"
-        return terminal.DRIVERS[self.cli](self.binary())
+        return terminal.DRIVERS[self.cli](self.binary(self.newer))
 
     def test_lane(self):
         """A hostile wake cannot approve a filing or let the old terminal act after handoff."""
         driver, reader = self.connect()
         self.host({})
-        os.environ.update(CLAUDE_CONFIG_DIR=self.t, XDG_DATA_HOME=self.t, XDG_CONFIG_HOME=self.t,
+        os.environ.update(CLAUDE_CONFIG_DIR=self.t, XDG_CONFIG_HOME=self.t,
                           CONVEYOR_HOOK_FIRE_LOG=self.t + "/fires", CONVEYOR_LEDGER=self.t + "/decisions.jsonl")
         card = "c20261212T063917-project-7"
         item = {"kind": "card", "title": "Show errors",
@@ -310,7 +356,8 @@ class Codex(Base):
 
 
 class OpenCode(Codex):
-    cli, module, version = "opencode", opencode, b"opencode v2.4.3"
+    cli, module = "opencode", opencode
+    older, floor, newer = "opencode v2.3.99", "opencode v2.4.0", "opencode v2.5.1"
     script, key, sid = OPENCODE, "XDG_DATA_HOME", "ses_private1"
 
     def test_policy_changed(self):
@@ -346,7 +393,8 @@ class OpenCode(Codex):
 
 
 class Antigravity(Codex):
-    cli, module, version = "antigravity", antigravity, b"1.5.25"
+    cli, module = "antigravity", antigravity
+    older, floor, newer = "1.5.24", "1.5.25", "1.5.31"
     script, key, sid = AGY + RESPONSES, "HOME", "cv-private1"
 
     def test_inherited_tools(self):
@@ -411,18 +459,19 @@ class Chain(unittest.TestCase):
         versions.mkdir(parents=True)
         (versions / pin).symlink_to(Path(self.command[1]).parents[1])
         (home / "conveyor/host.json").write_text(json.dumps({"records": [{"repo": "alpha", "main": str(self.root)}]}))
-        self.env = {"HOME": str(home), "PATH": str(home) + os.pathsep + os.environ["PATH"],
+        (home / "bin").mkdir()
+        self.env = {"HOME": str(home), "PATH": str(home / "bin") + os.pathsep + os.environ["PATH"],
                     "XDG_CONFIG_HOME": str(home), "XDG_DATA_HOME": str(home),
                     "CLAUDE_PLUGIN_OPTION_boardAutoOpen": "false", "CONVEYOR_FOREMAN_LOOK": "1"}
         self.fd = Path(subprocess.check_output(self.command[:2] + ["state-dir"], cwd=self.root,
                                                env=self.env, text=True).strip()) / "foreman"
 
     def launch(self, case, answer, text="check\n"):
-        binary = self.root.parent / ("agy" if case is Antigravity else case.cli)
-        binary.write_text(f"#!{sys.executable}\n" + case.script.replace(RESPONSES, answer + "\n"))
+        binary = self.root.parent / "bin" / ("agy" if case is Antigravity else case.cli)
+        script = case.script.replace("VERSION", case.newer).replace(RESPONSES, answer + "\n")
+        binary.write_text(f"#!{sys.executable}\n" + script)
         binary.chmod(0o700)
         args = self.command + [case.cli]
-        self.env["CONVEYOR_FOREMAN_LIVE_CHECK"] = f"{case.cli}:{case.version.decode()}"
         with subprocess.Popen(args, cwd=self.root, env=self.env, text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
             try:

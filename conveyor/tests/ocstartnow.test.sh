@@ -8,6 +8,78 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # ocsetup()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
+
+# An OpenCode review stopped on a login error even with a reviewer fallback. The retry must record its route.
+t_ocreviewfallback() {
+  ocwarm
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  echo '{"opencodeProxy":{"baseUrl":"http://localhost:4242","roles":{"builder":"subscription","reviewer":"fallback"}}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  echo 'echo "login expired" >&2; exit 1' > "$STUB/oc-1"
+  fx_in 'PROXY_ROLE=reviewer opencodereview "$FXWT" brief instructions opencode:prov/mod-1 ""'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/oc-calls")" = 2 ] && jq -e '.route == "proxy"' "$T/$CASE/run.out" >/dev/null \
+    || fail "OpenCode review did not retry on its own route: $(cat "$T/$CASE/run.out")"
+}
+
+# askmodel discarded the login error on stderr and never retried an OpenCode ask.
+t_ocaskfallback() {
+  ocsetup
+  mkdir -p "$XDG_CONFIG_HOME/conveyor/keys"
+  (umask 077; echo oc-key > "$XDG_CONFIG_HOME/conveyor/keys/opencode.key")
+  unset OPENCODE_API_KEY
+  cat > "$STUB/oc-cmd" <<'EOF'
+[ "${OPENCODE_API_KEY:-}" = oc-key ] || { echo "login expired" >&2; exit 1; }
+echo '{"type":"text","part":{"type":"text","text":"Done."}}'
+EOF
+  fx_in 'd=$T/$CASE/ask; mkdir "$d" && askmodel "$d" 60 "" "" question && cat "$d/answer"'
+  [ "$RC" = 0 ] && grep -qx 'Done\.' "$T/$CASE/run.out" || fail "OpenCode ask lost the login error: $(cat "$T/$CASE/run.out")"
+}
+
+# A failed login used to stop both CLIs. Check the actual retry, its provider and its key, including
+# that a keyless proxy never gets the direct API key and that a readable key never reaches either CLI.
+t_cliloginfallback() {
+  ocsetup; agystub
+  local d=$XDG_CONFIG_HOME/conveyor
+  mkdir -p "$d/keys"
+  unset GEMINI_API_KEY GOOGLE_GEMINI_BASE_URL OPENCODE_API_KEY
+  cat > "$STUB/agy-cmd" <<'EOF'
+echo "agy ${GEMINI_API_KEY:-login} ${GOOGLE_GEMINI_BASE_URL:-direct}" >> "$STUB/routes"
+[ -n "${GEMINI_API_KEY:-}" ] || { echo '{"event":"result","result":{"status":"ERROR","error":"login expired"}}'; exit 1; }
+grep -A1 '^--settings$' "$STUB/agy-args" | tail -1 | jq -e '.modelProvider == "gemini"'
+EOF
+  cat > "$STUB/oc-cmd" <<'EOF'
+echo "oc ${OPENCODE_API_KEY:-login} $(jq -r '.provider.prov.options.baseURL // "direct"' <<<"$OPENCODE_CONFIG_CONTENT")" >> "$STUB/routes"
+[ -n "${OPENCODE_API_KEY:-}" ] || { echo '{"type":"error","error":{"message":"unauthorized"}}'; exit 1; }
+jq -e '.provider.prov.options.apiKey == "{env:OPENCODE_API_KEY}" and .permission["*"] == "deny"' <<<"$OPENCODE_CONFIG_CONTENT"
+EOF
+  echo gem-key > "$d/keys/antigravity.key"; echo oc-key > "$d/keys/opencode.key"
+  chmod 644 "$d"/keys/*.key
+  fx_in '
+    a="{\"cli\":\"antigravity\",\"model\":\"gem-1\",\"account\":\"\"}"
+    o="{\"cli\":\"opencode\",\"model\":\"opencode:prov/mod-1\",\"account\":\"\"}"
+    if startcheck "$a" || startcheck "$o"; then exit 1; fi
+    chmod 600 "${HOST%/*}"/keys/*.key
+    startcheck "$a" && startcheck "$o" || exit 2
+    echo "{\"antigravityProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"http://localhost:4141\"},\"opencodeProxy\":{\"kind\":\"proxy\",\"baseUrl\":\"http://localhost:4242\"}}" > "$HOST"
+    startcheck "$a" && startcheck "$o" || exit 3
+    # An explicit proxy role used to launch on the subscription and never reach the proxy.
+    jq ".[].roles.builder = \"proxy\"" "$HOST" > "$HOST.new" && mv "$HOST.new" "$HOST" || exit 4
+    startcheck "$a" && startcheck "$o"'
+  [ "$RC" = 0 ] && diff -u - "$STUB/routes" <<'EOF' || fail "wrong login fallback (exit $RC): $(cat "$T/$CASE/run.out" "$STUB/routes")"
+agy login direct
+oc login direct
+agy login direct
+agy gem-key direct
+oc login direct
+oc oc-key direct
+agy login direct
+agy no-key http://localhost:4141
+oc login direct
+oc no-key http://localhost:4242
+agy no-key http://localhost:4141
+oc no-key http://localhost:4242
+EOF
+}
 
 # Bug it catches: issue 7's builder is set to the project's OpenCode model at medium, which OpenCode refused; the
 # check before the card is put back (startagain()) read the project's builder seat, with no effort, so the check passed

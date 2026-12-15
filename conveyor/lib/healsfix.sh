@@ -7,7 +7,7 @@
 # git lists at main's head (fileof(), lib/areas.sh) and holds one of HEALSFIXRE, case ignored; at most HEALSFIXMAX.
 # The steps' models are healsmodel()'s (lib/healscheck.sh): `control heals fix.fixer|fix.judge|fix.second`, else the
 # pack's heals.fix.fixer, judge and second, else the defaults of control-defaults.json; each session
-# runs on its model's CLI, claude, codex or opencode (healsrun()), the fixer and the second model in their worktree
+# runs on its model's CLI (healsrun()), the fixer and the second model in their worktree
 # with write, the judge read-only. A session that fails or gives no answer is started once more (healsfixask()).
 # Step 1, fixer: one detached worktree a file at main's head, its entries in sessions of at most HEALSFIXGROUP, one
 # after the other; HEALSFIXAT files at once, each session at most HEALSFIXLIMIT seconds. A verdict line an entry:
@@ -276,6 +276,9 @@ healsfixstep3() {
     '[$c[] | select(.pass) | .file] as $ok | $e[] | select(.file | IN($ok[])) | .file as $f
       | select(all($e[] | select(.file == $f); .id as $i | any($v[]; .id == $i and .v == "FIXED"))) | .id') || { HFWHY="the fixer's verdicts could not be read"; return 1; }
   : > "$w/judgeok"
+  if [ -n "$ids" ] && [ "$(jq -r .agent <<<"${HFSTEP[judge]}")" = antigravity ]; then
+    HFWHY=$(agyready "$w/clean" readonly) || return 1
+  fi
   # shellcheck disable=SC2086 # the ids, a word each
   [ -z "$ids" ] || { healsfixset --argjson n "$(wc -w <<<"$ids")" '(.steps[] | select(.name == "judge")).of = $n' && healsfixpool judge healsfixjudge $ids; rc=$?; }
   jq -rn --slurpfile e "$w/entries" --slurpfile g <(cat "$w"/j/judge.*.v 2>/dev/null) --arg ids "$ids" \
@@ -334,7 +337,7 @@ healsfixsecond() { # <k>
 # HEALSCHECKAGAIN seconds after, and a write step's worktree is first put back to what it held before the session (its
 # index, and <file>'s text), so the second try neither reads nor keeps the first one's edits; nor does a write step's
 # session that fails at the end leave a change. Not a Claude one whose output says a usage limit or a refused login
-# (healschecklimit()): a Codex or OpenCode one gets the second try in each case. Its line {step, model, ids, usd} is
+# (healschecklimit()): other CLIs get the second try in each case. Its line {step, model, ids, usd} is
 # added to <job>.s, usd the usage of its tries (<out>.uses), each read by its CLI's own reader, at list price
 # (stepsusd(), lib/records.sh: null when one could not be read). Fails with no answer.
 healsfixask() { # <name> <folder> <out> <job> [<file>: a step that changes files]

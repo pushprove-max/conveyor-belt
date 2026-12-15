@@ -475,7 +475,7 @@ OKMODELS='def okmodels($s): def oc: startswith("opencode:"); . as $a | ($a.antig
 # installed, and these only when an installed Codex has reported none. A pack that sets a codex list with a model in it
 # has the ones Codex reports added to it.
 # shellcheck disable=SC2034 # read by lib/control.sh and lib/snapshot.sh
-MODELS0='{"claude":["claude-opus-5-5","claude-fable-5-2","claude-sonnet-5-5","claude-haiku-5-5"],"codex":["gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra","gpt-6.1-sol","gpt-6-astra","gpt-6-sol","gpt-6-luna","gpt-5.6-sol","gpt-5.6-terra","gpt-5.6-luna","gpt-daybreak-blue-latest"],"claude-reviewer":["claude-opus-5-5","claude-sonnet-5-5","claude-fable-5-2"]}'
+MODELS0='{"claude":["claude-opus-5-5","claude-fable-5-2","claude-sonnet-5-5","claude-haiku-5-5"],"codex":["gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra","gpt-6.1-sol","gpt-6-astra","gpt-6-sol","gpt-6-luna","gpt-5.6-sol","gpt-5.6-terra","gpt-5.6-luna","gpt-daybreak-blue-latest"],"claude-reviewer":["claude-opus-5-5","claude-sonnet-5-5","claude-fable-5-2"],"antigravity":["gemini-4-neon-low","gemini-4-neon-medium","gemini-4-neon-high","gemini-4-neon-xhigh"]}'
 # The CLIs a seat can run, and how each lists the models it has registered on this host (climodels()); a CLI that
 # offers no list (Claude Code's --model takes an alias or a full name, and nothing lists them) has null for its models.
 # CLIBIN: the command of a CLI whose name is not its command (antigravity runs as agy, lib/agy.sh).
@@ -733,13 +733,13 @@ parentbrief() { # <issue json> <card>
   printf '### #%s: %s\n\n%s\n' "$p" "$t" "${b:0:$PARENTMAX}"
   [ ${#b} -le "$PARENTMAX" ] || printf '(cut: the rest is in #%s)\n' "$p"
 }
-# The core of the rules every build, fix, rebase and test-fix session is given (a Claude one with the rule Build prompt
+# The core of the rules every build, fix, rebase and test-fix session is given (one with the rule Build prompt
 # lean gets LEANRULES, below, in their place): its flags load no CLAUDE.md
 # and no .claude/rules/, so this text is how a card knows them (cardrules() adds the pack's). A missing or empty file
 # blocks the card. Read from CODE, as the engine's other files are: a card's own copy is of the commit it runs.
 # shellcheck disable=SC2034 # read by cardrules() (lib/prompts.sh)
 RULES=${CONVEYOR_CARD_RULES:-$CODE/rules/card-core.md}
-# The short card rules a Claude build or fix session gets in their place with the rule Build prompt lean (buildlean(),
+# The short card rules a build or fix session gets in their place with the rule Build prompt lean (buildlean(),
 # leanprompt(), lib/buildprompt.sh). A missing or empty file fails the session.
 # shellcheck disable=SC2034 # read by leanprompt() (lib/buildprompt.sh)
 LEANRULES=$CODE/rules/card-lean.md

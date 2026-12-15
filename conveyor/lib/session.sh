@@ -656,6 +656,7 @@ BUILDNOTOOLS=Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteT
 CLAUDENOTOOLS=Task,Bash,TaskOutput,TaskStop,KillShell,Edit,MultiEdit,Write,Read,Glob,Grep,LS,NotebookRead,WebFetch,WebSearch,TodoWrite,ExitPlanMode,EnterPlanMode,AskUserQuestion,Skill,SlashCommand,ToolSearch,LSP,EnterWorktree,ExitWorktree,TaskCreate,TaskGet,TaskList,TaskUpdate,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool,WaitForMcpServers,EndConversation,DesignSync,ReportFindings,PowerShell,Config,$BUILDNOTOOLS
 sq() { local q="'"; printf "'%s'" "${1//$q/$q\\$q$q}"; } # <word>: it single-quoted for a shell
 . "$HERE/lib/buildersandbox.sh" || exit 1
+. "$HERE/lib/ocexec.sh" || exit 1
 builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: claude, opencode, codex or antigravity> [Claude or OpenCode session id, Codex thread or agy conversation to resume]
   local h a=() j=(--json)
   cd "$1" && mkdir -p "$1.briefs" || exit 1; ! h=$(sgbindir) || export PATH="$h:$PATH" # PATH: the plugin's bin/ when ast-grep is installed (bin/ast-grep runs: sgbindir(), lib/agy.sh), for each CLI, so the session runs `ast-grep` by name: a card session loads no plugin, so its CLI puts no bin/ there
@@ -674,9 +675,9 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec "${j[@]}" "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
-    opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1 XDG_CONFIG_HOME=$1.ochome OPENCODE_DISABLE_CLAUDE_CODE=1; unset OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT OPENCODE_PERMISSION; a=(--standalone --archived); [ -z "${7:-}" ] || a+=(--session "$7") # the session it resumes (session1())
-      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "$(ocmodel "$3" "$4")" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
-    antigravity) agyrun "$1" "$2" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
+    opencode) clifallback opencode "$3" 2> "$1.err" || exit 1
+      ocexec "$1" "$BUILD_TIMEOUT" "$3" "$4" "${7:-}" <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
+    antigravity) agyrun "$1" "$2${SERENA_SAY-}" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
     *) proxyenv && acctrun "$5" || exit 1; claudeargs "$1.settings"; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_ARGS: claudeargs(), lib/control.sh; the cap, above; BUILDLEAN: session1()
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
         "${CLAUDE_ARGS[@]}" "${SERENA_A[@]}" --output-format stream-json --verbose <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
@@ -713,7 +714,14 @@ session1() {
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
     codex) read=$CODEXREAD; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
   esac
-  local BUILDLEAN='' LEANSYS='' LEANA=(); [ "$agent" != claude ] || ! buildlean || { leanargs "$@" || return 1; LEANSYS=$(leansystem) || { echo "$LEANSYS"; return 1; }; BUILDLEAN=1; set -- "${LEANA[@]}"; }; rm -f "$1.spent" "$1.stalled"; { [ -n "$BUILDLEAN" ] && echo lean || echo full; } > "$1.out.prompt"; serenaargs "$1" "$([ -n "$BUILDLEAN" ] || serenarole "${3:-build}" "$role")" "$agent"; local tls=''; [ "$agent" != claude ] || tls=$(cltools "$1") || tls=''; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "$dir" "$fxa" "$tls") # tls: the tools and route this Claude session starts on (cltools()), read here, before it starts (and again before each retry, below): fixresume() compares them, and claudelast() records them, not a route the owner set while it ran. BUILDLEAN: the rule Build prompt lean (buildlean(), leanargs(), lib/buildprompt.sh): each Claude session of the card alike (so a fix that resumes the build keeps its tools and told card prompt, and a fresh one starts lean too) gets the short rules, LEANTOOLS and the system prompt LEANSYS (leansystem(); both builder()) and no Serena. serenaargs: Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder(), set before fixresume() reads them: a Claude session is resumed only with the tools, MCP config and route it had (cltools(), lib/claudelast.sh), as other ones miss its whole prompt cache. fx: the warm session (Claude, OpenCode --session, Codex thread or agy --conversation) a review fix or a test fix resumes (lib/claudelast.sh)
+  local BUILDLEAN='' LEANSYS='' LEANA=()
+  if buildlean; then
+    leanargs "$@" || return 1
+    set -- "${LEANA[@]}"
+    BUILDLEAN=1
+    [ "$agent" != claude ] || LEANSYS=$(leansystem) || { echo "$LEANSYS"; return 1; }
+  fi
+  rm -f "$1.spent" "$1.stalled"; { [ -n "$BUILDLEAN" ] && echo lean || echo full; } > "$1.out.prompt"; serenaargs "$1" "$([ -n "$LEANSYS" ] || serenarole "${3:-build}" "$role")" "$agent"; local tls=''; [ "$agent" != claude ] || tls=$(cltools "$1") || tls=''; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "$dir" "$fxa" "$tls") # tls: the tools and route this Claude session starts on (cltools()), read here, before it starts (and again before each retry, below): fixresume() compares them, and claudelast() records them, not a route the owner set while it ran. serenaargs: Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder(), set before fixresume() reads them: a Claude session is resumed only with the tools, MCP config and route it had (cltools(), lib/claudelast.sh), as other ones miss its whole prompt cache. fx: the warm session (Claude, OpenCode --session, Codex thread or agy --conversation) a review fix or a test fix resumes (lib/claudelast.sh)
   local wo=''; [ -z "$fxok$fxs" ] || [ ! -e "$1.p2warm" ] || { [ -n "$fx" ] || { : > "$1.p2cold"; echo "the build session went cold before the fix round of the review's P2 findings could resume it"; return 1; }; wo=1; };[ "$agent" != codex ] || : > "$1.out.codex" # .p2warm: a fix round afterreview() (lib/card.sh) gave a review's P2 findings (once a card) only as the warm session could fix them; its first try with that session gone cold (a wait for the API, a seat or a slot since) runs no session, marks <worktree>.p2cold and fails, and cardfix() files the findings as new-p2 would (bug: a cold fix ran on findings that were to be filed); with Fix session fresh (fxs) too, as no fix then resumes. It stays for each try of the round (cardfix() removes it after the session): wo, the round is warm only, so a later try that would run fresh (a lost resume, fixlost(); a stall; apitries()'s next session1()) does the same (bug: those ran a cold fix, as the first try had removed .p2warm). .out.codex: a try on Codex, so apitries() reads its words as Codex's (session() removes it)
   # sy: the Serena line builder() adds to a try's prompt (SERENA_SAY); none on the Claude try told only the delta dw of the warm session it resumes, whose same Serena (fixresume()'s tools check) was told that line already.
   # The session runs on the cores left for card work (lib/slots.sh slot_keepwords).
@@ -765,7 +773,7 @@ session1() {
   done
   [ -z "$es" ] || f=$(jq -c --argjson p "$es" "$APIFOLD"' | .resumedEmpty = true' <<<"$f"); [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); [ -z "$fxs" ] || f=$(jq -c --arg s "$([ "$fxs" = fresh ] && echo fresh || { [ -n "$rf" ] && echo resume; } || echo lost)" '.fixSession = $s' <<<"$f"); [ "${3:-build}" != build ] || f=$(jq -c --arg b "$([ -n "$BUILDLEAN" ] && echo lean || echo full)" '.buildPrompt = $b' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" "$p" "$cz" "$tls"; [ -z "$rk" ] || { [ -e "$1.claudelast" ] && [ "$(cxroll "$(cxthread "$1.out")")" = "$rk" ]; } || rm -f "$rk" # claudelast: the session a fix after this one resumes (lib/claudelast.sh); rk: the last Codex session file this step kept, removed unless the record names it
   [ "$agent" != claude ] || proxypack; f=$(jq -c --arg a "$agent" '. + {cli: $a}' <<<"$f" 2>/dev/null || printf '%s\n' "$f") # cli: the CLI the seat ran it on (the Card Inspector's model pill), on its line and its spent one
-  [[ $agent =~ ^(opencode|antigravity)$ ]] || f=$(routed "$f" "$agent"); [ ! -s "$1.refusals" ] || f=$(jq -c --rawfile r "$1.refusals" '([$r | splits("\n") | select(test("^[A-Za-z0-9_.-]+$"))] | group_by(.) | map({key: .[0], value: length}) | from_entries) as $b | if $b == {} then . else .stats = ((.stats | objects) // {}) + {refusedBy: $b} end' <<<"$f" 2>/dev/null || printf '%s\n' "$f"); rm -f "$1.refusals" # the last try's guard refusals by guard (guardrefused(), lib/guardfail.sh): stats.refusedBy, {<guard name>: <count>}, beside stats.refused; a line that is not one name alone is not counted
+  f=$(routed "$f" "$agent"); [ ! -s "$1.refusals" ] || f=$(jq -c --rawfile r "$1.refusals" '([$r | splits("\n") | select(test("^[A-Za-z0-9_.-]+$"))] | group_by(.) | map({key: .[0], value: length}) | from_entries) as $b | if $b == {} then . else .stats = ((.stats | objects) // {}) + {refusedBy: $b} end' <<<"$f" 2>/dev/null || printf '%s\n' "$f"); rm -f "$1.refusals" # the last try's guard refusals by guard (guardrefused(), lib/guardfail.sh): stats.refusedBy, {<guard name>: <count>}, beside stats.refused; a line that is not one name alone is not counted
   s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guard-dispatch.sh, guardrun.sh: blocks the card
   [ -z "$s" ] || { [ "$agent" != claude ] || routedone 1; jq -c --arg st "${3:-build}" '{step: $st} + del(.ok, .cause)' <<<"$f" > "$1.spent"; printf '%s\n' "$s"; return 1; }
   # A session whose last result says it succeeded goes on, its usage or stats read or not (unread says why not), its exit 0 or lost by the shell alone (wl: watch()'s WAITLOST).
@@ -781,7 +789,7 @@ session1() {
     jq -c --argjson s "$NOSTART_START" '. + {start: $s}' "$1.spent" > "$1.spent.new" && mv -f "$1.spent.new" "$1.spent"; [ -z "$cs" ] || NOSTART_WHY=${NOSTART_WHY%%$'\n'*}$cs$'\n'${NOSTART_WHY#*$'\n'} # cs on its first line, the reason
     [ "$agent" != claude ] || routedone 0
     # Its subscription login failed and the proxy is its role's fallback: the same step at once through the proxy.
-    if [[ ! $agent =~ ^(opencode|antigravity)$ ]] && proxyfallback "$agent"; then
+    if proxyfallback "$agent"; then
       s=$NOSTART_WHY; f=$(PROXY_NOW=1 session1 "$@") && { printf '%s\n' "$f"; return 0; }
       bothsaid "$s" "$f"; return 1
     fi
@@ -793,9 +801,9 @@ session1() {
 }
 # The exit of a session or review as its reason says it: the timeout is named only when the exit is the timeout's (124).
 exitsaid() { if [ "$1" = 124 ]; then echo "exit 124, the ${2}s timeout"; else echo "exit $1"; fi; } # <exit> <timeout in seconds>
-# The routes of a Claude or Codex session (claudeProxy, codexProxy, proxyroute()): a step's fields with the route it
+# The routes of a session (proxyroute()): a step's fields with the route it
 # took (subscription or proxy) when a proxy is set for its CLI; as they are when none is.
-routed() { jq -c --arg r "$(proxyroute "${2:-claude}")" 'if $r == "" then . else . + {route: $r} end' <<<"$1"; } # <the step's fields> [claude|codex]
+routed() { jq -c --arg r "$(proxyroute "${2:-claude}")" 'if $r == "" then . else . + {route: $r} end' <<<"$1"; } # <the step's fields> [cli]
 # The state of each route as the last Claude session or review on it found it, for the Board's Health (health()):
 # {subscription: {state, at}, proxy: {state, at}}, state works, expired, not set (its login failed: nostart()'s
 # NOSTART_LOGIN) or fails (the proxy's), in ROUTES (control.sh). Written whole beside its place and moved in.
@@ -813,9 +821,9 @@ routedone() { # <0|1>
   elif [ "$r" = proxy ]; then routeset proxy fails
   elif [ -n "$NOSTART_LOGIN" ]; then routeset subscription "$NOSTART_LOGIN"; fi
 }
-# Whether a Claude or Codex session or review whose start failed (nostart()) runs again at once through the proxy: its
+# Whether a session or review whose start failed (nostart()) runs again at once through the proxy: its
 # login failed on the subscription, and the proxy set for its CLI is its role's fallback (proxyrole()).
-proxyfallback() { # [claude|codex]
+proxyfallback() { # [cli]
   [ -n "$NOSTART_LOGIN" ] && [ -z "${PROXY_NOW:-}" ] && [ "$(proxyrole "${1:-claude}")" = fallback ]
 }
 # The reason of a step that failed on its subscription login and again through the fallback proxy: both causes on its
@@ -834,14 +842,14 @@ NOSTARTSAID='[inputs | select(test("\\S")) | (fromjson? // {type: "plain", messa
   | strings] | .[-5:][]'
 # The words of a CLI whose login failed (nostart(), loginfallback()).
 LOGINSAID='not logged in|log ?in|invalid api key|authenticat|unauthori[sz]ed|oauth|credentials'
-# Whether a one-answer call on Claude or Codex that failed (the judge, askmodel(), a test action, a check session)
+# Whether a one-answer call that failed (the judge, askmodel(), a test action, a check session)
 # runs again at once through the proxy: it failed (its exit not 0 and not the timeout's 124) and its words
 # (NOSTARTSAID, then the last lines of its stderr) say its login failed, and the proxy set for its CLI is its role's
 # fallback (proxyfallback()). Sets NOSTART_LOGIN as nostart() does.
-loginfallback() { # <exit> <claude|codex|opencode> <its output file> [<its stderr file>]
+loginfallback() { # <exit> <cli> <its output file> [<its stderr file>]
   local raw
   NOSTART_LOGIN=''
-  [ "$1" != 0 ] && [ "$1" != 124 ] && [[ ! $2 =~ ^(opencode|antigravity)$ ]] || return 1
+  [ "$1" != 0 ] && [ "$1" != 124 ] || return 1
   raw=$( { jq -rRn "$NOSTARTSAID" "$3" 2>/dev/null; [ -z "${4:-}" ] || tail -n 20 "$4" 2>/dev/null; } | tr -d '\000')
   grep -Eqi "$LOGINSAID" <<<"$raw" && ! grep -Eqi "(^|[^a-z])$2: (command )?not found" <<<"$raw" || return 1
   NOSTART_LOGIN='not set'; ! grep -Eqi 'expired|refresh|revoked|refused' <<<"$raw" || NOSTART_LOGIN=expired
@@ -886,11 +894,17 @@ nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <mode
   jq -e '([.tokens // {} | .[] | numbers] | add // 0) == 0 and (.stats.turns // 0) <= 1' <<<"$2" >/dev/null 2>&1 || return 1
   raw=$( { jq -rRn "$NOSTARTSAID" "$3" 2>/dev/null; tail -n 20 "$4" 2>/dev/null; } | tr -d '\000')
   words=$(cliwords "$raw")
-  # The route it took, when that is a proxy or the API: "the proxy at <base URL>" or "the API at <base URL>".
+  # Name the proxy or API by CLI for Antigravity and OpenCode, by base URL for Claude and Codex.
   px=''
-  if [[ ! $5 =~ ^(opencode|antigravity)$ ]] && [ "$(proxyroute "$5")" = proxy ]; then
-    if [ "$5" = codex ]; then p=$(codexproxyset); else p=$(claudeproxy); fi
-    px=$(jq -r '"the \(if .kind == "api" then "API" else "proxy" end) at \(.baseUrl // "https://api.anthropic.com")"' <<<"$p")
+  if [ "$(proxyroute "$5")" = proxy ]; then
+    case $5 in
+      codex) p=$(codexproxyset) ;;
+      claude) p=$(claudeproxy) ;;
+      *) p=$(cliproxy "$5") ;;
+    esac
+    px=$(jq -r --arg cli "$5" '(if .kind == "api" then "API" else "proxy" end) as $kind
+      | if $cli == "antigravity" or $cli == "opencode" then "the \($cli) \($kind)"
+        else "the \($kind) at \(.baseUrl // "https://api.anthropic.com")" end' <<<"$p")
   fi
   # Exit 137 or 143: a signal (9 or 15) ended the CLI, on any route; its proxy or the API did not.
   if [ "$1" = 137 ] || [ "$1" = 143 ]; then
@@ -905,7 +919,8 @@ nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <mode
     elif grep -Eqi 'revoked|refused|invalid|unauthori[sz]ed|denied' <<<"$raw"; then cause='was refused'; else cause='is missing'; fi
     if [ -n "$px" ]; then
       # Through a proxy or the API: their refusal, never a sign-in to the route, which has none.
-      cause="$px refused the call"; todo="check ${px% at *} and the key it is sent (conveyor.sh doctor makes one call through it)"
+      cause="$px refused the call"; todo="check ${px% at *} and the key it is sent"
+      [[ $5 != @(claude|codex) ]] || todo+=" (conveyor.sh doctor makes one call through it)"
       if [ "$5" = claude ] && grep -qi 'oauth' <<<"$raw" && grep -Eqi 'expired|refresh' <<<"$raw"; then
         cause+=": its answer says Claude Code's own sign-in expired"; todo="run claude /login${8:+ on the account $8}, or $todo"; fi
     else case $5 in

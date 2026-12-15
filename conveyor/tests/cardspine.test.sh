@@ -11,6 +11,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ownfiles.sh"
 
 # Main holds the fixture's a.txt, linked to a.test.sh, and two Spine files, s1.test.sh and s2.test.sh; the pack sets
 # test.cardSpine to <spine json> when given. Card c7's change edits a.txt and adds its own test, o.test.sh.
@@ -387,23 +388,37 @@ lib/state/*  rules/state.md" ] || fail "tests spine core with two pipelineFiles,
     || fail "tests spine core with pipelineFiles [] and no areas printed: $out"
 }
 
-# Bug it catches: a helper that a Spine file of this repository loads, itself or through another helper, was not on
-# pipelineFiles, so a card could weaken the Spine through it with no owner approval: helpers/release.sh, which
-# helpers/releaseboard.sh loads for releaseprivate.test.sh, and foreman/tests/casesreport-helper.sh, which
-# foreman/files.test.sh loads through "$SRC/tests/". The helpers are the files of a tests folder, not test files, that
-# the release closure (tools/closure.sh --from, the reader of file-relative paths and folder variables) reaches from
-# the Spine; each is checked by onpipeline() (lib/followups.sh), the reader the claim and follow-up checks use.
+# A helper loaded through another Spine helper can be lost at reset unless the pack protects it.
 t_spinehelpers() {
-  local top=$SRC/.. pf f h reach off='' n=0 from=()
-  eval "$(sed -n '/^onpipeline() {/,/^}/p' "$SRC/lib/followups.sh")"
-  pf=$(jq -c '.pipelineFiles' "$top/.conveyor/project.json") \
+  local top=$SRC/.. protected f h reach off='' n=0 from=()
+  protected=$(jq -r '(.test.cardSpine + .test.spineHelpers)[]' "$top/.conveyor/project.json") \
     && for f in $(jq -r '.test.cardSpine[]' "$top/.conveyor/project.json"); do from+=(--from "$f"); done \
-    && [ ${#from[@]} -gt 0 ] || fail "the Spine and pipelineFiles could not be read from this checkout's pack"
+    && [ ${#from[@]} -gt 0 ] || fail "the Spine lists could not be read from this checkout's pack"
   reach=$(bash "$SRC/tools/closure.sh" "${from[@]}" "$top" 2>&1) || fail "closure.sh --from the Spine failed: $reach"
   while IFS= read -r h; do
-    n=$((n + 1)); [ "$(onpipeline "$h" <<<"$pf")" = 1 ] || off+=" $h"
+    n=$((n + 1))
+    grep -Fxq -- "$h" <<<"$protected" || off+=" $h"
   done < <(grep -E '(^|/)(tests|__tests__)/' <<<"$reach" | grep -v '\.test\.')
   # A walk that found no helper at all (the reader no longer following the files' loads) would pass with nothing checked.
   [ "$n" -gt 0 ] || fail "no helper of the Spine files was found in: $reach"
-  [ -z "$off" ] || fail "a helper of a Spine file is not on pipelineFiles:$off"
+  [ -z "$off" ] || fail "a helper of a Spine file is missing from test.spineHelpers:$off"
+}
+
+# A helper finding must get its own follow-up while only the engine finding goes to PIPEHEAL.
+t_spinehelperrouting() {
+  local helper why
+  setup "[$(issue 7 2026-01-01)]"
+  helper=$(jq -er '.test.spineHelpers[0]' "$SRC/../.conveyor/project.json") || fail "no configured Spine helper"
+  ownfiles "$helper" conveyor/lib/card.sh
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" \
+    '.test.spineHelpers = $pack[0].test.spineHelpers | .pipelineFiles = $pack[0].pipelineFiles'
+  printf '%s\n' "[P1] $helper:1 the fixture misses a failure. Proof: $helper:1" \
+    '[P1] conveyor/lib/card.sh:1 the loop reads the wrong file. Proof: conveyor/lib/card.sh:1' \
+    'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" && echo "pipeheal=$PIPEHEAL"'
+  why=$(sed -n 's/^pipeheal=//p' "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$why" ] && grep -Fq "$helper" "$STUB/filed" \
+    && jq -se --arg why "$why" 'length == 1 and .[0].why == $why and (.[0].finding | contains("conveyor/lib/card.sh"))' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "wrong routing for $helper and conveyor/lib/card.sh: $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$STUB/filed" 2>&1)"
 }

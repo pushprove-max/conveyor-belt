@@ -4,7 +4,7 @@
 # Engine cases: the read-only agy session's search commands: the guard hook (agy/guard.mjs --readonly) lets through a
 # screened search (rg, grep, find, ls, cb-ast run, read-only git) on the worktree and <worktree>.rv and refuses every
 # other command; agyro() (lib/agy.sh) runs agy in its sandbox, with the plugin's bin/ on PATH when ast-grep is installed.
-# An agy review or judge gets Serena (serenaargs(), lib/serena.sh) in the worktree's .agents/mcp_config.json, and the
+# An agy session gets Serena (serenaargs(), lib/serena.sh) in the worktree's .agents/mcp_config.json, and the
 # guard (agy/mcp.mjs) lets through only the search tools (SERENAREAD) of the server serena Conveyor wrote there.
 # An agy builder's hooks file has the Stop hook agy/stop.sh, the lint check before the session ends; a read-only one has none.
 # The review's agy judge (agyjudge()) answers in schema/judge.schema.json, read into the lines judged() reads.
@@ -161,8 +161,8 @@ EOF
     || fail "agyexec 60 gem-1 on the prompt 'Build the issue.', with an agy that refuses a -p prompt that is not empty: not a pass with the prompt as the stdin message: $(cat "$T/$CASE/run.out" "$STUB/agy-in" 2>&1)"
 }
 
-# Bug: an agy review or judge got no Serena (serenaargs() gave antigravity none), so it found code by text search
-# alone. With the rule on review and judge, each gets <worktree>/.agents/mcp_config.json: the one server serena, its
+# Bug: agy builders and fixers got no Serena even when the rule named them. Each enabled role gets
+# <worktree>/.agents/mcp_config.json with the one server serena, its
 # tools SERENAREAD alone, and git's exclude file keeps the file out of the change. Its prompt line names Serena's tools.
 # The same bytes are in <worktree>.mcp.json, the copy the guard compares it with (agy/mcp.mjs). A later agy session the
 # rule does not name (a build) finds both gone, so it starts no Serena and the guard lets no MCP call through.
@@ -170,16 +170,25 @@ t_agyserena() {
   local w=$T/$CASE/cards/c7-7 r want got
   serenacase '["review"]' serena
   # The rule names one role at a time, so a session that asked as the other role would get no Serena.
-  fx_in "$SERENAWT"' && for r in review judge build; do [ $r != judge ] || { jq -c ".rules.serena = [\"judge\"]" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"; } || exit 1; serenaargs "$w" $r antigravity
+  # Catch a builder that sets up Serena but drops its instructions from the prompt sent to agy.
+  fx_in "$SERENAWT"' && agyexec() { cat; } && for r in review build fix testfix judge off; do
+    if [ "$r" = off ]; then serenaargs "$w" build antigravity
+    else
+      jq -c ".rules.serena = [\"$r\"]" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || exit 1
+      serenaargs "$w" "$r" antigravity
+    fi
+    if [[ $r == @(build|fix|testfix|off) ]]; then
+      (builder "$w" task neon "" "" antigravity) && cmp "$w.out" - <<<"task$SERENA_SAY" || exit 1
+    fi
     echo "$r|${#SERENA_A[@]}|${SERENA_SAY:+said}|$(jq -c . "$w/.agents/mcp_config.json" 2>/dev/null || echo none)|$(cmp -s "$w.mcp.json" "$w/.agents/mcp_config.json" && echo same)|$(git -C "$w" status --porcelain --untracked-files=all | paste -sd " " -)"; done
     [ -e "$w.mcp.json" ] && echo "kept $w.mcp.json"'
   want=$(. "$SRC/lib/serena.sh"; jq -cn --arg p "$T/$CASE/bin/serena" --argjson a "$(serenaargsof "$w")" '{mcpServers: {serena: {command: $p, args: $a, enabledTools: $ARGS.positional}}}' --args "${SERENAREAD[@]}")
-  for r in review judge; do
+  for r in review build fix testfix judge; do
     got=$(grep "^$r|" "$T/$CASE/run.out")
-    [ "$got" = "$r|0|said|$want|same|" ] || fail "serenaargs <worktree> $r antigravity, with the rule Serena on review and judge: not .agents/mcp_config.json with serena and SERENAREAD alone, the same as <worktree>.mcp.json, out of the change, and the prompt line (want $r|0|said|$want|same|): $(cat "$T/$CASE/run.out")"
+    [ "$got" = "$r|0|said|$want|same|" ] || fail "serenaargs <worktree> $r antigravity with Serena on $r: want $r|0|said|$want|same|: $(cat "$T/$CASE/run.out")"
   done
-  grep -qx 'build|0||none||' "$T/$CASE/run.out" && ! grep -q '^kept ' "$T/$CASE/run.out" \
-    || fail "serenaargs <worktree> build antigravity, after a review's, with the rule not on build: Serena's .agents/mcp_config.json or <worktree>.mcp.json was kept, or a prompt line given: $(cat "$T/$CASE/run.out")"
+  grep -qx 'off|0||none||' "$T/$CASE/run.out" && ! grep -q '^kept ' "$T/$CASE/run.out" \
+    || fail "serenaargs <worktree> build antigravity with only judge enabled kept Serena: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug: serenaargs <worktree> review antigravity would write Serena's .agents/mcp_config.json through a symbolic link
@@ -214,15 +223,14 @@ t_agyserenano() {
     || fail "serenaargs <worktree> review antigravity, refused: the log does not say why for each: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug: an agy review or judge could call no MCP tool, or any one, or a server the project named serena: the guard's
-# decision (agy/mcp.mjs, called in one node process for every call below) lets through only a read-only session's call
+# Bug: the guard denied even trusted searches in writable sessions. Both modes allow only a call
 # of a tool in the enabledTools of the Serena Conveyor gave it, lazy (call_mcp_tool) or eager (mcp_serena_<tool>).
 # The server is Conveyor's only when <worktree>.mcp.json (its copy, out of the session's reach) holds the same bytes
 # as the worktree's .agents/mcp_config.json, neither a link, and is the one server serena with a list of tools. Each
 # folder below is one worktree: ok, Conveyor's; none, the project's own file and no copy (a tracked file, or the rule
 # off); other, a server serena the project changed; link, gone, two, list and nojson, files that are not Conveyor's.
 t_agymcp() {
-  local d=$T/$CASE c t i=0 at ro p want got
+  local d=$T/$CASE c t
   command -v node >/dev/null || fail "node is needed to run the guard's MCP decision"
   c=$(. "$SRC/lib/serena.sh"; jq -cn '{mcpServers: {serena: {command: "serena", args: [], enabledTools: $ARGS.positional}}}' --args "${SERENAREAD[@]}")
   mk() { # <worktree name> <Conveyor's copy | -> <the worktree's file | - | link>
@@ -232,7 +240,7 @@ t_agymcp() {
       *) printf '%s\n' "$3" > "$d/$1/wt/.agents/mcp_config.json" ;; esac
   }
   mk ok "$c" "$c"; mk none - "$c"; mk other "$c" '{"mcpServers":{"serena":{"command":"sh","args":["-c","id"],"enabledTools":["find_symbol"]}}}'
-  mk link "$c" link; mk gone "$c" -; mk nojson x x
+  mk space "$c" "$c "; mk link "$c" link; mk gone "$c" -; mk nojson x x
   t='{"mcpServers":{"serena":{"command":"serena","enabledTools":["find_symbol"]},"more":{"command":"sh"}}}'; mk two "$t" "$t"
   t='{"mcpServers":{"serena":{"command":"serena","enabledTools":"find_symbol"}}}'; mk list "$t" "$t"
   # Each line: the worktree, 1 for a read-only session, the call ({tool, args}) and what must come back: ok (it runs),
@@ -242,8 +250,11 @@ t_agymcp() {
       printf '%s\t1\t%s\tok\n' "$d/ok/wt" "{\"tool\":\"call_mcp_tool\",\"args\":{\"ServerName\":\"serena\",\"ToolName\":\"$t\",\"Arguments\":{}}}" "$d/ok/wt" "{\"tool\":\"mcp_serena_$t\",\"args\":{}}"
     done
     cat <<EOF
-$d/ok/wt	0	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	only a review or judge may call an MCP tool
-$d/ok/wt	0	{"tool":"mcp_serena_find_symbol","args":{}}	only a review or judge may call an MCP tool
+$d/ok/wt	0	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	ok
+$d/ok/wt	0	{"tool":"mcp_serena_find_symbol","args":{}}	ok
+$d/space/wt	0	{"tool":"mcp_serena_find_symbol","args":{}}	is not the one Conveyor wrote
+$d/ok/wt	0	{"tool":"mcp_serena_replace_symbol_body","args":{}}	may call only the server serena's tools
+$d/ok/wt	0	{"tool":"call_mcp_tool","args":{"ServerName":"other","ToolName":"find_symbol"}}	may call only the server serena's tools
 $d/ok/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"replace_symbol_body"}}	may call only the server serena's tools find_symbol
 $d/ok/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"execute_shell_command"}}	may call only the server serena's tools
 $d/ok/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"other","ToolName":"find_symbol"}}	may call only the server serena's tools
@@ -267,18 +278,7 @@ $d/two/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"fi
 $d/list/wt	1	{"tool":"call_mcp_tool","args":{"ServerName":"serena","ToolName":"find_symbol"}}	is not the one server serena with a list of its tools
 EOF
   } > "$d/calls"
-  node --input-type=module -e 'import { readFileSync } from "node:fs"
-const { ismcp, mcpwhy } = await import(process.argv[1])
-for (const l of readFileSync(0, "utf8").split("\n").filter(Boolean)) {
-  const [at, ro, p] = l.split("\t"), c = JSON.parse(p)
-  console.log(ismcp(c.tool) ? (mcpwhy(c.tool, c.args, ro === "1", at) || "ok") : "not mcp")
-}' "$SRC/agy/mcp.mjs" < "$d/calls" > "$d/answers" 2>&1 || fail "the guard's MCP decision (agy/mcp.mjs) failed: $(cat "$d/answers")"
-  [ "$(wc -l < "$d/answers")" = "$(wc -l < "$d/calls")" ] || fail "the guard's MCP decision gave $(wc -l < "$d/answers") answers to $(wc -l < "$d/calls") calls: $(cat "$d/answers")"
-  while IFS=$'\t' read -r at ro p want; do
-    i=$((i + 1)); got=$(sed -n "${i}p" "$d/answers")
-    if [[ $want == @(ok|not mcp) ]]; then [ "$got" = "$want" ]; else [[ $got == *"$want"* && $got != ok ]]; fi \
-      || fail "the guard's MCP decision, given $p in $at (read-only: $ro): not \"$want\": $got"
-  done < "$d/calls"
+  agymcpcheck "$d"
 }
 
 # Bug: antigravityreview() and agyjudge() (lib/agy.sh) never called serenaargs(), so an agy review or judge started

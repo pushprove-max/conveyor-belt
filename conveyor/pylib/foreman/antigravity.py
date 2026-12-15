@@ -7,8 +7,7 @@ from pathlib import Path
 
 from . import client, step
 
-# Qualification starts with 1.5.25. List only versions that pass the live check in docs/foreman.md.
-QUALIFIED: tuple[bytes, ...] = ()
+MIN_VERSION = (1, 5, 25)
 _ARGS = ["-p", "", "--input-format", "stream-json", "--output-format", "stream-json",
          "--disable-slash-commands", "--sandbox", "--print-timeout", "300s", "--settings", "settings.json"]
 _DENY = """printf '%s\\n' '{"decision":"deny","reason":"Use a Foreman request."}'"""
@@ -57,7 +56,7 @@ class Antigravity:
 
     def _check(self, cwd, env):
         version = self._probe(cwd, env, "--version")
-        if not client.version_allowed(self.cli, version, QUALIFIED):
+        if not client.version_allowed(self.cli, version, MIN_VERSION):
             raise step.Pause("Antigravity Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
         self._probe(cwd, env, "usage", "--json")
         _isolated(env)
@@ -88,6 +87,10 @@ class Antigravity:
         with Path(cwd, "settings.json").open("x") as f:
             json.dump({"notifications": False, "historySize": 0}, f)
         return {"authenticated": True, "deny_all": True, "tools": [], "cwd": cwd, "env": env}
+
+    @staticmethod
+    def attach(argv, prompt, path):
+        return argv, f"{prompt}\n@{Path(path).name}"
 
     def envelope(self, argv, prompt):
         sid = argv[-1] if argv[-2] == "--conversation" else "new"

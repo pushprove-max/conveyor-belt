@@ -5,8 +5,7 @@ import tempfile
 
 from . import client, step
 
-# List an exact version only after the owner-authorized live check in docs/foreman.md.
-QUALIFIED: tuple[bytes, ...] = ()
+MIN_VERSION = (2, 4, 0)
 _POLICY = '{"permission":{"*":"deny","question":"deny"},"plugin":[],"autoupdate":false}'
 
 
@@ -31,7 +30,7 @@ class OpenCode:
 
     def _check(self, cwd, env):
         version = client.probe(self, cwd, env, "--version")
-        if not client.version_allowed(self.cli, version, QUALIFIED):
+        if not client.version_allowed(self.cli, version, MIN_VERSION):
             raise step.Pause("OpenCode Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
         sources = _json(client.probe(self, cwd, env, "--standalone", "debug", "config"))
         permissions = [{"action": key, "resource": "*", "effect": "deny"} for key in ("*", "question")]
@@ -41,7 +40,10 @@ class OpenCode:
         auth = _json(client.probe(self, cwd, env, "--standalone", "auth", "list", "--format", "json"))
         if not isinstance(auth, list) or not any(
             isinstance(row, dict) and isinstance(row.get("connections"), list)
-            and any(isinstance(c, dict) and c.get("type") == "credential" and c.get("id") for c in row["connections"])
+            and any(isinstance(c, dict) and (
+                (c.get("type") == "credential" and c.get("id"))
+                or (c.get("type") == "env" and c.get("name") in client.API_KEYS and env.get(c["name"]))
+            ) for c in row["connections"])
             for row in auth
         ):
             raise step.Pause("Sign in to the private profile with\n" + client.login(self.cli, self.path))

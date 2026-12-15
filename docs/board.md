@@ -1670,8 +1670,9 @@ one control, and the value in force is the selected part.
        or a landing ended them).
    - **Card seats**: the rows **Builder**, **Build prompt**, **Fix session**, **Reviewer** and **Judge**, in that
      order. The two rules of the Builder's session are directly under the Builder's row:
-     - **Build prompt** (`control build-prompt`): **Full** or **Lean**. Lean: a build session gets a short system
-       prompt, the short rules and the tools Bash, Read, Edit and Write only. Full: all card rules and tools. The default is Full. A click on the value
+     - **Build prompt** (`control build-prompt`): **Full** gives each builder all card rules. **Lean** gives each
+       builder the short rules. Only Claude Code also gets a short system prompt and just the tools Bash, Read,
+       Edit and Write. The default is Full. A click on the value
        that is not in force sends it. A card keeps the value it started with
        ([The lean build start](cards.md#the-lean-build-start)).
      - **Fix session** (`control fix-session`): **Resume** or **Fresh**. A review fix or a test fix resumes the
@@ -1711,7 +1712,7 @@ one control, and the value in force is the selected part.
      is **Default** with the model that the step uses when you set none. A fix step uses the pack's model if set.
      Other steps use the defaults in `control-defaults.json` or the first Claude model in force
      ([Self-heals fix](configuration.md#self-heals-fix)). The other entries are the models that the pack allows on
-     claude, codex or opencode: the reviewer's models for the two readers and the judge, which only read, and the
+     claude, codex, opencode or [Antigravity](rules.md). The menus show the reviewer's models for the two readers and the judge, which only read, and the
      builder's models for the fixer and the larger model, which change files. The effort menu shows when a model is
      picked. A change of a menu sends it at once (`conveyor.sh control heals <step> <model> [<effort>]`, or `default`,
      [Commands](commands.md)). The setup does not ask these rows.
@@ -3296,8 +3297,8 @@ case's flaky issue, and the case runs on card test steps again. A flaky issue ca
 Then the button names each case of the issue, and so does its result, because they all run again.
 
 Each case on a line of the Failures list of an open row, and each case that is kept off as flaky, has a Debug button.
-Debug opens the "Debug a case" box under that list. The box has 1 to 3 debugger rows, each with a CLI (claude or
-codex, when the build machine has it), a model and an effort. The first row shows the Tests model when it uses one
+Debug opens the "Debug a case" box under that list. The box has 1 to 3 [debugger](tests.md) rows, each with a CLI
+on the build machine, a model and an effort. The first row shows the Tests model when it uses one
 of these CLIs. If a model is not in force for its CLI, Conveyor lists the models you can use and starts no
 debuggers. Under the rows, the box says how many debuggers you can start and how long each can run. Click
 "Start <n> debuggers" to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
@@ -3441,7 +3442,7 @@ move a file that loads it to Remove, its Remove becomes active again. Under the 
 Spine's files and run time, the files you keep and the files you remove, with their share of all the test files.
 
 **Save plan** writes the plan file in main's checkout on the build machine. The build machine refuses a plan that
-removes a file a kept test file loads, that removes a file the pack names in `test.cardSpine`, `pipelineFiles` or
+removes a file a kept test file loads, that removes a file the pack names in `test.cardSpine`, `test.spineHelpers`, `pipelineFiles` or
 `test.control`, or that names a file twice. Only an admin can save the plan.
 
 **Review and apply** shows what the apply does: the tag `archive/pre-test-reset` on main's head, then a new branch

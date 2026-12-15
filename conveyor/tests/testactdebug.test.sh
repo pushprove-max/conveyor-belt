@@ -64,7 +64,7 @@ tdsetup() {
     || fail "the test files' cases could not be committed"
   # A pass-through timeout that keeps the limit a CLI is started under ($STUB/td-limit.<the worktree's name>).
   local real; real=$(type -P timeout) || fail "no timeout command"
-  printf '#!/usr/bin/env bash\ncase $3 in claude|codex) printf %%s "$2" > "$STUB/td-limit.${PWD##*/}" ;; esac\nexec %q "$@"\n' "$real" > "$STUB/timeout" \
+  printf '#!/usr/bin/env bash\ncase $3 in claude|codex|agy|opencode) printf %%s "$2" > "$STUB/td-limit.${PWD##*/}" ;; esac\nexec %q "$@"\n' "$real" > "$STUB/timeout" \
     && chmod +x "$STUB/timeout" || fail "the timeout stand-in could not be written"
   cat > "$STUB/td-file" <<'EOF'
 [[ $1 == *.sh ]] || { awk -F'\t' -v f="$1" '$1 == "fail" && $2 == f { print $3 }' "$CONVEYOR_TEST_RERUN" >> "$STUB/td-ran.${PWD##*/}"; exit 0; }
@@ -79,9 +79,20 @@ EOF
   cat > "$STUB/td-cli" <<'EOF'
 #!/usr/bin/env bash
 [ "$*" != "debug models" ] || exit 1 # Codex reports no models. This lookup starts no session.
+case ${0##*/} in
+  opencode)
+    case $* in
+      --version) echo 'opencode v2.4.4'; exit ;;
+      'run --help') echo '--standalone --archived'; exit ;;
+      run\ *) test -s "$CONVEYOR_GUARD_SETTINGS" && jq -e '.plugin[0] | endswith("/v2")' "$OPENCODE_CONFIG" >/dev/null || exit 1 ;;
+      *) exit 1 ;;
+    esac ;;
+  agy) [ "$1" = -p ] && grep -qF "$PWD.settings" .agents/hooks.json || exit 1 ;;
+esac
 . "$STUB/wait-poll"
 id=${PWD##*/}
 printf '%s\n' "${0##*/} $*" > "$STUB/td-args.$id"; p=$(cat); printf '%s\n' "$p" > "$STUB/td-prompt.$id"
+[ "${0##*/}" != agy ] || p=$(jq -r .message.content <<<"$p")
 { pwd; git rev-parse HEAD; git symbolic-ref -q HEAD || echo detached; } > "$STUB/td-where.$id"
 eval "$(sed -n 's/^Run the case alone: //p' <<<"$p")"
 { echo fixed > fix.txt; } 2>/dev/null; echo "write $?" >> "$STUB/td-where.$id"
@@ -152,6 +163,31 @@ t_tadebug() {
     && grep -qxF 'Test file: tests/x.test.sh' <<<"$out" && grep -qxF 'Case: one' <<<"$out" || fail "the debugger's brief does not ask for Cause, Evidence, Fault, Runs and Fix in that order in at most 80 lines, for the case one: $out"
 }
 
+# A read-only launch cannot run the case and save a fix under the debugger's own time limit.
+t_tadebugwritable() {
+  tdsetup
+  local ids id wt args
+  # stub: the shared CLI stubs do not try the fix or check the writable guard configuration.
+  cp "$STUB/td-cli" "$STUB/opencode" && cp "$STUB/td-cli" "$STUB/agy" || fail "debugger stubs"
+  : > "$STUB/td-go"
+  ids=$(loop testaction debug tests/x.test.sh one antigravity:neon:high opencode:vendor/model:medium 2>&1) || fail "debuggers refused: $ids"
+  [ "$(wc -l <<<"$ids")" = 2 ] || fail "expected both debuggers: $ids"
+  for id in $ids; do
+    wt=$T/$CASE/cards/testactions/$id
+    # Only the background runner has the final launch arguments and the diff it kept.
+    wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "debugger $id failed"
+    args=$(cat "$STUB/td-args.$id")
+    if [ "$id" = "${ids%%$'\n'*}" ]; then
+      [[ $args == agy\ *'--model neon --effort high --dangerously-skip-permissions'* ]] || fail "agy debugger: $args"
+    else
+      [[ $args == 'opencode run --standalone --archived --model vendor/model#medium --format json --auto' ]] || fail "OpenCode debugger: $args"
+    fi
+    [ "$(cat "$STUB/td-limit.$id")" = 2700 ] && [ "$(tarec "$id" .limit)" = 2700 ] || fail "wrong limit for $args"
+    [ "$(cat "$STUB/td-where.$id")" = "$wt"$'\n'"$(git -C "$R" rev-parse HEAD)"$'\ndetached\nwrite 0' ] &&
+      [ "$(cat "$STUB/td-ran.$id")" = one ] && grep -qxF '+fixed' "$ST/testactions/$id.diff" || fail "no detached case run and fix for $args"
+  done
+}
+
 # Bugs it catches: a 4th debugger started past the limit of 3; a case the file does not define (three, whose t_three()
 # is the text of a heredoc the file does not run; a shell function the runner does not select), or the first word of one ("Queue" of "Queue: one", "Queue: a" of
 # the template "Queue: ${n} waits"; a runner runs either as no case), or a name that fits the template but that its
@@ -179,16 +215,16 @@ t_tadebugrefuse() {
   tdrefused 'has no case "keep_one"' tests/x.test.sh keep_one claude:m:low
   tdrefused 'has no case "inner"' tests/x.test.sh inner claude:m:low
   tdrefused 'has no case "testalone"' tests/z.test.sh testalone claude:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/x.test.sh two opencode:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/w.test.bats 'bats one' opencode:m:low
+  tdrefused 'not unknown' tests/x.test.sh two unknown:m:low
+  tdrefused 'not unknown' tests/w.test.bats 'bats one' unknown:m:low
   tdrefused 'has no case "bats"' tests/w.test.bats bats claude:m:low
   # A file that selects its cases from its own list (SEL=${CONVEYOR_SHELL_TEST_CASE:-<list>}, as the Foreman's do)
   # runs each name of the list, an _ in it too: keep_one of cases=(...), one_a of ALL="...", all_of of every t_
   # function were refused as cases with an _. A t_ function its list leaves out (extra_one) or a helper stops the run.
-  tdrefused 'runs on claude or codex, not opencode' tests/f.test.sh keep_one opencode:m:low
+  tdrefused 'not unknown' tests/f.test.sh keep_one unknown:m:low
   tdrefused 'has no case "extra_one"' tests/f.test.sh extra_one claude:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/a.test.sh one_a opencode:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/d.test.sh all_of opencode:m:low
+  tdrefused 'not unknown' tests/a.test.sh one_a unknown:m:low
+  tdrefused 'not unknown' tests/d.test.sh all_of unknown:m:low
   tdrefused 'has no case "teststep"' tests/d.test.sh teststep claude:m:low
   # A selection it cannot read (another default, no list, a list on two lines, a second SEL line) is refused, naming
   # the SEL line.
@@ -199,19 +235,19 @@ t_tadebugrefuse() {
   tdrefused 'has no case "Queue"' tests/y.test.mjs Queue claude:m:low
   tdrefused 'has no case "Queue: a"' tests/y.test.mjs 'Queue: a' claude:m:low
   tdrefused 'has no case "Queue: c waits"' tests/y.test.mjs 'Queue: c waits' claude:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Queue: b waits' opencode:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Release: b ends' opencode:m:low
+  tdrefused 'not unknown' tests/y.test.mjs 'Queue: b waits' unknown:m:low
+  tdrefused 'not unknown' tests/y.test.mjs 'Release: b ends' unknown:m:low
   tdrefused 'fits the case template at tests/y.test.mjs:9, whose names cannot be read' tests/y.test.mjs 'Plan: report works' claude:m:low
   tdrefused 'has no case "Plan works"' tests/y.test.mjs 'Plan works' claude:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Row: Run it shows' opencode:m:low
+  tdrefused 'not unknown' tests/y.test.mjs 'Row: Run it shows' unknown:m:low
   tdrefused 'has no case "Row: Stop shows"' tests/y.test.mjs 'Row: Stop shows' claude:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Kind: report plan' opencode:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'Kind: wrap all plan' opencode:m:low
+  tdrefused 'not unknown' tests/y.test.mjs 'Kind: report plan' unknown:m:low
+  tdrefused 'not unknown' tests/y.test.mjs 'Kind: wrap all plan' unknown:m:low
   tdrefused 'has no case "Kind: missing plan"' tests/y.test.mjs 'Kind: missing plan' claude:m:low
   tdrefused 'fits the case template at tests/y.test.mjs:26, whose names cannot be read' tests/y.test.mjs 'More: b runs' claude:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'claude: partial_line_waits' opencode:m:low
+  tdrefused 'not unknown' tests/y.test.mjs 'claude: partial_line_waits' unknown:m:low
   tdrefused 'has no case "gemini: partial_line_waits"' tests/y.test.mjs 'gemini: partial_line_waits' claude:m:low
-  tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'needs: refresh' opencode:m:low
+  tdrefused 'not unknown' tests/y.test.mjs 'needs: refresh' unknown:m:low
   tdrefused 'has no case "side: refresh"' tests/y.test.mjs 'side: refresh' claude:m:low
   tdrefused 'fits the case template at tests/y.test.mjs:53, whose names cannot be read' tests/y.test.mjs 'one: spread' claude:m:low
   tdrefused 'fits the case template at tests/y.test.mjs:58, whose names cannot be read' tests/y.test.mjs 'a: set' claude:m:low

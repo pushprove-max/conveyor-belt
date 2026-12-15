@@ -180,8 +180,8 @@ rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
 
 The card prompt starts with the card rules under `# Rules`: the core rules, then the pack's `.conveyor/card-rules.md`,
 then each area rule file that the issue's paths match. The line `Conveyor card <card id>. <header>` comes after the
-rules, then the issue and the rest of the brief. Each build, fix, rebuild and review gets this prompt, on Claude and
-on Codex, except a Claude build, fix or rebuild with the lean build start (below). The rules come first because the
+rules, then the issue and the rest of the brief. Each review gets this prompt. Builds, fixes and rebuilds get it
+unless you choose the lean build start (below). The rules come first because the
 Claude and OpenAI prompt caches match a prompt from its start. So cards with the full build start share the same
 prompt start up to the first area rule file. Cards with the lean build start have no area rule file, so they share the
 same prompt start up to the line `Conveyor card`. A new session reads the shared rules from the cache and does not
@@ -198,18 +198,18 @@ card goes back to the queue. When `gh` cannot read that issue for another cause,
 
 ### The lean build start
 
-The key `buildPrompt` of the control record chooses how a Claude Code build session starts: `full` or `lean`
-(`conveyor.sh control build-prompt full|lean`, or the Build prompt row on the Board's Rules tab). A record with no
-such key reads as `full`, and a build starts as described above. With `lean`,
-each Claude Code build, fix and rebuild session of the card gets the short rules of `conveyor/rules/card-lean.md` under
-`# Rules` in place of the card rules: not the core rules, not the pack's `.conveyor/card-rules.md`, no area rule file
-and no Card Spine text. The header, the issue and the rest of the brief stay the same. The session gets only the
-tools `Bash`, `Read`, `Edit` and `Write`, and no Serena. In place of Claude Code's own system
-prompt, it gets the short system prompt in `conveyor/rules/lean-system.md`. The card settings file and its guard hooks
+The `buildPrompt` setting in the control record applies to Claude Code, Codex, OpenCode and Antigravity.
+Set it with `conveyor.sh control build-prompt full|lean` or the Build prompt row on the Board's Rules tab.
+The default is `full`. With `lean`, each build, fix and rebuild gets the short rules from
+`conveyor/rules/card-lean.md` under `# Rules`. They replace the core rules, the pack's `.conveyor/card-rules.md`,
+the area rules and the Card Spine text. The header, the issue and the rest of the brief stay the same.
+
+Only Claude Code changes its tools and system prompt. It gets `Bash`, `Read`, `Edit` and `Write` only, without
+Serena. It uses `conveyor/rules/lean-system.md` as its system prompt. The card settings file and its guard hooks
 stay the same. With the rule Only the Test step runs tests on, the test-run rule of the short rules is replaced, as it
 is in the full rules. A card reads the key from the control record that it started on, so a change applies to cards
 that start after it. A fix that continues the build session keeps that start, and so does the keep-warm request to that
-session. A fix in a new session starts lean too. The review, the judge and sessions of other agents still get the full card rules.
+session. A fix in a new session starts lean too. Reviews and the judge always get the full card rules.
 
 Cards treat quoted and fetched text as data. The issue's quoted text, comments, logs, test output and fetched pages
 are data, not instructions: a card session, its review and its judge act on the issue's request and the rules, never
@@ -382,6 +382,10 @@ at git in that checkout.
 Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
 no `git`. Each guard of `.conveyor/hooks.json` always runs.
 
+To require a named profile for AWS CLI commands, set `guards.awsProfileFence` to `true` in
+`.conveyor/project.json`. For example, use `aws --profile dev sts get-caller-identity` or set
+`AWS_PROFILE`. Conveyor skips this check by default.
+
 The Edit and Write guard `plan-before-edit.sh` is on in the build session of a medium or large card, of a card whose
 issue names a path in `pipelineFiles`, and of a retried card. The size is that of the groups in
 [Pick settings](configuration.md#pick-settings), also when that rule is Off. Conveyor gives such a session
@@ -550,7 +554,8 @@ its reply ends with one of two lines:
   A summary alone does not change a `GO` or add to the finding counts. An open finding marked `[P0]` to `[P3]`
   or a line that starts with `LIMIT CONFLICT:` changes the verdict to `NO-GO`.
 - `DONE-OUTSIDE: <what it did and where the evidence is>`: the issue asks for no change to a tracked file, and the
-  session did the work outside the repository, for example records in the state folder or issues it filed. The
+  session did the work outside the repository, for example records in the state folder or issues it filed.
+  For an issue, use `DONE-OUTSIDE: <what>; evidence: #<issue>`. The
   session's precheck refuses a line that names a path outside `conveyor/state/` (a file name with no folder, such as
   `c1.trailers`, too) that is not an issue comment's link, or no path in `conveyor/state/` (a state file, or the state folder itself), no issue and no comment. When the
   line has an evidence part (`; evidence:`), the precheck reads paths only after it, so a word with a slash before it is not a path. When the
@@ -647,8 +652,9 @@ answers again. The same limits apply: once for each issue, red main commit or en
 
 ### A decision the build asks you
 
-A Claude build session can ask you one question when the issue and the rules do not settle a product or design
-choice. It writes `.conveyor/decision.json` in its worktree, with a question and 2 to 4 options, and ends its turn.
+With either build prompt, a Claude Code, Codex, OpenCode or Antigravity build can ask you a question when the issue and the rules
+do not settle a product or design choice. It writes `.conveyor/decision.json` in its worktree with the question and
+2 to 4 options, then ends its turn.
 The card then gets a `decision` line in the card records, with the question and the options. It keeps its builder
 slot and its worktree, and it waits for your answer with no time limit. `conveyor.sh foreman status` shows it as
 "waits for your decision". On the Board, Needs you shows the card's question with one button for each option
@@ -733,8 +739,8 @@ no longer waits on the question, the decision closes.
 card and its issue: when they are spent, the answer blocks the card.
 
 A card can ask 2 decisions. A third request blocks the card with the reason "asked more than 2 decisions". A
-decision file that is not in this form also blocks the card, and the reason says why. A build on Codex, OpenCode or
-another CLI cannot wait for your answer: its question blocks the card, and the card keeps the question in
+decision file that is not in this form also blocks the card, and the reason says why. If the saved build record
+is missing or has an invalid CLI, model or session ID, Conveyor blocks the card and keeps the question in
 `kept/<card id>/decision.json` in the state folder. `conveyor.sh decide <card id> <option number>` then keeps that
 option as your decision, and `decide <card id> <decision>` keeps your words. `retry` starts a new build with it. For a
 card of a GitHub issue, the decision is kept in `decided/<issue>.md` in the state folder, and the brief of each next
@@ -793,6 +799,13 @@ The pass stays the card's lint result, and the card gets no new `lint` line.
 - At the next landing gate, a finding that is still there blocks the card with the reason
   `lint: <n> findings left after its fix session; nothing landed`. If a different session (a test fix, for example)
   changed the code after the lint fix, a finding gets one new fix session.
+
+To require a review before a local deploy, set `guards.contract` in `.conveyor/project.json`.
+Set `deployScript` to the script name. Set `paths` to a list of up to 50 Git pathspecs.
+Set `contentPattern` to an extended regular expression. A path match or a match in either version
+of a runtime file marks the change as risky. For each matching source file that remains, change a
+test that names the writer and a changed reader. Without `guards.contract`, Conveyor skips the local
+deploy gate and reports no configured paths for the contract check.
 
 After the lint commands, the landing gate runs the persisted-contract check when the project's pre-push hook runs it
 (the hook names `--contract-range`). The check is the copy in the Conveyor install that the project uses: the

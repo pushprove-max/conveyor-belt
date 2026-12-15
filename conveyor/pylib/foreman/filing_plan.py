@@ -1,27 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The terminal checks plan and mockup reads against recorded action results. The Claude filing hook's
-plan gate is off. Its transcript reader and the terminal share the file checks and ruling rules.
+"""The terminal and Claude check plan and mockup reads for planissues and plan-drop.
 
 - Opened: a Read tool call of the path, or a Bash call that names the path as an argument of a cat, sed, head, tail,
   less, awk, grep, egrep, fgrep or rg word, or as a source of a cp word (OPENERS), anywhere in the command, or feeds it
   to any command on standard input (`<`), outside a comment and a here-document's body that runs no command
-  (filing_heredoc). Only a Markdown path (`.md`, `.markdown`) counts.
-- A plan: the file at that path now has at least 2 lines that hold `Done when` as a heading or a bold label
-  (DONE_WHEN), in its first PLAN_MAX bytes; a path that no longer exists, or a file that cannot be read, counts as one.
-- Filed: a later Bash call that is one plain `<launcher> ask <project> planissues ...` run (_planrun) whose result is
-  no error (Claude Code marks a call that ended with an exit other than 0 as one) and whose output has the line
-  `Plan filed: <the plan's absolute path> <first 12 hex of its sha256>` that planissues prints after it files
-  (commands/parts.sh, FILED_LINE), the path that of the plan opened and the sha that of the file now.
-- Dropped: a later Bash call that is one plain `[bash] <launcher> plan-drop <path>` run (_droprun) of the plan's path,
-  made absolute against the call's folder, whose result is no error and has the line `plan-drop: <that absolute path>
-  is dropped in this session by the owner's yes ...` that plan-drop prints as it ends (DROPPED_LINE): a background
-  launch's result has none. plan-drop (drop) ends with exit 0 only on the owner's logged yes, so a dropped plan counts
-  as done as a filed one does.
-- The transcript is read whole, so a file opened early in a long session still counts (a last line with no line end,
-  being written, is skipped). A transcript the hook cannot read, or a line of it that is no JSON object, refuses a
-  feature filing (fail closed).
+  (filing_heredoc). Only Markdown paths count for plans and HTML paths for mockups.
 
-`foreman.sh plan-drop <path>` (drop) lifts the gate for one plan, and only with the owner's yes: in this Foreman's
+`foreman.sh plan-drop <path>` (drop) requires the owner's yes. It looks in this Foreman's
 rulings.jsonl (the log .claude/hooks/ruling-log.sh writes of the owner's picker answers and typed messages), a row of
 the session it runs in (common.cc_pid, note.session_of), logged after the time of the transcript entry that first opened
 the plan, that is a picker answer (source ask) whose question holds the plan's file name and whose answer starts with
@@ -37,7 +22,6 @@ import json
 import math
 import os
 import re
-import shlex
 import sys
 import time
 
@@ -45,7 +29,6 @@ from . import common, filing_heredoc, filing_result, plan_options
 
 # PLAN_MAX: the most of a plan file read, in bytes: the largest plan planissues files (commands/parts.sh).
 PLAN_MAX = 1048576
-DONE_WHEN = re.compile(r"^(?: {0,3}#{1,6}[ \t]+|[ \t]*(?:[-*+][ \t]+)?\*\*)done when\b", re.IGNORECASE | re.MULTILINE)
 # SEARCH: the OPENERS whose first operand is a pattern, not a file (_searched): each (its short options that take a
 # value, its long options that take the next word as one). An option missed here only counts one more word as a file.
 _GREP = ("ABCDdefm", {"--regexp", "--file", "--after-context", "--before-context", "--context", "--max-count",
@@ -91,18 +74,9 @@ MARKDOWN = re.compile(r"\.(?:md|markdown)\Z", re.IGNORECASE)
 # FILED_LINE: the line planissues prints once it filed a plan (commands/parts.sh): the plan's absolute path, as the
 # run read it in the project's main checkout, and the first 12 hex of its sha256.
 FILED_LINE = re.compile(r"^Plan filed: (/.*) ([0-9a-f]{12})[ \t]*$", re.MULTILINE)
-# CATSUB: the one command substitution a planissues run's words may hold, a body read from a file: its path bare, in
-# single quotes, or in double quotes with no `$`, backquote, quote or backslash in it (so a path with a space reads, and
-# no quoted path runs a command); no control character in it, as a cat that cannot open the path prints it in its error
-# (macOS prints a line break as it is), which would put a line of the path's own in the run's output; BRACE: `${NAME}`.
-CATSUB = re.compile(r"""\$\(cat (?:[A-Za-z0-9_./~+@%:,=-]+|'[^'\x00-\x1f\x7f]+'|"[^"$`\\\x00-\x1f\x7f]+")\)""")
-BRACE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 DROP_WORD = re.compile(r"\bdrop\b", re.IGNORECASE)
 NO_MOCKUP_WORDS = re.compile(r"\bno\s+mockup\b", re.IGNORECASE)
-# DROPPED_LINE: the line plan-drop (drop) prints when it ends with exit 0, after it read the owner's yes: the plan's
-# absolute path. A Bash result with no such line (a background launch's) is no proof that plan-drop ended.
-DROPPED_LINE = re.compile(r"^plan-drop: (/.*) is dropped in this session by the owner's yes ", re.MULTILINE)
-DROPPED = "plan-drop: %s is dropped in this session by the owner's yes (%s, %s): "
+DROPPED = "plan-drop: %s is dropped in this session by the owner's yes (%s, %s)"
 # NAME_BEFORE, NAME_AFTER: the only text a ruling may have beside a file name, or a quoted span (QUOTED) that holds it,
 # for it to name that file on its own, an allowlist: before it, the text's start, a space, or an opening bracket; after
 # it, closing punctuation ("drop plan.md.", "(plan.md)?") and then a space or the text's end. Any other character
@@ -209,18 +183,6 @@ def _abs(p, cwd):
     """p made absolute against cwd (a `~` path against $HOME), all links resolved as far as they are there."""
     p = os.path.expanduser(p)
     return os.path.realpath(p if os.path.isabs(p) or not isinstance(cwd, str) or not cwd else os.path.join(cwd, p))
-
-
-def _words(cmd):
-    """The words of the Bash command cmd, a line break read as `;`, with each command list mark, pipe and parenthesis a
-    word of its own; split on blanks when shlex does not read it (a quote left open in a here-document)."""
-    c = cmd.replace("\n", " ; ")
-    try:
-        lx = shlex.shlex(c, posix=True, punctuation_chars=True)
-        lx.whitespace_split = True
-        return list(lx)
-    except ValueError:
-        return c.split()
 
 
 def _opened(cmd, kind=MARKDOWN):
@@ -441,71 +403,6 @@ def _searched(opts, args):
     return files, (ops if given else ops[1:]), pats
 
 
-def _plain(cmd):
-    """Whether the Bash command cmd is one simple command that runs no other: outside single quotes no backquote, no
-    `$(` but a CATSUB and no `${` but a `${NAME}`; outside quotes no command list, pipe, redirection, parenthesis or
-    line break; every quote closed."""
-    i, q, n = 0, "", len(cmd)
-    while i < n:
-        c = cmd[i]
-        if q == "'":
-            q = "" if c == "'" else q
-        elif c == "\\":
-            i += 1  # the next character is quoted
-        elif c == "`":
-            return False
-        elif c == "$" and cmd[i + 1:i + 2] in ("(", "{"):
-            m = CATSUB.match(cmd, i) or BRACE.match(cmd, i)
-            if not m:
-                return False
-            i = m.end() - 1
-        elif c == '"':
-            q = "" if q else '"'
-        elif c == "'" and not q:
-            q = "'"
-        elif not q and c in ";&|<>()\n":
-            return False
-        i += 1
-    return q == ""
-
-
-def _planrun(cmd):
-    """Whether the Bash command cmd is a planissues run whose output only planissues writes: `[ASK_LIMIT=<seconds>]
-    [bash] <launcher> ask <project> planissues <plan> ...`, a _plain command whose program is the launcher the
-    Foreman's start gives (common_claim.launcher_path). Any other shape (a list, a pipe, a second command, another
-    foreman.sh or conveyor.sh) is no proof: its output can hold a Plan filed: line that planissues did not print."""
-    from . import filing_cause  # filing_cause imports this module
-
-    if not _plain(cmd):
-        return False
-    w = _words(cmd)
-    w = w[1:] if w[:1] and re.fullmatch(r"ASK_LIMIT=[0-9]+", w[0]) else w
-    w = w[1:] if w[:1] == ["bash"] else w
-    if len(w) < 5 or w[1] != "ask" or not filing_cause.PROJECT.fullmatch(w[2]) or w[3] != "planissues":
-        return False
-    return _launcher(w[0])
-
-
-def _launcher(word):
-    """Whether the word is the launcher the Foreman's start gives (common_claim.launcher_path)."""
-    from . import common_claim
-
-    return os.path.realpath(os.path.expandvars(os.path.expanduser(word))) == os.path.realpath(common_claim.launcher_path())
-
-
-def _droprun(cmd):
-    """The plan path, as written, of the Bash command cmd when it is a plan-drop run whose exit only plan-drop gives:
-    `[bash] <launcher> plan-drop <path>`, a _plain command with no `$` in its path; None for any other shape (a list, a
-    prefix, a second command, a path that expands), which is no proof of the owner's yes."""
-    if not _plain(cmd):
-        return None
-    w = _words(cmd)
-    w = w[1:] if w[:1] == ["bash"] else w
-    if len(w) != 3 or w[1] != "plan-drop" or "$" in w[2] or not _launcher(w[0]):
-        return None
-    return w[2]
-
-
 def _text(content):
     """The text of a tool result's content: a string, or a list of {type: text, text} parts."""
     if isinstance(content, str):
@@ -531,33 +428,6 @@ def _calls(entries):
             elif p.get("type") == "tool_result" and isinstance(p.get("tool_use_id"), str):
                 results[p["tool_use_id"]] = (p.get("is_error") is True, _text(p.get("content")))
     return calls, results
-
-
-def _sha12(path):
-    """The first 12 hex of the sha256 of the file at path; None when it cannot be read."""
-    h = hashlib.sha256()
-    try:
-        with open(path, "rb") as fh:
-            for b in iter(lambda: fh.read(1048576), b""):
-                h.update(b)
-    except OSError:
-        return None
-    return h.hexdigest()[:12]
-
-
-def is_plan(path):
-    """Whether the file at path is a plan: at least 2 DONE_WHEN lines in its first PLAN_MAX bytes; a path that is not
-    there, or a file that cannot be read, is one. A path that is there and is no file (a folder) is none."""
-    if not os.path.lexists(path) or (os.path.islink(path) and not os.path.exists(path)):
-        return True
-    if not os.path.isfile(path):
-        return False
-    try:
-        with open(path, "rb") as fh:
-            text = fh.read(PLAN_MAX).decode("utf-8", "surrogateescape")
-    except OSError:
-        return True
-    return len(DONE_WHEN.findall(text)) >= 2
 
 
 def _first(calls, kind=MARKDOWN):
@@ -611,7 +481,7 @@ def resuming(history, act, rid):
 def _terminal_reads(history, repo, main):
     from .step import Pause
 
-    first, shown, closed = {}, {}, {}
+    first, shown = {}, {}
     for row, value in history.evidence():
         if row["kind"] == "read":
             if not isinstance(value, dict) or "root" not in value:
@@ -625,45 +495,13 @@ def _terminal_reads(history, repo, main):
                 first.setdefault(path, value["utc"])
             elif HTML.search(path):
                 shown[path] = max(shown.get(path, 0), value["size"])
-        elif row["kind"] == "result" and "sha256" in value and row["data"].get("exit") == 0:
-            act = value["act"]
-            if act["project"] == repo and act["rulingId"] and act["verb"] in ("planissues", "plan-drop"):
-                path = os.path.join(main, act["args"][0])
-                closed.update(_closure(path, first.get(path), row["mark"], value))
-    return first, shown, closed
-
-
-def _closure(path, after, mark, request):
-    if after is None:
-        return {}
-    act = request["act"]
-    if act["verb"] == "plan-drop":
-        return {path: None} if _drop_yes(act, mark, after) else {}
-    return {} if check_only(act["args"]) else {path: request["files"][:12]}
+    return first, shown
 
 
 def _drop_yes(act, mark, after):
     name = os.path.basename(act["args"][0])
     return any(yes(r, mark, name, after) and r.get("id") == act["rulingId"]
                for r in _rulings(common.FD + "/rulings.jsonl"))
-
-
-def _ordinary(history, repo, main, verb, args):
-    from .. import fences
-    from .step import Pause
-
-    if verb == "parts" and args[1] != "--new":
-        return
-    try:
-        bodies = args[1::2] if verb == "card" else args[3::2]
-        if all(common.has_heading(common.unfenced(b), "What happens now") for b in bodies):
-            return
-    except fences.Unparsed as exc:
-        raise Pause(str(exc)) from exc
-    first, _, closed = _terminal_reads(history, repo, main)
-    for path in first:
-        if (path not in closed or closed[path] and closed[path] != _sha12(path)) and is_plan(path):
-            raise Pause(f"File {path} with planissues or ask the owner to drop it first.")
 
 
 def _mockup_max():
@@ -703,9 +541,8 @@ def terminal(history, proposal, argv, rid):
     act, main = proposal["act"], proposal["main"]
     verb, args = act["verb"], act["args"]
     if verb in ("card", "parts"):
-        _ordinary(history, act["project"], main, verb, args)
         return None
-    first, shown, _ = _terminal_reads(history, act["project"], main)
+    first, shown = _terminal_reads(history, act["project"], main)
     if verb == "plan-drop":
         path = os.path.join(main, args[0])
         if path not in first or not rid or not _drop_yes(dict(act, rulingId=rid), history.mark, first[path]):
@@ -732,34 +569,6 @@ def terminal(history, proposal, argv, rid):
     proposal["files"] = digest + hashlib.sha256(body).hexdigest()
     argv[index] = "-"
     return body
-
-
-def unfiled(transcript):
-    """The plans, by absolute path in the order first opened, that the transcript opened and no later successful
-    planissues run filed as they are now, nor a later successful plan-drop run dropped; raises Unread."""
-    calls, results = _calls(_entries(transcript))
-    first, runs, drops = _first(calls), [], []
-    for k, cwd, name, inp, cid in calls:
-        cmd = inp.get("command")
-        if name == "Bash" and isinstance(cmd, str) and isinstance(cid, str):
-            if _planrun(cmd):
-                runs.append((k, cid))
-            d = _droprun(cmd)
-            if d is not None and cid in results and not results[cid][0] and _abs(d, cwd) in {
-                    m.group(1) for m in DROPPED_LINE.finditer(results[cid][1])}:
-                drops.append((k, _abs(d, cwd)))
-    out = []
-    for path, k in first.items():
-        if any(dk > k and dp == path for dk, dp in drops) or not is_plan(path):
-            continue
-        sha = _sha12(path)
-        ok = sha is not None and any(
-            rk > k and cid in results and not results[cid][0]
-            and any(_abs(m.group(1), None) == path and m.group(2) == sha for m in FILED_LINE.finditer(results[cid][1]))
-            for rk, cid in runs)
-        if not ok:
-            out.append(path)
-    return out
 
 
 def _names(text, name):
@@ -979,7 +788,7 @@ def drop(args):
         return 1
     k = _first(_calls(entries)[0]).get(path)
     if k is None:
-        print(f"plan-drop: refused: this session has not opened {path}, so no plan gate holds it", file=sys.stderr)
+        print(f"plan-drop: refused: this session has not opened {path}", file=sys.stderr)
         return 1
     after = stamp(entries[k])
     if after is None:
@@ -991,6 +800,5 @@ def drop(args):
         print(NOYES % (log, sid, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(after)), path, name, name, name),
               file=sys.stderr)
         return 1
-    print(DROPPED % (path, hit.get("id"), hit.get("utc"))
-          + "feature filings go through again once no other plan this session opened is left unfiled")
+    print(DROPPED % (path, hit.get("id"), hit.get("utc")))
     return 0

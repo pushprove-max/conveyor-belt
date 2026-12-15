@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Protect every waiting card's answer from the builder and its children, even with CONVEYOR_CARDRUN unset.
-buildersandbox() { # <worktree>
+buildersandbox() { # <worktree> [debug]
   local root wt f main ledger dir
   root=$(cd "$CARDS" && pwd -P) && wt=$(pwd -P) || return 1
   # askcards() trusts both the decision ledger and its answeredby file. Protect their directory even before either exists.
@@ -10,7 +10,9 @@ buildersandbox() { # <worktree>
   [[ ( -d $dir || $dir == "$main"/* ) && $dir/ != "$wt/"* && $dir/ != "$wt.briefs/"* ]] \
     && [ ! -L "$ledger" ] && [ ! -L "${ledger%.jsonl}.answeredby.jsonl" ] || {
     echo "conveyor: cannot isolate the decision ledger $ledger" >&2; return 1; }
-  [ "$wt" = "$root/${1##*/}" ] && [ ! -L "$wt.briefs" ] || {
+  local parent=$root
+  [ "${2:-}" != debug ] || parent+=/testactions
+  [ "$wt" = "$parent/${1##*/}" ] && [ ! -L "$wt.briefs" ] || {
     echo "conveyor: cannot isolate builder writes for $1 in $root" >&2; return 1; }
   local files=("$wt.trailers" "$wt.guardfail" "$wt.refusals")
   for f in "${files[@]}"; do

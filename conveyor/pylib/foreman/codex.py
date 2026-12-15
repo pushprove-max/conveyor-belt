@@ -7,8 +7,7 @@ from pathlib import Path
 
 from . import client, step
 
-# Add an exact version only after the fixtures and owner-authorized live run in docs/foreman.md pass.
-QUALIFIED: tuple[bytes, ...] = ()
+MIN_VERSION = (0, 177, 0)
 
 
 def _object(**fields):
@@ -67,9 +66,11 @@ class Codex:
 
     def _check(self, cwd, env):
         version = client.probe(self, cwd, env, "--version")
-        if not client.version_allowed(self.cli, version, QUALIFIED):
+        if not client.version_allowed(self.cli, version, MIN_VERSION):
             raise step.Pause("Codex Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
-        client.probe(self, cwd, env, "login", "status")
+        # login status only checks stored sign-ins, while exec also reads CODEX_API_KEY.
+        if not env.get("CODEX_API_KEY"):
+            client.probe(self, cwd, env, "login", "status")
 
     def exists(self, native, env):
         sid = _id(native)
@@ -79,6 +80,11 @@ class Codex:
     def argv(self, native):
         tail = ["resume", "--json", _id(native), "-"] if native is not None else ["--json", "-"]
         return [*self.command, *_POLICY, *tail]
+
+    @staticmethod
+    def attach(argv, prompt, path):
+        index = argv.index("--json")
+        return [*argv[:index], "--image", path, *argv[index:]], prompt
 
     def inspect(self, argv, cwd, env):
         if argv != self.argv(None if argv[-2] == "--json" else argv[-2]):

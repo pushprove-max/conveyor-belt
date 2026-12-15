@@ -43,11 +43,12 @@ issue numbers or --new and title, body pairs. Before filing compare the issues w
 For changes to the same part add Depends on: #N to the later body (or @N for an earlier part of the plan).
 After Approve repeat the same act with the returned rulingId. Repeat for more pages only when indicated.
 For an exact owner message "hold <project> <target>" only, hold may cite that prompt's ID from rulings.jsonl.
-read takes root, path, offset and length (bytes, up to 32768). Use a project name and the exact path
-the owner requested, manual for installed pages, procedures for a section title, D for Foreman notes.
+read takes root, path, offset and length (bytes, up to 65536). Use a project name and a Git-tracked path,
+manual for installed pages, procedures for a section title, D for Foreman notes.
+For a tracked PNG, JPG, JPEG or WebP image use offset 0 and length 10485760 to request one attachment.
 edit takes path, old and new. Replace one exact match in state.md, rules.md or owner-way.md.
 For rules and profile use the owner's exact answer followed by ruling:<id> on the same line.
-To replace a line first ask exactly "What should replace this line in <path>? <full old line including citation>".
+Use a fresh ruling for a new or changed line. To delete a line include its valid citation in old and leave new empty.
 For await-<project>.txt use empty old and one signed issue number as new.
 ask takes header, question, options (2-4 objects with distinct label and description), and multiple (boolean).
 End at most one label with (Recommended). The terminal supplies free text."""
@@ -148,12 +149,6 @@ def _exchange(child, prompt, deadline):
 def _run(driver, argv, prompt, image=None):
     env = client.profile(getattr(driver, "cli", None))
     with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
-        if image:
-            suffix, body = image
-            path = os.path.join(cwd, "image" + suffix)
-            with open(path, "xb") as f:
-                f.write(body)
-            argv = driver.attach(argv, path)
         # Only the engine driver can inspect the effective native policy, before any prompt.
         inspect = getattr(driver, "inspect", None)
         if not callable(inspect):
@@ -163,6 +158,12 @@ def _run(driver, argv, prompt, image=None):
                 or policy.get("deny_all") is not True or policy != {
                     "authenticated": True, "deny_all": True, "tools": [], "env": env, "cwd": cwd}):
             raise Pause(f"could not verify the {driver.cli} profile and native tool policy")
+        if image:
+            suffix, body = image
+            path = os.path.join(cwd, "image" + suffix)
+            with open(path, "xb") as f:
+                f.write(body)
+            argv, prompt = driver.attach(argv, prompt, path)
         if hasattr(type(driver), "envelope"):
             prompt = driver.envelope(argv, prompt)
         return _child(argv, prompt, cwd, env)
