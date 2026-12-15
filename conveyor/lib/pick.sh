@@ -800,8 +800,8 @@ ovlseen() { # <q json> <qc json> <belt>
 # list: testpick() looking only, on OVL, as pick() takes them (on the reading overlap() keeps, TCKEPT). With an order,
 # only a card placed before its first issue (<the issues judged>' first, given to testpick() as pick() gives it). The
 # first <free slots> of them, with <the lanes' plan> (laneovl()) each on the free lane it starts on, as the picks take
-# them before the issues (lanefirst()): the plan's rest is then its nocards (lanequeue()), as these cards are the
-# queue's lines lanefirst() takes, so a card taken leaves the kinds queued. Bugs: the first <free slots> whose kind
+# them before the issues (lanefirst()). Taking an issue can turn another lane to follow-ups, so simulate both
+# queues and keep only the other candidates' kinds in rest. Bugs: the first <free slots> whose kind
 # some free lane starts were sent, so two cards for one lane were judged and the card the other lane then started was
 # not (self-heals entry h973df3690490); and with the rest the plan's own, a split part taken left its kind queued, so a
 # lane that moves to its next kind once no issue is queued was not seen to start the review follow-up after it.
@@ -810,7 +810,9 @@ ovlqa() { # <the control record> <the issues judged json> <free slots> <the lane
   ! jq -e '(.order // []) != []' <<<"$1" >/dev/null 2>&1 || m=$(jq -r '.[0] // empty' <<<"$2")
   r=$(RELONLY=$OVLREL TCPROBE=id testpick "$OVL" "$m" 2>/dev/null) || r=''
   r=$(grep -E '^c:[^ ]+ [^ ]+$' <<<"$r") || r=''
-  if [ -n "$4" ]; then { jq -c '.rest = .nocards' <<<"$4"; [ -z "$r" ] || printf '%s\n' "$r"; } | lanefirst "$3" "$1" "$LANESHELD" 2>/dev/null | jq -Rcn '[inputs | ltrimstr("c:")]'
+  if [ -n "$4" ]; then
+    printf '%s\n' "$4" "$r" | jq -Rrnc 'input | fromjson | (.rest = .nocards | del(.issues)), inputs, .issues' \
+      | lanefirst "$3" "$1" "$LANESHELD" | jq -Rcn '[inputs | select(startswith("c:")) | ltrimstr("c:")]'
   else jq -Rcn --argjson k "$3" '[inputs | capture("^c:(?<e>[^ ]+) ") | .e] | .[0:$k]' <<<"$r"; fi
 }
 # shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)

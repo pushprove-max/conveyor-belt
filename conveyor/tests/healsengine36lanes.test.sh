@@ -57,6 +57,20 @@ t_h36ovllanenext() {
     || fail "with two free lanes for issues then follow-ups, the check did not send A1 and F (exit $RC): $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: after Card 1 takes #7, Card 2 switches to follow-ups and starts F unjudged.
+t_h36ovlafterissue() {
+  setup "[$(issue 7 2026-01-01)]"
+  ctlset '.cap = 3 | .lanes = [["issue"], ["issue", "followup"], []]'
+  heldline cA 9 3
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [
+    {id: "F", card: null, title: "Card F", body: "Update the guide.", label: "Card", labels: ["conveyor-followup"], time: "2026-11-01T00:00:02Z"}]}' > "$ST/testactions/cards.json" \
+    || fail "the follow-up was not written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" && CONVEYOR_OVERLAP_CMD="$(asknone)" LANESHELD="[3]" overlap "$(asked)" "" "$(ctl)" 2'
+  grep -q '^#7 ' "$T/$CASE/asked" && grep -q '^F ' "$T/$CASE/asked" \
+    || fail "the check did not send #7 and F (exit $RC): $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: with #5 first in the order and the lanes narrow, the check's look at the cards with no GitHub issue
 # for the picks (ovlqa()) read that queue again, and the review follow-ups' parent issues from GitHub with it, though
 # the lanes' look (lanequeue()) had read it. It reads it once (each read is one tcparents() call, counted here).

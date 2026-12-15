@@ -81,7 +81,7 @@ lanestaken() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 # while every free lane is open, its of is the lane of each kind (the first free lane), and narrow is false; with a free
 # lane that has kinds, what that lane starts hangs on the queue, which pick() reads (its release limit first) with
 # lanequeue. <held>: the lanes the loop's cards hold (lanestaken()). With <rest> (lanequeue()), the plan keeps it as
-# its rest, for lanefirst(); with <nocards>, as its nocards (the kinds queued but the cards' with no GitHub issue).
+# its rest, for lanefirst(); nocards keeps the kinds left when both issues and cards are simulated.
 lanejq() { # <control record> <held> <the kinds queued, a json list, or null> [<rest, a json list>] [<nocards, a json list>]
   jq -c --argjson d "$CAP0" --argjson h "$2" --argjson q "$3" --argjson r "${4:-null}" --argjson n "${5:-null}" --argjson all "$LANEKINDS" --argjson max "$LANESMAX" \
     "$LANEPLAN"'laneplan(.lanes; .laneLend == true; .cap // $d; $h; $q) | if $r == null then . else .rest = $r end | if $n == null then . else .nocards = $n end' <<<"$1"
@@ -121,7 +121,7 @@ lanesame() { # <seen> <control record>
 # those lines (kinds, upkinds: planput(), lib/pickplan.sh), and its commit takes them, reading no queue again, less the
 # kinds of the candidates the turn took on that plan (plankinds()); only the plan comes from the control record it is
 # given. The plan's rest is the kinds queued of the candidates that are not the issues it prints (lanefirst()); its
-# nocards those of the candidates that are not the cards with no GitHub issue (ovlqa(), lib/pick.sh).
+# nocards excludes both those issues and the cards with no GitHub issue (ovlqa(), lib/pick.sh).
 lanequeue() { # <control record> <held> <open issues json> <retried or "">
   local k u up m=$4 o=${ONLY:-} kf x r kn=''
   if [ "${PICKPASS:-}" = commit ] && [ -n "$m" ] && [ -z "${LANEMODE+x}" ]; then up=$(planupretried) || return 1; k=$up$'\n' # (lib/pickplan.sh)
@@ -137,7 +137,7 @@ lanequeue() { # <control record> <held> <open issues json> <retried or "">
   fi
   # A look that fails adds nothing, as a failed redpick() or testpick() leaves the queue to go on (pick()).
   if [ -z "$m" ] && [ -z "$o" ] && [ -s "${MAINRED:-}" ] && u=$(REDPROBE=1 redpick); then while read -r x; do [ -z "$x" ] || k+="- $x"$'\n'; done <<<"$u"; fi
-  kn=$k # the lines of all but the cards with no GitHub issue (the plan's nocards)
+  kn=${k#"$up"} # only candidates outside ovlqa's combined queue
   if [ -z "$m" ] && [ -s "${TACARDS:-}" ] && u=$(ONLY=$o TCPROBE=id testpick "$3"); then k+=$u$'\n'; fi
   planput kinds "$k" && planput upkinds "$up" || return 1; fi
   r=$(plankinds "${k#"$up"}") # k's lines begin with the issues printed below (up)
@@ -194,13 +194,19 @@ lanefirst() { # <count> <control record> <held>
 # The issues the same-file check judges with the lanes narrow (overlap(), lib/pick.sh): lanefirst() <count> of
 # lanequeue()'s lines, from the live queue (upnext()) as the pick reads it, read once: lanequeue() gets that list
 # (UPKEPT, UPKEY). Before them, on the first line, the plan (lanejq(): its take, the kinds a free lane starts), by
-# which the check gives the cards with no GitHub issue the picks start their lanes (lanefirst()), also when no issue is
-# queued. Nothing when the queue or the plan cannot be read.
+# which the check gives the cards with no GitHub issue their lanes. Keep the issue lines for that second pass.
+# Nothing when the queue or the plan cannot be read.
 # shellcheck disable=SC2034 # UPKEY is upnext()'s (lib/pick.sh)
 laneovl() { # <control record> <held> <open issues json> <retried or ""> <count>
-  local UPKEPT UPKEY p
+  local UPKEPT UPKEY p up
   UPKEPT=$(upnext "$3" "$4") || return 0
-  upkey UPKEY "$3" "$4"; lanequeue "$1" "$2" "$3" "$4" | { read -r p && jq -e '.take | arrays' <<<"$p" > /dev/null || exit 0; printf '%s\n' "$p"; { printf '%s\n' "$p"; cat; } | lanefirst "$5" "$1" "$2"; }
+  upkey UPKEY "$3" "$4"
+  lanequeue "$1" "$2" "$3" "$4" | {
+    read -r p && jq -e '.take | arrays' <<<"$p" > /dev/null || exit 0
+    up=$(cat) || exit 1
+    jq -Rsc --argjson p "$p" '$p + {issues: .}' <<<"$up" || exit 1
+    printf '%s\n' "$p" "$up" | lanefirst "$5" "$1" "$2"
+  }
 }
 # The main-red fix cards the pick would start ahead of the queue (redpick(), lib/mainred.sh), for the Board's view of
 # the lanes (the snapshot's queue.red): each entry of the main-red record with a case or a push block whose card is not
