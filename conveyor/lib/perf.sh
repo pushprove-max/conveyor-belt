@@ -138,23 +138,44 @@ perf_range() { # <range>
   echo "conveyor: perf: the range '$1' is not one of $all" >&2; return 2
 }
 
-# The trend of the ring <file> (perf_sample's) from <since> to <now> (seconds since 1970), as one JSON object: stepSec
+# Pressure can start before the trend window. Use raw readings through the latest sample, even for 5m.
+PERF_PRESSURE='
+  def perf_pressure($now):
+    [ .[] | select(has("tuning") | not) ] | sort_by(.t) | reverse
+    | .[0] as $last
+    | if $last.t < $now - 300 then null else
+        [label $stop | range(length) as $i
+          | if $i > 0 and .[$i-1].t - .[$i].t > 180 then break $stop else .[$i] end
+          | if ([.ramT, .ram, .swap] | all(type == "number")) and .ramT > 0
+               and .ram / .ramT >= 0.9 and .swap >= 0.25
+            then .t else break $stop end]
+        | if length == 0 or $last.t - .[-1] < 600 then null else
+            ($last.t - .[-1]) as $span
+            | {memory: {level: (if $span >= 3600 then "critical" else "warning" end),
+                since: .[-1], durationSec: $span, samples: length,
+                ramPct: ($last.ram / $last.ramT * 100 | r), swapGB: $last.swap}}
+          end
+      end;'
+
+# The ring <file> gives pressure now and the trend from <since> to <now> (seconds since 1970). The trend has stepSec
 # (<step>), points (one for each step of <step> seconds that has a sample, oldest first: {t (the start of the step), n
 # (its samples)} and the mean of each reading of its samples, with perf_sampleline's keys and rounding; thr is true when
 # one of its samples was throttled) and tuning (the tuning markers of the time, {t, tuning}). A line that is not a
 # sample or a marker with a number t is left out, and so is a reading that is not a number (thr: not true or false). A
 # ring that is not there gives no points.
 perf_trend() { # <file> <since> <now> <step>
-  { cat -- "$1" 2>/dev/null || :; } | jq -cRn --argjson s "$2" --argjson e "$3" --argjson k "$4" "$PERF_ROUND"'
-    [inputs | fromjson? | objects | select((.t | type) == "number" and .t >= $s and .t <= $e)] as $l
-    | {stepSec: $k,
+  { cat -- "$1" 2>/dev/null || :; } | jq -cRn --argjson s "$2" --argjson e "$3" --argjson k "$4" "$PERF_ROUND$PERF_PRESSURE$PERF_KEPT"'
+    [inputs | fromjson? | objects | select((.t | type) == "number" and .t <= $e)]
+    | perf_pressure($e) as $pressure
+    | map(select(.t >= $s)) as $l
+    | {pressure: $pressure, trend: {stepSec: $k,
      points: ([$l[] | select(has("tuning") | not)] | group_by(.t / $k | floor)
        | map(((.[0].t / $k | floor) * $k) as $t | {t: $t, n: length}
          + ([.[] | to_entries[] | select(.key != "t")] | group_by(.key)
            | map({key: .[0].key, value: (map(.value) | if all(type == "boolean") then any
                else map(numbers) | if length == 0 then null else add / length | r end end)})
            | map(select(.value != null)) | from_entries))),
-     tuning: [$l[] | select(.tuning | type == "string") | {t, tuning}]}'
+     tuning: [$l[] | select(.tuning | type == "string") | {t, tuning}]}} | kept'
 }
 
 # One session's readings, as one JSON line, from its output: a Claude stream-json (its first line Claude's init), or a
@@ -481,10 +502,10 @@ perf_buildprompts() { # <since> < card records
     | from_entries' <<<"$(perf_priced "$l")"
 }
 # conveyor.sh perf --range <range> --json: perf_json's object, with range, since (the UTC time the range starts at),
-# ai (perf_ai), pipeline (perf_pipe), trend (perf_trend of the ring <ring>), series (perf_series, in the trend's
-# steps), fixRoundsBySession (perf_fixrounds, left out when the range has no fix round that names its session) and
-# buildsByPrompt (perf_buildprompts, left out when the range has no build that names its Build prompt), each of the
-# time from since to now. The
+# ai (perf_ai), pipeline (perf_pipe), pressure and trend (perf_trend of the ring <ring>), series (perf_series, in
+# the trend's steps), fixRoundsBySession (perf_fixrounds, left out when the range has no fix round that names its
+# session) and buildsByPrompt (perf_buildprompts, left out when the range has no build that names its Build prompt).
+# Pressure can start before since. The other range readings cover the time from since to now. The
 # card records are recs()' (buildsByPrompt's also the retried lines, olds(): a stopped build's lines are moved there,
 # turnended(), lib/run.sh), the sample the loop's newest (stdb ask samples) when it is of the range, and the test slots
 # the pool's (slot_pool and slot_used, lib/slots.sh), null when it cannot be read.
@@ -505,6 +526,6 @@ perf_rangejson() { # <range> <ring>
   rm -rf "$d"
   # perf_json's object (its top can be over Linux's 128 KiB limit of one argument) goes to jq on stdin.
   jq -c --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" --argjson fx "${fx:-null}" --argjson bp "${bp:-null}" \
-    '. + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se} + (if $fx == null then {} else {fixRoundsBySession: $fx} end)
+    '. + $t + {range: $r, since: $s, ai: $ai, pipeline: $p, series: $se} + (if $fx == null then {} else {fixRoundsBySession: $fx} end)
       + (if $bp == null then {} else {buildsByPrompt: $bp} end)' <<<"$h"
 }

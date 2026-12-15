@@ -1233,6 +1233,11 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   no API time from any try is all `aiWait`), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
   worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the test runs' wait
   for a slot, and the other waits that a step line names, less the judge's).
+- `pressure.memory` appears when the host has used at least 90% of RAM and at least 0.25 GB of swap
+  for 10 minutes (`level` is `warning`) or an hour (`critical`). Conveyor checks the raw samples even before
+  the range starts. A gap over 180 seconds breaks the run. The latest sample must be at most 5 minutes old.
+  `since` gives the start in seconds since 1970 (UTC). `durationSec` and `samples` give the span and count of
+  the samples. `ramPct` and `swapGB` give the latest readings. This report does not change which cards run.
 - `trend` rolls up the samples of `perf.jsonl` in the range. `stepSec` is the length of a step: 1 minute for `5m`
   and `1h`, 15 minutes for `24h` and 1 hour for `7d`. `points` has one entry for each step with samples, the oldest
   first: `t` (the start of the step), `n` (its samples), and the mean of each reading of the samples. `thr` is true
