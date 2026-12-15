@@ -58,7 +58,7 @@ ISOTS='def ts: strings | capture("^(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9
 # assistant event whose model is not <synthetic>, the note of an API error no model answered); nothing when none reads.
 # The session's prompt cache was last written then, not when the CLI exited: its Stop hook may run long after.
 CLEND=$ISOTS'[inputs | fromjson? | objects | select(.type == "assistant" and .message.model? != "<synthetic>") | .timestamp | ts] | last | numbers | floor'
-claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>] [<tools: cltools() as the session started>]
+claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>] [<tools: cltools() as the session started>] [<effort>]
   local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mu='' end=$EPOCHSECONDS e
   case $2 in
     # A Claude session's tools and route as it started (<tools>, which session1() read before it started), for
@@ -103,7 +103,9 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
   [ -n "$old" ] || cxlastpurge "$1"
   [ -n "$id" ] \
     && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$end" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" --argjson tl "$tl" --argjson mu "${mu:-null}" \
-      '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl + (if $mu == null then {} else {mu: $mu} end)' >"$1.claudelast.new" 2>/dev/null \
+      --arg eff "${9:-}" '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl
+        + (if $ag == "claude" and $eff != "" then {effort: $eff} else {} end)
+        + (if $mu == null then {} else {mu: $mu} end)' >"$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast" "$1.claudelast.new" "$roll"; }
 }
 # The thread a Codex stream opens with (the thread_id of its first thread.started event): letters, digits and dashes,
@@ -274,13 +276,14 @@ warmdue() { # <worktree>
 # (SESSIONREAD: model, sec, tokens, usage, stats), with ok and pingedAt (when it ended: warmstop() records it once the
 # judge has run, and the Board draws the ping's bar to end there), go as one line to <worktree>.warm, for warmstop().
 # When it answered (a result that is no error, of that same session) and its last answer read the session's cache
-# (cache_read_input_tokens over 0), the record's end is now, its ctx that answer's context (CLCTX) and its mu the
+# (positive read covering the write and half the prior context), the record's end is now, its ctx that answer's context (CLCTX) and its mu the
 # session's totals with the ping's (when the ping's result gives them), so a fix after
 # the review resumes it (fixresume()). Fails, with ok false and its reason, when it did not: the record keeps its end
-# and ctx, and takes only that mu (when a result of the session gives it); an answer that read no cache found the
-# cache cold, so keepwarm() sends no more pings.
+# and ctx, and takes only that mu (when a result of the session gives it). A shared prefix can survive a cold rebuild.
 warmping() { # <worktree>
-  local id m a b pe f ok=false ctx o=$1.warm.out d mc pn rd why cb mu u='' rt
+  local id m a b pe f ok=false ctx o=$1.warm.out d mc pn rd why cb mu u='' rt eff prior
+  eff=$(jq -er 'if .effort == null then "" else .effort | strings end' "$1.claudelast") &&
+    prior=$(jq -e 'if .ctx == null then 0 else .ctx | numbers end' "$1.claudelast") || return 1
   id=$(jq -r .id "$1.claudelast" 2>/dev/null) && m=$(jq -r .model "$1.claudelast" 2>/dev/null) && a=$(jq -r '.account // ""' "$1.claudelast" 2>/dev/null) \
     && d=$(jq -er '.disallowed | strings | select(. != "")' "$1.claudelast" 2>/dev/null) && mc=$(jq -re '.mcp | if . == null then "" else objects | tojson end' "$1.claudelast" 2>/dev/null) \
     && pn=$(jq -re '.proxyNow | booleans | if . then "1" else "" end' "$1.claudelast" 2>/dev/null) || return 1
@@ -291,16 +294,20 @@ warmping() { # <worktree>
     why="the route has changed since the session ran: a ping on the new one would not keep its cache"
   else ( cd "$1" && PROXY_ROLE=builder PROXY_NOW=$pn proxyenv && acctrun "$a" || exit 1; claudedyn; s=(); ! j=$(jq -ce 'objects | .disableAllHooks = true | .permissions = ((.permissions // {}) | objects | {deny: (.deny // []), ask: (.ask // [])})' "$1.settings" 2>/dev/null) || s=(--settings "$j")
     sa=(); [ -z "$mc" ] || sa=(--mcp-config "$mc") # the Serena the session had (serenaargs(), lib/serena.sh: SERENA_A), from its record
+    [ -z "$eff" ] || sa+=(--effort "$eff")
     ! buildlean || { l=$(leansystem) || exit 1; sa+=(--tools "$LEANTOOLS" --system-prompt "$l"); } # the tools and system prompt of a card's Claude session with the rule Build prompt lean (lib/buildprompt.sh), as session1() starts each
     exec timeout --kill-after=5 "$WARMWAIT" claude -p --resume "$id" --max-turns 1 --model "$m" --permission-mode default --disallowedTools "$d" --setting-sources "" --strict-mcp-config "${sa[@]}" "${s[@]}" \
       --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" <<<"$WARMPROMPT" > "$o" 2>/dev/null 8>&- ); fi
   pe=$EPOCHSECONDS # the ping's end, before its output is read: that read may cross a second
   ! jq -Rne --arg id "$id" 'any(inputs | fromjson? | objects; .type == "result" and .is_error == false and .session_id == $id)' "$o" >/dev/null 2>&1 || ok=true
-  if [ "$ok" = true ]; then # an answer that read none of the session's cache wrote it again at full price: the cache had gone cold
+  if [ "$ok" = true ]; then
     u=$(jq -cRn "$CLUSE" "$o" 2>/dev/null) # its last answer's usage (CLUSE), for this check and the context below
     rd=$(jq -r '[(.cache_read_input_tokens | numbers), (.cache_creation_input_tokens | numbers)] | select(length == 2) | "\(.[0]) \(.[1])"' <<<"$u" 2>/dev/null)
     [[ $rd =~ ^[0-9]+\ [0-9]+$ ]] || { ok=false; why="the ping's answer has no cache read and cache write tokens"; }
-    [ "$ok" = false ] || [ "${rd%% *}" -gt 0 ] || { ok=false; why="the ping read none of the session's cache (cache write ${rd##* } tokens): the cache had gone cold"; }
+    if [ "$ok" = true ] && ! jq -en --argjson r "${rd%% *}" --argjson w "${rd##* }" --argjson c "$prior" '$r > 0 and $r >= $w and $r * 2 >= $c' >/dev/null; then
+      ok=false
+      why="the ping found a cold cache (read ${rd%% *}, write ${rd##* }, prior context $prior tokens)"
+    fi
   fi
   # clb: the session's totals before the ping (the record's mu), which its stats.byModel leaves out (sessionread.jq)
   cb=$(jq -c 'if (.mu | type) == "object" then {id, total: .mu} else null end' "$1.claudelast" 2>/dev/null) && [ -n "$cb" ] || cb=null

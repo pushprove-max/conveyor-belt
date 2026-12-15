@@ -962,7 +962,7 @@ date.
 | --- | --- | --- | --- |
 | `-p`, the prompt on stdin | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `claudereview()`, `judgecall()`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
 | `--model` | the same calls (`routecall()` only when a model is named) | 2.1.334 | 2026-12-02 |
-| `--effort` | `builder()`, `claudereview()`, `judgecall()`, `askmodel()`, `tarun()` | 2.1.334 | 2026-12-02 |
+| `--effort` | `builder()`, `claudereview()`, `judgecall()`, `askmodel()`, `tarun()`, `warmping()` when the session recorded an effort | 2.1.334 | 2026-12-02 |
 | `--permission-mode bypassPermissions` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the call ran a shell command with no prompt |
 | `--permission-mode acceptEdits` | `lib/testaction.sh`: `tarun()`, for a debugger | 2.1.334 | 2026-12-02: the call wrote a file with no prompt |
 | `--permission-mode default` | `lib/review.sh`: `reviewtools()`, for `claudereview()` and `judgecall()`; `lib/testaction.sh`: `tarun()`; `lib/control.sh`: `claudebare()`, for `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the help does not list `default`, but the calls with it ran |
