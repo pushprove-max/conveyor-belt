@@ -676,7 +676,7 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
     opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1 XDG_CONFIG_HOME=$1.ochome OPENCODE_DISABLE_CLAUDE_CODE=1; unset OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT OPENCODE_PERMISSION; a=(--standalone --archived); [ -z "${7:-}" ] || a+=(--session "$7") # the session it resumes (session1())
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "$(ocmodel "$3" "$4")" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
-    antigravity) agyrun "$1" "$2" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
+    antigravity) agyrun "$1" "$2${SERENA_SAY-}" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
     *) proxyenv && acctrun "$5" || exit 1; claudeargs "$1.settings"; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_ARGS: claudeargs(), lib/control.sh; the cap, above; BUILDLEAN: session1()
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
         "${CLAUDE_ARGS[@]}" "${SERENA_A[@]}" --output-format stream-json --verbose <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;

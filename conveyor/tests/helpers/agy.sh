@@ -1,6 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of antigravity-opt.test.sh and antigravity.test.sh (agyruns() of healsengine39.test.sh too), kept apart so that the case files stay under their size limit.
 
+# Check the MCP calls in both session modes through the real guard in one Node process.
+agymcpcheck() {
+  local d=$1 i=0 at ro p want got
+  node --input-type=module -e 'import { readFileSync } from "node:fs"
+const { ismcp } = await import(process.argv[1])
+const { decide } = await import(process.argv[2])
+for (const l of readFileSync(0, "utf8").split("\n").filter(Boolean)) {
+  const [at, ro, p] = l.split("\t"), c = JSON.parse(p)
+  if (!ismcp(c.tool)) { console.log("not mcp"); continue }
+  const a = decide(ro === "1" ? "--readonly" : at + ".settings", at, () => JSON.stringify({toolCall: {name: c.tool, args: c.args}}))
+  console.log(a.decision === "auto_approve" ? "ok" : a.reason)
+}' "$SRC/agy/mcp.mjs" "$SRC/agy/guard.mjs" < "$d/calls" > "$d/answers" 2>&1 || fail "the guard failed: $(cat "$d/answers")"
+  [ "$(wc -l < "$d/answers")" = "$(wc -l < "$d/calls")" ] || fail "the guard's MCP decision gave $(wc -l < "$d/answers") answers to $(wc -l < "$d/calls") calls: $(cat "$d/answers")"
+  while IFS=$'\t' read -r at ro p want; do
+    i=$((i + 1)); got=$(sed -n "${i}p" "$d/answers")
+    if [[ $want == @(ok|not mcp) ]]; then [ "$got" = "$want" ]; else [[ $got == *"$want"* && $got != ok ]]; fi \
+      || fail "the guard's MCP decision, given $p in $at (read-only: $ro): not \"$want\": $got"
+  done < "$d/calls"
+}
+
 # A stub `agy` on PATH ($STUB): `agy models` lists two models, as agy does (a slug, then its name); `agy conversations
 # clean <id>` (tidy() after a card lands, agypurge() in lib/claudelast.sh) does nothing, so it does not write over the
 # session's files that the cases read; any other call

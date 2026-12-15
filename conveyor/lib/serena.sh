@@ -18,8 +18,8 @@ shell). Use grep for strings, comments and config. \
 When Serena finds nothing, check with grep before you decide the code is not there."
 SERENAMISS='Serena rule on, but serena is not installed'
 # Serena's tools a session may call: its search tools. Every other one writes, runs a command or changes Serena
-# itself (SERENAWRITE, the ones Serena 2.1 has), which the card's hooks would not see: a Codex session of any role,
-# and a Claude or Antigravity review or judge, is given SERENAREAD alone (agy/mcp.mjs reads it from the file serenaagy()
+# itself (SERENAWRITE, the ones Serena 2.1 has), which the card's hooks would not see: a Codex or Antigravity session
+# and a Claude review or judge get SERENAREAD alone (agy/mcp.mjs reads it from the file serenaagy()
 # writes), and a Claude build, fix or testfix session (bypass mode, where only a refusal holds) is refused SERENAWRITE.
 # The Codex guard hook (codex/guard.mjs) reads this one line as it is: keep it one line of names.
 SERENAREAD=(find_symbol find_referencing_symbols get_symbols_overview)
@@ -64,9 +64,7 @@ excludeadd() { # <worktree> <pattern>
   local x; x=$(git -C "$1" rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "${x%/*}" \
     && { grep -qxF -- "$2" "$x" 2>/dev/null || { { [ ! -s "$x" ] || [ -z "$(tail -c 1 "$x")" ] || echo >> "$x"; } && printf '%s\n' "$2" >> "$x"; }; }
 }
-# The session's Serena, when the rule names <role> and the agent is Claude or Codex, or Antigravity for a review or
-# judge (an OpenCode session gets none, nor does an Antigravity build, fix or testfix session, whose
-# guard hook, agy/guard.mjs, refuses every MCP tool): SERENA_A,
+# The session's Serena, when the rule names <role> and the agent is Claude, Codex or Antigravity: SERENA_A,
 # the arguments that start it, and SERENA_SAY, the line its prompt gets (SERENATIP); SERENA_NO,
 # the tools a Claude build, fix or testfix session is refused (",mcp__serena__<tool>", added to its --disallowedTools);
 # all empty when it gets none. A Claude session gets <worktree>.mcp.json, the one server serena, by --mcp-config, beside
@@ -82,7 +80,7 @@ serenaargs() { # <worktree> <role> <agent>
   local p a h i o='' t=()
   SERENA_A=() SERENA_SAY='' SERENA_NO=''; rm -f "$1.mcp.json"
   [ "$3" != antigravity ] || serenaagyoff "$1"
-  [ -n "$2" ] && [ "$3" != opencode ] && { [ "$3" != antigravity ] || [[ $2 == @(review|judge) ]]; } && [[ ,$(serenarule), == *",$2,"* ]] || return 0
+  [ -n "$2" ] && [ "$3" != opencode ] && [[ ,$(serenarule), == *",$2,"* ]] || return 0
   p=$(type -P serena) || { echo "conveyor: card ${1##*/}: $SERENAMISS: its $2 session starts without it" >&2; return 0; }
   serenaexclude "$1" || { echo "conveyor: card ${1##*/}: .serena/ could not be added to git's exclude file, so Serena's project files would join the change: its $2 session starts without Serena" >&2; return 0; }
   # --agent-interface tools only for a Serena whose start-mcp-server lists it (read within 10 seconds): Serena 1.x has
@@ -110,10 +108,10 @@ serenaargs() { # <worktree> <role> <agent>
 # The ENABLE_TOOL_SEARCH the Claude session about to start gets on its route now (proxyroute(), as cltools() reads it in
 # the same shell): the proxy's (proxytoolsearch(), lib/control.sh) on the proxy route, else none.
 serenatoolsearch() { local r; proxypack; r=$(proxyroute) && [ "$r" = proxy ] || return 0; proxytoolsearch "$(claudeproxy)"; }
-# An Antigravity review's or judge's Serena (serenaargs()): <worktree>/.agents/mcp_config.json, the workspace MCP file
+# An Antigravity session's Serena (serenaargs()): <worktree>/.agents/mcp_config.json, the workspace MCP file
 # agy reads, with the one server serena, started by <serena> <its arguments>, and its tools SERENAREAD alone
 # (enabledTools). The same bytes go to <worktree>.mcp.json, beside the worktree, where no session can write: the
-# read-only guard hook (agy/guard.mjs --readonly, agy/mcp.mjs) lets through only an MCP call of a tool that file names,
+# guard hook (agy/guard.mjs, agy/mcp.mjs) lets through only an MCP call of a tool that file names,
 # and only while the file agy reads is the same. git's exclude file names /.agents/mcp_config.json once, and the file
 # is written only when git then ignores it, so it never joins a change. Serena follows symbolic links, and the guard
 # cannot see which files a search reads, so the file is written only when no symbolic link git sees in the worktree
