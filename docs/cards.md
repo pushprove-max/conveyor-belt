@@ -382,6 +382,10 @@ at git in that checkout.
 Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
 no `git`. Each guard of `.conveyor/hooks.json` always runs.
 
+To require a named profile for AWS CLI commands, set `guards.awsProfileFence` to `true` in
+`.conveyor/project.json`. For example, use `aws --profile dev sts get-caller-identity` or set
+`AWS_PROFILE`. Conveyor skips this check by default.
+
 The Edit and Write guard `plan-before-edit.sh` is on in the build session of a medium or large card, of a card whose
 issue names a path in `pipelineFiles`, and of a retried card. The size is that of the groups in
 [Pick settings](configuration.md#pick-settings), also when that rule is Off. Conveyor gives such a session

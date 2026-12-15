@@ -158,10 +158,10 @@ Instead: say in your report that serena is missing, and leave the marker alone."
   exit 2 ;;
 esac
 
+GUARD_ROOT=${CLAUDE_PROJECT_DIR:-}
+[ -n "$GUARD_ROOT" ] || GUARD_ROOT=$(guard_git rev-parse --show-toplevel) || GUARD_ROOT=.
 heap_block() {
-  local root=${CLAUDE_PROJECT_DIR:-}
-  [ -n "$root" ] || root=$(guard_git rev-parse --show-toplevel) || root=.
-  if [ -f "$root/.claude/rules/tests.md" ]; then
+  if [ -f "$GUARD_ROOT/.claude/rules/tests.md" ]; then
     echo "BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.
 Instead: npm run test:unit (or npm run test:guards, or npm run test:files -- <file>)." >&2
   else
@@ -1359,9 +1359,7 @@ seg_head() { # $1 = segment index; sets WORDS to the command and its arguments
   load_words "${SEG_TEXT[$1]}"; strip_prefix
 }
 
-# Every seat: an aws call must name its profile. A call with no profile resolves to the default keys, which may be an
-# account no agent may touch, so the guard refuses it early. The fence (G18, plan Data design
-# "aws profile fence"): only the call's own --profile, its own `[env] AWS_PROFILE=x` prefix, or a run of literal
+# With guards.awsProfileFence, only the call's own --profile, its own `[env] AWS_PROFILE=x` prefix, or a run of literal
 # assignments before it that parses in full vouches; any other text before the call leaves only the first two, not
 # even the hook's own AWS_PROFILE. SEG_TEXT has the command's aliases substituted
 # in, so a `P=--profile=x` that never ran would read as the call's own words: this check reads the raw segments.
@@ -1390,16 +1388,26 @@ aws_last() { # $1 = NAME; LAST_VAL (unquoted) and LAST_EXP of its last assignmen
   done
   return 1
 }
-# search_text lifts each `$(...)` and backtick body out as segments of its own, so an aws call inside one is checked.
+AWS_PACK="$GUARD_ROOT/.conveyor/project.json"
+AWS_FENCE=false
+if [ -e "$AWS_PACK" ]; then
+  AWS_FENCE=$(jq -s '
+    if length != 1 or (.[0] | type != "object") then error("expected one project object")
+    else .[0] | if has("guards") then .guards else {} end
+    | if type != "object" then error("expected guards object")
+      elif has("awsProfileFence") | not then false
+      elif .awsProfileFence | type == "boolean" then .awsProfileFence
+      else error("set guards.awsProfileFence to true or false") end end' "$AWS_PACK") || exit 2
+fi
+# An unreadable env prefix can hide a code write even with the AWS fence off.
 mapfile -d '' -t AWS_SEGS < <(split_search_segments "$SEARCH_CMD" '\0')
 for AWS_SEG in "${AWS_SEGS[@]}"; do
   AWS_SEG=${AWS_SEG:1}
   load_words "$AWS_SEG"; AWS_HEAD=("${WORDS[@]}"); strip_prefix; set -- "${WORDS[@]}"
   [ -z "$STRIP_OPT" ] || env_opt_refuse "$STRIP_OPT"
-  # An env -S text the guard cannot split as GNU env does can hide an aws call, so it is refused.
   [ -z "$STRIP_BAD" ] || { echo "BLOCKED: the guard cannot read the env -S text \`$STRIP_BAD\` as GNU env splits it (a \`\$\`, a backtick, a quote or a \`\\\` in a word, an unknown \`\\\` escape or an open quote), so it cannot see the command it runs.
 Instead: write the command's words after env without -S." >&2; exit 2; }
-  [ "${1-}" ] && [ "${1##*/}" = aws ] || continue
+  [ "$AWS_FENCE" = true ] && [ "${1-}" ] && [ "${1##*/}" = aws ] || continue
   shift
   case "${1-}" in --version|help) continue ;; esac
   # The sequence is read only when this call's text occurs once in the command, so the text before it is placed.
@@ -1464,9 +1472,8 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
       [ -n "${AWS_PROFILE-}" ] && continue
     fi
   fi
-  echo "BLOCKED: this aws command names no profile, so it would run on the default keys, which may be an account no agent may touch. Name the account you mean.
-Instead: add --profile <the profile the task names>." >&2
-  echo "Try: aws --profile dev sts get-caller-identity" >&2; exit 2
+  echo "BLOCKED: this project requires a named AWS profile.
+Instead: add --profile <name> to the aws command or set AWS_PROFILE." >&2; exit 2
 done
 
 # A card's build or fix session (CONVEYOR_CARD, conveyor/lib/session.sh builder()) runs no whole test suite: the
