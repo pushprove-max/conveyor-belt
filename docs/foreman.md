@@ -197,6 +197,7 @@ it 60 seconds to confirm receipt before it alerts you.
 You can [turn off desktop notifications](../conveyor/README.md#foreman) before you start the Foreman.
 
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.
+Claude Code subagents skip this step.
 When a live session holds it, the new session asks you whether to take it over (`conveyor/README.md`, Foreman).
 The session that takes the role says so in one line: `This session is now the Foreman: …`. When the host file gives
 the Foreman a name in `foreman.name`, the line shows it in brackets: `This session is now the Foreman (Ada): …`.
