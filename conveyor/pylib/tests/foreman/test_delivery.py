@@ -67,8 +67,6 @@ class Delivery(Base):
             self.assertFalse(start.running(sid))
 
     def interactive_engine(self):
-        for key in ("ORCA_CLI_COMMAND", "ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE"):
-            os.environ.pop(key, None)
         os.environ.update(HOME=self.t, CLAUDE_CONFIG_DIR=self.t, CONVEYOR_FOREMAN_DIR=common.FD,
                           CLAUDE_PLUGIN_OPTION_boardAutoOpen="false")
         for key in ("CONVEYOR_FOREMAN_SESSION_PID", "CONVEYOR_CARD", "CONVEYOR_LANE"):
@@ -149,24 +147,19 @@ class Delivery(Base):
         self.assertEqual(hook("drain").stdout, wake.stderr)
         self.assertFalse(Path(queued.stdout.strip()).exists())
 
-    def relay(self, chat, fail=False, codex=False):
+    def relay(self, fail=False):
         self.interactive_engine()
         self.assertTrue(common.pending_put("wake up\n"))
         Path(common.MARK).write_text("ses_one\n")
-        name = "orca-relay" if chat is not None else "codex-relay"
+        name = "codex-relay"
         relay = Path(common.FD, name + ".pid")
         relay.write_text(f"{os.getpid()} ses_one {os.getpid()}\n")
-        bridge = Path(common.FHERE).parents[1] / "hooks" / ("codex-hook.sh" if codex else "opencode-hook.sh")
+        bridge = Path(common.FHERE).parents[1] / "hooks/codex-hook.sh"
         payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN, "session_pid": os.getpid(),
                               "stop_hook_active": False})
-        cli = Path(self.t, "send")
+        cli = Path(self.t, "codex")
         cli.write_text("""#!/bin/bash
 printf '%s\\n' "$@" >> "$HOME/calls"
-if [ "$1" = agent ]; then
-  echo "${ORCA_AGENT_SESSION_ID+x}${ORCA_AGENT_SESSION_SPAWN_TOKEN+x}${ORCA_STRUCTURED_SESSION+x}" >> "$HOME/env"
-else
-  echo "${ORCA_TERMINAL_HANDLE+x}" >> "$HOME/env"
-fi
 exit "$RESULT"
 """)
         cli.chmod(0o755)
@@ -192,13 +185,9 @@ else
 fi
 """)
         clock.chmod(0o755)
-        os.environ.update(CONVEYOR_CODEX_CMD=str(cli), RELAY=name, RESULT=str(int(fail)),
+        os.environ.pop("CONVEYOR_CODEX_CMD", None)
+        os.environ.update(RELAY=name, RESULT=str(int(fail)),
                           PATH=self.t + os.pathsep + os.environ["PATH"])
-        if chat is not None:
-            os.environ.update(ORCA_CLI_COMMAND=str(cli), ORCA_TERMINAL_HANDLE="term")
-        if chat:
-            os.environ.update(ORCA_AGENT_SESSION_ID="chat", ORCA_AGENT_SESSION_SPAWN_TOKEN="token",
-                              ORCA_STRUCTURED_SESSION="1")
         done = Path(self.t, "done")
         os.mkfifo(done)
         if fail:
@@ -211,9 +200,9 @@ fi
         self.addCleanup(os.close, fd)
         # Only a separate hook proves the relay releases the chat's pipes and survives repeated checks.
         for _ in range(2):
-            out = subprocess.check_output(["bash", bridge, "PostToolUse" if codex else "check"],
+            out = subprocess.check_output(["bash", bridge, "PostToolUse"],
                                           input=payload, text=True, timeout=10)
-            self.assertEqual(out, "{}\n" if codex else "")
+            self.assertEqual(out, "{}\n")
         self.assertTrue(select.select([fd], [], [], 15)[0])
         # A takeover before restart must not replay a delivered wake or duplicate a requeue.
         delivery.transfer()
@@ -221,12 +210,11 @@ fi
         pid, sid, parent = relay.read_text().split()
         self.assertNotEqual(pid, parent)
         self.assertEqual((sid, parent), ("ses_one", str(os.getpid())))
-        self.assertEqual(Path(self.t, "env").read_text(), "\n" * (3 if fail else 1))
         self.assertEqual(Path(self.t, "delays").read_text().split(), ["5", "5", "2", "2"] if fail else ["2"])
         if fail:
             wake, = self.pending.glob(name + "-*.wake")
             self.assertEqual(wake.read_text(), "wake up\n")
-            out = subprocess.check_output(["bash", bridge, "Stop" if codex else "prompt"],
+            out = subprocess.check_output(["bash", bridge, "Stop"],
                                           input=payload, text=True, timeout=10)
             self.assertEqual(out.count("wake up"), 1)
             self.assertFalse(wake.exists())
@@ -271,32 +259,15 @@ sleep() {
                                 NEW=new.name, MISSING="c" * 40))
         self.assertEqual(Path(self.t, "calls").read_text().splitlines(), [old.name, new.name, new.name])
 
-    def test_orca_chat(self):
-        """Chat takes precedence over a terminal handle and repeated hooks send only once."""
-        self.assertEqual(self.relay(True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"])
-
-    def test_orca_terminal(self):
-        """A terminal without a chat ID must receive the wake without another prompt."""
-        self.assertEqual(self.relay(False), ["orchestration", "send", "--to", "term", "--subject",
-                                           "Conveyor wake", "--body", "wake up", "--json"])
-
-    def test_orca_requeue(self):
-        """A dead chat must leave the wake for the next prompt instead of retrying forever."""
-        self.assertEqual(self.relay(True, fail=True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"] * 3)
-
     def test_codex_queue(self):
         """Repeated hooks must resume the idle thread once without waiting for a prompt."""
-        self.assertEqual(self.relay(None, codex=True),
+        self.assertEqual(self.relay(),
                          ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"])
 
     def test_codex_requeue(self):
         """Three failed sends must leave one wake for the hook and pause further sends."""
-        self.assertEqual(self.relay(None, fail=True, codex=True),
+        self.assertEqual(self.relay(fail=True),
                          ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"] * 3)
-
-    def test_codex_orca(self):
-        """An available Codex binary must not take a wake from Orca."""
-        self.assertEqual(self.relay(True, codex=True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"])
 
     def test_interactive_codex(self):
         """Codex lost claims, filing refusals and held wakes without a synchronous bridge."""
@@ -347,31 +318,6 @@ sleep() {
         self.addCleanup(os.close, fd)
         os.environ["CONVEYOR_FOREMAN_WATCHERS"] = 'echo "$$ $CONVEYOR_FOREMAN_SESSION_PID" > "$HOME/ready"; exec sleep 120'
         return launcher, worker, fd
-
-    def test_orca_provider_recycle(self):
-        """Orca killed detached processes by tree token and the waiter followed the recycled provider."""
-        launcher, worker, fd = self.agy_worker()
-        provider = Path(self.t, "orca-provider-exec")
-        shutil.copy("/bin/sh", provider)
-        os.environ.update(ORCA_PROVIDER_TREE="tok", ORCA_AGENT_SESSION_ID="s1", ORCA_CLI_COMMAND="/bin/true")
-        # Only real parents exercise the hook's PID walk and the environment inherited across exec.
-        subprocess.run([provider, "-c", '"$@"; exit $?', "provider",
-                        worker, "-c", '"$0" PostToolUse; exit $?', launcher],
-                       input=json.dumps({"conversationId": "s1", "cwd": common.CONVEYOR_MAIN}),
-                       cwd=self.t, text=True, timeout=10, check=True)
-        folder = Path(common.FD)
-        ready = select.select([fd], [], [], 5)[0]
-        self.assertFalse((folder / "orca-relay.pid").exists())
-        self.assertTrue(ready)
-        watcher, host = os.read(fd, 128).decode().split()
-        waiter, _, parent, sid = (folder / "waiter.pid").read_text().splitlines()[0].split()
-        self.assertEqual((parent, sid), (host, "s1"))
-        for child in (waiter, watcher):
-            args = common._out(["ps", "eww", "-p", child, "-o", "command="])
-            self.assertTrue("ORCA_AGENT_SESSION_ID=s1" in args, child)
-            self.assertFalse("ORCA_PROVIDER_TREE=" in args, child)
-        Path(common.MARK).write_text("s2\n")
-        self.assertTrue(common_claim._free(common.FD + "/waiter.lock", 5))
 
     def test_antigravity_worker_restart(self):
         """An idle agy restart killed the waiter and its watchers before the next prompt."""

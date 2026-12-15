@@ -116,7 +116,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**The Foreman.** An interactive Foreman watches the belt in Claude Code, Codex, OpenCode or Antigravity, both inside and outside Orca. It wakes on blocked cards, approvals and push errors, sends desktop notifications when a wake waits, and acts under your rules. You can also run a terminal Foreman with `conveyor.sh foreman --cli <name>`.
+**The Foreman.** An interactive Foreman watches the belt in Claude Code, Codex, OpenCode or Antigravity. It wakes on blocked cards, approvals and push errors, sends desktop notifications when a wake waits, and acts under your rules. You can also run a terminal Foreman with `conveyor.sh foreman --cli <name>`.
 
 [Docs](docs/foreman.md#status-and-wakes)
 
@@ -480,7 +480,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 
 [The Board](docs/board.md) · [/pulse](docs/units.md) · [Foreman](docs/foreman.md) · [Lanes](docs/lanes.md) · [Releases](docs/releases.md) · [Benchmarks](docs/benchmarks.md)
 
-- **Foreman.** Interactive hooks and plugins run one Foreman per project across Claude Code, Codex, OpenCode and Antigravity. Wakes deliver inside and outside Orca with desktop alerts, `/conveyor-belt:away`, `/conveyor-belt:auto` and standing approvals.
+- **Foreman.** Interactive hooks and plugins run one Foreman per project across Claude Code, Codex, OpenCode and Antigravity. You can use desktop alerts, `/conveyor-belt:away`, `/conveyor-belt:auto` and standing approvals.
 - **The Board.** A local HTTPS app streams live updates for local or SSH projects to nine destinations: Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. Telemetry shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
 - **Plan workspace.** Manage saved plans, paste or drop screenshots, or load a GitHub issue to refine. Compare visual decisions in sandboxed previews, revise drafts in inline Modify Plan chat, run the slide-over Review Drawer and file 1 to 40 held issues.
 - **Needs You Command Deck and Autopilot.** Triage blocked cards, questions, pushes, dependencies and held intake across five tabs. Run Safe Recommended batches, use `Custom…` or `Always do this`, and open the slide-over Autopilot Log & Rulings drawer.

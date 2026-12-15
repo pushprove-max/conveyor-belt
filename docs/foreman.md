@@ -140,8 +140,8 @@ If you set `CODEX_HOME`, setup uses that folder instead. It keeps your other hoo
 In a project with an installed engine, the hooks give Codex the Foreman instructions, start the waiter
 and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
 `codex exec`, other headless runs and subagents skip the startup instructions and leave the Foreman in place.
-Outside Orca, Conveyor runs `codex queue --resume` to wake an idle Codex thread.
-Before each wait, the Codex and Orca relays check which version the project uses.
+Conveyor runs `codex queue --resume` to wake an idle Codex thread.
+Before each wait, the Codex relay checks which version the project uses.
 If that version is installed, the relay uses its waiter. Otherwise it keeps the current waiter.
 If three attempts fail, Conveyor saves the wake for your next prompt and pauses sends until you receive it.
 If Conveyor cannot run `codex`, you receive wakes at the end of a turn or on your next prompt.
@@ -179,12 +179,6 @@ notification on macOS or on Linux with `notify-send`. It shows only the number o
 Conveyor alerts you once for each set of waiting wakes. If the chat is listening, Conveyor gives
 it 60 seconds to confirm receipt before it alerts you.
 You can [turn off desktop notifications](../conveyor/README.md#foreman) before you start the Foreman.
-
-In Orca, Conveyor can send wakes to an idle Codex or OpenCode session.
-You can keep typing while the waiter runs in the background. If `ORCA_CLI_COMMAND` points to an
-executable, Conveyor sends wakes to the chat in `ORCA_AGENT_SESSION_ID` or, if that is empty,
-to the terminal in `ORCA_TERMINAL_HANDLE`. If all three attempts fail, Conveyor queues the wake
-for your next prompt and pauses Orca sends until the wake leaves the queue.
 
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.
 When a live session holds it, the new session asks you whether to take it over (`conveyor/README.md`, Foreman).

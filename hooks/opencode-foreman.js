@@ -1,21 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import childProcess from 'node:child_process'
-import { accessSync, constants, existsSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import timers from 'node:timers/promises'
 
 export default { id: 'conveyor-foreman', setup }
-
-function inOrca({ ORCA_CLI_COMMAND: cli, ORCA_AGENT_SESSION_ID, ORCA_TERMINAL_HANDLE }) {
-  if (!cli || !(ORCA_AGENT_SESSION_ID || ORCA_TERMINAL_HANDLE)) return false
-  try {
-    accessSync(cli, constants.X_OK)
-    return statSync(cli).isFile()
-  } catch {
-    return false
-  }
-}
 
 async function setup(ctx) {
   if (!ctx.session?.hook || !ctx.event?.subscribe) return
@@ -24,7 +14,6 @@ async function setup(ctx) {
   const cwd = ctx.location?.directory || ctx.directory || process.cwd()
   const queued = new Map()
   const waiters = new Map()
-  const native = !inOrca(process.env)
 
   function exec(action, session_id, fields, waiter) {
     return new Promise(resolve => {
@@ -38,7 +27,7 @@ async function setup(ctx) {
   }
 
   async function run(action, id, prompt) {
-    if (native && !ctx.signal?.aborted && !waiters.has(id)) {
+    if (!ctx.signal?.aborted && !waiters.has(id)) {
       waiters.set(id, { controller: new AbortController() })
     }
     const waiter = waiters.get(id)

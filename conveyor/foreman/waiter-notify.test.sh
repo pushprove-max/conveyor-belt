@@ -58,17 +58,15 @@ run_session() {
 # Each push waiter must inherit the opt-out so its held successor cannot duplicate a push.
 export WATCH='echo "${CONVEYOR_NO_NOTIFY:-}" > relay-env
 kill "$CONVEYOR_FOREMAN_SESSION_PID"'
-for relay in orca codex; do
-  run_session "$here/../../hooks/$relay-relay.sh" s1
-  [ "$(<relay-env)" = 1 ]
-  rm relay-env
-done
+run_session "$here/../../hooks/codex-relay.sh" s1
+[ "$(<relay-env)" = 1 ]
+rm relay-env
 git init -q
 mkdir .conveyor
 echo '{}' > .conveyor/project.json
 run_session "$here/../../hooks/opencode-hook.sh" wait <<<'{"cwd":".","session_id":"s1"}'
 [ "$(<relay-env)" = 1 ]
-echo 'ok Orca, Codex and OpenCode push relays disable desktop notifications'
+echo 'ok Codex and OpenCode push relays disable desktop notifications'
 
 # A stale relay's first poll could erase wake keys recorded by the newer install.
 old=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

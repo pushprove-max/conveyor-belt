@@ -8,14 +8,7 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import plugin from './opencode-foreman.js'
 
-function orca(t, cli) {
-  const env = process.env
-  process.env = { ...env, ORCA_CLI_COMMAND: cli, ORCA_AGENT_SESSION_ID: 'chat' }
-  t.after(() => { process.env = env })
-}
-
-test('Orca gets startup, checks and pending wakes without a competing OpenCode wait', async t => {
-  orca(t, process.execPath)
+test('startup, checks and pending wakes share one OpenCode wait', async t => {
   const calls = [], hooks = {}, prompts = []
   const sessionID = 'ses_one'
   const session = {
@@ -27,6 +20,7 @@ test('Orca gets startup, checks and pending wakes without a competing OpenCode w
       on() {},
       end(input) {
         calls.push({ path, action, options, ...JSON.parse(input) })
+        if (action === 'wait') return
         done(null, { start: 'instructions', prompt: 'claim', drain: 'wake', check: '' }[action])
       },
     },
@@ -61,11 +55,13 @@ test('Orca gets startup, checks and pending wakes without a competing OpenCode w
   }
   await plugin.setup({ location: { directory: '/project' }, session, event: { subscribe } })
   await finished.promise
-  assert.deepEqual(calls.map(c => c.action), ['start', 'prompt', 'check', 'check', 'check', 'check', 'drain', 'drain'])
-  assert.equal(calls[1].prompt, 'take on foreman role')
+  const hooksCalled = calls.filter(c => c.action !== 'wait')
+  assert.equal(calls.length - hooksCalled.length, 1)
+  assert.deepEqual(hooksCalled.map(c => c.action), ['start', 'prompt', 'check', 'check', 'check', 'check', 'drain', 'drain'])
+  assert.equal(hooksCalled[1].prompt, 'take on foreman role')
   for (const call of calls) {
     assert.match(call.path, /\/conveyor\/opencode-hook\.sh$/)
-    assert.equal(call.options.timeout, 15000)
+    assert.equal(call.options.timeout, call.action === 'wait' ? undefined : 15000)
     assert.equal(call.cwd, '/project')
     assert.equal(call.session_pid, process.pid)
     assert.equal(call.session_id, sessionID)
@@ -73,7 +69,6 @@ test('Orca gets startup, checks and pending wakes without a competing OpenCode w
 })
 
 async function nativeSession(t, prompt, pending = '') {
-  orca(t, '/missing/orca')
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const children = [], actions = []
   t.mock.method(childProcess, 'execFile', (_, [action], options, done) => {

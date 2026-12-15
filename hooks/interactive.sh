@@ -21,17 +21,11 @@ same_process_holder() {
 
 check() (
   local pid owner parent relay script CODEX_BIN
-  if [ "${CONVEYOR_INTERACTIVE_CLI:-}" != agy ] && foreman "$sid"; then
-    if [ -f "${ORCA_CLI_COMMAND:-}" ] && [ -x "$ORCA_CLI_COMMAND" ] &&
-      [ -n "${ORCA_AGENT_SESSION_ID:-}${ORCA_TERMINAL_HANDLE:-}" ]; then
-      script=$here/../../hooks/orca-relay.sh
-    elif [ "${CONVEYOR_INTERACTIVE_CLI:-}" = codex ] &&
-      CODEX_BIN=${CONVEYOR_CODEX_CMD:-$(command -v codex)} && [ -f "$CODEX_BIN" ] && [ -x "$CODEX_BIN" ]; then
-      export CODEX_BIN
-      script=$here/../../hooks/codex-relay.sh
-    fi
-  fi
-  if [ -z "${script:-}" ]; then
+  if [ "${CONVEYOR_INTERACTIVE_CLI:-}" = codex ] && foreman "$sid" &&
+    CODEX_BIN=${CONVEYOR_CODEX_CMD:-$(command -v codex)} && [ -f "$CODEX_BIN" ] && [ -x "$CODEX_BIN" ]; then
+    export CODEX_BIN
+    script=$here/../../hooks/codex-relay.sh
+  else
     bash "$here/waiter.sh" --check <<<"$hook" >/dev/null 2>&1
     return
   fi
@@ -46,7 +40,6 @@ check() (
     [[ $(ps -ww -o args= -p "$pid" 2>/dev/null) == *"/hooks/$relay "* ]]; then return 0; fi
   # The relay inherits claim.lock until its PID is visible to the next hook.
   trap - EXIT
-  unset ORCA_PROVIDER_TREE
   p_execsid bash "$script" "$sid" </dev/null >/dev/null 2>&1 &
 )
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }

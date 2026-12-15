@@ -50,7 +50,7 @@ HOOKS+=(bash-write-rules file-size-cop literal-secret-warning new-test-file-guar
 # (PLUGIN, below), with its tests; the plugin's manifest, whose file fields Claude Code reads.
 ENTRY+=(shim.sh hooks/hooks.json .claude-plugin/plugin.json)
 ENTRY+=(hooks/agy-hook.sh hooks/codex-hook.sh hooks/interactive.sh)
-ENTRY+=(hooks/relay.sh hooks/orca-relay.sh hooks/codex-relay.sh)
+ENTRY+=(hooks/relay.sh hooks/codex-relay.sh)
 ENTRY+=(hooks/opencode-hook.sh hooks/opencode-foreman.js)
 # The /units pane: its FETCH (a table, below) names the fetch it runs, which the engine's Board cases run from the
 # install too.

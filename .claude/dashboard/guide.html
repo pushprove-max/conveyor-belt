@@ -863,8 +863,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <h3>Idle wake delivery and desktop notifications</h3>
     <ul>
-      <li><strong>In Orca:</strong> when <code>ORCA_CLI_COMMAND</code> points to an executable, Conveyor delivers wakes to an idle Codex, OpenCode or Antigravity session through <code>ORCA_AGENT_SESSION_ID</code> (or <code>ORCA_TERMINAL_HANDLE</code> when the session ID is empty). If three attempts fail, Conveyor queues the wake for your next prompt and pauses Orca sends until the wake is delivered.</li>
-      <li><strong>Outside Orca:</strong> Conveyor wakes an idle Codex thread with <code>codex queue --resume</code>, an idle OpenCode session through its plugin listener, and an idle Antigravity session with <code>agy --conversation &lt;id&gt; --print</code>. While a turn or picker is active, or after three failed sends, the wake waits for the turn to end or for your next prompt.</li>
+      <li><strong>Idle sessions:</strong> Conveyor wakes a Codex thread with <code>codex queue --resume</code>. The OpenCode plugin listens for wakes and sends them to the session. Antigravity runs <code>conveyor.sh foreman wait --session &lt;id&gt;</code> in the background.</li>
       <li><strong>Desktop notifications:</strong> whenever the background waiter queues a wake for your next prompt, Conveyor shows a desktop notification on macOS or on Linux with <code>notify-send</code>. It displays up to 160 characters of the first non-empty line of the newest wake, at most once a minute. You can turn off desktop notifications before starting the Foreman.</li>
     </ul>
 
