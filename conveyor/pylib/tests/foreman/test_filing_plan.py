@@ -12,7 +12,7 @@ import unittest
 from contextlib import redirect_stderr
 from unittest import mock
 
-from pylib.foreman import common_filing, filing_plan
+from pylib.foreman import actions, common_filing, filing_plan
 
 AFTER = 0  # the plan was opened before every row below
 
@@ -93,6 +93,20 @@ class Yes(unittest.TestCase):
 # stand-in for filing_plan._session (the transcript's path), so no Claude Code process or folder of the host is read; the
 # hook's own transcript runs are in conveyor/foreman/filing-hook.test.sh. Each case runs in a folder of its own.
 BODY = "Benefit: the plan lands.\n## Cause\nThe item.\n## Done when\n- It lands."
+
+
+class Terminal(unittest.TestCase):
+    def test_reading_a_plan_does_not_block_card_or_new_parts(self):
+        with tempfile.TemporaryDirectory() as main:
+            with open(os.path.join(main, "plan.md"), "w") as plan:
+                plan.write(BODY + "\n" + BODY)
+            history = mock.Mock()
+            history.evidence.return_value = [({"kind": "read"}, {"root": "project", "path": "plan.md", "utc": 1})]
+            for verb, args in (("card", ["Title", BODY]), ("parts", [1, "--new", "One", BODY, "Two", BODY])):
+                with self.subTest(verb=verb):
+                    act = {"project": "project", "verb": verb, "args": args}
+                    proposal = {"main": main, "act": act}
+                    self.assertIsNone(filing_plan.terminal(history, proposal, actions.arguments(verb, args), None))
 
 
 class MockupLeft(unittest.TestCase):
@@ -225,20 +239,12 @@ class MockupLeft(unittest.TestCase):
         self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)))
 
     def test_search_pattern_is_no_opened_file(self):
-        # Bug caught: a grep or rg pattern that looks like a file name was taken as a file opened, so searching a page
-        # for `big.html` asked for --mockup, and searching for `plan.md` gated feature issues on a plan never opened.
+        # Searching for the text big.html asked for --mockup even though the search never opened that file.
         # A quoted `<` is a word, not a redirection: `printf '<' big.html` feeds no file (bug caught: it was read as one).
         for cmd in ("rg -n -F 'big.html' notes.txt", "grep -m 1 big.html notes.txt", "fgrep --regexp=x -e big.html f",
                     "printf '%s\\n' '<' big.html"):
             self.transcript(("Bash", {"command": cmd}, (False, "")))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
-        with open(os.path.join(self.d, "notes.md"), "w") as fh:
-            fh.write("No plan here.\n")
-        self.transcript(("Bash", {"command": "rg -n -F 'plan.md' notes.md"}))
-        self.assertEqual(filing_plan.unfiled(self.tr), [], "a search for the text plan.md")
-        self.transcript(("Bash", {"command": "rg -n -F 'Done when' plan.md"}))
-        self.assertEqual(filing_plan.unfiled(self.tr), [os.path.realpath(os.path.join(self.d, "plan.md"))],
-                         "a search of plan.md opens it")
 
     def test_failed_call_counts_only_the_files_its_result_shows_read(self):
         # Bug caught: counting every error result opened a mockup that the call's own error says it never read: a file
@@ -632,7 +638,7 @@ class MockupLeft(unittest.TestCase):
 
     def test_mockup_opened_early_in_a_long_session_still_counts(self):
         # Bug caught: only the last 20 MiB of the transcript was read, so a mockup opened before more than 20 MiB of
-        # later entries dropped out, and the plan filed without --mockup. (The plan gate's own case: t_plantail.)
+        # later entries dropped out, and the plan filed without --mockup.
         self.transcript(("Read", {"file_path": self.big}))
         filler = json.dumps({"cwd": self.d, "message": {"content": "x" * (1024 * 1024)}}) + "\n"
         with open(self.tr, "a") as fh:

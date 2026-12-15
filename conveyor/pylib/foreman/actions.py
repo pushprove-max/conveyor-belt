@@ -373,7 +373,7 @@ def _recheck_pack(proposal, check):
 
 def _prepare(history, proposal, verb, args, rid):
     if verb == "file":
-        return terminal_filing.prepare(history, proposal, args[0]), None
+        return terminal_filing.prepare(proposal, args[0]), None
     argv = arguments(verb, args)
     body = filing_plan.terminal(history, proposal, argv, rid) if verb in (*FILINGS, "plan-drop") else None
     return argv, body

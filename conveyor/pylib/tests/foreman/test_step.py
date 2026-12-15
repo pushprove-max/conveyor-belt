@@ -329,7 +329,7 @@ class Turn(unittest.TestCase):
         return fresh
 
     def test_incomplete_plan_read(self):
-        """Compaction must not turn an untraceable read into permission for a feature."""
+        """An incomplete read blocks plan filing but must not block an unrelated card."""
         self.group()
         turn = history.History(common.marked())
         turn._open_turn(None, None)
@@ -337,7 +337,9 @@ class Turn(unittest.TestCase):
         turn = self.restart(turn)
         card = {"project": "project", "verb": "card", "args": ["Title", "Feature"], "rulingId": None}
         with self.assertRaisesRegex(step.Pause, "Incomplete read history"):
-            turn.dispatch(self.reader, {"act": card})
+            turn.dispatch(self.reader, {"act": dict(card, verb="planissues", args=["work.md", *card["args"]])})
+        with mock.patch.object(actions, "guard"), mock.patch.object(picker, "open_question", return_value="ready"):
+            self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
 
     def test_plan_arguments(self):
         """An extra issue or an invalid prefix could bypass the host's plan coverage check."""
@@ -349,7 +351,7 @@ class Turn(unittest.TestCase):
             self.assertFalse(actions.valid(dict(plan, args=["work.md", *rest])), rest[:3])
 
     def test_plan_drop(self):
-        """A valid ruling naming only the basename must release a nested plan, even after compaction."""
+        """A nested plan needs a valid drop ruling. A separate card stays independent if the ruling is void."""
         with mock.patch.object(history.time, "time", return_value=100):
             name = "docs/work.md"
             turn, _ = self.open_plan(name)
@@ -368,10 +370,8 @@ class Turn(unittest.TestCase):
             log.write_text(json.dumps(row))
             self.assertIn("Exit 0", turn.dispatch(self.reader, {"act": drop}))
             turn = self.restart(turn)
-            self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
             log.write_text(json.dumps(dict(row, void=True)))
-            with self.assertRaisesRegex(step.Pause, "work.md"):
-                turn.dispatch(self.reader, {"act": card})
+            self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
 
     def test_mockup_limit(self):
         """A changed or ambiguous storage limit must not let the terminal offer an oversized upload."""
@@ -394,7 +394,7 @@ class Turn(unittest.TestCase):
             self.assertEqual(turn.dispatch(self.reader, {"act": act}), "ready")
 
     def test_plan_resume(self):
-        """Clearing a turn, rereading a smaller mockup or checking a plan must not release a lone issue."""
+        """Resuming a plan must keep mockup coverage and reject changes to the approved bodies."""
         turn, plan = self.open_plan()
         html = plan.with_name("view.html")
         html.write_bytes(b"x" * 102401)
@@ -403,10 +403,9 @@ class Turn(unittest.TestCase):
         self.read_evidence(turn, html)
         body = "Benefit: Both changes land.\n## Done when\n- First\n- Second"
         pairs = ["One", body, "Two", body]
-        card = {"project": "project", "verb": "card", "args": pairs[:2], "rulingId": None}
         # Missing --umbrella in the option scan hides both --check and --filed.
         base = [plan.name, "--mockup", html.name, "--umbrella"]
-        filing = dict(card, verb="planissues", args=base + pairs)
+        filing = {"project": "project", "verb": "planissues", "args": base + pairs, "rulingId": None}
         link = "https://github.com/example/project/issues/"
         digest = hashlib.sha256(plan.read_bytes()).hexdigest()[:12]
         results = iter([(0, "checked"), (1, link + "7\n"), (0, f"{link}8\nPlan filed: {plan} {digest}\n")])
@@ -425,27 +424,17 @@ class Turn(unittest.TestCase):
             with self.assertRaisesRegex(step.Pause, "--mockup"):
                 turn.dispatch(self.reader, {"act": dict(filing, args=[plan.name, *pairs])})
             self.assertIn("checked", turn.dispatch(self.reader, {"act": dict(filing, args=base + ["--check"] + pairs)}))
-            with self.assertRaisesRegex(step.Pause, "work.md"):
-                turn.dispatch(self.reader, {"act": card})
             turn.dispatch(self.reader, {"act": filing})
             pick = json.loads(picker.answer(turn, turn.active[-1]))["pick"]
             approved = dict(filing, rulingId=pick["rulingId"])
             self.assertIn(link + "7", turn.dispatch(self.reader, {"act": approved}))
             turn = self.restart(turn)
-            with self.assertRaisesRegex(step.Pause, "work.md"):
-                turn.dispatch(self.reader, {"act": card})
             rest = base + ["--filed", "7"] + pairs
             resume = dict(approved, args=rest)
             with self.assertRaises(step.Pause):
                 turn.dispatch(self.reader, {"act": dict(resume, args=rest[:-1] + ["changed"])})
             self.assertIn("Exit 0", turn.dispatch(self.reader, {"act": resume}))
             self.assertIn("--umbrella --filed 7 One", ask.call_args.args[0])
-            turn = self.restart(turn)
-            with mock.patch.object(picker, "open_question", return_value="ready"):
-                self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
-            plan.write_text(plan.read_text() + "\n- Third")
-            with self.assertRaisesRegex(step.Pause, "work.md"):
-                turn.dispatch(self.reader, {"act": card})
 
     def test_filing_guard_timeout(self):
         """A guard timeout must leave no request for recovery to mistake for a launched issue."""
@@ -554,18 +543,16 @@ class Turn(unittest.TestCase):
 
     def test_file_kinds(self):
         """A test file or version must reach its own held helper and cannot supply extra flags."""
-        turn = history.History(common.marked())
-        turn._open_turn(None, None)
         item = {"kind": "card", "title": "Show errors",
                 "body": "Guards: Errors.\n## Cause\nMissing check.\n## Done when\n- An error appears."}
         proposal = {"act": {"project": "project"}, "main": common.CONVEYOR_MAIN}
         for draft, argv in ((item, ["card"]), (dict(item, kind="testissue", parent="test.py"), ["testissue", "test.py"]),
                             (dict(item, kind="release-fix", version="1.0"), ["card", "--release", "1.0"])):
             self.assertTrue(terminal_filing.valid(draft))
-            self.assertEqual(terminal_filing.prepare(turn, proposal, draft), [*argv, item["title"], item["body"]])
+            self.assertEqual(terminal_filing.prepare(proposal, draft), [*argv, item["title"], item["body"]])
             self.assertFalse(terminal_filing.valid(dict(draft, labels=["bug"])))
         with self.assertRaisesRegex(step.Pause, "Cause"):
-            terminal_filing.prepare(turn, proposal, dict(item, kind="testissue", parent="test.py", body="Fix"))
+            terminal_filing.prepare(proposal, dict(item, kind="testissue", parent="test.py", body="Fix"))
 
     def test_standing_retry(self):
         """A review retry needs its own project's live permission and a receipt even with auto off."""

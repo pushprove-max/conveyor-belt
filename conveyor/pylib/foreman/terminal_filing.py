@@ -12,7 +12,7 @@ from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 
 from .. import fences
-from . import common, common_filing, filing, filing_cause, filing_plan, run, step
+from . import common, common_filing, filing, filing_cause, run, step
 
 
 def valid(item):
@@ -40,12 +40,10 @@ def valid(item):
     return kind == "card" and version is None
 
 
-def prepare(history, proposal, item):
+def prepare(proposal, item):
     kind, title, body = item["kind"], item["title"], item["body"]
-    main, repo = proposal["main"], proposal["act"]["project"]
-    if kind in ("issue", "card"):
-        filing_plan._ordinary(history, repo, main, "card", [title, body])
     if kind == "issue":
+        main = proposal["main"]
         target = common.repo_slug(main) or common.host_slug(main)
         if not target:
             raise step.Pause("Check the project's GitHub remote before filing.")

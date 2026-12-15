@@ -936,9 +936,9 @@ then select **Approve** once for the whole plan. If filing stops, the Foreman us
 it filed. With the same files and issue bodies, it can use your approval again. It checks all the bodies
 and resumes at the first unfiled title.
 
-Clearing the conversation leaves the plan open. A check alone leaves it open too. Until the Foreman files
-the plan, it cannot file a separate feature in that project. To set the plan aside, select **Drop** when
-the Foreman asks about that file. A mockup over 100 KiB when read still needs coverage if it shrinks.
+A mockup over 100 KiB when read still needs coverage if it shrinks.
+After reading a plan, the terminal Foreman can still file a separate card or add new parts to an issue
+with `parts <parent> --new`.
 
 In Claude Code the filing hook does not hold back a feature issue when the Foreman's session has opened a plan file. The Foreman
 can still file a plan's issues one at a time with `gh issue create` or `foreman.sh ask <project> card`.
