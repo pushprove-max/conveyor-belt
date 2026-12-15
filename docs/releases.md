@@ -356,7 +356,11 @@ as a run here (`testTimeout`), timed by the box's clock. A run that ends after t
 when its tests pass. When a run is still going after the limit, Conveyor stops it on the box.
 The suite's output comes back to this machine at least every 10 seconds, so the Board shows its progress as it does
 for a run here. The run's record keeps the machine as `machine`: its kind, its name, the step under way,
-the seconds of each step, the devbox lease, and the reason when a step failed. The commit status names the machine.
+the seconds of each step, the devbox lease, and the reason when a step failed. `machine.secs.checkout` gives the
+total checkout time, including the worktree here. After checkout over ssh or on a devbox, `machine.checkoutPhases`
+gives the seconds to make and send the bundle (`transfer`), fetch and check out the commit on the box (`git`),
+and run `worktree.setup` there (`install`, zero without a setup command). Each time includes the call to the box.
+The commit status names the machine.
 For a box it says "a Linux box over ssh" and not the host name, because the status is public. For a devbox it says
 "Namespace Devbox <size>". When the suite uses an earlier pass of the same commit and runs no test, the status names
 no machine.

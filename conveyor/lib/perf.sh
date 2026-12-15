@@ -372,13 +372,14 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
     | [$all[] | select(.time >= $since)] as $in
     | ($in | map({key: .card, value: true}) | from_entries) as $cs
     | [$in[] | select(.step == "test")] as $tests
+    | ([$tests[] | slotwait] | sort) as $waits
     | ([$all[] | select($cs[.card])] | group_by(.card)
       | [.[] | . as $g | range(1; length) as $i | $g[$i] as $c | select(($c.step | IN("worktree", "deps")) and $c.time >= $since)
          | [($c.time | ep), ($g[$i - 1].time | ep)] | select(all(type == "number")) | .[0] - .[1] | select(. >= 0)]) as $gaps
     | [$in[] | {c: perfcli, sec: (.sec | n), api: ((.stats | objects | .apiSec | numbers) // null), less: ((.stats | objects | .apiLessSec | numbers) // 0)} | select(.c != null)] as $ss
     | {activeCards: (($smp | objects | .slots | numbers) // null), cardCap: (($smp | objects | .cap | numbers) // null),
        testSlots: $slots,
-       slotWaitSec: ([$tests[] | slotwait] | med | if . == null then null else r1 end),
+       slotWaitSec: ($waits | med | if . == null then null else r1 end),
        testFileSec: ([$all[] | select(.step == "test")] | startlines($since) | [.[].clocks | objects | .[] | numbers]
          | if length == 0 then null else add / length | r1 end),
        hookMs: ($hook | numbers // null),
@@ -387,6 +388,11 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
          tests: ([$tests[] | [(.sec | n) - (slotwait // 0) - ([.waits | arrays | .[] | objects | select(.name == "records") | .sec | n] | add // 0), 0] | max] | sum),
          gitWorktree: ($gaps + ([$in[] | select(.step == "pushed")] | group_by(.head // .time) | map(.[0].sec | n)) | sum),
          slotLockWait: ([($in[] | .waits | arrays | .[] | objects | select(.name | IN("judge", "slot") | not) | .sec | n), ($tests[] | slotwait)] | sum)}}
+    + ($waits | if length == 0 then {} else
+        {slotWaitCount: length, slotWaitPosCount: (map(select(. > 0)) | length),
+         slotWaitP95Sec: (.[(length * 95 / 100 | ceil) - 1] | r1),
+         slotWaitP99Sec: (.[(length * 99 / 100 | ceil) - 1] | r1),
+         slotWaitMaxSec: (.[-1] | r1)} end)
     | kept // {}'
 }
 

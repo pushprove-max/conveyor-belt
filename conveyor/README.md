@@ -1221,6 +1221,9 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   A line written before these fields has none of them, and these readings leave it out.
 - `pipeline`: `activeCards` and `cardCap` come from the loop's newest sample in the range. `testSlots` is
   `{active, max}` of the test-slot pool now. `slotWaitSec` is the median wait of the test runs for a test slot.
+  `slotWaitCount` counts all recorded waits, including zero. `slotWaitPosCount` counts waits above zero.
+  `slotWaitP95Sec` and `slotWaitP99Sec` give the 95th and 99th percentiles by nearest rank. `slotWaitMaxSec` gives
+  the longest wait. These times are in seconds to one decimal place. A range with no waits has none of these fields.
   `testFileSec` is the mean time of each test file that a test run of the range timed. A file that a card kept as
   passed from a run before the range is not in it. `hookMs` is the median run time of the
   hooks, from the hooks' fire log in `~/.claude/hook-fire-log` (or the file that `CONVEYOR_HOOK_FIRE_LOG` names).
