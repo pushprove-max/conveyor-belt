@@ -13,6 +13,15 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
+# A withdrawal alone made Health show a Split check row with zero checks.
+t_splitwithdrawhealth() {
+  setup '[]'
+  fx_in 'record c7 7 split ended "{\"split\":{\"verdict\":\"ended\",\"resumed\":\"c6\",\"why\":\"Off\"}}"'
+  [ "$RC" = 0 ] || fail "record withdrawal: $(cat "$T/$CASE/run.out")"
+  loop health | jq -e 'has("split") and .split == null' >/dev/null \
+    || fail "Health counted a withdrawal as a split check"
+}
+
 # The edit that adds `Depends on: #6` to #7 on GitHub (the stub's issues), once.
 DEPS6='grep -q "Depends on: #6" "$STUB/issues.json" || { jq -c "map(if .number == 7 then .body += \"\nDepends on: #6\" else . end)" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; }'
 
@@ -162,6 +171,24 @@ t_splitdepsregrow() {
   [ "$got" = "D " ] || fail "testpick held D (Depends on: #101) on #104, which a later card of #7 filed and which replaced nothing: '$got'"
   printf '[%s]' "$(issue 102 2026-01-01)" > "$T/$CASE/iss"; got=$(sdprobe ':')
   [ "$got" = "" ] || fail "testpick took D (Depends on: #101) while #102, filed in #101's place, was open: '$got'"
+}
+# A later filing for b.sh held D even though cY had already handed that part of #101 to #102.
+t_splitdepspartialhandoff() {
+  local got n
+  setup '[]'
+  sdgrown '{card: "cX", step: "start", time: "2026-11-01T00:00:01Z", replaces: [{n: 101, files: ["a.sh","b.sh"], open: true}]},
+    {card: "cY", step: "start", time: "2026-11-02T00:00:01Z", handed: [{n: 101, files: ["b.sh"], to: [102]}]},
+    {card: "cZ", step: "start", time: "2026-11-03T00:00:01Z", replaces: [{n: 101, files: ["a.sh"], open: false}]},
+    {card: "cZ", step: "grown", time: "2026-11-03T00:00:02Z", grown: {filed: [103,104], slices: [{files: ["a.sh"]},{files: ["b.sh"]}]}}' 101
+  for n in 102 103 104; do
+    printf '[%s]' "$(issue "$n" 2026-01-01)" > "$T/$CASE/iss"
+    got=$(sdprobe ':')
+    if [ "$n" = 104 ]; then
+      [ "$got" = "D " ] || fail "testpick held D on new work for b.sh after #102 replaced it: '$got'"
+    else
+      [ "$got" = "" ] || fail "testpick took D while #$n still replaced part of #101: '$got'"
+    fi
+  done
 }
 # Bug caught (self-heals): c7 recorded #100101 (src/s1.sh) as replaced and stopped; the owner edited #100101 to take
 # src/s2.sh; c8 closed it (src/s2.sh) and stopped; c9 filed #100102 (src/s1.sh) and #100103 (src/s2.sh). testpick()

@@ -43,6 +43,7 @@ test('Board: a Pause the host did not save shows the host\'s reason', async () =
 // under Time in column the card held just now took its old queue time (two days) and went ahead of one held yesterday.
 test('Board: after a switch away and back, a card held just now keeps its hold time', async () => {
   const d = two(), b = d.panels.board.data;
+  b.queue[1].since = iso(T0 - DAY);
   b.queue[0].since = iso(T0 - 2 * DAY); b.held[0].since = iso(T0 - DAY);
   b.repos = ['sample', 'widgetshop'];
   b.others = { widgetshop: { ...clone(b), repo: 'widgetshop', repos: undefined, others: undefined } };
@@ -53,6 +54,13 @@ test('Board: after a switch away and back, a card held just now keeps its hold t
   assert.deepEqual(inCol(w, 'held'), [76, 20, 23], 'before the switch');
   showAt(w, 'widgetshop'); showAt(w, 'sample');
   assert.deepEqual(inCol(w, 'held'), [76, 20, 23], 'after the switch back');
+
+  // Back in its snapshot column, #20 used to regain its two-day-old queue time on a switch.
+  w.reply = record({ held: [76] }, T0 + 1000);
+  act(bcard(w, 20), 'release').click(); await settle(); await settle();
+  assert.deepEqual(inCol(w, 'queue'), [21, 20, 22], 'just queued');
+  showAt(w, 'widgetshop'); showAt(w, 'sample');
+  assert.deepEqual(inCol(w, 'queue'), [21, 20, 22], 'still behind yesterday’s issue after switching back');
 });
 
 // Bug it catches: a Pause for one project that timed out after the owner switched to another showed a bare `Not done`

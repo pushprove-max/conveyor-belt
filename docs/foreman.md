@@ -197,6 +197,7 @@ it 60 seconds to confirm receipt before it alerts you.
 You can [turn off desktop notifications](../conveyor/README.md#foreman) before you start the Foreman.
 
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.
+Claude Code subagents skip this step.
 When a live session holds it, the new session asks you whether to take it over (`conveyor/README.md`, Foreman).
 The session that takes the role says so in one line: `This session is now the Foreman: …`. When the host file gives
 the Foreman a name in `foreman.name`, the line shows it in brackets: `This session is now the Foreman (Ada): …`.
@@ -1037,8 +1038,10 @@ A split part that is still held after you released its issue is named too, as `n
 hold <card id>` or `control hold M`), or asks you a question that names the card. A question names `#M` with its
 project, as `alpha #M`, or with its repository, as `example/alpha#M`: a bare `#M` can be an issue of another project.
 A part held for its own reason is not named: it waits for your yes to a visible change, it waits on another card or
-issue (a part that `control force` lets past that wait does not count), or you held it after the release. To find a wait, the check makes a new snapshot when the turn ends, so the
-wait is the same one the pick sees at that time. When that snapshot cannot be made, the part is named.
+issue (a part that `control force` lets past that wait does not count), or you held it after the release. To find a
+wait, the check makes a new snapshot when the turn ends, so it sees the same wait as the pick. The check allows
+three minutes for the snapshot, or longer if you set `ASK_LIMIT` above 180 seconds. If the snapshot fails or runs
+out of time, the Foreman names the part.
 An act logged with `auto act`, or an answer you void, does not count for such a card. The act or the question
 names the card by its id. A card that the wake names by its issue can also be named by its project and issue
 together, as `alpha #7`, or by the project's GitHub repository and the issue, as `example/alpha#7` or the issue's

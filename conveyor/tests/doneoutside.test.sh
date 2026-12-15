@@ -147,6 +147,17 @@ t_doneoutsidecommentlink() {
     || fail "a DONE-OUTSIDE line naming a comment by its link did not give the review its text and close the card: $(cat "$T/$CASE/run.out") $(st 'select(.card == "'"$DOC"'") | "\(.step) \(.reason)"' | tr '\n' ,) prompt: $(sed -n '/^# The evidence/,$p' "$STUB/prompt.1" 2>&1)"
 }
 
+# A description alone let an empty evidence field pass and sent unrelated records to review.
+t_doneoutsidedescription() {
+  local line='DONE-OUTSIDE: checked #9 comment 101 and conveyor/state/cards.jsonl; evidence:'
+  dosetup 7 "outsidebad '$line'; outsidebad 'DONE-OUTSIDE: checked https://github.com/o/r/issues/9#issuecomment-101; evidence:'" "$line #8"
+  [ "$(grep -c 'names no record' "$T/$CASE/run.out")" = 2 ] \
+    || fail "an issue or comment in the description passed with empty evidence"
+  grep -qxF '## Issue #8' "$STUB/prompt.1" \
+    && ! grep -Ex '## (Issue #9|Comment 101 on issue #9|conveyor/state/cards\.jsonl)' "$STUB/prompt.1" \
+    || fail "the review should get only issue #8 for '$line #8'"
+}
+
 # D1 and D2 of #3179. Bug it catches: a word with a slash in the description, before `evidence:`, was read as a path
 # outside conveyor/state/ and the card was blocked with no review; `counterevidence:` in the description is not the
 # evidence part, so `D/E/F` after it is description too. It goes to the review and the GO closes it; a path

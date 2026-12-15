@@ -83,7 +83,22 @@ t_h34relnohist() {
     || fail "relbody 8, its body changed by an approval line, with an empty, then no, kept place asked GitHub for the history, or added the line (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Review follow-up of the case above. Bug it catches: while the same-file check judged #6 and #7 for two free slots
+# A timeout left #6 and #7 marked as judged, so the pick refused the new first issue, #8.
+t_h34ordertimeout() {
+  local ctl
+  h34rel
+  printf '%s\n' 'cat > /dev/null' "$ctl order 8 6 7 > /dev/null || exit 1" 'exit 124' > "$STUB/judge"
+  export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+    asking=1 urgent= red= building=0 cap=2 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
+    waits= picked=; turnpick; wait'
+  unset CONVEYOR_OVERLAP_CMD
+  grep -q 'same-file check of #6, #7 failed.*picked without it' "$T/$CASE/run.out" && grep -qx 'started 8' "$T/$CASE/run.out" \
+    || fail "control order 8 6 7 during a timed-out check of #6 and #7 did not start #8: $(cat "$T/$CASE/run.out")"
+}
+
+# Review follow-up of h34ovlsame. Bug it catches: while the same-file check judged #6 and #7 for two free slots
 # (#4's card on the belt), `control hold 8`, `control release 8` with the same text (so ovlrel() keeps the picks), then
 # `control order 8 6 7` put #8 first; the pick read the new order and started #8, which the check never judged, as
 # pickjudged() (lib/pick.sh) stopped a pick only when a judged issue was held. The check's own command runs the three

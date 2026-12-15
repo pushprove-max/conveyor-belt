@@ -43,6 +43,20 @@ ovlcadd() { # <id> <title> <time> [<fields>]
 # cQ's entry, as the check left it.
 ovlcentry() { jq -c '.cards[] | select(.id == "cQ") | {body, ovlDeps}' "$ST/testactions/cards.json"; }
 
+# With all free lanes open, overlap preloaded the queue and testpick parsed it again for the judge.
+t_ovlcardsreadonce() {
+  ovlcsetup 'echo NONE'
+  ovlcadd cF 'Review follow-up of #4' 2026-10-31T00:00:00Z '{"label":"Review follow-up of #4","labels":["conveyor-followup"]}'
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) || exit 1
+    jq() {
+      if [ "${FUNCNAME[1]}" = testpick ] && [ "${!#}" = "$TACARDS" ]; then echo read >> "$STUB/reads"; fi
+      command jq "$@"
+    }
+    LANESHELD="[1]" overlap "$is" "" "$c" 2'
+  [ "$RC" = 0 ] && grep -qx 'cF Review follow-up of #4' "$STUB/asked" || fail "the judge missed cF: $(grep '^c' "$STUB/asked") $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/reads")" = read ] || fail "testpick read the queue $(wc -l < "$STUB/reads") times with open lanes"
+}
+
 # Bug it catches: the check read only GitHub issues, so cQ started beside OVB, which changes the same function, and the
 # clash showed only at landing. The check now names both in its prompt, cQ gets Depends on: OVB and waits while OVB is
 # in flight, and starts in the turn after OVB lands.
@@ -148,6 +162,16 @@ t_ovlcardsseen() {
   grep -qx 'cQ Split part Q' "$STUB/asked1" || fail "the first check did not judge cQ (exit $RC): $(cat "$T/$CASE/run.out")"
   grep -qx 'cR Split part R' "$STUB/asked" && ! grep -q '^cQ ' "$STUB/asked" \
     || fail "the second check against the same belt did not send cR alone (exit $RC): $(cat "$STUB/asked" 2>/dev/null)"
+}
+# A timeout used to mark both the issue pair and cQ judged while the machine kept them queued.
+t_ovlretrytimeout() {
+  ovlcsetup '[ -e "$STUB/first" ] || exit 124; echo NONE'
+  printf '[%s,%s]\n' "$(issue 2 2026-01-01 P1)" "$(issue 4 2026-01-02 P1)" > "$STUB/issues.json"
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 3 && mv "$STUB/asked" "$STUB/first" \
+    && overlap "$is" "" "$c" 3'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && grep -q '^#2 ' "$STUB/asked" && grep -q '^#4 ' "$STUB/asked" && grep -q '^cQ ' "$STUB/asked" \
+    || fail "the next check after timeout missed #2, #4 or cQ (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: one queued issue and only a card with no GitHub issue on the belt: no answer line can be valid (an
 # issue never waits on a card id), but the model was still asked, up to its time limit. No call is made now.

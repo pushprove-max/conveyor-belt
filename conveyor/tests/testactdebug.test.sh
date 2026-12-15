@@ -84,7 +84,8 @@ case ${0##*/} in
     case $* in
       --version) echo 'opencode v2.4.4'; exit ;;
       'run --help') echo '--standalone --archived'; exit ;;
-      run\ *) test -s "$CONVEYOR_GUARD_SETTINGS" && jq -e '.plugin[0] | endswith("/v2")' "$OPENCODE_CONFIG" >/dev/null || exit 1 ;;
+      run\ *) test -s "$CONVEYOR_GUARD_SETTINGS" && jq -e '.plugin[0] | endswith("/v2")' "$OPENCODE_CONFIG" >/dev/null || exit 1
+        [ ! -f "$STUB/oc-cmd" ] || . "$STUB/oc-cmd" ;;
       *) exit 1 ;;
     esac ;;
   agy) [ "$1" = -p ] && grep -qF "$PWD.settings" .agents/hooks.json || exit 1 ;;
@@ -161,6 +162,38 @@ t_tadebug() {
   out=$(cat "$STUB/td-prompt.$a")
   [ "$(grep -oE '^(Cause|Evidence|Fault|Runs|Fix):' <<<"$out" | paste -sd ' ')" = 'Cause: Evidence: Fault: Runs: Fix:' ] && grep -qF 'at most 80 lines' <<<"$out" \
     && grep -qxF 'Test file: tests/x.test.sh' <<<"$out" && grep -qxF 'Case: one' <<<"$out" || fail "the debugger's brief does not ask for Cause, Evidence, Fault, Runs and Fix in that order in at most 80 lines, for the case one: $out"
+}
+
+# The debugger skipped clifallback, repeating an expired login and ignoring a forced proxy.
+t_tadebugocroutes() {
+  tdsetup
+  local d=$XDG_CONFIG_HOME/conveyor route id
+  local -x OPENCODE_API_KEY=''
+  mkdir -p "$d/keys"
+  (umask 077; echo oc-key > "$d/keys/opencode.key")
+  # stub: observe the provider settings after the debugger clears inherited OpenCode config.
+  cp "$STUB/td-cli" "$STUB/opencode" || fail "OpenCode debugger stub"
+  cat > "$STUB/oc-cmd" <<'EOF'
+if [ -z "${OPENCODE_API_KEY:-}" ]; then
+  echo login >> "$STUB/routes"
+  echo "login expired" >&2
+  exit 1
+fi
+jq -er '.provider.vendor.options | select(.apiKey == "{env:OPENCODE_API_KEY}")
+  | .baseURL // (select(env.OPENCODE_API_KEY == "oc-key") | "direct")' <<<"$OPENCODE_CONFIG_CONTENT" >> "$STUB/routes" || exit 1
+echo '{"type":"text","part":{"type":"text","text":"Done."}}'
+exit 0
+EOF
+  for route in direct proxy; do
+    if [ "$route" = proxy ]; then
+      echo '{"opencodeProxy":{"kind":"proxy","baseUrl":"http://localhost:4242","roles":{"builder":"proxy"}}}' > "$d/host.json"
+    fi
+    id=$(loop testaction debug tests/x.test.sh one opencode:vendor/model:medium 2>&1) || fail "debugger refused: $id"
+    # Only the background action can report whether the routed attempt finished.
+    wait_until "jq -e '.end != null' '$ST/testactions/$id.json' >/dev/null" || fail "debugger did not finish on $route"
+    [ "$(tarec "$id" .state)" = "done" ] || fail "debugger failed on $route: $(tarec "$id" .reason)"
+  done
+  [ "$(cat "$STUB/routes")" = $'login\ndirect\nhttp://localhost:4242' ] || fail "wrong debugger routes: $(cat "$STUB/routes")"
 }
 
 # A read-only launch cannot run the case and save a fix under the debugger's own time limit.

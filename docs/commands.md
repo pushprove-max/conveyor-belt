@@ -37,8 +37,10 @@
   for the next card of the issue. Split parts start held only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready issue of `now` after a main-red fix card that a free lane starts, and before the queue order, with no lane or same-file check. When all slots are full, its card takes
-  a slot beyond the cap, and the Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
+  ready issue of `now` before the queue order, with no lane or same-file check. A main-red fix goes first only if
+  a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
+  including cards outside `now`. When all slots are full, the `now` card takes a slot beyond the cap, and the
+  Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
   most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked or when it closes. A
   paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
@@ -164,7 +166,8 @@
   is given back. A plain `shut` of a part does not count as landed, and the parts that depend on it stay blocked.
   But the umbrella does not wait for a part whose current card you shut. It still waits for a part that a grown part
   was cut into, until that part lands. When the umbrella waits for no part, Conveyor closes it at the next turn. Its comment names each part that you shut without landing, and says that `conveyor.sh retry <umbrella>`
-  builds them again.
+  builds them again. If the parts are GitHub issues with no sub-issue links, Conveyor also closes the umbrella
+  when the last part ends. The comment names the issues you shut. Retry each of those issues separately.
   `--done` refuses a card of an issue (close the issue and use `shut <issue> --closed`), a part that is open, not
   picked yet or landed, a part that its review closed as already done (the parts that depend on it are picked
   already), and a card that is not a split part. It also refuses a card that the part no longer has, for
@@ -492,8 +495,8 @@ Tests:
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
   `## Done when` section. When that reply ends with a `DONE-OUTSIDE` line, it lists each path the line names that is not
-  under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link (when the line has an
-  evidence part, `; evidence:`, only the paths after it), and says so when the line
+  under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link. When the line has an
+  evidence part (`; evidence:`), the precheck reads only the paths, issues and comments after it. It reports when the line
   names no path in `conveyor/state/` (a state file, or the state folder itself), no issue as `#<number>` and no issue comment: the review of the line can read only those. It also lists the lines of the pages that the change does not change (the `.md` files under
   `docs/` and each `README.md`) that name a function, command, pack setting or rule key that the change removes or renames, as
   `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed

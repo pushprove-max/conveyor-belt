@@ -95,6 +95,8 @@ ctlread() { # sets CTL_V to the control record, as ctl prints it
 }
 # A card id in the control record's order (`control order`, testpick(), lib/testaction.sh): c<date>T<time>-<project>-<issue>.
 CARDIDRE='^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$'
+# prompts.sh loads first. DEPS matches the id inside a line, without the anchors.
+if [ -n "${DEPS-}" ]; then DEPS=${DEPS/@CARDIDRE@/${CARDIDRE:1:-1}}; fi
 # The kinds of card a lane may name (lanes, `control lanes`: lib/cardlanes.sh, cardkind()), and the most lanes the
 # record keeps: a lane for each card at once, up to the cap's most (its range check in ctlcheck(), `. <= 100`, states
 # the same number); a lane past them is open.
@@ -2838,7 +2840,7 @@ nowcardwhy() { # <card id> <open issues json> <control record>
   [ -n "$i" ] || { echo "is no card with no GitHub issue that waits to be picked"; return 0; }
   d=$(mktemp -d) || return 1
   jq -c --argjson i "$i" '{cards: (.[$i] |= del(.held))}' <<<"$rec" > "$d/cards.json" \
-    && rows=$(TACARDS=$d/cards.json TCPROBE=1 TCKEEP=1 LOCKHELD='' testpick "$2" 2>/dev/null)
+    && rows=$(TACARDS=$d/cards.json PICKPARENTS=$d/pickparents TCPROBE=1 TCKEEP=1 LOCKHELD='' testpick "$2" 2>/dev/null)
   rm -rf "$d"
   # testpick()'s reading (TCKEEP): its key, the order and the record, then a line "<index> <place> <kind>" for each ready card.
   [ -n "$rows" ] || { echo "conveyor: control now: cannot read the queue, so whether $1 is ready is not known; nothing changed" >&2; return 1; }

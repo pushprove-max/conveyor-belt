@@ -190,7 +190,8 @@ runnerfiles() {
 # this often; `watch` streams it. CLOSE_WAIT: after a push, GitHub is given this long to show a landed card's
 # issue closed. PUSH_RETRY: a failed push is tried again at least this often. PUSH_TIMEOUT: the pre-push hook caps its
 # fast checks at 600 s. TEST_TIMEOUT: its clock starts once the run has its test slot (tests()), not while it waits for one, and stops while a runner of it waits for a whole-suite turn (testclock). LIMIT_TTL: the weekly
-# limit reading is asked for again once the last asking is this old. LIMIT_OLD: a reading older than this is no reading.
+# limit reading is asked for again once the last asking is this old. LIMIT_OLD: card results omit older readings.
+# The guard still uses them if the window has a valid reset time in the future.
 # REVIEW_PAUSE: a review that ended with no verdict, and a session or review ended for no progress, runs once more after this pause (reviewed(), session1()).
 # API_PAUSE: a session the model API refused runs again after 1, 2, 4 and 8 times this, and the loop picks no card
 # for 5 times this after such an error (session(), apifresh()). A card blocked by a session that never began its work gets a check session at most this often (startagain()).
@@ -788,7 +789,10 @@ DEPS='def deprepo: "(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[
   def deprefs: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan(depref)];
   def baddeps: [.body // "" | splits("\r?\n") | select(test("^\\s*(?:[-*+]\\s+)?(?:\\*\\*|__)?\\s*depends\\s+on\\b"; "i")) | sub("^\\s+"; "")
     | select(if test("^Depends on:") then (test("#[0-9]") | not) or (sub("^Depends on:"; "") | gsub(depref; "") | test("[0-9#]")) else test("#[0-9]") end)];
-  def cardbaddeps: [baddeps[] | select(test("^Depends on:\\s*c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+\\s*$") | not)]; def carddeps: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")] | unique; def badrule: first // null | if . == null then null else "the line \"\(.[0:200])\", not a list of issues in the form #N" end;
+  def depid: "@CARDIDRE@";
+  def cardbaddeps: [baddeps[] | select(test("^Depends on:\\s*\(depid)\\s*$") | not)];
+  def carddeps: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("\(depid)(?![A-Za-z0-9_])")] | unique;
+  def badrule: first // null | if . == null then null else "the line \"\(.[0:200])\", not a list of issues in the form #N" end;
   def needs: [deprefs[] | select(.[0] == null and .[1] == null) | .[2] | tonumber] | unique;
   def farneeds: [deprefs[] | if .[0] != null then "\(.[0])#\(.[2] | tonumber)" elif .[1] != null then "\(.[1]) #\(.[2] | tonumber)" else empty end] | unique;
   def ups($cards; $o): def grow: . as $s | $s + [$cards[] | select(.followups and (.issue | IN($s[]))) | .followups[]] | unique;

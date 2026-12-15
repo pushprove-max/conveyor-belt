@@ -14,6 +14,41 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
 
+# Bug caught: even with splitting off, each issue read both full histories to find an unfinished plan.
+t_splitoffhistory() {
+  setup '[]'
+  fx_in 'eval "real_$(declare -f stdb)"
+    stdb() {
+      case "$*" in "ask lines cards"|"ask lines retried") echo "$*" >> "$STUB/scans" ;; esac
+      real_stdb "$@"
+    }
+    CARDCTL="{\"rules\":{\"split\":\"off\"}}" splitcheck c7-7 7'
+  [ "$RC" = 0 ] && [ ! -s "$STUB/scans" ] \
+    || fail "splitcheck c7-7 7 with splitting off exited $RC or read full histories: $(cat "$STUB/scans" 2>/dev/null)"
+}
+
+# Off withdrew the first slice but On reused the stopped plan without asking the judge again.
+t_splitoffretry() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  fx_in "CARDCTL='{\"rules\":{\"split\":\"off\"}}' splitcheck c7-7 7"
+  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] && grep -q 100101 "$STUB/closed" \
+    || fail "Off did not withdraw #100101 and build whole: $(cat "$T/$CASE/run.out")"
+  echo '{"verdict":"keep","why":"one change"}' > "$STUB/answer"
+  fx_in 'splitcheck c8-7 7'
+  [ "$RC" = 0 ] && [ "$(judged)" = 2 ] && [ "$(jq -s length "$STUB/filed")" = 1 ] \
+    || fail "On reused the withdrawn plan for #7: $(cat "$T/$CASE/run.out")"
+}
+
+# A follow-up label also withdrew the slices without ending the plan.
+t_splitfollowend() {
+  slices on "$SPLIT2" "[$(big 7 later)]"; : > "$STUB/list-filed"
+  stopfiling
+  fx_in 'FOLLOWUP=later splitcheck c7-7 7'
+  [ "$RC" = 0 ] && [ "$(st 'select(.step == "split") | .split.resumed')" = c6 ] \
+    || fail "excluding #7 as a follow-up left c6's plan open: $(cat "$T/$CASE/run.out")"
+}
+
 # Card c6 is killed after its first slice; c7-7 takes up its plan, files #100102, writes its split line and is killed
 # as it holds #7. The next loop takes it up (revive()) and is killed as it blocks c7-7; the loop after it takes c7-7 up
 # again. Then both slices land. Bugs caught (review of the split retry): revive() gave #7 back unheld, and the next pick

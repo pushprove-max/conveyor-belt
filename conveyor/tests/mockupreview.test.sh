@@ -38,6 +38,31 @@ t_mockupreviewcapture() {
     || fail "the reviewer did not get the mockup and twelve images across both folders"
 }
 
+# A claim fit once staged screenshots that the shell left out of the same card.
+t_mockupreviewparity() {
+  ckpt after_nogo
+  tune '.review.screenshots = {dir:"renders", command:"true"}' || fail "shots pack"
+  # The checkpoint has c7.review beside the worktree, where capture also keeps its scratch files.
+  mkdir -p "$FXWT/renders/sub" "$FXWT.shots" &&
+    touch "$FXWT.mockup.html" "$FXWT.shots"/view.png "$FXWT.shots.start" "$FXWT.shots.capture" \
+      "$FXWT/renders/sub/view one."{png,jpg,jpeg,gif,webp} || fail "card artifacts"
+  fx_in '
+    wt=$FXWT
+    head=$(git -C "$wt" rev-parse HEAD) || exit 1
+    for stage in cardgit markers; do
+      git -C "$wt" restore --staged a.txt || exit 1
+      if [ "$stage" = cardgit ]; then
+        cardgit "$wt" add -A || exit 1
+      else
+        claimpy markers "$wt" a.txt || exit 1
+      fi
+      files=$(git -C "$wt" diff --cached --name-only "$head") || exit 1
+      [ "$files" = a.txt ] && [ "$(git -C "$wt" rev-parse HEAD)" = "$head" ] ||
+        { echo "$stage changed HEAD or staged unexpected files: $files"; exit 1; }
+    done'
+  [ "$RC" = 0 ] || fail "card staging parity: $(cat "$T/$CASE/run.out")"
+}
+
 # A GO screenshot in the marked tree makes a valid fit look like an edit outside the conflict.
 t_mockupreviewfit() {
   mockupreviewpass '

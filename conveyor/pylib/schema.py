@@ -389,6 +389,12 @@ class Split(Shape):
     forced: Literal[True] = ABSENT
     labels: dict[str, Strs] = ABSENT
 
+class EndedSplit(Shape):
+    """A plan withdrawn without checking the issue again."""
+    verdict: Literal["ended"]
+    resumed: str
+    why: str
+
 class Amend(Shape):
     card: str | None
     entry: str
@@ -625,7 +631,7 @@ class CardRecord(Shape):
     doneLines: AStrs = ABSENT
     ran: AStrs = ABSENT
     checks: Annotated[Literal[True], ALT] = ABSENT
-    split: Split | None = ABSENT
+    split: Split | EndedSplit | None = ABSENT
     grown: Grown | None = ABSENT
     rollout: list[Rollout] | None = ABSENT
     plan: Plan | None = ABSENT
@@ -722,7 +728,7 @@ def card_rules(r):
         "hidden" not in r or step == "test" or (step == "blocked" and isinstance(g("hidden"), dict) and g("hidden").get("seen") is True), "landedDiffers" not in r or step == "landed",
         g("mutationResumes") is None or g("mutationResumes") is False or (step in ("build", "fix") and g("mutation") not in (None, False) and g("mutationResumes") >= 0 and g("mutationResumes") == int(g("mutationResumes"))),
         g("proofLines") is None or step == "review",
-        g("split") is None or (result in ("kept", "split") and (g("split")["verdict"] == "split") == (result == "split")),
+        g("split") is None or result == {"split": "split", "ended": "ended"}.get(g("split")["verdict"], "kept"),
         g("amend") is None or result == "ok",
         g("decision") is None or result == "ok",
         g("wontfix") is None or (step == "build" and result == "ok"),

@@ -13,6 +13,14 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# The pick waited on a card with no project instead of naming its bad line.
+t_carddepid() {
+  setup "$(issue 7 2026-01-01 | jq -c '[.body = "Depends on: c20261130T124128--0\nDepends on: c20261130T124128-x-0"]')"
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all'
+  jq -e '.[0] | .waits == ["c20261130T124128-x-0"] and (.rule | contains("Depends on: c20261130T124128--0"))' "$T/$CASE/run.out" >/dev/null \
+    || fail "upnext did not separate the bad line from the card wait: $(cat "$T/$CASE/run.out")"
+}
+
 # The filed hook used to leave the old release body in place until the next pick.
 t_filededit() {
   startsetup

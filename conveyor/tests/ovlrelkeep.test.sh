@@ -12,10 +12,10 @@
 
 # #4's card on the belt and #6 queued, which the judgement says changes the file #4's card changes; then overlap() with
 # <commands before> it. Each gh call is logged to $STUB/ghcalls, with "locked" first when $STATE was locked then.
-ovlkeep() { # <commands before overlap()>
+ovlkeep() { # <commands before overlap()> [<command during judgement>]
   ctl dep-guard off >/dev/null
   echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
-  echo 'echo "#6 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  printf '%s\n' "${2:-:} >/dev/null || exit 1" 'echo "#6 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
   ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
   fx_in "$1"'
     gh() { if flock -n "$STATE" true; then echo "free $*"; else echo "locked $*"; fi >> "$STUB/ghcalls"; command gh "$@"; }
@@ -32,6 +32,17 @@ ovlkept() { # <what the case did>
     || fail "overlap() (exit $RC), $1: #6's body '$b6', kept '$(cat "$ST/released-bodies/6.md" 2>/dev/null)' at place '$(cat "$ST/released-bodies/6.rev" 2>/dev/null)', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
   grep -q '^free api graphql' "$STUB/ghcalls" && ! grep -q '^locked' "$STUB/ghcalls" \
     || fail "overlap() $1: the history was not read, or gh ran under the records' lock: $(cat "$STUB/ghcalls" 2>/dev/null)"
+}
+# A now request during judgement must prevent the check from adding a dependency.
+t_ovlnowduring() {
+  local now
+  startsetup; add "$(issue 6 2000-01-01T00:00:00Z P0)"; readopen
+  now=$(printf '%q ' env CONVEYOR_MAIN="$R" CONVEYOR_CARDS="$T/$CASE/cards" bash "$SRC/conveyor.sh" control now 6)
+  ovlkeep : "$now"
+  [ "$RC" = 0 ] && jq -e '.now == [6]' "$C" >/dev/null || fail "control now 6 during the check failed: $(cat "$T/$CASE/run.out")"
+  jq -e 'any(.[]; .number == 6 and .body == "body of 6")' "$STUB/issues.json" >/dev/null \
+    && ! grep -Eq 'issue (edit|comment) 6 ' "$STUB/ghcalls" \
+    || fail "the same-file check made #6 wait on #4 after it joined now: $(cat "$STUB/ghcalls")"
 }
 # #6 opened by n6 and released. Bug: relkeep() read the history under the records' lock, so every card waited on GitHub.
 t_ovlrelkeepout() {

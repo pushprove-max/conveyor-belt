@@ -501,6 +501,11 @@ class Cards(unittest.TestCase):
 
 
 class Health(unittest.TestCase):
+    def test_withdrawal_is_not_a_split_check(self):
+        """With the rule Off, a withdrawn plan alone showed a Split check row with zero checks."""
+        rec = [ln("c7", 7, "split", "09:00:00", result="ended"), ln("c7", 7, "review", "09:01:00", result="GO")]
+        self.assertIsNone(health.lineparts(rec, [], set(), NOW, CTL, YES, LINTYES)["split"])
+
     def test_lineparts(self):
         """The parts of health made of the card lines: a block for a yes apart from the others, review-retry's give-back
         read from the retried lines, a block a landing followed left out, the unpushed landing and the failed pushes

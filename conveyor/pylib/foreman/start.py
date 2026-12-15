@@ -154,6 +154,8 @@ def named():
 def start():
     """start writes the session to $FD/started when it ends, marked or not, so the waiter's SessionStart hook beside it
     (waiter.sh --start) reads the mark only once this hook's claim has ended, and ends at once in a session not marked."""
+    if run.field("agent_id"):
+        return 0
     rc = start_()
     if run.SID:
         t = f"{common.FD}/started.{os.getpid()}"

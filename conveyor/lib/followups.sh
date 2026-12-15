@@ -781,8 +781,9 @@ nochange() { # <card> <issue> <worktree> <brief>
 # issue is not in the link's owner and repository (bug: a link to another repository's issue of the same number showed
 # this repository's comment). Each issue ends with its hold, as the snapshot's held list gives it, read once at the review (outsidesnap(), outsideholds()); "hold not read" when no snapshot read, and the review goes on. Each line of an issue's text or a file is quoted (`> `; bug: one forged a `Conveyor:` hold line and an issue heading).
 outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start, epoch seconds>]
-  local w i j f p s m o='' left=40000 more ns hs h q nm cs c k
-  ns=$(outsidenums "$1")
+  local w i j f p s m o='' left=40000 more ns hs h q nm cs c k ev
+  ev=$(outsideevidence "$1")
+  ns=$(outsidenums "$ev")
   [ -z "$ns" ] || hs=$(outsidesnap | outsideholds "$ns" 2>/dev/null) || hs=''
   for i in $ns; do
     [ "$i" != "$2" ] || continue
@@ -801,10 +802,10 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
     done < <(find "$p" -type f 2>/dev/null | while IFS= read -r f; do s=$(p_stat "$f") && echo "$s $f"; done \
       | awk -v t="${3:-0}" '{ print ($2 >= t ? 0 : 1), $0 }' | LC_ALL=C sort -k1,1n -k2,2n -k4 | cut -d' ' -f2-)
     [ "$more" = 0 ] || o+=$'\n\n'"The limit of 40000 characters left out $more more files of $w."
-  done < <(grep -oE "$OUTSIDESTATEPATH" <<<"$1" | awk '!s[$0]++ && ++n <= 20' \
+  done < <(grep -oE "$OUTSIDESTATEPATH" <<<"$ev" | awk '!s[$0]++ && ++n <= 20' \
     | while IFS= read -r w; do p=$ST/${w#conveyor/state/}; s=1; [[ $w == *..* ]] || [ ! -f "${p%/}" ] || s=0; echo "$s $w"; done \
     | LC_ALL=C sort -s -k1,1n | cut -d' ' -f2-)
-  cs=$(outsidecomments "$1"); k=0
+  cs=$(outsidecomments "$ev"); k=0
   while IFS=$'\t' read -r i c rp; do
     [ -n "$c" ] || continue; k=$((k + 1)); [ "$k" -le 10 ] || continue
     # The gh call ends its line at the ), the one REST read shape the privacy scan (t_ghwrite) accepts.

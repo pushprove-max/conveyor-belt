@@ -11,6 +11,7 @@
 # - conveyor/tools/fnclash.sh: no function name twice in the files the engine's test runner loads into one shell
 #   (conveyor/tests/lib.sh, each case file, each helper), nor in the engine's lib/, commands/ and foreman/ files.
 # - .conveyor/spdx.sh: the SPDX line in each source file the change adds or changes.
+# - conveyor/tools/closure.sh: the release files and the helpers the Card Spine needs.
 # - .conveyor/checks/{readme,readme-pages,claude-md,no-actions}.sh: the pages against the code.
 # - `claude plugin validate`, when the change touches hooks/, types/ or .claude-plugin/ (below).
 # A scanner that HEAD has and the change removes fails its check: a change cannot pass a check by deleting it.
@@ -61,12 +62,20 @@ spdx() {
 }
 run .conveyor/spdx.sh spdx
 for f in readme readme-pages claude-md no-actions; do run ".conveyor/checks/$f.sh" bash ".conveyor/checks/$f.sh"; done
+# Check both sides of a move. The release walk reads tracked files only.
+mapfile -d '' -t moved < <(git diff -z --name-only --no-renames HEAD)
+for f in "${moved[@]}"; do
+  case $f in
+    conveyor/*|hooks/*|.claude/hooks/*|.claude/dashboard/*|.claude/scripts/*|.conveyor/project.json)
+      run conveyor/tools/closure.sh bash conveyor/tools/closure.sh --check-spine
+      break ;;
+  esac
+done
 # Claude Code's own check of the plugin: a change to the mod (hooks/), its types (types/) or its manifest
 # (.claude-plugin/), on either side of a move, runs `claude plugin validate` on the checkout. An error fails, printed
 # with its error lines; a warning does not, but for a type error HEAD's copy of the plugin does not have (below). With
 # no `claude`, the check fails, so a change to the mod never lands unchecked.
 pv=
-mapfile -t moved < <(git diff --name-only --no-renames HEAD)
 for f in "${changed[@]}" "${moved[@]}"; do
   case $f in hooks/*|types/*|.claude-plugin/*) pv=$f; break ;; esac
 done

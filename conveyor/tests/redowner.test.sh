@@ -9,6 +9,45 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A title denylist let a released Foreman Speed up card both open and take the extra slot.
+t_redspeedup() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8
+    . "$HERE/lib/testcardact.sh" || exit 8
+    echo one > b.test && git add b.test && git commit -qm "a test" || exit 8
+    CONVEYOR_FOREMAN=1 testissue b.test "Speed up the test file b.test" body > /dev/null 2>&1 || exit 8
+    id=$(jq -er ".cards[0] | select(.foreman and .held) | .id" "$TACARDS") || exit 8
+    testcardact release "$id" > /dev/null || exit 8
+    live() { echo "{\"c7\":{\"mainWait\":{\"cases\":[\"b.test: two\"]}}}"; }
+    echo "offer: [$(redtests c7)]"
+    extra=$(REDFILES="[\"b.test\"]" TCPROBE=id testpick "[]") || exit 8
+    echo "extra: [$extra]"
+    [[ $(TCPROBE=id testpick "[]") == "c:$id "* ]] && echo ready'
+  [ "$(cat "$T/$CASE/run.out")" = $'offer: []\nextra: []\nready' ] \
+    || fail "Foreman Speed up should wait for a normal slot: $(cat "$T/$CASE/run.out")"
+}
+
+# Requiring the literal Tests page title stranded a released Foreman repair behind the cards waiting for it.
+t_redrepair() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8
+    . "$HERE/lib/testcardact.sh" || exit 8
+    echo one > b.test && git add b.test && git commit -qm "a test" || exit 8
+    for title in "Speed up the test file b.test" "Fix b.test failing on main"; do
+      CONVEYOR_FOREMAN=1 testissue b.test "$title" body > /dev/null 2>&1 || exit 8
+      id=$(jq -er ".cards[-1] | select(.foreman and .held) | .id" "$TACARDS") || exit 8
+      testcardact release "$id" > /dev/null || exit 8
+    done
+    live() { echo "{\"c7\":{\"mainWait\":{\"cases\":[\"b.test: two\"]}}}"; }
+    files=$(redtests c7)
+    [[ $files == "[\"b.test\"]" && $(REDFILES="$files" TCPROBE=id testpick "[]") == "c:$id "* ]] && echo repair'
+  [ "$(cat "$T/$CASE/run.out")" = repair ] || fail "the released main repair did not get the extra slot"
+}
+
 # Bug it catches: a Tests page card the owner asked (the Board's Optimize card, through testissue()) about a.test, after
 # main went red on it, skipped the wait for main in redhere() and took main's failure as its own in redelse(); and once
 # the owner shut the main-red fix card, the Foreman's repair of a.test waited on that very failure, as redtacard() read
@@ -28,15 +67,22 @@ t_redowner() {
     v="{\"mainRun\": {\"sha\": \"$s\"}, \"verdicts\": [{\"case\": \"a.test: one\", \"verdict\": \"main\"}]}"
     # asked <label> <CONVEYOR_FOREMAN> [<jq edit: to a record of an older engine> [<control action>...]]
     asked() { local l=$1 fm=$2 e=${3:-.} a; shift 2; shift $(($# > 0)); rm -f "$TACARDS"
-      CONVEYOR_FOREMAN=$fm CLAUDE_CODE_SESSION_ID="" testissue a.test "Optimize the test file a.test" body > /dev/null 2>&1 || exit 8
+      local title="Fix a.test failing on main"
+      case $l in
+        owner|older|olderowner|optimize) title="Optimize the test file a.test" ;;
+        speed) title="Speed up the test file a.test" ;;
+      esac
+      CONVEYOR_FOREMAN=$fm CLAUDE_CODE_SESSION_ID="" testissue a.test "$title" body > /dev/null 2>&1 || exit 8
       jq -c "$e" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8
       for a; do testcardact "$a" "$(jq -r ".cards[0].id" "$TACARDS")" > /dev/null 2>&1 || exit 8; done
       jq -c ".cards[0].card = \"c7\"" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8
       if redhere c7 > /dev/null; then printf "%s: waits " "$l"; else printf "%s: runs " "$l"; fi
       redelse c7 0 "" "$v" null > /dev/null; echo "redelse $?"; }
     asked owner ""; asked older 1 "del(.cards[0].foreman, .cards[0].held)"; asked olderowner "" "del(.cards[0].foreman)" hold release
+    # Foreman maintenance cards must wait, or a failure on main blocks them as failed repairs.
+    asked optimize 1 . release; asked speed 1 . release
     asked olderforeman 1 "del(.cards[0].foreman)" release; asked foreman 1
     append "$(line cfix 0 closed ok "{\"reason\": \"$OWNSHUT\"}")" || exit 8; asked shut 1'
-  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'owner: waits redelse 1' 'older: waits redelse 1' 'olderowner: waits redelse 1' 'olderforeman: runs redelse 2' 'foreman: runs redelse 2' 'shut: runs redelse 2')" ] \
-    || fail "a.test failing on main, a card on it asked by the owner, one with no foreman mark (an older engine's record), an older owner's record held then released, an older Foreman's record released, one by a Foreman session, then one after shut of the fix card: not waits/1 three times, then runs/2 three times: $(tr '\n' ';' < "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'owner: waits redelse 1' 'older: waits redelse 1' 'olderowner: waits redelse 1' 'optimize: waits redelse 1' 'speed: waits redelse 1' 'olderforeman: runs redelse 2' 'foreman: runs redelse 2' 'shut: runs redelse 2')" ] \
+    || fail "expected owner and maintenance cards to wait (1), only Foreman repairs to run (2): $(cat "$T/$CASE/run.out")"
 }

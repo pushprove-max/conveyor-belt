@@ -187,7 +187,7 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
       # no entry; else the yes would stay on the entry through a `retry --fresh` of another tip. A decline is saved.
       br=$(pickedbranch "$l"); k=$(keptof "$l")
       if [ -n "$br" ] && keptpatch "$1" "$k" && branchentry "$1" "$br"; then
-        tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
+        tip=$(branchtip "$br") || tip=''
         branchkepttip "$1" "$l" "$tip" >/dev/null || return 1
       fi
     fi
@@ -217,7 +217,7 @@ cardjoin() { # <card id> <its lines> <"declined", "decided" or "" (Approve)>
   br=$(pickedbranch "$2")
   [ -n "$br" ] || { echo "conveyor: card $1 has no record that stands in for its issue; nothing changed" >&2; return 2; }
   k=$(keptof "$2")
-  tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
+  tip=$(branchtip "$br") || tip=''
   if keptpatch "$1" "$k"; then
     if [ -z "$3" ]; then tip=$(branchkepttip "$1" "$2" "$tip") || return 1
     elif kt=$(branchkepttip "$1" "$2" "$tip" 2>/dev/null); then tip=$kt

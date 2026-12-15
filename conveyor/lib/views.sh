@@ -449,8 +449,9 @@ UNTIMED='def untimed: [.[] | select(.step == "test" and (.result | IN("pass", "f
 # review said GO, or NO-GO with none of its findings accepted by the judge: ownverdict() of jq/metrics.jq, loaded here,
 # on a review line's accepted, HEALTHLINE), fixes (the fix lines of the reviewed ones)}, and split: the issues split into slices and not built
 # (On). null when no card was checked.
-SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[] | select(any(.step == "split"))
-    | {r: (map(select(.step == "split")) | last | .result), built: any(.step == "worktree"),
+SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[]
+    | (map(select(.step == "split")) | last | .result) as $r | select($r | IN("kept", "split"))
+    | {r: $r, built: any(.step == "worktree"),
        first: (map(select(.step == "review" and (.result | IN("GO", "NO-GO")))) | first
          | .accepted as $a | .result | ownverdict($a)), fixes: (map(select(.step == "fix")) | length)}]
   | def m: {cards: length, reviewed: (map(select(.first != null)) | length), go: (map(select(.first == "GO")) | length), fixes: (map(select(.first != null) | .fixes) | add // 0)};

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine (36), its review's findings on the lanes, each by a direct call of
-# the function that had the fault: the now pick (pickrun(), nowredlane(), lib/pick.sh), the pick after a lower cap
+# the function that had the fault: the now pick (pickrun(), lib/pick.sh), the pick after a lower cap
 # (lanesame(), lib/cardlanes.sh) and the same-file check (overlap(), ovlqa(), lib/pick.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -11,15 +11,28 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # heldline(), asknone()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 
+h36redsetup() {
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"; : > "$ST/cards.jsonl"
+  ctlset ".cap = 2 | .lanes = $1"
+  loop control now 7 > /dev/null || fail "control now 7 was refused"
+  jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: null}]}' > "$ST/mainred.json" \
+    || fail "the main-red record was not written"
+}
+
+# Both lanes are free, but a red-only plan would steal Card 1 from the ready issue.
+t_h36nowredpriority() {
+  h36redsetup '[["issue","red"],["test"]]'
+  fx_in 'cd "$R" && NOWONLY=1 LANESHELD="[]" pick "" "" "$(asked)" "$(ctl)"'
+  jq -se '[.[] | select(.step == "picked") | [.issue, .lane]] == [[7, null]]' "$ST/cards.jsonl" > /dev/null \
+    || fail "expected #7 without a lane ahead of the fix: $(cat "$ST/cards.jsonl")"
+}
+
 # Bug it catches: below the cap, `control now` started the main-red fix card with no lane while the one lane for fixes
 # (Card 2) was held and Card 1 took only issues, in place of the now issue #7. Then, with Card 2 free, the same pick
 # takes the fix card on Card 2, and #7 had no lane.
 t_h36nowredlane() {
-  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"; : > "$ST/cards.jsonl"
-  ctlset '.cap = 2 | .lanes = [["issue"], ["red"]]'
-  loop control now 7 > /dev/null && loop control now 8 > /dev/null || fail "control now 7 or 8 was refused"
-  jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: null}]}' > "$ST/mainred.json" \
-    || fail "the main-red record was not written"
+  h36redsetup '[["issue"], ["red"]]'
+  loop control now 8 > /dev/null || fail "control now 8 was refused"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R" && NOWONLY=1 LANESHELD="[2]" pick "" "" "$(asked)" "$(ctl)" && NOWONLY=1 LANESHELD="[1]" pick "" "" "$(asked)" "$(ctl)"'
   [ "$(jq -sc '[.[] | select(.step == "picked") | {issue, lane, red: (.mainRed != null)}]' "$ST/cards.jsonl")" = '[{"issue":7,"lane":null,"red":false},{"issue":0,"lane":2,"red":true}]' ] \
@@ -55,6 +68,20 @@ t_h36ovllanenext() {
     CONVEYOR_OVERLAP_CMD="$(asknone)" LANESHELD="[3]" overlap "[]" "" "$(ctl)" 2'
   grep -q '^A1 ' "$T/$CASE/asked" && grep -q '^F ' "$T/$CASE/asked" \
     || fail "with two free lanes for issues then follow-ups, the check did not send A1 and F (exit $RC): $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: after Card 1 takes #7, Card 2 switches to follow-ups and starts F unjudged.
+t_h36ovlafterissue() {
+  setup "[$(issue 7 2026-01-01)]"
+  ctlset '.cap = 3 | .lanes = [["issue"], ["issue", "followup"], []]'
+  heldline cA 9 3
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [
+    {id: "F", card: null, title: "Card F", body: "Update the guide.", label: "Card", labels: ["conveyor-followup"], time: "2026-11-01T00:00:02Z"}]}' > "$ST/testactions/cards.json" \
+    || fail "the follow-up was not written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" && CONVEYOR_OVERLAP_CMD="$(asknone)" LANESHELD="[3]" overlap "$(asked)" "" "$(ctl)" 2'
+  grep -q '^#7 ' "$T/$CASE/asked" && grep -q '^F ' "$T/$CASE/asked" \
+    || fail "the check did not send #7 and F (exit $RC): $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: with #5 first in the order and the lanes narrow, the check's look at the cards with no GitHub issue

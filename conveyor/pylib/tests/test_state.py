@@ -2,6 +2,9 @@
 """state.py append's refusal of a misspelled or mistyped card line, state.py check, and the readers of pylib/schema.py.
 Run by conveyor/unit/unit.sh when pylib/state.py or a module named below changes (PYTHONPATH=conveyor python3 -S -m
 unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_state.py."""
+# unit: conveyor/lib/control-defaults.json
+# unit: conveyor/lib/control.sh
+# unit: conveyor/pylib/controlrecord.py
 # unit: conveyor/pylib/daemon.py
 # unit: conveyor/pylib/hiddenrec.py
 # unit: conveyor/pylib/tables.py
@@ -574,6 +577,17 @@ class Load(unittest.TestCase):
         with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
             seed = json.load(f)
         del seed["defaults"]  # Only the control seed goes into the record.
+        # Catch new defaults that fall into extra unchecked, as guard5h once did.
+        c = schema.load_control(seed)
+        self.assertEqual(c.extra, {})
+        for k, value in seed.items():
+            with self.subTest(key=k):
+                self.assertEqual(getattr(c, k), value)
+                with self.assertRaises(schema.SchemaError) as error:
+                    # No control field accepts a list containing null.
+                    schema.load_control({**seed, k: [None]})
+                self.assertEqual(error.exception.field, k)
+
         c = schema.load_control({**seed, "laterKey": 1})
         self.assertEqual((c.mode, c.held, c.extra), (seed["mode"], seed["held"], {"laterKey": 1}))
         # Bug: guard5h went into extra, so even a text threshold passed the schema check.

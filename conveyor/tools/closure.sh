@@ -23,7 +23,10 @@
 # project) that the set misses and the left-out list below does not name.
 # closure.sh --from <file> [--from <file> ...] [<checkout>] starts the walk at the files named, in place of the entry
 # points below, and prints the set they reach.
+# closure.sh --check-spine checks the release and this checkout's Spine helpers without printing the set.
 set -euo pipefail
+export CHECK_SPINE=''
+if [ "${1:-}" = --check-spine ]; then CHECK_SPINE=1; shift; fi
 UNREACHED=''; [ "${1:-}" != --unreached ] || { UNREACHED=1; shift; }
 FROM=()
 while [ "${1:-}" = --from ]; do
@@ -188,11 +191,12 @@ VAR = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
 DECL = re.compile(r"^\s*(?:export |readonly |local )?([A-Za-z_]\w*)=([\x27\"]?)([\w./ -]*)\2\s+#\s*closure: load\s*$", re.M)
 
 def loads(path, raw, text):
-    out, decls, used = set(), {n: v for n, _, v in DECL.findall(raw)}, set()
+    decls = {n: v for n, _, v in DECL.findall(raw)} if "closure:" in raw else {}
+    out, used = set(), set()
     for n, v in sorted(decls.items()):
         if len(v.split()) != 1:
             sys.exit("closure: %s: the declaration of %s must hold one name, as the load reads it as one path" % (path, n))
-    for m in LOAD.finditer(text):
+    for m in LOAD.finditer(text) if "@@D:" in text else ():
         load = os.path.normpath(m.group(1) + m.group(2))
         names = set(VAR.findall(m.group(2)))
         if path in TABLES and VAR.sub("%s", load) == TABLES[path][2]:
@@ -290,7 +294,7 @@ def refs(path):
     paths = [here] + re.findall(r"sys\.path\.insert\(\s*\d+\s*,\s*" + M, text)
     text = re.sub(r"sys\.path\.insert\(\s*\d+\s*,\s*" + M, "", text)
     # A shell folder assignment reads no files. rewrite has expanded its uses, including whole-folder reads.
-    assignments = {m.start(2) for m in SHVAR.finditer(text)} if ext == ".sh" else set()
+    assignments = {m.start(2) for m in SHVAR.finditer(text)} if ext == ".sh" and "@@D:" in text else set()
     for m in re.finditer(M, text):
         loc = m.group(1)
         if loc in opt:
@@ -310,6 +314,8 @@ def refs(path):
             p = next((q for q in [p] + ([p + ".ts", p + ".tsx"] if p and ext in (".ts", ".tsx") else []) if q in files), None)
             if p: out.add(p)
     # A Python import: the folder of the file, and every folder the file puts on sys.path.
+    if "import" not in text and "PYTHONPATH" not in text:
+        return out
     for m in re.finditer(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w., ]+))", text, re.M):
         for mod in (m.group(1) or m.group(2)).split(","):
             mod = mod.strip().split(" ")[0].replace(".", "/")
@@ -345,11 +351,44 @@ def refs(path):
                 out.add(p)
     return out
 
-seen, todo = set(entries), list(entries)
-while todo:
-    for r in refs(todo.pop()):
-        if r not in seen:
-            seen.add(r); todo.append(r)
+def walk(roots, scan):
+    seen = todo = set(roots)
+    while todo:
+        todo = set().union(*scan(todo)) - seen
+        seen.update(todo)
+    return seen
+
+if os.environ["CHECK_SPINE"]:
+    import json, multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+    pack = ".conveyor/project.json"
+    with open(pack, encoding="utf-8") as source:
+        test = json.load(source)["test"]
+    for key in ("cardSpine", "spineHelpers"):
+        value = test.get(key)
+        if not isinstance(value, list) or not all(isinstance(f, str) and f for f in value):
+            sys.exit(f"{pack}: test.{key} must list files")
+    spine = set(test["cardSpine"])
+    if spine - files:
+        sys.exit(f"{pack}: untracked test.cardSpine files: " + " ".join(sorted(spine - files)))
+    # Parse each file once across both walks. Fork shares the index and the inline reader on Linux and macOS.
+    graph = {}
+    with ProcessPoolExecutor(max_workers=8, mp_context=multiprocessing.get_context("fork")) as pool:
+        def scan(paths):
+            fresh = sorted(paths - graph.keys())
+            graph.update(zip(fresh, pool.map(refs, fresh, chunksize=4)))
+            return (graph[p] for p in paths)
+        walk(entries, scan)
+        reach = walk(spine, scan)
+    helpers = {p for p in reach if re.search(r"(^|/)(tests|__tests__)/", p) and ".test." not in p}
+    if not helpers:
+        sys.exit(f"{pack}: no helper found for test.cardSpine")
+    missing = helpers - spine - set(test["spineHelpers"])
+    if missing:
+        sys.exit(f"{pack}: missing from test.spineHelpers: " + " ".join(sorted(missing)))
+    sys.exit(0)
+
+seen = walk(entries, lambda paths: map(refs, paths))
 if os.environ["UNREACHED"]:
     left = os.environ["LEFT"].split()
     seen = set(f for f in files - seen if re.match(r"conveyor/|\.claude/dashboard/|\.claude/scripts/dashboard[^/]*$", f)

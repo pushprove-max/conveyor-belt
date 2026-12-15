@@ -4,6 +4,32 @@
 # Engine cases (#3187): the one-file runner, .conveyor/test-file.sh (test.fileCommand: testrun.sh tests()), when the
 # host's temp space keeps a file from starting, or makes it wait: the lines it logs for the engine's voidrun() and
 # hostwaited(), which keep such a run from being read as a failed test or counted toward the card's block.
+# Bug it catches: Optimize got no CPU seconds when the host's file command logged no times.
+t_filecpuabsent() {
+  setup '[]'
+  tune '.test.fileCommand = "true"'
+  fx_wt : a.test.sh true
+  fx_in "mergecpu \"$FXWT\" a.test.sh"
+  [ "$RC" = 0 ] && grep -Eq '^[0-9]+([.][0-9]+)?$' "$T/$CASE/run.out" &&
+    awk -F '\t' '$1 == "TESTRUN sec" && $2 == "a.test.sh" && NF == 4 && $3 >= 0 && $4 >= 0 { ok++ } END { exit ok != 1 }' "$FXWT.testlog/files" ||
+    fail "no file timing for mergecpu: $(cat "$T/$CASE/run.out" "$FXWT.testlog/files")"
+}
+# Bug it catches: side runs lost stdout times, replaced logged CPU seconds or timed a partial file.
+t_filecpuside() {
+  local wt=$T/$CASE/w cmd
+  setup '[]'
+  mkdir "$wt.testlog"
+  # shellcheck disable=SC2016 # evaluated by the file command
+  cmd='case $CONVEYOR_TEST_FILE in
+    a.test.sh) printf "TESTRUN sec\ta.test.sh\t4\t3.5\n" >> "$CONVEYOR_TEST_LOG/r" ;;
+    c.test.sh) printf "TESTRUN case\tc.test.sh\tone\n" >> "$CONVEYOR_TEST_LOG/r"; exit 0 ;;
+  esac; printf "TESTRUN sec\t%s\t2\t1.25\n"'
+  fx_in "export CONVEYOR_TEST_LOG=\"$wt.testlog\" CONVEYOR_TEST_SLOTS=\"\$CODE/lib/slots.sh\"; (fileeach side $(printf %q "$cmd") '' '' \"$wt.testlog/files\" a.test.sh b.test.sh c.test.sh) && timed \"$wt\" > \"$wt.timesout\" && partran \"$wt\" > \"$wt.partial\""
+  [ "$RC" = 0 ] && jq -e '. == ["c.test.sh"]' "$wt.partial" >/dev/null &&
+    jq -e '."a.test.sh".cpu == 3.5 and ."b.test.sh" == {sec:2,cpu:1.25}' "$wt.timesout" >/dev/null &&
+    [ "$(grep '^TESTRUN sec' "$wt.testlog/files")" = $'TESTRUN sec\tb.test.sh\t2\t1.25' ] ||
+    fail "wrong timing source: $(cat "$T/$CASE/run.out" "$wt.testlog/files" "$wt.timesout")"
+}
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \

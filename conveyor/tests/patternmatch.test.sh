@@ -158,13 +158,13 @@ t_patterncorelimit() {
     'CARD: Add a rule' 'FOR: rules' "PROOF: $(paste -sd, "$f.shas")" 'Add a rule.' '## Done when' '- The rule applies.' 'END CARD' > "$f.txt"
   fx_in '
     f=$TESTACTS/0000000000e5
-    for words in 2099 2100; do
+    for words in 2559 2560; do
       echo "{\"defenses\":{\"cardCoreWords\":$words}}" > "$f.facts" &&
       psparse "$f.txt" "{\"id\":\"0000000000e5\",\"mode\":\"history\"}" || exit 1
     done'
   [ "$RC" = 0 ] && jq -se '.[0].cards[0].title == "Add a rule" and .[1].cards == [] and
-    any(.[1].skipped[]; .why | contains("2100 or more"))' "$T/$CASE/run.out" >/dev/null \
-    || fail "expected a core rule card only below 2100 words: $(cat "$T/$CASE/run.out")"
+    any(.[1].skipped[]; .why | contains("2560 or more"))' "$T/$CASE/run.out" >/dev/null \
+    || fail "expected a core rule card only below 2560 words: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug (issue 3256): psparse() held a CLUSTER-BATCH line's area to a fixed form with no colon, so a batch for an area of

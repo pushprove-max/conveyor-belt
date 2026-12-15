@@ -85,16 +85,28 @@ CARDENDS='def cardendsof($l): [$l[] | select(.step | IN("landed", "closed", "blo
 # <the record's cards json> blocked the first time (its entry has no card given back, but those blocked waiting on a
 # shut sibling, depBlocks), not stopped for the owner's yes nor waiting on the owner (ASKSOWNER, NEEDSOWNER), nor on a
 # sibling (waitsOn), nor stopped at a dollar limit (USDSTOPAT, usdstop()'s reason, lib/records.sh: a retry would
-# start a new card budget, #2935); with <keep> a json list, only a card whose entry's id or card it names. Not one whose
-# process is still ending (cardsending(), below), which retry() refuses: the pick's commit reads each card named as given back.
+# start a new card budget, #2935); with <keep> a json list, only a card whose entry's id or card it names.
+# The pick's commit treats each card named here as given back. Leave out cards whose process is still ending
+# (cardsending()) and issue-0 land-branch cards whose branch is gone and that have no kept patch (branchback()).
+# retry() refuses both.
 tcfirst() { # <the record's cards json> <the card lines read, one a line> <keep: a json list, or null>
-  local f e c
+  local f e c candidates lines br k
   f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --arg asks "$ASKSOWNER" --arg need "$NEEDSOWNER" --arg usd "$USDSTOPAT" --argjson keep "$3" "$CARDENDS"'input | fromjson as $r | cardends as $end
     | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | select($keep == null or ([.id, .card] | any(IN($keep[])))) | $end[.card] | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) or (sub("^[a-z-]+: "; "") | startswith($asks) or startswith($need) or startswith($usd)) | not)) | .card') || return 1
   [ -n "$f" ] || return 0
   # shellcheck disable=SC2086 # f: card ids, one a line, with no space
-  e=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]))' $f <<<"$2" | cardsending | cut -f1) || return 1
-  for c in $f; do [[ $'\n'$e$'\n' == *$'\n'"$c"$'\n'* ]] || printf '%s\n' "$c"; done
+  candidates=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]))' $f <<<"$2") || return 1
+  e=$(cardsending <<<"$candidates" | cut -f1) || return 1
+  for c in $f; do
+    [[ $'\n'$e$'\n' != *$'\n'"$c"$'\n'* ]] || continue
+    lines=$(jq -c --arg c "$c" 'select(.card == $c)' <<<"$candidates") || return 1
+    br=$(cardbranch "$lines") || return 1
+    if [ -n "$br" ]; then
+      k=$(keptof "$lines") || return 1
+      keptpatch "$c" "$k" || branchtip "$br" >/dev/null || continue
+    fi
+    printf '%s\n' "$c"
+  done
 }
 # The cards of the card lines on its input whose process still runs, as "<card>\t<pid>" lines: a card's process is the
 # pid, with its start time, of its last worktree line (p_alive(), lib/portable.sh). A blocked card's process can still

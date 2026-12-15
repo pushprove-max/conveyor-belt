@@ -20,10 +20,7 @@ t_h31stabbrief() {
     || fail "the stabilise brief does not say that with no CPU seconds from main's run the file may cost no more than the CPU seconds above (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: when the run of a kept file on main's code gave no CPU seconds, the speed-up check held the file to
-# its median on record and passed it, but its result did not say why main's run was not used (the block reasons do).
-# Here the median on record is 22 CPU s, main's run gives no CPU seconds and the change's run 15: the check passes and
-# its result names main's run that gave none.
+# Bug it catches: a failed main run must explain the median comparison, and a silent changed run needs CPU time.
 t_h31speedwhy() {
   local wt=$T/$CASE/cards/c7 c
   setup '[]'
@@ -31,13 +28,12 @@ t_h31speedwhy() {
   for c in 21 22 23; do
     jq -cn --argjson c "$c" '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"f.test.sh": {result: "ok", sec: $c, cpu: $c}}}' >> "$ST/suiteruns.jsonl"
   done
-  # The run on main's code (f.test.sh says slow) logs no CPU seconds; the run with the change, 15.
-  echo 'grep -q fast f.test.sh && printf "TESTRUN sec\tf.test.sh\t1\t15\n" > "$CONVEYOR_TEST_LOG/r"; :' > "$STUB/mainrun-cmd"
+  echo 'grep -q fast f.test.sh' > "$STUB/mainrun-cmd"
   git -C "$R" worktree add -q --detach "$wt" && echo fast > "$wt/f.test.sh" && git -C "$wt" add -A || fail "the card's change could not be staged"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$CONVEYOR_MAIN" && speedproof c7 "'"$wt"'" "{\"number\":7}" f.test.sh'
-  [ "$RC" = 0 ] && grep -qF "lower than its median on record, 22 CPU s (its run on main's code in the same step gave no CPU seconds)." "$wt.unfixed" \
-    || fail "the passing speed-up check did not say main's run gave no CPU seconds (exit $RC): $(cat "$T/$CASE/run.out" "$wt.unfixed" 2>&1)"
+  [ "$RC" = 0 ] && grep -qF "lower than its median on record, 22 CPU s (its run on main's code in the same step failed)." "$wt.unfixed" \
+    || fail "the passing speed-up check did not say main's run failed (exit $RC): $(cat "$T/$CASE/run.out" "$wt.unfixed" 2>&1)"
 }
 
 # Bug it catches: a follow-up ended only when a card of it landed or was pushed, so one closed on GitHub with no card

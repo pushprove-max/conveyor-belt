@@ -11,39 +11,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# The case's main ($R, setup) with the stub linter $STUB/lint: it notes each run in $STUB/lint-args, one line `run`
-# and its arguments, each after a space, and prints a finding for each line holding BAD (E1) or BIG (C901, with a
-# column), in each file it is given or, given none, each tracked file; exit 1 with a finding, else 0. For the ratchet's
-# cases: a line holding @size gives `C901 size <the file's line count>`, one holding @num `E3 line count <the same>`,
-# one holding @use `E2 not defined` when no line of its file holds @def, and one holding the word in the top's
-# .lintwords file (its config) `W1 <the word>`.
-lintsetup() {
-  setup '[]'
-  printf '%s\n' '{ printf run; [ $# = 0 ] || printf " %s" "$@"; echo; } >> "$STUB/lint-args"' \
-    'if [ $# = 0 ]; then mapfile -t a < <(git ls-files); set -- "${a[@]}"; fi' 'r=0; w=$(cat .lintwords 2>/dev/null)' \
-    'for f; do [ -f "$f" ] || continue; c=$(($(wc -l < "$f"))); d=$(grep -c @def "$f"); n=0; while IFS= read -r l; do n=$((n + 1))' \
-    '  case $l in *BAD*) echo "$f:$n: E1 a bad word"; r=1 ;; *BIG*) echo "$f:$n:1: C901 too big"; r=1 ;;' \
-    '    *@size*) echo "$f:$n: C901 size $c"; r=1 ;; *@num*) echo "$f:$n: E3 line count $c"; r=1 ;;' \
-    '    *@use*) [ "$d" != 0 ] || { echo "$f:$n: E2 not defined"; r=1; } ;; *) [ -z "$w" ] || [[ $l != *"$w"* ]] || { echo "$f:$n: W1 $w"; r=1; } ;; esac' \
-    'done < "$f"; done; exit $r' > "$STUB/lint" || fail "the stub linter"
-}
-# The pack's lint.commands set to <commands json>, where $L in a run is the stub linter's command.
-lintcmds() { tune --arg l "bash $STUB/lint" --argjson c "$1" '.lint = {commands: ($c | map(if .run then .run |= gsub("\\$L"; $l) else . end))}'; }
-# Main commits the <file> <content> pairs; card c7's worktree, $W, is made on that commit, with no change yet.
-lintwt() {
-  while [ $# -gt 1 ]; do mkdir -p "$(dirname "$R/$1")" && printf '%s\n' "$2" > "$R/$1" && git -C "$R" add -f "$1" || fail "main's $1"; shift 2; done
-  W=$T/$CASE/cards/c7
-  git -C "$R" commit -qm files && git -C "$R" worktree add -q --detach "$W" || fail "the card's worktree"
-}
-# <commands> run in a shell of the engine as conveyor.sh lint loads it, main being $R: output in $T/$CASE/out, exit in RC.
-lintin() {
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/lib/slots.sh" && . "$SRC/lib/prompts.sh" && . "$SRC/lib/push.sh" && . "$SRC/lib/lint.sh" || exit 9
-    eval "$1" ) > "$T/$CASE/out" 2>&1; RC=$?
-  [ "$RC" != 9 ] || fail "the engine could not be loaded: $(cat "$T/$CASE/out")"
-}
-# The runs of the stub linter, in order, as $STUB/lint-args notes them.
-lintargs() { cat "$STUB/lint-args" 2>/dev/null | paste -sd'|' -; }
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
 
 # Bugs: a missing tool counts as a pass or as an error; a failed run counts as a pass or as findings (a bare 127, an
 # exit 2, an exit 1 with nothing to show, an exit 0 that printed findings, a command that hangs, a pipe whose first
@@ -122,16 +90,33 @@ t_lintbranch() {
     || fail "the trigger file main added on trunk was not found: $(cat "$T/$CASE/out")"
 }
 
-# Bug: a change to the pack's lint field (a new command, a rule turned on) is checked on the changed files alone. Every
-# command runs on every file of the tree it matches, though the change touches none of them.
+# Bug: adding a command scans untouched files for unchanged commands too, or bypasses policy approval.
 t_lintfield() {
+  local pack=.conveyor/project.json
   lintsetup
-  lintcmds '[{"files": ["*.c"], "run": "$L {files}"}, {"files": ["*.txt"], "run": "$L {files}"}]'
-  git -C "$R" add -f .conveyor/project.json || fail "main's pack"
-  lintwt a.c one
-  jq '.lint.commands[0].ratchet = false' "$W/.conveyor/project.json" > "$W/p" && mv "$W/p" "$W/.conveyor/project.json" || fail "the card's pack"
-  lintin 'lintcheck "$W" "$(git -C "$W" rev-parse HEAD)"'
-  [ "$(lintargs)" = 'run a.c|run a.txt' ] || fail "the changed lint field did not run every command on every match in the tree: $(lintargs)"
+  lintcmds '[{"files":["*.c"],"run":"$L {files}"}]'
+  lintwt a.c one b.c two b.txt three
+  echo changed > "$W/a.c"
+  lintcmds '[{"files":["*.txt"],"run":"$L {files}"},{"run":"$L {files}","files":["*.c"]}]'
+  cp "$R/$pack" "$W/$pack" && git -C "$W" add -f "$pack" || fail "stage the new command"
+  lintin 'lintpolicy "$W" HEAD "$(jq -c .lint "$R/$pack")"'
+  [ "$RC" = 0 ] && grep -Fxq "$pack" "$T/$CASE/out" || fail "the new command did not require approval"
+  jq '.lint.policy = ["rules.cfg"]' "$R/$pack" > "$W/$pack" || fail "change policy"
+  lintin 'lintcheck "$W" HEAD'
+  [ "$RC" = 0 ] && [ "$(lintargs)" = 'run a.txt b.txt|run a.c' ] || fail "new and unchanged commands got $(lintargs)"
+
+  # Changing the C command, a global setting or the pack's readability must widen the C check too.
+  local setting
+  for setting in command global unreadable; do
+    case $setting in
+      command) jq '.lint.commands[1].ratchet = false' "$R/$pack" > "$W/$pack" ;;
+      global) jq '.lint.global = true' "$R/$pack" > "$W/$pack" ;;
+      unreadable) echo '{' > "$W/$pack" ;;
+    esac || fail "$setting setting"
+    : > "$STUB/lint-args"
+    lintin 'lintcheck "$W" HEAD'
+    [ "$RC" = 0 ] && [ "$(lintargs)" = 'run a.txt b.txt|run a.c b.c' ] || fail "$setting pack got $(lintargs)"
+  done
 }
 
 # Bugs: `conveyor.sh lint` in a card's worktree misses an edit that is not staged or a file that is not tracked, stages

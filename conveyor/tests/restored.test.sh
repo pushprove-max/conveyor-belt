@@ -295,18 +295,81 @@ t_checkfixtestfile() {
     || fail "the check fix session (exit $RC) saw no checks' failure in <worktree>.test, or the earlier run's: $(cat "$STUB/seen" "$T/$CASE/run.out" 2>&1)"
 }
 
-# Bug it catches: Plan controls and shell navigation got no comparison guidance in a card's rules.
+# Bug it catches: a card editing one of these state readers got no records and state rules.
+t_statereaderrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the state area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/records-state.md") && [ -n "$expected" ] || exit 1
+    for name in control heals mainred run packread; do
+      path=conveyor/lib/$name.sh
+      rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
+        { echo "$path did not receive records-state.md"; exit 1; }
+    done'
+  [ "$RC" = 0 ] || fail "State reader card rules: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: Foreman process rules reached the shims but missed the waiter, Python modules and claim hooks.
+t_foremanprocessrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the Foreman area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/foreman-process.md") && [ -n "$expected" ] || exit 1
+  cd "$HERE/.." || exit 1
+  for path in conveyor/foreman/{waiter,lib}.sh conveyor/pylib/foreman/{stop,start,main,common_claim,common_wake}.py \
+    conveyor/pylib/foreman/watch_*.py hooks/{agy-hook,codex-hook,interactive}.sh; do
+    rules=$(cardrules "{\"title\":\"$path\"}") && [[ $rules == *"$expected"* ]] ||
+      { echo "$path did not receive foreman-process.md"; exit 1; }
+  done'
+  [ "$RC" = 0 ] || fail "Foreman card rules: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: only the filing shims got guard rules, leaving Python gate edits with records rules alone.
+t_filingguardrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the filing area rules"
+  fx_in 'for file in filing.py filing_plan.py filing_heredoc.py common_filing.py; do
+    rules=$(cardrules "{\"title\":\"conveyor/pylib/foreman/$file\"}") || exit 1
+    for rule in guards records-state; do
+      expected=$(cat "$MAIN/.conveyor/rules/$rule.md") && [ -n "$expected" ] &&
+        [[ $rules == *"$expected"* ]] || { echo "$file did not receive $rule"; exit 1; }
+    done
+  done'
+  [ "$RC" = 0 ] || fail "filing card rules: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: cards editing Plan filing, runs, drafts or mockups missed the records and state rules.
+t_planstaterules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the Plan area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/records-state.md") && [ -n "$expected" ] || exit 1
+    for path in conveyor/commands/plan-file.sh conveyor/lib/plan{run,draft,mock}.sh; do
+      rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
+        { echo "$path did not receive records-state.md"; exit 1; }
+    done'
+  [ "$RC" = 0 ] || fail "Plan card rules: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: Plan cards missed refresh rules even when they got the control guidance shared with the shell.
 t_plancontrolrules() {
   setup '[]'
   tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
     ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the Board area rules"
   fx_in 'for prefix in .claude/dashboard/parts parts; do
-    for part in plan-page plan-mockup ct-shell ct-shell-rules board-cards; do
+    for part in plan-page plan-review plan-mockup ct-shell ct-shell-rules board-cards; do
       path=$prefix/$part.js
-      case $part in board-*) rule=board-state ;; *) rule=board-plan ;; esac
-      expected=$(cat "$MAIN/.conveyor/rules/$rule.md") && [ -n "$expected" ] &&
-        rules=$(cardrules "{\"title\":\"$path\"}") && [[ $rules == *"$expected"* ]] ||
-        { echo "$path did not receive $rule"; exit 1; }
+      rules=$(cardrules "{\"title\":\"$path\"}") || exit 1
+      case $part in
+        plan-*) want=(board-plan board-state) ;;
+        board-*) want=(board-state) ;;
+        ct-*) want=(board-plan) ;;
+      esac
+      for rule in "${want[@]}"; do
+        expected=$(cat "$MAIN/.conveyor/rules/$rule.md") && [ -n "$expected" ] && [[ $rules == *"$expected"* ]] ||
+          { echo "$path did not receive $rule"; exit 1; }
+      done
     done
   done'
   [ "$RC" = 0 ] || fail "Board card rules: $(cat "$T/$CASE/run.out")"

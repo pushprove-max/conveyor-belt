@@ -47,21 +47,22 @@ t_h50nownew() {
     || fail "a wake that put #7, not in the turn's issues, in now: the picks did not end at the wake after 1 card: $out"
 }
 
-# Bug it catches: after each pick that started a card, turnpicks() counted the running cards again (cardsrun()) but
-# added one to the turn's building, so a card that ended during the picks (its job gone: mine's pid 1 here) left
-# loop.json's running 1 (or 0) below its building 2. stdbkeeps(), which turnpicks() runs between two picks, reads
+# Bug it catches: turnpicks() kept counting #5 after it ended during overlap. Only the new card should
+# count against the cap and be listed as running. stdbkeeps(), which turnpicks() runs between two picks, reads
 # loop.json after the first pick, then pauses the loop so the turn picks no more.
 t_h50picksaycounts() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; loop control cap 4 > /dev/null || fail "cap 4 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; ev_wait picked; }; asked() { cat "$STUB/issues.json"; }
+    overlap() { ev_signal prior && wait "$prior" || exit 8; OVL=$1; }
     stdbkeeps() { [ -e "$STUB/paused" ] || { echo "loop.json: $(jq -c "[.building, .running, (.cards | length)]" "$SAYS")"; loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
-    declare -A shuts=() took=() mine=([1]="c20260101T000000-r-5 5"); asking="" urgent="" building=1 others=0 cap=4 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    ev_wait prior & prior=$!
+    declare -A shuts=() took=() mine=([$prior]="c20260101T000000-r-5 5"); asking="" urgent="" building=1 others=0 cap=4 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said= runcards=c20260101T000000-r-5$'"'"'\n'"'"' # as run() sets them
-    turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait'
+    turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; [ "$started" = 0 ] || ev_signal picked; wait'
   local out; out=$(cat "$T/$CASE/run.out")
   [ "$(grep -c '^started: issue' <<<"$out")" = 1 ] || fail "the turn did not pick one card before its pause: $out"
-  grep -qx 'loop.json: \[2,2,2\]' <<<"$out" || fail "after one pick beside one card of the turn's count, loop.json's [building, running, cards] were not [2,2,2]: $out"
+  grep -qx 'loop.json: \[1,1,1\]' <<<"$out" || fail "after #5 ended, loop.json's [building, running, cards] were not [1,1,1]: $out"
 }
 
 # Self-heals entry h0501c48c7665. Bug it catches: the migration waited for the self-heals list's lock while

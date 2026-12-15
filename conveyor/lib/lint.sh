@@ -13,9 +13,9 @@
 # index is never changed. A command's scope (lintscope) is found by git from its pathspecs: `files`
 # (the sources it reads) and `triggers` (the scripts, configs and lock files that change its result). A command with
 # `{files}` in `run` gets the changed files that `files` matches, never a deleted one (a renamed file under its new
-# path); every match in the tree's index copy (an untracked file too) when one of its triggers changed or the pack's
-# `lint` field did. A command without `{files}` is run as it is, when a changed file (a deleted one too) matches `files`
-# or `triggers`, or the field changed, and a file of the index copy matches `files`. A command run on a tree is given
+# path); every match in the tree's index copy (an untracked file too) when its triggers or settings changed.
+# A command without `{files}` runs when a changed file (a deleted one too) matches `files` or its triggers or settings
+# changed, and a file of the index copy matches `files`. A command run on a tree is given
 # that tree's index copy in GIT_INDEX_FILE, so a command that lists the project with `git ls-files` sees a file that is
 # not tracked yet too; lintdoctor gives it the main checkout's own index, where `git ls-files` lists tracked files only.
 #
@@ -50,8 +50,19 @@ lintfield() { # <worktree> <index> <base>
   [ "${a:-null}" != "${b:-null}" ]
 }
 
+# Only commands common to both packs can use the diff. An unreadable revision leaves none.
+lintunchanged() { # <worktree> <scratch directory> <base>
+  git -C "$1" show "$3:.conveyor/project.json" > "$2/base" 2>/dev/null &&
+    GIT_INDEX_FILE=$2/index git -C "$1" show :.conveyor/project.json > "$2/current" 2>/dev/null &&
+    jq -ncS --slurpfile a "$2/base" --slurpfile b "$2/current" '
+      def settings: select(length == 1) | .[0].lint | objects | select(.commands | type == "array");
+      ($a | settings) as $old | ($b | settings) as $new
+      | select(($old | del(.commands,.policy)) == ($new | del(.commands,.policy)))
+      | $new.commands[] as $cmd | select($old.commands | index($cmd)) | $cmd'
+}
+
 # The scope of one command: LINT_GO is 1 when it runs, LINT_F the files it is given (none for a command without
-# {files}), LINT_TRIG 1 when the change changed one of its triggers. <full> is 1 when the pack's lint field changed.
+# {files}), LINT_TRIG 1 when the change changed one of its triggers. <full> is 1 for a new or changed command or global setting.
 # A size entry is scoped as a command with {files} is, and its exempt file is always one of its triggers.
 # Fails when git cannot list the files.
 lintscope() { # <worktree> <index> <base> <command json> <full> <scratch file>
@@ -231,14 +242,16 @@ lintsizelist() { # <worktree>
 # there is no base run), and triggered false (no tool runs as installed).
 # Nothing when the pack has no lint field. Fails, saying why, when the pack or the tree cannot be read.
 lintcheck() { # <worktree> <base>
-  local l t full='' c n=0 rc r why run f sz at
+  local l t full unchanged c n=0 rc r why run f sz at
   packget lint l || { echo "conveyor lint: the pack's lint field could not be read" >&2; return 1; }
   [ -n "$l" ] || return 0
   t=$(mktemp -d) || return 1
   lintindex "$1" "$t/index" && GIT_INDEX_FILE=$t/index git -C "$1" ls-files -z > "$t/paths" \
     || { rm -rf "$t"; echo "conveyor lint: the tree of $1 could not be read" >&2; return 1; }
-  ! lintfield "$1" "$t/index" "$2" || full=1
+  unchanged=$(lintunchanged "$1" "$t" "$2") || unchanged=''
   while IFS= read -r c; do
+    full=1
+    if [[ $'\n'$unchanged$'\n' == *$'\n'"$c"$'\n'* ]]; then full=''; fi
     n=$((n + 1))
     LINT_LATE=''
     { lintscope "$1" "$t/index" "$2" "$c" "$full" "$t/scope" && { [ -z "$LINT_GO" ] || lintlate "$1" "$t/index" "$2" "$c" "$t/scope"; }; } \
@@ -265,7 +278,7 @@ lintcheck() { # <worktree> <base>
       --slurpfile fd "$t/found" '{n: $n, run: '"$LINTRUN"', ratchet: (.ratchet != false and .size == null), complexity: (.complexity // []), result: $r,
         why: (if $w == "" then null else $w end), files: $f, findings: $fd, sec: $s, triggered: ($g and .size == null)}' <<<"$c" \
       || { rm -rf "$t"; echo "conveyor lint: the result of lint command $n could not be written" >&2; return 1; }
-  done < <(jq -c '.commands // [] | .[]' <<<"$l")
+  done < <(jq -cS '.commands // [] | .[]' <<<"$l")
   rm -rf "$t"
 }
 
@@ -647,8 +660,9 @@ lintcmdline() { local s; s=$(cd "${CODE:-$HERE}" && pwd -P) && printf 'bash %s/c
 # match (both sides of a rename; a file of the change that no command reads may change: issue 1911, a card with pages
 # under docs/ ran its whole lint at each fit while main's landings changed files no command of its lint reads, and
 # never landed on a busy belt), no command's triggers
-# or size exempt file, and no file a command without {files} reads: lint gives the same result there, so that pass is the card's. A command with {files} (a size entry too) whose trigger the change changes, or any command when the change
-# changes the pack's lint field, read every file its `files` match (lintscope()): for it, main must have changed none of those files either. A later run that finds the change red (turnchecks(), lib/claim.sh) removes <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
+# or size exempt file, and no file a command without {files} reads. For a changed trigger, check every match of its
+# command. For a lint field edit, conservatively check every command's matches before reusing the pass.
+# A later run that finds the change red (turnchecks(), lib/claim.sh) removes <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
 # LINTEDAS: <worktree>, a tab and the line lintpassed() last wrote, in the shell's own memory (lintedown(), lib/push.sh).
 lintpassed() { LINTEDAS=$1$'\t'$(printf '%s\t%s\t%s' "$(cardpatch "$1")" "$2" "$(git hash-object --stdin <<<"$3")") && printf '%s\n' "${LINTEDAS#*$'\t'}" > "$1.linted"; } # <worktree> <base> <lint field>
 lintstands() { # <worktree> <lint field>

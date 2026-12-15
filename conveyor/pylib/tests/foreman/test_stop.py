@@ -448,6 +448,18 @@ class ReleasedHeld(unittest.TestCase):
                 self.waits = waits
                 self.assertIn(RELLINE, self.reason())
 
+    def test_stop_honors_live_wait_after_slow_fresh_snapshot(self):
+        # The ordinary ask timed out before a minute-long build could show the dependency.
+        def ask(repo, main, *args, limit):
+            if limit < 60:
+                return 124, ""
+            return 0, json.dumps({"queue": {"cards": [{"card": PART, "waitsFor": ["c20261210T182707-acme-1"]}],
+                                            "holding": []}})
+
+        with mock.patch.object(relheld, "freshwaits", FRESHWAITS), mock.patch.object(common, "ask", ask), \
+                mock.patch.object(common, "ask_limit", return_value=45):
+            self.assertEqual(self.reason(), "")
+
     def test_freshwaits_reads_a_snapshot_built_after_the_ask(self):
         # Bug it catches (review E7): the kept snapshot's waits, built before `control depends 12 remove 11`, still
         # kept #12 out. The waits come from `snapshot --fresh`; one that fails or does not read gives no waits.

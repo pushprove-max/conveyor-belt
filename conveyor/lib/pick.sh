@@ -198,8 +198,7 @@ cardheld() { # <control record> <issue>
 }
 # With the cap reached and no commit from run.sh redfix(): the test files the loop's own cards that wait for main (live
 # mainWait, its cases `<file>: <name>` or a file) fail on, as a json list, when a card with no GitHub issue about one of
-# them (a Tests page card in $TACARDS marked as a Foreman session's, foreman: the fix a Foreman files for main; one the
-# owner asked, an Optimize card say, is none) is released and not picked: the loop picks it
+# them (a Foreman Tests page card titled for the main failure: TAREDFIX) is released and not picked: the loop picks it
 # (testpick() reads REDFILES) in the slot beyond the cap, as for redfix() (issue 1813: four cards waited for main, its
 # fix card for a slot). Nothing when there is none, when such a card or a main-red fix card of the loop's own in progress
 # does not wait for main itself (one at a time), or with --only.
@@ -211,8 +210,9 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
   # progress that does not wait for main holds the slot beyond the cap (self-heals entry h5b3b634e0177).
   local had h=true fix; had=$(stdb ask issue cards 0 && echo && endedrecs) || { had=''; h=false; }
   fix=$(jq -c '[.reds[]?.card | strings]' "${MAINRED:-/dev/null}" 2>/dev/null) && [ -n "$fix" ] || fix='[]'
-  jq -c --slurpfile lv <(live) --rawfile had <(printf '%s' "$had") --argjson h "$h" --argjson fix "$fix" --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" 'select(all($own[] | select(IN($fix[])); $lv[0][.].mainWait? != null)) | ([$own[] | $lv[0][.].mainWait.cases[]? | strings
-    | (index(": ") as $i | if $i then .[:$i] else . end)] | unique) as $f | select($f != []) | [.cards[]? | objects | select(.foreman == true and (.file | strings | IN($f[])))] as $tc
+  jq -c \
+    --slurpfile lv <(live) --rawfile had <(printf '%s' "$had") --argjson h "$h" --argjson fix "$fix" --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" "$TAREDFIX"'select(all($own[] | select(IN($fix[])); $lv[0][.].mainWait? != null)) | ([$own[] | $lv[0][.].mainWait.cases[]? | strings
+    | (index(": ") as $i | if $i then .[:$i] else . end)] | unique) as $f | select($f != []) | [.cards[]? | objects | select(redtest($f))] as $tc
     | ([$had | splits("\n") | fromjson? | objects | .card | strings] | INDEX(.)) as $lines
     | select(all($tc[] | .card | strings | select(IN($own[])); $lv[0][.].mainWait? != null))
     | select(any($tc[]; (.held | not) and (.card == null or ($h and (.card | strings | $lines[.] == null))))) | $f' "$TACARDS" 2>/dev/null
@@ -580,22 +580,22 @@ pickcap() { # <the control record now> [the control record the turn read]
   # The loop's turn (TURNOTHER set, turnpick(), lib/run.sh): a `land-branch` card started since its count (cardsother(), lib/run.sh, read anew; TURNOWN: the loop's own cards) takes a slot too, seen here under the records' lock in the commit pass, so one that starts during the same-file check is not missed.
   [ -z "${TURNOTHER:-}" ] || [ -n "${BEYOND:-}" ] || { ob=$(cardsother "${TURNOWN:-}" | grep -c .; true) && { [ "$ob" -le "$TURNOTHER" ] || jq -en --argjson b "$1" --argjson d "$CAP0" --argjson n "$((${TURNBUILDING:-0} + ob - TURNOTHER))" '($b.cap // $d) > $n' > /dev/null 2>&1; }; }
 }
-# Whether the now pick below the cap (NOWONLY, which keeps no lanes for its issues) may take the main-red fix card:
-# only when a free lane of <the control record> starts one, with the lanes the loop's cards hold (LANESHELD, given by
-# turnpick()); it prints the lane of each kind (the plan's of: LANEOF, given to redpick() alone), so the card's picked
-# line names that lane, as the pick's own lanes give it. With no LANESHELD, the pick keeps no lanes (as pickrun() with
-# none): it prints nothing; none when the lanes held could not be read (-). Bug: `control now` started the fix card
-# with no lane while no free lane ran fixes, in place of the now issue (with Card 2 the one main-red lane held, Card 1
-# free for issues).
-nowredlane() { # <the control record>
-  local l
-  [ -n "${LANESHELD:-}" ] || return 0
-  [ "$LANESHELD" != - ] && l=$(lanejq "$1" "$LANESHELD" '["red"]') \
-    && jq -e '.take | index("red") != null' <<<"$l" > /dev/null && jq -c .of <<<"$l"
+# The fix card of a red main commit (redpick(), lib/mainred.sh) goes ahead of the queue, as its P0 issue did; it counts
+# toward max-cards (not in `pick retried`), and a run limited by --only takes none. One that cannot be picked leaves
+# the queue to go on. The loop's pick of the record's now list (NOWONLY, turnpick(), lib/run.sh) takes one below the
+# cap, ahead of the now issues, on a free lane that starts one, and none beyond the cap
+# (BEYOND), whose slot is the main-red pick's own (turnpick()). Bug: a now issue took the free slot first (he2bb40c7a188).
+pickred() { # <retried or "">
+  [ -z "$1" ] && [ -z "$ONLY" ] && [ -s "${MAINRED:-}" ] || return 1
+  if [ -n "${NOWONLY:-}" ]; then
+    [ -z "${BEYOND:-}" ] && [ "${LANESHELD:-}" != - ]
+  else
+    [ -z "${BEYOND:-}" ] || [ -n "${REDONLY:-}" ]
+  fi
 }
 pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   # shellcheck disable=SC2034 # TCKEPT: set by pickread(), read by tckept() (lib/pickplan.sh) through testpick() (lib/testaction.sh)
-  local issues=${3:-} n card l again c u m='' f s ro='' PICKMODE RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
+  local issues=${3:-} n card l again c u m='' f s red='' PICKMODE RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
   local -A ik=()
   check && c=$(ctl) || return 1
   # The loop's turn read <the control record> before its issues: what of its now they do not list has closed, unless `control now` asked for it since (adopted()). The plan saves these holds in a lockedfor step of its own, the places of kept texts read from GitHub before it (relrevs() read), and reads the record again, as the commit reads it; the commit then takes them as saved.
@@ -614,7 +614,9 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # read first (pickrel(), below), then the queue (lanequeue()); each card below is passed over unless a free lane
   # starts its kind (LANETAKE), and the issues' kinds are kept by number (ik). LANEOF is the lane each kind starts on.
   # Lanes that are not those the same-file check judged the queue under (LANESEEN: lanekey(), given by turnpick()) start nothing, but those of a lower cap (lanesame()).
-  if [ -z "${BEYOND:-}${NOWONLY:-}" ] && [ -n "${LANESHELD:-}" ]; then
+  # A now issue needs no lane, but a fix ahead of it competes with the whole queue.
+  pickred "${1:-}" && red=1
+  if [ -z "${BEYOND:-}" ] && [ -n "${LANESHELD:-}" ] && { [ -z "${NOWONLY:-}" ] || [ -n "$red" ]; }; then
     [ "${LANESEEN--}" = - ] || lanesame "$LANESEEN" "$c" \
       || { echo "conveyor: the lanes changed after the same-file check; nothing is picked, and the next turn checks again" >&2; echo wait; return 0; }
     l=$(lanejq "$c" "$LANESHELD" null) && LANEOF=$(jq -c .of <<<"$l") && k=$(jq -r .narrow <<<"$l") || return 1
@@ -622,20 +624,16 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
       LANEON=1
       pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
       # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick. So are the cards with no GitHub issue, when the pick below asks for one (testpick(), lib/testaction.sh: TCKEPT): lanequeue()'s look and that pick read it. The commit reads neither: it takes the plan's (lib/pickplan.sh).
-      [ "${PICKPASS:-}" = commit ] || pickread "$issues" "${1:-}" "$c" || return 1
+      [ "${PICKPASS:-}" = commit ] || NOWONLY='' pickread "$issues" "${1:-}" "$c" || return 1
       l=$(lanequeue "$c" "$LANESHELD" "$issues" "${1:-}") || return 1
       UPKINDS=${l#*$'\n'}; [ "$UPKINDS" != "$l" ] || UPKINDS=''; l=${l%%$'\n'*}
       LANEOF=$(jq -c .of <<<"$l") && LANETAKE=" $(jq -r '.take | join(" ")' <<<"$l") " || return 1
       while read -r l k; do [ -z "$l" ] || ik[$l]=$k; done <<<"$UPKINDS"
     fi
   fi
-  # The fix card of a red main commit (redpick(), lib/mainred.sh) goes ahead of the queue, as its P0 issue did; it counts
-  # toward max-cards (not in `pick retried`), and a run limited by --only takes none. One that cannot be picked leaves
-  # the queue to go on. The loop's pick of the record's now list (NOWONLY, turnpick(), lib/run.sh) takes one below the
-  # cap, ahead of the now issues, on a free lane that starts one (ro: nowredlane(), above), and none beyond the cap
-  # (BEYOND), whose slot is the main-red pick's own (turnpick()). Bug: a now issue took the free slot first (he2bb40c7a188).
-  if [ -z "${1:-}" ] && [ -z "$ONLY" ] && { [ -z "${NOWONLY:-}" ] || [ -z "${BEYOND:-}" ]; } && [ -s "${MAINRED:-}" ] && { [ -z "${BEYOND:-}" ] || [ -n "${REDONLY:-}" ]; } && { [ -z "$LANEON" ] || [[ $LANETAKE == *" red "* ]]; } \
-    && [ "${PICKPASS:-}" != plan ] && { [ -z "${NOWONLY:-}" ] || ro=$(nowredlane "$c"); } && n=$(LANEOF=${ro:-$LANEOF} redpick) && [ -n "$n" ]; then echo "$n"; return 0; fi # the plan reads on: redpick() reads no GitHub, so the commit asks it
+  if [ -n "$red" ] && [ "${PICKPASS:-}" != plan ] && { [ -z "$LANEON" ] || [[ $LANETAKE == *" red "* ]]; } \
+    && { [ -z "${NOWONLY:-}" ] || [ "$LANEOF" != '{}' ]; } \
+    && n=$(redpick) && [ -n "$n" ]; then echo "$n"; return 0; fi # the plan reads on: redpick() reads no GitHub, so the commit asks it
   if [ -n "${BEYOND:-}" ] && [ -z "${NOWONLY:-}" ]; then pickbeyond "${1:-}" "$issues"; return 0; fi # (pickbeyond(), above)
   # The release limit (rellimit(), above): while it is on, the cards with no GitHub issue and the issues below are only that release's.
   # The same-file check judged the queue under the limit it read (RELSEEN, its OVLREL, given by turnpick(): unset when
@@ -643,6 +641,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # which it never judged. Nothing is picked; the next turn checks again. The lanes may have read it already (above).
   [ -n "$LANEON" ] || pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
   [ "${PICKPASS:-}" != plan ] || { [ -n "$LANEON" ] || pickread "$issues" "${1:-}" "$c" || return 1; [ -z "$ONLY" ] || planput onlywait "$(pickonly "$issues" "${1:-}" && echo 1)" || return 1; echo plan; return 0; } # the readings made (with the lanes, above) and kept, the plan ends: what follows is the commit's, on the plan's candidates (tcq(), pickq(), lib/pickplan.sh)
+  if [ -n "${NOWONLY:-}" ]; then LANEON='' LANEOF='' LANETAKE=''; fi
   # Then a card with no GitHub issue (testpick(), lib/testaction.sh), asked for at once, ahead of the queue, the same way.
   # A run limited by --only takes only the review follow-ups and split parts of the issues it names (testpick() reads ONLY).
   # It holds back a card as an issue is held: one that depends on an open issue, or has a label the owner set to never build.
@@ -697,13 +696,14 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
 # an open-issues file as asked() gives it and a state folder (its card records, retried file, control record, landed
 # list, ended list, weekly limit readings and count of the cards blocked in a row; a file it lacks is read as the loop
 # starts it, empty). While that count holds the picks (blocknow(), lib/blockrun.sh), as pickrun() reads it, no issue,
-# paused or running. The guard applies each window's reset to the folder's newest readings as the loop does.
+# paused or running. As in the loop, the guard uses a reading older than LIMIT_OLD only if the window's reset
+# time is in the future.
 # No new reading is asked for. It writes nothing, there or anywhere: no lock, no check mark, no hold of adopt() or edited() saved (the
 # record is read with them) and no card. Prints the issue number, or nothing when pick would take none. The release
 # limit (rellimit()) is applied as the pick applies it, from the project's release record, the folder's records and
 # its Tests page's cards (testactions/cards.json), with no write: while a release runs, no issue.
 drypick() { # <open issues file> <state folder>
-  # shellcheck disable=SC2034 # DRYPICK is read by recs(), olds() and lastread() in lib/records.sh
+  # shellcheck disable=SC2034 # DRYPICK is read by recs(), olds() and guardlast() in lib/records.sh
   # shellcheck disable=SC2034 # LANDEDTSV and ENDED are read by landedall() and endedrecs() in lib/records.sh: the folder's own lists
   local issues c bad w DRYPICK=1 LANDEDTSV=$2/landed.tsv ENDED=$2/archive/ended.jsonl TACARDS=$2/testactions/cards.json RELONLY BLOCKRUNF=$2/${BLOCKRUNF##*/}
   issues=$(jq -ce 'arrays' "$1") || { echo "conveyor: $1 is not a list of open issues" >&2; return 1; }
@@ -731,14 +731,12 @@ drypick() { # <open issues file> <state folder>
 # A wake after the turn's issue read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began), whatever the age of that read, checked just before each pick, after stdbkeeps, or after a pick that started none, does not end the turn's picks while its plan has startable cards (issue 2689): the picks after it commit on the turn's plan alone (PLANONLY, pick(), lib/pickplan.sh), and its now pick reads the record's now list again before each pick (NOWCTL, turnpick(): the cards a `control now` added start first). A fresh now list that names an issue the turn's issue read does not list (one filed after it) ends the picks there (wake), as the now pick can start only an issue of that read: the next turn reads the issues again and starts it first. They go on until one starts none; run() then starts the next turn at once, which reads the issues again. A turn with no shared plan (a release run under way) still makes no pick after a wake. Why the picks stopped goes in TURNEND, the turn line's end (turnlog(), lib/turns.sh): full (the cap), api (apifresh), wake (a wake came, and the plan had no more to start), stale (status 2), else turnpick()'s TURNWHY (empty, judged or none).
 # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh, PICKTURN by pick() in lib/pickplan.sh, TURNEND by turnlog() in lib/turns.sh, OVLCARDS by tcready() in lib/testaction.sh
 turnpicks() {
-  local r s k f woke='' PLANONLY='' NOWCTL='' OVLTURN=open OVLN='' OVLCARDS='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
+  local -I building
+  local r s k f inuse woke='' PLANONLY='' NOWCTL='' OVLTURN=open OVLN='' OVLCARDS='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
   turnpicked; r=$?; s=$r
   while [ "$r" = 0 ] || { [ "$r" = 1 ] && [ -z "$woke" ] && [ -n "$PICKTURN" ] && [ "${nudged:-}" != "${ISSUESWOKE:-}" ]; }; do
-    # A card started (mine[$!], turnpick()): the turn's counts each take it, and loop.json says so before the next pick
-    # (turnsay()), so a snapshot between two picks has it in building. Each count is the turn's own plus the cards
-    # started since; turnpickstep() counts them all again after the picks. Running alone is not counted again here
-    # (cardsrun()): a card that ended during the picks would leave loop.json's running below its building.
-    [ "$r" != 0 ] || { building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1)) running=$((running + 1)); runcards+=${mine[$!]%% *}$'\n'; turnsay; }
+    # A card can end during overlap. Recount cards and slots together before the next pick.
+    [ "$r" != 0 ] || { cardsbusy; RUNNING=$inuse; turnsay; }
     f=$(ctl 2>/dev/null) || f=''; k=$(jq -r --argjson d "$CAP0" '.cap // $d' <<<"$f" 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     [ "$building" -lt "$cap" ] || { TURNEND=full; break; }; ! apifresh || { TURNEND=api; break; }
@@ -777,31 +775,31 @@ turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || ret
 # only as pick() takes them, its first <free slots>, each on its free lane, read only with a card on the belt) by entry id, each with its title
 # and the first 4000 characters of its entry's body. A queued card waits only on a card on the belt: it gets
 # `Depends on: <card id>` or `Depends on: #N` in its entry (tcovl(), lib/ovlcards.sh), which testpick() waits on,
-# listed in its ovlDeps; that line goes once the card or issue it names ends blocked, closed or shut, or at once when
-# it names the entry's own parent (ovlended()), the retried cards' lines read too. The turn then starts only the cards
+# listed in its ovlDeps. When overlap() runs, ovlended() reads retried cards too and removes the line if the card
+# or issue ended blocked, closed or shut, or if it names the split part's own parent, even while the parent is open.
+# A full belt skips overlap(). The turn then starts only the cards
 # the check read (OVLCARDS), as it does once a queued issue got its line. A queued issue never
 # waits on a card id. A queued card is judged once against the same belt (OVL_SEEN, c:<entry id>): one judged before
 # is not sent again. It does not count in OVLN. A call no valid answer line could come from is not made.
 declare -gA OVL_SEEN=()
-# Whether overlap() must call the check for <the queued issues json> and <the queued cards json> against <the belt>.
+# Whether the check can skip this batch of issues against the same belt.
 # OVL_SEEN[<issue> <belt>] keeps the issues it was judged beside: it counts as judged only when each issue of this batch
 # was among them, as two issues judged in two batches (a machine hold, then `control order` or a cap change) were never
-# compared, and would start side by side (self-heals entry h8cecfcb68914). A card is judged once against the belt. A
-# call marks each with this batch.
-ovlseen() { # <q json> <qc json> <belt>
-  local n m todo='' b
-  b=" $(jq -r 'join(" ")' <<<"$1") "
-  for n in $b; do [ -z "${OVL_SEEN[$n]+1}" ] || continue; for m in $b; do [[ ${OVL_SEEN[$n $3]-} == *" $m "* ]] || todo=1; done; done
-  for n in $(jq -r '.[] | "c:\(.)"' <<<"$2"); do [ -n "${OVL_SEEN[$n $3]+1}" ] || todo=1; OVL_SEEN[$n $3]=1; done
-  [ -n "$todo" ] || return 1
-  for n in $b; do OVL_SEEN[$n $3]=$b; done
+# compared, and would start side by side (self-heals entry h8cecfcb68914).
+ovlseen() { # <space-separated issue numbers> <belt>
+  local n m
+  for n in $1; do
+    [ -z "${OVL_SEEN[$n]+1}" ] || continue
+    for m in $1; do [[ ${OVL_SEEN[$n $2]-} == *" $m "* ]] || return 1; done
+  done
+  return 0
 }
 # The ready cards with no GitHub issue the turn's picks would start, as overlap() judges them, by entry id, as a json
-# list: testpick() looking only, on OVL, as pick() takes them (on the reading overlap() keeps, TCKEPT). With an order,
+# list: testpick() looking only, on OVL, as pick() takes them (with narrow lanes, on the kept rows, TCKEPT). With an order,
 # only a card placed before its first issue (<the issues judged>' first, given to testpick() as pick() gives it). The
 # first <free slots> of them, with <the lanes' plan> (laneovl()) each on the free lane it starts on, as the picks take
-# them before the issues (lanefirst()): the plan's rest is then its nocards (lanequeue()), as these cards are the
-# queue's lines lanefirst() takes, so a card taken leaves the kinds queued. Bugs: the first <free slots> whose kind
+# them before the issues (lanefirst()). Taking an issue can turn another lane to follow-ups, so simulate both
+# queues and keep only the other candidates' kinds in rest. Bugs: the first <free slots> whose kind
 # some free lane starts were sent, so two cards for one lane were judged and the card the other lane then started was
 # not (self-heals entry h973df3690490); and with the rest the plan's own, a split part taken left its kind queued, so a
 # lane that moves to its next kind once no issue is queued was not seen to start the review follow-up after it.
@@ -810,8 +808,20 @@ ovlqa() { # <the control record> <the issues judged json> <free slots> <the lane
   ! jq -e '(.order // []) != []' <<<"$1" >/dev/null 2>&1 || m=$(jq -r '.[0] // empty' <<<"$2")
   r=$(RELONLY=$OVLREL TCPROBE=id testpick "$OVL" "$m" 2>/dev/null) || r=''
   r=$(grep -E '^c:[^ ]+ [^ ]+$' <<<"$r") || r=''
-  if [ -n "$4" ]; then { jq -c '.rest = .nocards' <<<"$4"; [ -z "$r" ] || printf '%s\n' "$r"; } | lanefirst "$3" "$1" "$LANESHELD" 2>/dev/null | jq -Rcn '[inputs | ltrimstr("c:")]'
+  if [ -n "$4" ]; then
+    printf '%s\n' "$4" "$r" | jq -Rrnc 'input | fromjson | (.rest = .nocards | del(.issues)), inputs, .issues' \
+      | lanefirst "$3" "$1" "$LANESHELD" | jq -Rcn '[inputs | select(startswith("c:")) | ltrimstr("c:")]'
   else jq -Rcn --argjson k "$3" '[inputs | capture("^c:(?<e>[^ ]+) ") | .e] | .[0:$k]' <<<"$r"; fi
+}
+# A failed call (its timeout too) judged nothing, but a release made while it ran still gives the pick its new text,
+# and then the queue starts no card in this turn (ovlrel(): OVLN 0), which the log says in place of a pick without
+# the check (bug: it said they are picked without it, self-heals entry hde0b8191d13b).
+ovlfailed() { # <original control> <belt key> <issues> <cards> <error>
+  local w='they are picked without it'
+  OVLN=''
+  ovlrel "$1" "$2" '[]'
+  [ "$OVLN" != 0 ] || w='the queue starts no card in this turn'
+  echo "conveyor: the same-file check of $(jq -rn --argjson q "$3" --argjson c "$4" '$q | map("#\(.)") + $c | join(", ")') failed ($5); $w" >&2
 }
 # shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
 overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL, OVLN and OVLCARDS
@@ -835,18 +845,16 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   bc=$(jq -cs '[group_by(.card)[] | select(.[0].issue == 0 and any(.step == "picked") and all(.step | IN("landed", "closed", "blocked") | not))
     | first(.[] | select(.step == "picked")) | {card, title: (.title // ""), entry: (.entry // null)}]' <<<"$all" 2>/dev/null) || return 0
   bk="$belt $(jq -c 'map(.card)' <<<"$bc")" # the belt an item is judged against (OVL_SEEN)
-  # The cards with no GitHub issue are read once for the check, as pick() keeps them (TCKEPT, pickread()): the lanes'
-  # look (lanequeue()) and the cards sent (ovlqa()) take that reading, with or without an issue first in the order (bug:
-  # the check read them, and the review follow-ups' parent issues from GitHub, twice: self-heals entry he86739e78e10).
-  # Read only when they are sent (below); a reading that fails leaves each look to read them.
-  if [ -z "$2" ] && [ -s "${TACARDS:-}" ] && [ "$bk" != '[] []' ]; then TCKEPT=$(RELONLY=$OVLREL TCKEEP=1 testpick "$OVL" 2>/dev/null) || TCKEPT=''; fi
   # With the lanes (LANESHELD, given by turnpick() as to the pick, lib/cardlanes.sh) and a free lane that has kinds, the
   # issues the picks take are the first ones a free lane starts (lanefirst()), so those are judged: under the lanes of
   # <the control record>, which each pick after this check compares with its own (LANESEEN, lanekey()). The cards with no GitHub issue are read below (testpick()), whether or not an issue is queued.
   ln=''; [ -z "${LANESHELD:-}" ] || ln=$(lanejq "$3" "$LANESHELD" null 2>/dev/null | jq -r .narrow) || return 0
   # With the lanes narrow, laneovl() gives the lanes' plan (p, with the kinds a free lane starts: tk) first, then the
   # issues.
-  if [ "$ln" = true ]; then q=$(RELONLY=$OVLREL laneovl "$3" "$LANESHELD" "$OVL" "$2" "$k" 2>/dev/null)
+  if [ "$ln" = true ]; then
+    # Share the parent issue reads between lanequeue() and ovlqa(). With open lanes only ovlqa() needs the queue.
+    if [ -z "$2" ] && [ -s "${TACARDS:-}" ] && [ "$bk" != '[] []' ]; then TCKEPT=$(RELONLY=$OVLREL TCKEEP=1 testpick "$OVL" 2>/dev/null) || TCKEPT=''; fi
+    q=$(RELONLY=$OVLREL laneovl "$3" "$LANESHELD" "$OVL" "$2" "$k" 2>/dev/null)
     p=$(head -n 1 <<<"$q") && tk=$(jq -c '.take | arrays' <<<"$p" 2>/dev/null) && [ -n "$tk" ] || return 0; q=$(tail -n +2 <<<"$q")
   else q=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r --argjson k "$k" '.[0:$k][].number') || return 0; fi
   # An issue of the control record's now list starts with no same-file check (turnpick()), so it is never judged here.
@@ -869,12 +877,12 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   # The issues judged, which the pick reads (JUDGED, pickrun()): set only past the stop above, as an issue the pick takes
   # in place of one held there has nothing to wait on either. Bug: a hold of the one issue on an empty belt stopped the pick.
   OVLQ=$q
-  ovlseen "$q" "$qc" "$bk" || return 0
-  # A failed call (its timeout too) judged nothing, but a release made while it ran still gives the pick its new text,
-  # and then the queue starts no card in this turn (ovlrel(): OVLN 0), which the log says in place of a pick without
-  # the check (bug: it said they are picked without it, self-heals entry hde0b8191d13b).
-  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc") || { OVLN=''; ovlrel "$o" "$bk" '[]'; w='they are picked without it'; [ "$OVLN" != 0 ] || w='the queue starts no card in this turn'
-    echo "conveyor: the same-file check of $(jq -rn --argjson q "$q" --argjson c "$qc" '$q | map("#\(.)") + $c | join(", ")') failed ($ans); $w" >&2; return 0; }
+  local batch
+  batch=$(jq -r 'join(" ")' <<<"$q") || return 0
+  if [ "$qc" = '[]' ] && ovlseen "$batch" "$bk"; then return 0; fi
+  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc") || { OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$ans"; return 0; }
+  for n in $batch; do OVL_SEEN[$n $bk]=" $batch "; done
+  for n in "${nq[@]}"; do OVL_SEEN[c:$n $bk]=1; done
   ovlrel "$o" "$bk" "$q"
   [ "$ans" != NONE ] || return 0
   # One "<issue> TAB <#N> TAB <file>" line for each issue that waits, in queue order. Read from a list, not stdin:
@@ -883,14 +891,16 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   for r in "${l[@]}"; do
     IFS=$'\t' read -r n d f <<<"$r"
     # A queued card with no GitHub issue: the line goes in its entry (no issue to comment on), and ovlDeps lists it, so
-    # the line goes once its card or issue ends without landing (ovlended()). tcovl() adds no line on the entry's own
-    # parent. The turn then starts only the cards this
+    # ovlended() can remove it if the card or issue ends without landing. tcovl() adds no line on a split part's own
+    # parent. ovlended() removes any such line even while the parent is open. The turn then starts only the cards this
     # check read (OVLCARDS, tcready(), lib/testaction.sh): the card that now waits frees a slot, which the next ready
     # card, never judged, would take; the next turn judges it.
     if [[ $n == c:* ]]; then w=$d; [[ $d != [0-9]* ]] || w=#$d
       if tcovl add "${n#c:}" "$d"; then OVLCARDS=$qa; else echo "conveyor: card ${n#c:} changes $f as $w does, and the dependency could not be added; it is picked without it" >&2; fi
       continue; fi
     [ -z "${OVL_SEEN[$n]+1}" ] || continue # the owner's × on the Board is not undone
+    c=$(ctl) || return 0 # the owner can put an issue on now while the check runs
+    jq -e --argjson n "$n" '.now | index($n) == null' <<<"$c" >/dev/null || continue
     b=$(mktemp) || b=''
     ans=$(DEPSBODY=$b depends "$n" add "$d" 2>&1) || { rm -f "$b"; echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; continue; }
     # The pick's first ready issue may now be one after it, and a card placed before that one in the order, which
@@ -907,7 +917,7 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
     if [ -n "$b" ] && [ -s "$b" ]; then
       if [ -n "${LOCKHELD:-}" ]; then relkeep "$n" "$b"; else relkeepout "$n" "$b"; fi \
         || echo "conveyor: #$n now waits on #$d; the sum of its released text could not follow the change, so the pick holds it again" >&2
-      m=''; jq -e --argjson n "$n" --slurpfile b "$b" 'any(.[]; .number == $n and (.body // "") != $b[0].was)' <<<"$OVL" >/dev/null && m=$(jq -j .now "$b" | p_sha256) && [ -n "$m" ] && ctl 2>/dev/null | jq -e --arg k "$n" --arg s "$m" '.released[$k] | objects | .sum == $s and .changed == null' >/dev/null && OVLN=0 waits=1 || m=''
+      m=''; jq -e --argjson n "$n" --slurpfile b "$b" 'any(.[]; .number == $n and (.body // "") != $b[0].was)' <<<"$OVL" >/dev/null && m=$(jq -j .now "$b" | p_sha256) && [ -n "$m" ] && ctl 2>/dev/null | relkeeps "$n" "$m" && OVLN=0 waits=1 || m=''
       OVL=$(jq -c --argjson n "$n" --slurpfile b "$b" --arg l "Depends on: #$d" --arg m "$m" \
         'map(if .number == $n then .body = (if (.body // "") == $b[0].was or $m != "" then $b[0].now else (.body // "") + "\n" + $l end) else . end)' <<<"$OVL")
     else OVL=$(jq -c --argjson n "$n" --arg l "Depends on: #$d" 'map(if .number == $n then .body = ((.body // "") + "\n" + $l) else . end)' <<<"$OVL")

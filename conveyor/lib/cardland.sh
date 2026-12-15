@@ -306,7 +306,7 @@ mainredhold() {
 # another entry's case would hold it. Only an entry whose fix card is open (redopen()) holds a case: one whose card
 # landed or closed stays in the record, but no card is left to fix a case that fails there again. Fails with 1 for
 # any other card, and when the record cannot be read (the card then waits for main, as before); but with 2 for a Tests
-# page card about the file of a case its run fails on main, asked for a Foreman session (redfix.sh redtacard()): the fix a Foreman files for main,
+# page repair the Foreman filed for the failing file (redfix.sh redtacard()): the fix a Foreman files for main,
 # which no entry names, would wait for its own repair, and nothing would end that wait. Fails with 2, the
 # failure the fix card's own to fix, for a case of its own entry, for a case no open other entry holds (one it found
 # itself on its own entry's commit is for it to fix), for a run that stopped before some files ran (testfails()

@@ -71,6 +71,21 @@ relset() {
   mkdir -p "$c" && ( cd "$SRC/.." && bash conveyor/tools/closure.sh | tar -cf - -T - ) | tar -C "$c" -xf - \
     && git -C "$c" init -q && git -C "$c" add -A && git -C "$c" commit -qm set || fail "cannot make a checkout of the release set"
 }
+# Precheck used to pass both a missing Spine helper and an undeclared release load.
+t_closureprecheck() {
+  local c o helper=conveyor/tests/helpers/reviewacct.sh
+  relset
+  mkdir -p "$c/.conveyor" && cp "$SRC/../.conveyor/"{checks.sh,project.json} "$c/.conveyor/" \
+    && git -C "$c" add -f .conveyor && git -C "$c" commit -qm pack || fail "cannot add the pack"
+  jq --arg h "$helper" '.test.spineHelpers -= [$h]' "$SRC/../.conveyor/project.json" > "$c/.conveyor/project.json" || fail "cannot remove $helper"
+  ! bash "$c/.conveyor/checks.sh" > "$o" 2>&1 && grep -F 'test.spineHelpers' "$o" | grep -F "$helper" > /dev/null \
+    || fail "precheck missed $helper: $(cat "$o")"
+  cp "$SRC/../.conveyor/project.json" "$c/.conveyor/" && echo '. "$(dirname "$0")/lib/$PART.sh"' >> "$c/conveyor/report.sh" \
+    || fail "cannot prepare the computed load"
+  ! bash "$c/.conveyor/checks.sh" > "$o" 2>&1 && grep -Fq 'closure: conveyor/report.sh: the computed load' "$o" \
+    || fail "precheck missed the computed load: $(cat "$o")"
+}
+
 # closure.sh on the checkout fails, and its message is the one given.
 closurefails() { # <message> <why the set would ship wrong>
   ! bash "$c/conveyor/tools/closure.sh" "$c" > /dev/null 2> "$o" || fail "closure.sh passed: $2"

@@ -289,6 +289,6 @@
   window.DASH_APP.part('board-seats', function (shared) {
     ({ S, num, issues, ctl, say, send, button } = shared);
     later = shared;
-    return { projectOf, seats, seatsNote };
+    return { partOf, projectOf, seats, seatsNote };
   });
 })();

@@ -130,6 +130,7 @@
       "conveyor/tests/helpers/judge.sh",
       "conveyor/tests/helpers/keptsnap.sh",
       "conveyor/tests/helpers/landas.sh",
+      "conveyor/tests/helpers/lint.sh",
       "conveyor/tests/helpers/lintgate.sh",
       "conveyor/tests/helpers/mainred.sh",
       "conveyor/tests/helpers/pickplan.sh",
@@ -216,12 +217,31 @@
     "panels/board.js": ".conveyor/rules/board-state.md",
     "parts/board-*.js": ".conveyor/rules/board-state.md",
     ".claude/dashboard/parts/plan-*.js": ".conveyor/rules/board-plan.md",
+    ".claude/dashboard/parts/plan-page.js": ".conveyor/rules/board-state.md",
+    ".claude/dashboard/parts/plan-review.js": ".conveyor/rules/board-state.md",
+    ".claude/dashboard/parts/plan-mockup.js": ".conveyor/rules/board-state.md",
     ".claude/dashboard/parts/ct-shell*.js": ".conveyor/rules/board-plan.md",
     "parts/plan-*.js": ".conveyor/rules/board-plan.md",
+    "parts/plan-page.js": ".conveyor/rules/board-state.md",
+    "parts/plan-review.js": ".conveyor/rules/board-state.md",
+    "parts/plan-mockup.js": ".conveyor/rules/board-state.md",
     "parts/ct-shell*.js": ".conveyor/rules/board-plan.md",
     "conveyor/foreman/filing-*.sh": ".conveyor/rules/guards.md",
+    "conveyor/pylib/foreman/filing*.py": ".conveyor/rules/guards.md",
+    "conveyor/pylib/foreman/common_filing.py": ".conveyor/rules/guards.md",
     "conveyor/foreman/stop.sh": ".conveyor/rules/foreman-process.md",
     "conveyor/foreman/watch-*.sh": ".conveyor/rules/foreman-process.md",
+    "conveyor/foreman/waiter.sh": ".conveyor/rules/foreman-process.md",
+    "conveyor/foreman/lib.sh": ".conveyor/rules/foreman-process.md",
+    "conveyor/pylib/foreman/stop.py": ".conveyor/rules/foreman-process.md",
+    "conveyor/pylib/foreman/start.py": ".conveyor/rules/foreman-process.md",
+    "conveyor/pylib/foreman/main.py": ".conveyor/rules/foreman-process.md",
+    "conveyor/pylib/foreman/common_claim.py": ".conveyor/rules/foreman-process.md",
+    "conveyor/pylib/foreman/common_wake.py": ".conveyor/rules/foreman-process.md",
+    "conveyor/pylib/foreman/watch_*.py": ".conveyor/rules/foreman-process.md",
+    "hooks/agy-hook.sh": ".conveyor/rules/foreman-process.md",
+    "hooks/codex-hook.sh": ".conveyor/rules/foreman-process.md",
+    "hooks/interactive.sh": ".conveyor/rules/foreman-process.md",
     "conveyor/lib/machine.sh": ".conveyor/rules/foreman-process.md",
     "conveyor/opencode/*": ".conveyor/rules/guards.md",
     "conveyor/agy/*": ".conveyor/rules/guards.md",
@@ -237,6 +257,11 @@
     "conveyor/lib/slices.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/records.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/issues.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/control.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/heals.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/mainred.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/run.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/packread.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/healsrejudge.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/claim.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/pick.sh": ".conveyor/rules/records-state.md",
@@ -244,6 +269,10 @@
     "conveyor/lib/lane.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/card.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/cardland.sh": ".conveyor/rules/records-state.md",
+    "conveyor/commands/plan-file.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/planrun.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/plandraft.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/planmock.sh": ".conveyor/rules/records-state.md",
     "conveyor/jq/upnext.jq": ".conveyor/rules/records-state.md",
     "conveyor/pylib/*": ".conveyor/rules/records-state.md",
     "conveyor/tests/*": ".conveyor/rules/test-hygiene.md",
@@ -422,6 +451,16 @@
           "max-depth"
         ],
         "run": "bash .conveyor/lint-js.sh {files}"
+      },
+      {
+        "files": [
+          ".claude/dashboard/*.css",
+          ":(exclude).claude/dashboard/vendor"
+        ],
+        "triggers": [
+          ".conveyor/lint-css.sh"
+        ],
+        "run": "bash .conveyor/lint-css.sh {files}"
       }
     ],
     "policy": [
@@ -432,6 +471,7 @@
       "ruff.toml",
       "ty.toml",
       ".conveyor/lint-js.sh",
+      ".conveyor/lint-css.sh",
       "eslint.config.js",
       ".conveyor/lint-traps.sh",
       ".conveyor/lint-py-traps.py"

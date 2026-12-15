@@ -1535,8 +1535,8 @@ failure gets a verdict:
   (`main:src/x/**` names a file under `src/x` at any depth). When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
   Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
-  fix card does not wait for main, and neither does a Tests page card about the test file of a case it fails that a
-  Foreman session asked: its failure goes to a fix round. When each case it fails is held by another open entry of the main-red record,
+  fix card and a Foreman Tests page repair for the failing file go straight to a fix round.
+  When each case it fails is held by another open entry of the main-red record,
   none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
   the other entries' fix cards fix those cases. Otherwise, when main moved since its commit, its change first goes onto
   main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
@@ -1548,8 +1548,8 @@ failure gets a verdict:
   for its change is kept. A card that waits at a file claim for another card runs no
   test of its own while its worktree is on a commit that the record holds an entry for, even when main has moved past
   that commit: it is fitted onto main first. A card with no GitHub issue (a branch's, a Tests page card) waits as any
-  card does, but for a Tests page card about a test file that fails on main that a Foreman session asked: it is the
-  fix for main, so it runs its tests at once. A card that has given way as many times as it may also gives up its files for this wait, and for a wait
+  card does. A Foreman Tests page card for a failing file runs at once if its title is `Tests page: <file>` or
+  starts with `Fix … on main`. Optimize and Speed up cards wait. A card that has given way as many times as it may also gives up its files for this wait, and for a wait
   after a failed run whose failures all fail on main too, so it cannot hold up the fix card. A card that a loop with no limit on its picks started (`conveyor.sh serve`, or
   `conveyor.sh run` with no number) waits. A card of `conveyor.sh land-branch` (it may land the repair itself), and a
   card of a run limited with a number or with `--only` (it may start no fix card), wait only while the fix card runs.
@@ -1885,7 +1885,12 @@ file, so its CPU seconds are not start-up. When the run is not used, fails or gi
 the pack's `test.splitAllowance` (default 1). The reason of a refused split says which: the file the allowance was
 measured on, or the pack's value and why. It measures only when the sum is over the old file's median.
 
-A project whose test command prints no `TESTRUN sec` lines records no test times. The plugin ships a helper for it, `conveyor/tools/testtime.sh <file> -- <command>...`: it runs the command
+When `test.fileCommand` runs a file outside a worker pool, Conveyor uses the times in the test log. For files
+run side by side, it also reads the command's output. If neither gives CPU seconds for a whole file, Conveyor
+measures clock and CPU seconds itself. It skips this measurement for runs of selected cases. Optimize can then
+compare the whole file with its run on main.
+
+For a suite command that prints no times, use `conveyor/tools/testtime.sh <file> -- <command>...`. It runs the command
 once, then prints the file's `TESTRUN sec` line, with its clock seconds and its CPU seconds (the user plus system time
 of all the command started); the command's output and exit code stay its own. A test script that runs the test files
 one by one, writing `== <file>` and `-- ok|FAIL <file>` lines to its log in `CONVEYOR_TEST_LOG`, copies the helper
@@ -3183,7 +3188,7 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
   the privacy check refuses;
 - its `PROOF` names fewer than 2 commits of the scanned range and self-heals of the dossier (1 when `--diff` names one
   commit), or a self-heal id that the dossier does not give;
-- its pattern targets `conveyor/rules/card-core.md` (in any case) and the dossier counts 2,100 words or more in that
+- its pattern targets `conveyor/rules/card-core.md` (in any case) and the dossier counts 2,560 words or more in that
   file;
 - its `FOR` names no pattern that was kept, or the block has no `END CARD`, a bad field or no text.
 

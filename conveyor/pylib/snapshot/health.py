@@ -157,7 +157,7 @@ def splitm(every):
     cs = []
     for ls in bycard(every):
         sp = [x for x in ls if x.get("step") == "split"]
-        if not sp:
+        if not sp or sp[-1].get("result") not in ("kept", "split"):
             continue
         rv = [x for x in ls if x.get("step") == "review" and x.get("result") in ("GO", "NO-GO")]
         cs.append({"r": sp[-1].get("result"), "built": any(x.get("step") == "worktree" for x in ls),

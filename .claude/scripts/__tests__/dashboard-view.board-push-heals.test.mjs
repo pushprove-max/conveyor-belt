@@ -3,7 +3,7 @@
 // two-click button of another part still armed), and a push in progress says how far main is ahead of the remote.
 // Shared setup: dashboard-view.helpers.mjs (full(): the page's data) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, cases, full, iso, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, cases, full, iso, T0, settle } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -11,6 +11,34 @@ const test = cases(import.meta.url);
 const snap = (fix) => { const d = full(); fix(d.panels.board.data); return d; };
 // The page at Push & Checks with snap(fix) drawn.
 const page = (fix) => { const w = v2({ query: '?tab=overview&view=push' }); deliver(w, snap(fix)); return w; };
+
+test('All projects: a Merge in another project stops forcing redraws once its PR leaves the feed', async () => {
+  const feed = (ms, landingPr) => (b) => {
+    b.readAt = iso(T0 + ms);
+    b.repos = [b.repo, 'other'];
+    b.others = { other: { ...b, repo: 'other', landingPr } };
+  };
+  const w = page(feed(0, { number: 7 }));
+  const panel = shown(w, 'board-push').querySelector('.board-pushes').parentElement;
+  const merge = () => panel.querySelector('[data-pr="7"]');
+  merge().click();
+  merge().click();
+  await settle();
+  assert.equal(merge(), null, 'the hold hides the PR while the feed still lists it');
+  // In-place redraws can leave the DOM unchanged, so count visits to the push rows.
+  const query = panel.querySelector.bind(panel);
+  let visits = 0;
+  panel.querySelector = (selector) => {
+    if (selector === '.board-pushes') visits++;
+    return query(selector);
+  };
+  next(w, snap(feed(1000, null)));
+  assert.ok(visits, 'the new record was drawn');
+  visits = 0;
+  next(w, snap(feed(2000, null)));
+  assert.equal(visits, 0, 'only readAt changed');
+});
+
 const LANDED = [{ issue: 7, card: 'c5-7', name: '#7', since: iso(T0 - 600000) }];
 // A push in progress of the landed card #7, with no push ended before it (pushLast null), changed by o.
 const running = (o) => (b) => {

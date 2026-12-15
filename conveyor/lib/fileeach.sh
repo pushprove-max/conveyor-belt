@@ -157,8 +157,15 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     # shellcheck disable=SC2030,SC2031 # p and c are the subshell's own
     ( p='' c='' st=${TMPDIR:-/tmp}/conveyor-stop.$BASHPID; wf=${TMPDIR:-/tmp}/conveyor-slotwait.$BASHPID; trap '[ -z "$c" ] || kill "$c" 2>/dev/null; [ -z "$p" ] || { : > "$st"; kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; rm -f "$st"; }; [ ! -e "$wf" ] || rm -f "$wf"; exit 143' TERM
       [ ! -e "$st" ] || rm -f "$st"; [ ! -e "$wf" ] || rm -f "$wf"; [ -z "$sl" ] || { exec > "$o/$i" 2>&1; slot_mine; }
+      tf=$(mktemp "${TMPDIR:-/tmp}/conveyor-times.XXXXXXXX") || exit 1
+      trap 'rm -f "$tf"' EXIT
+      times > "$tf" || exit 1
+      ts=${EPOCHREALTIME/,/.}
       CONVEYOR_TEST_SLOTWAIT=$wf CONVEYOR_TEST_STOP=$st CONVEYOR_TEST_FILE=$f CONVEYOR_TEST_N=$i CONVEYOR_TEST_RED=${red:+$red/$i.red} CONVEYOR_TEST_END=$([ "$s" = 0 ] || echo $((EPOCHSECONDS + s))) timeout --kill-after=10 0 bash -c "$fc"' "$CONVEYOR_TEST_FILE"' < /dev/null & p=$!
-      [ "$s" = 0 ] || { fe_clock "$p" "$s" "$wf" "$n" "$gf.$i" < /dev/null > /dev/null 2>&1 & c=$!; }; wait "$p"; x=$?; [ -z "$c" ] || kill "$c" 2>/dev/null; [ ! -e "$wf" ] || rm -f "$wf"
+      [ "$s" = 0 ] || { fe_clock "$p" "$s" "$wf" "$n" "$gf.$i" < /dev/null > /dev/null 2>&1 & c=$!; }; wait "$p"; x=$?
+      te=${EPOCHREALTIME/,/.}
+      times >> "$tf" || exit 1
+      [ -z "$c" ] || kill "$c" 2>/dev/null; [ ! -e "$wf" ] || rm -f "$wf"
       if pgrep -g "$p" > /dev/null 2>&1; then
         ( for ((d = 3; d < 256; d++)); do [ "$d" = "${SLOT_FD:-}" ] || [ "$d" = "${SLOT_CAPFD:-}" ] || eval "exec $d>&-"; done
           while pgrep -g "$p" > /dev/null 2>&1; do sleep 0.5; done ) < /dev/null > /dev/null 2>&1 &
@@ -166,7 +173,7 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
       # Its end line, logged here at once: the run reads its exit only once it is free (fe_reap). Ended with the run
       # from now on, it exits with its own exit, so the output and the log both have the end line.
       trap '' TERM
-      if [ "$x" = 0 ]; then echo "-- ok $f"; elif [ "$x" = 124 ] && [ "$n" != 0 ]; then echo "-- timeout $f"; else echo "-- FAIL $f"; [ "$x" != 126 ] && [ "$x" != 127 ] || printf 'TESTRUN cannotrun\t%s\t%s\n' "$f" "$x"; fi >> "$l"
+      fe_finish >> "$l" || exit 1
       exit "$x" ) < /dev/null &
     job[$!]=$i
     [ -z "$sl" ] || slot_free
@@ -174,6 +181,46 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
   # sleep: a file that ended is asked for by itself (fe_reap), as `wait -n` before bash 5.3 misses one that ended first
   while [ ${#job[@]} -gt 0 ]; do fe_reap; [ -z "$ff" ] || fe_halt; [ ${#job[@]} = 0 ] || { sleep 0.2; } 2> /dev/null; done
   fe_end
+}
+# Prefer the runner's log, then its captured output. Append timing and result together across slots.
+fe_finish() {
+  local log logs=() timing end=ok
+  for log in "${l%/*}"/*; do [ ! -f "$log" ] || logs+=("$log"); done
+  [ -z "$sl" ] || logs+=("$o/$i")
+  timing=$(LC_ALL=C FE_FILE="$f" awk -F '\t' -v a="$ts" -v b="$te" -v out="$o/$i" '
+    function sec(x, m) { sub(/s$/, "", x); split(x, m, "m"); return m[1] * 60 + m[2] }
+    # A whole-file retry overrides named cases, but never cases kept off.
+    BEGIN { selected = index("\n" ENVIRON["CONVEYOR_TEST_CASES"], "\n" ENVIRON["FE_FILE"] "\t") }
+    NR == FNR {
+      gsub(/,/, ".")
+      split($0, t, " ")
+      n[NR] = sec(t[1]) + sec(t[2])
+      next
+    }
+    FILENAME == ARGV[2] {
+      if ($2 == ENVIRON["FE_FILE"]) {
+        if ($1 == "off") partial = 1
+        if ($1 == "fail" && $3 == "") whole = 1
+        if ($1 == "fail" && $3 != "") selected = 1
+      }
+      next
+    }
+    $1 == "TESTRUN case" && $2 == ENVIRON["FE_FILE"] { partial = 1 }
+    NF == 4 && index($0, "TESTRUN sec\t" ENVIRON["FE_FILE"] "\t") == 1 &&
+      $3 ~ /^[0-9]+([.][0-9]+)?$/ && $4 ~ /^[0-9]+([.][0-9]+)?$/ {
+      if (FILENAME != out) { logged = 1; exit }
+      line = $0
+    }
+    END {
+      if (logged) exit
+      if (line) print line
+      else if (!partial && (whole || !selected))
+        printf "TESTRUN sec\t%s\t%.3f\t%.3f\n", ENVIRON["FE_FILE"], (b > a ? b-a : 0), (n[4] > n[2] ? n[4]-n[2] : 0)
+    }' "$tf" "${CONVEYOR_TEST_RERUN:-/dev/null}" "${logs[@]}") || return 1
+  if [ "$x" = 124 ] && [ "$n" != 0 ]; then end=timeout
+  elif [ "$x" != 0 ]; then end=FAIL; fi
+  printf '%s-- %s %s\n' "${timing:+$timing$'\n'}" "$end" "$f" || return 1
+  if [ "$x" = 126 ] || [ "$x" = 127 ]; then printf 'TESTRUN cannotrun\t%s\t%s\n' "$f" "$x"; fi
 }
 # fileeach()'s own parts, called by it alone (they read and set its variables), so filecmd() puts their text in its
 # command too. File <n>'s begin, logged (and printed, when the run prints as it goes), and its time limit read (fn,

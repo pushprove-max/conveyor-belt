@@ -237,16 +237,19 @@ t_redtestsfull() {
     cardrun() { echo "started: issue $2"; }
     declare -A shuts=() took=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=0 running=2 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     tcadd z.test "Tests page: z.test" "z body" "" > /dev/null || exit 8; tcadd b.test "Optimize the test file b.test" "o body" "" > /dev/null || exit 8
+    # A released Foreman Optimize card used to trigger the extra slot and outrank the real fix.
+    opt=$(tcadd b.test "Optimize the test file b.test" "Foreman" foreman) || exit 8
     id=$(tcadd b.test "Tests page: b.test" "b body" held) || exit 8
-    jq -c ".cards |= map(del(.foreman))" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8 # as an engine before the mark wrote them
+    jq -c --arg opt "$opt" "del(.cards[] | select(.id != \$opt) | .foreman)" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8 # only the Foreman Optimize card has a modern record
+    . "$HERE/lib/testcardact.sh" && testcardact release "$opt" > /dev/null || exit 8
     mainwait "$CARDS/c7" '"$s"' "b.test: two" & p7=$!; mainwait "$CARDS/c8" '"$s"' "b.test: two" & p8=$!; declare -A mine=([$p7]="c7 7" [$p8]="c8 8")
     wait_until "[ -s \"\$CARDS/c7.live\" ] && [ -s \"\$CARDS/c8.live\" ]" || echo "mainwait wrote no live record"
     turnask > /dev/null 2>&1; echo "held: [$red] [$redtc] [$asking]"
-    . "$HERE/lib/testcardact.sh" && testcardact release "$id" > /dev/null || echo "release failed"; turnask > /dev/null 2>&1; echo "released: $redtc [$asking]"
+    testcardact release "$id" > /dev/null || echo "release failed"; turnask > /dev/null 2>&1; echo "released: $redtc [$asking]"
     turnpick; echo "z.test card: $(jq -r ".cards[] | select(.file == \"z.test\") | .card" "$TACARDS")"
     echo "Optimize card: $(jq -r ".cards[] | select(.title | startswith(\"Optimize\")) | .card" "$TACARDS")"; kill "$p7" "$p8"; wait'
-  [ "$(cat "$T/$CASE/run.out")" = $'held: [] [] []\nreleased: ["b.test"] [1]\nstarted: issue 0\nz.test card: null\nOptimize card: null' ] \
-    || fail "cap 2 held by c7 and c8 waiting for main on b.test: two, queued a released z.test card, the owner's released Optimize card on b.test and the Foreman's held b.test card, turnask(), then b.test released, turnask() and turnpick(): not no ask while held, an ask for b.test once released, one start, z.test and the Optimize card not picked: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/run.out")" = $'held: [] [] []\nreleased: ["b.test"] [1]\nstarted: issue 0\nz.test card: null\nOptimize card: null\nnull' ] \
+    || fail "cap 2 held by c7 and c8 waiting on b.test: expected no ask until the fix was released, then one start with z.test and both owner and Foreman Optimize cards still queued: $(cat "$T/$CASE/run.out")"
   [ "$(st 'select(.step == "picked") | "\(.testFile) \(.beyond)"')" = "b.test main is red" ] \
     || fail "the pick turn at the cap did not start the b.test Tests page card beyond the cap: $(st 'select(.step == "picked") | "\(.testFile) \(.beyond)"')"
 }
