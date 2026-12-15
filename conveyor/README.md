@@ -1076,11 +1076,11 @@ When setup first writes `lanes.research` in the pack, it takes the model and eff
 setup names the first model on the list and writes it in the pack. Setup keeps a model you already set.
 
 `conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the host
-file's `lanes.research.worktree` (default: `<main checkout>-research`), whose `.claude/settings.local.json` sets the
-model and effort of the pack's `lanes.research`, the 1-hour prompt cache, the lane's shell and the lane's hooks. Run
-again, it rewrites the settings and keeps the worktree. If `lanes.research.model` is outside the Claude models in
-force, `create` lists those models and stops before it changes the worktree or settings. Start the lane with
-`claude` in that worktree.
+file's `lanes.research.worktree` (default: `<main checkout>-research`). If `lanes.research.model` is outside the
+builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
+changes the worktree or settings. Run it again to update the settings and keep the worktree. Use the command it
+prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,
+effort, 1-hour prompt cache, shell and hooks.
 
 Each `lane ... create` (`lane fast create` too) writes the lane's folder into the host file, in the record of the
 project's checkout: `records[].lanes.research.worktree` or `records[].lanes.fast.worktree`. The Board reads each
@@ -1088,7 +1088,7 @@ project's lanes from there, on the machine it runs on. The record is the one who
 such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
 fails the command.
 
-The research lane is read-only by its shell, `lanes/research-bash`, which Claude Code runs for every Bash call: an
+With Claude, the research lane uses `lanes/research-bash` for every Bash call. The shell runs in an
 operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's folder and
 the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the worktree
 (a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says
@@ -1106,7 +1106,7 @@ filing command refuses the issue before it is posted and gives the reason. When 
 cause, the filing command prints a note below the issue's link. The lane sends a message to
 the project's Foreman with `lanes/research-file --tell <message>`, through the same filer ([Lanes](../docs/lanes.md)).
 
-At each session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
+At each Claude session start (not after a compaction), the lane's start hook, which runs outside the sandbox, moves the lane
 to origin's main: it fetches the pack's `defaultBranch` from the pack's `remote`, makes the tracked files writable,
 checks out that commit with no branch, and makes them read-only again by the rule `create` uses. The start text then
 says where the lane's code is. When the fetch fails or takes over 20 seconds, the lane stays where it was, and the

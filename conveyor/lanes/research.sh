@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # research.sh create | start | guard -- the research lane (plan docs/plans/conveyor-plugin-2026-11-10.md, section
-# 11b). The lane is a worktree of the project where a Claude session researches and reports; it changes nothing
+# 11b). The lane is a worktree of the project where a session researches and reports; it changes nothing
 # tracked, and work it wants built becomes an issue that starts held until the owner says yes.
 # create (`conveyor.sh lane research create`, re-runnable; CONVEYOR_MAIN names the main checkout, CONVEYOR_STATE_DIR
 #   the state folder): checks the model, runs the lane's shell (research-bash, of the pinned install) once, and makes nothing when
 #   it cannot run here (no sandbox on this host) or runs as root, saying why in one line. Then makes the worktree when
 #   it is not there (detached at the pack's defaultBranch), at the host file's lanes.research.worktree (~/ is the
 #   home), else <main checkout>-research beside the main checkout; makes its reports/ folder untracked (a .gitignore of *); and writes its
-#   .claude/settings.local.json whole: the model and effort of the pack's lanes.research, the 1-hour prompt cache, the
+#   launch settings for the selected CLI. For Claude, .claude/settings.local.json sets the model and effort, the 1-hour prompt cache, the
 #   lane's shell as CLAUDE_CODE_SHELL (so every Bash call runs where the operating system lets it write only reports/,
 #   the lane's folder and the temp folder; research-bash says how), and its hooks, each run through the shim of the
 #   pinned install in exec form (a command and its arguments, which Claude Code runs outside that shell): start at
@@ -64,15 +64,17 @@ lanenote() { # <main checkout> <the lane's folder>
 }
 
 create() { # <models in force>
-  local main=${CONVEYOR_MAIN:?} pack lane pin shim jail pd err w b ld f
+  local main=${CONVEYOR_MAIN:?} pack lane pin shim jail pd err w b ld f cli model effort settings='' launch=()
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
   [ -n "$lane" ] || { echo "conveyor: the pack $pack names no lanes.research (the lane's model and effort)" >&2; return 1; }
-  err=$(jq -er --argjson lane "$lane" '
-    .claude | arrays | select(all(.[]; type == "string" and length > 0))
+  cli=$(jq -er '.cli // "claude"' <<<"$lane") || return 1
+  model=$(jq -er '.model' <<<"$lane") && effort=$(jq -er '.effort' <<<"$lane") || return 1
+  err=$(jq -er --argjson lane "$lane" --arg cli "$cli" "$OKMODELS"'
+    okmodels("builder")[$cli] | arrays
     | if any(.[]; . == $lane.model) then ""
       else "\($lane.model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$1") \
-    || { echo "conveyor: could not read the Claude models in force for the research lane" >&2; return 1; }
+    || { echo "conveyor: could not read the $cli models in force for the research lane" >&2; return 1; }
   [ -z "$err" ] || { echo "conveyor: the research lane's model $err" >&2; return 1; }
   # The project's engine: the pin, or the current engine on this machine of a pack that follows the plugin's main.
   pin=$("$HERE/../lib/pack.sh" get plugin.commit "$pack") || return 1
@@ -83,7 +85,7 @@ create() { # <models in force>
   # The lane is read-only by its shell's sandbox and by its files' modes: where those cannot hold, nothing is made.
   [ "$(id -u)" != 0 ] || { echo "conveyor: made no research lane: it runs as root, whom a file's read-only mode does not stop" >&2; return 1; }
   pd=$(mktemp -d) && git init -q "$pd/w" && mkdir "$pd/w/reports" "$pd/ld" "$pd/tmp" || return 1
-  err=$(CONVEYOR_RESEARCH_REPORTS=$pd/w/reports CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp "$jail" -c true 2>&1 >/dev/null) || {
+  err=$(CONVEYOR_RESEARCH_REPORTS=$pd/w/reports CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp timeout 10 "$jail" -c true 2>&1 >/dev/null) || {
     rm -rf "$pd"
     echo "conveyor: made no research lane: its commands run in an operating-system sandbox (bubblewrap on Linux, sandbox-exec on macOS), which does not run here: ${err%%$'\n'*}" >&2; return 1; }
   rm -rf "$pd"
@@ -99,12 +101,54 @@ create() { # <models in force>
     echo "conveyor: $w is there and is not a worktree of $main of its own (the main checkout, or a folder inside a worktree)" >&2; return 1
   fi
   ld=${CONVEYOR_STATE_DIR:?}/lanes/research
-  chmod u+w "$w" && mkdir -p "$ld" "$w/reports" "$w/.claude" && chmod u+w "$w/.claude" || return 1
+  if [ "$cli" = antigravity ]; then
+    f=$w/.agents/mcp_config.json
+    local empty='{"mcpServers":{}}'
+    [ ! -L "$w/.agents" ] && [ ! -L "$f" ] && {
+      [ ! -e "$f" ] || { [ -f "$f" ] && cmp -s "$f" <(echo "$empty"); }
+    } || { echo "conveyor: cannot replace $f. Move the existing MCP settings or link out of the lane first." >&2; return 1; }
+  fi
+  chmod u+w "$w" && mkdir -p "$ld" "$w/reports" || return 1
   [ -e "$w/reports/.gitignore" ] || echo '*' > "$w/reports/.gitignore" || return 1
+  case $cli in
+    claude)
+      claudesettings || return 1
+      settings=$w/.claude/settings.local.json
+      launch=(claude --strict-mcp-config --mcp-config /dev/null) ;;
+    codex)
+      local CODEX_PX=()
+      cd "$w" || return 1
+      codexmcpoff
+      launch=(codex --sandbox read-only --model "$model" -c "model_reasoning_effort=$effort" "${CODEX_PX[@]}") ;;
+    opencode)
+      mkdir -p "$ld/ochome" && printf '%s\n' '{"mcp":{},"permission":{"*":"deny","read":"allow","glob":"allow","grep":"allow","list":"allow"}}' > "$ld/opencode.json" || return 1
+      launch=(env -u OPENCODE_CONFIG_DIR -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CLI_CONFIG_CONTENT -u OPENCODE_PERMISSION
+        "XDG_CONFIG_HOME=$ld/ochome" "OPENCODE_CONFIG=$ld/opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1
+        opencode --model "$(ocmodel "$model" "$effort")") ;;
+    antigravity)
+      [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
+      AGY_GUARD=${jail%/lanes/*}/agy/guard.mjs agyready "$w" readonly || return 1
+      [ -e "$f" ] || echo "$empty" > "$f" || return 1
+      settings=$w/.agents/hooks.json
+      launch=(agy --model "$model" --effort "$effort") ;;
+  esac
+  # Keep the pinned install while a lane hook names it (prune in lib/install.sh).
+  if [ -n "$settings" ]; then
+    grep -qxF "$settings" "$USES" 2>/dev/null || echo "$settings" >> "$USES" || return 1
+  fi
+  modes "$w" a-w || return 1
+  lanenote "$main" "$w" || return 1
+  printf 'conveyor: start the research lane with: cd %q &&' "$w"
+  printf ' %q' "${launch[@]}"
+  printf '\n'
+}
+
+claudesettings() {
+  mkdir -p "$w/.claude" && chmod u+w "$w/.claude" || return 1
   jq -n --argjson l "$lane" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg jail "$jail" --arg r "$w/reports" '
     def hook($c): {type: "command", command: "/usr/bin/env",
       args: (["CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)", $shim] + $c)};
-    {model: $l.model, effortLevel: $l.effort,
+    {model: $l.model, effortLevel: $l.effort, enableAllProjectMcpServers: false, mcpServers: {},
      env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "1h", CLAUDE_CODE_SHELL: $jail, CONVEYOR_RESEARCH_REPORTS: $r, CONVEYOR_RESEARCH_DIR: $ld},
      hooks: {SessionStart: [{hooks: [hook(["conveyor/lanes/research.sh", "start"])]}],
        PreToolUse: [{matcher: "Bash", hooks: [hook(["conveyor/lanes/research.sh", "guard"]), hook(["conveyor/foreman/foreman.sh", "filing"])]},
@@ -112,12 +156,6 @@ create() { # <models in force>
        PostToolUse: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}],
        PostToolUseFailure: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}]}}' > "$w/.claude/settings.local.json.new" \
     && mv "$w/.claude/settings.local.json.new" "$w/.claude/settings.local.json" || return 1
-  # The settings name the install by its path: listed in the machine's uses file, so prune() (lib/install.sh) keeps it.
-  f=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/uses
-  grep -qxF "$w/.claude/settings.local.json" "$f" 2>/dev/null || echo "$w/.claude/settings.local.json" >> "$f" || return 1
-  modes "$w" a-w || return 1
-  lanenote "$main" "$w" || return 1
-  echo "conveyor: wrote the research lane's settings $w/.claude/settings.local.json; start it with: cd $(printf %q "$w") && claude"
 }
 
 # Edit and Write run in Claude Code, out of the shell's sandbox: each file git tracks (but a link, whose target could
@@ -325,7 +363,11 @@ guard() {
 }
 
 case ${1:-} in
-  create) create "${2:-}" ;;
+  create)
+    HERE=${HERE%/lanes}
+    . "$HERE/lib/portable.sh" && . "$HERE/lib/paths.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/session.sh" || exit 1
+    HERE=$HERE/lanes
+    create "${2:-}" ;;
   start | guard) "$1" ;;
   *) echo "usage: research.sh create <models in force> | start | guard" >&2; exit 2 ;;
 esac
