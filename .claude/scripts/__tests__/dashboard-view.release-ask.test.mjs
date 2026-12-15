@@ -3,10 +3,27 @@
 // the next one. The panel's rules that use no page: dashboard-logic.release.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, act, settle, next } from './dashboard-view.helpers.mjs';
 import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+test('Release warns once without blocking Draft notes and clears the warning on refresh', () => {
+  const d = full();
+  d.panels.release.data.records[0].release.versionCommandMissing = true;
+  const w = telemetryPage('release');
+  deliver(w, d);
+  const p = w.document.getElementById('panel-release');
+  const notes = p.querySelectorAll('.warn-note');
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].textContent, /version files will stay unchanged/);
+  assert.deepEqual([...notes[0].querySelectorAll('code')].map(el => el.textContent), ['release.versionCommand', '.conveyor/project.json']);
+  assert.equal(act(p, 'release-prep').disabled, false);
+  const configured = full();
+  configured.panels.release.data.records[0].release.versionCommandMissing = false;
+  next(w, configured);
+  assert.equal(p.querySelector('.warn-note'), null);
+});
 
 // Bug it catches (R55): This machine, picked in a question that then went away with no answer, stayed pressed in the
 // next question, so a run the owner did not send there ran on this machine and not on the rule's devbox.

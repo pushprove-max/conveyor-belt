@@ -17,6 +17,38 @@ rvnoplugin() {
   O=$(git -C "$R" rev-parse HEAD)
 }
 
+# An untracked manifest must not hide the warning, and cached main must not keep it after a pack edit.
+t_relversionsnap() {
+  cutsetup true
+  loop snapshot --fresh | jq -e '.release.versionCommandMissing == false' >/dev/null || fail "snapshot warned for a plugin"
+  git -C "$R" rm -q --cached .claude-plugin/marketplace.json && git -C "$R" commit -qm 'stop tracking the marketplace' \
+    || fail "could not untrack the marketplace"
+  loop snapshot --fresh | jq -e '.release.versionCommandMissing == true' >/dev/null || fail "snapshot missed the untracked marketplace"
+  tune '.release.versionCommand = "true"'
+  loop snapshot --fresh | jq -e '.release.versionCommandMissing == false' >/dev/null || fail "snapshot kept the warning after a pack edit"
+}
+
+# Only the suite itself can show that the warning reached the log before the suite started.
+t_relprepwarn() {
+  local out
+  cutsetup 'grep -qF release.versionCommand "$STUB/../cards/release/run.log"'
+  rvnoplugin
+  out=$(loop release-prep 1.1.0) || fail "prep failed or the suite did not see the warning: $out"
+  [[ $out == *release.versionCommand*'the suite runs on'* ]] || fail "prep did not warn up front on stdout: $out"
+}
+
+# Prep must not warn when release updates the plugin manifests or runs the project's command.
+t_relprepplugin() {
+  local out; cutsetup true
+  out=$(loop release-prep 1.1.0) || fail "prep failed for a plugin: $out"
+  [[ $out != *release.versionCommand* ]] || fail "prep warned for a plugin: $out"
+}
+t_relprepcmd() {
+  local out; cutsetup true; rvnoplugin; tune '.release.versionCommand = "true"'
+  out=$(loop release-prep 1.1.0) || fail "prep failed with a version command: $out"
+  [[ $out != *release.versionCommand* ]] || fail "prep warned with a version command: $out"
+}
+
 # Bug (#3121): a release of a project that is not a plugin tagged and pushed the version while the project's own
 # version file still named the version before it. With release.versionCommand set, the file the command writes is in
 # the release commit with the version, and the tag is on that commit. Bug (#3126): the pack sets no test.checkCommand,

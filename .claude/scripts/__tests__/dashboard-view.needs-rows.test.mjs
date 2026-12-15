@@ -7,6 +7,8 @@ import { T0, iso, settle, deliver, next, full, cases, trackOf, openEvery, clone,
 import { v2, $, shown, showAt, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+// Needs uses Rules when it draws nonempty rows.
+const needsPage = () => v2({ list: ['rules', 'needs'], open: ['needs'] });
 const body = (w) => shown(w, 'needs');
 // The drafts this tab keeps through a reload (parts/app-text.js keep(), kind 'draft').
 const drafts = (w) => Object.keys((JSON.parse(w.sessionStorage.getItem('conveyor-board-kept') || '{}').items) || {}).filter((k) => k.startsWith('draft\n'));
@@ -17,7 +19,7 @@ const flush = async () => { for (let i = 0; i < 5; i += 1) await settle(); };
 // Bug it catches: the draft was forgotten only on a 2xx, so an answer the host recorded before its 500 ("answer
 // recorded, ruling NOT logged") came back in the field after a reload.
 test('Answer: a 500 after the host recorded the answer forgets its draft', async () => {
-  const w = v2({ open: ['needs'] });
+  const w = needsPage();
   deliver(w, full());
   type(w, decision(w).querySelector('input.field'), 'Ship on Monday');
   assert.equal(drafts(w).length, 1, 'the typed answer is kept as a draft');
@@ -31,7 +33,7 @@ test('Answer: a 500 after the host recorded the answer forgets its draft', async
 // Bug it catches: a refusal whose body could not be read (r.text() rejected) skipped lock(false), so the options,
 // the field and Answer stayed disabled until a reload.
 test('Answer: a refusal whose body cannot be read unlocks the controls', async () => {
-  const w = v2({ open: ['needs'] });
+  const w = needsPage();
   deliver(w, full());
   w.replies = { answer: { ok: false, status: 409, text: () => Promise.reject(new Error('the body was lost')) } };
   decision(w).querySelector('button.btn-option').click();
@@ -47,7 +49,7 @@ const opened = (holds) => { const d = two(); d.panels.needs.data.cards.opened = 
 // Bug it catches: the note read the labels of the issue as the walk-through began, so a label put on during it was
 // missed and the note said "Queued #50." though the label kept the issue out of the queue.
 test('Walk-through: Queue #N names a hold label that a snapshot brought after the walk began', async () => {
-  const w = v2({ open: ['needs'] });
+  const w = needsPage();
   deliver(w, opened([]));
   body(w).querySelector('[data-act="walk-read"]').click();
   next(w, opened(['awaiting-deploy']));
@@ -60,7 +62,7 @@ test('Walk-through: Queue #N names a hold label that a snapshot brought after th
 // Bug it catches: only a draw of Needs you checked Show, and another tab does not draw it while the Action Dock is
 // closed, so Show changed to widgetshop and back to sample on Rules left the walk-through of sample open.
 test('Walk-through: a change of Show made on another tab ends it, even when Show comes back', () => {
-  const w = v2({ open: ['needs'] }), dock = () => $(w, '#pill-needs');
+  const w = needsPage(), dock = () => $(w, '#pill-needs');
   deliver(w, opened([]));
   showAt(w, 'sample');
   body(w).querySelector('[data-act="walk-read"]').click();
@@ -81,7 +83,7 @@ const withOutput = (note) => { const d = full(), c = d.panels.needs.data.cards.b
 // Bug it catches: a waiting card read from its records has no changed-file list; the full snapshot adds it, renew drew
 // the answer box anew, and the Condition field being typed in lost the focus.
 test('Waiting row: the changed-file list a full snapshot adds keeps the focus and caret in Condition', () => {
-  const w = v2({ open: ['needs'] }), d = full();
+  const w = needsPage(), d = full();
   d.panels.needs.data.cards.waiting[0].fromRecords = true;
   deliver(w, d);
   const field = () => body(w).querySelector('li[data-key] input[aria-label^="Condition for the yes"]');
@@ -99,7 +101,7 @@ test('Waiting row: the changed-file list a full snapshot adds keeps the focus an
 
 // Bug it catches: each draw took the output out and put the same node back, so the key on its Copy button was lost.
 test('Blocked row: a new Foreman note keeps the focus on the output it did not change', () => {
-  const w = v2({ open: ['needs'] });
+  const w = needsPage();
   deliver(w, withOutput('looking at the logs'));
   const copy = body(w).querySelector('li[data-key="blocked:c2-13"] details.output button');
   copy.focus();
@@ -111,7 +113,7 @@ test('Blocked row: a new Foreman note keeps the focus on the output it did not c
 
 // Bug it catches: the count was part of the row's key, so a second queued card of the kind drew the row anew.
 test('No lane row: a new count shows in the row it was', () => {
-  const w = v2({ open: ['needs'] }), at = (n) => { const d = full(); d.panels.needs.data.unserved = [{ repo: 'sample', kind: 'docs', count: n }]; return d; };
+  const w = needsPage(), at = (n) => { const d = full(); d.panels.needs.data.unserved = [{ repo: 'sample', kind: 'docs', count: n }]; return d; };
   deliver(w, at(1));
   const row = body(w).querySelector('[data-group="unserved"] li');
   next(w, at(2));
@@ -130,7 +132,7 @@ const six = () => {
 // Bug it catches: Show 5 more drew the rows with the open timelines of the last panel draw, so one opened since then
 // was drawn as a closed shell and lost its steps.
 test('Blocked rows: Show 5 more keeps a timeline opened since the last draw open', () => {
-  const w = v2({ open: ['needs'] });
+  const w = needsPage();
   deliver(w, six());
   const det = () => body(w).querySelector('li[data-key="blocked:c2-13"] details.track-detail');
   openEvery(w, det());
@@ -159,7 +161,7 @@ const close = (w, det) => { det.open = false; det.dispatchEvent(new w.Event('tog
 // after it closed and another card's change redrew Needs you, opening it took back the first timeline's nodes, without
 // the fold the owner opened in the newer one.
 test('Blocked row: a timeline drawn again while open, closed and redrawn, opens with the fold opened in the newer one', () => {
-  const w = v2({ open: ['needs'] });
+  const w = needsPage();
   deliver(w, stepsSnap(SETUP));
   openEvery(w, timeline(w));
   next(w, stepsSnap([...SETUP, 'review 1 (NO-GO)']));
@@ -176,7 +178,7 @@ test('Blocked row: a timeline drawn again while open, closed and redrawn, opens 
 // Bug it catches: a timeline taken back on open (only its card's data was compared) kept the clock times of the Time it
 // was drawn in, so after a switch to 24-hour its step tips still read 12-hour.
 test('Blocked row: a closed timeline opened again after a Time change shows its step times in the new Time', () => {
-  const w = v2({ open: ['needs'] });
+  const w = needsPage();
   deliver(w, stepsSnap(SETUP));
   const steps = (d) => d.querySelector(':scope > ol.timeline').textContent;
   assert.match(steps(openEvery(w, timeline(w))), / [AP]M\b/, 'drawn first in 12-hour Time');
@@ -195,7 +197,7 @@ test('Blocked row: a closed timeline opened again after a Time change shows its 
 test('Needs you: an empty panel drawn again keeps the focus in the fix cards it opened', () => {
   const d = full(), retrying = [1, 2, 3, 4].map((i) => ({ repo: 'sample', repoUrl: 'https://github.com/example/sample', fix: 100 + i }));
   d.panels.needs.data = { ...clone(EMPTY.needs), retrying };
-  const w = v2({ open: ['needs'] }); next(w, d);
+  const w = needsPage(); next(w, d);
   const line = () => body(w).querySelector('.needs-retrying');
   line().querySelector('.fact-more').click();
   line().querySelectorAll('a')[3].focus();

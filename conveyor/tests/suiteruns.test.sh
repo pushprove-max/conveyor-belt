@@ -14,6 +14,37 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/suiteruns.sh" # srlines(), srcases()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
+# A green result hid partial skips. Only the suite runner can keep a nested file's counts out of its output.
+t_suiterunsskips() {
+  setup '[]'
+  local w=$T/$CASE/suite
+  ftengine "$R" || fail "could not prepare the suite runner"
+  echo "import test from 'node:test'; test('ok', () => {}); test.skip('later'); test.skip('other'); test.todo('next');" > "$R/a.test.mjs"
+  echo "printf 'TESTRUN skip\ta.test.mjs\t99\t99\n'" > "$R/a.test.sh"
+  mkdir -p "$w.log/cases/ok" "$w.log/cases/failed"
+  (cd "$R" && git add a.test.mjs && CONVEYOR_TEST_LOG=$w.log bash .conveyor/test-full.sh) > "$w.test" 2>&1 || fail "suite failed: $(tail -c 500 "$w.test")"
+  [ -f "$w.log/cases/ok/a.test.mjs" ] || fail "case marks replaced the suite's one mark per Node file"
+  echo '-- ok old.test.sh (cached)' >> "$w.test"
+  fx_in "suiterec '$w' full abc"
+  [ "$RC" = 0 ] && jq -e '.files | keys == ["a.test.mjs","a.test.sh"] and
+    (."a.test.mjs" | [.result, .skipped, .todo] == ["ok", 2, 1]) and
+    (."a.test.sh" | contains({skipped:null, todo:null}))' "$ST/suiteruns.jsonl" > /dev/null \
+    || fail "wrong skip counts: $(tail -c 500 "$w.test") $(cat "$T/$CASE/run.out" "$ST/suiteruns.jsonl")"
+}
+
+# Only the suite's pool filter sees the file boundaries. A nested line could overwrite another selected file's counts.
+t_suiterunspoolskips() {
+  setup '[]'
+  local out=$T/$CASE/out
+  ftengine "$R" || fail "could not prepare the suite runner"
+  touch "$R/b.test.sh"
+  printf '%s\n' 'while read -r f; do' '  echo "== $f"' '  printf "TESTRUN skip\t%s\t0\t0\n" "$f"' \
+    '  if [ "$f" = b.test.sh ]; then printf "TESTRUN skip\ta.test.sh\t99\t99\n"; fi' '  echo "-- ok $f"' 'done' > "$R/pool.sh"
+  (cd "$R" && git add b.test.sh && CONVEYOR_SUITE_POOL='bash pool.sh' CONVEYOR_SUITE_POOLFILES='*.test.sh' bash .conveyor/test-full.sh) > "$out" 2>&1 \
+    && [ "$(grep '^TESTRUN skip' "$out")" = "$(printf 'TESTRUN skip\t%s\t0\t0\n' a.test.sh b.test.sh)" ] \
+    || fail "the suite dropped a pool count or kept a nested count: $(tail -c 500 "$out")"
+}
+
 # SRKEYS: the fields of a line, sorted, as #3062's Design names them.
 SRKEYS='["atOnce","done","failed","flaky","kind","machine","mode","red","sec","sha","started","state","time","version"]'
 
@@ -23,8 +54,11 @@ SRKEYS='["atOnce","done","failed","flaky","kind","machine","mode","red","sec","s
 t_suiterunsfull() {
   setup "[$(issue 7 2026-01-01)]"
   local A f=$T/$CASE/cards/suite-runs.jsonl
-  tune '.test.full = ". \"$STUB/full-cmd\""'; srcases alpha beta > "$STUB/full-cmd"
+  # The Board suite used to get no timing history. Check the export in the command it starts.
+  tune '.test.full = "printenv CONVEYOR_SUITE_RECORD > \"$STUB/record\" && . \"$STUB/full-cmd\""'
+  srcases alpha beta > "$STUB/full-cmd"
   A=$(ftmain); loop full-test > /dev/null || fail "full-test did not start"; ftended 1
+  [ "$(cat "$STUB/record")" = "$ST/suiteruns.jsonl" ] || fail "full-test did not export the path to suiteruns.jsonl"
   [ "$(srlines | wc -l)" = 1 ] || fail "the full test's end did not add one line: $(cat "$f" 2>&1)"
   [ "$(srlines 'keys')" = "$SRKEYS" ] || fail "the full test's line lacks a field, or has another: $(cat "$f")"
   [ "$(srlines '[.kind, .version, .sha, .state, .done, .failed, .flaky, .mode, .atOnce, .machine, (.sec | type), (.started <= .time)]')" \

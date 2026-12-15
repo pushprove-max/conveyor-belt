@@ -13,7 +13,7 @@ test('Board: Builds Next keeps pick order without repeating or counting held fol
   data.control.order = ['paused', 'first'];
   data.cards[0].cardKind = data.cards[1].cardKind = 'followup';
   data.cards[1].held = true;
-  const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
   const queue = column(w, 'queue');
   assert.deepEqual(Array.from(queue.querySelectorAll('.queue-group [data-card]'), (el) => el.dataset.card), ['first', 'later']);
   assert.doesNotMatch(queue.textContent, /Held follow-up cards|paused/);
@@ -30,7 +30,7 @@ test('Board: a split stays out of Held by you and has no release action', () => 
   open.split.you = 0;
   open.split.belt++;
   d.panels.board.data.open = open;
-  const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
   const card = bcard(w, row.issue);
   assert.match(card.textContent, /Split into parts: waits for 2 parts/);
   assert.doesNotMatch(card.textContent, /by you/i);
@@ -43,7 +43,7 @@ test('Board: a split stays out of Held by you and has no release action', () => 
 // Bug it catches: under a sort the Queue took a drag from the Queue as a drop (dragover's preventDefault, the column
 // marked .over), though the drop then moved nothing, and the footer said a drop onto a queued card puts it first.
 test('Board: under Number the Queue does not take a drag from the Queue as a drop', () => {
-  const w = v2({ query: '?tab=overview&view=board&bsort=number' }); next(w, full());
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board&bsort=number' }); next(w, full());
   const q = column(w, 'queue');
   assert.equal(dragTo(w, bcard(w, 20), bcard(w, 22)), false, 'the dragover was taken as a drop');
   assert.equal(q.classList.contains('over'), false);
@@ -57,7 +57,7 @@ test('Board: a count pressed on Held & Queued ends on Umbrellas, and the parents
   const d = full();
   d.panels.board.data.open = clone(OPEN);
   d.panels.board.data.open.umbrellas = [{ issue: 40, title: 'The parent', url: `${P}/40`, parts: ['#21', '#22'], closed: [], all: 2, done: 0 }];
-  const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
   shown(w, 'board').querySelector('[data-filter="count:you"]').click();
   $(w, '#subribbon [data-sub="umbrellas"]').click();
   await settle();
@@ -69,7 +69,7 @@ test('Push & Checks: Show all shows every lane of a check run at once', () => {
   const d = full();
   const lanes = Array.from({ length: 12 }, (_, i) => ({ name: `lane${i + 1}`, state: 'passed', sec: 3 }));
   d.panels.board.data.checkRuns = [{ repo: 'sample', name: 'suite', sha: 'abc1234', started: iso(T0 - 60000), ended: iso(T0), done: 12, all: 12, counts: { passed: 12 }, lanes }];
-  const w = v2({ query: '?tab=overview&view=push' }); next(w, d);
+  const w = v2({ list: ['board'], query: '?tab=overview&view=push' }); next(w, d);
   const run = () => shown(w, 'board-push').querySelector('.board-checkrun');
   assert.equal(run().querySelectorAll('.board-check-list > li').length, 5);
   run().querySelector('[data-act="lanes-all"]').click();
@@ -82,7 +82,7 @@ test('Push & Checks: Show all shows every lane of a check run at once', () => {
 test('Board: Select keeps a held issue\'s open comparison, with no button', () => {
   const d = full();
   d.panels.board.data.held[0].changed = { by: 'octocat', before: 'Split the stack', now: 'Split the PROD stack' };
-  const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
   bcard(w, 76).querySelector('[data-act="show-change"]').click();
   assert.ok(bcard(w, 76).querySelector('.rules-change button'), 'Show the change opens the comparison, with Copy');
   column(w, 'held').querySelector('.board-sel').click();

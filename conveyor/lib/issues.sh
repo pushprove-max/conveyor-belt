@@ -771,16 +771,18 @@ openissues() { # <json fields> [gh issue list arguments]
     [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
   if [ -n "${a:-}" ]; then
     a=$(gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!, $endCursor: String) {
-      repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number authorAssociation author { login } editor { login }
+      repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number body authorAssociation author { login } editor { login }
         parent { number repository { nameWithOwner } } subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } }
         pageInfo { hasNextPage endCursor } } } }') \
-      && a=$(jq -cse '[.[].data.repository | .nameWithOwner as $me | .issues.nodes[] | {key: (.number | tostring), value: {authorAssociation, author: (.author | if . == null then null else {login} end), editor: (.editor.login? // null),
+      && a=$(jq -cse '[.[].data.repository | .nameWithOwner as $me | .issues.nodes[] | {key: (.number | tostring), value: {body, repoOwner: ($me | split("/")[0]), authorAssociation, author: (.author | if . == null then null else {login} end), editor: (.editor.login? // null),
           umbrella: (.parent | if . != null and .repository.nameWithOwner == $me then .number else null end),
           parts: [(.subIssues.nodes // [])[] | (.repository.nameWithOwner == $me) as $here
             | {ref: (if $here then "#\(.number)" else "\(.repository.nameWithOwner)#\(.number)" end), number: (if $here then .number else null end), open: (.state == "OPEN")}]}}]
         | from_entries' <<<"$a") || { echo "conveyor: who opened the open issues could not be read (gh api graphql)" >&2; return 1; }
-    out=$(jq -c --argjson a "$a" 'map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation | .author = $x.author
-      | if $x.editor != null then .editor = $x.editor else . end | if $x.umbrella != null then .umbrella = $x.umbrella else . end | if ($x.parts // []) != [] then .parts = $x.parts else . end)' <<<"$out") && out=$(benefityes "$out") || return 1
+    # Never credit an earlier body to the editor of a later version.
+    out=$(printf '%s\n' "$a" "$out" | jq -cs '.[0] as $a | .[1] | map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation | .author = $x.author
+      | if $x.editor != null and .body == $x.body then .editor = $x.editor | .repoOwner = $x.repoOwner else del(.editor) end
+      | if $x.umbrella != null then .umbrella = $x.umbrella else . end | if ($x.parts // []) != [] then .parts = $x.parts else . end)') && out=$(benefityes "$out") || return 1
   fi
   { [ -n "${NOFAR:-}" ] || out=$(farstates "$out"); } && out=$(jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out") || return 1; [ $# -gt 0 ] || [ "$out" != '[]' ] || issuesreadput "$t"; printf '%s\n' "$out" # ISSUESREAD (lib/paths.sh): the time of a full read (no gh arguments) that found none; bug: a filtered read's, or one that found #9 open, was given to an empty list read before #9 was filed
 }

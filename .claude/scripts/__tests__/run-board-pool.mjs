@@ -2,7 +2,7 @@
 // The persistent Board test pool: one worker of the pack's test.poolCommand protocol (docs/configuration.md) for the
 // Board's test files, which .conveyor/test-full.sh runs every .claude/scripts/__tests__/*.test.mjs file through. It
 // reads a test file's path a line on its stdin (from the top of the checkout, its working folder) and, for each, prints
-// `== <file>`, the file's output, `TESTRUN sec<TAB><file><TAB><clock s><TAB><CPU s>` and `-- ok <file>` or
+// `== <file>`, the file's output, `TESTRUN skip`, `TESTRUN sec<TAB><file><TAB><clock s><TAB><CPU s>` and `-- ok <file>` or
 // `-- FAIL <file>`, then reads the next path. It ends at the end of its stdin.
 // A file with a line `const <name> = cases(import.meta.url);` of its own, and that names node:test nowhere, has
 // its cases register with cases() (dashboard-view.helpers.mjs): it runs on the pool's worker
@@ -157,6 +157,7 @@ if (!isMainThread) {
     out(`ℹ tests ${names.length}`);
     out(`ℹ pass ${results.filter((r) => r.ok).length}`);
     out(`ℹ fail ${results.filter((r) => !r.ok).length}`);
+    out(`TESTRUN skip\t${file}\t0\t0`);
     for (const x of threads.slice()) {
       const r = await ask(x, { reset: true });
       if (!r.ok) { ok = false; out(`run-board-pool: ${file} left ${r.stuck ? `the globals ${r.stuck.join(', ')}, which could not be removed` : `its thread unable to reset: ${r.message}`}`); }

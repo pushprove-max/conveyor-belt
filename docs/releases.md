@@ -106,10 +106,11 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    next parallel run reads the setting. The run's record keeps the number it used as `atOnce`, beside `mode`, and
    `conveyor.sh release-run atonce` prints it. The output shows each file's
    lines together, with its `-- ok` or `-- FAIL` line, when the file ends. In parallel, the suite starts the longest
-   files first. It takes each file's time from the newest suite run in `suiteruns.jsonl` (in the state
-   folder), so the order costs no test run. Files that this run did not time, such as new files, start before the timed
-   files. Files
-   with the same time, or with no time, keep the suite's order. A run that runs only some files again orders them the
+   files first. Conveyor reads `suiteruns.jsonl` in the state folder. It counts only whole runs from the Board or
+   a release that did not pause for cards. For each file, it takes the median of the last five times the file
+   passed. With three or four times, it uses their median. With one or two, it uses the newest time.
+   Files with no time start first. Files with the same time or no time keep the suite's order.
+   A run that runs only some files again orders them the
    same way. In serial, the files run in the suite's order. In both modes, the Board's test files run first, one after another through one Board pool, before the other
    files. A run that runs only some files again runs each Board file alone.
 
@@ -244,7 +245,10 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    When the pack has no `test.checkCommand`, the release goes on and prints `conveyor: the pack has no
    test.checkCommand: the files release.versionCommand changed are released unchecked`. When the release stops, the
    checkout has none of the command's changes, and each file it changed is as it was before. A `release-run stop` while the
-   command or the checks run also leaves none. When
+   command or the checks run also leaves none. If your project does not track both plugin files and you leave
+   `release.versionCommand` unset in `.conveyor/project.json`, the Board's Release panel, `conveyor.sh doctor` and `conveyor.sh release-prep`
+   warn that the release will leave your version files unchanged. The warning does not stop either command.
+   You can also read it in `release/run.log` in the cards folder. When
    the pack does not set it, a project that is not a plugin gets the line `conveyor: the pack has no
    release.versionCommand: the release changes no version file`. Then the command makes the annotated tag. When there is no change to commit, the tag is on the commit
    that the suite checked. For a plugin, it then pins the marketplace entry to the commit of that tag. It pushes
@@ -355,7 +359,11 @@ as a run here (`testTimeout`), timed by the box's clock. A run that ends after t
 when its tests pass. When a run is still going after the limit, Conveyor stops it on the box.
 The suite's output comes back to this machine at least every 10 seconds, so the Board shows its progress as it does
 for a run here. The run's record keeps the machine as `machine`: its kind, its name, the step under way,
-the seconds of each step, the devbox lease, and the reason when a step failed. The commit status names the machine.
+the seconds of each step, the devbox lease, and the reason when a step failed. `machine.secs.checkout` gives the
+total checkout time, including the worktree here. After checkout over ssh or on a devbox, `machine.checkoutPhases`
+gives the seconds to make and send the bundle (`transfer`), fetch and check out the commit on the box (`git`),
+and run `worktree.setup` there (`install`, zero without a setup command). Each time includes the call to the box.
+The commit status names the machine.
 For a box it says "a Linux box over ssh" and not the host name, because the status is public. For a devbox it says
 "Namespace Devbox <size>". When the suite uses an earlier pass of the same commit and runs no test, the status names
 no machine.

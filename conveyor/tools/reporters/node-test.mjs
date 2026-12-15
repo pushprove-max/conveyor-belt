@@ -2,7 +2,7 @@
 // A node:test reporter that gives a card's test step its case progress (conveyor/README.md, The test step): it prints
 // `TESTRUN cases=<n>` lines that add up to each test file's count, and writes one empty file per ended case in
 // $CONVEYOR_TEST_LOG/cases/ok/ or cases/failed/, named by the sha1 of "<test file>\t<case full name>". A skipped or
-// todo case, and a suite, writes no mark. With CONVEYOR_TEST_LOG unset it prints and writes nothing. `conveyor.sh
+// todo case, and a suite, writes no mark. Without CONVEYOR_TEST_LOG it prints only the file's skip and todo counts. `conveyor.sh
 // setup` copies it to .conveyor/reporters/ and names it in NODE_OPTIONS beside the spec reporter.
 // node --test learns a file's nested cases only as it runs them (its test:plan comes as a level's cases end), so a
 // file's count is the cases that ended in it (test:complete, as the marks: no skipped or todo case, no suite),
@@ -34,14 +34,15 @@ export default async function* conveyorReporter(source) {
   const names = new Map(); // test file -> the names of the tests open at each nesting
   const counts = new Map(); // test file -> {n, shown, at}: its cases that ended, their count printed, when last printed
   for await (const e of source) {
-    if (!log) continue;
     const d = e.data || {};
     if (e.type === 'test:summary' && d.file) {
       const c = counts.get(fileOf(d));
       if (c && c.n > c.shown) yield `TESTRUN cases=${c.n - c.shown}\n`;
+      yield `TESTRUN skip\t${fileOf(d)}\t${d.counts.skipped}\t${d.counts.todo}\n`;
       counts.delete(fileOf(d));
       continue;
     }
+    if (!log) continue;
     if (e.type === 'test:complete') {
       if (wrapper(d) || (d.details && d.details.type === 'suite') || d.skip || d.todo) continue;
       const c = counts.get(fileOf(d)) || { n: 0, shown: 0, at: -Infinity };

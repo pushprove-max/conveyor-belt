@@ -8,8 +8,59 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pick.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/startrule.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# The filed hook used to leave the old release body in place until the next pick.
+t_filededit() {
+  startsetup
+  local d=$T/$CASE/plugin before
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P0)" NONE n5),$(out "$(issue 6 2000-01-01T00:00:00Z P2)" NONE n6)"
+  readopen
+  ctl release 5 6 >/dev/null && CONVEYOR_HOLDBY=ask ctl hold 6 >/dev/null || fail "hold released issue 6"
+  before=$(cat "$C")
+  jq -c 'map(.body = "new\n" | .editor = "o")' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  mkdir -p "$d/conveyor/foreman" && ln -s "$SRC/foreman/"{files.jq,filing-hook.sh} "$d/conveyor/foreman/" &&
+    printf '#!/usr/bin/env bash\nexec bash %q/"$1" "${@:2}"\n' "$SRC/.." > "$d/shim.sh" && chmod +x "$d/shim.sh" || fail "hook setup"
+  export CONVEYOR_MAIN=$R CONVEYOR_FOREMAN_DIR=$d CONVEYOR_CARDS=$T/$CASE/cards
+  export CONVEYOR_FOREMAN_ASK="bash '$SRC/conveyor.sh' \$CONVEYOR_CMD"
+  echo claimed > "$d/session"
+  postedit() {
+    jq -cn --arg s "$1" --arg e "$2" --arg n "$3" '{session_id:$s,hook_event_name:$e,
+      tool_input:{command:("gh issue edit "+$n+" --body-file b.md")},
+      tool_response:{stdout:("https://github.com/o/main/issues/"+$n+"\n")}}' |
+      bash "$d/conveyor/foreman/filing-hook.sh" filed || fail "filed $*"
+  }
+  postedit other PostToolUse 5
+  postedit claimed PostToolUseFailure 5
+  postedit claimed PostToolUse 6
+  postedit claimed PostToolUse 4
+  [ "$before" = "$(cat "$C")" ] && printf 'body of 5' | cmp - "$ST/released-bodies/5.md" &&
+    printf 'body of 6' | cmp - "$ST/released-bodies/6.md" || fail "ineligible edit changed a release"
+  postedit claimed PostToolUse 5
+  printf 'new\n' | cmp - "$ST/released-bodies/5.md" &&
+    jq -e --arg sum "$(sha256sum < "$ST/released-bodies/5.md" | cut -d' ' -f1)" '
+      .released["5"].sum == $sum and (.held | index(5) == null)' "$C" >/dev/null || fail "stale release after filed"
+}
+
+# A verified owner edit must stay pickable, but an outside or unknown editor must trigger another hold.
+t_pickowneredit() {
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P0)" NONE n5),$(out "$(issue 6 2000-01-01T00:00:00Z P2)" NONE n6),$(out "$(issue 7 2000-01-01T00:00:00Z P2)" NONE n7)"
+  readopen
+  ctl release 5 6 7 >/dev/null || fail "could not release the outside issues"
+  jq -c 'map(if .number == 5 then .body = "owner edit\n" | .editor = "O"
+    elif .number == 6 then .body = "outside edit" | .editor = "n9"
+    elif .number == 7 then .body = "unknown edit" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  fx_in 'locked pick "" "" "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(picks)" = "5 " ] && printf 'owner edit\n' | cmp - "$ST/released-bodies/5.md" \
+    && jq -e --arg sum "$(sha256sum < "$ST/released-bodies/5.md" | cut -d' ' -f1)" '
+      .held == [6,7] and .released["5"].sum == $sum and .released["5"].changed == null
+      and .released["6"].changed == "n9" and .released["7"].changed == "n7"' "$C" >/dev/null \
+    || fail "expected #5 picked with the owner edit and #6 and #7 held: $(cat "$C" "$T/$CASE/run.out")"
+}
 
 # The issues the loop picks one after another, as "<n> <n> ": a dry pick (the issue the loop's next turn picks, t_dry),
 # then a picked line for it in the records, as a card's first line, until no issue qualifies.

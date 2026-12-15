@@ -919,7 +919,9 @@ If the CLI still runs, Conveyor refuses the retry. Choose **Stop** to stop the C
 Click **Stop** beside the planner run or review round to end it. Both can run at the same time.
 You still pay for work already done. Only an admin can start, retry or stop a run.
 
-Check the project, plan, revision, action and cost on the page. **Cancel** or **Close** sends nothing.
+The confirmation dialog opens in the center of the screen and keeps your place on the page.
+Check the project, plan, revision, action and cost. To go back without sending the request,
+choose **Cancel** or **Close**, press **Escape** or click outside the dialog.
 Use **Confirm and run** for a paid run. The Board reads the
 plans again before it sends the request. If the revision changed, check the plan and try again.
 The build machine checks the revision on a retry or stop. A stop also names the run or round,
@@ -980,6 +982,12 @@ to replace the issue body with the decisions and draft.
 For a second opinion, click **Review with Another Model**. The review drawer slides over the **Plan** tab.
 Before the first review, a dashed box shows where the findings will appear.
 Choose a CLI, model and effort. Click **Run Optional Review**.
+The drawer stays open to show progress and findings. The start message clears when the Board sees that round
+or a later one for the same plan.
+Below the document title, you can see who is reviewing the plan, check the elapsed time or click **Stop review**.
+When the review ends, the document and the review button show how many findings are still open out of the total.
+**Stale** means you need a new review. If the review failed or stopped, the document shows the reason.
+Click **Open review** to see the findings or try again.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to highlight the tasks it quotes.
 
 **Dismiss** records a decline with the reason “Dismissed in Plan”. **Apply to Plan** records your acceptance.

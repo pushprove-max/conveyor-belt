@@ -902,7 +902,8 @@ setup runs again, it does not add a reporter that `test.fileCommand` already nam
 when the copy in your project is different. `conveyor.sh setup pack-commit` commits the reporters with the pack,
 because a card's worktree has only the files that are committed.
 
-A reporter does nothing outside a test run of Conveyor, so a test run that you start yourself does not change.
+If you run `test.fileCommand` yourself outside Conveyor, the node:test reporter prints one
+`TESTRUN skip` line per file with the counts of skipped and todo cases. The other reporters do nothing.
 A skipped or todo case gets no mark. node:test and Jest give the count of a test file when that
 file ends, and mark each case when it ends. So while a file runs, the number of done cases can be more than the count.
 
@@ -1985,9 +1986,14 @@ of your release and the sha256 of the issue's text at that time. Conveyor keeps 
 For your own issues,
 `released[<issue>]` is only the time.
 
-Before each pick, Conveyor compares the text of each such issue with the kept sum. If someone changed the text after
-your release and before the issue was picked, Conveyor holds the issue again, with the reason "Changed by @<login>
-after your yes: read it again to build it". `<login>` is the person who last edited the text. `released[<issue>]` then
+Before each pick, Conveyor compares the text of each such issue with the kept sum. If GitHub names you as the last
+editor of the new text, Conveyor keeps that text and its sum and leaves the issue in the queue. It checks the login
+against the repository owner and the pack's `owners` list, ignoring case. When the Foreman changes the text with
+`gh issue edit`, Conveyor checks the edit and saves the approved text as soon as the command succeeds.
+
+If someone else changed the text or GitHub cannot confirm who edited it, Conveyor holds the issue again, with the
+reason "Changed by @<login> after your yes: read it again to build it". If the editor is unknown, Conveyor shows
+the author's login or `ghost` if the author is unknown too. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
 new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card from
 the queue in that turn. A card that a card on the belt waits on can still start. A `run --only` that does not name

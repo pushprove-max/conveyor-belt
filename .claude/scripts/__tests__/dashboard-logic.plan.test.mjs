@@ -291,6 +291,13 @@ test('Review counts only open P0s in completed rounds and never reports zero for
   assert.equal(label([null]), 'Unreadable');
 });
 
+test('the document must count open findings of every severity and never report unread findings as clean', () => {
+  const round = { n: 2, state: 'done', findings: [
+    { severity: 'P2' }, { severity: 'P0', disposition: { state: 'decline' } }, { severity: 'P3' }] };
+  assert.equal(RV.summaryOf(round, 0, ''), 'Review round 2 done · 3 findings (2 open)');
+  assert.match(RV.summaryOf({ ...round, findings: [] }, 1, ''), /Unread findings: 1/);
+});
+
 test('equal saved names remain searchable as separate plans and blank names fall back to the brief', () => {
   const p = { id: 'bbbbbbbbbbbb', name: 'Queue filters', title: 'Remember' };
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa', issueNum: 42 }, { ...p, id: 'cccccccccccc', name: ' ' }];

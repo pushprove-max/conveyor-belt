@@ -136,7 +136,7 @@ case $2 in
       au=false; [[ $* != *'author { login }'* ]] || au=true
       issues | jq -c --argjson s "${s:-[]}" --argjson au "$au" 'map(.number) as $open | {data: {repository: {nameWithOwner: "o/r", issues: {nodes: map(.number as $n | {number, authorAssociation: (.authorAssociation // "OWNER")}
         + (if $au then {author: (if (.author | type) == "object" then .author else {login: (.author // "o")} end),
-            editor: (if (.editor | type) == "string" then {login: .editor} else null end)} else {} end) + {
+            body, editor: (if (.editor | type) == "string" then {login: .editor} else null end)} else {} end) + {
         parent: ([$s[] | select(.[1] == $n) | {number: .[0], repository: {nameWithOwner: "o/r"}}] | first),
         subIssues: {nodes: [$s[] | select(.[0] == $n) | {number: .[1], state: (if .[1] | IN($open[]) then "OPEN" else "CLOSED" end), repository: {nameWithOwner: "o/r"}}]}}),
         pageInfo: {hasNextPage: false, endCursor: null}}}}}' ;;

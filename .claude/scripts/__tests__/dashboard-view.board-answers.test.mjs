@@ -13,7 +13,7 @@ const DAY = 86400000;
 // newer snapshot of another mode, as a Pause answer is, so a pause made on the build machine showed as Running and the
 // bar offered Pause until the hold ran out.
 test('Board: a Hold answer gives way to a newer snapshot that says paused', async () => {
-  const w = v2({ query: '?tab=overview&view=board' }); next(w, full());
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, full());
   w.reply = record({ held: [76, 20] });
   act(bcard(w, 20), 'hold').click(); await settle(); await settle();
   const d = full(T0 + 60000), b = d.panels.board.data;
@@ -26,7 +26,7 @@ test('Board: a Hold answer gives way to a newer snapshot that says paused', asyn
 // turn held the card records' lock) shows no reason on the Board, or loses it to the snapshots that came while it was
 // out, so the owner thinks the belt is paused while it goes on picking.
 test('Board: a Pause the host did not save shows the host\'s reason', async () => {
-  const w = v2({ query: '?tab=overview&view=board' }); next(w, full());
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, full());
   const why = 'main did not finish in time; the change may or may not have been made';
   let answer;
   w.reply = { ok: false, status: 504, text: () => new Promise((r) => { answer = () => r(why); }) };
@@ -46,7 +46,7 @@ test('Board: after a switch away and back, a card held just now keeps its hold t
   b.queue[0].since = iso(T0 - 2 * DAY); b.held[0].since = iso(T0 - DAY);
   b.repos = ['sample', 'widgetshop'];
   b.others = { widgetshop: { ...clone(b), repo: 'widgetshop', repos: undefined, others: undefined } };
-  const w = v2({ query: '?tab=overview&view=board&project=sample&bsort=time' }); next(w, d);
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board&project=sample&bsort=time' }); next(w, d);
   w.reply = record({ held: [76, 20] });
   act(bcard(w, 20), 'hold').click(); await settle(); await settle();
   // #23 (held by a rule, with no time) sorts last.
@@ -61,7 +61,7 @@ test('Board: a Pause that times out after a project switch names its own project
   const d = two(), b = d.panels.board.data;
   b.repos = ['sample', 'widgetshop'];
   b.others = { widgetshop: { ...clone(b), repo: 'widgetshop', repos: undefined, others: undefined } };
-  const w = v2({ query: '?tab=overview&view=board&project=sample' }); next(w, d);
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board&project=sample' }); next(w, d);
   // The host's timeout answer (dashboard_server_handler.py: HTTP 504 with its reason) comes after the switch.
   const why = 'main did not finish in time; the change may or may not have been made';
   let answer;
@@ -79,7 +79,7 @@ test('Board: a change out for one project does not hold an action in another', a
   const d = two(), b = d.panels.board.data;
   b.repos = ['sample', 'widgetshop'];
   b.others = { widgetshop: { ...clone(b), repo: 'widgetshop', repos: undefined, others: undefined } };
-  const w = v2({ query: '?tab=overview&view=board&project=sample' }); next(w, d);
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board&project=sample' }); next(w, d);
   w.reply = new Promise(() => {});  // sample's Hold stays out for the whole case
   act(bcard(w, 20), 'hold').click(); await settle();
   showAt(w, 'widgetshop');

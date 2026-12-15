@@ -822,7 +822,13 @@
     if (said.has(rec.repo)) { const t = h('span', 'undo-line', said.get(rec.repo)); t.setAttribute('role', 'status'); go.append(t); }
     // The diff scan's warnings above the version and Release, which they never disable (parts/release-scan.js).
     const scan = window.DASH_APP.use('release-scan', { list }).scanPart(ctx, m.patternWarnings, rec);
-    card.append(head, steps, ...(scan ? [scan] : []), go);
+    card.append(head);
+    if (m.versionCommandMissing === true) {
+      card.append(ctx.text.fill(h('p', 'warn-note'),
+        'The release will tag the commit and write release notes. Your version files will stay unchanged. To update them, set `release.versionCommand` in `.conveyor/project.json`.',
+        null, new Set(), 'why'));
+    }
+    card.append(steps, ...(scan ? [scan] : []), go);
     // The question shows while it is of the version in the field and the button pressed can still run: no run under
     // way, and Release waiting for nothing.
     const a = asking.get(rec.repo);

@@ -195,6 +195,13 @@
   }
   const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
   const WORD = { stop: 'stopped', file: 'filed', step: 'sent', 'update-issue': 'updated' };
+  function tagReview(note, a) {
+    if (a.act !== 'review') return;
+    const started = /^conveyor: plan (\S+): review round ([1-9]\d*) started$/.exec(note.text);
+    if (!started || started[1] !== a.id) return;
+    const round = Number(started[2]);
+    if (Number.isSafeInteger(round)) note.forRound = { id: a.id, round };
+  }
   function send(repo, a) {
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
@@ -221,7 +228,10 @@
           followTaken(repo, dr, a, j);
           dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
             forRun: { id: j.plan, run: j.run } };
-        } else tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
+        } else {
+          tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
+          tagReview(dr.note, a);
+        }
       }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
       .finally(async () => {
         dr.filingPending = false;
@@ -415,7 +425,7 @@
     if (!x || !x.d || !x.D.custom(x.st, x.d, s)) return;
     if (!was) { x.dr.armed = null; x.dr.note = null; paint(); } else edited();
   }
-  // Action act with body, armed inline with label on the planRev of the plan in view; more: other keys of the action.
+  // Action act with body, armed with label on the planRev of the plan in view; more: other keys of the action.
   function armNewest(act, body, label, more = {}) {
     const r = readOf(view.repo), p = planOf(view.repo);
     if (!p) return;
@@ -554,7 +564,7 @@
       role: roleOf('reviewer'), review: (body) => send(api.repo, { act: 'review', id: api.plan.id, body }) }));
     return drawer;
   }
-  function work(h, ctx, plan, r) {
+  function work(h, ctx, plan, r, stop) {
     const dr = draftOf(view.repo), right = h('div', 'onboard-work');
     if (!plan) {
       right.append(bar(h, ctx, dr));
@@ -565,7 +575,7 @@
     if (dr.sections[plan.id] === 'document') {
       const { repo } = view;
       const api = { plan, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
-      const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible,
+      const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible, stop,
         review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
         update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
         resolve: (body, label) => armOn('file', plan, label, body),
@@ -597,10 +607,15 @@
     if (inFlight(plan)) window.PLAN_LIST.lockRun(right);
     return right;
   }
-  function dropStaleArm(dr, r) {
+  function dropStaleNote(dr, r) {
     const launch = dr.note?.forRun;
     const p = launch && CT().planInView(r.list, launch.id);
     if (p && p.state !== 'running' && (Number.isInteger(p.run) ? p.run : 0) >= launch.run) dr.note = null;
+    const review = dr.note?.forRound;
+    if (review && window.PLAN_REVIEW.roundOf(CT().planInView(r.list, review.id)).round?.n >= review.round) dr.note = null;
+  }
+  function dropStaleArm(dr, r) {
+    dropStaleNote(dr, r);
     // A drop says why before the bar's answer, never in its place: that answer (a preflight's refusal, say) may show
     // nowhere else on the page.
     const drop = (text) => { dr.note = dr.note ? { ...dr.note, text: `${text} ${dr.note.text}` } : { word: 'not armed', tone: 'warn', text }; dr.armed = null; };
@@ -644,7 +659,7 @@
       if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
       canvas.append(form, window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
-      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r));
+      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r, stop));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;
@@ -669,9 +684,10 @@
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
     const left = same && previous.scrollLeft;
     el.replaceChildren(studio);
-    const drawer = studio.querySelector('.plan-review-drawer');
-    if (drawer?.showModal) drawer.showModal();
-    else if (drawer) drawer.open = true;
+    for (const dialog of studio.querySelectorAll('.plan-review-drawer, dialog.plan-confirm')) {
+      if (dialog.showModal) dialog.showModal();
+      else dialog.open = true;
+    }
     restoreIssues();
     if (same) comparison.scrollLeft = left;
     restoreFocus(ctx, was, caret);

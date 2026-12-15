@@ -194,6 +194,41 @@
     if (severity === 'P2') badge.classList.add('is-warn');
     return badge;
   }
+  function summaryOf(round, left, stale) {
+    const parts = [`Review round ${round.n} ${round.state}`];
+    if (round.state === 'done') {
+      const total = round.findings.length, open = round.findings.filter((f) => !dispOf(f)).length;
+      parts.push(left ? 'Unread findings: ' + left : `${total} finding${total === 1 ? '' : 's'} (${open} open)`);
+      if (stale) parts.push('Stale');
+    }
+    return parts.join(' · ');
+  }
+  function statusEl(h, ctx, api, button) {
+    const { plan, dr } = api, { round, bad, left } = roundOf(plan);
+    if (!round) return bad ? ctx.chip(bad, 'bad') : null;
+    const stale = staleOf(round, window.PLAN_DEC.stateOf(dr, plan.id).stale, plan.saved);
+    const summary = summaryOf(round, left, stale);
+    button.append(' · ' + summary);
+    const row = h('div', 'plan-bar-row plan-review-status');
+    const warn = round.state === 'done' && (stale || left);
+    row.append(ctx.chip(summary, warn ? 'warn' : ROUND_TONE[round.state]));
+    const seats = round.seats.filter((s) => s.role === 'reviewer').map((s) => s.cli + ' · ' + s.model);
+    if (seats.length) row.append(ctx.text.fill(h('span', 'board-from'), [...new Set(seats)].join(', '), '', new Set(), 'why'));
+    if (round.reason) row.append(ctx.text.fill(h('span', 'why-block'), round.reason, '', new Set(), 'why'));
+    if (round.state === 'running') {
+      const live = plan.live;
+      if (live?.kind === 'review' && live.run === round.n && ctx.parse(live.startedAt) !== null) {
+        const time = h('time');
+        time.id = 'plan-review-elapsed';
+        time.dateTime = live.startedAt;
+        row.append(time);
+        window.PLAN_ACTIONS.tick(row, ctx);
+      }
+      const stop = window.CT_SHELL.planStops(plan).find((s) => s.body.round === round.n);
+      if (stop) row.append(api.button(h, stop.word, 'btn btn-sm', 'plan-review-stop', dr.busy, () => api.stop(plan, stop)));
+    } else row.append(api.button(h, 'Open review', 'btn btn-sm', 'plan-review-open', false, api.review));
+    return row;
+  }
   function resultsEl(h, ctx, api, fill) {
     const { plan, dr } = api;
     const results = h('div');
@@ -243,5 +278,5 @@
     return results;
   }
   window.PLAN_REVIEW = { capOf, roundOf, dispOf, decideOf, staleOf, linksOf, liveNames, blockers, evidence,
-    reviewerOf, tasksOf, draftWhy, reviewWhy, draftAction, el };
+    reviewerOf, tasksOf, draftWhy, reviewWhy, draftAction, summaryOf, statusEl, el };
 })();

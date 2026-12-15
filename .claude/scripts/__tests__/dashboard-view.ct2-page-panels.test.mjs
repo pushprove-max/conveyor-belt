@@ -233,13 +233,18 @@ test('v2 page: a test file run with CONVEYOR_TEST_LINES succeeds and writes the 
     const file = path.join(dir, 'one.test.mjs'), at = (f) => JSON.stringify(new URL(f, import.meta.url).href);
     fs.writeFileSync(file, `import assert from 'node:assert/strict';\nimport { cases } from ${at('./dashboard-view.helpers.mjs')};\n`
       + `import { v2 } from ${at('./dashboard-view.ct2-helpers.mjs')};\n`
-      + "const test = cases(import.meta.url);\ntest('the page opens', () => assert.ok(v2().document.body));\n");
+      + "const test = cases(import.meta.url);\ntest('the page opens', () => assert.ok(v2({ list: ['board'] }).document.body));\n");
     const env = { ...process.env, CONVEYOR_TEST_LINES: dir };
     delete env.NODE_TEST_CONTEXT;
     execFileSync(process.execPath, ['--test', file], { env, stdio: 'pipe' });
     const wrote = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
     assert.equal(wrote.length, 1, 'the one worker that ran the case wrote its record');
     const rec = JSON.parse(fs.readFileSync(path.join(dir, wrote[0]), 'utf8')), app = rec['app.js'];
+    // Narrowing must keep coverage for the loaded panel and shell without listing unused panels.
+    assert.ok(rec['panels/board.js']?.lines.length > 0);
+    assert.equal(rec['panels/needs.js'], undefined);
+    assert.ok(rec['head.js']?.lines.length > 0);
+    assert.equal(rec['parts/ct-shell.js'], null, 'v2 runs the shell inside the combined page script');
     const code = read('app.js').split('\n').filter((l) => /\S/.test(l)).length;
     assert.ok(app && app.lines.length > 0 && app.lines.length < code, 'app.js: some of its lines ran, not all of them');
     assert.ok(app.gaps.length > 0 && app.lines.every((n, i) => Number.isInteger(n) && n >= 1 && (i === 0 || n > app.lines[i - 1])), 'its lines are line numbers in order');

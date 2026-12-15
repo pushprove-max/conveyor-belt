@@ -37,9 +37,9 @@
 # its own runs it in its default mode.
 # CONVEYOR_SUITE_AT_ONCE (release-prep's: the control record's suiteAtOnce) is the most files parallel mode runs at
 # once, 2 when unset, and at most the pool's slots. Serial mode runs one at a time whatever it is.
-# In parallel mode it starts its files longest first, by CONVEYOR_SUITE_RECORD (release-prep's suite record,
-# suiteruns.jsonl: suiterec() of conveyor/lib/testlist.sh): each file's `sec` in the newest run of the record (its
-# last line that is a run), not in older runs. Files that run did not time start before every timed file, as their time is not known;
+# In parallel mode it starts its files longest first, by CONVEYOR_SUITE_RECORD (suiteruns.jsonl, suiterec() of
+# conveyor/lib/testlist.sh). Use each file's last five passes in whole full or release runs that did not yield:
+# their median from three samples on, else the newest time. Files with no time start before every timed file;
 # ties keep the suite's order, and so does every file when the record cannot be read. Serial mode keeps the suite's order.
 # List mode (the pack's test.command is this script): with CONVEYOR_TEST_LIST set, it runs no test. It writes to that
 # file the test files the change (the files git shows against HEAD, and new files) selects, one a line, and exits 0:
@@ -179,6 +179,12 @@ nodecases() { # <node test file>
 echo "TESTRUN cases=$((engine + other))"
 echo "TESTRUN files=${#files[@]}"
 runlog "TESTRUN cases=$((engine + other))" "TESTRUN files=${#files[@]}"
+# The Board pool's runAlone starts node in a child process, so give it the same reporters as runone.
+nodereport() {
+  [[ ${NODE_OPTIONS:-} == *node-test.mjs* ]] && return
+  [[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || NODE_OPTIONS+=" --test-reporter=spec --test-reporter-destination=stdout"
+  export NODE_OPTIONS="$NODE_OPTIONS --test-reporter=\"$PWD/conveyor/tools/reporters/node-test.mjs\" --test-reporter-destination=stdout"
+}
 # One test file run: its output, then its `TESTRUN sec` and `-- ok|FAIL` lines; exit 1 when it failed. <n> names its
 # scratch files in $tmp. Its TMPDIR is a folder of its own there, removed when it ends (share_run); a run stopped first
 # (its timeout) removes it with $tmp. It does not start while share_noroom says why (the reason is its output) and no
@@ -199,7 +205,11 @@ notstarted() { [ "$2" = "$SHARE_NOSTART" ] || [ -s "$1.noroom" ]; }
 runone() { # <test file> <n>
   local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef ct='' x ns=''
   case $t in
-    *.mjs) mapfile -t c < <(nodecases "$t"); c=(node --max-old-space-size=4096 --test "${c[@]}" "$t") ;;
+    *.mjs)
+      # The suite counts one mark per Node file. Keep the reporter's per-case marks off.
+      local NODE_OPTIONS=${NODE_OPTIONS:-} CONVEYOR_TEST_LOG=''
+      nodereport
+      mapfile -t c < <(nodecases "$t"); c=(node --max-old-space-size=4096 --test "${c[@]}" "$t") ;;
     *.py) c=(python3 "$t") ;;
     conveyor/conveyor.test.sh) c=(bash "$t"); [ ${#again[@]} = 0 ] || c=(env "CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${again[*]}")" bash "$t") ;;
     *) c=(bash "$t") ;;
@@ -220,7 +230,9 @@ runone() { # <test file> <n>
     # The awk ignores a TERM (the run's stop) and ends with its input, so what the file prints on that TERM is kept.
     ef=2; [ -z "$OUTKB" ] || ef=1
     { [ -z "$ct" ] || export CONVEYOR_TEST_TIMES=$ct; share_run "test-full: $t" "$tmp/$2.tmp" "${c[@]}"; } < /dev/null 2>&"$ef" \
-      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; trap '' TERM; awk '!/^(TESTRUN (cases|files)=|TESTRUN sec\t|-- (ok|FAIL|notrun) )/ { print; fflush() }'; }
+      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; trap '' TERM; awk -v f="$t" '
+          /^TESTRUN skip\t/ && !index($0, "TESTRUN skip\t" f "\t") { next }
+          !/^(TESTRUN (cases|files)=|TESTRUN sec\t|-- (ok|FAIL|notrun) )/ { print; fflush() }'; }
     st=${PIPESTATUS[0]} a=${PIPESTATUS[1]}; e=${EPOCHREALTIME/,/.}; times >> "$tt"
     ! notstarted "$tmp/$2.tmp" "$st" || ns=1
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
@@ -241,13 +253,16 @@ runone() { # <test file> <n>
 # not take as a case file runs alone, as before, and its own run refuses it.
 PFRT='conveyor/conveyor.test.sh --per-file-report' PFR=()
 # ownlines <res> <file>...: a run of those files' output (stdin), less its `TESTRUN cases=|files=` lines and the
-# `TESTRUN sec` and `-- ok|FAIL` lines of any other file (one a file of the run started itself); each `-- ok|FAIL` line
+# `TESTRUN sec`, `TESTRUN skip` and `-- ok|FAIL` lines of any other file (one a file of the run started itself); each `-- ok|FAIL` line
 # it keeps also goes to the file <res> ('': none). It runs at a pipe's end (a subshell of its own) and ignores a TERM
 # (the run's stop), as runone's filter does: it ends with its input, so what the files print on that TERM is kept.
 ownlines() {
   local o=$1; shift
   trap '' TERM
   awk -v fs=" $* " -v o="$o" '/^TESTRUN (cases|files)=/ { next }
+    /^== / && current == "" && index(fs, " " substr($0, 4) " ") { current = substr($0, 4) }
+    /^TESTRUN skip\t/ && (current == "" || !index($0, "TESTRUN skip\t" current "\t")) { next }
+    $0 == "-- ok " current || $0 == "-- FAIL " current || index($0, "conveyor: " current " timed out:") == 1 { current = "" }
     /^TESTRUN sec\t/ { split($0, x, "\t"); if (!index(fs, " " x[2] " ")) next }
     /^-- (ok|FAIL) / { f = $0; sub(/^-- [^ ]* /, "", f); if (!index(fs, " " f " ")) next; if (o != "") { print > o; fflush(o) } }
     { print; fflush() }'
@@ -310,6 +325,7 @@ poolgo() { # <file>...: the pool's files through fileeach(), in share_run's subs
   # shellcheck source=conveyor/lib/fileeach.sh
   . conveyor/lib/fileeach.sh || exit 1
   unset CONVEYOR_TEST_LOG CONVEYOR_TEST_FAILFAST
+  [ -z "$BOARD" ] || nodereport
   if [ "$MODE" = parallel ] && [ -z "$BOARD" ]; then export CONVEYOR_TEST_SLOTS=$SLOTS; else unset CONVEYOR_TEST_SLOTS; fi
   # Each file's own time limit, its `# timeout:` line times the load factor, by the engine's programs for it
   # (FILELIMIT, LOADSCALE: conveyor/lib/testrun.sh), as a card's run of the file has it. With no such file (a scratch
@@ -400,9 +416,15 @@ OUTKB=$LIMKB
 declare -A job=()
 # Longest first (above): an order the record cannot give (no jq, or a count that is not the files') keeps the suite's.
 # jq's sort is stable, so ties keep the suite's order.
-if [ ${#files[@]} -gt 0 ] && o=$(printf '%s\n' "${files[@]}" | jq -rRn --slurpfile r <(jq -cR 'fromjson? | objects | .files | objects' "$RECORD" 2>/dev/null) '
-    ($r[-1] // {} | with_entries(select(.value | objects | .sec | numbers) | .value |= .sec)) as $t
-    | [inputs] | sort_by(if $t[.] == null then [0, 0] else [1, -$t[.]] end) | .[]') \
+if [ ${#files[@]} -gt 0 ] && [ -r "$RECORD" ] && o=$(jq -rRn -L "${BASH_SOURCE[0]%/*}/../conveyor/jq" \
+    --rawfile list <(printf '%s\n' "${files[@]}") '
+    include "metrics";
+    reduce (inputs | fromjson? | objects | select((.how == "full" or .how == "release")
+      and (.wall | type == "number") and (.yieldSec == null or .yieldSec == 0))
+      | .files | objects | to_entries[] | select(.value | objects | .result == "ok" and (.sec | type == "number"))) as $f
+      ({}; .[$f.key] |= (. + [$f.value.sec] | .[-5:]))
+    | map_values(if length >= 3 then med else .[-1] end) as $t
+    | $list | split("\n")[:-1] | sort_by(if $t[.] == null then [0, 0] else [1, -$t[.]] end) | .[]' "$RECORD") \
   && [ "$(grep -c '' <<<"$o")" = ${#files[@]} ]; then
   mapfile -t files <<<"$o"
 fi

@@ -10,6 +10,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -275,6 +276,21 @@ def withwarnings(rl, su):
     return {**rl, "patternWarnings": w}
 
 
+def version_command_missing(f, head):
+    try:
+        if f.get("release.versionCommand"):
+            return False
+    except PackError as e:
+        print(f"release.versionCommand not checked: {e}", file=sys.stderr)
+        return False
+    manifests = [".claude-plugin/marketplace.json", ".claude-plugin/plugin.json"]
+    files = git(f, "ls-tree", "--name-only", head, "--", *manifests)
+    if files is None:
+        print("release.versionCommand not checked: could not list the tracked plugin files", file=sys.stderr)
+        return False
+    return files.splitlines() != manifests
+
+
 def drafts(f, c):
     d = os.path.join(f.st, "release")
     ds = []
@@ -282,7 +298,7 @@ def drafts(f, c):
         v = os.path.basename(p)[:-3]
         if SEMVER.fullmatch(v) and re.search(r"\S", readtext(p) or ""):
             ds.append(v)
-    return {**c, "drafts": ds}
+    return {**c, "drafts": ds, "versionCommandMissing": version_command_missing(f, c["head"])}
 
 
 def _crctable():

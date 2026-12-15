@@ -348,19 +348,22 @@ test('A lost reply keeps retry disabled until the Board reads whether the turn s
   assert.ok($(w, `#plan-stop-${PLAN.id}`));
 });
 
-test('Cancel and Close restore focus without buying a retry', async () => {
+test('retry opens a dialog instead of an off-screen section and dismissal restores focus without buying a retry', async () => {
   const w = await page('?tab=plan', { sample: [FAILED] });
-  for (const label of ['Cancel', 'Close']) {
+  for (const label of ['Cancel', 'Close', 'Escape', 'backdrop']) {
     const id = `#plan-rerun-${PLAN.id}`, retry = $(w, id);
     assert.equal(retry.textContent, 'Retry last turn');
     retry.focus();
     retry.click();
-    const dialog = $(w, 'section.plan-confirm');
+    const dialog = $(w, 'dialog.plan-confirm');
+    assert.ok(dialog?.open);
     assert.equal(w.document.activeElement, $(w, '#plan-confirm'));
     assert.match(dialog.textContent, /sample.*0123456789ab at rev 1.*Final cost unknown.*\$0\.12.*\$5\.00/);
-    [...dialog.querySelectorAll('button')].find((b) => b.textContent === label).click();
+    if (label === 'Escape') dialog.dispatchEvent(new w.Event('cancel', { cancelable: true }));
+    else if (label === 'backdrop') dialog.dispatchEvent(new w.MouseEvent('click', { clientX: 10 }));
+    else [...dialog.querySelectorAll('button')].find((b) => b.textContent === label).click();
     assert.equal(w.document.activeElement, $(w, id));
-    assert.ok(!$(w, 'section.plan-confirm'));
+    assert.ok(!$(w, '.plan-confirm'));
   }
   assert.deepEqual(w.planPosts, []);
 });

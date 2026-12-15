@@ -587,7 +587,9 @@ card with its entries as its scope, and marks each entry with its card. The Boar
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
 list, also while the control record's rule `rules.docsweeps` is off. That rule (`control rules docsweeps=on|off`,
 off at first and in a record with no such key) decides if the loop files a docs sweep card for each area with open
-entries and no open sweep card, at most one for each area in 24 hours. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card. An entry of a card given back with `retry` waits until the next card of its issue lands or closes, also before that card is picked. A batch card shut before
+entries and no open sweep card, at most one for each area in 24 hours. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card.
+After `retry`, a review entry waits for the next card to land or close. If the issue closes on GitHub before
+Conveyor picks it again, the entry is ready for a batch as soon as Conveyor can read the issue list. A batch card shut before
 it lands gives its entries back, and `retry` of it takes them again, or is refused when another batch card holds them.
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
 `conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to
@@ -1219,6 +1221,9 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   A line written before these fields has none of them, and these readings leave it out.
 - `pipeline`: `activeCards` and `cardCap` come from the loop's newest sample in the range. `testSlots` is
   `{active, max}` of the test-slot pool now. `slotWaitSec` is the median wait of the test runs for a test slot.
+  `slotWaitCount` counts all recorded waits, including zero. `slotWaitPosCount` counts waits above zero.
+  `slotWaitP95Sec` and `slotWaitP99Sec` give the 95th and 99th percentiles by nearest rank. `slotWaitMaxSec` gives
+  the longest wait. These times are in seconds to one decimal place. A range with no waits has none of these fields.
   `testFileSec` is the mean time of each test file that a test run of the range timed. A file that a card kept as
   passed from a run before the range is not in it. `hookMs` is the median run time of the
   hooks, from the hooks' fire log in `~/.claude/hook-fire-log` (or the file that `CONVEYOR_HOOK_FIRE_LOG` names).
@@ -1228,6 +1233,11 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   no API time from any try is all `aiWait`), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
   worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the test runs' wait
   for a slot, and the other waits that a step line names, less the judge's).
+- `pressure.memory` appears when the host has used at least 90% of RAM and at least 0.25 GB of swap
+  for 10 minutes (`level` is `warning`) or an hour (`critical`). Conveyor checks the raw samples even before
+  the range starts. A gap over 180 seconds breaks the run. The latest sample must be at most 5 minutes old.
+  `since` gives the start in seconds since 1970 (UTC). `durationSec` and `samples` give the span and count of
+  the samples. `ramPct` and `swapGB` give the latest readings. This report does not change which cards run.
 - `trend` rolls up the samples of `perf.jsonl` in the range. `stepSec` is the length of a step: 1 minute for `5m`
   and `1h`, 15 minutes for `24h` and 1 hour for `7d`. `points` has one entry for each step with samples, the oldest
   first: `t` (the start of the step), `n` (its samples), and the mean of each reading of the samples. `thr` is true
@@ -1271,9 +1281,9 @@ While a card's tests run, the card shows how many test cases have run. A test co
 prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it ends with an empty file in
 `cases/ok/` or `cases/failed/` of its test log folder (`CONVEYOR_TEST_LOG`). The reporters in `tools/reporters/` do
 this for node:test (`node-test.mjs`), pytest (`conveyor_pytest.py`), Vitest (`vitest.mjs`) and Jest (`jest.cjs`).
-Each prints the count once for each test file (node:test and Jest when the file ends), names each mark by the sha1 of
-`<test file><TAB><case full name>`, writes no mark for a skipped or todo case, and does nothing when
-`CONVEYOR_TEST_LOG` is not set. `conveyor.sh setup` copies the reporter of each runner it finds to
+Each names each mark by the sha1 of `<test file><TAB><case full name>` and writes no mark for a skipped or todo
+case. Without `CONVEYOR_TEST_LOG`, only node:test prints a line, the file's `TESTRUN skip` counts.
+`conveyor.sh setup` copies the reporter of each runner it finds to
 `.conveyor/reporters/` and adds it to the pack's `test.fileCommand`, the command that a card runs its test files with.
 `docs/configuration.md`, Test progress, gives the setting for each runner and tells how to take a reporter out.
 
@@ -1838,6 +1848,12 @@ Conveyor resumes, after it was cut off or after your answer to its question, kee
 Conveyor records the clock seconds and the CPU seconds of each test file it runs, and the Board's Tests page shows
 them. No test file has a CPU budget. On a busy machine (a load of 8 to 90) a file's clock time measures the load, not
 the file. Its CPU seconds (user plus system, of the file's process tree) stay the same however busy the machine is.
+
+For each file, the node:test reporter prints `TESTRUN skip<TAB><file><TAB><skipped><TAB><todo>` once.
+The Board pool reports two zeros for a file it runs on its threads. For a file it runs alone, it passes on
+the reporter's line. The result line stays `-- ok <file>` or `-- FAIL <file>`. In `suiteruns.jsonl`, each
+whole-suite run keeps the two counts as `skipped` and `todo` under `files` for that file. Both are null
+if the runner gave no line. The run omits cached results.
 
 A runner times each test file it runs, from its start to its end, and measures its CPU seconds, and says so in its
 log as the file ends: `TESTRUN sec<TAB><file><TAB><seconds><TAB><CPU seconds>` (the last line of a file counts; a

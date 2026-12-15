@@ -364,7 +364,8 @@ pickrel() { # <the open issues json, as the pick was given them>
 }
 # The hold after an edit. An open issue not the owner's that the owner released (its released entry {at, sum}:
 # relsums(), lib/control.sh), that the record does not hold, and whose body's sha256 is no longer that sum, is held
-# again before it is picked: a card builds from the issue's text, and the owner said yes to the text as it was. It joins
+# again before it is picked, unless the verified editor is the owner. An owner edit replaces the approved sum and
+# rehold() keeps the new text. Otherwise the issue joins
 # held, and its entry gets changed: the login of who last edited the body (editor, openissues() in lib/issues.sh; else
 # its author), which the Board names ("Changed by @<login> after your yes"). One picked since that release (a picked
 # line of it, in the card records or the retried lines, dated at or after it) is left as it is, so a card on the belt
@@ -374,18 +375,37 @@ edited() { # <control record> <open issues json>
   local x n s ch='' cards old
   # No release keeps a sum: no jq for it (#1542).
   [[ $1 == *'"sum":"'* ]] || { printf '%s\n' "$1"; return 0; }
-  x=$(jq -c --argjson c "$1" '[.[] | ($c.released[.number | tostring] // null) as $r
+  x=$(jq -c --argjson c "$1" --argjson ow "${PACKOWNERS:-[]}" '[.[] | ($c.released[.number | tostring] // null) as $r
       | select(($r | type) == "object" and $r.changed == null and (.number | IN($c.held[]) | not))
-      | {n: .number, sum: $r.sum, at: $r.at, by: (.editor // .author.login? // "ghost"), body: (.body // "")}]' <<<"$2") || return 1
+      | (.editor // "" | ascii_downcase) as $editor
+      | {n: .number, sum: $r.sum, at: $r.at, by: (.editor // .author.login? // "ghost"), body: (.body // ""),
+         owner: ($editor != "" and any((.repoOwner, $ow[]) | strings; ascii_downcase == $editor))}]' <<<"$2") || return 1
   for n in $(jq -r '.[].n' <<<"$x"); do
     s=$(jq -j --argjson n "$n" '.[] | select(.n == $n) | .body' <<<"$x" | p_sha256) && [ -n "$s" ] || return 1
-    [ "$s" = "$(jq -r --argjson n "$n" '.[] | select(.n == $n) | .sum' <<<"$x")" ] || ch+=",$n"
+    [ "$s" = "$(jq -r --argjson n "$n" '.[] | select(.n == $n) | .sum' <<<"$x")" ] || ch+=",\"$n\":\"$s\""
   done
   [ -n "$ch" ] || { printf '%s\n' "$1"; return 0; }
   cards=$(recs) && old=$(olds) || return 1
-  jq -c --argjson x "$x" --argjson ch "[${ch#,}]" --slurpfile cards <(printf '%s\n%s' "$cards" "$old" | jq -cR 'fromjson? | objects | select(.step == "picked")') \
-    '[$x[] | select(.n | IN($ch[])) | . as $e | select(any($cards[]; .issue == $e.n and (.time // "") >= $e.at) | not)] as $h
-    | .held = (.held + [$h[].n] | unique) | reduce $h[] as $e (.; .released[$e.n | tostring].changed = $e.by)' <<<"$1"
+  jq -c --argjson c "$1" --argjson ch "{${ch#,}}" --slurpfile cards <(printf '%s\n%s' "$cards" "$old" | jq -cR 'fromjson? | objects | select(.step == "picked")') \
+    '[.[] | select($ch[.n | tostring]) | . as $e | select(any($cards[]; .issue == $e.n and (.time // "") >= $e.at) | not)] as $h
+    | reduce $h[] as $e ($c; ($e.n | tostring) as $k
+        | if $e.owner then .released[$k].sum = $ch[$k]
+          else .held += [$e.n] | .released[$k].changed = $e.by end)
+    | .held |= unique' <<<"$x"
+}
+saveedits() { # <issues json> <old control> <new control>
+  local c=$2 new=$3 refreshed n f
+  if [ "$c" != "$new" ]; then
+    refreshed=$(jq -r --argjson c "$c" '.released | to_entries[] | select(.value | type == "object")
+      | select(.value.sum != $c.released[.key].sum) | .key' <<<"$new") || return 1
+    for n in $refreshed; do
+      f=$RELBODIES/$n
+      # The saved history position and any pending read refer to the old body.
+      jq -ej --argjson n "$n" '.[] | select(.number == $n) | .body' <<<"$1" > "$f.md.new" &&
+        rm -f "$f.rev" "$f.revtext" "$f.rev.pick" && mv -f "$f.md.new" "$f.md" || return 1
+    done
+  fi
+  ctlput "$c" "$new"
 }
 # The pick's hold after an edit (edited()), saved; the places of kept texts with none read again (relrevs(), lib/relfix.sh); then the kept bodies (RELBODIES) removed of issues no longer open
 # whose released entry has no sum now (a hold took it out) and that no open card builds (a card with no landed, closed
@@ -394,7 +414,9 @@ edited() { # <control record> <open issues json>
 # as its parts read it: sliceget()): relbody() refuses its text while the body is kept with no sum, and reads an edit as approved once it is gone.
 rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan read, and reads none]
   local c new f n o r
-  { c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1; } && relrevs "$1" "$new" "${2:-}"
+  c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] || return 1
+  saveedits "$1" "$c" "$new" || return 1
+  relrevs "$1" "$new" "${2:-}"
   for f in "$RELBODIES"/*.md; do
     [ -e "$f" ] || continue
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
