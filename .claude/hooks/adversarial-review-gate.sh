@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# PreToolUse(Bash) hook: BLOCK a local deploy.sh run whose outgoing RUNTIME-code
+# PreToolUse(Bash) hook: BLOCK a configured deploy run whose outgoing RUNTIME-code
 # changes lack a recorded CONVERGED adversarial review.
 #
 # PUSHES ARE ENFORCED IN .githooks/pre-push, not here. A PreToolUse hook can
@@ -9,7 +9,7 @@
 # NAMED one and said nothing about the refs a push actually ships. pre-push
 # receives the real <local sha>/<remote sha> pairs and calls this script's
 # --hash-range / --tier-range to reuse ONE definition of the runtime diff.
-# deploy.sh has no such hook, so its entry point stays gated here.
+# The local deploy script has no such hook.
 #
 # Protocol this enforces (the owner's directive, reviewer set narrowed
 # since): every phase/sprint that ships runtime code must pass adversarial
@@ -17,8 +17,7 @@
 # (read-only, findings validated vs source), every confirmed finding fixed,
 # repeating until a round surfaces nothing new (CONVERGED: GO). Whether a diff
 # needs a marker at all is its CHANGE CLASS (see diff_class): scripts, tools,
-# web/e2e and tests carry no marker; every other class needs one. Pushes auto-deploy via Deploy-to-Dev, so the push IS the deploy
-# boundary; record-keeping pushes (docs/todo/plans) flow freely.
+# web/e2e and tests carry no marker. Every other class needs one.
 #
 # The marker is .claude/review-convergence.json, written by .githooks/pre-push
 # for the diff a push carries. It binds to a sha256 of the outgoing runtime
@@ -40,7 +39,6 @@
 # older question -- how many review rounds -- and its callers capture one word,
 # so class never joins that output; it gets its own mode and its own
 # `class=<name>` line in the block message below.
-# Retire when: deploy.sh cannot run from an agent shell and pre-push is the sole caller
 
 # Everything is runtime unless excluded: docs, plans/records, harness config,
 # and markdown. New directories are gated by default (exclusion > allowlist).
@@ -69,20 +67,6 @@ LOW_TIER_PATTERN='^web/src/.*\.css$|(^|/)__tests__/|\.test\.tsx?$|\.spec\.tsx?$|
 # name filter elsewhere -- a name filter alone exempted most drift guards.
 GUARD_CLASS_PATTERN='^shared/.*__tests__/|^src/config/__tests__/|conformance|guard|parity|coverage'
 
-# RISKY paths: the one list. A diff touching any of these gets the most
-# expensive review the loop has, so the list is deliberately blunt -- money,
-# auth and tenant isolation, and the verification pipeline. Concurrency is the
-# fourth entry and is not a path at all: any file that runs a DynamoDB
-# transaction is risky wherever it lives (see transact_files).
-RISKY_PATHSPEC=(--
-  'src/services/billing*' 'src/services/credit*' 'src/services/stripe*'
-  'src/middleware/api-rate-limit.ts'
-  'src/repositories/usage-repository.ts' 'src/repositories/counter-repository.ts'
-  'src/middleware/tenant*' 'src/routes/auth/**' 'src/utils/group-access.ts'
-  'src/services/tenant-purge/**'
-  'src/services/verification/**' 'src/routes/public-guest/**' 'shared/verification-*'
-)
-
 # GATE/CI paths: executable policy. A wrong gate blocks every ship or lets a
 # runtime diff through, so this class keeps one reviewer even though tooling
 # lost its own. .claude/hooks is here although RUNTIME_PATHSPEC excludes
@@ -94,10 +78,6 @@ RISKY_PATHSPEC=(--
 # and a worktree main is not allowed to open. The hooks themselves stay in, so a
 # guard rewritten after its review still invalidates the marker.
 GATE_CI_PATHSPEC=(-- .githooks .claude/hooks ':(exclude).claude/hooks/__tests__/**' .github/workflows)
-REPOSITORY_SOURCE_PATHSPEC=(-- src/repositories
-  ':(exclude)src/repositories/**/__tests__/**'
-  ':(exclude)src/repositories/**/*.test.*'
-  ':(exclude)src/repositories/**/*.spec.*')
 
 # TOOLING paths: scripts, tools and tests.
 # These have no runtime hash to attest, so a
@@ -108,7 +88,36 @@ REPOSITORY_SOURCE_PATHSPEC=(-- src/repositories
 # web/e2e is here because it never ships: it is outside web/src and the app
 # bundle, and runs only from a developer shell against dev.
 TOOLING_PATTERN='^scripts/|^tools/|^web/e2e/|(^|/)__tests__/|\.test\.tsx?$|\.spec\.tsx?$'
-MARKER="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}/.claude/review-convergence.json"
+ROOT=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
+MARKER="$ROOT/.claude/review-convergence.json"
+PACK="${ROOT:-.}/.conveyor/project.json"
+CONTRACT=()
+if [ -e "$PACK" ]; then
+  fields=$(jq -rs --slurpfile schema "${BASH_SOURCE[0]%/*}/../../conveyor/schema/pack.schema.json" '
+    def field: type == "string" and length > 0 and (test("[\\x00\\r\\n]") | not);
+    if length != 1 or (.[0] | type != "object") then error("expected one project object")
+    else .[0] | if has("guards") then .guards else {} end
+    | if type != "object" then error("expected guards object")
+      elif has("contract") then .contract
+      | $schema[0].properties.guards.properties.contract as $spec
+      | if keys == ($spec.required | sort) and (.deployScript | field and test($spec.properties.deployScript.pattern))
+          and (.contentPattern | field) and (.paths | type == "array" and length <= $spec.properties.paths.maxItems and all(.[]; field))
+        then .deployScript, .contentPattern, .paths[] else error("invalid guards.contract") end
+      else empty end end' "$PACK") || exit 2
+  if [ -n "$fields" ]; then
+    mapfile -t CONTRACT <<<"$fields"
+    DEPLOY=${CONTRACT[0]}
+    PATTERN=${CONTRACT[1]}
+    grep -E -e "$PATTERN" </dev/null
+    [ $? -le 1 ] || { echo "BLOCKED: invalid guards.contract.contentPattern in $PACK" >&2; exit 2; }
+  fi
+fi
+if [ "${#CONTRACT[@]}" = 0 ]; then
+  case ${1-} in
+    '') exit 0 ;;
+    --contract-only|--contract-range) echo "guards.contract: no configured paths"; exit 0 ;;
+  esac
+fi
 
 # The reviewed watermark. The base used to be
 # origin/main always, so one new commit re-opened the whole unpushed range and a
@@ -255,32 +264,28 @@ diff_tier() {
   fi
 }
 
-risky_files()  { changed_files "$1" "${RISKY_PATHSPEC[@]}"; }
 gate_ci_files() { changed_files "$1" "${GATE_CI_PATHSPEC[@]}"; }
 
-transact_files() {
-  # Changed files whose CONTENT runs a DynamoDB transaction on EITHER SIDE of
-  # the range. The whole file decides, not the hunk: a transaction's invariants
-  # are a property of the code around it, so an edit anywhere in the file can
-  # break them.
-  #
-  # The BASE side counts because the tip alone cannot see the change this class
-  # most needs to catch: a diff that DELETES or replaces a file's last
-  # transaction call -- moving it off an atomic write -- leaves no match at the
-  # tip at all. Either side matching makes the file risky. Only the emptiness
-  # of the output is read, so the two greps' `<rev>:` prefixes are left as git
-  # prints them.
-  local mode="$1" files
-  files=$(runtime_files "$mode")
-  [ -n "$files" ] || return
-  {
-    if [ "$mode" = "record" ] && ! git diff --cached --quiet 2>/dev/null; then
-      printf '%s\n' "$files" | xargs -r -d '\n' -- git grep -l --cached -E 'transactWrite|TransactWrite' -- 2>/dev/null
-    else
-      printf '%s\n' "$files" | xargs -r -d '\n' -- git grep -l -E 'transactWrite|TransactWrite' "${TIP_REF:-HEAD}" -- 2>/dev/null
-    fi
-    printf '%s\n' "$files" | xargs -r -d '\n' -- git grep -l -E 'transactWrite|TransactWrite' "$BASE_REF" -- 2>/dev/null
-  } | sort -u
+# Match either side so removing the last matching line still requires review.
+risky_files() {
+  local mode=$1 files rev matches
+  local -a paths
+  [ "${#CONTRACT[@]}" -gt 0 ] || return 0
+  if [ "${#CONTRACT[@]}" -gt 2 ]; then
+    changed_files "$mode" -- "${CONTRACT[@]:2}" || return 2
+  fi
+  files=$(runtime_files "$mode") || return 2
+  [ -n "$files" ] || return 0
+  mapfile -t paths <<<"$files"
+  local tip=${TIP_REF:-HEAD}
+  if [ "$mode" = record ] && ! git diff --cached --quiet; then tip=--cached; fi
+  for rev in "$BASE_REF" "$tip"; do
+    matches=$(git --literal-pathspecs grep -l -E -e "$PATTERN" "$rev" -- "${paths[@]}") || {
+      [ $? = 1 ] && continue
+      return 2
+    }
+    while IFS= read -r path; do printf '%s\n' "${path#"$rev:"}"; done <<<"$matches"
+  done
 }
 
 diff_class() {
@@ -294,13 +299,14 @@ diff_class() {
   # file count is the part of that a shell hook can decide. A guard-class diff
   # of tooling files alone counts zero and lands on runtime -- the tooling
   # branch above already refused it, and it must stay a reviewed class.
-  local mode="$1" files shipped
+  local mode="$1" files shipped risky
+  risky=$(risky_files "$mode") || { echo risky; return; }
   files=$(runtime_files "$mode")
   shipped=$(printf '%s\n' "$files" | grep -vcE "$TOOLING_PATTERN")
   if [ -z "$files" ] && [ -z "$(gate_ci_files "$mode")" ]; then
     # .claude/ is docs for its prose only; its loop scripts are tooling code.
     if [ -n "$(changed_files "$mode" -- .claude/scripts ':(exclude)*.md')" ]; then echo tooling; else echo docs; fi
-  elif [ -n "$(risky_files "$mode")" ] || [ -n "$(transact_files "$mode")" ]; then
+  elif [ -n "$risky" ]; then
     echo risky
   elif [ -n "$(gate_ci_files "$mode")" ]; then
     echo gate-ci
@@ -386,127 +392,22 @@ test_names_writer_and_reader() { # <mode> <test> <source>
   [ "$readers" -ge 1 ] && [ "$writers" -ge 1 ]
 }
 
-shared_contract_file() { # <mode> <path>
-  local mode=$1 path=$2 text token repo_text
-  text=$(file_at_tip "$mode" "$path")
-  grep -qE 'export[[:space:]]+(interface|type)|[Ss]chema' <<<"$text" || return 1
-  if [ "$mode" = record ] && ! git diff --cached --quiet 2>/dev/null; then
-    repo_text=$(git grep -h '' "${REPOSITORY_SOURCE_PATHSPEC[@]}" 2>/dev/null || true)
-  else
-    repo_text=$(git grep -h '' "${TIP_REF:-HEAD}" "${REPOSITORY_SOURCE_PATHSPEC[@]}" 2>/dev/null || true)
-  fi
-  while IFS= read -r token; do
-    [ -n "$token" ] && grep -Fq -- "$token" <<<"$repo_text" && return 0
-  done < <(names_for "$mode" "$path")
-  return 1
-}
-
-changed_hunks() { # <mode> <path>: the -U0 diff of one file, staged or committed; --text so a `-diff` attribute hides no hunk
-  if [ "$1" = record ] && ! git diff --cached --quiet 2>/dev/null; then
-    git diff --cached --text -U0 "$BASE_REF" -- "$2" 2>/dev/null
-  else
-    git diff --text -U0 "$BASE_REF" "${TIP_REF:-HEAD}" -- "$2" 2>/dev/null
-  fi
-}
-
-infra_contract_file() { # <mode> <path>
-  changed_hunks "$1" "$2" \
-    | grep -qE '^[+-][^+-].*(partitionKey|sortKey|attributeName|AttributeDefinitions|KeySchema)'
-}
-
-# A writer is a repository file whose changed CODE lines sit in a symbol (the
-# function, method or class preamble around them) that carries a write token.
-# The whole file is the wrong unit: a read-only edit in a module that also
-# writes asked for a producer-reader test. A blank or comment-only line
-# changes no persisted shape either (prism-unit-5, 2026-09-10, a one-word doc
-# comment edit cost a ship). Removed lines are placed in the base file's
-# symbols, added lines in the tip's.
-# ponytail: symbols are declaration-shaped lines nested by indentation, so
-# misindented code can misplace a line. Upgrade to a TS parser if that bites.
-repository_write_file() { # <mode> <path>
-  local mode=$1 path=$2
-  awk -v W='(Put(Command|Item)|Update(Command|Item)|Delete(Command|Item)|TransactWrite|BatchWrite|write[A-Z_]|save[A-Z_]|create[A-Z_]|async[[:space:]]+(put|update|delete|save|create)[A-Z_])' '
-    FILENAME == ARGV[1] {
-      if ($0 ~ /^@@/) { split($2, o, ","); split($3, n, ","); ol = -o[1]; nl = substr(n[1], 2) + 0; hunk = 1; next }
-      if (!hunk) next
-      code = $0 !~ /^[+-][[:space:]]*(\/\/|\/\*|\*|$)/
-      if ($0 ~ /^-/) { if (code) want["b", ol] = 1; ol++ }
-      else if ($0 ~ /^\+/) { if (code) want["t", nl] = 1; nl++ }
-      next
-    }
-    {
-      f = FILENAME == ARGV[2] ? "b" : "t"
-      match($0, /^[[:space:]]*/); ind = RLENGTH; blank = $0 ~ /^[[:space:]]*$/; closes = 0
-      # Declarations nest by indentation: a deeper line stays inside the open
-      # one, a `)` at its indent continues its signature, a `}` closes it.
-      while (!blank && d[f] > 0 && (ind < si[f, d[f]] || (ind == si[f, d[f]] && $0 !~ /^[[:space:]]*[})]/))) d[f]--
-      if (!blank && d[f] > 0 && ind == si[f, d[f]] && $0 ~ /^[[:space:]]*}/) closes = 1
-      isclass = $0 ~ /^[[:space:]]*(export[[:space:]]+)?(default[[:space:]]+)?(abstract[[:space:]]+)?class[[:space:]]/
-      if (!closes && !blank &&
-          $0 !~ /^[[:space:]]*(if|for|while|switch|catch|return|await|throw|new|else|do|typeof|super)([^A-Za-z0-9_$]|$)/ &&
-          $0 !~ /[;,][[:space:]]*$/ &&
-          (isclass ||
-           $0 ~ /^[[:space:]]*(export[[:space:]]+)?(default[[:space:]]+)?((public|private|protected|static|async|readonly|override|get|set)[[:space:]]+)*(function[[:space:]]*\*?[[:space:]]*)?[A-Za-z_$][A-Za-z0-9_$]*[[:space:]]*(<[^>]*>)?[[:space:]]*\(/ ||
-           $0 ~ /^[[:space:]]*(export[[:space:]]+)?(const|let)[[:space:]]+[A-Za-z_$][A-Za-z0-9_$]*[[:space:]]*(:[^=]*)?=[[:space:]]*(async[[:space:]]*)?(\(|[A-Za-z_$][A-Za-z0-9_$]*[[:space:]]*=>)/)) {
-        d[f]++; si[f, d[f]] = ind; sc[f, d[f]] = isclass; sid[f, d[f]] = ++nsym[f]
-        if (!isclass) {
-          nm = $0
-          sub(/^[[:space:]]*(export[[:space:]]+)?(default[[:space:]]+)?((public|private|protected|static|async|readonly|override|get|set|const|let)[[:space:]]+)*(function[[:space:]]*\*?[[:space:]]*)?/, "", nm)
-          match(nm, /^[A-Za-z_][A-Za-z0-9_]*/); name[f, nsym[f]] = substr(nm, 1, RLENGTH)
-        }
-      }
-      # A line belongs to its OUTERMOST enclosing function, so a nested helper
-      # never splits a write method; else its innermost class; else the preamble.
-      s = 0
-      for (k = 1; k <= d[f] && !s; k++) if (!sc[f, k]) s = sid[f, k]
-      if (!s && d[f]) s = sid[f, d[f]]
-      at[f, FNR] = s
-      body[f, s] = body[f, s] "\n" $0
-      if (closes) d[f]--
-    }
-    END {
-      # A symbol writes when its own text has a write token, or when a writing
-      # symbol in the same file names it: a helper building a stored item
-      # changes the persisted shape as surely as the Put beside it does.
-      split("b t", sides, " ")
-      for (x in sides) {
-        f = sides[x]
-        for (i = 0; i <= nsym[f]; i++) w[f, i] = body[f, i] ~ W
-        do {
-          grew = 0
-          for (i = 1; i <= nsym[f]; i++) {
-            if (w[f, i] || name[f, i] == "") continue
-            re = "(^|[^A-Za-z0-9_$])" name[f, i] "([^A-Za-z0-9_$]|$)"
-            for (j = 0; j <= nsym[f]; j++) if (j != i && w[f, j] && body[f, j] ~ re) { w[f, i] = grew = 1; break }
-          }
-        } while (grew)
-      }
-      for (k in want) { split(k, p, SUBSEP); if (w[p[1], at[p[1], p[2]]]) exit 0 }
-      exit 1
-    }
-  ' <(changed_hunks "$mode" "$path") \
-    <(git show "$BASE_REF:$path" 2>/dev/null || true) \
-    <(file_at_tip "$mode" "$path")
-}
-
 persisted_contract_ok() { # <mode>
-  local mode=$1 files tests sources writers path test source covered waived='' cs
+  local mode=$1 files tests sources writers selected path test source covered waived='' cs
+  selected=$(risky_files "$mode") || return 2
+  [ -n "$selected" ] || return 0
   files=$(changed_files "$mode" -- .)
   [ -n "$files" ] || return 0
   tests=$(printf '%s\n' "$files" | grep -E '(^|/)__tests__/|\.(test|spec)\.(ts|tsx|js|sh)$' || true)
   sources=$(printf '%s\n' "$files" | grep -Ev '(^|/)__tests__/|\.(test|spec)\.(ts|tsx|js|sh)$|\.md$' || true)
   writers=""
   while IFS= read -r path; do
-    [ -n "$path" ] || continue
+    grep -Fxq -- "$path" <<<"$selected" || continue
     # A writer DELETED at the tip writes nothing new: there is no shape a
     # reader could be tested against, and no test can name a file that is
     # gone. Only a writer that still exists needs the producer-reader test.
     [ -n "$(file_at_tip "$mode" "$path")" ] || continue
-    case "$path" in
-      src/repositories/*) repository_write_file "$mode" "$path" && writers="$writers$path"$'\n' ;;
-      shared/*) shared_contract_file "$mode" "$path" && writers="$writers$path"$'\n' ;;
-      infra/*) infra_contract_file "$mode" "$path" && writers="$writers$path"$'\n' ;;
-    esac
+    writers="$writers$path"$'\n'
   done <<< "$sources"
   [ -n "$writers" ] || return 0
   [ "$mode" != gate ] || waived=$(conveyor_waived)
@@ -593,25 +494,12 @@ if [ "$1" = "--converged-ok" ]; then
   exit $?
 fi
 
-# Fail CLOSED if jq is missing: without it the parse below yields an empty
-# command, which would otherwise be read as "not a push" and permitted. Only
-# block when the raw payload looks like a deploy, so an absent jq does not
-# brick every unrelated Bash call. jq is a documented, guaranteed dependency;
-# this is the accidental-breakage safety net, not evasion hardening.
-if ! command -v jq >/dev/null 2>&1; then
-  if grep -qE 'deploy\.sh' <<<"$INPUT"; then
-    echo "BLOCKED: review gate needs jq to verify what looks like a deploy command, but jq is not installed -- failing closed. Install jq (or use the documented emergency bypass)." >&2
-    exit 2
-  fi
-  exit 0
-fi
-CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
+CMD=$(jq -er '.tool_input.command | strings' <<<"$INPUT") || exit 2
 [ -z "$CMD" ] && exit 0
-# Normalize backslash-newline continuations so a split `git push` matches
-# the same as its single-line form.
-CMD=$(printf '%s' "$CMD" | sed -z 's/\\\n/ /g')
+# Bash joins a continued command word without a space.
+CMD=${CMD//$'\\\n'/}
 
-# One deploy boundary reaches this hook: the local deploy.sh fallback. Pushes
+# One deploy boundary reaches this hook: the local deploy fallback. Pushes
 # are gated in .githooks/pre-push against the refs they actually ship.
 #
 # THE TOKEN MUST BE IN COMMAND POSITION, not merely present. A grep whose last
@@ -620,11 +508,11 @@ CMD=$(printf '%s' "$CMD" | sed -z 's/\\\n/ /g')
 # of. Command position survives a wrapper: `nohup`, `sudo -u x`, `bash -x`, a
 # shell's `-c` program and `if ...; then` all RUN the script, and each walked
 # past a check that knew only the bare spelling.
-case "${CMD//[\'\"\\]/}" in *deploy.sh*) ;; *) exit 0 ;; esac
+case "${CMD//[\'\"\\]/}" in *"$DEPLOY"*) ;; *) exit 0 ;; esac
 . "${BASH_SOURCE[0]%/*}/lib/strip-quoted.sh" 2>/dev/null
 type strip_quoted >/dev/null 2>&1 || { echo "BLOCKED: review gate could not load .claude/hooks/lib/strip-quoted.sh, so it cannot tell a deploy from a mention of one -- failing closed. Restore it (git checkout .claude/hooks/lib/strip-quoted.sh) and retry." >&2; exit 2; }
 
-# deploy_invoked <command text>: 0 when bash would RUN deploy.sh. Both checks
+# deploy_invoked <command text>: 0 when bash would RUN the configured script. Both checks
 # below ask this one question. Quoted text, comments and heredoc bodies are
 # data, less a `$(...)` that runs in a body (strip-quoted.sh); each remaining command is read word by word past its
 # assignments, compound keywords and wrappers, with the options they take.
@@ -682,7 +570,7 @@ deploy_invoked() {
       case "${W##*/}" in timeout|gtimeout) [ $# -gt 0 ] && shift ;; esac # the duration
     done
     W=${1-}; W=${W//$Q/}
-    case "$W" in deploy.sh|*/deploy.sh) return 0 ;; esac
+    case "$W" in "$DEPLOY"|*/"$DEPLOY") return 0 ;; esac
   done < <({ strip_quoted "$TEXT" "$Q"; echo; } | sed 's/[<>]/ & /g' | tr ';&|()`' '\n')
   return 1
 }

@@ -2390,9 +2390,10 @@ and the card blocks. Each `Stop` hook runs behind `guardrun.sh`, one hook at a t
 for the dispatcher is the sum of its hooks' timeouts, plus 10 seconds for each hook, so the dispatcher ends a hook
 that hangs before Claude Code does.
 
-The dispatcher does not start five of the generic hooks on a call that the hook's own first check lets pass:
+The dispatcher starts `adversarial-review-gate.sh` on every Bash call. It can skip four generic hooks when their
+first check would let the call pass:
 `git-safety.sh` when the command has no `git`, `machine-service-guard.sh` when it has no `systemctl`,
-`adversarial-review-gate.sh` when it has no `deploy.sh`, `dependency-addition-guard.sh` when a Bash command names no
+`dependency-addition-guard.sh` when a Bash command names no
 `npm`, `yarn`, `pip` or `uv` or an edit's path names no `package.json`, `requirements` or `pyproject`, and
 `ruling-cite-gate.sh` when an edit's absolute path has no `.claude`, no `..` and no symlink on the way. Quotes and
 backslashes in the command do not hide a word. A hook is skipped only when its command is the one the card's settings

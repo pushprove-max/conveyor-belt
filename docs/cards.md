@@ -795,6 +795,13 @@ The pass stays the card's lint result, and the card gets no new `lint` line.
   `lint: <n> findings left after its fix session; nothing landed`. If a different session (a test fix, for example)
   changed the code after the lint fix, a finding gets one new fix session.
 
+To require a review before a local deploy, set `guards.contract` in `.conveyor/project.json`.
+Set `deployScript` to the script name. Set `paths` to a list of up to 50 Git pathspecs.
+Set `contentPattern` to an extended regular expression. A path match or a match in either version
+of a runtime file marks the change as risky. For each matching source file that remains, change a
+test that names the writer and a changed reader. Without `guards.contract`, Conveyor skips the local
+deploy gate and reports no configured paths for the contract check.
+
 After the lint commands, the landing gate runs the persisted-contract check when the project's pre-push hook runs it
 (the hook names `--contract-range`). The check is the copy in the Conveyor install that the project uses: the
 commit the pack pins, or the newest commit taken on this machine. So a change that the pre-push hook would refuse does

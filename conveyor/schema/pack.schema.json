@@ -7,6 +7,26 @@
   "required": ["owner", "labels", "productPaths", "test", "linkFromMain", "push", "remote", "defaultBranch", "models"],
   "additionalProperties": false,
   "properties": {
+    "guards": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["deployScript", "paths", "contentPattern"],
+          "properties": {
+            "deployScript": {"type": "string", "pattern": "^[^\\s/]+$"},
+            "paths": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {"type": "string", "minLength": 1}
+            },
+            "contentPattern": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
     "plugin": {
       "description": "The plugin this project runs (plan section 7): one commit it is pinned to (commit), or the plugin's newest release or its main as they move (follow), never both.",
       "type": "object",
