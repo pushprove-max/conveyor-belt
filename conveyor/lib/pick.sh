@@ -782,18 +782,17 @@ turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || ret
 # waits on a card id. A queued card is judged once against the same belt (OVL_SEEN, c:<entry id>): one judged before
 # is not sent again. It does not count in OVLN. A call no valid answer line could come from is not made.
 declare -gA OVL_SEEN=()
-# Whether overlap() must call the check for <the queued issues json> and <the queued cards json> against <the belt>.
+# Whether the check can skip this batch of issues against the same belt.
 # OVL_SEEN[<issue> <belt>] keeps the issues it was judged beside: it counts as judged only when each issue of this batch
 # was among them, as two issues judged in two batches (a machine hold, then `control order` or a cap change) were never
-# compared, and would start side by side (self-heals entry h8cecfcb68914). A card is judged once against the belt. A
-# call marks each with this batch.
-ovlseen() { # <q json> <qc json> <belt>
-  local n m todo='' b
-  b=" $(jq -r 'join(" ")' <<<"$1") "
-  for n in $b; do [ -z "${OVL_SEEN[$n]+1}" ] || continue; for m in $b; do [[ ${OVL_SEEN[$n $3]-} == *" $m "* ]] || todo=1; done; done
-  for n in $(jq -r '.[] | "c:\(.)"' <<<"$2"); do [ -n "${OVL_SEEN[$n $3]+1}" ] || todo=1; OVL_SEEN[$n $3]=1; done
-  [ -n "$todo" ] || return 1
-  for n in $b; do OVL_SEEN[$n $3]=$b; done
+# compared, and would start side by side (self-heals entry h8cecfcb68914).
+ovlseen() { # <space-separated issue numbers> <belt>
+  local n m
+  for n in $1; do
+    [ -z "${OVL_SEEN[$n]+1}" ] || continue
+    for m in $1; do [[ ${OVL_SEEN[$n $2]-} == *" $m "* ]] || return 1; done
+  done
+  return 0
 }
 # The ready cards with no GitHub issue the turn's picks would start, as overlap() judges them, by entry id, as a json
 # list: testpick() looking only, on OVL, as pick() takes them (on the reading overlap() keeps, TCKEPT). With an order,
@@ -813,6 +812,16 @@ ovlqa() { # <the control record> <the issues judged json> <free slots> <the lane
     printf '%s\n' "$4" "$r" | jq -Rrnc 'input | fromjson | (.rest = .nocards | del(.issues)), inputs, .issues' \
       | lanefirst "$3" "$1" "$LANESHELD" | jq -Rcn '[inputs | select(startswith("c:")) | ltrimstr("c:")]'
   else jq -Rcn --argjson k "$3" '[inputs | capture("^c:(?<e>[^ ]+) ") | .e] | .[0:$k]' <<<"$r"; fi
+}
+# A failed call (its timeout too) judged nothing, but a release made while it ran still gives the pick its new text,
+# and then the queue starts no card in this turn (ovlrel(): OVLN 0), which the log says in place of a pick without
+# the check (bug: it said they are picked without it, self-heals entry hde0b8191d13b).
+ovlfailed() { # <original control> <belt key> <issues> <cards> <error>
+  local w='they are picked without it'
+  OVLN=''
+  ovlrel "$1" "$2" '[]'
+  [ "$OVLN" != 0 ] || w='the queue starts no card in this turn'
+  echo "conveyor: the same-file check of $(jq -rn --argjson q "$3" --argjson c "$4" '$q | map("#\(.)") + $c | join(", ")') failed ($5); $w" >&2
 }
 # shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
 overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL, OVLN and OVLCARDS
@@ -870,12 +879,12 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   # The issues judged, which the pick reads (JUDGED, pickrun()): set only past the stop above, as an issue the pick takes
   # in place of one held there has nothing to wait on either. Bug: a hold of the one issue on an empty belt stopped the pick.
   OVLQ=$q
-  ovlseen "$q" "$qc" "$bk" || return 0
-  # A failed call (its timeout too) judged nothing, but a release made while it ran still gives the pick its new text,
-  # and then the queue starts no card in this turn (ovlrel(): OVLN 0), which the log says in place of a pick without
-  # the check (bug: it said they are picked without it, self-heals entry hde0b8191d13b).
-  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc") || { OVLN='' OVLQ=''; ovlrel "$o" "$bk" '[]'; w='they are picked without it'; [ "$OVLN" != 0 ] || w='the queue starts no card in this turn'
-    echo "conveyor: the same-file check of $(jq -rn --argjson q "$q" --argjson c "$qc" '$q | map("#\(.)") + $c | join(", ")') failed ($ans); $w" >&2; return 0; }
+  local batch
+  batch=$(jq -r 'join(" ")' <<<"$q") || return 0
+  if [ "$qc" = '[]' ] && ovlseen "$batch" "$bk"; then return 0; fi
+  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc") || { OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$ans"; return 0; }
+  for n in $batch; do OVL_SEEN[$n $bk]=" $batch "; done
+  for n in "${nq[@]}"; do OVL_SEEN[c:$n $bk]=1; done
   ovlrel "$o" "$bk" "$q"
   [ "$ans" != NONE ] || return 0
   # One "<issue> TAB <#N> TAB <file>" line for each issue that waits, in queue order. Read from a list, not stdin:

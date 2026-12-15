@@ -149,6 +149,16 @@ t_ovlcardsseen() {
   grep -qx 'cR Split part R' "$STUB/asked" && ! grep -q '^cQ ' "$STUB/asked" \
     || fail "the second check against the same belt did not send cR alone (exit $RC): $(cat "$STUB/asked" 2>/dev/null)"
 }
+# A timeout used to mark both the issue pair and cQ judged while the machine kept them queued.
+t_ovlretrytimeout() {
+  ovlcsetup '[ -e "$STUB/first" ] || exit 124; echo NONE'
+  printf '[%s,%s]\n' "$(issue 2 2026-01-01 P1)" "$(issue 4 2026-01-02 P1)" > "$STUB/issues.json"
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 3 && mv "$STUB/asked" "$STUB/first" \
+    && overlap "$is" "" "$c" 3'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && grep -q '^#2 ' "$STUB/asked" && grep -q '^#4 ' "$STUB/asked" && grep -q '^cQ ' "$STUB/asked" \
+    || fail "the next check after timeout missed #2, #4 or cQ (exit $RC): $(cat "$T/$CASE/run.out")"
+}
 # Bug it catches: one queued issue and only a card with no GitHub issue on the belt: no answer line can be valid (an
 # issue never waits on a card id), but the model was still asked, up to its time limit. No call is made now.
 t_ovlcardsnocall() {
