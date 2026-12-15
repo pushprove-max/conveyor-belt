@@ -37,9 +37,9 @@
 # its own runs it in its default mode.
 # CONVEYOR_SUITE_AT_ONCE (release-prep's: the control record's suiteAtOnce) is the most files parallel mode runs at
 # once, 2 when unset, and at most the pool's slots. Serial mode runs one at a time whatever it is.
-# In parallel mode it starts its files longest first, by CONVEYOR_SUITE_RECORD (release-prep's suite record,
-# suiteruns.jsonl: suiterec() of conveyor/lib/testlist.sh): each file's `sec` in the newest run of the record (its
-# last line that is a run), not in older runs. Files that run did not time start before every timed file, as their time is not known;
+# In parallel mode it starts its files longest first, by CONVEYOR_SUITE_RECORD (suiteruns.jsonl, suiterec() of
+# conveyor/lib/testlist.sh). Use each file's last five passes in whole full or release runs that did not yield:
+# their median from three samples on, else the newest time. Files with no time start before every timed file;
 # ties keep the suite's order, and so does every file when the record cannot be read. Serial mode keeps the suite's order.
 # List mode (the pack's test.command is this script): with CONVEYOR_TEST_LIST set, it runs no test. It writes to that
 # file the test files the change (the files git shows against HEAD, and new files) selects, one a line, and exits 0:
@@ -400,9 +400,15 @@ OUTKB=$LIMKB
 declare -A job=()
 # Longest first (above): an order the record cannot give (no jq, or a count that is not the files') keeps the suite's.
 # jq's sort is stable, so ties keep the suite's order.
-if [ ${#files[@]} -gt 0 ] && o=$(printf '%s\n' "${files[@]}" | jq -rRn --slurpfile r <(jq -cR 'fromjson? | objects | .files | objects' "$RECORD" 2>/dev/null) '
-    ($r[-1] // {} | with_entries(select(.value | objects | .sec | numbers) | .value |= .sec)) as $t
-    | [inputs] | sort_by(if $t[.] == null then [0, 0] else [1, -$t[.]] end) | .[]') \
+if [ ${#files[@]} -gt 0 ] && [ -r "$RECORD" ] && o=$(jq -rRn -L "${BASH_SOURCE[0]%/*}/../conveyor/jq" \
+    --rawfile list <(printf '%s\n' "${files[@]}") '
+    include "metrics";
+    reduce (inputs | fromjson? | objects | select((.how == "full" or .how == "release")
+      and (.wall | type == "number") and (.yieldSec == null or .yieldSec == 0))
+      | .files | objects | to_entries[] | select(.value | objects | .result == "ok" and (.sec | type == "number"))) as $f
+      ({}; .[$f.key] |= (. + [$f.value.sec] | .[-5:]))
+    | map_values(if length >= 3 then med else .[-1] end) as $t
+    | $list | split("\n")[:-1] | sort_by(if $t[.] == null then [0, 0] else [1, -$t[.]] end) | .[]' "$RECORD") \
   && [ "$(grep -c '' <<<"$o")" = ${#files[@]} ]; then
   mapfile -t files <<<"$o"
 fi

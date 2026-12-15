@@ -23,8 +23,11 @@ SRKEYS='["atOnce","done","failed","flaky","kind","machine","mode","red","sec","s
 t_suiterunsfull() {
   setup "[$(issue 7 2026-01-01)]"
   local A f=$T/$CASE/cards/suite-runs.jsonl
-  tune '.test.full = ". \"$STUB/full-cmd\""'; srcases alpha beta > "$STUB/full-cmd"
+  # The Board suite used to get no timing history. Check the export in the command it starts.
+  tune '.test.full = "printenv CONVEYOR_SUITE_RECORD > \"$STUB/record\" && . \"$STUB/full-cmd\""'
+  srcases alpha beta > "$STUB/full-cmd"
   A=$(ftmain); loop full-test > /dev/null || fail "full-test did not start"; ftended 1
+  [ "$(cat "$STUB/record")" = "$ST/suiteruns.jsonl" ] || fail "full-test did not export the path to suiteruns.jsonl"
   [ "$(srlines | wc -l)" = 1 ] || fail "the full test's end did not add one line: $(cat "$f" 2>&1)"
   [ "$(srlines 'keys')" = "$SRKEYS" ] || fail "the full test's line lacks a field, or has another: $(cat "$f")"
   [ "$(srlines '[.kind, .version, .sha, .state, .done, .failed, .flaky, .mode, .atOnce, .machine, (.sec | type), (.started <= .time)]')" \

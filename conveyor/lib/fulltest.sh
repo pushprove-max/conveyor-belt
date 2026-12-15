@@ -385,6 +385,7 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
       '$r[0] as $r | {kind: "anyway", push: true, sha: $s, state: $r.state, exit: $r.exit, cases: $r.cases, pushed: $p, by: $by}')"
     return
   fi
+  export CONVEYOR_SUITE_RECORD=$SUITERUNS
   read -r sm sa < <(ctl 2>/dev/null | jq -r '[(if .suiteMode == "parallel" then "parallel" else "serial" end), (.suiteAtOnce | if type == "number" and . >= 1 and . == floor then floor else "" end)] | join(" ")' 2>/dev/null); export CONVEYOR_SUITE_MODE=${CONVEYOR_SUITE_MODE:-${sm:-serial}}; [ -z "${CONVEYOR_SUITE_AT_ONCE:-$sa}" ] || export CONVEYOR_SUITE_AT_ONCE=${CONVEYOR_SUITE_AT_ONCE:-$sa}; fullwait out eval '{ git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt" "$wt".*; git worktree prune
     git worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null' && { out=$(slot_budget "$(ctl | jq '.suiteAtOnce | numbers | floor' 2>/dev/null)" "fulltest-$REPO") && export CONVEYOR_TEST_BUDGET=$out CONVEYOR_TEST_YIELD=$wt.yield; } && out=$(slot_pool 2>&1) || {
     git worktree remove --force "$wt" 2>/dev/null
