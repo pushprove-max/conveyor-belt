@@ -166,7 +166,8 @@
   is given back. A plain `shut` of a part does not count as landed, and the parts that depend on it stay blocked.
   But the umbrella does not wait for a part whose current card you shut. It still waits for a part that a grown part
   was cut into, until that part lands. When the umbrella waits for no part, Conveyor closes it at the next turn. Its comment names each part that you shut without landing, and says that `conveyor.sh retry <umbrella>`
-  builds them again.
+  builds them again. If the parts are GitHub issues with no sub-issue links, Conveyor also closes the umbrella
+  when the last part ends. The comment names the issues you shut. Retry each of those issues separately.
   `--done` refuses a card of an issue (close the issue and use `shut <issue> --closed`), a part that is open, not
   picked yet or landed, a part that its review closed as already done (the parts that depend on it are picked
   already), and a card that is not a split part. It also refuses a card that the part no longer has, for

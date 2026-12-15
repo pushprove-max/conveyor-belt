@@ -95,19 +95,21 @@ t_pickedsay() {
 # until a slot was free. The kept issues (ISSUES) are old: #3, an umbrella whose split slice #5 landed, had no parts
 # in them, but #6 was attached to it since and is open, so it stays open; #4's one part #8 is closed, so #4 closes.
 # Bugs it also catches: a close from the kept issues alone closed #3, and leaving out each issue with parts left #4 open.
+# The cached read counted #9's shut filed slice #10, but the fresh close left #9 open.
 t_umbrellafull() {
-  setup "[$(issue 7 2026-01-01),$(issue 3 2026-01-01),$(issue 4 2026-01-02),$(issue 6 2026-01-03)]"
+  setup "[$(issue 7 2026-01-01),$(issue 3 2026-01-01),$(issue 4 2026-01-02),$(issue 6 2026-01-03),$(issue 9 2026-01-04)]"
   printf '3 6\n4 8\n' > "$STUB/subs"
-  jq -cs '.[1].parts = [{ref: "#8", number: 8, open: false}]' <(issue 3 2026-01-01) <(issue 4 2026-01-02) > "$STUB/kept.json"
+  jq -cs '.[1].parts = [{ref: "#8", number: 8, open: false}]' <(issue 3 2026-01-01) <(issue 4 2026-01-02) <(issue 9 2026-01-04) > "$STUB/kept.json"
   { landed 5; jq -cn '{card: "c1-3", issue: 3, step: "split", time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
-    split: {verdict: "split", why: "two parts", filed: [5]}}'; } >> "$ST/cards.jsonl"
+    split: {verdict: "split", why: "two parts", filed: [5]}} | ., (.card = "c1-9" | .issue = 9 | .split.filed += [10])'; } >> "$ST/cards.jsonl"
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in 'cd "$R" || exit 8; cp "$STUB/kept.json" "$ISSUES"
+    record c1-10 10 closed ok "$(jq -cn --arg r "$SHUT" "{reason: \$r}")"
     declare -A shuts=() took=() mine=([999999]="c20260101T000000-t-7 7"); asking="" urgent="" building=1 others=0 cap=1 left=-1 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     turnask; echo "asking=$asking"'
   grep -qx 'asking=' "$T/$CASE/run.out" || fail "the case's turn asked GitHub to pick, though the cap is full: $(cat "$T/$CASE/run.out")"
-  [ "$(cat "$STUB/closed" 2>/dev/null)" = 4 ] \
-    || fail "a turn at the full cap did not close #4 (its part #8 closed) alone, leaving #3 (#6 attached since, open): closed '$(cat "$STUB/closed" 2>/dev/null)' $(cat "$T/$CASE/run.out")"
+  [ "$(sort "$STUB/closed")" = $'4\n9' ] && grep -qF 'not built: #10.' "$STUB/close-comments" \
+    || fail "at full cap expected #4 and #9 closed, #10 named as shut and #3 open: $(cat "$STUB/closed" "$STUB/close-comments" "$T/$CASE/run.out")"
 }
 
 # Self-heals entry hebe48d3887e4. Bug it catches: before GitHub's limit resets ($ST/ghlimit), a turn with #5 on the
