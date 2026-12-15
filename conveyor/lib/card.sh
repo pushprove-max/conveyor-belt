@@ -306,6 +306,7 @@ card() { # <card> <issue> [<branch> <tip>]
   # shellcheck disable=SC2034 # PICK and PICKCARD are read by line() in lib/records.sh, PICKSEAT and PICKSEATS by seat() in lib/control.sh
   local PICK='' PICKCARD='' PICKSEAT='' PICKSEATS='' # the card's pick (modelpick(), lib/modelpick.sh), which line() puts on each of its lines, and the judge's seats
   [ -n "$br" ] || [ "$n" = 0 ] || modelpick "$c" "$n"
+  local slicej=''
   go=end; cardopen; sx=$?; [ "$go" != end ] || return $sx
   go=end; cardbuild; sx=$?; [ "$go" != end ] || return $sx
   msg=$(cardsubject "$c" "$issue" "$br") || { block "$c" "$n" "$wt" "the engine could not make the card's commit message, or its privacy check could not be made, so nothing landed"; return; }
@@ -355,7 +356,7 @@ cardopen() {
   # The visible-change gate before the build: seen, nyes, sect, ybase, heldto, vmode and yfile (visplan()).
   visplan
   # shellcheck disable=SC2034 # SLICEP and SLICEJ: read by sliceget() (lib/paths.sh). A follow-up whose parent (or one up its chain) has the owner's yes (inherit()); one with no GitHub issue too (its stand-in's body opens as an issue's). With the rule off, the yes goes to the build brief alone (ib), held to by no gate or review: a host project's own rules can ask the session for an approval line, and a follow-up's body names only its parent (issue 1855). A slice's parent is read once (slicepre(), lib/paths.sh), for inherit() and the brief.
-  local SLICEP SLICEJ; slicepre "$issue" "$c"; if [ -n "$issue" ] && [ "$vrule" = off ]; then ib=$(inherit "$issue"); elif [ -n "$issue" ]; then inh=$(inherit "$issue"); fi
+  local SLICEP SLICEJ=''; slicepre "$issue" "$c"; slicej=$SLICEJ; if [ -n "$issue" ] && [ "$vrule" = off ]; then ib=$(inherit "$issue"); elif [ -n "$issue" ]; then inh=$(inherit "$issue"); fi
   # The issue's approved mockup beside the worktree (lib/mockup.sh), copied once, before the resume: resumeplan() holds a kept patch that would land with no review to the review of this copy, and a mockup stored after it reaches only the next card. 3: GitHub's limit refused a read up the follow-up chain: given back (ghback()), as for the card's own issue.
   mline=$(cardmockup "$wt" "$n" "$issue") || { [ $? != 3 ] || ! ghback "$c" "$n" "$wt" "$mline" || return 0; block "$c" "$n" "$wt" "brief: $mline"; return; }
   cc=${CARDCTL:-}; [ -n "$cc" ] || cc=$(ctl 2>/dev/null)
@@ -469,7 +470,7 @@ cardbuild() {
     # A main-red fix card (its entry in the main-red record names it, with no push block: redfix.sh pushred(), whose check its cases passing does not make pass)
     # whose cases all pass on main, in their one run (bugproof.sh redgreen()), closes as already done before its build session starts, as redproof() closes one after it. Not with the rule Skip the Test step on (testskip(), lib/testrun.sh): its cases do not run.
     if jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 && ! testskip "$c" && redgreen "$c" "$wt"; then greenclose "$c" "$n" "$wt"; return; fi
-    more+=$(startbrief "$wt" "$issue" 2>/dev/null) || :; depsback "$c" "$n" "$wt" || return 0; began "$c" "$n" build # startbrief() gives its own blank line, or nothing; depsback() (lib/pick.sh), the last read of GitHub before the build session, gives the card back for a Depends on line its issue got after the pick
+    more+=$(startbrief "$wt" "$issue" "${slicej:-}" 2>/dev/null) || :; depsback "$c" "$n" "$wt" || return 0; began "$c" "$n" build # startbrief() gives its own blank line, or nothing; depsback() (lib/pick.sh), the last read of GitHub before the build session, gives the card back for a Depends on line its issue got after the pick
     plan=$(planneed "$issue" "$n" "${from:-}" "$c") || { block "$c" "$n" "$wt" "build: the engine could not read the issue's size. Check the project pack and retry."; return; }
     local wct; redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); [ -z "$t" ] || more=$'\n\n'"$t$more"; t=$(willcheck "$c" "$issue" "" times) || { block "$c" "$n" "$wt" "build: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit t wct; [ -z "$t" ] || more+=$'\n\n'"$t"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more$(planbrief "$plan" "$wt")" "$plan") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh); more holds the build's own sections (the shots line first, mockupshots() in lib/mockup.sh, then willcheck(), lib/willcheck.sh), so a rebuild's prompt below has it too: never sprompt, which the review, the judge and every other session read; the plan section (planbrief(), lib/prompts.sh) goes to the build sessions alone, not to mutsession()'s repair, which runs with no plan
     t=$(mutsession "$c" "$n" "$wt" "$sprompt$more" build builder "$t") || { block "$c" "$n" "$wt" "build: $t"; return; }; t=$(willtimed "$wct" "$t")

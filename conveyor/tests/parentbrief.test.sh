@@ -25,6 +25,66 @@ brief_parentbrief() { # <file>
   [ "$RC" = 0 ] || fail "brief() of $1 failed (exit $RC), so its card would block: $(cat "$T/$CASE/run.out")"
 }
 
+# Parent discovery must reuse the one read and cannot crowd a slice out of either list.
+t_parentdiscovery() {
+  local i b
+  setup "$(issue 5 2026-01-01 | jq -cs '.[0].title = "a1.sh a1()" |
+    .[0].body = ([range(1;23) | "a\(.).sh a\(.)()"] | join(" "))')"
+  slice_parentbrief 5
+  jq '.title = "z.sh z()"' "$STUB/slice.5.json" > "$STUB/part"
+  for i in z a{1..22}; do
+    printf '%s() { echo ok; }\n' "$i" > "$R/$i.sh"
+    printf 'source %s.sh\n%s\n' "$i" "$i" >> "$R/use.sh"
+  done
+  git -C "$R" add use.sh z.sh a{1..22}.sh || fail "track the named files"
+  tune '.test.map = "links.json"'
+  echo '{"a1.sh":["a.test.sh"]}' > "$R/links.json"
+  fx_in 'cardissueof() { cat "$STUB/part"; }
+    ownedget() { echo "$1" >> "$STUB/parents"; jq -c ".[0]" "$STUB/issues.json"; }
+    depsback() { printf "%s\n" "$more"; return 1; }
+    cardtree() { wt=$R; go=next; }
+    gh() { echo extra >> "$STUB/parents"; return 1; }
+    card c2 0'
+  b=$(<"$T/$CASE/run.out")
+  [ "$(<"$STUB/parents")" = 5 ] && [[ $b == *'`a1.sh`: named in use.sh:'*'mapped test files a.test.sh'* ]] &&
+    grep -q '^- `a1()`: .*called in use.sh:.*mapped test files a.test.sh' <<<"$b" &&
+    grep -q '^- `z.sh`:' <<<"$b" && grep -q '^- `z()`:' <<<"$b" &&
+    [ "$(grep -c '^- `.*\.sh`:' <<<"$b")" = 20 ] && [ "$(grep -c '^- `.*()`:' <<<"$b")" = 20 ] ||
+    fail "expected one parent read, slice first and 20 distinct files and functions: $b"
+}
+
+# A stale landing must not replace a newer off-main commit. Both local dependency forms need usable hints.
+t_briefprevious() {
+  local first last off id=c20261101T000000-part-0 b
+  setup '[]'
+  tune '.tests.patterns = ["*.test.sh"]'
+  printf 'before() {\n  echo old\n}\n' > "$R/lib.sh"
+  git -C "$R" add lib.sh && git -C "$R" commit -qm first || fail "first landing"
+  first=$(git -C "$R" rev-parse HEAD)
+  printf 'before() {\n  echo privateBody\n}\nadded() { :; }\n' > "$R/lib.sh"
+  echo before > "$R/lib.test.sh"
+  git -C "$R" add lib.sh lib.test.sh && git -C "$R" commit -qm second || fail "second landing"
+  last=$(git -C "$R" rev-parse HEAD)
+  off=$(git -C "$R" commit-tree 'HEAD^{tree}' -p HEAD -m other) || fail "off-main commit"
+  printf '%s\t0\t%s\t2026-11-01\n' "$id" "$first" > "$ST/landed.tsv"
+  jq -cn --arg a "$first" --arg b "$last" --arg off "$off" '
+    {issue:1,step:"landed",sha:$b,time:"2026-11-02"},
+    {issue:2,step:"landed",sha:$off,time:"2026-11-03"},
+    {issue:3,step:"blocked",sha:$a,time:"2026-11-04"}' >> "$ST/cards.jsonl"
+  jq -cn --arg a "$first" '2,4 | {card:"c0-\(.)",issue:.,step:"landed",sha:$a,time:"2026-11-01"}' >> "$ST/retried.jsonl"
+  jq -cn --arg id "$id" '{body:"Depends on: #1 #2 #3 #4\nDepends on: \($id)"}' > "$STUB/part"
+  fx_in 'startbrief "$R" "$(<"$STUB/part")"'
+  b=$(<"$T/$CASE/run.out")
+  [[ $b == *'# Landed predecessor changes'*"#1 ($(git -C "$R" rev-parse --short "$last"))"*'functions: before,added'*'tests: lib.test.sh'*'files: lib.sh'*"$id ($(git -C "$R" rev-parse --short "$first"))"* &&
+    $b == *"#4 ($(git -C "$R" rev-parse --short "$first"))"* && $b != *'#2'* && $b != *'#3'* && $b != *privateBody* ]] || fail "wrong predecessor hints: $b"
+  touch "$R"/another-long-file-name-{1..100}
+  git -C "$R" add another-long-file-name-{1..100} && git -C "$R" commit -qm many || fail "large landing"
+  jq -cn --arg a "$(git -C "$R" rev-parse HEAD)" '{issue:1,step:"landed",sha:$a,time:"2026-11-05"}' >> "$ST/cards.jsonl"
+  fx_in 'startbrief "$R" "$(<"$STUB/part")"'
+  b=$(<"$T/$CASE/run.out")
+  [[ $b == *another-long-file-name*... && ${#b} -le 2000 ]] || fail "large landing was not bounded: $b"
+}
+
 # Bug: a split part's brief held only the slice's own text, not its parent issue's, so the owner's ruling in the parent
 # never reached the part's build session or its reviewer, and three parts blocked asking for what it had ruled.
 # A follow-up that is not a slice ("Follow-up to #N") gets no parent text.

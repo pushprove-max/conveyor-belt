@@ -235,6 +235,14 @@ that ast-grep reads, such as shell (Bats too), Java, JavaScript and Python. It f
 and a JavaScript arrow function, which a text search misses. It does not list a file that names the function only in
 a comment or a string. Other files, and every file without ast-grep, come from a text search.
 
+For a split part, Conveyor looks for files and functions in the part first, then in the parent issue.
+The brief lists callers and mapped tests for up to 20 tracked files and 20 functions in all.
+
+For each local issue number or card ID on a `Depends on:` line, Conveyor checks the latest landing.
+If the main branch and the build worktree's commit both contain it, `# Landed predecessor changes` gives
+the short commit ID, changed files, function names that Git's changes reveal and tests the change touched.
+Use the list as a starting point. It can miss functions and stops at 2,000 characters.
+
 The brief of a build session has a `# What the review will check` section. For each kind of Done-when item (test,
 docs or behaviour), it gives the rule that the review applies, in the words of the review's own instructions, and
 names the items of that kind by number: `D1` is the first item of the issue's Done when. It then lists up to 5 review
