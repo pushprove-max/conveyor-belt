@@ -309,6 +309,21 @@ t_statereaderrules() {
   [ "$RC" = 0 ] || fail "State reader card rules: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: Foreman process rules reached the shims but missed the waiter, Python modules and claim hooks.
+t_foremanprocessrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the Foreman area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/foreman-process.md") && [ -n "$expected" ] || exit 1
+  cd "$HERE/.." || exit 1
+  for path in conveyor/foreman/{waiter,lib}.sh conveyor/pylib/foreman/{stop,start,main,common_claim,common_wake}.py \
+    conveyor/pylib/foreman/watch_*.py hooks/{agy-hook,codex-hook,interactive}.sh; do
+    rules=$(cardrules "{\"title\":\"$path\"}") && [[ $rules == *"$expected"* ]] ||
+      { echo "$path did not receive foreman-process.md"; exit 1; }
+  done'
+  [ "$RC" = 0 ] || fail "Foreman card rules: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: Plan controls and shell navigation got no comparison guidance in a card's rules.
 t_plancontrolrules() {
   setup '[]'
