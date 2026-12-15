@@ -647,8 +647,9 @@ answers again. The same limits apply: once for each issue, red main commit or en
 
 ### A decision the build asks you
 
-A Claude build session can ask you one question when the issue and the rules do not settle a product or design
-choice. It writes `.conveyor/decision.json` in its worktree, with a question and 2 to 4 options, and ends its turn.
+A build session in Claude Code, Codex, OpenCode or Antigravity can ask you a question when the issue and the rules
+do not settle a product or design choice. It writes `.conveyor/decision.json` in its worktree with the question and
+2 to 4 options, then ends its turn.
 The card then gets a `decision` line in the card records, with the question and the options. It keeps its builder
 slot and its worktree, and it waits for your answer with no time limit. `conveyor.sh foreman status` shows it as
 "waits for your decision". On the Board, Needs you shows the card's question with one button for each option
@@ -733,8 +734,8 @@ no longer waits on the question, the decision closes.
 card and its issue: when they are spent, the answer blocks the card.
 
 A card can ask 2 decisions. A third request blocks the card with the reason "asked more than 2 decisions". A
-decision file that is not in this form also blocks the card, and the reason says why. A build on Codex, OpenCode or
-another CLI cannot wait for your answer: its question blocks the card, and the card keeps the question in
+decision file that is not in this form also blocks the card, and the reason says why. If the saved build record
+is missing or has an invalid CLI, model or session ID, Conveyor blocks the card and keeps the question in
 `kept/<card id>/decision.json` in the state folder. `conveyor.sh decide <card id> <option number>` then keeps that
 option as your decision, and `decide <card id> <decision>` keeps your words. `retry` starts a new build with it. For a
 card of a GitHub issue, the decision is kept in `decided/<issue>.md` in the state folder, and the brief of each next

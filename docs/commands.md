@@ -214,8 +214,8 @@
   the command writes the text, the command says which card and exits 1: that card can be built without the
   decision. An id that names no card is
   refused: the command says it is no card id. It refuses a decision that is only a number
-  when the card does not wait on a question that its build session asked: give the decision in words. When a build on
-  another CLI than Claude Code asked a question and the card blocked, the card keeps that question. Then a number
+  when the card does not wait on a question that its build session asked: give the decision in words. If the saved
+  build record is missing or invalid, the card blocks and keeps the question. Then a number
   keeps the text of that option as the decision, and words keep the words. A number that is not one of the options is
   refused, and the line says how many options there are. On such a card of a GitHub issue, the decision is kept in
   `decided/<issue>.md` in the state folder, under `## Owner decisions`, and the brief of each next card of the issue
