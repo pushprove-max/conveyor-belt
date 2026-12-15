@@ -36,6 +36,7 @@ async function page(plan) {
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(Array.isArray(plan) ? plan : [plan]) });
   w.planPosts = [];
+  let round = 0;
   const answer = (ok, status, t) => Promise.resolve({ ok, status, text: () => Promise.resolve(t) });
   w.fetch = (url, opt) => {
     if (url === `plan/mockup?repo=sample&id=${PLAN.id}&name=v1&sha256=${SHA}&source=1`) {
@@ -44,6 +45,7 @@ async function page(plan) {
     if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     w.planPosts.push({ url, body });
+    if (url.endsWith('/review')) return answer(true, 202, `conveyor: plan ${PLAN.id}: review round ${++round} started`);
     return answer(true, 202, `{"plan":"${PLAN.id}","run":3,"runId":"${PLAN.id}.3"}`);
   };
   deliver(w, d);
@@ -62,6 +64,25 @@ test('Stop review must name the running round and disappear after it ends', asyn
   await settle(); await settle(); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: w.planPosts[0].body.repo, round: 2, rev: PLAN.planRev } }]);
   assert.ok(!w.document.getElementById(`plan-stop-review-${PLAN.id}`), 'no Stop is left for the stopped round');
+});
+
+test('the start banner survives a lagging list but disappears when the open drawer shows the running review', async () => {
+  const plan = { ...PLAN, round: null, saved: { ...PLAN.saved, review: false } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  $(w, '#btn-run-rev').click();
+  await settle(); await settle();
+  assert.match($(w, '#plan-bar').textContent, /review round 1 started/);
+  plan.round = { ...ROUND, state: 'running', findings: [] };
+  for (const value of [true, false]) {
+    Object.defineProperty(w.document, 'hidden', { configurable: true, value });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+  }
+  await settle(); await settle();
+  assert.match($(w, '.plan-review-drawer[open] #drawer-meta').textContent, /Review running/);
+  assert.doesNotMatch($(w, '#plan-bar').textContent, /review round 1 started/);
 });
 
 test('the review drawer distinguishes amber P2 from high and muted findings', async () => {
@@ -119,6 +140,9 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   fresh(1);
   const base = 'api/plans/' + PLAN.id;
   assert.deepEqual(await click('Run Optional Review'), { url: base + '/review', body: { repo: 'sample', seats: [reviewer] } });
+  // A fast review can finish before the first list refresh and leave the start banner over its results.
+  assert.equal($(w, '.plan-review-drawer[open] .finding')?.dataset.finding, 'F1');
+  assert.doesNotMatch($(w, '#plan-bar').textContent, /review round 1 started/);
   const card = $(w, '.finding');
   card.dispatchEvent(new w.MouseEvent('mouseenter'));
   assert.equal($(w, '.task-row.highlighted').id, 'task-2');

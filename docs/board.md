@@ -982,6 +982,8 @@ to replace the issue body with the decisions and draft.
 For a second opinion, click **Review with Another Model**. The review drawer slides over the **Plan** tab.
 Before the first review, a dashed box shows where the findings will appear.
 Choose a CLI, model and effort. Click **Run Optional Review**.
+The drawer stays open to show progress and findings. The start message clears when the Board sees that round
+or a later one for the same plan.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to highlight the tasks it quotes.
 
 **Dismiss** records a decline with the reason “Dismissed in Plan”. **Apply to Plan** records your acceptance.

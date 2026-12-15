@@ -195,6 +195,13 @@
   }
   const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
   const WORD = { stop: 'stopped', file: 'filed', step: 'sent', 'update-issue': 'updated' };
+  function tagReview(note, a) {
+    if (a.act !== 'review') return;
+    const started = /^conveyor: plan (\S+): review round ([1-9]\d*) started$/.exec(note.text);
+    if (!started || started[1] !== a.id) return;
+    const round = Number(started[2]);
+    if (Number.isSafeInteger(round)) note.forRound = { id: a.id, round };
+  }
   function send(repo, a) {
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
@@ -221,7 +228,10 @@
           followTaken(repo, dr, a, j);
           dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
             forRun: { id: j.plan, run: j.run } };
-        } else tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
+        } else {
+          tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
+          tagReview(dr.note, a);
+        }
       }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
       .finally(async () => {
         dr.filingPending = false;
@@ -597,10 +607,15 @@
     if (inFlight(plan)) window.PLAN_LIST.lockRun(right);
     return right;
   }
-  function dropStaleArm(dr, r) {
+  function dropStaleNote(dr, r) {
     const launch = dr.note?.forRun;
     const p = launch && CT().planInView(r.list, launch.id);
     if (p && p.state !== 'running' && (Number.isInteger(p.run) ? p.run : 0) >= launch.run) dr.note = null;
+    const review = dr.note?.forRound;
+    if (review && window.PLAN_REVIEW.roundOf(CT().planInView(r.list, review.id)).round?.n >= review.round) dr.note = null;
+  }
+  function dropStaleArm(dr, r) {
+    dropStaleNote(dr, r);
     // A drop says why before the bar's answer, never in its place: that answer (a preflight's refusal, say) may show
     // nowhere else on the page.
     const drop = (text) => { dr.note = dr.note ? { ...dr.note, text: `${text} ${dr.note.text}` } : { word: 'not armed', tone: 'warn', text }; dr.armed = null; };
