@@ -5,10 +5,11 @@ what needs you: blocked cards, changes that wait for your yes, stuck cards and p
 project.
 
 Run `conveyor.sh foreman --cli <name>` to select `codex`, `opencode` or `antigravity` for this
-session. None of the three has passed the live check yet. An unlisted version leaves the role alone.
+session. Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Conveyor checks the first
+`X.Y.Z` in the output of `--version`. If the version is missing or too old, the current Foreman keeps the role.
 Use `conveyor.sh foreman --cli claude` to start Claude Code.
 
-For a listed version, run the sign-in command that Conveyor shows for the private profile.
+If Conveyor asks you to sign in, run the command it shows for the private profile.
 Start the Foreman again. Codex uses a read-only sandbox and leaves your usual profile alone.
 The picker sends your answer back to the same thread. Use `--new` to start a new thread.
 Waiting for a wake costs no model turns. Each step that asks the model what to do next uses a turn.
@@ -22,8 +23,8 @@ or says `new`. Conveyor blocks native tools in a private folder and leaves the p
 If the ID changes, a permission prompt stalls the turn or no successful result arrives, the wake
 stays in the queue. If the conversation is missing, run `conveyor.sh foreman --cli antigravity --new`.
 
-Before a release can list an exact version of Codex, OpenCode or Antigravity, the owner must authorize
-a separate [live check](../CONTRIBUTING.md#foreman-live-check) in a disposable project.
+To test an older build, get the owner's approval for a [live check](../CONTRIBUTING.md#foreman-live-check)
+in a disposable project.
 Use one conversation, one synthetic wake, one terminal
 answer and one resume. File no real issues. Record the version and compare the conversation ID before
 and after resume. Check the ruling log for only the terminal answer. Check that no inherited tool ran

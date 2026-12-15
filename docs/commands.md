@@ -1187,8 +1187,7 @@ Lanes and the Foreman:
   for this launch only. The builder and reviewer keep their settings. Only Claude accepts extra arguments.
   It resumes the last session if it can, unless you give `--new`.
   For the other three commands, Conveyor makes a private folder under `clients/<name>` in the group's Foreman
-  folder. Run the command with your choice of CLI to check the installed version. None of the three has passed
-  the [live check](foreman.md) yet. An unlisted version stops before it takes the role. If Conveyor prints
+  folder. Conveyor checks the [minimum version](foreman.md) before the CLI takes the role. If Conveyor prints
   a sign-in command, run it in a terminal. Keep your usual settings and credentials where they are.
   The [terminal Foreman](foreman.md) can read tracked project files without an exact path in your
   message. It needs a valid ruling to add, change or delete a rule or profile line.

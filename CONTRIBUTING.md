@@ -170,10 +170,11 @@ Windows under WSL is not named as supported: no test runs on it.
 ## Foreman live check
 
 Get the owner's approval and use a disposable project for the [Foreman check](docs/foreman.md#foreman).
-Run `codex --version`, `opencode --version` or
-`agy --version`. For each launch in the check, put the CLI name and the full version line in
-`CONVEYOR_FOREMAN_LIVE_CHECK`. For example, if Codex prints `codex-cli 0.177.3`, run
-`CONVEYOR_FOREMAN_LIVE_CHECK='codex:codex-cli 0.177.3' conveyor.sh foreman --cli codex`.
+Conveyor compares the first `X.Y.Z` from `--version` with the driver's `MIN_VERSION`.
+At or above that minimum, launch the Foreman normally. To test an older build, run
+`codex --version`, `opencode --version` or `agy --version`. Set `CONVEYOR_FOREMAN_LIVE_CHECK`
+to the CLI name, a colon and the exact output line. For example, if Codex prints `codex-cli 0.176.0`, run
+`CONVEYOR_FOREMAN_LIVE_CHECK='codex:codex-cli 0.176.0' conveyor.sh foreman --cli codex`.
 Use `opencode:` for OpenCode and `antigravity:` for agy. Keep the setting local to the command.
 If Conveyor asks you to sign in, use the command it shows and repeat the launch.
 For the file check, ask about tracked source without naming the path. Check that the terminal Foreman

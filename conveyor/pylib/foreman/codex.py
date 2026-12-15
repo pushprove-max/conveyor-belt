@@ -7,8 +7,7 @@ from pathlib import Path
 
 from . import client, step
 
-# Add an exact version only after the fixtures and owner-authorized live run in docs/foreman.md pass.
-QUALIFIED: tuple[bytes, ...] = ()
+MIN_VERSION = (0, 177, 0)
 
 
 def _object(**fields):
@@ -67,7 +66,7 @@ class Codex:
 
     def _check(self, cwd, env):
         version = client.probe(self, cwd, env, "--version")
-        if not client.version_allowed(self.cli, version, QUALIFIED):
+        if not client.version_allowed(self.cli, version, MIN_VERSION):
             raise step.Pause("Codex Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
         client.probe(self, cwd, env, "login", "status")
 

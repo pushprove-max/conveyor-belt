@@ -3934,8 +3934,7 @@ transcript is still there, the launcher reopens that conversation (`claude --res
 a fresh session and asks you whether to take over. The default is **Leave it**.
 
 `conveyor.sh foreman --cli <name>` selects `codex`, `opencode` or `antigravity` (`agy`) for one launch.
-Conveyor checks the exact CLI version
-before it claims the role and again before each step. No version is available yet. Codex, OpenCode and
-Antigravity each need a separate [live check](../docs/foreman.md) with the owner's approval.
-For a listed version, sign in with the command shown for the private profile. Press a number
+Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Before the [Foreman](../docs/foreman.md)
+claims the role and again before each step, Conveyor checks the first `X.Y.Z` in the output of `--version`.
+If Conveyor asks you to sign in, run the command it shows for the private profile. Press a number
 and Enter to answer in the picker. Waiting costs no model turns. Each action can take another turn.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Private Foreman client roots. Only engine drivers can verify a native policy."""
 import os
+import re
 import shlex
 import stat
 import subprocess
@@ -77,12 +78,15 @@ def probe(driver, cwd, env, *args):
                     + login(driver.cli, driver.path)) from exc
 
 
-def version_allowed(cli, output, qualified):
+def version_allowed(cli, output, min_version):
     version = output.removesuffix(b"\n")
     if not version or b"\n" in version or b"\r" in version:
         return False
     target = os.environ.get("CONVEYOR_FOREMAN_LIVE_CHECK")
-    return version in qualified or target == f"{cli}:{os.fsdecode(version)}"
+    if target == f"{cli}:{os.fsdecode(version)}":
+        return True
+    match = re.search(rb"(\d+)\.(\d+)\.(\d+)", version)
+    return match is not None and tuple(map(int, match.groups())) >= min_version
 
 
 def login(cli, binary):

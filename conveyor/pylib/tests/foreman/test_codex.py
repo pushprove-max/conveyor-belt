@@ -39,7 +39,7 @@ args = sys.argv[1:]
 '''
 CODEX = HEADER + r'''
 if args == ["--version"]:
-    print("codex-cli 0.177.3")
+    print("VERSION")
     sys.exit()
 home = Path(os.environ["CODEX_HOME"])
 if args == ["login", "status"]:
@@ -70,7 +70,7 @@ else:
 '''
 OPENCODE = HEADER + r'''
 if args == ["--version"]:
-    print("opencode v2.4.3")
+    print("VERSION")
     sys.exit()
 home = Path(os.environ["XDG_DATA_HOME"])
 assert home == Path.home() / "data" and home.parent.name == "opencode"
@@ -114,7 +114,7 @@ if (config / "hooks.json").exists():
     subprocess.run(json.loads((config / "hooks.json").read_text())["command"], shell=True, check=True)
 assert home.name == "antigravity" and not (config / "mcp_config.json").exists()
 if args == ["--version"]:
-    print("1.5.25")
+    print("VERSION")
     sys.exit()
 if args == ["usage", "--json"]:
     print("{}")
@@ -194,23 +194,33 @@ if not prompt.endswith("unfinished"):
 
 
 class Codex(Base):
-    cli, module, version = "codex", codex, b"codex-cli 0.177.3"
+    cli, module = "codex", codex
+    older, floor, newer = "codex-cli 0.176.99", "codex-cli 0.177.0", "codex-cli 0.177.4"
     script, key, sid = CODEX, "CODEX_HOME", "01931234-abcd-7000-8000-000000000001"
 
     def home(self):
         return Path(terminal.client.profile(self.cli)[self.key])
 
-    def binary(self):
+    def binary(self, version):
         os.environ.update(XDG_STATE_HOME=self.t, OPENAI_API_KEY="inherited", OPENCODE_SERVER_URL="other")
         binary = Path(self.t, self.cli)
-        binary.write_text(f"#!{sys.executable}\n" + self.script)
+        binary.write_text(f"#!{sys.executable}\n" + self.script.replace("VERSION", version))
         binary.chmod(0o700)
         return str(binary)
 
-    def test_unavailable(self):
-        """An unqualified version must report unavailable before offering to replace a live holder."""
+    def test_version(self):
+        """Only the first triple counts, even if a newer runtime follows an old CLI."""
         os.environ.pop("CONVEYOR_FOREMAN_LIVE_CHECK", None)
-        binary = self.binary()
+        for line, allowed in [(self.floor, True), (self.newer, True), (self.older, False),
+                              (self.older + " (runtime 9.0.0)", False), ("unknown", False)]:
+            with self.subTest(line=line):
+                self.assertEqual(terminal.client.version_allowed(self.cli, line.encode(), self.module.MIN_VERSION),
+                                 allowed)
+
+    def test_unavailable(self):
+        """An old version must report unavailable before offering to replace a live holder."""
+        os.environ.pop("CONVEYOR_FOREMAN_LIVE_CHECK", None)
+        binary = self.binary(self.older)
         with mock.patch.object(main, "_launch_ok", return_value=binary), \
                 mock.patch.object(common_claim, "terminal_claim") as claim, mock.patch("sys.stderr", io.StringIO()) as err:
             self.assertEqual(common_claim.claim("live"), 0)
@@ -221,19 +231,19 @@ class Codex(Base):
             self.assertIn("unavailable", err.getvalue())
             self.assertEqual(common.marked(), "live")
             (self.home() / "signed-out").touch()
-            with mock.patch.object(self.module, "QUALIFIED", (self.version,)):
-                self.assertEqual(main.launch(["--cli", self.cli]), 1)
+            self.binary(self.floor)
+            self.assertEqual(main.launch(["--cli", self.cli]), 1)
             self.assertIn("Sign in", err.getvalue())
             claim.assert_not_called()
 
     def test_live_check(self):
-        """Empty release lists must allow only the exact live check to reach takeover."""
-        binary = self.binary()
+        """Only the exact live check lets an older build reach takeover."""
+        binary = self.binary(self.older)
         self.assertEqual(common_claim.claim("live"), 0)
         with mock.patch.object(main, "_launch_ok", return_value=binary), \
                 mock.patch.object(terminal.start, "running", return_value=True), \
                 mock.patch("builtins.input", return_value="") as prompt:
-            target = f"{self.cli}:{self.version.decode()}"
+            target = f"{self.cli}:{self.older}"
             os.environ["CONVEYOR_FOREMAN_LIVE_CHECK"] = target + "0"
             self.assertEqual(main.launch(["--cli", self.cli]), 1)
             prompt.assert_not_called()
@@ -244,8 +254,7 @@ class Codex(Base):
 
     def connect(self):
         Path(common.FD).mkdir(exist_ok=True)
-        os.environ["CONVEYOR_FOREMAN_LIVE_CHECK"] = f"{self.cli}:{self.version.decode()}"
-        return terminal.DRIVERS[self.cli](self.binary())
+        return terminal.DRIVERS[self.cli](self.binary(self.newer))
 
     def test_lane(self):
         """A hostile wake cannot approve a filing or let the old terminal act after handoff."""
@@ -310,7 +319,8 @@ class Codex(Base):
 
 
 class OpenCode(Codex):
-    cli, module, version = "opencode", opencode, b"opencode v2.4.3"
+    cli, module = "opencode", opencode
+    older, floor, newer = "opencode v2.3.99", "opencode v2.4.0", "opencode v2.5.1"
     script, key, sid = OPENCODE, "XDG_DATA_HOME", "ses_private1"
 
     def test_policy_changed(self):
@@ -346,7 +356,8 @@ class OpenCode(Codex):
 
 
 class Antigravity(Codex):
-    cli, module, version = "antigravity", antigravity, b"1.5.25"
+    cli, module = "antigravity", antigravity
+    older, floor, newer = "1.5.24", "1.5.25", "1.5.31"
     script, key, sid = AGY + RESPONSES, "HOME", "cv-private1"
 
     def test_inherited_tools(self):
@@ -419,10 +430,10 @@ class Chain(unittest.TestCase):
 
     def launch(self, case, answer, text="check\n"):
         binary = self.root.parent / ("agy" if case is Antigravity else case.cli)
-        binary.write_text(f"#!{sys.executable}\n" + case.script.replace(RESPONSES, answer + "\n"))
+        script = case.script.replace("VERSION", case.newer).replace(RESPONSES, answer + "\n")
+        binary.write_text(f"#!{sys.executable}\n" + script)
         binary.chmod(0o700)
         args = self.command + [case.cli]
-        self.env["CONVEYOR_FOREMAN_LIVE_CHECK"] = f"{case.cli}:{case.version.decode()}"
         with subprocess.Popen(args, cwd=self.root, env=self.env, text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
             try:
