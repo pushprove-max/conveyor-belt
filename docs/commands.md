@@ -37,8 +37,10 @@
   for the next card of the issue. Split parts start held only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready issue of `now` after a main-red fix card that a free lane starts, and before the queue order, with no lane or same-file check. When all slots are full, its card takes
-  a slot beyond the cap, and the Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
+  ready issue of `now` before the queue order, with no lane or same-file check. A main-red fix goes first only if
+  a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
+  including cards outside `now`. When all slots are full, the `now` card takes a slot beyond the cap, and the
+  Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
   most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked or when it closes. A
   paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub

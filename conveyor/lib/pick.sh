@@ -580,22 +580,22 @@ pickcap() { # <the control record now> [the control record the turn read]
   # The loop's turn (TURNOTHER set, turnpick(), lib/run.sh): a `land-branch` card started since its count (cardsother(), lib/run.sh, read anew; TURNOWN: the loop's own cards) takes a slot too, seen here under the records' lock in the commit pass, so one that starts during the same-file check is not missed.
   [ -z "${TURNOTHER:-}" ] || [ -n "${BEYOND:-}" ] || { ob=$(cardsother "${TURNOWN:-}" | grep -c .; true) && { [ "$ob" -le "$TURNOTHER" ] || jq -en --argjson b "$1" --argjson d "$CAP0" --argjson n "$((${TURNBUILDING:-0} + ob - TURNOTHER))" '($b.cap // $d) > $n' > /dev/null 2>&1; }; }
 }
-# Whether the now pick below the cap (NOWONLY, which keeps no lanes for its issues) may take the main-red fix card:
-# only when a free lane of <the control record> starts one, with the lanes the loop's cards hold (LANESHELD, given by
-# turnpick()); it prints the lane of each kind (the plan's of: LANEOF, given to redpick() alone), so the card's picked
-# line names that lane, as the pick's own lanes give it. With no LANESHELD, the pick keeps no lanes (as pickrun() with
-# none): it prints nothing; none when the lanes held could not be read (-). Bug: `control now` started the fix card
-# with no lane while no free lane ran fixes, in place of the now issue (with Card 2 the one main-red lane held, Card 1
-# free for issues).
-nowredlane() { # <the control record>
-  local l
-  [ -n "${LANESHELD:-}" ] || return 0
-  [ "$LANESHELD" != - ] && l=$(lanejq "$1" "$LANESHELD" '["red"]') \
-    && jq -e '.take | index("red") != null' <<<"$l" > /dev/null && jq -c .of <<<"$l"
+# The fix card of a red main commit (redpick(), lib/mainred.sh) goes ahead of the queue, as its P0 issue did; it counts
+# toward max-cards (not in `pick retried`), and a run limited by --only takes none. One that cannot be picked leaves
+# the queue to go on. The loop's pick of the record's now list (NOWONLY, turnpick(), lib/run.sh) takes one below the
+# cap, ahead of the now issues, on a free lane that starts one, and none beyond the cap
+# (BEYOND), whose slot is the main-red pick's own (turnpick()). Bug: a now issue took the free slot first (he2bb40c7a188).
+pickred() { # <retried or "">
+  [ -z "$1" ] && [ -z "$ONLY" ] && [ -s "${MAINRED:-}" ] || return 1
+  if [ -n "${NOWONLY:-}" ]; then
+    [ -z "${BEYOND:-}" ] && [ "${LANESHELD:-}" != - ]
+  else
+    [ -z "${BEYOND:-}" ] || [ -n "${REDONLY:-}" ]
+  fi
 }
 pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   # shellcheck disable=SC2034 # TCKEPT: set by pickread(), read by tckept() (lib/pickplan.sh) through testpick() (lib/testaction.sh)
-  local issues=${3:-} n card l again c u m='' f s ro='' PICKMODE RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
+  local issues=${3:-} n card l again c u m='' f s red='' PICKMODE RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
   local -A ik=()
   check && c=$(ctl) || return 1
   # The loop's turn read <the control record> before its issues: what of its now they do not list has closed, unless `control now` asked for it since (adopted()). The plan saves these holds in a lockedfor step of its own, the places of kept texts read from GitHub before it (relrevs() read), and reads the record again, as the commit reads it; the commit then takes them as saved.
@@ -614,7 +614,9 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # read first (pickrel(), below), then the queue (lanequeue()); each card below is passed over unless a free lane
   # starts its kind (LANETAKE), and the issues' kinds are kept by number (ik). LANEOF is the lane each kind starts on.
   # Lanes that are not those the same-file check judged the queue under (LANESEEN: lanekey(), given by turnpick()) start nothing, but those of a lower cap (lanesame()).
-  if [ -z "${BEYOND:-}${NOWONLY:-}" ] && [ -n "${LANESHELD:-}" ]; then
+  # A now issue needs no lane, but a fix ahead of it competes with the whole queue.
+  pickred "${1:-}" && red=1
+  if [ -z "${BEYOND:-}" ] && [ -n "${LANESHELD:-}" ] && { [ -z "${NOWONLY:-}" ] || [ -n "$red" ]; }; then
     [ "${LANESEEN--}" = - ] || lanesame "$LANESEEN" "$c" \
       || { echo "conveyor: the lanes changed after the same-file check; nothing is picked, and the next turn checks again" >&2; echo wait; return 0; }
     l=$(lanejq "$c" "$LANESHELD" null) && LANEOF=$(jq -c .of <<<"$l") && k=$(jq -r .narrow <<<"$l") || return 1
@@ -622,20 +624,16 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
       LANEON=1
       pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
       # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick. So are the cards with no GitHub issue, when the pick below asks for one (testpick(), lib/testaction.sh: TCKEPT): lanequeue()'s look and that pick read it. The commit reads neither: it takes the plan's (lib/pickplan.sh).
-      [ "${PICKPASS:-}" = commit ] || pickread "$issues" "${1:-}" "$c" || return 1
+      [ "${PICKPASS:-}" = commit ] || NOWONLY='' pickread "$issues" "${1:-}" "$c" || return 1
       l=$(lanequeue "$c" "$LANESHELD" "$issues" "${1:-}") || return 1
       UPKINDS=${l#*$'\n'}; [ "$UPKINDS" != "$l" ] || UPKINDS=''; l=${l%%$'\n'*}
       LANEOF=$(jq -c .of <<<"$l") && LANETAKE=" $(jq -r '.take | join(" ")' <<<"$l") " || return 1
       while read -r l k; do [ -z "$l" ] || ik[$l]=$k; done <<<"$UPKINDS"
     fi
   fi
-  # The fix card of a red main commit (redpick(), lib/mainred.sh) goes ahead of the queue, as its P0 issue did; it counts
-  # toward max-cards (not in `pick retried`), and a run limited by --only takes none. One that cannot be picked leaves
-  # the queue to go on. The loop's pick of the record's now list (NOWONLY, turnpick(), lib/run.sh) takes one below the
-  # cap, ahead of the now issues, on a free lane that starts one (ro: nowredlane(), above), and none beyond the cap
-  # (BEYOND), whose slot is the main-red pick's own (turnpick()). Bug: a now issue took the free slot first (he2bb40c7a188).
-  if [ -z "${1:-}" ] && [ -z "$ONLY" ] && { [ -z "${NOWONLY:-}" ] || [ -z "${BEYOND:-}" ]; } && [ -s "${MAINRED:-}" ] && { [ -z "${BEYOND:-}" ] || [ -n "${REDONLY:-}" ]; } && { [ -z "$LANEON" ] || [[ $LANETAKE == *" red "* ]]; } \
-    && [ "${PICKPASS:-}" != plan ] && { [ -z "${NOWONLY:-}" ] || ro=$(nowredlane "$c"); } && n=$(LANEOF=${ro:-$LANEOF} redpick) && [ -n "$n" ]; then echo "$n"; return 0; fi # the plan reads on: redpick() reads no GitHub, so the commit asks it
+  if [ -n "$red" ] && [ "${PICKPASS:-}" != plan ] && { [ -z "$LANEON" ] || [[ $LANETAKE == *" red "* ]]; } \
+    && { [ -z "${NOWONLY:-}" ] || [ "$LANEOF" != '{}' ]; } \
+    && n=$(redpick) && [ -n "$n" ]; then echo "$n"; return 0; fi # the plan reads on: redpick() reads no GitHub, so the commit asks it
   if [ -n "${BEYOND:-}" ] && [ -z "${NOWONLY:-}" ]; then pickbeyond "${1:-}" "$issues"; return 0; fi # (pickbeyond(), above)
   # The release limit (rellimit(), above): while it is on, the cards with no GitHub issue and the issues below are only that release's.
   # The same-file check judged the queue under the limit it read (RELSEEN, its OVLREL, given by turnpick(): unset when
@@ -643,6 +641,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # which it never judged. Nothing is picked; the next turn checks again. The lanes may have read it already (above).
   [ -n "$LANEON" ] || pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
   [ "${PICKPASS:-}" != plan ] || { [ -n "$LANEON" ] || pickread "$issues" "${1:-}" "$c" || return 1; [ -z "$ONLY" ] || planput onlywait "$(pickonly "$issues" "${1:-}" && echo 1)" || return 1; echo plan; return 0; } # the readings made (with the lanes, above) and kept, the plan ends: what follows is the commit's, on the plan's candidates (tcq(), pickq(), lib/pickplan.sh)
+  if [ -n "${NOWONLY:-}" ]; then LANEON='' LANEOF='' LANETAKE=''; fi
   # Then a card with no GitHub issue (testpick(), lib/testaction.sh), asked for at once, ahead of the queue, the same way.
   # A run limited by --only takes only the review follow-ups and split parts of the issues it names (testpick() reads ONLY).
   # It holds back a card as an issue is held: one that depends on an open issue, or has a label the owner set to never build.
