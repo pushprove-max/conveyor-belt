@@ -62,6 +62,19 @@ H63IDLE='serve=1 asking=1 now=running running=0 issues="[]"; declare -A mine=()
   h63keep() { local h; h=$(pickinputs "[]") && echo "$EPOCHSECONDS $h" > "$PICKINPUTS" && echo kept || echo none; }
   h63idle() { pickidle && echo skip || echo full; }
 '
+# Bug it catches: a refused control now replaced the last pick's parent lines with those of the queue without the hold.
+t_h63nowparent() {
+  local id=c20261201T000001-t-0 out
+  setup "[$(issue 5 2026-01-01)]"
+  mkdir -p "$ST/testactions"
+  echo '{}' > "$ST/pickparents"
+  echo 'Depends on: #5' > "$STUB/body.7"
+  jq -cn --arg id "$id" '{cards: [{id: $id, card: null, held: true, parent: 7, label: "Review follow-up of #7",
+    title: "f", body: "", time: "2026-12-01T00:00:01Z", labels: []}]}' > "$ST/testactions/cards.json" || fail "the record of cards"
+  out=$(loop control now "$id" 2>&1) && fail "control now $id accepted a follow-up waiting on #5"
+  [[ $out == *"waits on an open issue its parent"* ]] || fail "control now $id refused for the wrong reason: $out"
+  [ "$(cat "$ST/pickparents")" = '{}' ] || fail "control now $id changed the last pick's parent lines"
+}
 # Bug it catches: pickfar() read the far issues of an entry's own body alone, so a review follow-up whose closed parent
 # #7 depends on other/repo#600 let the idle turn skip the pick, and #600's closing waited up to PICKFULL seconds; then
 # every closed parent counted as waiting, so a follow-up whose closed parent names only #5 made each idle turn pick

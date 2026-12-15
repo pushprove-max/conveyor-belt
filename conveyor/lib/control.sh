@@ -2840,7 +2840,7 @@ nowcardwhy() { # <card id> <open issues json> <control record>
   [ -n "$i" ] || { echo "is no card with no GitHub issue that waits to be picked"; return 0; }
   d=$(mktemp -d) || return 1
   jq -c --argjson i "$i" '{cards: (.[$i] |= del(.held))}' <<<"$rec" > "$d/cards.json" \
-    && rows=$(TACARDS=$d/cards.json TCPROBE=1 TCKEEP=1 LOCKHELD='' testpick "$2" 2>/dev/null)
+    && rows=$(TACARDS=$d/cards.json PICKPARENTS=$d/pickparents TCPROBE=1 TCKEEP=1 LOCKHELD='' testpick "$2" 2>/dev/null)
   rm -rf "$d"
   # testpick()'s reading (TCKEEP): its key, the order and the record, then a line "<index> <place> <kind>" for each ready card.
   [ -n "$rows" ] || { echo "conveyor: control now: cannot read the queue, so whether $1 is ready is not known; nothing changed" >&2; return 1; }
