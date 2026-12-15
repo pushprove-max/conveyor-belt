@@ -6,7 +6,7 @@
 # text file, a move or a glob past the guard; and a passed cp that writes through a symlink or a hard link at the
 # destination onto code, also one made after the hook approved the call.
 set -u
-HOOK=$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh
+HOOK=$(cd "$(dirname "$0")/../../../conveyor/guards" && pwd)/bash-guardrails.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 EV=.claude/plans/x-evidence
 mkdir -p "$T/p/.conveyor" "$T/p/conveyor" "$T/p/$EV" "$T/state"

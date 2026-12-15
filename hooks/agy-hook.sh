@@ -12,8 +12,6 @@ pass() {
   exit 0
 }
 input=$(cat)
-# A print-mode resume belongs to the existing holder. Keep its filing checks.
-if [ "${CONVEYOR_AGY_RESUME:-}" = 1 ] && [ "$event" != PreToolUse ] && [ "$event" != PostToolUse ]; then pass; fi
 if [ "$event" = SessionStart ] || [ "$event" = PreInvocation ]; then
   jq -e --arg event "$event" --arg root "${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}" '
     ($event == "SessionStart" or .invocationNum == 0) and
@@ -28,25 +26,56 @@ hook=$(jq -c '{session_id:.conversationId, cwd, transcript_path:.transcriptPath,
 [ -n "$hook" ] || pass
 export CONVEYOR_INTERACTIVE_CLI=agy
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
-idle=$FD/agy-idle
-holder="$CONVEYOR_FOREMAN_SESSION_PID ${sid:?}"
-if [ "${CONVEYOR_AGY_RESUME:-}" != 1 ] && [ -f "$idle" ] && [ "$(<"$idle")" = "$holder" ]; then
-  rm -f "$idle"
-fi
-agy_idle() {
-  foreman "$sid" && printf '%s\n' "$holder" > "$idle"
-  return 0
+native_hook() {
+  bash "${here:?}/foreman.sh" native "$event" "${sid:?}" <<<"$hook"
 }
 case $event in
   SessionStart | PreInvocation)
     action=start
     if [ "$event" = SessionStart ]; then
+      if [[ ${ANTIGRAVITY_APP_DATA_DIR:-} == /* && -d $ANTIGRAVITY_APP_DATA_DIR ]]; then
+        python3 -IS - <<'PY' || echo "Could not register the Antigravity data directory for the Board." >&2
+import fcntl
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+
+folder = Path(os.environ["ANTIGRAVITY_APP_DATA_DIR"]).resolve(strict=True)
+state = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "conveyor"
+state.mkdir(mode=0o700, parents=True, exist_ok=True)
+registry = state / "agy-data-dirs.json"
+repair = f"Repair or delete {registry}, then start a new Antigravity session."
+# Concurrent starts must keep each other's entries while the Board reads without a lock.
+with registry.with_suffix(".lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        entries = json.loads(registry.read_text())
+    except FileNotFoundError:
+        entries = {}
+    except ValueError as error:
+        raise SystemExit(f"Invalid registry data ({error}). {repair}") from error
+    if not isinstance(entries, dict):
+        raise SystemExit(f"Expected a registry object. {repair}")
+    now = int(time.time())
+    recent = {str(folder): now}
+    for path, seen in entries.items():
+        if type(seen) is not int or not os.path.isabs(path):
+            raise SystemExit(f"Invalid registry entry. {repair}")
+        if now - 30 * 86400 <= seen <= now:
+            recent.setdefault(path, seen)
+    newest = sorted(recent.items(), key=lambda item: item[1], reverse=True)
+    with tempfile.NamedTemporaryFile(dir=state, mode="w", delete=False) as tmp:
+        json.dump(dict(newest[:32]), tmp)
+    os.replace(tmp.name, registry)
+PY
+      fi
       same_process_holder && pass
     else
       action=words
     fi
     context "$action" | jq -Rs 'rtrimstr("\n") | if length > 0 then {injectSteps:[{systemMessage:{systemMessage:.}}]} else {} end'
-    [ "$event" != SessionStart ] || agy_idle
     ;;
   PreToolUse | PostToolUse)
     if jq -e '.toolCall.name == "run_command" and (.toolCall.args.CommandLine | strings | length > 0)' <<<"$input" >/dev/null; then
@@ -62,15 +91,13 @@ case $event in
         filing_hook filed >/dev/null
       fi
     fi
-    [ "$event" != PostToolUse ] || [ "${CONVEYOR_AGY_RESUME:-}" = 1 ] || check
+    if [ "$event" = PostToolUse ] && foreman "$sid" && native_hook; then check; fi
     pass
     ;;
   Stop)
-    check
     jq -e '.continuationActive == false and .terminationReason == "NO_TOOL_CALL"' <<<"$input" >/dev/null || pass
-    wake=$(drain) || pass
-    if [ -z "$wake" ]; then agy_idle; pass; fi
-    jq -Rsc '{decision:"continue",reason:rtrimstr("\n")}' <<<"$wake"
+    foreman "$sid" && repair=$(native_hook) && [ -n "$repair" ] || pass
+    jq -cn --arg reason "$repair" '{decision:"continue",reason:$reason}'
     ;;
   *) pass ;;
 esac

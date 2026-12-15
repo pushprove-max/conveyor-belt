@@ -698,7 +698,8 @@ def status(want):
     who). A record that gives no snapshot is one line, "<repo>: no snapshot (<why>)", the why never empty and one line
     (the last the engine said: of a stack trace, its error); when one read before (keepsnap), "<repo>: the last
     snapshot, made <age> ago (a new one failed: <why>):" in its place, and that snapshot's lines as above. <project>
-    names one record of mine; with none, every one of them. Then the watcher's last poll, from the poll log:
+    names one record of mine; with none, every one of them. Next comes "delivery: <JSON>" with monitoring,
+    delivery, pendingCount and pendingSummary. Then the watcher's last poll, from the poll log:
     "watcher: last poll ended <time>, took <n> s (<outcomes>)", or "watcher: no poll logged yet", with "down since
     <time>; " after "watcher: " while watch-conveyor.sh does not run (common_wake.down_since). Last, the Foreman's
     waiter: "waiter: listening", "waiter: starting again" or "waiter: down: <why>" (common_wake.status_tail)."""

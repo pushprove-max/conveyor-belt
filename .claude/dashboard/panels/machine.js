@@ -120,22 +120,12 @@
     if (f.lastWakeAt) { const w = h('span', null, 'last woken '); w.append(ctx.since(f.lastWakeAt, ' ago')); meta.append(w); }
     if (f.lastNoteAt) { const w = h('span', null, 'last note '); w.append(ctx.since(f.lastNoteAt, ' ago')); meta.append(w); }
     if (!f.lastWakeAt && !f.lastNoteAt) meta.append(h('span', null, 'never woken yet'));
-    const waiting = Array.isArray(f.waiting) ? f.waiting : [];
-    meta.append(h('span', null, waiting.length ? `${waiting.length} waiting on it` : 'nothing waiting on it'));
+    const status = ctx.text.deliveryStatus(f.delivery);
+    const waiting = f.delivery?.pendingSummary ?? f.waiting ?? [];
+    if (status) head.append(ctx.chip(status.label, status.warn ? 'warn' : 'ok'));
+    if (!status?.recover) meta.append(h('span', null, waiting.length ? `${waiting.length} waiting on it` : 'nothing waiting on it'));
     li.append(head, meta);
-    if (waiting.length) {
-      const ul = h('ul', 'foreman-waiting');
-      // A line is keyed by its text (a second one the same by its count): the row is drawn in place (ctx.patch).
-      const seen = new Map();
-      waiting.forEach((t) => {
-        // Through the shared text parts: an issue title's `code` shows as a code span, never with its backticks.
-        const li = ctx.text.fill(h('li'), String(t), null, new Set(), 'waiting'), n = seen.get(t) || 0;
-        seen.set(t, n + 1);
-        li.dataset.key = n ? `wait:${t}#${n}` : `wait:${t}`;
-        ul.append(li);
-      });
-      li.append(ul);
-    }
+    if (waiting.length) li.append(ctx.text.wakeList(waiting, status?.recover));
     return li;
   }
 

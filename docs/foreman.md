@@ -28,6 +28,13 @@ or says `new`. Conveyor blocks native tools in a private folder and leaves the p
 If the ID changes, a permission prompt stalls the turn or no successful result arrives, the wake
 stays in the queue. If the conversation is missing, run `conveyor.sh foreman --cli antigravity --new`.
 
+For interactive Antigravity, check the Foreman on the Board or in `/pulse`. `Watching` means the
+chat can receive wakes. `Watching · Chat disconnected` means monitoring continues without the chat.
+When wakes wait, you see how many. If monitoring stops, you see how many wakes Conveyor saved.
+Use **Copy wake** to copy the first line of a wake (up to 200 characters). **Copy terminal command**
+copies `conveyor.sh foreman --cli antigravity`. Neither button removes a wake.
+Run `conveyor.sh foreman status` to see the same details on the delivery line.
+
 To test an older build, get the owner's approval for a [live check](../CONTRIBUTING.md#foreman-live-check)
 in a disposable project.
 Use one conversation, one synthetic wake, one terminal
@@ -47,7 +54,7 @@ gets the pending messages.
 Only Claude Code sends cache pings and renews its hook. Usage alerts show Claude usage.
 The prompt names the CLI and shows the Conveyor, limit and alerts watchers. Claude Code also
 shows the idle watcher in `/pulse`. If the limit watcher cannot read Claude usage, you see
-`Claude limit unavailable`. The last poll and the waiter status follow the watcher list.
+`Claude limit unavailable`. The delivery status, last poll and waiter status follow the watcher list.
 When the project changes engines, the terminal finishes the current call and reloads with the
 same role. If the install is missing, the messages stay in the queue.
 If a watcher stops four times in an hour without a report, the terminal shows `WATCHER DOWN`.
@@ -140,8 +147,8 @@ If you set `CODEX_HOME`, setup uses that folder instead. It keeps your other hoo
 In a project with an installed engine, the hooks give Codex the Foreman instructions, start the waiter
 and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
 `codex exec`, other headless runs and subagents skip the startup instructions and leave the Foreman in place.
-Outside Orca, Conveyor runs `codex queue --resume` to wake an idle Codex thread.
-Before each wait, the Codex and Orca relays check which version the project uses.
+Conveyor runs `codex queue --resume` to wake an idle Codex thread.
+Before each wait, the Codex relay checks which version the project uses.
 If that version is installed, the relay uses its waiter. Otherwise it keeps the current waiter.
 If three attempts fail, Conveyor saves the wake for your next prompt and pauses sends until you receive it.
 If Conveyor cannot run `codex`, you receive wakes at the end of a turn or on your next prompt.
@@ -151,8 +158,8 @@ For interactive OpenCode v2, run `conveyor.sh setup --foreman`. If `opencode` is
 `~/.config/opencode` exists, setup installs `~/.config/opencode/plugins/conveyor-foreman.js`.
 If you set `XDG_CONFIG_HOME`, it replaces `~/.config`. In a project with an installed engine,
 the plugin gives a new top-level session its Foreman instructions. Say “take on the Foreman role”
-to claim the session. The plugin checks the waiter at each step and tool call. Outside Orca,
-it listens for wakes even while the session sits idle. If OpenCode refuses a wake three times,
+to claim the session. The plugin checks the waiter at each step and tool call.
+It listens for wakes even while the session sits idle. If OpenCode refuses a wake three times,
 the plugin saves it for the next turn and pauses sends until the wake leaves the queue.
 The terminal Foreman keeps its private OpenCode profile.
 
@@ -163,25 +170,31 @@ in the settings file the Foreman names and set `GEMINI_API_KEY`.
 For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
 `~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,
-check commands that file issues and deliver wakes. While the session is idle, Conveyor runs
-`agy --conversation <id> --print` to send the wake to the same conversation. During a turn or
-while you answer a picker, the wake waits for the turn to end or for your next prompt.
+check commands that file issues and deliver wakes. Antigravity runs
+`conveyor.sh foreman wait --session <id>` in the background. You can keep typing.
+When work arrives, the command prints the wake and ends. The live chat streams the reply
+and shows its usual pickers. An idle server restart can stop the wait. Send a prompt in the
+same chat to pick up saved wakes if it still holds the role.
 Interactive Antigravity subagents leave the Foreman role with their parent session.
-In an idle chat, the watchers keep running when Orca restarts `agy` and `orca-provider-exec`.
-They stop when you close the last tab for that chat, quit Orca or give up the Foreman role.
-In a terminal, they stop when you quit `agy`.
+The wait checks in every 15 seconds. After a minute without a check, the watchers keep
+saving wakes for up to 90 more minutes. They stop after four hours without new user input
+even if the wait still runs. Saved wakes stay on disk. Another chat can take over at once.
+Run `/conveyor-belt:foreman off` to stop watching now.
+
+For unattended work, leave `conveyor.sh foreman --cli antigravity` running in a dedicated
+terminal. If the chat still holds a live lease, type `Take over` when asked. After the lease
+expires, the terminal takes over without asking. The old wait loses access to the queue.
+The terminal starts its own conversation and picks up saved wakes. It needs no chat input
+to keep watching. If the terminal exits and no other session takes over, run the same
+command again to resume its saved conversation and pick up pending wakes.
+
 The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
 
 When the background waiter queues a wake for your next prompt, Conveyor can show a desktop
-notification on macOS or on Linux with `notify-send`. It shows up to 160 characters of the first
-non-empty line of the newest wake, at most once a minute.
+notification on macOS or on Linux with `notify-send`. It shows only the number of wakes waiting.
+Conveyor alerts you once for each set of waiting wakes. If the chat is listening, Conveyor gives
+it 60 seconds to confirm receipt before it alerts you.
 You can [turn off desktop notifications](../conveyor/README.md#foreman) before you start the Foreman.
-
-In Orca, Conveyor can send wakes to an idle Codex, OpenCode or Antigravity session.
-You can keep typing while the waiter runs in the background. If `ORCA_CLI_COMMAND` points to an
-executable, Conveyor sends wakes to the chat in `ORCA_AGENT_SESSION_ID` or, if that is empty,
-to the terminal in `ORCA_TERMINAL_HANDLE`. If all three attempts fail, Conveyor queues the wake
-for your next prompt and pauses Orca sends until the wake leaves the queue.
 
 A new session in the main checkout takes the role when no session holds it, or when the session that holds it is gone.
 When a live session holds it, the new session asks you whether to take it over (`conveyor/README.md`, Foreman).
@@ -462,6 +475,8 @@ see only that project. It shows:
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
   got in a wake. The next wake names it too, but not a wake that only says a project is idle. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
+- `delivery: <JSON>` shows the monitoring state (`monitoring`), chat connection (`delivery`), number of
+  pending wakes (`pendingCount`) and their summaries (`pendingSummary`).
 - the watcher's last poll: when it ended and how long it took, with what it read for each project. While the
   `conveyor` watcher does not run, the line starts with `watcher: down since <time>;`. With no waiter running,
   `<time>` is when the first waiter of this stop ended, or stopped its watchers to move to a new install. Tries to start it again do not change that time, and a new waiter that stops before it starts

@@ -397,10 +397,10 @@ def foremandir(f):
     return os.path.join(f.st, "foreman")
 
 
-def notes(f, pnm):
+def notes(d, pnm):
     """(pn, the notes file): the plugin problem notes for the models with no price, the models filed, and the open
     repeated-block notes (repeats) whose signature no filed line names."""
-    pn, d = {"notes": [], "filed": [], "repeats": []}, foremandir(f)
+    pn = {"notes": [], "filed": [], "repeats": []}
     if not d:
         return pn, ""
     bugs, noted = readtext(os.path.join(d, "plugin-bugs.md")), readtext(os.path.join(d, "noprice-noted"))

@@ -5,7 +5,7 @@
 # search, and no case counted them. A realpath on PATH that logs each call stands in for the real one and hands on to
 # it: no direct call can count the resolutions a hook run makes.
 set -u
-HOOK=$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh
+HOOK=$(cd "$(dirname "$0")/../../../conveyor/guards" && pwd)/bash-guardrails.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/home" "$T/bin" "$T/p/a" "$T/p/b" "$T/p/c"
 git init -q "$T/p"

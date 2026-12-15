@@ -245,7 +245,7 @@ fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit>
 # more than FITLINES lines of the conflicts: the + and - lines, marker lines left out, of the diff from <the merge with
 # its markers> to the tree staged at <worktree> (pylib/fastfit.py changed). Prints the review's section (the reasons, then that diff) and returns 0
 # when the review is due, 1 when not. A pack or a diff it cannot read makes the review due, saying so.
-FITGUARDS='["/.claude/hooks/", "/hooks/", "/conveyor/card-settings.json", "/conveyor/guard-*.sh", "/conveyor/opencode/screen.mjs"]'
+FITGUARDS='["/conveyor/guards/", "/.claude/hooks/", "/hooks/", "/conveyor/card-settings.json", "/conveyor/guard-*.sh", "/conveyor/opencode/screen.mjs"]'
 FITLINES=10
 fithigh() { # <worktree> <files that conflict, one a line> <the merge with its markers, a tree>
   local pipe tp f x d n='' why=()

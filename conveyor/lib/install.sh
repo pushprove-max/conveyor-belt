@@ -174,8 +174,8 @@ codesweep() {
 # folder it runs from: every file under conveyor/ but its tests, Python tests (pylib/tests) and state folders, its
 # *.test.sh and *.test.py files, its README.md
 # and the test pack's card rules (lib/test-*.md, which only tests copy), with the card rules (conveyor/rules/*.md,
-# cardrules()) and the Foreman's owner-rules.md; shim.sh; the guard hooks a card's settings run (.claude/hooks/,
-# cardsettings()) but their tests; the plugin's bin/ (ast-grep and cb-ast, which sessions and reviews run from the
+# cardrules()) and the Foreman's owner-rules.md; shim.sh; the guards cardsettings() runs from conveyor/guards/
+# and the hooks in .claude/hooks/ except their tests; the plugin's bin/ (ast-grep and cb-ast, which sessions and reviews run from the
 # folder the loop runs from: reviewtools(), lib/review.sh) but its tests; and the scripts the loop and cards run from
 # .claude/scripts/ (decision.sh, which lib/needsask.sh runs; approval.sh, which the dependency guard hook runs; dashboard_limit.py and the dashboard_limit_*.py parts it
 # loads, noprice()). A loop on an install that goes on past a commit runs its new cards from the install it started
@@ -660,7 +660,7 @@ board() { # [password file]
 }
 # The Board's login store, where dashboard_server.py reads it.
 boardauth() { echo "${CONVEYOR_DASHBOARD_AUTH:-$(dirname "${CONVEYOR_RULING_LOG:-$HOME/.claude/rulings/conveyor.jsonl}")/dashboard-auth.json}"; }
-# The Board's address that board prints (the browser opens localhost only, .claude/hooks/lib/board-open.sh): https://localhost:<port>/, or
+# The Board's address that board prints (the browser opens localhost only, conveyor/guards/lib/board-open.sh): https://localhost:<port>/, or
 # https://<this host>.local:<port>/ when the host file says {"board": {"lan": true}} and "No login on this device" is
 # off. While it is on, only localhost lets this machine in with no password.
 boardurl() {

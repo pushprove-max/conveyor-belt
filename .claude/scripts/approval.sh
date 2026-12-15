@@ -8,7 +8,7 @@
 # approval is good for the day it was given only. A gate that refuses an action until the owner approves it calls
 # this, and its refusal says to ask the owner by picker with that header.
 # The project is CLAUDE_PROJECT_DIR, else the current folder.
-. "${BASH_SOURCE[0]%/*}/../hooks/lib/rulings.sh"
+. "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib/rulings.sh"
 [ -n "${1:-}" ] || { echo "usage: approval.sh <header>" >&2; exit 2; }
 LOG=$(rulings_log) && PREFIX=$(rulings_prefix) || exit 1
 HERE=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 1

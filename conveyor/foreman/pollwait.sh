@@ -17,7 +17,7 @@ OUT='' OUTREAD='' TICKS=0
 waittick() { TICKS=$((TICKS + 1)); renewnotes "$RECS"; }
 waitpoll() { # <seconds left in first tick>
   [ -n "$OUTREAD" ] || { OUTREAD=1; . "$FHERE/../../.claude/scripts/dashboard_service.sh" \
-    && . "$FHERE/../../.claude/hooks/lib/board-open.sh" && OUT=$(board_dir_) || OUT=''; }
+    && . "$FHERE/../guards/lib/board-open.sh" && OUT=$(board_dir_) || OUT=''; }
   TICKS=1
   if [ -n "$OUT" ]; then pause "$1" waittick; else sleep "$1"; fi
   GAP=$((TICKS * POLL))

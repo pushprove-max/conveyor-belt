@@ -329,7 +329,7 @@ perf_ai() { # <since> <streams> < card records
 }
 
 # The median run time in ms (ms_body, to one decimal place) of the hooks that ran from <since> (seconds since 1970)
-# on, null when none ran: of the rows of the hooks' fire log (.claude/hooks/lib/hook-fire-log.sh), one file for each
+# on, null when none ran: of the rows of the hooks' fire log (conveyor/guards/lib/hook-fire-log.sh), one file for each
 # UTC day to <now>, $HOME/.claude/hook-fire-log/conveyor.<day>.jsonl, or the one file that CONVEYOR_HOOK_FIRE_LOG
 # names. A row with no number ms_body or no timestamp is left out. perf_hookrows gives those files' rows as they are.
 perf_hookrows() { # <since> <now>

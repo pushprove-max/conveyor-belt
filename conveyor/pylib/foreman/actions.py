@@ -205,8 +205,8 @@ def guard(main, host, argv):
         for i, name in enumerate(("git-safety", "bash-guardrails", "machine-service-guard",
                                   "adversarial-review-gate", "dependency-addition-guard")):
             hook = hooks[i]
-            script = f"hooks/{name}.sh"
-            if not hook["command"].endswith("/shim.sh .claude/" + script) or hook["onFailure"] != "block":
+            script = f"conveyor/guards/{name}.sh"
+            if not hook["command"].endswith("/shim.sh " + script) or hook["onFailure"] != "block":
                 raise ValueError
             output = picker._call(script, main=main, host=host, timeout=hook["timeout"], hook_event_name="PreToolUse",
                                   tool_name="Bash", tool_input=tool)

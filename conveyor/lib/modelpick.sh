@@ -47,7 +47,7 @@ cardgroup() {
 }
 # <issue json> <issue number> <the card it resumes (resumeplan(), lib/card.sh), or ''> <card>: prints 1 when the card's
 # build sessions (its first build, and a bug card's rebuild) must write a plan before they edit (CONVEYOR_PLAN_REQUIRED,
-# which builder() in lib/session.sh gives the hook .claude/hooks/plan-before-edit.sh), else 0. 1 for a retried card (it
+# which builder() in lib/session.sh gives the hook conveyor/guards/plan-before-edit.sh), else 0. 1 for a retried card (it
 # resumes a blocked card; its issue has retried lines, as `retry` moved them there; or, with no GitHub issue (0), it
 # was given back of a card, testcardwas(), lib/testaction.sh, or is a main-red fix card given back of one, redwas(),
 # lib/redfix.sh, kept patch or not) and for an issue whose group

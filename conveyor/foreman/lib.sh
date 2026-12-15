@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Foreman mode's shared reading (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b). Sourced, never run.
 # It holds only what a bash file still calls: the hooks that stay bash (waiter.sh, hooks/units-fetch.sh,
-# .claude/hooks/lib/rulings.sh), the watcher's wait between two polls (pollwait.sh) and the engine files that source it
+# conveyor/guards/lib/rulings.sh), the watcher's wait between two polls (pollwait.sh) and the engine files that source it
 # (commands/auto.sh, lib/standing.sh). Every other part of the Foreman is Python, in pylib/foreman/ (common.py, common_wake.py,
 # common_claim.py and common_filing.py hold the twins of the functions that were here); pylib/tests/foreman/
 # test_lib_callers.py fails on a function here that no bash file calls.
@@ -188,24 +188,9 @@ lockfree() { printf '%s\n' "$BASHPID $EPOCHREALTIME" > "$FD/claim.turn"; exec 9>
 # ended_line <line>: 0 for a waiter.log end line, "<time> <pid> ended: <why>" (waiter.sh's, or waiter_state's for a
 # waiter killed with no time to say why), as common_wake._ended reads it.
 ended_line() { case ${1#* * } in 'ended: '*) return 0 ;; esac; return 1; }
-# Orca can keep running after the last tab for a chat closes.
-agy_chat() {
-  [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ] && [ -n "${ORCA_AGENT_SESSION_ID:-}" ] &&
-    [ -f "${ORCA_CLI_COMMAND:-}" ] && [ -x "$ORCA_CLI_COMMAND" ]
-}
-agy_chat_closed() {
-  agy_chat || return 1
-  local reply
-  # A failed lookup is not evidence that the last tab closed.
-  reply=$(timeout -k 1 5 env -u ORCA_AGENT_SESSION_ID -u ORCA_AGENT_SESSION_SPAWN_TOKEN -u ORCA_STRUCTURED_SESSION \
-    "$ORCA_CLI_COMMAND" agent show "orca_session_id:$ORCA_AGENT_SESSION_ID" --json 2>/dev/null) || :
-  jq -e '(.ok == true and .result.places == []) or (.ok == false and .error.code == "agent_unknown")' \
-    <<<"$reply" >/dev/null 2>&1
-}
-# Skip the hook's shells. In a terminal the waiter must end when agy quits.
+# Skip the hook's shells.
 session_pid() {
-  local p c host parent
-  AGY_WORKER_PID=
+  local p c
   [ -z "${CONVEYOR_FOREMAN_SESSION_PID:-}" ] || return 0
   # Skip the short-lived Python claim command when it starts the check.
   p=${CONVEYOR_CLAIM_PARENT:-$PPID}
@@ -213,30 +198,6 @@ session_pid() {
     c=$(ps -o comm= -p "$p" 2>/dev/null) || break
     case ${c##*/} in
       bash | sh | dash | zsh | -bash | -sh | -zsh) p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') ;;
-      agy)
-        [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ] || break
-        host=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
-        # Orca recycles the provider with agy. Linux can cut comm to 15 bytes.
-        while [ "${host:-1}" -gt 1 ]; do
-          parent=$(ps -o comm= -p "$host" 2>/dev/null) || break
-          if [ "${parent##*/}" = orca-provider-e ]; then
-            IFS= read -r -d '' parent < <(p_argv "$host") || break
-          fi
-          [ "${parent##*/}" = orca-provider-exec ] || break
-          host=$(ps -o ppid= -p "$host" 2>/dev/null | tr -d ' ')
-        done
-        [ "${host:-1}" -gt 1 ] || break
-        if ! agy_chat; then
-          # A terminal belongs to the shell, not to the conversation. Follow only a detached application host.
-          [ -z "${ORCA_TERMINAL_HANDLE:-}${ORCA_AGENT_SESSION_ID:-}" ] || break
-          parent=$(ps -o comm= -p "$host" 2>/dev/null) || break
-          case ${parent##*/} in *sh | nu) break ;; esac
-          case $(ps -o tty= -p "$p" 2>/dev/null | tr -d ' ') in '?' | '??') ;; *) break ;; esac
-        fi
-        # hooks/interactive.sh compares this worker across chats that share the same host.
-        export AGY_WORKER_PID=$p
-        p=$host
-        break ;;
       *) break ;;
     esac
   done
@@ -466,7 +427,7 @@ pending_put() { # stdin becomes one pending wake; nonzero when not written
     && mv "$f" "$PENDING/$(date -u +%Y%m%dT%H%M%SZ)-$$-${f##*.put.}.wake"
 }
 # pending_run <ack file> [<checked>]: prints each pending wake whole, oldest first, lists each in <ack file>; 0 when any.
-# An empty ack path lists just the basenames for the terminal to read under claim.lock.
+# An empty ack path lists just the basenames for a consumer to read under claim.lock.
 # With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line it does not name waits. An idle line
 # (any form: idle, or paused with released cards that wait, each with or without released cards held) ends as $IDLERE, idle.py's ERE (`idle-fresh.sh --text`),
 # which the caller reads at its start (waiter.sh); when it is empty, every wake waits (nonzero, nothing printed): no

@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Wake delivery across terminal turns and holder changes."""
+import fcntl
 import io
 import json
 import os
 import select
 import shutil
 import subprocess
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +18,7 @@ from pylib.foreman import (
     common_wake,
     delivery,
     history,
+    native,
     note,
     picker,
     start,
@@ -66,8 +69,6 @@ class Delivery(Base):
             self.assertFalse(start.running(sid))
 
     def interactive_engine(self):
-        for key in ("ORCA_CLI_COMMAND", "ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE"):
-            os.environ.pop(key, None)
         os.environ.update(HOME=self.t, CLAUDE_CONFIG_DIR=self.t, CONVEYOR_FOREMAN_DIR=common.FD,
                           CLAUDE_PLUGIN_OPTION_boardAutoOpen="false")
         for key in ("CONVEYOR_FOREMAN_SESSION_PID", "CONVEYOR_CARD", "CONVEYOR_LANE"):
@@ -148,24 +149,19 @@ class Delivery(Base):
         self.assertEqual(hook("drain").stdout, wake.stderr)
         self.assertFalse(Path(queued.stdout.strip()).exists())
 
-    def relay(self, chat, fail=False, codex=False):
+    def relay(self, fail=False):
         self.interactive_engine()
         self.assertTrue(common.pending_put("wake up\n"))
         Path(common.MARK).write_text("ses_one\n")
-        name = "orca-relay" if chat is not None else "codex-relay"
+        name = "codex-relay"
         relay = Path(common.FD, name + ".pid")
         relay.write_text(f"{os.getpid()} ses_one {os.getpid()}\n")
-        bridge = Path(common.FHERE).parents[1] / "hooks" / ("codex-hook.sh" if codex else "opencode-hook.sh")
+        bridge = Path(common.FHERE).parents[1] / "hooks/codex-hook.sh"
         payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN, "session_pid": os.getpid(),
                               "stop_hook_active": False})
-        cli = Path(self.t, "send")
+        cli = Path(self.t, "codex")
         cli.write_text("""#!/bin/bash
 printf '%s\\n' "$@" >> "$HOME/calls"
-if [ "$1" = agent ]; then
-  echo "${ORCA_AGENT_SESSION_ID+x}${ORCA_AGENT_SESSION_SPAWN_TOKEN+x}${ORCA_STRUCTURED_SESSION+x}" >> "$HOME/env"
-else
-  echo "${ORCA_TERMINAL_HANDLE+x}" >> "$HOME/env"
-fi
 exit "$RESULT"
 """)
         cli.chmod(0o755)
@@ -191,13 +187,9 @@ else
 fi
 """)
         clock.chmod(0o755)
-        os.environ.update(CONVEYOR_CODEX_CMD=str(cli), RELAY=name, RESULT=str(int(fail)),
+        os.environ.pop("CONVEYOR_CODEX_CMD", None)
+        os.environ.update(RELAY=name, RESULT=str(int(fail)),
                           PATH=self.t + os.pathsep + os.environ["PATH"])
-        if chat is not None:
-            os.environ.update(ORCA_CLI_COMMAND=str(cli), ORCA_TERMINAL_HANDLE="term")
-        if chat:
-            os.environ.update(ORCA_AGENT_SESSION_ID="chat", ORCA_AGENT_SESSION_SPAWN_TOKEN="token",
-                              ORCA_STRUCTURED_SESSION="1")
         done = Path(self.t, "done")
         os.mkfifo(done)
         if fail:
@@ -210,9 +202,9 @@ fi
         self.addCleanup(os.close, fd)
         # Only a separate hook proves the relay releases the chat's pipes and survives repeated checks.
         for _ in range(2):
-            out = subprocess.check_output(["bash", bridge, "PostToolUse" if codex else "check"],
+            out = subprocess.check_output(["bash", bridge, "PostToolUse"],
                                           input=payload, text=True, timeout=10)
-            self.assertEqual(out, "{}\n" if codex else "")
+            self.assertEqual(out, "{}\n")
         self.assertTrue(select.select([fd], [], [], 15)[0])
         # A takeover before restart must not replay a delivered wake or duplicate a requeue.
         delivery.transfer()
@@ -220,12 +212,11 @@ fi
         pid, sid, parent = relay.read_text().split()
         self.assertNotEqual(pid, parent)
         self.assertEqual((sid, parent), ("ses_one", str(os.getpid())))
-        self.assertEqual(Path(self.t, "env").read_text(), "\n" * (3 if fail else 1))
         self.assertEqual(Path(self.t, "delays").read_text().split(), ["5", "5", "2", "2"] if fail else ["2"])
         if fail:
             wake, = self.pending.glob(name + "-*.wake")
             self.assertEqual(wake.read_text(), "wake up\n")
-            out = subprocess.check_output(["bash", bridge, "Stop" if codex else "prompt"],
+            out = subprocess.check_output(["bash", bridge, "Stop"],
                                           input=payload, text=True, timeout=10)
             self.assertEqual(out.count("wake up"), 1)
             self.assertFalse(wake.exists())
@@ -270,32 +261,15 @@ sleep() {
                                 NEW=new.name, MISSING="c" * 40))
         self.assertEqual(Path(self.t, "calls").read_text().splitlines(), [old.name, new.name, new.name])
 
-    def test_orca_chat(self):
-        """Chat takes precedence over a terminal handle and repeated hooks send only once."""
-        self.assertEqual(self.relay(True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"])
-
-    def test_orca_terminal(self):
-        """A terminal without a chat ID must receive the wake without another prompt."""
-        self.assertEqual(self.relay(False), ["orchestration", "send", "--to", "term", "--subject",
-                                           "Conveyor wake", "--body", "wake up", "--json"])
-
-    def test_orca_requeue(self):
-        """A dead chat must leave the wake for the next prompt instead of retrying forever."""
-        self.assertEqual(self.relay(True, fail=True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"] * 3)
-
     def test_codex_queue(self):
         """Repeated hooks must resume the idle thread once without waiting for a prompt."""
-        self.assertEqual(self.relay(None, codex=True),
+        self.assertEqual(self.relay(),
                          ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"])
 
     def test_codex_requeue(self):
         """Three failed sends must leave one wake for the hook and pause further sends."""
-        self.assertEqual(self.relay(None, fail=True, codex=True),
+        self.assertEqual(self.relay(fail=True),
                          ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"] * 3)
-
-    def test_codex_orca(self):
-        """An available Codex binary must not take a wake from Orca."""
-        self.assertEqual(self.relay(True, codex=True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"])
 
     def test_interactive_codex(self):
         """Codex lost claims, filing refusals and held wakes without a synchronous bridge."""
@@ -347,33 +321,6 @@ sleep() {
         os.environ["CONVEYOR_FOREMAN_WATCHERS"] = 'echo "$$ $CONVEYOR_FOREMAN_SESSION_PID" > "$HOME/ready"; exec sleep 120'
         return launcher, worker, fd
 
-    def test_orca_provider_recycle(self):
-        """Orca killed detached processes by tree token and the waiter followed the recycled provider."""
-        launcher, worker, fd = self.agy_worker()
-        provider = Path(self.t, "orca-provider-exec")
-        shutil.copy("/bin/sh", provider)
-        os.environ.update(ORCA_PROVIDER_TREE="tok", ORCA_AGENT_SESSION_ID="s1", ORCA_CLI_COMMAND="/bin/true")
-        # Only real parents exercise the hook's PID walk and the environment inherited across exec.
-        subprocess.run([provider, "-c", '"$@"; exit $?', "provider",
-                        worker, "-c", 'echo $$ > "$HOME/worker"; "$0" PostToolUse; exit $?', launcher],
-                       input=json.dumps({"conversationId": "s1", "cwd": common.CONVEYOR_MAIN}),
-                       cwd=self.t, text=True, timeout=10, check=True)
-        folder = Path(common.FD)
-        ready = select.select([fd], [], [], 5)[0]
-        relay, _, owner = (folder / "orca-relay.pid").read_text().split()
-        self.assertEqual(owner, str(os.getpid()))
-        self.assertTrue(ready)
-        watcher, host = os.read(fd, 128).decode().split()
-        waiter, _, parent, sid = (folder / "waiter.pid").read_text().splitlines()[0].split()
-        self.assertEqual((parent, host, sid), (owner, owner, "s1"))
-        self.assertEqual((folder / "agy.pid").read_text().split(), [Path(self.t, "worker").read_text().strip(), sid])
-        for child in (relay, waiter, watcher):
-            args = common._out(["ps", "eww", "-p", child, "-o", "command="])
-            self.assertTrue("ORCA_AGENT_SESSION_ID=s1" in args, child)
-            self.assertFalse("ORCA_PROVIDER_TREE=" in args, child)
-        Path(common.MARK).write_text("s2\n")
-        self.assertTrue(common_claim._free(common.FD + "/waiter.lock", 5))
-
     def test_antigravity_worker_restart(self):
         """An idle agy restart killed the waiter and its watchers before the next prompt."""
         launcher, worker, fd = self.agy_worker()
@@ -388,7 +335,7 @@ sleep() {
 
         first = invoke()
         pid, _, host, sid = first
-        self.assertEqual((host, sid), (str(os.getpid()), "s1"))
+        self.assertEqual(sid, "s1")
         self.assertTrue(select.select([fd], [], [], 5)[0])
         watcher, parent = os.read(fd, 128).decode().split()
         self.assertEqual(parent, host)
@@ -402,18 +349,54 @@ sleep() {
         self.assertTrue(common_claim._free(common.FD + "/waiter.lock", 5))
         self.assertFalse(Path(common.FD, "watchers.pid").exists())
 
+    def test_antigravity_profiles(self):
+        """Child sessions must not register profiles or evict recent top-level sessions."""
+        self.interactive_engine()
+        launcher, error = common_claim.agy_hook_launcher()
+        self.assertFalse(error)
+        alias = Path(self.t, "alias")
+        alias.symlink_to(self.t)
+        registry = Path(self.t, "conveyor/agy-data-dirs.json")
+        now = int(time.time())
+        registry.write_text(json.dumps({self.t: now - 100, str(alias.parent / "expired"): now - 31 * 86400}))
+
+        # Only the installed SessionStart command exercises the root conversation filter and registry together.
+        def start_profile(parent=""):
+            payload = {"conversationId": "s1", "cwd": common.CONVEYOR_MAIN, "parentConversationId": parent}
+            subprocess.check_output([launcher, "SessionStart"], input=json.dumps(payload), text=True, timeout=30,
+                                    env=dict(os.environ, ANTIGRAVITY_APP_DATA_DIR=str(alias),
+                                             ANTIGRAVITY_ROOT_CONVERSATION_ID=""))
+            return json.loads(registry.read_text())
+
+        entries = start_profile()
+        self.assertEqual(list(entries), [self.t])
+        self.assertGreaterEqual(entries[self.t], now)
+        older = {str(Path(self.t, str(i))): now - i for i in range(32, 0, -1)}
+        registry.write_text(json.dumps(older))
+        self.assertEqual(start_profile("parent"), older)
+        entries = start_profile()
+        self.assertEqual(set(entries), {self.t, *list(older)[1:]})
+
+    def test_invalid_profile_registry_reports_repair_without_overwriting(self):
+        self.interactive_engine()
+        launcher, error = common_claim.agy_hook_launcher()
+        self.assertFalse(error)
+        registry = Path(self.t, "conveyor/agy-data-dirs.json")
+        invalid = '{"/x": "today"}'
+        registry.write_text(invalid)
+        # The installed hook must keep diagnostics out of the SessionStart reply.
+        result = subprocess.run(
+            [launcher, "SessionStart"], check=True, capture_output=True, text=True, timeout=30,
+            input=json.dumps({"conversationId": "s1", "cwd": common.CONVEYOR_MAIN}),
+            env=dict(os.environ, ANTIGRAVITY_APP_DATA_DIR=self.t, ANTIGRAVITY_ROOT_CONVERSATION_ID=""),
+        )
+        self.assertIsInstance(json.loads(result.stdout), dict)
+        self.assertIn(f"Repair or delete {registry}", result.stderr)
+        self.assertEqual(registry.read_text(), invalid)
+
     def test_interactive_antigravity(self):
         """Interactive hooks missed filing checks and left wakes queued after the waiter started."""
         self.interactive_engine()
-        # stub: observe the detached resume without opening a real conversation.
-        cli = Path(self.t, "agy")
-        cli.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$HOME/args" && echo done > "$HOME/resume"\n')
-        cli.chmod(0o755)
-        os.environ["PATH"] = self.t + os.pathsep + os.environ["PATH"]
-        fifo = Path(self.t, "resume")
-        os.mkfifo(fifo)
-        resumed = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
-        self.addCleanup(os.close, resumed)
         launcher, error = common_claim.agy_hook_launcher()
         self.assertFalse(error)
 
@@ -445,7 +428,7 @@ sleep() {
         pid, _, parent, sid = Path(common.FD, "waiter.pid").read_text().splitlines()[0].split()
         self.assertEqual((parent, sid), (str(os.getpid()), "s1"))
         self.assertTrue(common_claim.waiter_matches(pid))
-        self.check_antigravity_wakes(hook, resumed)
+        self.check_antigravity_wakes(hook)
 
         # Without child metadata a second conversation could steal the role or get the Take-Over picker.
         started = Path(common.FD, "started")
@@ -493,33 +476,129 @@ sleep() {
             self.assertEqual(note.main(args), 1, "nested Claude session must take precedence")
             ask.assert_not_called()
 
-    def check_antigravity_wakes(self, hook, resumed):
+    def check_antigravity_wakes(self, hook):
         stop = {"continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
-        self.assertTrue(common.pending_put("wake up\n"))
+        for reason in ("CANCELLED", "ERROR"):
+            self.assertEqual(hook("Stop", continuationActive=False, terminationReason=reason), {"decision": ""})
         self.assertEqual(hook("Stop", continuationActive=True, terminationReason="NO_TOOL_CALL"), {"decision": ""})
-        self.assertEqual(hook("Stop", **stop), {"decision": "continue", "reason": "wake up"})
+        repair = hook("Stop", **stop)
+        self.assertEqual(repair["decision"], "continue")
+        for part in ("foreman wait --session s1", "IsDaemon: true", "WaitMsBeforeAsync: 500"):
+            self.assertIn(part, repair["reason"])
         self.assertEqual(hook("Stop", **stop), {"decision": ""})
-        # A held waiter used to need another prompt even after a clean Stop.
-        self.assertTrue(common.pending_put("idle wake\n"))
-        self.assertTrue(select.select([resumed], [], [], 6)[0], "no idle resume")
-        self.assertEqual(os.read(resumed, 4096), b"done\n")
-        self.assertEqual(Path(self.t, "args").read_text().splitlines(), ["--conversation", "s1", "--print", "idle wake"])
-        hook("PreInvocation", invocationNum=0, lastUserInput="hello")
-        # A picker inside a turn must leave delivery to the next hook.
-        hook("PreToolUse", toolCall={"name": "ask_user"})
-        self.assertTrue(common.pending_put("next prompt\n"))
-        self.assertFalse(select.select([resumed], [], [], 2)[0], "resumed during picker")
-        prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
-        self.assertIn("next prompt", prompt["injectSteps"][0]["systemMessage"]["systemMessage"])
 
-        # A previous holder's idle waiter must not resume after a takeover.
-        self.assertEqual(hook("Stop", **stop), {"decision": ""})
-        Path(common.MARK).write_text("other\n")
-        self.assertTrue(common.pending_put("new holder\n"))
-        self.assertFalse(select.select([resumed], [], [], 2)[0], "resumed after takeover")
-        hook("PreToolUse", toolCall={"name": "ask_user"})
-        Path(common.MARK).write_text("s1\n")
-        self.assertEqual(hook("Stop", **stop), {"decision": "continue", "reason": "new holder"})
+        # Pause at the daemon's first idle interval so hooks see a real live registration.
+        def idle(_):
+            self.assertEqual(hook("PreInvocation", invocationNum=0, lastUserInput="hello"), {})
+            self.assertEqual(hook("Stop", **stop), {"decision": ""})
+            self.assertEqual(native.run("--session", "s1"), 1)
+            self.assertTrue(common.pending_put("idle wake\n"))
+
+        # Patching time.sleep globally also enqueues wakes on subprocess and lock retries.
+        with mock.patch.object(native, "time", wraps=native.time) as timer, mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            timer.sleep.side_effect = idle
+            self.assertEqual(native.run("--session", "s1"), 0)
+            self.assertEqual(out.getvalue(), "idle wake\n")
+        self.assertTrue(list(self.pending.glob("*.wake")))
+        # Only the public command exercises project routing and the real consumer's process exit.
+        wake = subprocess.check_output(["bash", common.ENGINE, "foreman", "wait", "--session", "s1"],
+                                       env=dict(os.environ, CONVEYOR_MAIN=common.CONVEYOR_MAIN),
+                                       cwd=common.CONVEYOR_MAIN, text=True, timeout=15)
+        self.assertEqual(wake, "idle wake\n")
+        prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
+        message = prompt["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("idle wake", message)
+        self.assertIn("foreman wait --session s1", message)
+        self.assertFalse(list(self.pending.glob("*.wake")))
+
+    def test_native_lease(self):
+        """Stale waits must expire even when background turns replay the last input."""
+        Path(common.FD).mkdir()
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch.object(native.time, "time") as clock:
+            clock.return_value = 100
+            self.assertEqual(common_claim.claim("s1"), 0)
+            common.locked(native._hook, "PreInvocation", "s1", "hello")
+            own = {}
+            self.assertIsNone(common.locked(native._poll, "s1", own))
+            clock.return_value += 15
+            self.assertIsNone(common.locked(native._poll, "s1", own))
+            self.assertEqual(own["heartbeat"], 115)
+            for age, state in ((59, "ACTIVE"), (60, "DEGRADED"), (5459, "DEGRADED"), (5460, "EXPIRED")):
+                clock.return_value = 115 + age
+                # A stopped watcher cannot refresh the saved state before a new launch.
+                self.assertEqual(start.running("s1"), state != "EXPIRED")
+                native.run("tick", "s1")
+                self.assertEqual(json.loads(Path(common.FD, "delivery.json").read_text())["state"], state)
+            common.locked(native._hook, "PreInvocation", "s1", "hello")
+            self.assertEqual(native.current("s1")["activity"], 100)
+            common.locked(native._hook, "PreInvocation", "s1", "new input")
+            self.assertIsNone(common.locked(native._poll, "s1", {}))
+            clock.return_value += 4 * 3600
+            registration = Path(common.FD, "wait-consumer.json")
+            registration.write_text(json.dumps(dict(json.loads(registration.read_text()), heartbeat=clock.return_value)))
+            self.assertFalse(start.running("s1"))
+            self.assertEqual(native.run("tick", "s1"), 1)
+            self.assertEqual(native.current("s1")["state"], "EXPIRED")
+
+    def test_terminal_claim_lock(self):
+        """An interactive wait must not acquire claim.lock while the terminal replaces its mark."""
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
+            self.assertEqual(common_claim.claim("chat"), 0)
+        replace = os.replace
+        checked = []
+
+        def compete(src, dst):
+            if dst == common.MARK:
+                with open(Path(common.FD, "claim.lock"), "a") as other, self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                checked.append(common.marked())
+            replace(src, dst)
+
+        with mock.patch.object(os, "replace", compete), common_claim.terminal_claim("antigravity", "chat") as sid:
+            self.assertEqual(checked, ["chat"])
+            self.assertTrue(common.holds(sid))
+            self.assertIsNone(native.current("chat"))
+
+    def test_native_takeover(self):
+        """A suspended daemon must not consume a successor's inbox, even after a claim back."""
+        Path(common.FD).mkdir()
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
+            self.assertEqual(common_claim.claim("s1"), 0)
+
+            def takeover(_):
+                self.assertEqual(common_claim.claim("s2"), 0)
+                self.assertTrue(common.pending_put("saved\n"))
+                self.assertEqual(native.run("tick", "s1"), 1)
+                self.assertEqual(common.marked(), "s2")
+                self.assertEqual(common_claim.claim("s1"), 0)
+
+            with mock.patch.object(native, "time", wraps=native.time) as timer, mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                timer.sleep.side_effect = takeover
+                self.assertEqual(native.run("--session", "s1"), 0)
+                self.assertEqual(out.getvalue(), "")
+            self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["saved\n"])
+            self.assertEqual(common_claim.claim(""), 0)
+            self.assertFalse(Path(common.FD, "delivery.json").exists())
+
+    def test_native_ack(self):
+        """A delayed tool response cannot settle a new generation or a later wake."""
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(common_claim.claim("s1"), 0)
+            self.assertTrue(common.pending_put("first\n"))
+            self.assertEqual(native.run("--session", "s1"), 0)
+            self.assertTrue(common.pending_put("second\n"))
+            tool = {"tool_input": {"command": native._command(native.current("s1"))}}
+            for response in ("started", "first\n"):
+                tool["tool_response"] = response
+                with mock.patch("sys.stdin", io.StringIO(json.dumps(tool))):
+                    self.assertEqual(native.run("PostToolUse", "s1"), 0)
+                self.assertEqual(len(list(self.pending.glob("*.wake"))), 2 if response == "started" else 1)
+            self.assertEqual(native.run("--session", "s1"), 0)
+            self.assertEqual(common_claim.claim("s1"), 0)
+            self.assertEqual(native.run("--session", "s1"), 0)
+            tool["tool_response"] = "second\n"
+            common.locked(native._hook, "PostToolUse", "s1", "", tool)
+            self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["second\n"])
 
     def test_interactive_waiter_owns_delivery(self):
         """A synchronous Stop must not take the pending wake of a live non-held waiter."""

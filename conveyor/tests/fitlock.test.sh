@@ -28,7 +28,7 @@ t_fitlockconflict() {
     session() {
       local f; for f in t.test.sh o.test.sh; do
         jq -cn --arg p "$1/$f" "{tool_name: \"Edit\", tool_input: {file_path: \$p}}" \
-          | CLAUDE_PROJECT_DIR=$1 CONVEYOR_HOOK_FIRE_LOG=$T/$CASE/hookfire.log bash "$SRC/../.claude/hooks/bugfix-test-lock.sh" > /dev/null 2>&1
+          | CLAUDE_PROJECT_DIR=$1 CONVEYOR_HOOK_FIRE_LOG=$T/$CASE/hookfire.log bash "$SRC/guards/bugfix-test-lock.sh" > /dev/null 2>&1
         echo "$f $?" >> "$STUB/hook"
       done
       ! grep -qx "t.test.sh 0" "$STUB/hook" || printf "one\ncard\nmain\nthree\n" > "$1/t.test.sh"
@@ -94,7 +94,7 @@ t_fitlocklint() {
     session() {
       local f r="Sorted the imports."; treeof "$1" > "$1.before"; for f in t.test.sh o.test.sh; do
         jq -cn --arg p "$1/$f" "{tool_name: \"Edit\", tool_input: {file_path: \$p}}" \
-          | CLAUDE_PROJECT_DIR=$1 CONVEYOR_HOOK_FIRE_LOG=$T/$CASE/hookfire.log bash "$SRC/../.claude/hooks/bugfix-test-lock.sh" > /dev/null 2>&1
+          | CLAUDE_PROJECT_DIR=$1 CONVEYOR_HOOK_FIRE_LOG=$T/$CASE/hookfire.log bash "$SRC/guards/bugfix-test-lock.sh" > /dev/null 2>&1
         echo "$f $?" >> "$STUB/hook"
       done
       if grep -qx "t.test.sh 0" "$STUB/hook"; then printf "one\nsorted\nthree\n" > "$1/t.test.sh"; else r="NEEDS-OWNER: unlock t.test.sh"; fi
@@ -146,7 +146,7 @@ declock() { # <answer> <new text> <how: fix or testfix> [<after>] [<body>]
     session() {
       local f; for f in t.test.sh o.test.sh; do
         jq -cn --arg p "$1/$f" "{tool_name: \"Edit\", tool_input: {file_path: \$p}}" \
-          | CLAUDE_PROJECT_DIR=$1 CONVEYOR_HOOK_FIRE_LOG=$T/$CASE/hookfire.log bash "$SRC/../.claude/hooks/bugfix-test-lock.sh" > /dev/null 2>&1
+          | CLAUDE_PROJECT_DIR=$1 CONVEYOR_HOOK_FIRE_LOG=$T/$CASE/hookfire.log bash "$SRC/guards/bugfix-test-lock.sh" > /dev/null 2>&1
         echo "$f $?" >> "$STUB/hook"; ! grep -qx "$f 0" "$STUB/hook" || cp "$T/$CASE/newtext" "$1/$f"
       done
       echo "{}"

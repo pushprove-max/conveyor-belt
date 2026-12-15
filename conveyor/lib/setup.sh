@@ -941,11 +941,11 @@ progresstexts() {
   done
 }
 # progressparts <text>: each part of a shell text on its own line, cut at ;, & and | outside quotes, as the guard hooks
-# cut it (split_search_segments(), .claude/hooks/lib/shell-words.sh: `2>&1` and a `$'...'` quote are not cut); a newline
+# cut it (split_search_segments(), conveyor/guards/lib/shell-words.sh: `2>&1` and a `$'...'` quote are not cut); a newline
 # in quotes (a quoted awk program over several lines) is read as a space, so a quoted text stays in the part it is in.
 progressparts() {
   local s
-  { declare -F split_search_segments >/dev/null || . "${BASH_SOURCE[0]%/*}/../../.claude/hooks/lib/shell-words.sh"; } || return 1
+  { declare -F split_search_segments >/dev/null || . "${BASH_SOURCE[0]%/*}/../guards/lib/shell-words.sh"; } || return 1
   # Each part ends with NUL and starts with the one-digit mark of what joins it to the part before, which is dropped.
   while IFS= read -r -d '' s; do s=${s:1}; printf '%s\n' "${s//$'\n'/ }"; done < <(split_search_segments "$1" '\0')
 }

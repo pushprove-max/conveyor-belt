@@ -19,7 +19,7 @@ contracthook() {
   [ -f "$p" ] && grep -qF -e '--contract-range' "$p" 2>/dev/null || return 1
   enginepin c 2>/dev/null || c=''
   if [ -n "$c" ]; then echo "$VERSIONS/$c/.claude/hooks/adversarial-review-gate.sh"
-  else echo "$HERE/../.claude/hooks/adversarial-review-gate.sh"; fi
+  else echo "$HERE/guards/adversarial-review-gate.sh"; fi
 }
 
 # The check on the commits <base>..<tip>, in <dir>; its output in CONTRACT_OUT. 0: the range passes, or main's pre-push
@@ -99,7 +99,7 @@ contractbase() { # <dir> <checker> <base> <tip> <reviewed, one a line> [<from>]
   echo "$a"
 }
 # The rule for which landed lines the checker reads as reviewed (jq/reviewed.jq, which conveyor_reviewed() in
-# .claude/hooks/adversarial-review-gate.sh reads too).
+# conveyor/guards/adversarial-review-gate.sh reads too).
 CONTRACTREVIEWED=$(<"$CODE/jq/reviewed.jq")
 # The commits of the landed lines of <records file> that the checker reads as reviewed (reviewedlanded), one a line.
 contractlanded() { # <records file>
@@ -169,7 +169,7 @@ contractwaived() { # <card> <issue> <issue json>
 # commit it lands on (landone(), lib/claim.sh) does not refuse it for its own change, but still does for another
 # commit of the range it lands on, such as an unpushed card's writer its change gives a reader, and its landed line
 # keeps the reason and the mark, which the push's check reads (conveyor_waived() in
-# .claude/hooks/adversarial-review-gate.sh). A waiver that does not read blocks the card, naming its line.
+# conveyor/guards/adversarial-review-gate.sh). A waiver that does not read blocks the card, naming its line.
 # shellcheck disable=SC2034 # cwaived is card()'s local, read by cardland() (lib/cardland.sh)
 contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch>
   local c=$1 n=$2 wt=$3 out rc t b w r

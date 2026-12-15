@@ -278,8 +278,8 @@ case "${1:-}" in
       || echo "decision: warning: $2 asks to grow a test count and the answer holds no ruling id (r-YYYYMMDD-HHMMSS-...), so new-test-count.sh will read it as no grant" >&2
     answered "$by" "$(jq -c --arg a "$3" --arg at "$(now)" '.answeredAt = $at | .answer = $a' <<<"$prev")" ;;
   reopen)
-    # reopen <id>: the owner's answer was not theirs (an Orca banner closed a
-    # chat ask). The fresh askedAt keeps a prompt that arrived before the
+    # reopen <id>: a notification closed a chat ask without the owner's answer.
+    # The fresh askedAt keeps a prompt that arrived before the
     # reopen from closing it again; the wrong answer stays in the history.
     [ $# -eq 2 ] || usage
     lock -x

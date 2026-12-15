@@ -1773,7 +1773,7 @@ test line records `refused: "refused full run: <the reason seen>"`, and `health`
 `refused` (`{card, issue, reason, since}`, for 24 hours), which wakes the Foreman once.
 
 A card's build or fix session runs no whole suite by hand either. The command guard
-(`.claude/hooks/bash-guardrails.sh`, one of the card hooks every project gets) refuses there, by the commands the pack
+(`conveyor/guards/bash-guardrails.sh`, one of the card hooks every project gets) refuses there, by the commands the pack
 names:
 
 - a command of `test.wholeCommands` (runners that run every case when none is named, as paths from the repository
@@ -2329,7 +2329,7 @@ fix session; nothing landed`. A change that a later session changed (a test fix,
 After the lint gate, `cardtest()` runs `contractgate` (`lib/contract.sh`) when main's pre-push hook names
 `--contract-range`: `adversarial-review-gate.sh --contract-range` on the card's staged change, from the install of the
 project's engine (the pack's pin, or the newest commit taken on this machine), as the pre-push hook loads it. A loop
-run from a checkout with no such commit uses the engine's own `.claude/hooks/`. A refusal goes to a fix session with
+run from a checkout with no such commit uses the engine's own `conveyor/guards/`. A refusal goes to a fix session with
 the check's message, and the card goes round to a review. The check names one writer at a time, so a refusal that
 names another writer gets its own fix session. A refusal that a fix session already had (`cfix`), or a check that
 cannot run, blocks the card with a reason that starts `contract:`. A refusal that the owner waived (`contractwaived`: the
@@ -2378,6 +2378,11 @@ it would otherwise let through. On a line the change did not touch, a finding th
 fails only at the line of main where the gate found it. A finding that the gate found on a changed line fails there
 too, but not at a line where `lint.old` has the same finding. Thus a finding that the session fixed does not fail an
 unchanged finding of the same text in the same file, and a finding whose line the session changed back still fails.
+
+The card runs the shared guards in `conveyor/guards/` from its copy of the engine. The guards use
+`CONVEYOR_PROJECT_DIR` for the worktree. If it is unset, they use `CLAUDE_PROJECT_DIR` or the top of the Git
+worktree. Older Claude settings can still call the scripts in `.claude/hooks/`. If a project pins an older
+engine that keeps its guards there, the plugin runs those guards.
 
 The card's settings file runs each hook marked `onFailure: block` so that a hook that fails to run refuses the call
 and names itself. The blocking `PreToolUse` hooks of one matcher group run as one hook, `guard-dispatch.sh`: it reads
@@ -3456,7 +3461,7 @@ call (the judge seat, no tools) gets only the conflicts, each with its base and 
 the merged text of each. It counts when no conflict marker is left, only lines inside the conflicts changed and a change
 is left. The merged files are checked to parse and the card's tests run on them before it lands, with no fitting
 session and no second review. One exception: a merged file that is in the pack's `pipelineFiles`, matches
-`review.trustPaths` or is a guard hook or its settings (`.claude/hooks/`, `hooks/`, `conveyor/card-settings.json`,
+`review.trustPaths` or is a guard hook or its settings (`conveyor/guards/`, `.claude/hooks/`, `hooks/`, `conveyor/card-settings.json`,
 `conveyor/guard-*.sh`, `conveyor/opencode/screen.mjs`), or an answer that changes more than 10 lines of the conflicts.
 Then the card goes back for one more review before it lands, and that review and its judge see the merged conflicts as
 a diff. A stop for the owner's yes to a lint policy change comes after that review. Of the tests that passed before, only the tests of the merged files run again: a test
@@ -3937,6 +3942,13 @@ By default, `conveyor.sh foreman` starts `claude` with `CONVEYOR_FOREMAN=1`. Whe
 transcript is still there, the launcher reopens that conversation (`claude --resume <id>`). With no transcript or with
 `conveyor.sh foreman --new`, it starts a fresh session. If a live session holds the role, the launcher starts
 a fresh session and asks you whether to take over. The default is **Leave it**.
+
+In an interactive Antigravity chat, the Foreman runs `conveyor.sh foreman wait --session <id>`
+with `run_command`, `IsDaemon: true` and `WaitMsBeforeAsync: 500`. One wait serves the current
+claim. It checks in every 15 seconds and prints only the pending work before it exits.
+After 60 seconds without a check, the watchers keep saving wakes for another 90 minutes.
+Four hours without new user input ends monitoring even with a live wait. A takeover or
+`/conveyor-belt:foreman off` ends the old wait at once. Saved wakes survive both.
 
 `conveyor.sh foreman --cli <name>` selects `codex`, `opencode` or `antigravity` (`agy`) for one launch.
 Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Before the [Foreman](../docs/foreman.md)

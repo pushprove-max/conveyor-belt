@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Run the Stop waiter outside the interactive turn.
-unset ORCA_PROVIDER_TREE
 here=$(cd "${BASH_SOURCE[0]%/*}/../conveyor/foreman" && pwd) || exit 1
 . "$here/lib.sh"
 waiter_install "$here/waiter.sh"
@@ -17,7 +16,6 @@ file=
 while kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" && foreman "$sid"; do
   # Leave the held waiter in place until a prompt drains the failed send.
   if [ -n "$file" ] && [ -f "$file.wake" ]; then
-    agy_chat_closed && exit 0
     sleep 2
     continue
   fi

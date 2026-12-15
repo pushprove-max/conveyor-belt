@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +22,7 @@ from pylib.foreman import (
     files,
     history,
     main,
+    native,
     note,
     opencode,
     picker,
@@ -151,6 +153,10 @@ print(json.dumps({"event":"init","conversation_id":sid}))
 update = {"conversation_id":sid,"step_type":"agent_response","state":"DONE"}
 if prompt.endswith("tool"):
     update["step_type"] = "tool"
+# Rejecting the resume notice or streamed reply in agy 1.5.31 strands saved wakes.
+if resume:
+    print(json.dumps({"event":"step_update","step_update":dict(update, step_type="system_message")}))
+print(json.dumps({"event":"step_update","step_update":dict(update, state="ACTIVE", text_delta="{")}))
 print(json.dumps({"event":"step_update","step_update":update}))
 def message(request):
     if prompt.endswith("unfinished"):
@@ -466,7 +472,7 @@ class Chain(unittest.TestCase):
         self.fd = Path(subprocess.check_output(self.command[:2] + ["state-dir"], cwd=self.root,
                                                env=self.env, text=True).strip()) / "foreman"
 
-    def launch(self, case, answer, text="check\n"):
+    def launch(self, case, answer, text="check\n", *, wait_for=None):
         binary = self.root.parent / "bin" / ("agy" if case is Antigravity else case.cli)
         script = case.script.replace("VERSION", case.newer).replace(RESPONSES, answer + "\n")
         binary.write_text(f"#!{sys.executable}\n" + script)
@@ -475,17 +481,24 @@ class Chain(unittest.TestCase):
         with subprocess.Popen(args, cwd=self.root, env=self.env, text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
             try:
-                if text is None:
-                    # EOF would race the listener. Wait for the terminal to report the refused batch.
+                if wait_for:
+                    # EOF would race the listener. Wait for the terminal to report the batch result.
                     assert proc.stdout is not None
+                    if text:
+                        assert proc.stdin is not None
+                        proc.stdin.write(text)
+                        proc.stdin.flush()
+                        text = None
                     received = bytearray()
-                    while b"The work is pending." not in received:
+                    while wait_for not in received and b"The work is pending." not in received:
                         self.assertTrue(select.select([proc.stdout], [], [], 45)[0], received)
                         chunk = os.read(proc.stdout.fileno(), 4096)
                         self.assertTrue(chunk, received)
                         received.extend(chunk)
-                    self.assertIn(b"Foreman paused: Incomplete", received)
+                    self.assertIn(wait_for, received)
                 output, _ = proc.communicate(text, timeout=45)
+                if wait_for:
+                    output = received.decode() + output
             except BaseException:
                 proc.kill()
                 raise
@@ -526,7 +539,9 @@ class Chain(unittest.TestCase):
     def refused(self, case):
         subprocess.run(["bash", str(Path(common.FHERE) / "tell.sh"), "fast", "Refuse this wake"],
                        cwd=self.root, env=self.env, check=True)
-        self.launch(case, 'assert "Refuse this wake" in prompt\nsys.exit()', None)
+        out = self.launch(case, 'assert "Refuse this wake" in prompt\nsys.exit()', None,
+                          wait_for=b"The work is pending.")
+        self.assertIn("Foreman paused: Incomplete", out)
         wake, = [r for r in self.turns() if r["kind"] == "wake"]
         name, = wake["data"]["files"]
         self.assertIn("Refuse this wake", (self.fd / "pending" / name).read_text())
@@ -538,6 +553,45 @@ class Chain(unittest.TestCase):
     def test_missing_result(self):
         """Agy init and step_update alone cannot acknowledge a wake."""
         self.refused(Antigravity)
+
+    def takeover(self, age, answer):
+        pending = self.fd / "pending"
+        mark = self.fd / "session"
+        self.fd.mkdir(parents=True, exist_ok=True)
+        mark.write_text("chat\n")
+        with mock.patch.multiple(common, FD=str(self.fd), MARK=str(mark), PENDING=str(pending)):
+            consumer = {}
+            with mock.patch.object(native.time, "time", return_value=time.time() - age):
+                native.begin("chat")
+                self.assertIsNone(common.locked(native._poll, "chat", consumer))
+            for body in ("First saved wake", "Second saved wake"):
+                self.assertTrue(common.pending_put(body + "\n"))
+            names = sorted(p.name for p in pending.glob("*.wake"))
+            out = self.launch(Antigravity, '''assert not resume
+assert prompt.count("First saved wake") == prompt.count("Second saved wake") == 1
+message({"reply":"Idle"})''', answer, wait_for=b"Idle\n")
+            self.assertEqual("Take over / Leave it" in out, bool(answer))
+            self.assertTrue(common.marked().startswith("fm-antigravity-"))
+            self.assertIsNone(native.current("chat"))
+            self.assertFalse(list(pending.glob("*.wake*")))
+            self.assertTrue(common.pending_put("Later wake\n"))
+            with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_GENERATION=consumer["generation"]):
+                self.assertEqual(common.locked(native._poll, "chat", consumer), 0)
+            self.assertNotIn("files", consumer)
+            later, = pending.glob("*.wake")
+            self.launch(Antigravity, '''assert resume and prompt.count("Later wake") == 1
+message({"reply":"Idle"})''', None, wait_for=b"Idle\n")
+            self.assertFalse(list(pending.glob("*.wake*")))
+            self.assertEqual([sorted(r["data"]["files"]) for r in self.turns() if r["kind"] == "wake"],
+                             [names, [later.name]])
+
+    def test_degraded_takeover(self):
+        """A disconnected wait must not compete for wakes after confirmed terminal takeover."""
+        self.takeover(61, "take over\n")
+
+    def test_expired_takeover(self):
+        """An expired chat must not block or duplicate delivery to the unattended terminal."""
+        self.takeover(5461, None)
 
     def test_resume(self):
         """A second launch must pass the saved ID back to agy."""

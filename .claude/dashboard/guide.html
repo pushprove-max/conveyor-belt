@@ -704,6 +704,8 @@ footer {
     <p>The session keeps the Foreman role when you continue it, resume it, or run <code>/clear</code> inside it until you end it or another session takes over. To end the Foreman role in that session, run:</p>
     <pre><code>/conveyor-belt:foreman off</code></pre>
 
+    <p>An idle Antigravity server restart can disconnect the chat. After a minute without a check from the chat, watchers save wakes for up to 90 more minutes. The interactive lease also ends after four hours without new input. Saved wakes stay on disk. Send a prompt in the same chat to collect them while it holds the role.</p>
+
     <h3>Terminal Foreman for any of the four CLIs</h3>
     <p>You can also run a dedicated terminal Foreman directly from a shell in the main checkout with <code>--cli</code>:</p>
     <pre><code>conveyor.sh foreman --cli claude
@@ -711,6 +713,8 @@ conveyor.sh foreman --cli codex
 conveyor.sh foreman --cli opencode
 conveyor.sh foreman --cli antigravity</code></pre>
     <p>Pass <code>--new</code> to start a fresh thread, session or conversation instead of resuming the previous one. Codex, OpenCode and Antigravity terminal Foremen run with private profiles and native tools disabled so they leave your regular profile and project hooks untouched. Leave the terminal open to receive lane messages and belt wakes.</p>
+
+    <p>For unattended work, leave <code>conveyor.sh foreman --cli antigravity</code> running in a dedicated terminal. Type <code>Take over</code> if asked. After the lease expires, the terminal takes over without asking. It picks up saved wakes, stops the old chat from taking them and keeps watching without chat input. If the terminal exits and no other session takes over, run the command again to resume its conversation.</p>
 
     <h2 id="commands">Slash commands</h2>
     <p>Conveyor provides six <code>/conveyor-belt</code> slash commands and the <code>/pulse</code> view inside Claude Code.</p>
@@ -863,8 +867,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <h3>Idle wake delivery and desktop notifications</h3>
     <ul>
-      <li><strong>In Orca:</strong> when <code>ORCA_CLI_COMMAND</code> points to an executable, Conveyor delivers wakes to an idle Codex, OpenCode or Antigravity session through <code>ORCA_AGENT_SESSION_ID</code> (or <code>ORCA_TERMINAL_HANDLE</code> when the session ID is empty). If three attempts fail, Conveyor queues the wake for your next prompt and pauses Orca sends until the wake is delivered.</li>
-      <li><strong>Outside Orca:</strong> Conveyor wakes an idle Codex thread with <code>codex queue --resume</code>, an idle OpenCode session through its plugin listener, and an idle Antigravity session with <code>agy --conversation &lt;id&gt; --print</code>. While a turn or picker is active, or after three failed sends, the wake waits for the turn to end or for your next prompt.</li>
+      <li><strong>Idle sessions:</strong> Conveyor wakes a Codex thread with <code>codex queue --resume</code>. The OpenCode plugin listens for wakes and sends them to the session. Antigravity runs <code>conveyor.sh foreman wait --session &lt;id&gt;</code> in the background.</li>
       <li><strong>Desktop notifications:</strong> whenever the background waiter queues a wake for your next prompt, Conveyor shows a desktop notification on macOS or on Linux with <code>notify-send</code>. It displays up to 160 characters of the first non-empty line of the newest wake, at most once a minute. You can turn off desktop notifications before starting the Foreman.</li>
     </ul>
 

@@ -6,8 +6,10 @@
 # inside one decoded word (`$'a\\\n-i'`) was read as sed's -i or grep's -r. Each refusal case beside a pass is the real
 # form of the same command, which the fix must still refuse.
 set -u
-HOOK=$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+HOOK=$(cd "$(dirname "$0")/../../../conveyor/guards" && pwd)/bash-guardrails.sh
+T=$(mktemp -d)
+sid=guard-${T##*/}
+trap 'rm -rf "$T"; rm -f "/tmp/claude-caller-hunt-$sid" "/tmp/claude-serena-tracker-$sid"' EXIT
 mkdir -p "$T/p/.claude" "$T/p/conveyor" "$T/p/docs"
 echo code > "$T/p/conveyor/conveyor.sh"; : > "$T/p/docs/cards.md"; : > "$T/p/.claude/keep.sh"
 git init -q "$T/p" && git -C "$T/p" add -A # tracked top-level folders, the code the write guard protects: .claude, conveyor
@@ -15,9 +17,9 @@ FAIL=0
 # <expected exit> <command> <why it matters>: the hook, outside a card session, exits so and rewrites no command.
 check() {
   local rc=0
-  jq -cn --arg c "$2" --arg d "$T/p" '{tool_input: {command: $c}, cwd: $d, session_id: "s1"}' \
-    | (cd "$T/p" && env -u AWS_PROFILE CONVEYOR_CARD='' CLAUDE_PROJECT_DIR=$T/p bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
-  if [ "$rc" = "$1" ] && ! [ -s "$T/out" ]; then echo "ok   $2"
+  jq -cn --arg c "$2" --arg d "$T/p" --arg sid "$sid" '{tool_input: {command: $c}, cwd: $d, session_id: $sid}' \
+    | (cd "$T/p" && env -u AWS_PROFILE CONVEYOR_CARD='' CONVEYOR_PROJECT_DIR=$T/p CLAUDE_CONFIG_DIR=$T bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
+  if [ "$rc" = "$1" ] && { if [ -n "${4-}" ]; then jq -e --arg hint "$4" '.hookSpecificOutput.additionalContext | contains($hint)' "$T/out" >/dev/null && [ -s "$T/out" ]; else [ ! -s "$T/out" ]; fi; }; then echo "ok   $2"
   else echo "FAIL $2 (exit $rc, wanted $1, rewrite: $(head -c 300 "$T/out")): $3"; sed 's/^/     /' "$T/err"; FAIL=1; fi
 }
 check 0 "stdbuf -o L python3 -c \"import sys; print(sys.stdin.read())\" <<'TXT'
@@ -50,6 +52,13 @@ check 2 "sed -i 's/a/b/' conveyor/conveyor.sh" 'a real -i word still writes conv
 check 0 "printf '%s\\n' alpha | grep -F \$'alpha\\n-r'" 'the -r line is inside the pattern, so grep reads stdin alone'
 check 2 "printf '%s\\n' alpha | grep -rF alpha" 'a real -r word searches the working folder'
 mkdir "$T/p/.conveyor"
+# A bounded symbol search lost its one hint, and the session could disable it by hand.
+echo '{"mcpServers":{"serena":{}}}' > "$T/.claude.json"
+echo refs:fooBar > "/tmp/claude-serena-tracker-$sid"
+check 0 "rg '\\bfooBar\\b' conveyor/" 'word boundaries must not change the tracked symbol'
+check 0 'rg otherCall conveyor/' 'missing Serena caller hint' find_referencing_symbols
+check 0 'rg otherCall conveyor/' 'repeated Serena hint'
+check 2 "touch /tmp/claude-serena-down-$sid" 'hand-written marker disables Serena'
 pack="$T/p/.conveyor/project.json"
 aws='aws sts get-caller-identity'
 split='env -S "aws sts get-caller-identity"'
@@ -58,6 +67,8 @@ check 0 "$aws" 'a project without the fence can use its default profile'
 check 2 "env -S '\${X}sed -i s/a/b/ conveyor/conveyor.sh'" 'an unset X can expose an in-place edit'
 echo '{"guards":{"awsProfileFence":false}}' > "$pack"
 check 0 "$aws" 'false must leave the fence off'
+check 0 "env -S 'echo \"two words\"'" 'a quoted literal in env -S must not trigger the disabled fence'
+check 2 "env -S 'sed -i s/a/b/ conveyor/conveyor.sh'" 'the write check must still read env with the fence off'
 check 0 "$split" 'a disabled fence must allow a readable unprofiled call'
 check 2 'true && env --unknown echo ok' 'an unknown env option in a later segment can hide the command'
 echo '{"guards":{"awsProfileFence":"true"}}' > "$pack"
@@ -66,7 +77,7 @@ echo '{"guards":{"awsProfileFence":true}}' > "$pack"
 check 2 "$aws" 'the enabled fence must refuse the default profile'
 check 0 'aws --profile dev sts get-caller-identity' 'the fence must allow a named profile'
 check 2 "$split" 'env -S must not bypass the enabled fence'
-# An env option value Bash can expand into more words (a glob here) may hold -u AWS_PROFILE: the AWS prefix check
-# refuses it, as strip_prefix no longer marks such a value.
+check 0 'AWS_PROFILE=dev env -C /tmp aws sts get-caller-identity' 'a literal directory keeps the named profile'
+check 2 'AWS_PROFILE=dev env -u AWS_PROFILE aws sts get-caller-identity' 'env can remove the named profile'
 check 2 'AWS_PROFILE=dev env -C /tm* aws sts get-caller-identity' 'a glob in an env option value can drop the profile'
 exit $FAIL

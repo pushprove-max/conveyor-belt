@@ -50,7 +50,7 @@ HOOKS+=(bash-write-rules file-size-cop literal-secret-warning new-test-file-guar
 # (PLUGIN, below), with its tests; the plugin's manifest, whose file fields Claude Code reads.
 ENTRY+=(shim.sh hooks/hooks.json .claude-plugin/plugin.json)
 ENTRY+=(hooks/agy-hook.sh hooks/codex-hook.sh hooks/interactive.sh)
-ENTRY+=(hooks/relay.sh hooks/orca-relay.sh hooks/codex-relay.sh)
+ENTRY+=(hooks/relay.sh hooks/codex-relay.sh)
 ENTRY+=(hooks/opencode-hook.sh hooks/opencode-foreman.js)
 # The /units pane: its FETCH (a table, below) names the fetch it runs, which the engine's Board cases run from the
 # install too.
@@ -61,7 +61,10 @@ ENTRY+=(hooks/units.tsx)
 ENTRY+=('conveyor/foreman/*.test.sh' 'commands/*.md')
 for h in "${HOOKS[@]}"; do ENTRY+=(".claude/hooks/$h.sh"); done
 # A missing hooks.json is named by the check of the set below; a hook it runs that is missing, by the walk (PLUGIN).
-[ ! -f "$ROOT/hooks/hooks.json" ] || HOOKS+=($(jq -r '.hooks[][].hooks[].command' "$ROOT/hooks/hooks.json" | sed -n 's|.*/shim\.sh \.claude/hooks/\([^ /]*\)\.sh.*|\1|p'))
+if [ -f "$ROOT/hooks/hooks.json" ]; then
+  mapfile -t plugin_hooks < <(jq -r '.hooks[][].hooks[].command' "$ROOT/hooks/hooks.json" | sed -En 's#.*/shim\.sh (\.claude/hooks|conveyor/guards)/([^ /]*)\.sh.*#\2#p')
+  HOOKS+=("${plugin_hooks[@]}")
+fi
 for h in "${HOOKS[@]}"; do ENTRY+=(".claude/hooks/__tests__/$h.*" ".claude/hooks/__tests__/$h-*"); done
 [ ${#FROM[@]} = 0 ] || ENTRY=("${FROM[@]}")
 

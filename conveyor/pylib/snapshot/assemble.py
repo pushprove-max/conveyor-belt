@@ -44,6 +44,7 @@ from . import (
     suite,
     testkeys,
     tests,
+    wakes,
 )
 from . import control as readcontrol
 from .facts import Facts, PackError, Refused, parse, readjson, readtext
@@ -169,7 +170,9 @@ def build(f, err):
             return None
         i, k, pr, aj, tp, sp = got
         try:
-            return snaptail.tail(f, snapmain.out(i), k, saw, pr, aj, err, tp, sp)
+            record = snapmain.out(i)
+            record["foreman"] = i["foreman"]
+            return snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
         except JqError as e:
             print(f"conveyor: the snapshot's record cannot be made: {e}", file=err)
             return None
@@ -374,7 +377,8 @@ def inputs(f, err):
     ks = testkeys.keys(f, k, c, since)
     defs, refs = parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
     np_, pnm = parts.noprice(f)
-    pn, nf = parts.notes(f, pnm)
+    folder = parts.foremandir(f)
+    pn, nf = parts.notes(folder, pnm)
     if f.o.get("notes"):
         with contextlib.suppress(OSError), open(f.o["notes"], "w", encoding="utf-8") as fh:
             fh.write(nf + "\n")
@@ -389,6 +393,7 @@ def inputs(f, err):
     lines = records.loads(k.cards + k.retried)  # the live and the retried card lines
     i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             "fuch": parts.fufiles(f, tt["queued"]),
+            "foreman": {"delivery": wakes.status(folder, ht)},
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
             "privshut": f.o.get("privshut") or "", "movedout": f.o.get("movedout") or "",

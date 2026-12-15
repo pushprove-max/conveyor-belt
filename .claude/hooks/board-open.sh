@@ -12,6 +12,6 @@ INPUT=$(cat)
 [ "$(jq -r '.source // empty' <<<"$INPUT" 2>/dev/null)" = startup ] || exit 0
 ROOT=${CLAUDE_PROJECT_DIR:-$(jq -r '.cwd // empty' <<<"$INPUT")}
 [ -f "${ROOT:-.}/.conveyor/project.json" ] || exit 0
-. "$(dirname "${BASH_SOURCE[0]}")/lib/board-open.sh" || exit 0
+. "$(dirname "${BASH_SOURCE[0]}")/../../conveyor/guards/lib/board-open.sh" || exit 0
 board_open "$ROOT"
 exit 0

@@ -2,6 +2,7 @@
 """The rest of common.py, kept apart for the size of a file: the functions and defs of the wake ported from lib.sh,
 the lines it puts (FRESH, the acts and the auto log's questions, read by unreported.py) and the Foreman's Conveyor
 watcher's poll (watch_conveyor.py and the modules it imports). common.init() sets the globals they read (common.FD)."""
+import json
 import os
 import re
 import shlex
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 import time
 
+from ..snapshot import wakes
 from ..snapshot.acts import Bad, values
 from ..snapshot.facts import readtext
 from ..snapshot.jqv import (
@@ -112,7 +114,7 @@ def act_rows(text):
 def hostacts(main):
     """The acts (act_rows) in the ruling log of the record's host, where ask runs, read as it is (rulings.sh
     rulings_log), so an older pinned engine's acts count too; none with no log."""
-    log = ('. "${1%/conveyor/conveyor.sh}/.claude/hooks/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && '
+    log = ('. "${1%/conveyor/conveyor.sh}/conveyor/guards/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && '
            '{ [ ! -e "$l" ] || cat -- "$l"; }')
     return act_rows(askrun(f'{engine_at(main)} && CONVEYOR_MAIN={shlex.quote(main)} bash -c {shlex.quote(log)} _ "$e"',
                            10)[1])
@@ -672,8 +674,9 @@ def down_since(state):
 
 
 def status_tail():
-    """The last two lines of the Foreman's status: the watcher's last poll (conveyor-polls.log), after "down since
+    """Delivery and the watcher's last poll (conveyor-polls.log), after "down since
     <time>; " while the watcher is down (down_since), and the waiter."""
+    print("delivery: " + json.dumps(wakes.status(common.FD), ensure_ascii=False))
     state = waiter_state()
     since = down_since(state)
     w = re.split(r"[ \t\n]+", last_line(_read(common.FD + "/conveyor-polls.log")).strip(" \t\n"), maxsplit=3)

@@ -1,9 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cases, read, deliver, refresh, settle, full } from './dashboard-view.helpers.mjs';
+import { cases, read, deliver, refresh, settle, full, expand, next } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+for (const pulse of [false, true]) {
+  test(`${pulse ? '/pulse' : 'Board'} refresh replaces stale Foreman delivery and copies the selected wake`, () => {
+    const w = pulse ? new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window : v2();
+    try {
+      if (pulse) {
+        w.intervals = [];
+        w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+        for (const script of [...w.document.scripts]) {
+          const file = script.getAttribute('src').slice(1);
+          if (file !== 'data.js') w.eval(read(file));
+        }
+      } else expand(w, 'machine');
+      const copied = [];
+      Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async s => copied.push(s) } });
+      const data = full(), summaries = ['first', 'blocked `card`'];
+      function check(monitoring, delivery, pendingSummary, label, send = next) {
+        data.panels.machine.data.foremen[0].delivery = { monitoring, delivery, pendingSummary, pendingCount: pendingSummary.length };
+        send(w, data);
+        const row = w.document.querySelector(pulse ? '.strip' : '.foreman.row');
+        assert.ok(row.textContent.includes(label), row.textContent);
+        const actions = [...row.querySelectorAll('.output-copy')];
+        if (!pendingSummary.length) return assert.equal(actions.length, 0);
+        assert.ok(row.textContent.includes('blocked card'));
+        assert.deepEqual(actions.map(b => b.textContent), ['Copy wake', 'Copy wake', 'Copy terminal command']);
+        actions[1].click();
+        actions[2].click();
+        assert.deepEqual(copied.splice(0), [summaries[1], 'conveyor.sh foreman --cli antigravity']);
+      }
+      check('running', 'armed', [], 'Watching', deliver);
+      check('running', 'missing', [], 'Watching · Chat disconnected');
+      check('running', 'missing', summaries, '2 wakes waiting');
+      check('expired', 'missing', summaries, 'Monitoring stopped · 2 wakes saved');
+      check('running', 'armed', [], 'Watching');
+    } finally {
+      w.close();
+    }
+  });
+}
 
 test('/pulse guards the current target and count, and reopens evidence without stale lines or shots', async () => {
   const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse/', runScripts: 'outside-only' }).window;

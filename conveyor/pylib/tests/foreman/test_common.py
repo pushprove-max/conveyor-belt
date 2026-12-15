@@ -391,7 +391,7 @@ class Terminal(Base):
         self.assertEqual(first["proposedDefault"], "Yes")
         with mock.patch.dict(os.environ, TZ="UTC-12"):
             ask["question"] = "Check docs?"
-            other = json.loads(picker._call("hooks/ask-records-decision.sh", "--terminal",
+            other = json.loads(picker._call(".claude/hooks/ask-records-decision.sh", "--terminal",
                                             tool_input={"questions": [ask]}))
             self.assertEqual(self.launch("\tWait for tests\n"), 0, self.output.getvalue())
         owner, ruling = self.rows("rulings")

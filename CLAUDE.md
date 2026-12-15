@@ -15,7 +15,7 @@ what the code does not tell you.
 - `.claude/dashboard/` (the page) and `.claude/scripts/` (its server and `dashboard.sh`): the Board. Its tests are
   under `.claude/scripts/__tests__/`.
 - `commands/`: the plugin's slash commands. `hooks/`: its hooks (`hooks/hooks.json`) and its mod (the `/units` views
-  and the auto band, `hooks/index.tsx`). `.claude/hooks/`: the guard hooks (`conveyor/card-settings.json` names a
+  and the auto band, `hooks/index.tsx`). `conveyor/guards/`: the shared guards (`conveyor/card-settings.json` names a
   card's). `shim.sh` runs a plugin hook or command from the project's engine install, not from the plugin's own copy.
 - `.conveyor/`: this project's pack. `.conveyor/project.json` holds the test commands, the Card Spine and the
   owner-approved files, `.conveyor/checks.sh` runs the project's checks, `.conveyor/card-rules.md` adds this

@@ -829,7 +829,7 @@ class Turn(unittest.TestCase):
         with mock.patch.object(picker, "_call", wraps=picker._call) as guards:
             prompts = self.files([{"edit": {"path": p, "old": o, "new": n}} for p, o, n in edits])
         self.assertEqual([c.args[0] for c in guards.call_args_list[:2]],
-                         ["hooks/dependency-addition-guard.sh", "hooks/ruling-cite-gate.sh"])
+                         ["conveyor/guards/dependency-addition-guard.sh", "conveyor/guards/ruling-cite-gate.sh"])
         self.assertIn("exactly once", prompts[1])
         self.assertIn("only the file name", prompts[3])
         self.assertEqual((folder / "state.md").read_text(), "updated note")

@@ -6,6 +6,7 @@ python3 -S -m pylib.snapshot; and the folder's turn each read of the state datab
 conveyor/unit/unit.sh when a module named below changes, or from the repository's root:
 python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/snapshot/assemble.py
+# unit: conveyor/pylib/snapshot/wakes.py
 # unit: conveyor/pylib/snapshot/__main__.py
 # unit: conveyor/pylib/snapshot/records.py
 # unit: conveyor/pylib/snapshot/healthrun.py
@@ -71,6 +72,32 @@ class Assemble(unittest.TestCase):
 
     def run_(self, args):
         return run_in(self.st, args)
+
+    def test_foreman_delivery(self):
+        """A stale consumer must not hide a disconnected chat or the wakes left when monitoring expires."""
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(parts, "foremandir", return_value=folder):
+            write(folder + "/session", "chat\n")
+            lease = {"session": "chat", "mark": assemble.wakes.generation(os.stat(folder + "/session")),
+                     "generation": "current", "activity": NOW, "heartbeat": NOW}
+            consumer = {"session": "chat", "generation": "current", "heartbeat": NOW, "pid": 12, "started": "then"}
+
+            def check(monitoring, delivery, summaries):
+                write(folder + "/delivery.json", json.dumps(lease))
+                write(folder + "/wait-consumer.json", json.dumps(consumer))
+                with mock.patch.object(assemble.wakes, "alive", return_value=True):
+                    rc, out, err = self.run_(self.args)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(json.loads(out)["foreman"]["delivery"], {
+                    "monitoring": monitoring, "delivery": delivery, "pendingCount": len(summaries), "pendingSummary": summaries})
+
+            check("running", "armed", [])
+            consumer["generation"] = "old"
+            check("running", "missing", [])
+            write(folder + "/pending/b.wake", "x" * 201)
+            write(folder + "/pending/a.wake", "blocked\nprivate details\n")
+            check("running", "missing", ["blocked", "x" * 200])
+            lease["activity"] -= 4 * 3600
+            check("expired", "missing", ["blocked", "x" * 200])
 
     def test_record_from_source_inputs(self):
         """Bug caught: snapmain.out() is given inputs no reader collects (no assemble.py), so the record is never made

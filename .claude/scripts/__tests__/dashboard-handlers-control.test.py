@@ -33,7 +33,7 @@ class ForemanControls(unittest.TestCase):
         # The Board's audit log cannot supply the rulings that triage reads on the host.
         os.environ.pop('CONVEYOR_RULING_LOG')
         os.environ.pop('CONVEYOR_FOREMAN_DIR', None)
-        for name in ('.claude/hooks/lib/rulings.sh', 'conveyor/foreman/lib.sh', 'conveyor/foreman/marks.sh', 'conveyor/pylib/fences.py'):
+        for name in ('conveyor/guards/lib/rulings.sh', 'conveyor/foreman/lib.sh', 'conveyor/foreman/marks.sh', 'conveyor/pylib/fences.py'):
             dest = Path(h.HM, name)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(Path(h.ROOT, name), dest)

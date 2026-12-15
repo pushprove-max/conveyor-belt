@@ -2,7 +2,7 @@
 
 Every turn of a card session reads again all that the session holds, so a big tool result is paid for on every later
 turn. Issue #540 runs test commands through a short-summary wrapper (`conveyor/tools/testbrief.sh`, which the command
-guard `.claude/hooks/bash-guardrails.sh` adds to a test command run without it), and tells sessions in the core card
+guard `conveyor/guards/bash-guardrails.sh` adds to a test command run without it), and tells sessions in the core card
 rules (`conveyor/rules/card-core.md`) to search before they read and to read a file of over 400 lines by line range.
 
 ## How it is measured

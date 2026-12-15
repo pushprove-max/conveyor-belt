@@ -26,31 +26,31 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/git-safety.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/git-safety.sh",
             "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bash-guardrails.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/bash-guardrails.sh",
             "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/adversarial-review-gate.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/adversarial-review-gate.sh",
             "timeout": 120,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/dependency-addition-guard.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/dependency-addition-guard.sh",
             "timeout": 60,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/machine-service-guard.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/machine-service-guard.sh",
             "timeout": 30,
             "onFailure": "block"
           }
@@ -61,31 +61,31 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/dependency-addition-guard.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/dependency-addition-guard.sh",
             "timeout": 60,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/ruling-cite-gate.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/ruling-cite-gate.sh",
             "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bugfix-test-lock.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/bugfix-test-lock.sh",
             "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/decided-write-guard.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/decided-write-guard.sh",
             "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/plan-before-edit.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/plan-before-edit.sh",
             "timeout": 30,
             "onFailure": "block"
           }
@@ -96,7 +96,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/worker-ask-guard.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/guards/worker-ask-guard.sh",
             "timeout": 30,
             "onFailure": "block"
           }
@@ -108,7 +108,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/conveyor/lintstop.sh",
+            "command": "\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"/conveyor/lintstop.sh",
             "timeout": 180,
             "onFailure": "block"
           }

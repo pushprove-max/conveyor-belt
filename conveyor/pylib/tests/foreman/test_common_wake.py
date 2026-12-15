@@ -326,7 +326,7 @@ class StatusTail(unittest.TestCase):
         with open(self.t + "/conveyor-polls.log", "w", encoding="utf-8") as f:
             f.write("2026-12-06T14:37:09Z 2026-12-06T14:37:11Z 2s alpha ok\n")
 
-    def status(self):
+    def status(self, summaries=()):
         """The watcher and waiter lines of `foreman status` (watch_conveyor.status, the real caller of status_tail),
         with one record whose own lines (status_one, not under test here) print nothing."""
         saved = (R.RECS, signal.getsignal(signal.SIGTERM))
@@ -336,7 +336,15 @@ class StatusTail(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(watch_conveyor, "status_one"), contextlib.redirect_stdout(out):
             self.assertEqual(watch_conveyor.status(""), 0, f"status of {self.t}")
-        return out.getvalue().splitlines()
+        delivery, *lines = out.getvalue().splitlines()
+        self.assertEqual(json.loads(delivery.removeprefix("delivery: ")), {
+            "monitoring": "off", "delivery": "none", "pendingCount": len(summaries), "pendingSummary": list(summaries)})
+        return lines
+
+    def test_status_keeps_saved_wake_visible_without_a_claim(self):
+        Path(self.t, "pending").mkdir()
+        Path(self.t, "pending/a.wake").write_text("blocked\nprivate details\n")
+        self.status(["blocked"])
 
     def log(self, *lines):
         with open(self.t + "/waiter.log", "w", encoding="utf-8") as f:

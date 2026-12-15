@@ -48,8 +48,8 @@ split_search_segments() {
   printf "%s%s$END" "$PIPE" "$SEG"
 }
 
-# sw_ansi <text> <i>: the `$'...'` whose `$` is character <i> of <text>, read as bash reads it (seg_words(), and
-# live_mask() in machine-service-guard.sh): SW_RAW, its text up to its closing quote, each escaped character kept with
+# sw_ansi <text> <i>: the `$'...'` whose `$` is character <i> of <text>, read as bash reads it (seg_words()).
+# SW_RAW, its text up to its closing quote, each escaped character kept with
 # its backslash (`${SW_RAW@E}` decodes it and runs nothing), and SW_END, the index of that closing quote.
 sw_ansi() {
   local t=$1 j c; SW_RAW=''

@@ -326,6 +326,11 @@ def _remark(sid):
         with open(common.MARK + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
             f.write(f"{sid} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n" if sid else "")
         os.replace(common.MARK + ".new", common.MARK)
+        if sid and os.environ.get("CONVEYOR_INTERACTIVE_CLI") == "agy":
+            from . import native
+            native.begin(sid)
+        else:
+            Path(common.FD, "delivery.json").unlink(missing_ok=True)
     except OSError:
         return False
     markdrop(old, sid)

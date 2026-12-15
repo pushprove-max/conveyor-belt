@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sqlite3
+import sys
 from contextlib import closing
 from datetime import datetime
 from heapq import nlargest
@@ -27,11 +28,30 @@ def timestamp(value):
     return datetime.fromisoformat(value).timestamp()
 
 
-def antigravity(home, config):
-    folders = [home / ".gemini/antigravity-cli"]
-    for root in (home / "Library/Application Support", config):
-        folders.extend(root.glob("orca/agy-sessions/*"))
-    for folder in folders:
+def antigravity_folders(home, now):
+    state = Path(os.getenv("XDG_STATE_HOME") or home / ".local/state")
+    registry = state / "conveyor/agy-data-dirs.json"
+    folders = [home / ".gemini/antigravity-cli", Path(os.getenv("ANTIGRAVITY_APP_DATA_DIR", ""))]
+    try:
+        entries = json.loads(registry.read_text())
+        if not isinstance(entries, dict):
+            raise TypeError("expected a directory to timestamp mapping")
+        folders.extend(Path(path) for path, seen in entries.items()
+                       if type(seen) is int and now - 30 * 86400 <= seen <= now)
+    except FileNotFoundError:
+        pass
+    except (OSError, TypeError, ValueError) as error:
+        print(f"{registry}: {error}", file=sys.stderr)
+    for folder in dict.fromkeys(folders):
+        try:
+            if folder.is_absolute() and folder.is_dir():
+                yield folder
+        except (OSError, ValueError) as error:
+            print(f"{folder}: {error}", file=sys.stderr)
+
+
+def antigravity(home, now):
+    for folder in antigravity_folders(home, now):
         for workspaces, modified, status, title, preview in rows(
             folder / "conversation_summaries.db",
             """SELECT workspace_uris, last_modified_time, status, title, preview
@@ -115,7 +135,7 @@ def main(argv=None):
     runs = dict.fromkeys(args.worktrees)
     latest = {}
     for store in (
-        antigravity(home, Path(os.getenv("XDG_CONFIG_HOME") or home / ".config")),
+        antigravity(home, args.now),
         opencode(Path(os.getenv("XDG_DATA_HOME") or home / ".local/share")),
         codex(Path(os.getenv("CODEX_HOME") or home / ".codex"), runs),
     ):

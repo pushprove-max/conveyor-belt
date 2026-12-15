@@ -558,7 +558,33 @@
     acts.append(copy, note);
     return acts;
   }
-  // A raw text (an issue's section, the line a dependency was read from) in a box of class cls: one row a line that has
+  function deliveryStatus(d) {
+    if (!d || d.monitoring === 'off') return null;
+    const n = d.pendingCount, stopped = d.monitoring === 'expired';
+    const missing = d.delivery === 'missing';
+    const count = n + (n === 1 ? ' wake' : ' wakes');
+    const label = stopped ? 'Monitoring stopped' + (n ? ' · ' + count + ' saved' : '')
+      : !missing ? 'Watching' : n ? count + ' waiting' : 'Watching · Chat disconnected';
+    return { label, warn: stopped || missing, recover: (stopped || missing) && n > 0 };
+  }
+  function wakeList(waiting, recover) {
+    const ul = h('ul', 'foreman-waiting'), seen = new Map();
+    waiting.forEach((t) => {
+      const li = fill(h('li'), String(t), null, new Set(), 'waiting'), n = seen.get(t) || 0;
+      seen.set(t, n + 1);
+      li.dataset.key = n ? `wait:${t}#${n}` : `wait:${t}`;
+      if (recover) li.append(copyActs(t, 'Copy wake'));
+      ul.append(li);
+    });
+    if (recover) {
+      const command = h('li');
+      command.append(copyActs('conveyor.sh foreman --cli antigravity', 'Copy terminal command'));
+      ul.append(command);
+    }
+    return ul;
+  }
+  Object.assign(findingText, { deliveryStatus, wakeList });
+  // A raw text (an issue's section, the line a dependency was read from) in a box of cls: one row a line that has
   // text, its code spans and file paths with a line (path:line) drawn as a finding's (fill), then Copy (copyActs, with
   // label) for the text as is.
   function textRows(text, cls, label) {

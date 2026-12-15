@@ -87,7 +87,7 @@ trace() { # step, [timestamp]
 }
 
 INPUT=$(cat)
-. "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
+. "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
 
 # The three tools this script itself needs. jq reads every payload, python3
 # parses the trust table and the patch, git resolves the checkout: without any
@@ -117,7 +117,7 @@ mkdir -p "${LOG%/*}" 2>/dev/null
 # `eval` that repo's `.claude/settings.json` commands on the first tool call.
 # Claude Code runs those same hooks only after its own trust prompt; this is
 # the matching gate. A linked worktree counts when its MAIN checkout is
-# trusted -- the Orca worktrees are not in that table themselves, and a
+# trusted -- reviewer worktrees are not in that table themselves, and a
 # ROOT-only test would silently un-guard every reviewer pane.
 #
 # Both exits below are 0 on purpose, and neither is a could-not-run: an

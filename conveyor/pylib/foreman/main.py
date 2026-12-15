@@ -595,14 +595,14 @@ def ask_cmd(args):
         _err(f"foreman: ask: {repo} is not a record of this Foreman")
         return 1
     # `foreman status` over ssh ends with the watcher and waiter of the host's Foreman folder, where no Foreman runs:
-    # those two lines are replaced with this Foreman's own.
+    # Replace its delivery, watcher and waiter lines with this Foreman's own.
     if rest[:2] == ["foreman", "status"]:
         rc, out = common_filing.ask(repo, main, *rest, capture=True)
         if rc != 0:
             if run.sub(out):
                 run.out(run.sub(out) + "\n")
             return rc
-        run.out("".join(x + "\n" for x in run.sub(out).split("\n") if not re.match(r"(watcher|waiter): ", x)))
+        run.out("".join(x + "\n" for x in run.sub(out).split("\n") if not re.match(r"(delivery|watcher|waiter): ", x)))
         status_tail()
         return 0
     # `mockup <issue> <file>`: the file is on this machine, so it goes on stdin (ASK_IN) and the command reads `-`.
@@ -688,6 +688,13 @@ def _usage(argv):
     """The check of the command and its arguments: 2, said, when they are wrong; note runs note.sh in this process's
     place. None when the command goes on."""
     cmd = argv[0] if argv else ""
+    if cmd in ("wait", "native"):
+        options = ("--session",) if cmd == "wait" else ("PreInvocation", "Stop", "PostToolUse", "tick")
+        if len(argv) == 3 and step.valid_id(argv[2]) and argv[1] in options:
+            return None
+        _err("usage: conveyor.sh foreman wait --session <id>" if cmd == "wait" else
+             f"usage: foreman.sh native <{'|'.join(options)}> <id>")
+        return 2
     if cmd == "off" and (len(argv) > 2 or len(argv) == 2 and not step.valid_id(argv[1])):
         _err("usage: foreman.sh off [session id]")
         return 2
@@ -756,11 +763,17 @@ def main(argv):
         run.RULES_APART = "--rules-apart" in argv[1:]
         run.STATE_APART = "--state-apart" in argv[1:]
     with_args = {"claim": lambda a: start.claim_cmd(a[0], observed=a[1] if len(a) > 1 else None),
+                 "wait": _native, "native": _native,
                  "off": lambda a: start.off(*a), "ask": ask_cmd, "live": _live, "setup": setup,
                  "launch": launch, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:
         return with_args[cmd](argv[1:])
     return {"start": start.start, "words": start.words, "rules": context.rules, "state": context.state}[cmd]()
+
+
+def _native(args):
+    from . import native
+    return native.run(*args)
 
 
 def _live(_args):

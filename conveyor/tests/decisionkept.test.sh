@@ -309,9 +309,9 @@ t_decideansweredredtime() {
 }
 
 # #3041 E3 of its review. Bug it catches: a card session's Write of another card's <card>.answered mark was let
-# through by the card sessions' hook (.claude/hooks/decided-write-guard.sh), as only <card>.decided was refused.
+# through by the card sessions' hook (conveyor/guards/decided-write-guard.sh), as only <card>.decided was refused.
 t_decideansweredhook() {
-  local p out rc h=$SRC/../.claude/hooks/decided-write-guard.sh
+  local p out rc h=$SRC/guards/decided-write-guard.sh
   for p in /x/conveyor-cards/c1-belt-7.answered /x/conveyor-cards/c1-belt-7.ANSWERED /x/conveyor-cards/c1-belt-7.decided; do
     out=$(jq -cn --arg p "$p" '{tool_name: "Write", tool_input: {file_path: $p, content: ""}}' | bash "$h" 2>&1); rc=$?
     [ "$rc" = 2 ] && [[ $out == BLOCKED:* ]] || fail "the hook let a Write of $p through: exit $rc: $out"

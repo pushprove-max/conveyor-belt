@@ -29,7 +29,7 @@
 # - raw-realpath: a `realpath` call; use p_realpath.
 # - raw-sha256sum: a `sha256sum` call; use p_sha256.
 # - raw-gnu-stat-date: `stat -c`, `date -d` or `find -newermt`, in conveyor/lib/, conveyor/commands/, conveyor/bench/,
-#   conveyor/foreman/, conveyor/tools/ and .claude/hooks/; use portable.sh's p_stat, p_filekey, p_date or p_newer.
+#   conveyor/foreman/, conveyor/tools/, conveyor/guards/ and .claude/hooks/. Use portable.sh's p_stat, p_filekey, p_date or p_newer.
 # - sh-bashism: `$EPOCHSECONDS`, `$EPOCHREALTIME`, `[[`, `mapfile` or `local -A` in a file whose first line is
 #   `#!/bin/sh`, or in an `sh -c` string (on one line or on many).
 # A comment line is not read, nor the text after a ` #` outside quotes. A line opts out with `# lint-traps: <why>` on
@@ -197,7 +197,7 @@ awk '
       f = FILENAME; p = "/" f; prev = ""; shq = ""; split("", ml); split("", pend); split("", told)
       pf = (f in pfset) || p ~ /\/conveyor\/conveyor\.sh$/ || p ~ /\/conveyor\/(lib|commands)\/.*\.sh$/
       ex = p ~ /\/conveyor\/lib\/portable\.sh$/ || p ~ /\.test\.sh$/
-      gd = p ~ /\/conveyor\/(lib|commands|bench|foreman|tools)\// || p ~ /\/\.claude\/hooks\//
+      gd = p ~ /\/conveyor\/(lib|commands|bench|foreman|tools|guards)\// || p ~ /\/\.claude\/hooks\//
       shf = $0 ~ /^#![ \t]*\/bin\/sh([ \t]|$)/
     }
     {
