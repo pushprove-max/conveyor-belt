@@ -139,10 +139,10 @@ landbranch() { # <branch> [heals-fix | lint-yes]
   # shellcheck disable=SC2034 # LANDHEALSFIX: read by card()'s steps, which run in this function's scope
   [ "${2:-}" != heals-fix ] || LANDHEALSFIX=1
   # A branch name only: revision syntax (fast-lane~0, @{-1}) names no branch.
-  [ "$br" != "$BRANCH" ] && git check-ref-format "refs/heads/$br" && tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") \
+  [ "$br" != "$BRANCH" ] && git check-ref-format "refs/heads/$br" && tip=$(branchtip "$br") \
     || { echo "conveyor: no branch $br to land" >&2; return 2; }
   # main is read once too: the checks below and the picked line's base are of the same commit.
-  m=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: no branch $BRANCH to land on" >&2; return 2; }
+  m=$(branchtip "$BRANCH") || { echo "conveyor: no branch $BRANCH to land on" >&2; return 2; }
   # The fast lane's change lands on the owner's command alone, under whatever name it is asked for: its branch, or
   # any branch that holds the change of any of its tips (lanetips, lanein), the lane's own branch renamed included.
   ! laneheld "$br" "$tip" || owneronly land || return 2
@@ -476,7 +476,7 @@ lanein() { # <tip> <a lane tip>
 # with the lane's push refusal (protocol.allow never) in its own config.
 lanetips() {
   local l p h
-  git rev-parse -q --verify "refs/heads/$LANEBR^{commit}"
+  branchtip "$LANEBR"
   l=$(lanepath 2>/dev/null && cd "$LANE" 2>/dev/null && pwd -P)
   while IFS= read -r p && IFS= read -r h; do
     [ "$(cd "${p#worktree }" 2>/dev/null && pwd -P)" != "$MAIN" ] || continue
