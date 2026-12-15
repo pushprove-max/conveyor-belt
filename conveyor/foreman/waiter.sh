@@ -134,21 +134,7 @@ TPATH=''
 [ -n "$terminal" ] || TPATH=$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)
 KEY=''
 [ -n "$MODE" ] || KEY=${CONVEYOR_FOREMAN_STOP-$(stop_key "$TPATH")}
-# FROM: the commit of the install this copy runs from, by the path it was started by (the shim's, links not
-# followed); empty when it runs from a checkout, which never moves.
-VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions
-FROM=${SELF%/conveyor/foreman/waiter.sh}
-[ "${FROM%/*}" = "$VERSIONS" ] && [[ ${FROM##*/} =~ ^[0-9a-f]{40}$ ]] && FROM=${FROM##*/} || FROM=''
-# The terminal also needs to know about a missing pin so it leaves pending work alone.
-moved() {
-  local c
-  [ -n "$FROM" ] || return 1
-  c=$(jq -r '.plugin.commit // empty | strings' "$CONVEYOR_MAIN/.conveyor/project.json" 2>/dev/null)
-  [ -n "$c" ] || c=$(jq -r '.commit // empty | strings' "$CONVEYOR_MAIN/.git/conveyor-engine.json" 2>/dev/null)
-  [[ $c =~ ^[0-9a-f]{40}$ && $c != "$FROM" ]] || return 1
-  [ -n "$terminal" ] || [ -f "$VERSIONS/$c/conveyor/foreman/waiter.sh" ] || return 1
-  printf '%s' "$c"
-}
+waiter_install "${SELF%/waiter.sh}"
 LOG=$FD/waiter.log
 log() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$*" >> "$LOG"; } 2>/dev/null
 # newest: the waiter.sh of the newest version folder under VERSIONS (by the folder's time), else this copy.
@@ -535,7 +521,7 @@ while :; do
   [ "$MODE" = --held ] || ! deliver || { stop_all; handoff; exit 2; }
   # The install moved: the watchers stop, and the waiter of the new install takes this one's place (its exec 7>>
   # closes this waiter.lock, so its flock takes it; a held one keeps its fd 7), with this one's renew time.
-  if new=$(moved); then
+  if new=$(moved "$terminal"); then
     if [ -n "$terminal" ]; then
       # Keep this install pinned until the terminal saves the active call and closes its pipe.
       printf 'reload %s\n' "$new" || onterm

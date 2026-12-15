@@ -21,6 +21,22 @@ FHERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$FHERE/../lib/issueform.sh" || exit 1 # issueform() and ISSUEFORM_WHY, for ask()
 ENGINE=$FHERE/../conveyor.sh
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
+# Keep the launch path through links. A waiter started from a checkout never moves.
+waiter_install() {
+  VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions
+  FROM=${1%/conveyor/foreman}
+  [ "${FROM%/*}" = "$VERSIONS" ] && [[ ${FROM##*/} =~ ^[0-9a-f]{40}$ ]] && FROM=${FROM##*/} || FROM=''
+}
+# The terminal also needs to know about a missing pin so it leaves pending work alone.
+moved() {
+  local c
+  [ -n "$FROM" ] || return 1
+  c=$(jq -r '.plugin.commit // empty | strings' "$CONVEYOR_MAIN/.conveyor/project.json" 2>/dev/null)
+  [ -n "$c" ] || c=$(jq -r '.commit // empty | strings' "$CONVEYOR_MAIN/.git/conveyor-engine.json" 2>/dev/null)
+  [[ $c =~ ^[0-9a-f]{40}$ && $c != "$FROM" ]] || return 1
+  [ -n "${1:-}" ] || [ -f "$VERSIONS/$c/conveyor/foreman/waiter.sh" ] || return 1
+  printf '%s' "$c"
+}
 # LAUNCHER: the one command the start text gives for foreman.sh. Its path is the same in every version of the engine
 # (it is not in a version folder, which a prune removes), and it runs foreman.sh of the project's current engine, found as
 # shim.sh finds it: the pack's pin, or the commit of the project's engine record (a following pack), read at each run.

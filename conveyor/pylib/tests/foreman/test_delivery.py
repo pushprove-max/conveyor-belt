@@ -231,6 +231,45 @@ fi
             self.assertFalse(wake.exists())
         return Path(self.t, "calls").read_text().splitlines()
 
+    def test_relay_refreshes_waiter(self):
+        """A stale relay restarted old watchers after every wake, losing the new reported keys."""
+        versions = Path(self.t, "conveyor/versions")
+        old, new = (versions / (letter * 40) for letter in "ab")
+        hooks = old / "hooks"
+        hooks.mkdir(parents=True)
+        source = Path(common.FHERE)
+        (hooks / "relay.sh").symlink_to(source.parents[1] / "hooks/relay.sh")
+        for install in (old, new):
+            folder = install / "conveyor/foreman"
+            folder.mkdir(parents=True)
+            (folder / "waiter.sh").write_text(f'echo {install.name} >> "$HOME/calls"\necho wake >&2\nexit 2\n')
+        for name in ("lib.sh", "marks.sh"):
+            (old / "conveyor/foreman" / name).symlink_to(source / name)
+        (old / "conveyor/lib").symlink_to(source.parent / "lib")
+        pack = Path(common.CONVEYOR_MAIN, ".conveyor/project.json")
+        pack.parent.mkdir()
+        pack.write_text(json.dumps({"plugin": {"commit": old.name}}))
+        Path(common.FD).mkdir()
+        Path(common.MARK).write_text("ses_one\n")
+        # Change the pin between real relay iterations, then point it at a missing install.
+        script = """
+send_wake() { :; }
+sleep() {
+  case $((++turn)) in
+    1) pin=$NEW ;;
+    2) pin=$MISSING ;;
+    *) exit 0 ;;
+  esac
+  printf '{"plugin":{"commit":"%s"}}' "$pin" > "$CONVEYOR_MAIN/.conveyor/project.json"
+}
+. "$0"
+"""
+        subprocess.run(["bash", "-c", script, hooks / "relay.sh", "ses_one"], check=True, timeout=10,
+                       env=dict(os.environ, HOME=self.t, CONVEYOR_MAIN=common.CONVEYOR_MAIN,
+                                CONVEYOR_FOREMAN_DIR=common.FD, CONVEYOR_FOREMAN_SESSION_PID=str(os.getpid()),
+                                NEW=new.name, MISSING="c" * 40))
+        self.assertEqual(Path(self.t, "calls").read_text().splitlines(), [old.name, new.name, new.name])
+
     def test_orca_chat(self):
         """Chat takes precedence over a terminal handle and repeated hooks send only once."""
         self.assertEqual(self.relay(True), ["agent", "send", "orca_session_id:chat", "wake up", "--json"])

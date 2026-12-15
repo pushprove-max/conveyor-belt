@@ -128,6 +128,8 @@ In a project with an installed engine, the hooks give Codex the Foreman instruct
 and check Bash commands that file issues. Say “take on the Foreman role” to claim the session.
 `codex exec`, other headless runs and subagents skip the startup instructions and leave the Foreman in place.
 Outside Orca, Conveyor runs `codex queue --resume` to wake an idle Codex thread.
+Before each wait, the Codex and Orca relays check which version the project uses.
+If that version is installed, the relay uses its waiter. Otherwise it keeps the current waiter.
 If three attempts fail, Conveyor saves the wake for your next prompt and pauses sends until you receive it.
 If Conveyor cannot run `codex`, you receive wakes at the end of a turn or on your next prompt.
 The terminal Foreman uses a private Codex profile with hooks off.

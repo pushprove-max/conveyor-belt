@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Run the Stop waiter outside the interactive turn.
 unset ORCA_PROVIDER_TREE
-here=$(cd "${BASH_SOURCE[0]%/*}/../conveyor/foreman" && pwd -P) || exit 1
+here=$(cd "${BASH_SOURCE[0]%/*}/../conveyor/foreman" && pwd) || exit 1
 . "$here/lib.sh"
+waiter_install "$here"
 relay=${0##*/}
 relay=${relay%.sh}
 sid=$1
@@ -19,6 +20,10 @@ while kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" && foreman "$sid"; do
     agy_chat_closed && exit 0
     sleep 2
     continue
+  fi
+  if new=$(moved); then
+    FROM=$new
+    here=$VERSIONS/$FROM/conveyor/foreman
   fi
   wake=$(CONVEYOR_NO_NOTIFY=1 bash "$here/waiter.sh" <<<"$hook" 2>&1 >/dev/null)
   status=$?
