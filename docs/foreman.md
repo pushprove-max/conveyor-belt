@@ -1056,9 +1056,10 @@ same words: a line that says `it should succeed` stays when the filed line says 
 different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/pulse` then show "N plugin problems noted", with
 the path of that file.
 
-The watchers run from the Conveyor version that the project uses. When the project moves to a new version, as when
-it follows the plugin's main and a new commit lands, the watchers stop within a minute and start again from the new
-version. A card that lands while the version changes still wakes the Foreman. An update does not delete a version
+Before the first poll, the waiter switches to the project's Conveyor version if it is installed. If the project
+changes versions later, the watchers stop within a minute and start again from the new version. A terminal session
+keeps its version until it saves the active call and closes the connection.
+A card that lands while the version changes still wakes the Foreman. An update does not delete a version
 that the Foreman's watchers still use. A later update deletes it, after those watchers stop.
 
 ### One card's state

@@ -51,10 +51,10 @@
 # (after a claim) relays them again. A stop of the same session in another process (it was resumed) drops them when its
 # transcript shows a turn the wake opened (lib.sh wake_opened), and relays them again when it shows none (the process
 # quit before the hook's exit 2).
-# The waiter and its watchers run from the install the shim started it from (versions/<commit>). Once a minute it
-# reads the commit the project runs now (its pack's plugin.commit, else for a pack that follows the plugin its
-# conveyor-engine.json commit, as shim.sh reads them); when that is another installed commit, it stops its watchers
-# and runs again from that install, in this same process, so no wake is missed while the install moves. An update of
+# Every waiter checks the project's commit once a minute (its pack's plugin.commit, else for a pack that follows
+# the plugin its conveyor-engine.json commit, as shim.sh reads them). A terminal waiter sends reload <commit> to
+# the terminal when the commit changes. Other waiters also check before starting watchers. If another installed
+# commit is selected, they stop any running watchers and run again from that install in the same process. An update of
 # the install (lib/install.sh, prune) keeps the version folder waiter.pid names while this waiter's pid runs: each
 # waiter lists its Foreman folder in the machine's foremen file (lib/paths.sh FOREMEN), which every prune reads. When
 # its install is gone all the same and the project's commit is not installed to move to, it stops its watchers, puts
@@ -181,6 +181,10 @@ if [ "$MODE" = --check ] && [ -e "$FD/waiter.lock" ] && ! flock -n "$FD/waiter.l
   { read -r _ _ osp _ < "$FD/waiter.pid"; } 2>/dev/null
   [[ ${osp:-} =~ ^[0-9]+$ ]] && ! kill -0 "$osp" 2>/dev/null || exit 0
   osp='' # read again below, when the lock is still held
+fi
+# An old watcher's first poll can erase wake keys that only the new install knows.
+if [ -z "$terminal" ] && new=$(moved); then
+  CONVEYOR_FOREMAN_STOP=$KEY exec bash "$VERSIONS/$new/conveyor/foreman/waiter.sh" "$MODE" <<<"$IN"
 fi
 session_pid
 # waiter.pid (in the Foreman's folder, lib.sh FD), "<pid> <commit it runs from, - from a checkout> <session's process>
