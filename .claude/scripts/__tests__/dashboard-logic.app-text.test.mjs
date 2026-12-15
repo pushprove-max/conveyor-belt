@@ -15,6 +15,12 @@ const ctx = { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) },
 vm.runInNewContext(read('app-text.js'), ctx);
 vm.runInNewContext(read('app-facts.js'), ctx);
 vm.runInNewContext(read('app-format.js'), ctx);
+
+test('an expired chat must never say Watching or offer recovery for an empty queue', () => {
+  const status = app.findingText.deliveryStatus({ monitoring: 'expired', delivery: 'missing', pendingCount: 0 });
+  assert.equal(status.label, 'Monitoring stopped');
+  assert.equal(status.recover, false);
+});
 const sorted = (up) => app.findingText.judgeSorted({ out: [null, 'F1'] }, null, new Map([['F1', up]]), 'https://github.com/o/r').kids[1];
 
 // Bug it catches: a follow-up filed as a card (followupissues off: lib/fufile.sh records its card id) was drawn as a

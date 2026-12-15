@@ -595,14 +595,14 @@ def ask_cmd(args):
         _err(f"foreman: ask: {repo} is not a record of this Foreman")
         return 1
     # `foreman status` over ssh ends with the watcher and waiter of the host's Foreman folder, where no Foreman runs:
-    # those two lines are replaced with this Foreman's own.
+    # Replace its delivery, watcher and waiter lines with this Foreman's own.
     if rest[:2] == ["foreman", "status"]:
         rc, out = common_filing.ask(repo, main, *rest, capture=True)
         if rc != 0:
             if run.sub(out):
                 run.out(run.sub(out) + "\n")
             return rc
-        run.out("".join(x + "\n" for x in run.sub(out).split("\n") if not re.match(r"(watcher|waiter): ", x)))
+        run.out("".join(x + "\n" for x in run.sub(out).split("\n") if not re.match(r"(delivery|watcher|waiter): ", x)))
         status_tail()
         return 0
     # `mockup <issue> <file>`: the file is on this machine, so it goes on stdin (ASK_IN) and the command reads `-`.

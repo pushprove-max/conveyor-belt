@@ -28,6 +28,13 @@ or says `new`. Conveyor blocks native tools in a private folder and leaves the p
 If the ID changes, a permission prompt stalls the turn or no successful result arrives, the wake
 stays in the queue. If the conversation is missing, run `conveyor.sh foreman --cli antigravity --new`.
 
+For interactive Antigravity, check the Foreman on the Board or in `/pulse`. `Watching` means the
+chat can receive wakes. `Watching · Chat disconnected` means monitoring continues without the chat.
+When wakes wait, you see how many. If monitoring stops, you see how many wakes Conveyor saved.
+Use **Copy wake** to copy the first line of a wake (up to 200 characters). **Copy terminal command**
+copies `conveyor.sh foreman --cli antigravity`. Neither button removes a wake.
+Run `conveyor.sh foreman status` to see the same details on the delivery line.
+
 To test an older build, get the owner's approval for a [live check](../CONTRIBUTING.md#foreman-live-check)
 in a disposable project.
 Use one conversation, one synthetic wake, one terminal
@@ -47,7 +54,7 @@ gets the pending messages.
 Only Claude Code sends cache pings and renews its hook. Usage alerts show Claude usage.
 The prompt names the CLI and shows the Conveyor, limit and alerts watchers. Claude Code also
 shows the idle watcher in `/pulse`. If the limit watcher cannot read Claude usage, you see
-`Claude limit unavailable`. The last poll and the waiter status follow the watcher list.
+`Claude limit unavailable`. The delivery status, last poll and waiter status follow the watcher list.
 When the project changes engines, the terminal finishes the current call and reloads with the
 same role. If the install is missing, the messages stay in the queue.
 If a watcher stops four times in an hour without a report, the terminal shows `WATCHER DOWN`.
@@ -459,6 +466,8 @@ see only that project. It shows:
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
   got in a wake. The next wake names it too, but not a wake that only says a project is idle. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
+- `delivery: <JSON>` shows the monitoring state (`monitoring`), chat connection (`delivery`), number of
+  pending wakes (`pendingCount`) and their summaries (`pendingSummary`).
 - the watcher's last poll: when it ended and how long it took, with what it read for each project. While the
   `conveyor` watcher does not run, the line starts with `watcher: down since <time>;`. With no waiter running,
   `<time>` is when the first waiter of this stop ended, or stopped its watchers to move to a new install. Tries to start it again do not change that time, and a new waiter that stops before it starts

@@ -547,13 +547,13 @@ foremen() { # <conveyor part>
     fi
     [[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || since=''
     wake=$(stat -c %Y "$dir/last-wake.txt" 2>/dev/null) && wake=$(iso "$wake") || wake=''
-    waiting=$(for f in "$dir"/pending/*.wake; do [ ! -f "$f" ] || head -n 1 "$f" | cut -c1-200; done | jq -Rc . | jq -cs .) || waiting='[]'
+    waiting=$(PYTHONPATH="${HERE%/*/*}/conveyor" python3 -S -m pylib.snapshot.wakes "$dir") || return 1
     notes=$({ grep '^- ' "$dir/plugin-bugs.md" 2>/dev/null || true; } | jq -Rc '(capture("^- (?<at>[^ ]+) · card (?<card>[^ ]+) · (?<text>.*)$")
       // {at: null, card: null, text: ltrimstr("- ")}) + {line: .}' | jq -cs "$pm"'def mod: (.line | pmod) // null; def filed: .line | test("filed as #[1-9][0-9]*[[:space:]]*\\.? · evidence: "; "i"); [.[] | select(filed) | mod | strings] as $f | map(select(filed or (mod as $x | $x == null or ($f | index([$x]) == null))))') || notes='[]'
     bugs=$(jq length <<<"$notes") || bugs=0
     url=plugin-bugs/$fn.txt
     [ "$bugs" -eq 0 ] || { mkdir -p "$OUT/plugin-bugs" && cp -- "$dir/plugin-bugs.md" "$OUT/$url" && chmod 644 "$OUT/$url"; } || url=''
-    out=$(jq -c --argjson p "$projects" --arg sid "$sid" --arg s "$since" --arg w "$wake" --argjson q "${waiting:-[]}" \
+    out=$(jq -c --argjson p "$projects" --arg sid "$sid" --arg s "$since" --arg w "$wake" --argjson q "$waiting" \
       --argjson nb "${bugs:-0}" --arg fb "$dir/plugin-bugs.md" --arg u "$url" --argjson nt "${notes:-[]}" \
       --arg status "$status" '
       def n: if . == "" then null else . end;
@@ -561,7 +561,7 @@ foremen() { # <conveyor part>
       | . + [{projects: $p, group: ($p | length > 1), held: ($sid != ""), session: ($sid | n),
         waiter: {pid: ($fm[2] | tonumber? // null), commit: ($fm[3] | n), running: ($fm[5] == "1" and $sid != "" and $fm[4] == $sid), state: ($fm[8] | n)},
         watchers: [($fm[7] // "") | split(" ")[] | split(":") | {name: .[0], state: .[1]}],
-        since: ($s | n), lastWakeAt: ($w | n), waiting: $q,
+        since: ($s | n), lastWakeAt: ($w | n), delivery: $q, waiting: $q.pendingSummary,
         pluginBugs: $nb, pluginBugsFile: (if $nb > 0 then $fb else null end), pluginBugsUrl: (if $nb > 0 then $u | n else null end),
         pluginNotes: (if $nb > 0 then $nt else null end)}]' <<<"$out") || return 1
   done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000", .ssh, "\u0000", .led, "\u0000"' <<<"$rows")

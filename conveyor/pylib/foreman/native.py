@@ -7,17 +7,11 @@ import sys
 import time
 from pathlib import Path
 
+from ..snapshot import wakes
 from ..snapshot.facts import writeatomic
-from ..snapshot.procs import alive, started
+from ..snapshot.procs import started
 from ..snapshot.timesplan import bashq
 from . import common, common_claim, delivery, step
-
-
-def _read(name):
-    try:
-        return json.loads(Path(common.FD, name).read_text())
-    except FileNotFoundError:
-        return {}
 
 
 def _save(name, data):
@@ -26,8 +20,7 @@ def _save(name, data):
 
 
 def _generation():
-    mark = os.stat(common.MARK)
-    return f"{mark.st_ino}-{mark.st_mtime_ns}"
+    return wakes.generation(os.stat(common.MARK))
 
 
 def begin(sid):
@@ -39,25 +32,14 @@ def begin(sid):
 
 
 def current(sid):
-    lease = _read("delivery.json")
+    lease = wakes.read(common.FD, "delivery.json")
     if lease and lease["session"] == sid and common.marked() == sid and lease["mark"] == _generation():
         return lease
     return None
 
 
 def _status(lease, now):
-    consumer = _read("wait-consumer.json")
-    healthy = False
-    if consumer and consumer["session"] == lease["session"] and consumer["generation"] == lease["generation"]:
-        lease["heartbeat"] = consumer["heartbeat"]
-        healthy = "files" not in consumer and now - lease["heartbeat"] < 60 and alive(consumer["pid"], consumer["started"])
-    else:
-        consumer = {}
-    if now - lease["activity"] >= 4 * 3600 or now - lease["heartbeat"] >= 60 + 90 * 60:
-        lease["state"] = "EXPIRED"
-    else:
-        lease["state"] = "ACTIVE" if healthy else "DEGRADED"
-    return consumer
+    return wakes.evaluate(common.FD, lease, now)
 
 
 def _activity(lease, prompt, now):

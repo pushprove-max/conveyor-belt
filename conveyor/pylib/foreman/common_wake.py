@@ -2,6 +2,7 @@
 """The rest of common.py, kept apart for the size of a file: the functions and defs of the wake ported from lib.sh,
 the lines it puts (FRESH, the acts and the auto log's questions, read by unreported.py) and the Foreman's Conveyor
 watcher's poll (watch_conveyor.py and the modules it imports). common.init() sets the globals they read (common.FD)."""
+import json
 import os
 import re
 import shlex
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 import time
 
+from ..snapshot import wakes
 from ..snapshot.acts import Bad, values
 from ..snapshot.facts import readtext
 from ..snapshot.jqv import (
@@ -672,8 +674,9 @@ def down_since(state):
 
 
 def status_tail():
-    """The last two lines of the Foreman's status: the watcher's last poll (conveyor-polls.log), after "down since
+    """Delivery and the watcher's last poll (conveyor-polls.log), after "down since
     <time>; " while the watcher is down (down_since), and the waiter."""
+    print("delivery: " + json.dumps(wakes.status(common.FD), ensure_ascii=False))
     state = waiter_state()
     since = down_since(state)
     w = re.split(r"[ \t\n]+", last_line(_read(common.FD + "/conveyor-polls.log")).strip(" \t\n"), maxsplit=3)
