@@ -117,6 +117,7 @@
       "conveyor/tests/ckpt.sh",
       "conveyor/tests/wait.sh",
       "conveyor/tests/casemarks.sh",
+      "conveyor/tests/cli-smoke.sh",
       "conveyor/tests/zygcall.sh",
       "conveyor/tests/stubs/claude",
       "conveyor/tests/stubs/codex",

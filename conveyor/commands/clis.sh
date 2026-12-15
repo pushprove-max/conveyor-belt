@@ -5,6 +5,8 @@ if [[ ${2:-} == --smoke ]]; then
   shift 2
   paid=0
   if [[ ${1:-} == --paid ]]; then
+    . "$HERE/lib/prompts.sh" || exit 1
+    . "$HERE/lib/control.sh" || exit 1
     paid=1
     shift
   fi
