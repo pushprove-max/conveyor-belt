@@ -206,6 +206,26 @@ t_closuremodules() {
     || fail "closure.sh did not name a file that runs a pylib module and the missing __init__.py: $(cat "$o")"
 }
 
+# Older projects refuse an update if the release drops a retired hook their settings still call through shim.sh.
+t_closureretired() {
+  local c o MAIN=$T/$CASE/host missing path event
+  local paths=(.claude/hooks/{bash-write-rules,file-size-cop,literal-secret-warning,new-test-file-guard,suite-rerun-guard}.sh)
+  relset
+  . "$SRC/lib/install.sh"
+  mkdir -p "$MAIN/.claude" && jq -n --args \
+    '{hooks: {PreToolUse: [{hooks: [$ARGS.positional[] | {type: "command", command: ("shim.sh " + .)}]}]}}' \
+    "${paths[@]}" > "$MAIN/.claude/settings.json" || fail "cannot write legacy hook settings"
+  missing=$(hooksmissing "$c") || fail "cannot check legacy hook settings"
+  [ -z "$missing" ] || fail "take would refuse the release for missing hooks: $missing"
+  for path in "${paths[@]}"; do
+    for event in PreToolUse PostToolUse; do
+      "$c/$path" <<< "{\"hook_event_name\":\"$event\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"true\"}}" > "$o" \
+        || fail "$path failed on $event"
+      [ ! -s "$o" ] || fail "$path returned output on $event"
+    done
+  done
+}
+
 # Bug (issue 777): the walk did not read hooks/hooks.json's commands and modules or .claude-plugin/plugin.json's file
 # fields, so a hook, a pane module or the types file Claude Code loads from the install could be missing from it. Each
 # is in the set, a missing one fails naming the file that names it, and a hook only the host project runs (its

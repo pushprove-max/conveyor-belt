@@ -521,6 +521,10 @@ When a new commit or release fails its check, or lacks a hook that the project's
 `shim.sh`, the project stays on the engine it has. Needs you on the Board names the commit and the reason. The entry
 goes when a later commit or release is taken.
 
+Conveyor keeps five retired hooks so projects with older settings can still take updates. The hooks
+`bash-write-rules.sh`, `file-size-cop.sh`, `literal-secret-warning.sh`, `new-test-file-guard.sh` and
+`suite-rerun-guard.sh` exit without checking tools. You can leave their entries in `.claude/settings.json`.
+
 To pin a commit, or to pin another one:
 
 1. Install the commit on every machine that runs the project: `conveyor.sh install <commit>`.
