@@ -81,6 +81,11 @@ class Codex:
         tail = ["resume", "--json", _id(native), "-"] if native is not None else ["--json", "-"]
         return [*self.command, *_POLICY, *tail]
 
+    @staticmethod
+    def attach(argv, prompt, path):
+        index = argv.index("--json")
+        return [*argv[:index], "--image", path, *argv[index:]], prompt
+
     def inspect(self, argv, cwd, env):
         if argv != self.argv(None if argv[-2] == "--json" else argv[-2]):
             raise step.Pause("Unexpected Codex command")

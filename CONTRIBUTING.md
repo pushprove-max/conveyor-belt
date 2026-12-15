@@ -182,6 +182,9 @@ If Conveyor asks you to sign in, use the command it shows and repeat the launch.
 For the file check, ask about tracked source without naming the path. Check that the terminal Foreman
 refuses an untracked plan even when you name it. Use a valid ruling to change a line in `rules.md`
 or `owner-way.md`, then delete the line with its citation.
+Check that an eligible retry records `review-retry` in `turns.jsonl` and that a retry without
+standing approval offers Approve and Decline. With Codex and Antigravity, ask about a tracked
+PNG, JPG, JPEG or WebP image up to 10 MiB and check the answer against the image.
 
 ## License
 

@@ -1194,6 +1194,9 @@ Lanes and the Foreman:
   run it in a terminal and start the Foreman again.
   The [terminal Foreman](foreman.md) can read tracked project files without an exact path in your
   message. It needs a valid ruling to add, change or delete a rule or profile line.
+  Codex and Antigravity can take a tracked PNG, JPG, JPEG or WebP image up to 10 MiB.
+  An eligible retry under [Standing yes](foreman.md#standing-yes) runs without a question.
+  For a retry outside that rule, select **Approve** or **Decline**.
 - `foreman status [<project>]` prints the state of the Foreman's projects as short text ([Foreman](foreman.md)).
 - `foreman note-drop <line>` removes each line equal to `<line>` from the Foreman's `plugin-bugs.md` and prints how
   many it removed. `<line>` is one note line that starts with `- `. When it removes none, it prints 0, and this is not

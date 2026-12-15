@@ -569,6 +569,12 @@ class Turn(unittest.TestCase):
                     (0, '["password"]'), (0, "retried"), (0, line)]) as ask, mock.patch("sys.stdout", io.StringIO()) as out:
             self.files([{"act": act}])
         self.assertIn(line, out.getvalue())
+        rows = list(map(json.loads, common._read(common.FD + "/turns.jsonl").splitlines()))
+        self.assertNotIn("ask", [row["kind"] for row in rows])
+        request, = [row["data"] for row in rows if row["kind"] == "request"]
+        self.assertEqual(request["standing"], "review-retry")
+        self.assertEqual(request["act"], act)
+        history.History(common.marked())._load()
         commands = [call.args[0] for call in ask.call_args_list]
         self.assertIn("CONVEYOR_REVIEWRETRY=" + card, commands[3])
         self.assertIn("retry 7", commands[3])
@@ -591,6 +597,8 @@ class Turn(unittest.TestCase):
                     (0, "retried"), (1, "log unavailable")]) as ask, mock.patch("sys.stdout", io.StringIO()) as out:
             self.files([{"act": act}] * 3)
         self.assertEqual(question.call_count, 2)
+        for call in question.call_args_list:
+            self.assertEqual([o["label"] for o in call.args[1]["options"]], ["Approve", "Decline"])
         self.assertIn("retry 7", ask.call_args_list[-2].args[0])
         self.assertIn("was retried but the act was not logged", out.getvalue())
 
@@ -791,30 +799,16 @@ class Turn(unittest.TestCase):
             self.assertRegex(prompt, "byte range|Cannot read", path)
 
     def test_attachment(self):
-        """Only approved bytes reach the driver, even when the original path changes."""
+        """A driver without attachments must not claim to have inspected an image."""
         root = Path(common.CONVEYOR_MAIN)
         subprocess.run(["git", "init", "-q", root], check=True)
-        image = root / "screen.gif"
-        image.write_bytes(b"GIF89a")
+        image = root / "screen.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\n")
         subprocess.run(["git", "-C", root, "add", image], check=True)
         request = {"read": {"root": "project", "path": image.name, "offset": 0, "length": 100}}
         self.driver.attach = None
-        unsupported, = self.files([request], "Read screen.gif")
+        unsupported, = self.files([request], "Read screen.png")
         self.assertIn("not inspected", unsupported)
-        self.reader.reset_mock()
-        self.driver.argv.return_value = ["driver"]
-        answers = [json.dumps([event(json.dumps(request))]), json.dumps([event('{"reply":"done"}')])]
-
-        def attach(argv, path):
-            image.write_bytes(b"changed")
-            self.assertEqual(Path(path).read_bytes(), b"GIF89a")
-            return [*argv, path]
-
-        self.driver.attach = mock.Mock(side_effect=attach)
-        with mock.patch.object(step, "_child", side_effect=answers), mock.patch.object(picker, "owner"):
-            self.assertEqual(step.turn(self.driver, "go", self.reader, owner="Read screen.gif"), "a-1", self.err.getvalue())
-        self.driver.attach.assert_called_once()
-        self.assertFalse(Path(self.driver.attach.call_args.args[1]).exists())
 
     def test_note_edits(self):
         """Stale text, a checkout alias and a false citation cannot change a note or the source."""

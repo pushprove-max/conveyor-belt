@@ -88,6 +88,10 @@ class Antigravity:
             json.dump({"notifications": False, "historySize": 0}, f)
         return {"authenticated": True, "deny_all": True, "tools": [], "cwd": cwd, "env": env}
 
+    @staticmethod
+    def attach(argv, prompt, path):
+        return argv, f"{prompt}\n@{Path(path).name}"
+
     def envelope(self, argv, prompt):
         sid = argv[-1] if argv[-2] == "--conversation" else "new"
         content = f"Antigravity (agy), conversation {sid}.\n{prompt}"

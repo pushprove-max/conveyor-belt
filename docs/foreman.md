@@ -75,8 +75,10 @@ precedence over a later answer in the terminal.
 The terminal Foreman can read files that Git tracks in the group's projects. You need not name the path.
 Git must also track plans, reports, HTML mockups and images. The Foreman refuses private paths such as
 `.env`, `.ssh` and `.git`. It does not follow symbolic links.
-The Foreman reads up to 65,536 bytes at a time. An image must fit in one read and the CLI must accept
-attachments. The Foreman can also read the installed manual, a procedure by heading and its own notes.
+The Foreman reads up to 65,536 bytes of text at a time. Codex and Antigravity can take a tracked
+PNG, JPG, JPEG or WebP image up to 10 MiB. The Foreman gives the CLI a private copy for that step.
+OpenCode tells you when it cannot inspect an image.
+The Foreman can also read the installed manual, a procedure by heading and its own notes.
 It records the path, size and time of a read. It leaves the file contents out of the turn log.
 
 Ask for status across the group or name a project and a blocked card to check. The terminal Foreman
@@ -92,6 +94,7 @@ last pitfalls report. After seven days it runs the check again. You get one ques
 
 The terminal checks each proposed retry against the project's current standing rules. For an eligible
 review block, it retries once and shows the **Done without asking** line, even when auto is off.
+It records `review-retry` as the standing rule in `turns.jsonl` before it sends the retry.
 For other retries, decisions, shut, hold or release, check the project, machine and arguments in the question.
 Select **Approve** to allow that action once. Typing the word does not approve it.
 You can also type `hold <project> <issue number>` as your whole message. That order can only set a hold.

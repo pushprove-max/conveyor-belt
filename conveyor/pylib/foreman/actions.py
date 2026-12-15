@@ -120,12 +120,14 @@ def valid_files(data):
     return isinstance(data.get("files"), str) and bool(re.fullmatch(pattern, data["files"]))
 
 
-def receipt(act, digest=None, target=None):
+def receipt(act, digest=None, target=None, *, standing=False):
     data = {"act": act, "sha256": hashlib.sha256(json.dumps(act["args"], separators=(",", ":")).encode()).hexdigest()}
     if digest:
         data["files"] = digest
     if target:
         data["target"] = target
+    if standing:
+        data["standing"] = "review-retry"
     return data
 
 
@@ -306,7 +308,7 @@ def _propose(history, proposal, check, key):
     log = ["auto", "act", "review-retry", f"retried #{number}: its card {card} was blocked by its review"]
     for command in (argv, log):
         check([common_claim.launcher_path(), "ask", repo, *command])
-    call = history._put("request", receipt(act))
+    call = history._put("request", receipt(act, standing=True))
     rc, output = _ask(repo, proposal, argv, None, card)
     if not rc:
         rc, line = _ask(repo, proposal, log, None)

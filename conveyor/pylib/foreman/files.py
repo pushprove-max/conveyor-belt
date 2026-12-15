@@ -14,7 +14,8 @@ from ..tables import flushed
 from . import client, common, picker, step
 
 NOTES = {"state.md", "rules.md", "owner-way.md"}
-IMAGES = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".gif": b"GIF8"}
+IMAGES = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".webp": b"RIFF"}
+IMAGE_LIMIT = 10 * 1024 * 1024
 LIMIT = 65536
 PRIVATE = re.compile(r"(?i)(?:password|credential|api[_-]?key|token|secret)['\"]?\s*[:=]|private[_ -]?key|"
                      r"\b(?:bearer\s+\S+|gh[pousr]_|github_pat_|sk-[\w-]{12,})|://[^/ ]+@")
@@ -87,7 +88,7 @@ def read(history, value):
         return "Use root, path, offset and length for one read."
     root, path, offset, length = (value[k] for k in ("root", "path", "offset", "length"))
     if (not all(isinstance(x, str) and x and not SECRET.search(x) for x in (root, path))
-            or type(offset) is not int or offset < 0 or type(length) is not int or not 1 <= length <= LIMIT
+            or type(offset) is not int or offset < 0 or type(length) is not int or length < 1
             or any(not p or p in (".", "..") or root != "manual" and (
                    p.lower().startswith(".env") or p.lower() in {
                        ".git", ".ssh", ".aws", ".config", ".netrc", ".npmrc", ".gnupg", ".conveyor", ".foreman",
@@ -98,6 +99,9 @@ def read(history, value):
     try:
         folder, relative = _source(root, path)
         directory, name = os.path.split(relative)
+        suffix = Path(name).suffix.lower()
+        if length > (IMAGE_LIMIT if suffix in IMAGES else LIMIT):
+            return "Check the evidence path and byte range."
         with _directory(os.path.join(folder, directory)) as fd, _open(fd, name) as f:
             size = os.fstat(f.fileno()).st_size
             history._put("read", {"root": root, "path": path, "size": size, "utc": int(time.time())})
@@ -105,9 +109,11 @@ def read(history, value):
                 body = procedure_section(f.read(), path)[offset:offset + length]
             else:
                 body = os.pread(f.fileno(), length, offset)
-        suffix = Path(name).suffix.lower()
+        if suffix == ".gif":
+            return "Cannot attach GIF files. The image was not inspected."
         if suffix in IMAGES:
-            if offset or len(body) != size or not body.startswith(IMAGES[suffix]):
+            if (offset or len(body) != size or not body.startswith(IMAGES[suffix])
+                    or suffix == ".webp" and body[8:12] != b"WEBP"):
                 return "Cannot attach this image in one range. It was not inspected."
             return suffix, body
         text = body.decode("utf-8", "replace")

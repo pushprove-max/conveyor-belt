@@ -47,8 +47,10 @@ def _request(data):
     if not isinstance(data, dict):
         return False
     if "sha256" in data:
+        standing = "standing" in data
         return (actions.valid(data.get("act")) and actions.valid_files(data)
-                and data == actions.receipt(data["act"], data.get("files"), data.get("target"))
+                and (not standing or data["act"]["verb"] == "retry" and data["act"]["rulingId"] is None)
+                and data == actions.receipt(data["act"], data.get("files"), data.get("target"), standing=standing)
                 and not private_output(data))
     if len(data) != 1 or next(iter(data)) not in ("act", "edit"):
         return False
