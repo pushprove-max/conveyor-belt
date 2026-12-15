@@ -39,6 +39,7 @@ Questions (cards is the card records, retried the lines `retry` took out of them
                             line); <end> and the new <mark> are the part the table holds now, to ask with next time;
                             <bytes> is how many bytes the lines after the first line take
   issue <table> <issue>     the table's lines of that issue
+  issuecards <issue> <nums> live lines of that issue, rechecking the comma-separated unknown line numbers
   declined <card> <issue> <repo>
                             the declined list's lines of that card, and of that issue (not 0) in that repo, in order:
                             the earlier declines the review's judge is given (judged(), lib/review.sh)
@@ -82,7 +83,7 @@ except ImportError:
 TABLES, MEMS, connect, opened = tables.TABLES, tables.MEMS, tables.connect, tables.opened
 sync, mark, ondisk, syncfile = tables.sync, tables.mark, tables.ondisk, tables.syncfile
 QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "retriedcard": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
-             "samples": 0, "limit": 1}
+             "samples": 0, "limit": 1, "issuecards": 2}
 # The daemon module (pylib/daemon.py) when it serves this one's calls (its state module's setup sets it), else None.
 DAEMON: "types.ModuleType | None" = None
 
@@ -290,6 +291,14 @@ def answer(db, q, a):
         if a[0] not in TABLES or not a[1].isdigit():
             fail(f"not a table and an issue number: {' '.join(a)}")
         return one(f'SELECT line FROM "{a[0]}" WHERE issue = ? ORDER BY n', int(a[1]))
+    if q == "issuecards":
+        nums = set(a[1].split(","))
+        if not a[0].isdigit() or not all(n.isdigit() for n in nums):
+            fail(f"not an issue and line numbers: {' '.join(a)}")
+        # A rewrite can move a known line into a slot the last check marked unknown.
+        rows = db.execute("SELECT n, line FROM cards WHERE issue = ? ORDER BY n", (int(a[0]),))
+        return [line for n, line in rows if str(n) not in nums or
+                not any(kind == "unknown" for _, _, kind in schema().check([line]))]
     if q == "declined":
         if not a[1].isdigit():
             fail(f"not a card, an issue number and a repo: {' '.join(a)}")

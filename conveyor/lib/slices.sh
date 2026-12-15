@@ -486,11 +486,16 @@ splitend() { # <card> <issue> <splitfile or splitcards> <made json>
 # split line records: neither the card's own line nor that of a card that finished it (split.resumed). Prints
 # "<card>\t<plan json>", nothing when there is none; fails when the records cannot be read.
 splitplan() { # <issue>
-  { recs && olds; } 2>/dev/null | grep -F -e '"plan"' -e '"split"' | jq -Rnr --argjson n "$1" '[inputs | fromjson? | objects | select(.issue == $n)]
+  local m live=(issue cards "$1")
+  # skipunknown needs the original line numbers, before the issue filter.
+  if m=$(checkedunknown "$STATE.checked" "$(checkver)") && [ -n "${m##* }" ]; then
+    live=(issuecards "$1" "${m##* }")
+  fi
+  stdb ask "${live[@]}" -- issue retried "$1" | jq -sr --argjson n "$1" '[.[] | objects | select(.issue == $n)]
     | [.[] | select(.step == "split") | .card, (.split.resumed // empty)] as $done
     | [.[] | select(.step == "start" and .plan != null and (.card | IN($done[]) | not))] | last // empty | "\(.card)\t\(.plan | tojson)"'
   # Kept at once: the first test replaces PIPESTATUS. Bug: the second read an unset item, and set -u failed the call.
-  local s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[2]}" = 0 ]
+  local s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[1]}" = 0 ]
 }
 # The slices of <issue> that card <card> filed or made for its plan before it stopped (splitfile(), splitcards()): the
 # issues, open or closed, with the follow-up label or not, or the queue's cards with no GitHub issue, picked or not,

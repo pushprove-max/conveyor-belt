@@ -14,6 +14,19 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
 
+# Bug caught: even with splitting off, each issue read both full histories to find an unfinished plan.
+t_splitoffhistory() {
+  setup '[]'
+  fx_in 'eval "real_$(declare -f stdb)"
+    stdb() {
+      case "$*" in "ask lines cards"|"ask lines retried") echo "$*" >> "$STUB/scans" ;; esac
+      real_stdb "$@"
+    }
+    CARDCTL="{\"rules\":{\"split\":\"off\"}}" splitcheck c7-7 7'
+  [ "$RC" = 0 ] && [ ! -s "$STUB/scans" ] \
+    || fail "splitcheck c7-7 7 with splitting off exited $RC or read full histories: $(cat "$STUB/scans" 2>/dev/null)"
+}
+
 # Card c6 is killed after its first slice; c7-7 takes up its plan, files #100102, writes its split line and is killed
 # as it holds #7. The next loop takes it up (revive()) and is killed as it blocks c7-7; the loop after it takes c7-7 up
 # again. Then both slices land. Bugs caught (review of the split retry): revive() gave #7 back unheld, and the next pick

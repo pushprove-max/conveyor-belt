@@ -489,6 +489,18 @@ t_recother() {
   recok "$ST/cards.jsonl" "the other writers"
 }
 
+# Bug: the indexed split lookup resumed a plan the record check rejected on live line 3 (issue line 2).
+t_splitunknownplan() {
+  setup '[]'
+  qrec 1 > "$ST/cards.jsonl"
+  qrec 7 | jq -c '. + {step:"start", of:"file", plan:{cards:false, split:{verdict:"split", slices:[]}}}
+    | ., (. + {card:"c8", zzzNew:1})' >> "$ST/cards.jsonl"
+  fx_in 'checkpart || [ "$?" = 4 ] || exit 1
+    splitmade() { echo "$1" > "$STUB/resumed"; echo "[]"; }
+    CARDCTL="{\"rules\":{\"split\":\"off\"}}" splitcheck c7-7 7'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/resumed")" = c0-7 ] || fail "expected c0-7, not c8: $(cat "$T/$CASE/run.out" "$STUB/resumed")"
+}
+
 # Bug (#2062): with no $STATE.checked file (a fresh state folder: no check has run yet), skipunknown() opened the file
 # before its 2>/dev/null was set, so "No such file or directory" reached the stderr of each reader of the card records
 # (recs(), turncards()). It passes its input through and writes nothing to stderr.
