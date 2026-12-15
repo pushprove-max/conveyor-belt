@@ -1985,9 +1985,13 @@ of your release and the sha256 of the issue's text at that time. Conveyor keeps 
 For your own issues,
 `released[<issue>]` is only the time.
 
-Before each pick, Conveyor compares the text of each such issue with the kept sum. If someone changed the text after
-your release and before the issue was picked, Conveyor holds the issue again, with the reason "Changed by @<login>
-after your yes: read it again to build it". `<login>` is the person who last edited the text. `released[<issue>]` then
+Before each pick, Conveyor compares the text of each such issue with the kept sum. If GitHub names you as the last
+editor of the new text, Conveyor keeps that text and its sum and leaves the issue in the queue. It checks the login
+against the repository owner and the pack's `owners` list, ignoring case.
+
+If someone else changed the text or GitHub cannot confirm who edited it, Conveyor holds the issue again, with the
+reason "Changed by @<login> after your yes: read it again to build it". If the editor is unknown, Conveyor shows
+the author's login or `ghost` if the author is unknown too. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
 new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card from
 the queue in that turn. A card that a card on the belt waits on can still start. A `run --only` that does not name
