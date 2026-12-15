@@ -887,9 +887,11 @@ default, and a long session sends a larger prompt with each request.
 Codex's events fill the same live record as Claude's: turns (each item it completed: a message, a command, a file
 change; not the notices Codex gives as error items), the action (the item it started last, a command with its text),
 the last output, and usage: the running total from the session file Codex keeps under its home while the turn runs,
-then the turn's own usage once it completes, as input, cache reads and output (reasoning counted in it). Codex reports
-no cache writes, so write and write1h are 0. The step's line holds its tokens under `codex` and the same split, and
-the Board prices it at the model's list price, as a Codex review. A session stopped or timed out before its turn
+then the turn's own usage once it completes, as input, cache reads and output (reasoning counted in it).
+Session and review records split input into fresh input, cache writes and cache reads. If Codex omits the write
+count, Conveyor records zero writes. `tokens.codex` counts fresh input, writes and output. `cacheHit` is the
+share of all input read from the cache. The Board prices the step at the model's list price.
+A session stopped or timed out before its turn
 completed is read from that session file's running total. A fix that resumes the build's session uses the same
 file, so its live usage and its stopped line count only the tokens added after it resumed. Codex's session file is removed once read, as a review's is.
 
@@ -1039,7 +1041,7 @@ date.
 | `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/codexread.jq` (`diag.compactions`), for `session1()` and `stopped()` | none | not seen: no run has shown the compaction |
 | `session_meta` line's `payload.cli_version`, and `payload.service_tier` of a `session_meta` or `turn_context` line or `payload.thread_settings.service_tier` of an `event_msg` line of `payload.type: "thread_settings_applied"`, in the session file of a thread | `jq/codexread.jq` (`diag.cli`, `diag.serviceTier`), for `session1()` and `stopped()` | none | not seen: no check run has read them |
 | `item.completed` items of `type: "command_execution"` with `aggregated_output`, and of `type: "mcp_tool_call"` with `result` | `jq/codexread.jq` (`diag`: the size of each output, never its text) | none | not seen: no check run has read them |
-| `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD` (`cacheFirst` of the first turn), `watch()` | 0.171.0 | 2026-12-02 |
+| `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, optional `cache_write_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD` (`cacheFirst` of the first turn), `watch()` | 0.171.0 | 2026-12-02 |
 | `item.started`, `item.completed` with `item.type`. In a build session, `watch()` and `jq/codexread.jq` do not count an `error` item as a turn. In a review, `watch()` counts each completed item as a turn, an `error` item too, and `REVIEWREAD` counts an `error` item as a tool call of the kind `error` | `jq/codexread.jq`; `REVIEWREAD`; `watch()` | 0.171.0 | 2026-12-02: `builder()`'s call gave two `error` items, warnings of `--dangerously-bypass-hook-trust` |
 | `item.type: "command_execution"` with `item.command` | `watch()` | 0.171.0 | 2026-12-02 |
 | `item.type: "agent_message"` with `item.text` | `lib/testaction.sh`: `TATEXT` (for `tarun()`) reads `item.text`; `watch()` reads only the type: it shows "writing" for a build, fix or rebase, and "agent message" for a review | 0.171.0 | 2026-12-02 |
