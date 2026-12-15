@@ -175,8 +175,9 @@ Run `/conveyor-belt:foreman off` to stop watching now.
 The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
 
 When the background waiter queues a wake for your next prompt, Conveyor can show a desktop
-notification on macOS or on Linux with `notify-send`. It shows up to 160 characters of the first
-non-empty line of the newest wake, at most once a minute.
+notification on macOS or on Linux with `notify-send`. It shows only the number of wakes waiting.
+Conveyor alerts you once for each set of waiting wakes. If the chat is listening, Conveyor gives
+it 60 seconds to confirm receipt before it alerts you.
 You can [turn off desktop notifications](../conveyor/README.md#foreman) before you start the Foreman.
 
 In Orca, Conveyor can send wakes to an idle Codex or OpenCode session.

@@ -39,7 +39,7 @@ for P_OS in Darwin Linux; do
 done
 echo 'ok desktop dispatch and silent modes'
 
-# Only the real waiter ties the cooldown to successful watcher exits. Each restart is a barrier.
+# Each watcher restart marks another pass through the real waiter's notification check.
 export CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$tmp DISPLAY=:1 CONVEYOR_FOREMAN_PAUSE=0
 unset CONVEYOR_FOREMAN_DOWN
 # Reap watchers that exit before wait -n starts.
@@ -96,36 +96,36 @@ fi'
 # EOF tells the waiter the terminal has closed.
 mkfifo terminal-input
 run_session "$here/waiter.sh" --terminal s1 <>terminal-input
-[ -e restarted ] && [ ! -e notify.at ] && [ ! -e calls ] || exit 1
+[ -e restarted ] && [ ! -e notify.batch ] && [ ! -e calls ] || exit 1
 rm pending/terminal.wake
 echo 'ok terminal wake stays silent'
 
 mkfifo sent
 exec 8<>sent
-echo corrupt > notify.at
-printf -v preview '%0160d' 1
-export preview
+echo s1 > session
+export CONVEYOR_INTERACTIVE_CLI=agy
+bash "$here/foreman.sh" native Stop s1 >/dev/null
+jq --argjson pid "$$" --arg started "$(p_started "$$")" \
+  '{session,generation,heartbeat,$pid,$started}' delivery.json > wait-consumer.json
+echo private > pending/a.wake
+# An armed chat gets time to acknowledge. A quiet tick must alert after the deadline.
 export WATCH='
-if [ ! -e pending/a.wake ]; then
-  echo old > pending/z.wake
-  touch -t 200001010000 pending/z.wake
-  printf "\n%sEXTRA\nsecond\n" "$preview" > pending/a.wake
-elif [ ! -e pending/b.wake ]; then
+if [ ! -e checked ]; then
+  touch checked
+elif [ ! -e aged ]; then
+  [ ! -e notify.batch ] || touch early
+  touch -t 200001010000 pending/a.wake
   read -rt 5 _ <&8 || touch missed
-  cat notify.at > first
-  echo $((EPOCHSECONDS - 45)) > notify.at
-  cat notify.at > before
-  echo suppressed > pending/b.wake
-elif [ ! -e pending/c.wake ]; then
-  cmp before notify.at || touch repeated
-  echo $((EPOCHSECONDS - 60)) > notify.at
-  echo later > pending/c.wake
+  touch aged
+elif [ ! -e repeated ]; then
+  touch repeated
 else
+  rm wait-consumer.json pending/a.wake
+  echo secret > pending/b.wake
   read -rt 5 _ <&8 || touch missed
-  kill "$CONVEYOR_FOREMAN_SESSION_PID"
+  echo other > session
 fi'
 run_session "$here/waiter.sh" --held 7>>waiter.lock <<<'{"session_id":"s1"}'
-[ ! -e missed ] && [ ! -e repeated ] || exit 1
-[[ $(<first) =~ ^[0-9]+$ ]]
-[ "$(grep -A1 '^Conveyor$' calls | grep -vE '^(Conveyor|--)$')" = "$preview"$'\nlater' ]
-echo 'ok newest held wake, preview limit and 60-second cooldown'
+[ ! -e early ] && [ ! -e missed ] && [ "$(<notify.batch)" = b.wake ] || exit 1
+[ "$(grep -A1 '^Conveyor$' calls | grep -vE '^(Conveyor|--)$')" = $'Foreman needs attention: 1 wake waiting\nForeman needs attention: 1 wake waiting' ]
+echo 'ok no early, repeated or private alert, even when the next batch has the same count'

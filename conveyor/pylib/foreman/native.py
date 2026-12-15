@@ -119,6 +119,11 @@ def _hook(event, sid, prompt, tool=None):
         lease["repaired"] = True
     if before != lease:
         _save("delivery.json", lease)
+    if event == "tick":
+        # A wait that returned files still needs the tool response to acknowledge them.
+        files = consumer.get("files")
+        waiting = delivery.valid(files) and any(Path(common.PENDING, name).is_file() for name in files)
+        print("armed" if state == "ACTIVE" or waiting else "missing")
     if arm:
         _arm(lease, event == "PreInvocation")
     return int(state == "EXPIRED")

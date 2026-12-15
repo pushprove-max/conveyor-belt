@@ -353,7 +353,7 @@ stop_all() {
 # fnclash: allow live: waiter.sh is the Foreman's hook script, run as its own process, never sourced beside views.sh's live()
 live() {
   if [ -z "$terminal" ] && [ "$MODE" = --held ] && [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ]; then
-    foreman "$SID" && bash "$FHERE/foreman.sh" native tick "$SID" 7>&- && return 0
+    foreman "$SID" && delivery=$(bash "$FHERE/foreman.sh" native tick "$SID" 7>&-) && return 0
     why="the Foreman lease ended"
   elif kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null; then
     return 0
@@ -393,22 +393,23 @@ if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
 fi
 notify_pending() {
   [ "${CONVEYOR_NO_NOTIFY:-}" != 1 ] || return 0
-  local f newest='' line last=0 now=$EPOCHSECONDS
-  if [ -f "$FD/notify.at" ]; then
-    last=$(< "$FD/notify.at")
-    if ! [[ $last =~ ^[0-9]{1,10}$ ]] || (( 10#$last > now )); then last=0; fi
-  fi
-  (( now - 10#$last >= 60 )) || return 0
+  local f oldest='' batch='' count=0 noun=wakes stamp
   for f in "$PENDING"/*.wake; do
-    [[ -f $f && ( -z $newest || $f -nt $newest ) ]] && newest=$f
+    [ -f "$f" ] || continue
+    batch+=${f##*/}$'\n'
+    (( ++count ))
+    [[ -z $oldest || $f -ot $oldest ]] && oldest=$f
   done
-  [ -n "$newest" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    [ -n "$line" ] || continue
-    printf '%s\n' "$now" > "$FD/notify.at.$$" && mv -f "$FD/notify.at.$$" "$FD/notify.at" || return 1
-    p_notify Conveyor "${line:0:160}" 7>&-
-    break
-  done 2>/dev/null < "$newest"
+  (( count )) || return 0
+  batch=${batch%$'\n'}
+  if [ -f "$FD/notify.batch" ] && [ "$(< "$FD/notify.batch")" = "$batch" ]; then return 0; fi
+  if [ "$delivery" = armed ]; then
+    stamp=$(p_stat "$oldest") || return 1
+    (( EPOCHSECONDS - ${stamp##* } >= 60 )) || return 0
+  fi
+  printf '%s\n' "$batch" > "$FD/notify.batch.$$" && mv -f "$FD/notify.batch.$$" "$FD/notify.batch" || return 1
+  (( count != 1 )) || noun=wake
+  p_notify Conveyor "Foreman needs attention: $count $noun waiting" 7>&-
 }
 
 # The terminal keeps the held waiter's watchers across turns and reads pending itself.
@@ -477,11 +478,16 @@ if [ -n "$terminal" ]; then
   trap onterm PIPE
   printf 'listening\n' || onterm
 fi
+delivery=missing
 while :; do
   left=$(( end - $(date +%s) ))
   live
   [ -z "$terminal" ] || terminal_ready
   if [ "$MODE" = --held ]; then
+    # Check on quiet ticks too. No watcher exits when an acknowledgment is late.
+    if [ -z "$terminal" ] && [ -n "$delivery" ]; then
+      notify_pending || log "could not check or save the desktop notification batch"
+    fi
     left=$look
   elif [ "$left" -le 0 ]; then
     echo "Renew: $((renew / 3600)) hours with nothing to report. When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures \"Findings that repeat\" and follow it; else no action needed. Reply: Idle" | pending_put
@@ -532,7 +538,6 @@ while :; do
     # not die. Its wake is in pending once its exit is read, but the poll above may have listed pending before the put:
     # a second delivery here relays it, or its freshness check takes it out and counts it.
     if [ "$ws" = 0 ] && [ "$MODE" = --held ]; then
-      [ -n "$terminal" ] || notify_pending
       sleep "$pause" 7>&-
       start "$w"
       continue
