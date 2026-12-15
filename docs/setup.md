@@ -412,8 +412,9 @@ does not stop Conveyor, but its sessions then know your project only from the ca
 `/conveyor-belt:setup` asks if it should write an optimized one. On yes, it writes the file from your project: what
 the project is, its layout, its languages, how its tests run, its conventions and where its other docs are. It keeps
 only what a session cannot learn from the code, and `AGENTS.md` points to `CLAUDE.md` instead of repeating it. It
-shows you the file and gives the command that commits it; commit it yourself. On no, it writes nothing. Setup never
-changes a `CLAUDE.md` or an `AGENTS.md` that is already there.
+shows you the files it wrote and asks if you want to commit them. On yes, setup commits only those files if the
+main checkout is on the default branch. On no, it leaves them uncommitted. If you decline to write a file, setup
+skips it. Setup never changes a `CLAUDE.md` or an `AGENTS.md` that is already there.
 
 - `/conveyor-belt:setup --foreman` also sets up the [Foreman](foreman.md).
 - `--pin` pins a new project to the commit of the plugin copy, in place of following releases (below).

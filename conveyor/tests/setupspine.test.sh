@@ -136,6 +136,15 @@ t_setupspinenone() {
   grep -qF 'When setup proposes no list, do not offer Use this list: ask the user to type the test files of the first Card Spine.' <<<"$guide" \
     || fail "commands/setup.md does not leave out Use this list and ask for the files to be typed when setup proposes no list"
 }
+# Step 5 left the commit to the user. The slash command is a prompt with no executable caller in the test runner.
+t_setupagentcommit() {
+  local step
+  step=$(sed -n '/^5\. /,/^6\. /p' "$SRC/../commands/setup.md" | tr -s ' \n' '  ')
+  [[ $step == *'AskUserQuestion'*'Commit CLAUDE.md / AGENTS.md on <default branch> now?'*'yes / no'* &&
+     $step == *'On no, stage and commit nothing.'*'On yes,'*'run `git -C <that folder> add'* &&
+     $step == *'&& git -C <that folder> commit -m'*' -- CLAUDE.md AGENTS.md'* &&
+     $step != *'Do not run it yourself'* ]] || fail "setup must ask before committing only the instruction files it wrote"
+}
 # Bug caught: setup asked the Spine question of a project with no test file.
 t_setupspinenotests() {
   sample; X=$D/conveyor/conveyor.sh
