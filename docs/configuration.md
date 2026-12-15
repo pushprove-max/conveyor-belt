@@ -1066,6 +1066,10 @@ When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules ta
 and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
 files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
 answer. A split part that grows past that limit goes to the judge again before its review (see the grown change below).
+In both cases, Conveyor asks the judge to give each slice only Done-when items that the build and test sessions can
+check. A slice can test how approval works. It must not require the owner to approve the slice, a reviewer to sign
+off, or anyone to merge, release or deploy the change.
+
 The judge answers keep, or split into 2 to 6 slices:
 
 - Each slice has a title, Done-when items of its own and the Done-when items of the issue that it covers.

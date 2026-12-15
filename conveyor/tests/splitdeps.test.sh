@@ -13,6 +13,19 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
+# A slice that needs live approval cannot meet its Done-when items in Build.
+t_splitpostbuild() {
+  local prompt
+  slices shadow "$SPLIT2" "[$(big 7)]"
+  fx_in 'printf "%s\n" "$GROWASK" > "$STUB/grow" &&
+    read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
+  [ "$RC" = 0 ] || fail "splitcheck of #7 failed: $(cat "$T/$CASE/run.out")"
+  for prompt in prompt grow; do
+    [[ $(<"$STUB/$prompt") == *'Every slice doneWhen item must be verifiable during build and test.'*'Never add or copy'*'live owner approval'*'review sign-off'*'merge or landing'* ]] \
+      || fail "$prompt allows post-build gates in slice doneWhen items"
+  done
+}
+
 # A withdrawal alone made Health show a Split check row with zero checks.
 t_splitwithdrawhealth() {
   setup '[]'
