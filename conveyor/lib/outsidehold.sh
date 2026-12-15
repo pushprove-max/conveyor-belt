@@ -64,6 +64,13 @@ endline() { # <reply>
   sed '/^## Done when[[:space:]]*$/,$d' <<<"$1" | grep -v '^[[:space:]]*$' | tail -n 1
 }
 
+# Without a separate evidence field, the whole reply line after DONE-OUTSIDE: supplies evidence.
+outsideevidence() { # <DONE-OUTSIDE line>
+  local ev=${1#DONE-OUTSIDE:}
+  [[ ! $ev =~ (^|;)[[:space:]]*evidence:(.*) ]] || ev=${BASH_REMATCH[2]}
+  printf '%s\n' "$ev"
+}
+
 # What a reply's DONE-OUTSIDE line (endline()) names that its review cannot read, one problem a line; nothing when the
 # reply ends with no DONE-OUTSIDE line or the line holds. The review is shown only records in conveyor/state/, issues
 # named as #<number> and issue comments (outsidecomments()) (outsidefacts(), lib/followups.sh), so the line must name
@@ -71,7 +78,7 @@ endline() { # <reply>
 # all each went to a review that blocked the card). A path is a word with a `/`, or a file name with no folder (a
 # name, a dot and an extension of two or more characters that starts with a letter, an optional `:<line>`; #2971: a
 # bare `c1.trailers` passed). When the line has an evidence part (`; evidence:`, or `evidence:` first on the line, as
-# rules/card-core.md writes it), only the words after its first one are read as paths: the text before it is the
+# rules/card-core.md writes it), only the words after its first one are read as evidence: the text before it is the
 # description (#3179: `A/B/C` in a description blocked the card; a word such as `counterevidence:` is no separator). Precheck
 # prints these (commands/precheck.sh), and nochange() blocks such a line before its review (lib/followups.sh).
 outsidebad() { # <reply>
@@ -79,8 +86,8 @@ outsidebad() { # <reply>
   local hint='Make the change in the repository, or name the record, issue or comment. For an issue, use DONE-OUTSIDE: <what>; evidence: #<issue>'
   said=$(endline "$1")
   [[ $said == "DONE-OUTSIDE:"* ]] || return 0
-  ev=${said#DONE-OUTSIDE:}; [[ ! $ev =~ (^|;)[[:space:]]*evidence:(.*) ]] || ev=${BASH_REMATCH[2]}
-  [ -z "$(outsidenums "$said")" ] && [ -z "$(outsidecomments "$said")" ] || ok=1
+  ev=$(outsideevidence "$said")
+  [ -z "$(outsidenums "$ev")" ] && [ -z "$(outsidecomments "$ev")" ] || ok=1
   while IFS= read -r w; do
     if [[ $w =~ ^$OUTSIDESTATEPATH$ && $w != *..* ]] || [[ $w =~ ^$OUTSIDECOMMENTLINK$ ]]; then ok=1
     else printf 'The DONE-OUTSIDE line names %s, which is not in conveyor/state/. The review reads only state records, issues and issue comments named as #<number> comment <id> or by their link. %s\n' "$w" "$hint"; fi
