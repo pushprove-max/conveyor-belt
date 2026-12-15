@@ -33,8 +33,9 @@ DEPREPO = r"(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[ \t]+"
 DEPREF = re.compile(rf"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|{DEPREPO})?#([0-9]+)(?![A-Za-z0-9_])")
 DEPLINE = re.compile(r"^\s*Depends on:")
 NEARDEP = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*depends\s+on\b", re.IGNORECASE)
-CARDDEP = re.compile(r"^Depends on:\s*c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+\s*$")
-CARDID = re.compile(r"c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
+DEPID = r"c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+"
+CARDDEP = re.compile(rf"^Depends on:\s*{DEPID}\s*$")
+CARDID = re.compile(rf"{DEPID}(?![A-Za-z0-9_])")
 CARDNUM = re.compile(r"-([1-9][0-9]*)$")
 FROMLINE = re.compile(r"^From: ([A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?), who opened the issue this follows up\.$", re.MULTILINE)
 HEAL = "Conveyor's self-heals list holds the findings"

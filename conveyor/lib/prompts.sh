@@ -788,7 +788,10 @@ DEPS='def deprepo: "(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[
   def deprefs: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan(depref)];
   def baddeps: [.body // "" | splits("\r?\n") | select(test("^\\s*(?:[-*+]\\s+)?(?:\\*\\*|__)?\\s*depends\\s+on\\b"; "i")) | sub("^\\s+"; "")
     | select(if test("^Depends on:") then (test("#[0-9]") | not) or (sub("^Depends on:"; "") | gsub(depref; "") | test("[0-9#]")) else test("#[0-9]") end)];
-  def cardbaddeps: [baddeps[] | select(test("^Depends on:\\s*c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+\\s*$") | not)]; def carddeps: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")] | unique; def badrule: first // null | if . == null then null else "the line \"\(.[0:200])\", not a list of issues in the form #N" end;
+  def depid: "@CARDIDRE@";
+  def cardbaddeps: [baddeps[] | select(test("^Depends on:\\s*\(depid)\\s*$") | not)];
+  def carddeps: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("\(depid)(?![A-Za-z0-9_])")] | unique;
+  def badrule: first // null | if . == null then null else "the line \"\(.[0:200])\", not a list of issues in the form #N" end;
   def needs: [deprefs[] | select(.[0] == null and .[1] == null) | .[2] | tonumber] | unique;
   def farneeds: [deprefs[] | if .[0] != null then "\(.[0])#\(.[2] | tonumber)" elif .[1] != null then "\(.[1]) #\(.[2] | tonumber)" else empty end] | unique;
   def ups($cards; $o): def grow: . as $s | $s + [$cards[] | select(.followups and (.issue | IN($s[]))) | .followups[]] | unique;

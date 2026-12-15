@@ -333,6 +333,14 @@ class PickList(unittest.TestCase):
               {"number": 2, "title": "b", "body": f"Split it\n\n{line}\r\n", "labels": fu, "authorAssociation": "OWNER"}]
         self.assertEqual([[x["number"], x["hold"]] for x in upnext.upnext(xs, [], [], O)], [[1, False], [2, True]])
 
+    def test_card_project(self):
+        # The Board showed a wait on an id with no project, which control rejects.
+        bad = "Depends on: c20261130T124128--0"
+        good = "c20261130T124128-x-0"
+        row, = upnext.upnext([{"number": 1, "title": "a", "body": f"{bad}\nDepends on: {good}", "labels": []}], [], [], O)
+        self.assertEqual(row["waits"], [good])
+        self.assertIn(bad, row["rule"])
+
     def test_card_wait(self):
         # Bug it catches (#2621), as upnext.jq: an issue whose `Depends on:` line names a card given back by retry (its
         # picked line among the retried ones) read as done or as a bad line; it waits on that card, with no rule, until a
