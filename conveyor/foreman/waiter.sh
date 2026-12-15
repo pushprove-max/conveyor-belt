@@ -134,7 +134,7 @@ TPATH=''
 [ -n "$terminal" ] || TPATH=$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)
 KEY=''
 [ -n "$MODE" ] || KEY=${CONVEYOR_FOREMAN_STOP-$(stop_key "$TPATH")}
-waiter_install "${SELF%/waiter.sh}"
+waiter_install "$SELF"
 LOG=$FD/waiter.log
 log() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$*" >> "$LOG"; } 2>/dev/null
 # newest: the waiter.sh of the newest version folder under VERSIONS (by the folder's time), else this copy.

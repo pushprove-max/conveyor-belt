@@ -24,7 +24,8 @@ HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 # Keep the launch path through links. A waiter started from a checkout never moves.
 waiter_install() {
   VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions
-  FROM=${1%/conveyor/foreman}
+  FROM=${1%/waiter.sh}
+  FROM=${FROM%/conveyor/foreman}
   [ "${FROM%/*}" = "$VERSIONS" ] && [[ ${FROM##*/} =~ ^[0-9a-f]{40}$ ]] && FROM=${FROM##*/} || FROM=''
 }
 # The terminal also needs to know about a missing pin so it leaves pending work alone.
