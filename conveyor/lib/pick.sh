@@ -696,13 +696,14 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
 # an open-issues file as asked() gives it and a state folder (its card records, retried file, control record, landed
 # list, ended list, weekly limit readings and count of the cards blocked in a row; a file it lacks is read as the loop
 # starts it, empty). While that count holds the picks (blocknow(), lib/blockrun.sh), as pickrun() reads it, no issue,
-# paused or running. The guard applies each window's reset to the folder's newest readings as the loop does.
+# paused or running. As in the loop, the guard uses a reading older than LIMIT_OLD only if the window's reset
+# time is in the future.
 # No new reading is asked for. It writes nothing, there or anywhere: no lock, no check mark, no hold of adopt() or edited() saved (the
 # record is read with them) and no card. Prints the issue number, or nothing when pick would take none. The release
 # limit (rellimit()) is applied as the pick applies it, from the project's release record, the folder's records and
 # its Tests page's cards (testactions/cards.json), with no write: while a release runs, no issue.
 drypick() { # <open issues file> <state folder>
-  # shellcheck disable=SC2034 # DRYPICK is read by recs(), olds() and lastread() in lib/records.sh
+  # shellcheck disable=SC2034 # DRYPICK is read by recs(), olds() and guardlast() in lib/records.sh
   # shellcheck disable=SC2034 # LANDEDTSV and ENDED are read by landedall() and endedrecs() in lib/records.sh: the folder's own lists
   local issues c bad w DRYPICK=1 LANDEDTSV=$2/landed.tsv ENDED=$2/archive/ended.jsonl TACARDS=$2/testactions/cards.json RELONLY BLOCKRUNF=$2/${BLOCKRUNF##*/}
   issues=$(jq -ce 'arrays' "$1") || { echo "conveyor: $1 is not a list of open issues" >&2; return 1; }

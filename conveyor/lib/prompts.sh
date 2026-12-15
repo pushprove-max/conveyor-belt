@@ -190,7 +190,8 @@ runnerfiles() {
 # this often; `watch` streams it. CLOSE_WAIT: after a push, GitHub is given this long to show a landed card's
 # issue closed. PUSH_RETRY: a failed push is tried again at least this often. PUSH_TIMEOUT: the pre-push hook caps its
 # fast checks at 600 s. TEST_TIMEOUT: its clock starts once the run has its test slot (tests()), not while it waits for one, and stops while a runner of it waits for a whole-suite turn (testclock). LIMIT_TTL: the weekly
-# limit reading is asked for again once the last asking is this old. LIMIT_OLD: a reading older than this is no reading.
+# limit reading is asked for again once the last asking is this old. LIMIT_OLD: card results omit older readings.
+# The guard still uses them if the window has a valid reset time in the future.
 # REVIEW_PAUSE: a review that ended with no verdict, and a session or review ended for no progress, runs once more after this pause (reviewed(), session1()).
 # API_PAUSE: a session the model API refused runs again after 1, 2, 4 and 8 times this, and the loop picks no card
 # for 5 times this after such an error (session(), apifresh()). A card blocked by a session that never began its work gets a check session at most this often (startagain()).

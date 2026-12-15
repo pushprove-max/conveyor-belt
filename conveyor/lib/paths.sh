@@ -418,7 +418,7 @@ subaccts() { # <control record>
 }
 # Each account guardread reads for the control record, for the Board's limit panel: [{account (null: the default
 # login), uses (build, review: what a card started on the record runs on it), pct and readAt (its reading, as
-# lastread gives it; null for none), email (the login of its folder on this machine, null when that names none)}].
+# guardlast gives it; null for none), email (the login of its folder on this machine, null when that names none)}].
 # The email goes to the Board alone, in the snapshot: never into a record.
 # The metadata file (.claude.json) of the Claude login whose folder is <folder>: the default login's (~/.claude) is
 # ~/.claude.json, not ~/.claude/.claude.json (dashboard_limit.py config_folders()). Read by guardaccts() and
