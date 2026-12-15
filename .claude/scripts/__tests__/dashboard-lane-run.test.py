@@ -35,7 +35,7 @@ class LaneRun(unittest.TestCase):
         return db
 
     def test_newest_per_lane_ignores_children_and_uses_running_state(self):
-        db = self.database(self.home / ".config/orca/agy-sessions/a/conversation_summaries.db")
+        db = self.database(self.home / ".gemini/antigravity-cli/conversation_summaries.db")
         db.execute("CREATE TABLE conversation_summaries(workspace_uris, parent_conversation_id, "
                    "last_modified_time, status, title, preview)")
         db.executemany("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?)", [
@@ -64,12 +64,32 @@ class LaneRun(unittest.TestCase):
         self.assertFalse(runs["/idle"]["active"])
         self.assertIsNone(runs["/a"])
 
+    def test_registered_profiles_remain_visible_with_an_explicit_profile_without_rewriting_state(self):
+        os.environ["ANTIGRAVITY_APP_DATA_DIR"] = str(self.home / "explicit")
+        registry = self.home / ".local/state/conveyor/agy-data-dirs.json"
+        registry.parent.mkdir(parents=True)
+        entries = json.dumps({str(self.home / "expired"): 1, str(self.home / "invalid"): "today",
+                              str(self.home / "registered"): 1700000000})
+        registry.write_text(entries)
+        for name in ("explicit", "registered", "expired", "invalid"):
+            self.database(self.home / name / "conversation_summaries.db").execute(
+                """CREATE TABLE conversation_summaries AS SELECT ? workspace_uris,
+                   NULL parent_conversation_id, 1700000000 last_modified_time,
+                   '' status, ? title, '' preview""", (json.dumps(["file:///" + name]), name))
+        runs = self.lookup("/registered", "/explicit", "/expired", "/invalid")
+        self.assertEqual(runs["/registered"]["topic"], "registered")
+        self.assertEqual(runs["/explicit"]["topic"], "explicit")
+        self.assertIsNone(runs["/expired"])
+        self.assertIsNone(runs["/invalid"])
+        self.assertEqual(registry.read_text(), entries)
+
     def test_locked_corrupt_and_missing_databases_do_not_hide_recent_codex(self):
         self.database(self.home / ".local/share/opencode/opencode.db").execute("BEGIN EXCLUSIVE")
         bad = self.home / ".gemini/antigravity-cli/conversation_summaries.db"
         bad.parent.mkdir(parents=True)
         bad.write_bytes(b"corrupt database")
-        self.database(self.home / "Library/Application Support/orca/agy-sessions/b/conversation_summaries.db").execute(
+        os.environ["ANTIGRAVITY_APP_DATA_DIR"] = str(self.home / "other")
+        self.database(self.home / "other/conversation_summaries.db").execute(
             """CREATE TABLE conversation_summaries AS SELECT '["file:///other"]' workspace_uris,
                NULL parent_conversation_id, '2023-11-14T22:13:20Z' last_modified_time,
                '' status, 'other' title, '' preview""")

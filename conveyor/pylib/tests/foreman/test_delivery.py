@@ -6,6 +6,7 @@ import os
 import select
 import shutil
 import subprocess
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -346,6 +347,51 @@ sleep() {
         Path(common.MARK).write_text("s2\n")
         self.assertTrue(common_claim._free(common.FD + "/waiter.lock", 5))
         self.assertFalse(Path(common.FD, "watchers.pid").exists())
+
+    def test_antigravity_profiles(self):
+        """Child sessions must not register profiles or evict recent top-level sessions."""
+        self.interactive_engine()
+        launcher, error = common_claim.agy_hook_launcher()
+        self.assertFalse(error)
+        alias = Path(self.t, "alias")
+        alias.symlink_to(self.t)
+        registry = Path(self.t, "conveyor/agy-data-dirs.json")
+        now = int(time.time())
+        registry.write_text(json.dumps({self.t: now - 100, str(alias.parent / "expired"): now - 31 * 86400}))
+
+        # Only the installed SessionStart command exercises the root conversation filter and registry together.
+        def start_profile(parent=""):
+            payload = {"conversationId": "s1", "cwd": common.CONVEYOR_MAIN, "parentConversationId": parent}
+            subprocess.check_output([launcher, "SessionStart"], input=json.dumps(payload), text=True, timeout=30,
+                                    env=dict(os.environ, ANTIGRAVITY_APP_DATA_DIR=str(alias),
+                                             ANTIGRAVITY_ROOT_CONVERSATION_ID=""))
+            return json.loads(registry.read_text())
+
+        entries = start_profile()
+        self.assertEqual(list(entries), [self.t])
+        self.assertGreaterEqual(entries[self.t], now)
+        older = {str(Path(self.t, str(i))): now - i for i in range(32, 0, -1)}
+        registry.write_text(json.dumps(older))
+        self.assertEqual(start_profile("parent"), older)
+        entries = start_profile()
+        self.assertEqual(set(entries), {self.t, *list(older)[1:]})
+
+    def test_invalid_profile_registry_reports_repair_without_overwriting(self):
+        self.interactive_engine()
+        launcher, error = common_claim.agy_hook_launcher()
+        self.assertFalse(error)
+        registry = Path(self.t, "conveyor/agy-data-dirs.json")
+        invalid = '{"/x": "today"}'
+        registry.write_text(invalid)
+        # The installed hook must keep diagnostics out of the SessionStart reply.
+        result = subprocess.run(
+            [launcher, "SessionStart"], check=True, capture_output=True, text=True, timeout=30,
+            input=json.dumps({"conversationId": "s1", "cwd": common.CONVEYOR_MAIN}),
+            env=dict(os.environ, ANTIGRAVITY_APP_DATA_DIR=self.t, ANTIGRAVITY_ROOT_CONVERSATION_ID=""),
+        )
+        self.assertIsInstance(json.loads(result.stdout), dict)
+        self.assertIn(f"Repair or delete {registry}", result.stderr)
+        self.assertEqual(registry.read_text(), invalid)
 
     def test_interactive_antigravity(self):
         """Interactive hooks missed filing checks and left wakes queued after the waiter started."""

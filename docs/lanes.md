@@ -33,6 +33,12 @@ On the Board and in Pulse, the Lanes view shows each lane's branch, commits ahea
 activity. Conveyor reads the last activity from the most recently updated session in that worktree across Claude Code,
 Codex, OpenCode and Antigravity.
 
+For Antigravity, Conveyor checks `~/.gemini/antigravity-cli` and the directory you set in
+`ANTIGRAVITY_APP_DATA_DIR`. When you start a top-level session with Conveyor hooks, Conveyor records that
+directory if the path is absolute and the directory exists. The Board reads up to 32 recent directories
+from `$XDG_STATE_HOME/conveyor/agy-data-dirs.json`. If you leave `XDG_STATE_HOME` unset, Conveyor uses
+`~/.local/state`. A directory drops off the list after 30 days without a new session.
+
 ## Stage only the files you changed
 
 In a marked Foreman session or a Fast lane worktree, use `git add -- <file1> <file2>`, then `git commit`.

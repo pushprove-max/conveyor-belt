@@ -33,6 +33,44 @@ case $event in
   SessionStart | PreInvocation)
     action=start
     if [ "$event" = SessionStart ]; then
+      if [[ ${ANTIGRAVITY_APP_DATA_DIR:-} == /* && -d $ANTIGRAVITY_APP_DATA_DIR ]]; then
+        python3 -IS - <<'PY' || echo "Could not register the Antigravity data directory for the Board." >&2
+import fcntl
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+
+folder = Path(os.environ["ANTIGRAVITY_APP_DATA_DIR"]).resolve(strict=True)
+state = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "conveyor"
+state.mkdir(mode=0o700, parents=True, exist_ok=True)
+registry = state / "agy-data-dirs.json"
+repair = f"Repair or delete {registry}, then start a new Antigravity session."
+# Concurrent starts must keep each other's entries while the Board reads without a lock.
+with registry.with_suffix(".lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        entries = json.loads(registry.read_text())
+    except FileNotFoundError:
+        entries = {}
+    except ValueError as error:
+        raise SystemExit(f"Invalid registry data ({error}). {repair}") from error
+    if not isinstance(entries, dict):
+        raise SystemExit(f"Expected a registry object. {repair}")
+    now = int(time.time())
+    recent = {str(folder): now}
+    for path, seen in entries.items():
+        if type(seen) is not int or not os.path.isabs(path):
+            raise SystemExit(f"Invalid registry entry. {repair}")
+        if now - 30 * 86400 <= seen <= now:
+            recent.setdefault(path, seen)
+    newest = sorted(recent.items(), key=lambda item: item[1], reverse=True)
+    with tempfile.NamedTemporaryFile(dir=state, mode="w", delete=False) as tmp:
+        json.dump(dict(newest[:32]), tmp)
+    os.replace(tmp.name, registry)
+PY
+      fi
       same_process_holder && pass
     else
       action=words
