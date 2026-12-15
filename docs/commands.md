@@ -1231,6 +1231,10 @@ Setup and the engine:
 - `wording adversarial|review` prints the review wording.
 - `clis` reads each CLI's models again and prints them. The CLIs are claude, codex, opencode and antigravity (the
   `agy` command), each one that is installed.
+- `clis --smoke [<cli>...]` checks the CLIs you name, or all four if you name none. For example,
+  `conveyor.sh clis --smoke codex antigravity` checks Codex and agy. It checks the version, flags and read-only
+  guards in a temporary folder, with 15 seconds per check. It sends no prompt and uses no paid tokens.
+  Each check prints `PASS` or `FAIL`. A missing CLI prints `SKIP`. If any check fails, the command exits nonzero.
 
 Reading the belt:
 

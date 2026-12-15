@@ -39,6 +39,49 @@ EOF
 }
 on() { local c p=''; for c; do p+=$CLIDIR/$c:; done; echo "$p$NOCLI"; } # <cli>...
 
+# A missing flag or a finish denial (even with exit 0) must fail the smoke run.
+t_clissmoke() {
+  local out c PATH=$PATH
+  setup '[]'
+  out=$(loop nosuch 2>&1)
+  [[ $out == *'clis [--smoke [<cli>...]]'* ]] || fail "main usage omits clis smoke filters: $out"
+  out=$(loop clis --smoke antigravity) || fail "missing agy failed: $out"
+  [[ $out == "SKIP antigravity"* ]] || fail "missing agy not skipped: $out"
+  mkdir "$STUB/smoke"
+  # stub: vary the advertised flags and accept only prompt-free CLI probes.
+  cat > "$STUB/probe" <<'EOF'
+#!/usr/bin/env bash
+case "${0##*/} $*" in
+  *" --version") echo 1.0.0 ;;
+  "claude --help") echo '-p, --print --output-format --resume' ;;
+  "claude --setting-sources  --settings "*" --permission-mode plan --init-only") exit 0 ;;
+  "codex --help") echo exec ;;
+  "codex exec --help") echo "resume --sandbox${DROP:-}" ;;
+  "opencode --help") echo 'opencode run [message..]' ;;
+  "opencode run --help") echo '--format --session' ;;
+  "agy --help") echo '--input-format --output-format --json-schema --conversation' ;;
+  *) exit 2 ;;
+esac
+EOF
+  chmod +x "$STUB/probe"
+  for c in claude codex opencode agy; do
+    ln -s ../probe "$STUB/smoke/$c" || fail "cannot stub $c"
+  done
+  PATH=$STUB/smoke:$PATH
+  out=$(loop clis --smoke) || fail "valid CLI contracts failed: $out"
+  for c in claude codex opencode antigravity; do
+    [[ $out == *"PASS $c version"* && $out == *"PASS $c flags"* && $out == *"PASS $c guard"* ]] || fail "missed $c: $out"
+  done
+  echo '{}' > "$STUB/empty.json"
+  out=$(CONVEYOR_CARD_SETTINGS=$STUB/empty.json loop clis --smoke claude) && fail "accepted Claude without hooks: $out"
+  [[ $out == *"FAIL claude guard"* ]] || fail "missed the absent Claude guard: $out"
+  out=$(DROP=-other loop clis --smoke codex) && fail "accepted --sandbox-other for --sandbox: $out"
+  [[ $out == *"FAIL codex flags"* && $out != *claude* ]] || fail "wrong CLI or failure: $out"
+  echo 'console.log(JSON.stringify({decision: process.env.CONVEYOR_AGY_FORM === "1" ? "deny" : "auto_approve"}))' > "$STUB/deny.mjs"
+  out=$(CONVEYOR_AGY_GUARD=$STUB/deny.mjs loop clis --smoke antigravity) && fail "accepted a finish denial: $out"
+  [[ $out == *"FAIL antigravity guard"* ]] || fail "missed the finish denial: $out"
+}
+
 # Bug: the Board's seat lists were the pack's models.allowed, so a CLI installed on the host was offered only when its
 # models were written into the pack, and one that was not installed was offered all the same. Here the report names
 # exactly the CLIs on PATH and the models each one lists (Codex's hidden one and OpenCode's line that is no model left
