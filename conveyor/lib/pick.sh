@@ -393,14 +393,8 @@ edited() { # <control record> <open issues json>
           else .held += [$e.n] | .released[$k].changed = $e.by end)
     | .held |= unique' <<<"$x"
 }
-# The pick's hold after an edit (edited()), saved; the places of kept texts with none read again (relrevs(), lib/relfix.sh); then the kept bodies (RELBODIES) removed of issues no longer open
-# whose released entry has no sum now (a hold took it out) and that no open card builds (a card with no landed, closed
-# or blocked line). One is kept while its entry has the sum (the release limit reads a closed fix with the text of the
-# yes: relfixtexts(), lib/relfix.sh), while a card of it is open, and for good once a card split it (wassplit(), lib/paths.sh,
-# as its parts read it: sliceget()): relbody() refuses its text while the body is kept with no sum, and reads an edit as approved once it is gone.
-rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan read, and reads none]
-  local c new f n o r refreshed
-  c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] || return 1
+saveedits() { # <issues json> <old control> <new control>
+  local c=$2 new=$3 refreshed n f
   if [ "$c" != "$new" ]; then
     refreshed=$(jq -r --argjson c "$c" '.released | to_entries[] | select(.value | type == "object")
       | select(.value.sum != $c.released[.key].sum) | .key' <<<"$new") || return 1
@@ -411,7 +405,17 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
         rm -f "$f.rev" "$f.revtext" "$f.rev.pick" && mv -f "$f.md.new" "$f.md" || return 1
     done
   fi
-  ctlput "$c" "$new" || return 1
+  ctlput "$c" "$new"
+}
+# The pick's hold after an edit (edited()), saved; the places of kept texts with none read again (relrevs(), lib/relfix.sh); then the kept bodies (RELBODIES) removed of issues no longer open
+# whose released entry has no sum now (a hold took it out) and that no open card builds (a card with no landed, closed
+# or blocked line). One is kept while its entry has the sum (the release limit reads a closed fix with the text of the
+# yes: relfixtexts(), lib/relfix.sh), while a card of it is open, and for good once a card split it (wassplit(), lib/paths.sh,
+# as its parts read it: sliceget()): relbody() refuses its text while the body is kept with no sum, and reads an edit as approved once it is gone.
+rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan read, and reads none]
+  local c new f n o r
+  c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] || return 1
+  saveedits "$1" "$c" "$new" || return 1
   relrevs "$1" "$new" "${2:-}"
   for f in "$RELBODIES"/*.md; do
     [ -e "$f" ] || continue

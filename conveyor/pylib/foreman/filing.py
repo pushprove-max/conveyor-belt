@@ -19,7 +19,14 @@ from ..snapshot.jqv import JqError, each, g, gsub, jin, opt, tostring
 from . import common, filing_data, plugin_issue, run
 from . import common_filing as cf
 from .common_filing import ask, last_line
-from .filing_cause import decision, files, filing_read
+from .filing_cause import (
+    Refused,
+    decision,
+    files,
+    filing_read,
+    hook_command,
+    strict_words,
+)
 
 
 def _sh(argv, stdin):
@@ -450,6 +457,40 @@ def _hold(gh, nums, pairs, bad, lists):
             to.append(f"{repo}: {', '.join(got)}")
 
 
+def _edited():
+    """Use gh's success URL to route a single edit. The record checks the current body and editor under lock."""
+    event, cmd = hook_command(run.IN) or ({}, "")
+    response = event.get("tool_response")
+    if (event.get("hook_event_name") != "PostToolUse" or event.get("error") or not common.holds(run.SID)
+            or not isinstance(response, dict) or response.get("interrupted") or response.get("exitCode", 0) != 0):
+        return 0
+    try:
+        words = strict_words(cmd)
+    except Refused:
+        return 0
+    stdout = response.get("stdout")
+    url = stdout.strip() if isinstance(stdout, str) else ""
+    if (words[:3] != ["gh", "issue", "edit"] or len(words) < 5
+            or not any(w.split("=")[0] in ("--body", "--body-file", "-b", "-F") for w in words[4:])
+            or not url.startswith("https://") or not ISSUE.fullmatch(url.removeprefix("https://"))):
+        return 0
+    owner, repo, _, number = url.split("/")[-4:]
+    if number != words[3]:
+        return 0
+    slug = f"{owner}/{repo}"
+    records = common.records()
+    if records is None:
+        return 1
+    rec = common.record_of(slug, records)
+    if rec is None:
+        run.say({"decision": "block", "reason": f"Cannot check the release. No Conveyor record for {slug}."})
+        return 0
+    rc, out = common.ask(*rec, "control", "refresh", number, merge=True)
+    if rc:
+        run.say({"decision": "block", "reason": f"Cannot check the release of {slug}#{number}. {last_line(out)}"})
+    return 0
+
+
 def filed():
     """After the Bash call: holds every issue its output links in its record (control adopt), unless it was released or
     held already, or is an older issue opened in the queue, so a release given before filed runs stays, and tells the
@@ -458,7 +499,7 @@ def filed():
     who holds the issue it filed at once; in a record that started new issues held before the filing began, filed then
     holds every open issue opened since (common_filing.kept_hold)."""
     if not files(run.IN):
-        return 0
+        return _edited()
     ev = run.field("hook_event_name", default="PostToolUse", strings=False)
     bad, said, freed, old = [], [], [], []
     recs, why = _records()

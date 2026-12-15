@@ -1988,7 +1988,8 @@ For your own issues,
 
 Before each pick, Conveyor compares the text of each such issue with the kept sum. If GitHub names you as the last
 editor of the new text, Conveyor keeps that text and its sum and leaves the issue in the queue. It checks the login
-against the repository owner and the pack's `owners` list, ignoring case.
+against the repository owner and the pack's `owners` list, ignoring case. When the Foreman changes the text with
+`gh issue edit`, Conveyor checks the edit and saves the approved text as soon as the command succeeds.
 
 If someone else changed the text or GitHub cannot confirm who edited it, Conveyor holds the issue again, with the
 reason "Changed by @<login> after your yes: read it again to build it". If the editor is unknown, Conveyor shows
