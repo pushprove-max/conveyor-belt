@@ -795,7 +795,7 @@ ovlseen() { # <space-separated issue numbers> <belt>
   return 0
 }
 # The ready cards with no GitHub issue the turn's picks would start, as overlap() judges them, by entry id, as a json
-# list: testpick() looking only, on OVL, as pick() takes them (on the reading overlap() keeps, TCKEPT). With an order,
+# list: testpick() looking only, on OVL, as pick() takes them (with narrow lanes, on the kept rows, TCKEPT). With an order,
 # only a card placed before its first issue (<the issues judged>' first, given to testpick() as pick() gives it). The
 # first <free slots> of them, with <the lanes' plan> (laneovl()) each on the free lane it starts on, as the picks take
 # them before the issues (lanefirst()). Taking an issue can turn another lane to follow-ups, so simulate both
@@ -845,18 +845,16 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   bc=$(jq -cs '[group_by(.card)[] | select(.[0].issue == 0 and any(.step == "picked") and all(.step | IN("landed", "closed", "blocked") | not))
     | first(.[] | select(.step == "picked")) | {card, title: (.title // ""), entry: (.entry // null)}]' <<<"$all" 2>/dev/null) || return 0
   bk="$belt $(jq -c 'map(.card)' <<<"$bc")" # the belt an item is judged against (OVL_SEEN)
-  # The cards with no GitHub issue are read once for the check, as pick() keeps them (TCKEPT, pickread()): the lanes'
-  # look (lanequeue()) and the cards sent (ovlqa()) take that reading, with or without an issue first in the order (bug:
-  # the check read them, and the review follow-ups' parent issues from GitHub, twice: self-heals entry he86739e78e10).
-  # Read only when they are sent (below); a reading that fails leaves each look to read them.
-  if [ -z "$2" ] && [ -s "${TACARDS:-}" ] && [ "$bk" != '[] []' ]; then TCKEPT=$(RELONLY=$OVLREL TCKEEP=1 testpick "$OVL" 2>/dev/null) || TCKEPT=''; fi
   # With the lanes (LANESHELD, given by turnpick() as to the pick, lib/cardlanes.sh) and a free lane that has kinds, the
   # issues the picks take are the first ones a free lane starts (lanefirst()), so those are judged: under the lanes of
   # <the control record>, which each pick after this check compares with its own (LANESEEN, lanekey()). The cards with no GitHub issue are read below (testpick()), whether or not an issue is queued.
   ln=''; [ -z "${LANESHELD:-}" ] || ln=$(lanejq "$3" "$LANESHELD" null 2>/dev/null | jq -r .narrow) || return 0
   # With the lanes narrow, laneovl() gives the lanes' plan (p, with the kinds a free lane starts: tk) first, then the
   # issues.
-  if [ "$ln" = true ]; then q=$(RELONLY=$OVLREL laneovl "$3" "$LANESHELD" "$OVL" "$2" "$k" 2>/dev/null)
+  if [ "$ln" = true ]; then
+    # Share the parent issue reads between lanequeue() and ovlqa(). With open lanes only ovlqa() needs the queue.
+    if [ -z "$2" ] && [ -s "${TACARDS:-}" ] && [ "$bk" != '[] []' ]; then TCKEPT=$(RELONLY=$OVLREL TCKEEP=1 testpick "$OVL" 2>/dev/null) || TCKEPT=''; fi
+    q=$(RELONLY=$OVLREL laneovl "$3" "$LANESHELD" "$OVL" "$2" "$k" 2>/dev/null)
     p=$(head -n 1 <<<"$q") && tk=$(jq -c '.take | arrays' <<<"$p" 2>/dev/null) && [ -n "$tk" ] || return 0; q=$(tail -n +2 <<<"$q")
   else q=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r --argjson k "$k" '.[0:$k][].number') || return 0; fi
   # An issue of the control record's now list starts with no same-file check (turnpick()), so it is never judged here.
