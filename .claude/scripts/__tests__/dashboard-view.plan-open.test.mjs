@@ -474,7 +474,7 @@ test('long names and four choices wrap without losing the comparison, note or re
   const kept = w.document.activeElement;
   assert.deepEqual([kept.id, kept.value, kept.selectionStart, kept.selectionEnd], ['plan-dec-custom', 'Keep it visible.', 2, 6]);
   click('#plan-send-choices', 'Send choices');
-  assert.match($(w, 'section.plan-confirm').textContent, /Option C, changed: Keep it visible/);
+  assert.match($(w, 'dialog.plan-confirm').textContent, /Option C, changed: Keep it visible/);
   click('#plan-cancel', 'Cancel');
   assert.equal(w.document.activeElement.id, 'plan-send-choices');
   click('#plan-document', 'Plan');

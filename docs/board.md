@@ -919,7 +919,9 @@ If the CLI still runs, Conveyor refuses the retry. Choose **Stop** to stop the C
 Click **Stop** beside the planner run or review round to end it. Both can run at the same time.
 You still pay for work already done. Only an admin can start, retry or stop a run.
 
-Check the project, plan, revision, action and cost on the page. **Cancel** or **Close** sends nothing.
+The confirmation dialog opens in the center of the screen and keeps your place on the page.
+Check the project, plan, revision, action and cost. To go back without sending the request,
+choose **Cancel** or **Close**, press **Escape** or click outside the dialog.
 Use **Confirm and run** for a paid run. The Board reads the
 plans again before it sends the request. If the revision changed, check the plan and try again.
 The build machine checks the revision on a retry or stop. A stop also names the run or round,

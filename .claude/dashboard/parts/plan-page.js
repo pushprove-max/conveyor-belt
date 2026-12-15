@@ -415,7 +415,7 @@
     if (!x || !x.d || !x.D.custom(x.st, x.d, s)) return;
     if (!was) { x.dr.armed = null; x.dr.note = null; paint(); } else edited();
   }
-  // Action act with body, armed inline with label on the planRev of the plan in view; more: other keys of the action.
+  // Action act with body, armed with label on the planRev of the plan in view; more: other keys of the action.
   function armNewest(act, body, label, more = {}) {
     const r = readOf(view.repo), p = planOf(view.repo);
     if (!p) return;
@@ -669,9 +669,10 @@
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
     const left = same && previous.scrollLeft;
     el.replaceChildren(studio);
-    const drawer = studio.querySelector('.plan-review-drawer');
-    if (drawer?.showModal) drawer.showModal();
-    else if (drawer) drawer.open = true;
+    for (const dialog of studio.querySelectorAll('.plan-review-drawer, dialog.plan-confirm')) {
+      if (dialog.showModal) dialog.showModal();
+      else dialog.open = true;
+    }
     restoreIssues();
     if (same) comparison.scrollLeft = left;
     restoreFocus(ctx, was, caret);

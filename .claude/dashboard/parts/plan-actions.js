@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Saved plan tools, inline confirmation and live run status.
+// Saved plan tools, confirmation dialog and live run status.
 (() => {
   'use strict';
   const CT = () => window.CT_SHELL;
@@ -39,8 +39,17 @@
     const file = a.act === 'file' && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), a.body);
     const titles = { draft: 'Draft issues', file: file?.label, 'update-issue': 'Update GitHub Issue',
       start: 'Start plan', resume: 'Planner', step: a.title || (a.choices ? 'Send choices' : 'More options') };
-    const dialog = h('section', 'plan-confirm'), head = h('div', 'plan-start-foot');
+    const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
     dialog.setAttribute('aria-labelledby', 'plan-confirm-title');
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      api.disarm();
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) api.disarm();
+    });
     const title = h('h2', null, titles[a.act]);
     title.id = 'plan-confirm-title';
     head.append(title, api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, api.disarm));
