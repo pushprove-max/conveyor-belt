@@ -206,16 +206,16 @@ t_controlread() {
   printf '#!/usr/bin/env bash\ncase "$*" in *".cap // \\$d end"*) echo >> "$STUB/turns" ;; esac\nexec %q "$@"\n' \
     "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
   : > "$STUB/turns"
-  # #5's build lasts a whole turn of the loop (two of its waits begun, lib.sh), the turn in which a loop that did not
-  # keep the cap would pick #6; then it pauses the loop: the turn after it reads the changed record and picks nothing.
+  # Hold #5 for a whole turn under cap 1, then pause before #6 can take the slot.
   watchturns
-  echo 'k=$(wc -l < "$TURNS"); while [ -d "$STUB" ] && [ "$(wc -l < "$TURNS")" -lt $((k + 2)) ]; do sleep 0.1; done; echo two >> a.txt
-    jq -c ".mode = \"pause\"" "'"$C"'" > "$STUB/c.new" && mv "$STUB/c.new" "'"$C"'"' > "$STUB/build"
+  ctlbuild '.mode = "pause"' 2
+  local operator=$!
   tuned '.tunables.poll = 1' loop run >/dev/null 2>&1 # loop: the record and the cap read at each of its turns
+  wait "$operator" || fail "the operator could not pause the loop"
   t=$(wc -l < "$STUB/turns"); rm "$STUB/jq"
   [ "$(st 'select(.issue == 6 or (.issue == 5 and .step == "landed")) | "\(.issue) \(.step)"' | sed -n 1p)" = "5 landed" ] \
     || fail "cap 1 let #6 start before #5 landed, or #5 did not land: $(st 'select(.step | IN("picked", "landed")) | "\(.issue) \(.step)"' | tr '\n' ,)"
-  [ "$(picks)" = "5 " ] || fail "the loop picked after a card paused it: $(picks)"
+  [ "$(picks)" = "5 " ] || fail "the loop picked after the operator paused it: $(picks)"
   [ "$t" -ge 4 ] || fail "the loop ran $t turns, not 4 or more"
 }
 # The model: changed while the build runs, the build keeps its model (the seed's, m at medium) and the next session
@@ -232,10 +232,10 @@ t_controlmodel() {
   printf '#!/usr/bin/env bash\ncase "$*" in *"def seatnow("*) echo >> "$STUB/seats" ;; *"\\$o.clis["*) echo >> "$STUB/hosts" ;; *"missing(\\$h) // empty"*) echo >> "$STUB/ready" ;; *".cap // \\$d end"*) echo >> "$STUB/turns" ;; esac\nexec %q "$@"\n' \
     "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
   : > "$STUB/seats"; : > "$STUB/hosts"; : > "$STUB/ready"; : > "$STUB/turns"
-  # The build sets the builder and the reviewer in the record, as `control model` and `control reviewer` write them.
-  echo 'jq -c ".model = {model: \"m2\", effort: \"high\", cli: \"claude\"} | .reviewer = {model: \"x2\", effort: \"low\", cli: \"codex\"}" "'"$C"'" > "$STUB/c.new" && mv "$STUB/c.new" "'"$C"'"
-    echo two >> a.txt' > "$STUB/build"
+  ctlbuild '.model = {model: "m2", effort: "high", cli: "claude"} | .reviewer = {model: "x2", effort: "low", cli: "codex"}'
+  local operator=$!
   : > "$STUB/sessions"; loop run 1 >/dev/null 2>&1 # loop: a session started by the loop reads the seats in force
+  wait "$operator" || fail "the operator could not change the seats"
   s=$(wc -l < "$STUB/seats") h=$(wc -l < "$STUB/hosts") r=$(wc -l < "$STUB/ready") t=$(wc -l < "$STUB/turns"); rm "$STUB/jq"
   [ "$(cut -d' ' -f1-5 "$STUB/sessions" | tr '\n' ,)" = "-p --model m --effort medium,-p --model m2 --effort high," ] || fail "sessions ran on: $(cat "$STUB/sessions")"
   [ "$(st 'select(.issue == 30 and (.step | IN("build", "review", "fix"))) | "\(.step) \(.model) \(.effort)"' | tr '\n' ,)" = "build m medium,review x2 low,fix m2 high,review x2 low," ] \
