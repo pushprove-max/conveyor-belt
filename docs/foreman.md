@@ -173,12 +173,21 @@ If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor`
 check commands that file issues and deliver wakes. Antigravity runs
 `conveyor.sh foreman wait --session <id>` in the background. You can keep typing.
 When work arrives, the command prints the wake and ends. The live chat streams the reply
-and shows its usual pickers. If the wait stops early, your next prompt picks up saved wakes.
+and shows its usual pickers. An idle server restart can stop the wait. Send a prompt in the
+same chat to pick up saved wakes if it still holds the role.
 Interactive Antigravity subagents leave the Foreman role with their parent session.
 The wait checks in every 15 seconds. After a minute without a check, the watchers keep
 saving wakes for up to 90 more minutes. They stop after four hours without new user input
 even if the wait still runs. Saved wakes stay on disk. Another chat can take over at once.
 Run `/conveyor-belt:foreman off` to stop watching now.
+
+For unattended work, leave `conveyor.sh foreman --cli antigravity` running in a dedicated
+terminal. If the chat still holds a live lease, type `Take over` when asked. After the lease
+expires, the terminal takes over without asking. The old wait loses access to the queue.
+The terminal starts its own conversation and picks up saved wakes. It needs no chat input
+to keep watching. If the terminal exits and no other session takes over, run the same
+command again to resume its saved conversation and pick up pending wakes.
+
 The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
 
 When the background waiter queues a wake for your next prompt, Conveyor can show a desktop

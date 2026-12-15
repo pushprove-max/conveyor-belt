@@ -704,6 +704,8 @@ footer {
     <p>The session keeps the Foreman role when you continue it, resume it, or run <code>/clear</code> inside it until you end it or another session takes over. To end the Foreman role in that session, run:</p>
     <pre><code>/conveyor-belt:foreman off</code></pre>
 
+    <p>An idle Antigravity server restart can disconnect the chat. After a minute without a check from the chat, watchers save wakes for up to 90 more minutes. The interactive lease also ends after four hours without new input. Saved wakes stay on disk. Send a prompt in the same chat to collect them while it holds the role.</p>
+
     <h3>Terminal Foreman for any of the four CLIs</h3>
     <p>You can also run a dedicated terminal Foreman directly from a shell in the main checkout with <code>--cli</code>:</p>
     <pre><code>conveyor.sh foreman --cli claude
@@ -711,6 +713,8 @@ conveyor.sh foreman --cli codex
 conveyor.sh foreman --cli opencode
 conveyor.sh foreman --cli antigravity</code></pre>
     <p>Pass <code>--new</code> to start a fresh thread, session or conversation instead of resuming the previous one. Codex, OpenCode and Antigravity terminal Foremen run with private profiles and native tools disabled so they leave your regular profile and project hooks untouched. Leave the terminal open to receive lane messages and belt wakes.</p>
+
+    <p>For unattended work, leave <code>conveyor.sh foreman --cli antigravity</code> running in a dedicated terminal. Type <code>Take over</code> if asked. After the lease expires, the terminal takes over without asking. It picks up saved wakes, stops the old chat from taking them and keeps watching without chat input. If the terminal exits and no other session takes over, run the command again to resume its conversation.</p>
 
     <h2 id="commands">Slash commands</h2>
     <p>Conveyor provides six <code>/conveyor-belt</code> slash commands and the <code>/pulse</code> view inside Claude Code.</p>

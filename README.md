@@ -118,6 +118,8 @@ Next: [set up, start and start the Foreman](#quick-start).
 
 **The Foreman.** An interactive Foreman watches the belt in Claude Code, Codex, OpenCode or Antigravity. It wakes on blocked cards, approvals and push errors, sends desktop notifications when a wake waits, and acts under your rules. You can also run a terminal Foreman with `conveyor.sh foreman --cli <name>`.
 
+An idle Antigravity server restart can disconnect the chat. Watchers save wakes until the interactive lease expires. Saved wakes stay on disk. Send a prompt in the same chat to collect them while it holds the role. For unattended work, leave `conveyor.sh foreman --cli antigravity` running in a dedicated terminal. Type `Take over` if asked. The terminal takes over the queue and watches without the chat’s time limit. If it exits and no other session takes over, run the command again to resume its conversation.
+
 [Docs](docs/foreman.md#status-and-wakes)
 
 </td>

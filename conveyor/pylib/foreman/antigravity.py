@@ -8,6 +8,12 @@ from pathlib import Path
 from . import client, step
 
 MIN_VERSION = (1, 5, 25)
+_STEPS = {
+    "user_input": ("RUNNING", "DONE"),
+    "thinking": ("RUNNING", "DONE"),
+    "agent_response": ("RUNNING", "ACTIVE", "DONE"),
+    "system_message": ("DONE",),
+}
 _ARGS = ["-p", "", "--input-format", "stream-json", "--output-format", "stream-json",
          "--disable-slash-commands", "--sandbox", "--print-timeout", "300s", "--settings", "settings.json"]
 _DENY = """printf '%s\\n' '{"decision":"deny","reason":"Use a Foreman request."}'"""
@@ -103,8 +109,8 @@ class Antigravity:
         for line in output.splitlines():
             kind, data, sid = _event(line, sid)
             if kind == "step_update":
-                if (data.get("step_type") not in ("user_input", "agent_response", "thinking")
-                        or data.get("state") not in ("RUNNING", "DONE")):
+                step_type = data.get("step_type")
+                if not isinstance(step_type, str) or data.get("state") not in _STEPS.get(step_type, ()):
                     raise step.Pause("Unexpected agy tool or step")
                 final = None
             elif kind == "result":

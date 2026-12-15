@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Wake delivery across terminal turns and holder changes."""
+import fcntl
 import io
 import json
 import os
@@ -538,6 +539,25 @@ sleep() {
             self.assertFalse(start.running("s1"))
             self.assertEqual(native.run("tick", "s1"), 1)
             self.assertEqual(native.current("s1")["state"], "EXPIRED")
+
+    def test_terminal_claim_lock(self):
+        """An interactive wait must not acquire claim.lock while the terminal replaces its mark."""
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
+            self.assertEqual(common_claim.claim("chat"), 0)
+        replace = os.replace
+        checked = []
+
+        def compete(src, dst):
+            if dst == common.MARK:
+                with open(Path(common.FD, "claim.lock"), "a") as other, self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                checked.append(common.marked())
+            replace(src, dst)
+
+        with mock.patch.object(os, "replace", compete), common_claim.terminal_claim("antigravity", "chat") as sid:
+            self.assertEqual(checked, ["chat"])
+            self.assertTrue(common.holds(sid))
+            self.assertIsNone(native.current("chat"))
 
     def test_native_takeover(self):
         """A suspended daemon must not consume a successor's inbox, even after a claim back."""
