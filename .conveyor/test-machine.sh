@@ -61,10 +61,22 @@ for t in python3 pip ruff; do $SUDO ln -sf "$V/bin/$t" "/usr/local/bin/$t"; done
 
 # The tool shellcheck at 0.11.0, from its GitHub release (the one in the distribution is older).
 if [ "$(ver shellcheck --version)" != 0.11.0 ]; then
+  arch=$(uname -m)
+  case $arch in
+    x86_64) sha=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 ;;
+    aarch64) sha=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588 ;;
+    *) echo "ShellCheck: unsupported Linux architecture: $arch" >&2; exit 1 ;;
+  esac
+  # The Linux box needs coreutils before checkout, when portable.sh is unavailable.
+  checker=$(type -P sha256sum) || { echo 'ShellCheck: install coreutils for sha256sum' >&2; exit 1; }
   d=$(mktemp -d)
-  curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.$(uname -m).tar.xz" | tar -xJ -C "$d"
+  trap 'rm -rf "$d"' EXIT
+  archive=$d/shellcheck.tar.xz
+  curl -fsSL --proto '=https' --proto-redir '=https' \
+    "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.$arch.tar.xz" > "$archive"
+  printf '%s  %s\n' "$sha" "$archive" | "$checker" -c
+  tar -xJf "$archive" -C "$d"
   $SUDO install -m 755 "$d/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
-  rm -rf "$d"
 fi
 
 # git's name and address for the tests that commit, kept when the box has them.
