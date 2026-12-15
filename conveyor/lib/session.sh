@@ -675,8 +675,7 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec "${j[@]}" "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
-    opencode) clifallback opencode "$3" 2> "$1.err" || exit 1
-      ocexec "$1" "$BUILD_TIMEOUT" "$3" "$4" "${7:-}" <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
+    opencode) ocexec "$1" "$BUILD_TIMEOUT" "$3" "$4" "${7:-}" <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2${SERENA_SAY-}" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
     *) proxyenv && acctrun "$5" || exit 1; claudeargs "$1.settings"; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_ARGS: claudeargs(), lib/control.sh; the cap, above; BUILDLEAN: session1()
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \

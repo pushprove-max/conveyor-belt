@@ -35,6 +35,23 @@ EOF
   [ "$RC" = 0 ] && grep -qx 'Done\.' "$T/$CASE/run.out" || fail "OpenCode ask lost the login error: $(cat "$T/$CASE/run.out")"
 }
 
+# The builder cleared its provider settings along with inherited OpenCode config before launch.
+t_ocbuilderproxy() {
+  ocsetup
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  echo '{"opencodeProxy":{"kind":"proxy","baseUrl":"http://localhost:4242","roles":{"builder":"proxy"}}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  cat > "$STUB/oc-cmd" <<'EOF'
+printf '%s\n' "$OPENCODE_CONFIG_CONTENT"
+EOF
+  fx_in '
+    buildersandbox() { KEEP=(); }
+    w=$CONVEYOR_CARDS/c7
+    mkdir -p "$w" && cardsettings "$w.settings" && ocready "$w" && (builder "$w" task opencode:prov/mod-1 "" "" opencode)'
+  local w=$T/$CASE/cards/c7
+  [ "$RC" = 0 ] && jq -se '.[0].provider.prov.options | .baseURL == "http://localhost:4242" and .apiKey == "{env:OPENCODE_API_KEY}"' "$w.out" >/dev/null \
+    || fail "OpenCode builder lost its proxy URL or API key reference: $(cat "$T/$CASE/run.out" "$w.err")"
+}
+
 # A failed login used to stop both CLIs. Check the actual retry, its provider and its key, including
 # that a keyless proxy never gets the direct API key and that a readable key never reaches either CLI.
 t_cliloginfallback() {
