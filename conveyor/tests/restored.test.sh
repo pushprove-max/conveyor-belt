@@ -339,6 +339,19 @@ t_filingguardrules() {
   [ "$RC" = 0 ] || fail "filing card rules: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: cards editing Plan filing, runs, drafts or mockups missed the records and state rules.
+t_planstaterules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the Plan area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/records-state.md") && [ -n "$expected" ] || exit 1
+    for path in conveyor/commands/plan-file.sh conveyor/lib/plan{run,draft,mock}.sh; do
+      rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
+        { echo "$path did not receive records-state.md"; exit 1; }
+    done'
+  [ "$RC" = 0 ] || fail "Plan card rules: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: Plan controls and shell navigation got no comparison guidance in a card's rules.
 t_plancontrolrules() {
   setup '[]'
