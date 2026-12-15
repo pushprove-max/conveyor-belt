@@ -17,6 +17,17 @@ rvnoplugin() {
   O=$(git -C "$R" rev-parse HEAD)
 }
 
+# An untracked manifest must not hide the warning, and cached main must not keep it after a pack edit.
+t_relversionsnap() {
+  cutsetup true
+  loop snapshot --fresh | jq -e '.release.versionCommandMissing == false' >/dev/null || fail "snapshot warned for a plugin"
+  git -C "$R" rm -q --cached .claude-plugin/marketplace.json && git -C "$R" commit -qm 'stop tracking the marketplace' \
+    || fail "could not untrack the marketplace"
+  loop snapshot --fresh | jq -e '.release.versionCommandMissing == true' >/dev/null || fail "snapshot missed the untracked marketplace"
+  tune '.release.versionCommand = "true"'
+  loop snapshot --fresh | jq -e '.release.versionCommandMissing == false' >/dev/null || fail "snapshot kept the warning after a pack edit"
+}
+
 # Only the suite itself can show that the warning reached the log before the suite started.
 t_relprepwarn() {
   local out

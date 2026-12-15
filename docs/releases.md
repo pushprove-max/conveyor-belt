@@ -246,7 +246,7 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    test.checkCommand: the files release.versionCommand changed are released unchecked`. When the release stops, the
    checkout has none of the command's changes, and each file it changed is as it was before. A `release-run stop` while the
    command or the checks run also leaves none. If your project does not track both plugin files and you leave
-   `release.versionCommand` unset in `.conveyor/project.json`, `conveyor.sh doctor` and `conveyor.sh release-prep`
+   `release.versionCommand` unset in `.conveyor/project.json`, the Board's Release panel, `conveyor.sh doctor` and `conveyor.sh release-prep`
    warn that the release will leave your version files unchanged. The warning does not stop either command.
    You can also read it in `release/run.log` in the cards folder. When
    the pack does not set it, a project that is not a plugin gets the line `conveyor: the pack has no

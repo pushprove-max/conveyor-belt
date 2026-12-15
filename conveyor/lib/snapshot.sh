@@ -62,7 +62,8 @@
 #   while that map runs (the state its end holds, which it takes once the map ends or is stopped): the release
 #   record of commands/release-prep.sh, its cases counted as the suite runs; the full test's run under way, else its
 #   last run. release is main as the Release panel shows it (releasemain()): {tag, count, commits, next, notes, written,
-#   head, releases, drafts (reldrafts())}, null when main cannot be read. drift is the latest drift watch (driftof(), bench/drift.sh --json):
+#   head, releases, drafts (reldrafts()), versionCommandMissing}, null when main cannot be read.
+#   drift is the latest drift watch (driftof(), bench/drift.sh --json):
 #   the ended cards of the latest engine commit a card ran on against those of the one before, null while there are not two. The
 #   first two carry reviews
 #   and track, as below: a blocked card is off the belt, and its track is where the step it stopped in is failed,
