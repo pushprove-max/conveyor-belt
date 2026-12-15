@@ -85,6 +85,49 @@ test('the start banner survives a lagging list but disappears when the open draw
   assert.doesNotMatch($(w, '#plan-bar').textContent, /review round 1 started/);
 });
 
+test('closing the drawer must not hide review progress, results or failure on the document', async () => {
+  const plan = { ...PLAN, round: { ...ROUND, state: 'running', findings: [] },
+    live: { kind: 'review', run: 1, startedAt: PLAN.updated } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  const strip = () => $(w, '#plan-document-view .plan-doc-head + .plan-review-status');
+  const check = (pattern) => {
+    assert.match($(w, '#btn-open-drawer').textContent, pattern);
+    assert.match(strip().textContent, pattern);
+  };
+  check(/round 1 running/);
+  assert.match(strip().textContent, /codex · gpt-6\.1-sol/);
+  assert.match(strip().querySelector('time').textContent, /\d+m \d+s/);
+  assert.equal(strip().querySelector('button').textContent, 'Stop review');
+  const next = { ...PLAN, round: { ...plan.round, state: 'stopped', reason: 'stopped by plan stop' } };
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [w.planPosts.length ? next : plan] });
+  strip().querySelector('button').click();
+  await settle(); await settle(); await settle();
+  assert.equal(w.planPosts[0].body.round, 1);
+  check(/round 1 stopped/);
+  assert.match(strip().textContent, /stopped by plan stop/);
+  async function refresh(round) {
+    next.round = round;
+    for (const value of [true, false]) {
+      Object.defineProperty(w.document, 'hidden', { configurable: true, value });
+      w.document.dispatchEvent(new w.Event('visibilitychange'));
+    }
+    await settle(); await settle();
+  }
+  await refresh({ ...ROUND, round: 2, findings: [] });
+  check(/round 2 done · 0 findings \(0 open\)/);
+  assert.match(strip().textContent, /codex · gpt-6\.1-sol/);
+  await refresh({ ...ROUND, round: 3, stale: true, findings: [
+    { ...ROUND.findings[0], disposition: { state: 'accept' } }, ROUND.findings[1]] });
+  check(/2 findings \(1 open\).*Stale/);
+  await refresh({ ...ROUND, round: 4, state: 'failed', findings: [], reason: 'exit 1: 429 Too Many Requests' });
+  check(/round 4 failed/);
+  assert.match(strip().textContent, /429 Too Many Requests/);
+  strip().querySelector('button').click();
+  assert.ok($(w, '.plan-review-drawer[open]'));
+});
+
 test('the review drawer distinguishes amber P2 from high and muted findings', async () => {
   const findings = ['P0', 'P1', 'P2', 'P3'].map((severity, i) => ({ ...ROUND.findings[0], id: 'F' + (i + 1), severity }));
   const w = await page({ ...PLAN, round: { ...ROUND, findings } });

@@ -984,6 +984,10 @@ Before the first review, a dashed box shows where the findings will appear.
 Choose a CLI, model and effort. Click **Run Optional Review**.
 The drawer stays open to show progress and findings. The start message clears when the Board sees that round
 or a later one for the same plan.
+Below the document title, you can see who is reviewing the plan, check the elapsed time or click **Stop review**.
+When the review ends, the document and the review button show how many findings are still open out of the total.
+**Stale** means you need a new review. If the review failed or stopped, the document shows the reason.
+Click **Open review** to see the findings or try again.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to highlight the tasks it quotes.
 
 **Dismiss** records a decline with the reason “Dismissed in Plan”. **Apply to Plan** records your acceptance.

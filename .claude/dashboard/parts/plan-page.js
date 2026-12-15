@@ -564,7 +564,7 @@
       role: roleOf('reviewer'), review: (body) => send(api.repo, { act: 'review', id: api.plan.id, body }) }));
     return drawer;
   }
-  function work(h, ctx, plan, r) {
+  function work(h, ctx, plan, r, stop) {
     const dr = draftOf(view.repo), right = h('div', 'onboard-work');
     if (!plan) {
       right.append(bar(h, ctx, dr));
@@ -575,7 +575,7 @@
     if (dr.sections[plan.id] === 'document') {
       const { repo } = view;
       const api = { plan, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
-      const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible,
+      const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible, stop,
         review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
         update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
         resolve: (body, label) => armOn('file', plan, label, body),
@@ -659,7 +659,7 @@
       if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
       canvas.append(form, window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
-      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r));
+      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r, stop));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;

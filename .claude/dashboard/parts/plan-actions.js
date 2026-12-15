@@ -71,8 +71,10 @@
     return dialog;
   }
   function tick(el, ctx) {
-    const time = el.querySelector('#plan-elapsed'), output = el.querySelector('#plan-output-age');
-    if (time) time.textContent = CT().planRunTime(ctx.now(), Date.parse(time.dateTime));
+    const output = el.querySelector('#plan-output-age');
+    for (const time of el.querySelectorAll('#plan-elapsed, #plan-review-elapsed')) {
+      time.textContent = CT().planRunTime(ctx.now(), Date.parse(time.dateTime));
+    }
     if (output) output.textContent = CT().planRunTime(ctx.now(), Date.parse(output.dateTime), true);
   }
   function progress(h, ctx, live) {

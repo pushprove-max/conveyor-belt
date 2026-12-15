@@ -559,7 +559,8 @@
     actions.append(api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
       Boolean(draft.why), () => api.draft(p)));
     if (draft.primary && draft.why) actions.append(fill(ctx, h('small', 'board-from'), draft.why));
-    actions.append(api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', false, api.review));
+    const review = api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', false, api.review);
+    actions.append(review);
     if (p.issueNum) {
       label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
       actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
@@ -572,6 +573,8 @@
     if (planner) title.append(fill(ctx, h('span', 'plan-credit'), `Planned with ${planner}${p.effort ? ' (' + p.effort + ')' : ''}`));
     head.append(title, actions);
     section.append(head);
+    const status = window.PLAN_REVIEW.statusEl(h, ctx, api, review);
+    if (status) section.append(status);
     const shots = Array.isArray(p.shots) ? p.shots.filter((x) => x?.id && x.name) : [];
     if (shots.length) {
       const base = `api/plans/${encodeURIComponent(p.id)}/shots/`;
