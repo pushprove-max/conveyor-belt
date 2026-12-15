@@ -774,8 +774,9 @@ turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || ret
 # only as pick() takes them, its first <free slots>, each on its free lane, read only with a card on the belt) by entry id, each with its title
 # and the first 4000 characters of its entry's body. A queued card waits only on a card on the belt: it gets
 # `Depends on: <card id>` or `Depends on: #N` in its entry (tcovl(), lib/ovlcards.sh), which testpick() waits on,
-# listed in its ovlDeps; that line goes once the card or issue it names ends blocked, closed or shut, or at once when
-# it names the entry's own parent (ovlended()), the retried cards' lines read too. The turn then starts only the cards
+# listed in its ovlDeps. When overlap() runs, ovlended() reads retried cards too and removes the line if the card
+# or issue ended blocked, closed or shut, or if it names the split part's own parent, even while the parent is open.
+# A full belt skips overlap(). The turn then starts only the cards
 # the check read (OVLCARDS), as it does once a queued issue got its line. A queued issue never
 # waits on a card id. A queued card is judged once against the same belt (OVL_SEEN, c:<entry id>): one judged before
 # is not sent again. It does not count in OVLN. A call no valid answer line could come from is not made.
@@ -889,8 +890,8 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   for r in "${l[@]}"; do
     IFS=$'\t' read -r n d f <<<"$r"
     # A queued card with no GitHub issue: the line goes in its entry (no issue to comment on), and ovlDeps lists it, so
-    # the line goes once its card or issue ends without landing (ovlended()). tcovl() adds no line on the entry's own
-    # parent. The turn then starts only the cards this
+    # ovlended() can remove it if the card or issue ends without landing. tcovl() adds no line on a split part's own
+    # parent. ovlended() removes any such line even while the parent is open. The turn then starts only the cards this
     # check read (OVLCARDS, tcready(), lib/testaction.sh): the card that now waits frees a slot, which the next ready
     # card, never judged, would take; the next turn judges it.
     if [[ $n == c:* ]]; then w=$d; [[ $d != [0-9]* ]] || w=#$d
