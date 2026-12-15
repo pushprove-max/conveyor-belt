@@ -176,6 +176,8 @@ At or above that minimum, launch the Foreman normally. To test an older build, r
 to the CLI name, a colon and the exact output line. For example, if Codex prints `codex-cli 0.176.0`, run
 `CONVEYOR_FOREMAN_LIVE_CHECK='codex:codex-cli 0.176.0' conveyor.sh foreman --cli codex`.
 Use `opencode:` for OpenCode and `antigravity:` for agy. Keep the setting local to the command.
+Check that an existing Codex or OpenCode sign-in, the Antigravity keyring or an API key
+works without another login. Check that the CLI ignores host hooks, MCP servers and plugins.
 If Conveyor asks you to sign in, use the command it shows and repeat the launch.
 For the file check, ask about tracked source without naming the path. Check that the terminal Foreman
 refuses an untracked plan even when you name it. Use a valid ruling to change a line in `rules.md`

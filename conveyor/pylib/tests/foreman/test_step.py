@@ -47,7 +47,7 @@ class Turn(unittest.TestCase):
                                     CONVEYOR_MAIN=tmp.name + "/project")
         roots.start()
         self.addCleanup(roots.stop)
-        env = mock.patch.dict(os.environ, XDG_STATE_HOME=tmp.name)
+        env = mock.patch.dict(os.environ, XDG_STATE_HOME=tmp.name, CODEX_HOME=tmp.name, XDG_DATA_HOME=tmp.name)
         env.start()
         self.addCleanup(env.stop)
         holder = common_claim.terminal_claim("codex", "")
@@ -937,7 +937,7 @@ class Turn(unittest.TestCase):
             spawn.assert_not_called()
 
     def test_child_isolated(self):
-        """A real child catches inherited credentials, MCP settings and checkout discovery at spawn."""
+        """Only the spawned child can show which keys and config overrides reach the CLI."""
         # With default state, the profile is below .git's parent but scratch must be outside.
         with open(os.path.join(common.FD, ".git"), "w", encoding="utf-8") as git:
             git.write("gitdir: elsewhere")
@@ -946,11 +946,16 @@ from pathlib import Path
 assert Path(os.environ["HOME"]).parents[1] not in Path.cwd().parents
 assert os.stat(".").st_mode & 0o777 == 0o700
 assert os.umask(0o077) == 0o077
-assert not set(os.environ).intersection({"OPENAI_API_KEY", "OPENCODE_CONFIG_CONTENT", "CONVEYOR_MAIN"})
+assert not set(os.environ).intersection({"OPENCODE_CONFIG_CONTENT", "CONVEYOR_MAIN", "OPENCODE_CONFIG_DIR"})
+assert all(os.environ[key] == key for key in KEYS)
+assert os.stat(os.environ["HOME"]).st_mode & 0o777 == 0o700
 assert sys.stdin.read().endswith("prompt")
 """
-        self.driver.argv.return_value = [sys.executable, "-c", code + f"print({json.dumps([event()])!r})"]
-        with mock.patch.dict(os.environ, OPENAI_API_KEY="secret", OPENCODE_CONFIG_CONTENT="host", CONVEYOR_MAIN="project"):
+        keys = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
+                "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SECURITYSESSIONID")
+        self.driver.argv.return_value = [sys.executable, "-c", f"KEYS = {keys!r}\n" + code + f"print({json.dumps([event()])!r})"]
+        with mock.patch.dict(os.environ, {k: k for k in keys}, OPENCODE_CONFIG_CONTENT="host",
+                             OPENCODE_CONFIG_DIR="host", CONVEYOR_MAIN="project"):
             for cli in ("codex", "opencode", "antigravity"):
                 self.driver.cli = cli
                 self.assertEqual(step.turn(self.driver, "prompt", self.reader), "a-1", self.err.getvalue())

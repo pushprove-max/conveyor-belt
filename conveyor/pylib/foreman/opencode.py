@@ -40,7 +40,10 @@ class OpenCode:
         auth = _json(client.probe(self, cwd, env, "--standalone", "auth", "list", "--format", "json"))
         if not isinstance(auth, list) or not any(
             isinstance(row, dict) and isinstance(row.get("connections"), list)
-            and any(isinstance(c, dict) and c.get("type") == "credential" and c.get("id") for c in row["connections"])
+            and any(isinstance(c, dict) and (
+                (c.get("type") == "credential" and c.get("id"))
+                or (c.get("type") == "env" and c.get("name") in client.API_KEYS and env.get(c["name"]))
+            ) for c in row["connections"])
             for row in auth
         ):
             raise step.Pause("Sign in to the private profile with\n" + client.login(self.cli, self.path))

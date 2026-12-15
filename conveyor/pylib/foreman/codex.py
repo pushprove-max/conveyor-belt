@@ -68,7 +68,9 @@ class Codex:
         version = client.probe(self, cwd, env, "--version")
         if not client.version_allowed(self.cli, version, MIN_VERSION):
             raise step.Pause("Codex Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
-        client.probe(self, cwd, env, "login", "status")
+        # login status only checks stored sign-ins, while exec also reads CODEX_API_KEY.
+        if not env.get("CODEX_API_KEY"):
+            client.probe(self, cwd, env, "login", "status")
 
     def exists(self, native, env):
         sid = _id(native)

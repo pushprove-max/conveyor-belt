@@ -9,8 +9,13 @@ session. Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Conve
 `X.Y.Z` in the output of `--version`. If the version is missing or too old, the current Foreman keeps the role.
 Use `conveyor.sh foreman --cli claude` to start Claude Code.
 
-If Conveyor asks you to sign in, run the command it shows for the private profile.
-Start the Foreman again. Codex uses a read-only sandbox and leaves your usual profile alone.
+Codex and OpenCode use a read-only copy of your usual `auth.json` unless you signed in
+to the private profile. Antigravity can use your system keyring. Conveyor passes
+`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `OPENROUTER_API_KEY`
+from your shell to the CLI. Codex uses `OPENAI_API_KEY` only when it has no `auth.json`.
+Conveyor keeps hooks, MCP servers and plugins separate.
+If Conveyor asks you to sign in, run the command it shows and start the Foreman again.
+Codex uses a read-only sandbox.
 The picker sends your answer back to the same thread. Use `--new` to start a new thread.
 Waiting for a wake costs no model turns. Each step that asks the model what to do next uses a turn.
 
@@ -148,7 +153,7 @@ it listens for wakes even while the session sits idle. If OpenCode refuses a wak
 the plugin saves it for the next turn and pauses sends until the wake leaves the queue.
 The terminal Foreman keeps its private OpenCode profile.
 
-To sign in to the private Antigravity profile, run the command the Foreman shows.
+If Antigravity cannot use your keyring, run the sign-in command the Foreman shows.
 It starts `agy` in your terminal. To use an API key instead, set `modelProvider` to `gemini`
 in the settings file the Foreman names and set `GEMINI_API_KEY`.
 

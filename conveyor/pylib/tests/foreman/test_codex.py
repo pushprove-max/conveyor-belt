@@ -43,9 +43,11 @@ if args == ["--version"]:
     sys.exit()
 home = Path(os.environ["CODEX_HOME"])
 if args == ["login", "status"]:
+    assert "CODEX_API_KEY" not in os.environ
     sys.exit(int((home / "signed-out").exists()))
 assert home == Path.home() / ".codex" and home.parent.name == "codex"
-assert "OPENAI_API_KEY" not in os.environ
+if "OPENAI_API_KEY" in os.environ:
+    assert os.environ["CODEX_API_KEY"] == "inherited"
 assert args[0] == "exec" and args[args.index("--sandbox")+1] == "read-only"
 assert "--ignore-user-config" in args and "--dangerously-bypass-hook-trust" not in args
 assert "shell_tool" in args and "hooks" in args and "mcp_servers={}" in args
@@ -87,7 +89,10 @@ if args == ["--standalone", "debug", "config"]:
                       {"type":"document","info":{"update":"disable","permissions":rules,"plugins":[]}}]))
     sys.exit()
 if args == ["--standalone", "auth", "list", "--format", "json"]:
-    print('[]' if (home / "signed-out").exists() else '[{"connections":[{"type":"credential","id":"cred_1"}]}]')
+    if os.environ.get("OPENAI_API_KEY"):
+        print('[{"connections":[{"type":"env","name":"OPENAI_API_KEY"}]}]')
+    else:
+        print('[]' if (home / "signed-out").exists() else '[{"connections":[{"type":"credential","id":"cred_1"}]}]')
     sys.exit()
 sid = "ses_private1"
 session = home / sid
@@ -193,6 +198,35 @@ if not prompt.endswith("unfinished"):
 '''
 
 
+class Credentials(Base):
+    def test_only_auth_follows_host_sign_in(self):
+        """Copying a whole host profile would load hooks, plugins and MCP servers in the private client."""
+        Path(common.FD).mkdir()
+        for cli, source, destination in (
+            ("codex", ".codex", ".codex"), ("opencode", ".local/share/opencode", "data/opencode"),
+        ):
+            host = Path(self.t, source)
+            host.mkdir(parents=True)
+            for name in ("hooks.json", "config.toml", "mcp.json", "plugins"):
+                (host / name).touch()
+            auth = host / "auth.json"
+            with mock.patch.dict(os.environ, {"HOME": self.t, "OPENAI_API_KEY": "inherited"}, clear=True):
+                for token in ("first", "renewed"):
+                    auth.write_text(token)
+                    env = terminal.client.profile(cli)
+                    # CODEX_API_KEY would bill the shell key ahead of the saved sign-in.
+                    self.assertNotIn("CODEX_API_KEY", env)
+                    private = Path(env["HOME"], destination)
+                    self.assertEqual(list(private.iterdir()), [private / "auth.json"])
+                    self.assertEqual((private / "auth.json").read_text(), token)
+                    self.assertEqual((private / "auth.json").stat().st_mode & 0o777, 0o400)
+                auth.unlink()
+                env = terminal.client.profile(cli)
+                self.assertFalse((private / "auth.json").exists())
+                if cli == "codex":
+                    self.assertEqual(env["CODEX_API_KEY"], "inherited")
+
+
 class Codex(Base):
     cli, module = "codex", codex
     older, floor, newer = "codex-cli 0.176.99", "codex-cli 0.177.0", "codex-cli 0.177.4"
@@ -202,7 +236,8 @@ class Codex(Base):
         return Path(terminal.client.profile(self.cli)[self.key])
 
     def binary(self, version):
-        os.environ.update(XDG_STATE_HOME=self.t, OPENAI_API_KEY="inherited", OPENCODE_SERVER_URL="other")
+        os.environ.update(XDG_STATE_HOME=self.t, CODEX_HOME=self.t + "/host", XDG_DATA_HOME=self.t + "/data",
+                          OPENAI_API_KEY="inherited", DBUS_SESSION_BUS_ADDRESS="inherited-bus", OPENCODE_SERVER_URL="other")
         binary = Path(self.t, self.cli)
         binary.write_text(f"#!{sys.executable}\n" + self.script.replace("VERSION", version))
         binary.chmod(0o700)
@@ -232,8 +267,10 @@ class Codex(Base):
             self.assertEqual(common.marked(), "live")
             (self.home() / "signed-out").touch()
             self.binary(self.floor)
+            del os.environ["OPENAI_API_KEY"]
             self.assertEqual(main.launch(["--cli", self.cli]), 1)
             self.assertIn("Sign in", err.getvalue())
+            self.assertNotIn("inherited", err.getvalue())
             claim.assert_not_called()
 
     def test_live_check(self):
@@ -260,7 +297,7 @@ class Codex(Base):
         """A hostile wake cannot approve a filing or let the old terminal act after handoff."""
         driver, reader = self.connect()
         self.host({})
-        os.environ.update(CLAUDE_CONFIG_DIR=self.t, XDG_DATA_HOME=self.t, XDG_CONFIG_HOME=self.t,
+        os.environ.update(CLAUDE_CONFIG_DIR=self.t, XDG_CONFIG_HOME=self.t,
                           CONVEYOR_HOOK_FIRE_LOG=self.t + "/fires", CONVEYOR_LEDGER=self.t + "/decisions.jsonl")
         card = "c20261212T063917-project-7"
         item = {"kind": "card", "title": "Show errors",
@@ -422,14 +459,15 @@ class Chain(unittest.TestCase):
         versions.mkdir(parents=True)
         (versions / pin).symlink_to(Path(self.command[1]).parents[1])
         (home / "conveyor/host.json").write_text(json.dumps({"records": [{"repo": "alpha", "main": str(self.root)}]}))
-        self.env = {"HOME": str(home), "PATH": str(home) + os.pathsep + os.environ["PATH"],
+        (home / "bin").mkdir()
+        self.env = {"HOME": str(home), "PATH": str(home / "bin") + os.pathsep + os.environ["PATH"],
                     "XDG_CONFIG_HOME": str(home), "XDG_DATA_HOME": str(home),
                     "CLAUDE_PLUGIN_OPTION_boardAutoOpen": "false", "CONVEYOR_FOREMAN_LOOK": "1"}
         self.fd = Path(subprocess.check_output(self.command[:2] + ["state-dir"], cwd=self.root,
                                                env=self.env, text=True).strip()) / "foreman"
 
     def launch(self, case, answer, text="check\n"):
-        binary = self.root.parent / ("agy" if case is Antigravity else case.cli)
+        binary = self.root.parent / "bin" / ("agy" if case is Antigravity else case.cli)
         script = case.script.replace("VERSION", case.newer).replace(RESPONSES, answer + "\n")
         binary.write_text(f"#!{sys.executable}\n" + script)
         binary.chmod(0o700)
