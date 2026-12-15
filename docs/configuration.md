@@ -13,6 +13,10 @@ mode and the engine the project runs (`plugin`, [Setup](setup.md#following-relea
 ([Build](cards.md#build)). When `.conveyor/card-rules.md` is present, every card also reads the project's own rules
 from it, after the plugin's rules.
 
+If an upgrade or another card adds a field to both the pack and its schema, a card already running ignores
+that field. It still checks the fields it knows and rejects names that neither schema lists.
+`conveyor.sh check` checks the whole pack against the schema of the engine it runs.
+
 Some pack settings that this site names:
 
 - `review.proof`: the proof a review finding needs. `any`, the default, takes any proof that can be reproduced. `real`
