@@ -215,6 +215,10 @@ files, for example `node --test checks/*.js`, setup does not ask. Go test and ca
 targets, not test files, so setup does not ask for them. The answer is `--file-command yes|no`. If your pack already
 sets `test.fileCommand`, setup does not ask.
 
+In `.conveyor/project.json`, list the [Card Spine](configuration.md#the-card-spine) tests in `test.cardSpine`.
+List up to 100 shared files they load in `test.spineHelpers`. Give each path from the repository root.
+`tests reset` keeps both lists of files. A helper needs no entry in `pipelineFiles` for this protection.
+
 Setup also tells you when the project has no `.conveyor/test-machine.sh`. That bash script installs what your suite
 needs on a bare Linux box. Conveyor runs it on the machine that runs a release's suite, when you set that machine to an
 ssh box or a Namespace devbox ([Where the suite runs](releases.md#where-the-suite-runs)). It runs as the box's user, which

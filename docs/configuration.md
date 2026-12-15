@@ -649,8 +649,9 @@ Use `conveyor.sh tests spine` to see and change the list:
 - After each change, the command asks whether to commit the pack, as `conveyor.sh setup pack-commit` does. Add
   `--commit yes` or `--commit no` to give the answer at once.
 
-The setting is a list of paths from the repository root, one string for each test file. You can also edit it in
-`.conveyor/project.json`, but then you must also put each file in `pipelineFiles` and commit the file.
+You can also edit `test.cardSpine` in `.conveyor/project.json`. List each test file by its path from the repository
+root and commit the files. List shared helpers in `test.spineHelpers`. `tests reset` protects files in both lists
+even if you leave them out of `pipelineFiles`.
 `conveyor.sh doctor` names each file of the list that git does not track, and says when the rule Skip the Test step
 is on.
 

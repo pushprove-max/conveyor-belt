@@ -1749,6 +1749,9 @@ suite. A card's run never adds to the map; the whole test on main and
 run collects (Node and Python), with no second run of the suite.
 In this repository, the Card Spine (`test.cardSpine`) picks the tests of a card: each Spine file and the test files
 that the card's change adds or changes, each run alone by `.conveyor/test-file.sh` (`test.fileCommand`).
+The pack's `test.spineHelpers` lists up to 100 files the Spine tests share, by path from the repository root.
+`tests reset` keeps the files in both lists. It leaves `pipelineFiles` unchanged. A review finding on a helper
+gets pipeline review only when `pipelineFiles` covers its path.
 
 ### When a full test run is allowed
 

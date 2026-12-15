@@ -33,6 +33,8 @@ These points cost the most when missed:
 - The plugin runs in other people's projects. No host project's names, paths or labels in code.
 - The owner approves every change to how the engine builds, reviews, fixes, tests, lands or pushes (the pack's
   `pipelineFiles`). Change those files only where the issue asks for it.
+- `tests reset` protects the tests in `test.cardSpine` and the shared helpers in `test.spineHelpers`. Neither list
+  makes a file a pipeline path.
 - The engine is bash 5.1 and jq, on macOS and Linux. A reading of the host that differs by system (`date -d`,
   `stat -c`, files under /proc) goes through a helper in `conveyor/lib/portable.sh`. The Board is the Python 3
   standard library.

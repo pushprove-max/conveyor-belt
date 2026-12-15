@@ -3441,7 +3441,7 @@ move a file that loads it to Remove, its Remove becomes active again. Under the 
 Spine's files and run time, the files you keep and the files you remove, with their share of all the test files.
 
 **Save plan** writes the plan file in main's checkout on the build machine. The build machine refuses a plan that
-removes a file a kept test file loads, that removes a file the pack names in `test.cardSpine`, `pipelineFiles` or
+removes a file a kept test file loads, that removes a file the pack names in `test.cardSpine`, `test.spineHelpers`, `pipelineFiles` or
 `test.control`, or that names a file twice. Only an admin can save the plan.
 
 **Review and apply** shows what the apply does: the tag `archive/pre-test-reset` on main's head, then a new branch

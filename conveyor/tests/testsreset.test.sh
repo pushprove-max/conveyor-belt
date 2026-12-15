@@ -73,20 +73,20 @@ slow.test.sh  30 s  10 runs, 1 failure, 0 cards in 90 days  last change $d  rele
 
 # Bug it catches: plan wrote a file with fewer than 3 whole-suite runs, or no reason; put more than 12 files in spine,
 # or not the fastest first; left out a helper that a Spine file loads (through a variable path, or through another
-# helper), the pack's test.control, or a never-failed file that pipelineFiles names or a kept file loads (also by a
+# helper), the pack's test.control, or a never-failed file that the pack names or a kept file loads (also by a
 # JavaScript import with no extension, as jsloads() reads it), so `remove` held a file a kept test needs.
 t_testsresetplan() {
   local out i fs='{}' want ss=()
   setup '[]'
   # core/: each core/s<i> a spine candidate, and core/nfc.test.sh never failed but in pipelineFiles.
-  tune '.pipelineFiles = ["core/"] | .test.control = ["ctl.test.sh"]'
+  tune '.pipelineFiles = ["core/"] | .test.control = ["ctl.test.sh"] | .test.spineHelpers = ["shared.test.sh"]'
   for i in $(seq 1 13); do fs=$(jq -c --arg f "core/s$i.test.sh" --argjson s "$((14 - i))" '.[$f] = [$s, [1]]' <<<"$fs"); done
   for i in $(seq 1 12); do ss+=("core/s$i.test.sh"); done
   resetfiles 'core/s13.test.sh=. "$(dirname "$0")/../helpers/h.sh"' 'helpers/h.sh=source "${BASH_SOURCE[0]%/*}/h2.sh"' helpers/h2.sh \
-    "${ss[@]}" 'rt.test.sh=. ./nfl.test.sh' nfl.test.sh nf.test.sh core/nfc.test.sh ctl.test.sh none.test.sh \
+    "${ss[@]}" 'rt.test.sh=. ./nfl.test.sh' nfl.test.sh nf.test.sh shared.test.sh core/nfc.test.sh ctl.test.sh none.test.sh \
     "j.test.mjs=import { h } from './jl.test';" jl.test.mjs
   # Each core/s<i> failed and takes 14 - i s, so s13 is the fastest; rt failed and is over 20 s.
-  fs=$(jq -c '. + {"rt.test.sh": [40, [1]], "nfl.test.sh": [1, []], "nf.test.sh": [1, []], "core/nfc.test.sh": [1, []], "ctl.test.sh": [1, []], "jl.test.mjs": [1, []]}' <<<"$fs")
+  fs=$(jq -c '. + {"shared.test.sh": [1, []], "rt.test.sh": [40, [1]], "nfl.test.sh": [1, []], "nf.test.sh": [1, []], "core/nfc.test.sh": [1, []], "ctl.test.sh": [1, []], "jl.test.mjs": [1, []]}' <<<"$fs")
   resetwhole 2 1 "$fs"
   jq -cn '{time: "2026-11-03T00:00:00Z", how: "hand", sha: "abc", wall: null, files: {"nf.test.sh": {result: "ok", sec: 1}}}' >> "$ST/suiteruns.jsonl"
   out=$(CONVEYOR_NOW=$RESETNOW loop tests reset plan 2>&1) && fail "tests reset plan with 2 whole-suite runs did not refuse: $out"
@@ -95,7 +95,7 @@ t_testsresetplan() {
   resetwhole 8 4 "$fs"
   out=$(CONVEYOR_NOW=$RESETNOW loop tests reset plan 2>&1) || fail "tests reset plan with 10 whole-suite runs failed: $out"
   want=$(jq -cn '{spine: [range(13; 1; -1) | "core/s\(.).test.sh"],
-    keep: ["core/nfc.test.sh", "core/s1.test.sh", "ctl.test.sh", "helpers/h.sh", "helpers/h2.sh", "jl.test.mjs", "nfl.test.sh", "rt.test.sh"],
+    keep: ["core/nfc.test.sh", "core/s1.test.sh", "ctl.test.sh", "helpers/h.sh", "helpers/h2.sh", "jl.test.mjs", "nfl.test.sh", "rt.test.sh", "shared.test.sh"],
     remove: ["nf.test.sh"], undecided: ["a.test.sh", "j.test.mjs", "none.test.sh"]}')
   [ "$(jq -c . "$R/.conveyor/tests-reset.plan.json")" = "$want" ] || fail "the plan file is $(jq -c . "$R/.conveyor/tests-reset.plan.json"), not $want"
 }
@@ -150,8 +150,13 @@ t_testsresetboard() {
   tune '.test.control = ["nf.test.sh"]'
   rm -f "$R/.conveyor/tests-reset.plan.json"
   out=$(loop tests reset save "$plan" 2>&1) && fail "tests reset save of a remove file test.control names did not refuse: $out"
-  grep -qF "nf.test.sh is in remove, and the pack names it in test.cardSpine, pipelineFiles or test.control" <<<"$out" \
+  grep -qF "nf.test.sh is in remove, and the pack names it in test.cardSpine, test.spineHelpers, pipelineFiles or test.control" <<<"$out" \
     && [ ! -e "$R/.conveyor/tests-reset.plan.json" ] || fail "tests reset save of a remove file test.control names: $out"
+  # A manual edit must not put a protected helper back in remove.
+  tune '.test.control = [] | .test.spineHelpers = ["nf.test.sh"]'
+  out=$(loop tests reset save "$plan" 2>&1) && fail "save allowed removal of a Spine helper: $out"
+  grep -qF "nf.test.sh is in remove" <<<"$out" && [ ! -e "$R/.conveyor/tests-reset.plan.json" ] \
+    || fail "save did not protect the Spine helper: $out"
 }
 
 # Bug it catches: replay counted a test file that fails on the unchanged head (tbad would make "fix: p3" caught), put a
@@ -218,7 +223,7 @@ resetrefused() { # <the reason> <apply's options...>
 }
 
 # Bug it catches: apply changed main (its head, its checkout or its pack) or the control record, put the tag anywhere
-# but main's head, left a remove file on the branch, did not write test.cardSpine and its pipelineFiles entry, missed a
+# but main's head, left a remove file on the branch, changed pipelineFiles or missed test.cardSpine, missed a
 # line that names a removed file, gave no count of missed bugs from the replay file, or left out the rules line.
 t_testsresetapply() {
   local out head before ctl
@@ -232,8 +237,7 @@ t_testsresetapply() {
   [ "$(git -C "$R" rev-parse tests-reset^)" = "$head" ] \
     && [ "$(git -C "$R" diff --name-status "$head" tests-reset | tr '\t\n' ' ')" = "M .conveyor/project.json D r1.test.sh D r2.test.sh " ] \
     || fail "the branch tests-reset is not main's head with the remove files gone and the pack changed: $(git -C "$R" diff --name-status "$head" tests-reset)"
-  git -C "$R" show tests-reset:.conveyor/project.json | jq -e '.test.cardSpine == ["core/s1.test.sh"] and .pipelineFiles == ["core/", "core/s1.test.sh"]
-    and .test.spinePipelineFiles == ["core/s1.test.sh"]' > /dev/null || fail "the branch's pack is $(git -C "$R" show tests-reset:.conveyor/project.json | jq -c '{pipelineFiles, test}')"
+  git -C "$R" show tests-reset:.conveyor/project.json | jq -e '.test.cardSpine == ["core/s1.test.sh"] and .pipelineFiles == ["core/"]' > /dev/null || fail "the branch's pack is $(git -C "$R" show tests-reset:.conveyor/project.json | jq -c '{pipelineFiles, test}')"
   [ "$(git -C "$R" rev-parse HEAD)" = "$head" ] && [ "$(cd "$R" && git status --porcelain && cat .conveyor/project.json | cksum)" = "$before" ] \
     && [ "$(cksum < "$ST/control.json")" = "$ctl" ] || fail "tests reset apply changed main or the control record: $(git -C "$R" status --short)"
   # The committed plan names both removed files too: it is no leftover.
@@ -268,6 +272,11 @@ t_testsresetapplyrefuse() {
   # k.test.sh is in the pack's Spine: removing it would leave the Spine naming a file the branch does not have.
   resetplancommit '{"spine": [], "keep": ["core/s1.test.sh"], "remove": ["k.test.sh", "r1.test.sh"], "undecided": ["a.test.sh", "r2.test.sh"]}'
   resetrefused "k.test.sh is in remove, and the pack names it in test.cardSpine" --no-replay
+  # A committed plan can bypass save and remove a helper from the branch.
+  tune '.test.spineHelpers = ["r1.test.sh"]'
+  resetplancommit "$RESETAPPLYPLAN"
+  resetrefused "r1.test.sh is in remove" --no-replay
+  tune 'del(.test.spineHelpers)'
   resetplancommit "$RESETAPPLYPLAN"
   # Bug it catches: the Board's apply made the branch of a plan other than the one it reviewed. The report (and so the
   # review) has the plan that keeps r1.test.sh; main then reverts to the plan that removes it, whose replay still

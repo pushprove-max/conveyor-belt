@@ -561,7 +561,7 @@ Tests:
   fastest first, 12 at most. `keep` holds the other candidates, the `release tier` files, the files of `test.control`,
   and each file that a kept test file loads (a shell `.` or `source` line, an import or require, or a Python import).
   `remove` holds the `never failed` files. `undecided` holds the files with no run or too few runs, which stay. A file
-  that a kept file loads, or that `pipelineFiles` or `test.cardSpine` names, never goes in `remove`. You can change
+  that a kept file loads, or that `pipelineFiles`, `test.spineHelpers` or `test.cardSpine` names, never goes in `remove`. You can change
   the lists in the file. With fewer than 3 runs of the whole suite on record, the command writes nothing and says
   "not enough runs on record to judge the test files".
 - `tests reset report --board` writes the same report, with the test files that load each file, the plan file and
@@ -590,7 +590,7 @@ Tests:
   file committed on main: commit the plan to approve it. With `--plan`, it applies the plan only when the committed
   plan file has that git blob id. The Board's apply gives the id of the plan that it shows. It puts the tag `archive/pre-test-reset` on main's head. Then it makes the
   branch `tests-reset` from main's head. On that branch, the `remove` files are gone, and the pack's
-  `test.cardSpine` holds the `spine` files, each also in `pipelineFiles`. When the pack already sets
+  `test.cardSpine` holds the `spine` files. The command leaves `pipelineFiles` unchanged. When the pack already sets
   `test.cardSpine`, the command keeps that Spine and adds no file to it. The command prints each line of the branch
   that still names a removed file, so that you can correct it on the branch. It lands nothing and does not change
   main or the control rules. Land the branch with `land-branch tests-reset`. Its last line names the rules that the
@@ -601,7 +601,7 @@ Tests:
   - `--plan` names a plan that is not the committed plan file: "the plan committed on main is not the plan
     reviewed".
   - `remove` holds more than 80% of the test files. Give `--large` to go on.
-  - `remove` holds a file that `test.cardSpine`, `pipelineFiles` or `test.control` names.
+  - `remove` holds a file that `test.cardSpine`, `test.spineHelpers`, `pipelineFiles` or `test.control` names.
   - there is no replay file, the plan changed after the replay, or main added, deleted or changed a file other than
     the plan file after the replay: "run tests reset replay first, or give --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test

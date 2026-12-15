@@ -363,7 +363,7 @@ case $1 in
     case $3 in
       save) printf '%s\n' "$4" > "$CONVEYOR_MAIN/.conveyor/tests-reset.plan.json" ;;
       apply) printf '%s\n' 'conveyor: tests reset apply: tagged main'"'"'s head 0123456789ab as archive/pre-test-reset' \
-        'conveyor: tests reset apply: made the branch tests-reset: 2 test file(s) removed, 1 file(s) in test.cardSpine and pipelineFiles' \
+        'conveyor: tests reset apply: made the branch tests-reset: 2 test file(s) removed, 1 file(s) in test.cardSpine' \
         'Lines of the branch that still name a removed file (1): correct each on the branch' 'README.md:3: see t/old.test.mjs' \
         'conveyor: tests reset apply: nothing landed and main is unchanged: land the branch with conveyor.sh land-branch tests-reset' \
         'The two tiers expect the rule Skip the Test step off; this command changed no rule.' ;;
