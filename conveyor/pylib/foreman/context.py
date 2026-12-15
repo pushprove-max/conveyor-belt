@@ -209,6 +209,8 @@ def context_head(terminal=False):
         "that issue's project record) only once the owner has said yes. File an issue about a test file with "
         f"{q} ask <project> testissue <test file> <title> <body> (each ask <project> below starts with that path too), "
         "so the issue starts held where the record is (rules.testissues false: a held card, released by its card ID). "
+        "For a test failure blocking cards on main, start the title with 'Fix tests on main' and describe the failure "
+        "after it. Reserve 'Fix ... on main' for these repairs so they can start when all slots are full. "
         "An order from the owner, or a release's fix card (card --release <version>): ask <project> card <title> "
         "<body>, held.\n"
         f"# Ask the owner only by the picker ({picker}), never by a question in your reply.\n"

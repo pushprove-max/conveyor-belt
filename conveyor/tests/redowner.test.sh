@@ -9,6 +9,45 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A title denylist let a released Foreman Speed up card both open and take the extra slot.
+t_redspeedup() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8
+    . "$HERE/lib/testcardact.sh" || exit 8
+    echo one > b.test && git add b.test && git commit -qm "a test" || exit 8
+    CONVEYOR_FOREMAN=1 testissue b.test "Speed up the test file b.test" body > /dev/null 2>&1 || exit 8
+    id=$(jq -er ".cards[0] | select(.foreman and .held) | .id" "$TACARDS") || exit 8
+    testcardact release "$id" > /dev/null || exit 8
+    live() { echo "{\"c7\":{\"mainWait\":{\"cases\":[\"b.test: two\"]}}}"; }
+    echo "offer: [$(redtests c7)]"
+    extra=$(REDFILES="[\"b.test\"]" TCPROBE=id testpick "[]") || exit 8
+    echo "extra: [$extra]"
+    [[ $(TCPROBE=id testpick "[]") == "c:$id "* ]] && echo ready'
+  [ "$(cat "$T/$CASE/run.out")" = $'offer: []\nextra: []\nready' ] \
+    || fail "Foreman Speed up should wait for a normal slot: $(cat "$T/$CASE/run.out")"
+}
+
+# Requiring the literal Tests page title stranded a released Foreman repair behind the cards waiting for it.
+t_redrepair() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8
+    . "$HERE/lib/testcardact.sh" || exit 8
+    echo one > b.test && git add b.test && git commit -qm "a test" || exit 8
+    for title in "Speed up the test file b.test" "Fix b.test failing on main"; do
+      CONVEYOR_FOREMAN=1 testissue b.test "$title" body > /dev/null 2>&1 || exit 8
+      id=$(jq -er ".cards[-1] | select(.foreman and .held) | .id" "$TACARDS") || exit 8
+      testcardact release "$id" > /dev/null || exit 8
+    done
+    live() { echo "{\"c7\":{\"mainWait\":{\"cases\":[\"b.test: two\"]}}}"; }
+    files=$(redtests c7)
+    [[ $files == "[\"b.test\"]" && $(REDFILES="$files" TCPROBE=id testpick "[]") == "c:$id "* ]] && echo repair'
+  [ "$(cat "$T/$CASE/run.out")" = repair ] || fail "the released main repair did not get the extra slot"
+}
+
 # Bug it catches: a Tests page card the owner asked (the Board's Optimize card, through testissue()) about a.test, after
 # main went red on it, skipped the wait for main in redhere() and took main's failure as its own in redelse(); and once
 # the owner shut the main-red fix card, the Foreman's repair of a.test waited on that very failure, as redtacard() read

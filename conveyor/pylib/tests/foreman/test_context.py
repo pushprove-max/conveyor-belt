@@ -32,6 +32,10 @@ class ManualLine(unittest.TestCase):
         names.start()
         self.addCleanup(names.stop)
 
+    def test_main_repair(self):
+        # Without filing instructions a Foreman can leave the repair waiting for a slot.
+        self.assertIn("start the title with 'Fix tests on main'", context.context_head())
+
     def line(self):
         """The start's one manual line, after the procedures line."""
         lines = context.context_head().splitlines()
