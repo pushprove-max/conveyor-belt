@@ -69,7 +69,15 @@ t_claimapart() {
     echo "{\"pid\":$$,\"paths\":[\"a.txt\",\"b.txt\"],\"held\":true}" > "$CARDS/c7-7.claim"
     cp "$CARDS/fit.patch" "$CARDS/c7-7.cpatch"; w=$(locked claim c8-8 "$CARDS/c8-8" $$) || exit 4; echo "fit: ${w:-none}"
     cp "$CARDS/clash.patch" "$CARDS/c7-7.cpatch"; w=$(locked claim c8-8 "$CARDS/c8-8" $$) || exit 4; echo "shared: $(jq -r .on <<<"$w")"
-    echo "shared calls: $(sort -u "$CARDS/peer.calls" | tr "\n" " ")"'
+    echo "shared calls: $(sort -u "$CARDS/peer.calls" | tr "\n" " ")"
+    # A fix drops the only shared file, but the saved waiter used to trigger ready() again.
+    locked giveway c7-7 "$CARDS/c7-7" fixing || exit 5
+    jq -e ".for == [\"c8-8\"]" "$CARDS/c7-7.claim" >/dev/null || exit 6
+    git -C "$CARDS/c7-7" restore --staged a.txt || exit 7
+    echo fixed > "$CARDS/c7-7/b.txt"; git -C "$CARDS/c7-7" add b.txt || exit 8
+    : > "$CARDS/peer.calls"
+    w=$(locked claim c7-7 "$CARDS/c7-7" $$) || exit 9
+    echo "fixed: ${w:-none} calls: $(cat "$CARDS/peer.calls")"'
   out=$(cat "$T/$CASE/run.out")
   [ "$RC" = 0 ] && grep -qx 'records: failed' <<<"$out" && ! grep -q 'records: wrote' <<<"$out" \
     || fail "a failed read of the card records did not fail c8's claim, or a claim was written (exit $RC): $out"
@@ -81,4 +89,5 @@ t_claimapart() {
     || fail "c8, sharing a.txt with c7 but with a change that fits with c7's (.cpatch), waited: together() did not compare them: $out"
   grep -qx 'shared: c7-7' <<<"$out" && grep -qx 'shared calls: ready readyrows readysince together ' <<<"$out" \
     || fail "c8, sharing a.txt with c7 in a change that clashes with c7's, did not take the full path and wait on c7: $out"
+  grep -qx 'fixed: none calls: ' <<<"$out" || fail "c7 waited or checked a peer after its fix dropped a.txt: $out"
 }

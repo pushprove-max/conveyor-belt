@@ -55,10 +55,6 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
     (([$cl | try fromjson catch null | objects] | first // {}) as $c | ($c.passed == true) as $was | ($was and $c.fit == true) as $f | ([$c.gave // 0 | numbers] | first // 0) as $g
       | ({gave: $g, was: ($was and ($f | not))} | tojson | .[1:-1]), ({gave: $g, passed: $was} + (if $f then {fit: true} else {} end) | tojson | .[1:-1]), ([$c | select(.away == true) | {away, for: (.for // [] | arrays), to: (.to // null), toCard: (.toCard // null), fixing: (.fixing == true)}] | first // ""), ([$c | select(.held != true) | .after | strings | select(test("^[A-Za-z0-9._-]+$"))] | first // ""))') || return 1
   { IFS= read -r mine; IFS= read -r kh; IFS= read -r kn; IFS= read -r away; IFS= read -r af; } <<<"$t"; [ -n "$away" ] || away='{"for": []}'
-  # This runs every turn of a wait (settle()), so it starts no program whose answer is known (#532): a card not away
-  # waits for no card it gave way to (for), and with no other card's live claim nothing below changes what it waits on.
-  [ "$away" = '{"for": []}' ] \
-    || for=$(for o in $(jq -r '.for[]' <<<"$away"); do [ ! -d "$CARDS/$o" ] || ! ready "$CARDS/$o" || printf '%s\n' "$o"; done | jq -Rsc 'split("\n") | map(select(. != ""))')
   # Each other live claim, each with the files of this change it holds (shared), in pylib/claim/state.py (live). Its
   # files on stdin (one argument over 128 KiB fails to start a program). raw: away ones too, for af.
   others=$(printf '%s' "$mine" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state live "$CARDS" "$1") || return 1
@@ -68,6 +64,9 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   # With no live claim that shares a file of this change, the wait below (its $aw and $s) leaves out each claim: no
   # private-index fit (together(), ready()) and no ready read, as they change nothing it waits on (#3203).
   if [ "$others" != '[]' ] && { s=$(jq -r 'any(.[]; .shared != [])' <<<"$others") || return 1; [ "$s" = true ]; }; then
+    # A fix can drop the last file shared with the cards this card gave way to.
+    [ "$away" = '{"for": []}' ] \
+      || for=$(for o in $(jq -r '.for[]' <<<"$away"); do [ ! -d "$CARDS/$o" ] || ! ready "$CARDS/$o" || printf '%s\n' "$o"; done | jq -Rsc 'split("\n") | map(select(. != ""))')
     apart=$(together "$2.cpatch.new" "$others" "$(cardpatch "$2" ':(exclude)*.md')") || return 1
     ready "$2" || notready=1
     # One jq (#595) for the three steps, its first line: the cards whose change applies with this one left out; then,
