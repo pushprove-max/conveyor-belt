@@ -874,7 +874,7 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   # A failed call (its timeout too) judged nothing, but a release made while it ran still gives the pick its new text,
   # and then the queue starts no card in this turn (ovlrel(): OVLN 0), which the log says in place of a pick without
   # the check (bug: it said they are picked without it, self-heals entry hde0b8191d13b).
-  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc") || { OVLN=''; ovlrel "$o" "$bk" '[]'; w='they are picked without it'; [ "$OVLN" != 0 ] || w='the queue starts no card in this turn'
+  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc") || { OVLN='' OVLQ=''; ovlrel "$o" "$bk" '[]'; w='they are picked without it'; [ "$OVLN" != 0 ] || w='the queue starts no card in this turn'
     echo "conveyor: the same-file check of $(jq -rn --argjson q "$q" --argjson c "$qc" '$q | map("#\(.)") + $c | join(", ")') failed ($ans); $w" >&2; return 0; }
   ovlrel "$o" "$bk" "$q"
   [ "$ans" != NONE ] || return 0
