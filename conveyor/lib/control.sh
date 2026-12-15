@@ -1872,8 +1872,7 @@ control() { # [action [arguments]]
     # fix-session: whether a review fix or a test fix resumes the card's warm session (resume) or starts a fresh one
     # (fixSession, session1() in lib/session.sh).
     fix-session) [ $# = 1 ] && [[ $1 =~ ^(resume|fresh)$ ]] || { bad; return; }; f='.fixSession = $v[0]' ;;
-    # build-prompt: whether a card's Claude build session starts with all card rules and tools (full) or the short
-    # rules and the file and shell tools only (lean) (buildPrompt, buildlean() in lib/buildprompt.sh).
+    # build-prompt: all card rules (full) or the short rules (lean) for each builder (buildlean() in lib/buildprompt.sh).
     build-prompt) [ $# = 1 ] && [[ $1 =~ ^(full|lean)$ ]] || { bad; return; }; f='.buildPrompt = $v[0]' ;;
     # tests-from: the test history's start (testsFrom, histstart() in lib/testfiles.sh): a UTC time, 2026-11-21T00:00:00Z,
     # or clear. Nothing is deleted; the readers of the test history count only what is on or after it.

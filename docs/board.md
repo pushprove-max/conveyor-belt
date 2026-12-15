@@ -1670,8 +1670,9 @@ one control, and the value in force is the selected part.
        or a landing ended them).
    - **Card seats**: the rows **Builder**, **Build prompt**, **Fix session**, **Reviewer** and **Judge**, in that
      order. The two rules of the Builder's session are directly under the Builder's row:
-     - **Build prompt** (`control build-prompt`): **Full** or **Lean**. Lean: a build session gets a short system
-       prompt, the short rules and the tools Bash, Read, Edit and Write only. Full: all card rules and tools. The default is Full. A click on the value
+     - **Build prompt** (`control build-prompt`): **Full** gives each builder all card rules. **Lean** gives each
+       builder the short rules. Only Claude Code also gets a short system prompt and just the tools Bash, Read,
+       Edit and Write. The default is Full. A click on the value
        that is not in force sends it. A card keeps the value it started with
        ([The lean build start](cards.md#the-lean-build-start)).
      - **Fix session** (`control fix-session`): **Resume** or **Fresh**. A review fix or a test fix resumes the
