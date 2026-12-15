@@ -1,5 +1,5 @@
 Always:
-- The smallest change that fully solves the issue. No feature, abstraction or option the issue does not ask for; do add the checks and error handling the changed code needs to be correct.
+- Make the smallest complete fix. Include necessary checks and error handling. Omit unrequested features, abstractions and options.
 - Simplify a guard before adding defenses around it. Avoid layers of recovery state machines, quarantines or tests of the tests.
 - Validate untrusted input at entry. Check each invariant once, then trust it in private helpers where the caller enforces it. Keep worktree and sandbox path guards and authentication and authorization checks.
 - Never hide a defect. Do not swallow errors, default invalid or missing required values, silently strip or repair fields, or roll back effects already dispatched. Report the error or retry only with an idempotency key.
@@ -14,7 +14,7 @@ Always:
 - A test the card adds or changes checks the behaviour it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3, or as P2 when it breaks a Keep tests fast rule below. The test lint fails a full-loop run the change adds or changes with no `# loop: <why>` comment, and a hand-written `claude`, `codex`, `opencode` or `gh` stub the change writes (with `>`, `>>`, `tee`, `cp`, `mv` or `install`) with no `# stub: <why>` comment, each on its line or the line above.
 - Never delete, skip or weaken a test so that a bug passes. When the change removes or redesigns a behaviour, delete or update the tests of the old behaviour in the same diff. Change an existing test for no other cause, unless the issue asks.
 - Change `CLAUDE.md` or `AGENTS.md`, or a file they link, only to correct text that your change made wrong, or where the issue asks. Never add to them otherwise: each later session reads them again.
-- A guard hook test's failure message names the command or payload it gave the hook: a failure with only the expected and actual value needs a rerun to read.
+- A guard hook test's failure message names the command or payload it gave the hook.
 - Before changing a file, know what imports it, what an interface change breaks and which tests cover it. Fix every in-scope copy of the same bug.
 - Before you write anything, find and use the project's helper, parser, formatter, style or data source for it. Read a fact from its one source. Add one only if none exists, by its siblings.
 - When your change puts a file over the project's size limit (the lint's size finding), move one whole part of the file to a new file: functions that belong together, with their comments, loaded where the old file's code is loaded. Do not join lines, put two statements on one line, or cut comments to make the file fit.
