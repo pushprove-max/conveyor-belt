@@ -638,7 +638,7 @@ pinskips() { pinends && { [ -z "${prober:-}" ] || ! p_jobruns "$prober"; } && ! 
 # `land-branch` in building, cardsother()), the machine hold's look, the
 # loop's notice that its code is stale (old), and what it says of itself (SAYS, loop.json).
 # The count of the loop's cards, in run()'s own variables (running, runcards, building, others, othercards, idles, inuse, rev, tst):
-# by turncount(), with wake, and again after a turn's picks (turnpickstep()), with no wake.
+# by turncount() with wake, then after each start (turnpicks()) and after the picks (turnpickstep()) without wake.
 cardsbusy() { # [wake: a card that waits for its seat's CLI or for room under the cap is woken first]
   local p c on='' off='' past pidle
   cardsrun

@@ -730,14 +730,12 @@ drypick() { # <open issues file> <state folder>
 # A wake after the turn's issue read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began), whatever the age of that read, checked just before each pick, after stdbkeeps, or after a pick that started none, does not end the turn's picks while its plan has startable cards (issue 2689): the picks after it commit on the turn's plan alone (PLANONLY, pick(), lib/pickplan.sh), and its now pick reads the record's now list again before each pick (NOWCTL, turnpick(): the cards a `control now` added start first). A fresh now list that names an issue the turn's issue read does not list (one filed after it) ends the picks there (wake), as the now pick can start only an issue of that read: the next turn reads the issues again and starts it first. They go on until one starts none; run() then starts the next turn at once, which reads the issues again. A turn with no shared plan (a release run under way) still makes no pick after a wake. Why the picks stopped goes in TURNEND, the turn line's end (turnlog(), lib/turns.sh): full (the cap), api (apifresh), wake (a wake came, and the plan had no more to start), stale (status 2), else turnpick()'s TURNWHY (empty, judged or none).
 # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh, PICKTURN by pick() in lib/pickplan.sh, TURNEND by turnlog() in lib/turns.sh, OVLCARDS by tcready() in lib/testaction.sh
 turnpicks() {
-  local r s k f woke='' PLANONLY='' NOWCTL='' OVLTURN=open OVLN='' OVLCARDS='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
+  local -I building
+  local r s k f inuse woke='' PLANONLY='' NOWCTL='' OVLTURN=open OVLN='' OVLCARDS='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
   turnpicked; r=$?; s=$r
   while [ "$r" = 0 ] || { [ "$r" = 1 ] && [ -z "$woke" ] && [ -n "$PICKTURN" ] && [ "${nudged:-}" != "${ISSUESWOKE:-}" ]; }; do
-    # A card started (mine[$!], turnpick()): the turn's counts each take it, and loop.json says so before the next pick
-    # (turnsay()), so a snapshot between two picks has it in building. Each count is the turn's own plus the cards
-    # started since; turnpickstep() counts them all again after the picks. Running alone is not counted again here
-    # (cardsrun()): a card that ended during the picks would leave loop.json's running below its building.
-    [ "$r" != 0 ] || { building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1)) running=$((running + 1)); runcards+=${mine[$!]%% *}$'\n'; turnsay; }
+    # A card can end during overlap. Recount cards and slots together before the next pick.
+    [ "$r" != 0 ] || { cardsbusy; RUNNING=$inuse; turnsay; }
     f=$(ctl 2>/dev/null) || f=''; k=$(jq -r --argjson d "$CAP0" '.cap // $d' <<<"$f" 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     [ "$building" -lt "$cap" ] || { TURNEND=full; break; }; ! apifresh || { TURNEND=api; break; }
