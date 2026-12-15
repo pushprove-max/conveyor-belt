@@ -163,6 +163,15 @@ t_fixsessionmutwarm() {
   ! grep -qF 'the card prompt' "$STUB/told" && grep -qF 'make your tests catch these mutants' "$STUB/told" \
     || fail "the warm mutation resume after a review fix was sent the whole prompt, not MUTFIX alone: $(cat "$STUB/told" 2>&1)"
 }
+# Bug: a failed builder left its empty bind mount among the card's evidence.
+t_failedtrailer() {
+  setup '[]'
+  fx_wt : b.txt one
+  echo 'exit 17' > "$STUB/build"
+  fx_in 'echo "{}" > "$FXWT.settings"; session1 "$FXWT" brief build builder'
+  [ ! -e "$FXWT.trailers" ] || fail "failed build left a trailer file"
+  [ "$RC" = 1 ] && [ -s "$STUB/sessions" ] || fail "expected the builder to run and fail: $(cat "$T/$CASE/run.out" "$FXWT.err" 2>&1)"
+}
 # Bug it catches: the commit trailer fix (trailergate(), lib/cardtrail.sh) started a cold session with the whole
 # prompt, where the other gate fixes resume the warm build session (WARMRESUME) and tell it the fix's sections alone.
 t_fixsessiontrailer() {
