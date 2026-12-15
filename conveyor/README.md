@@ -1281,9 +1281,9 @@ While a card's tests run, the card shows how many test cases have run. A test co
 prints `TESTRUN cases=<n>` (several lines add up), and marks each case when it ends with an empty file in
 `cases/ok/` or `cases/failed/` of its test log folder (`CONVEYOR_TEST_LOG`). The reporters in `tools/reporters/` do
 this for node:test (`node-test.mjs`), pytest (`conveyor_pytest.py`), Vitest (`vitest.mjs`) and Jest (`jest.cjs`).
-Each prints the count once for each test file (node:test and Jest when the file ends), names each mark by the sha1 of
-`<test file><TAB><case full name>`, writes no mark for a skipped or todo case, and does nothing when
-`CONVEYOR_TEST_LOG` is not set. `conveyor.sh setup` copies the reporter of each runner it finds to
+Each names each mark by the sha1 of `<test file><TAB><case full name>` and writes no mark for a skipped or todo
+case. Without `CONVEYOR_TEST_LOG`, only node:test prints a line, the file's `TESTRUN skip` counts.
+`conveyor.sh setup` copies the reporter of each runner it finds to
 `.conveyor/reporters/` and adds it to the pack's `test.fileCommand`, the command that a card runs its test files with.
 `docs/configuration.md`, Test progress, gives the setting for each runner and tells how to take a reporter out.
 
@@ -1848,6 +1848,12 @@ Conveyor resumes, after it was cut off or after your answer to its question, kee
 Conveyor records the clock seconds and the CPU seconds of each test file it runs, and the Board's Tests page shows
 them. No test file has a CPU budget. On a busy machine (a load of 8 to 90) a file's clock time measures the load, not
 the file. Its CPU seconds (user plus system, of the file's process tree) stay the same however busy the machine is.
+
+For each file, the node:test reporter prints `TESTRUN skip<TAB><file><TAB><skipped><TAB><todo>` once.
+The Board pool reports two zeros for a file it runs on its threads. For a file it runs alone, it passes on
+the reporter's line. The result line stays `-- ok <file>` or `-- FAIL <file>`. In `suiteruns.jsonl`, each
+whole-suite run keeps the two counts as `skipped` and `todo` under `files` for that file. Both are null
+if the runner gave no line. The run omits cached results.
 
 A runner times each test file it runs, from its start to its end, and measures its CPU seconds, and says so in its
 log as the file ends: `TESTRUN sec<TAB><file><TAB><seconds><TAB><CPU seconds>` (the last line of a file counts; a

@@ -902,7 +902,8 @@ setup runs again, it does not add a reporter that `test.fileCommand` already nam
 when the copy in your project is different. `conveyor.sh setup pack-commit` commits the reporters with the pack,
 because a card's worktree has only the files that are committed.
 
-A reporter does nothing outside a test run of Conveyor, so a test run that you start yourself does not change.
+If you run `test.fileCommand` yourself outside Conveyor, the node:test reporter prints one
+`TESTRUN skip` line per file with the counts of skipped and todo cases. The other reporters do nothing.
 A skipped or todo case gets no mark. node:test and Jest give the count of a test file when that
 file ends, and mark each case when it ends. So while a file runs, the number of done cases can be more than the count.
 

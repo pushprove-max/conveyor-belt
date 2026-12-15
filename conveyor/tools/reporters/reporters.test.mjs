@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -54,12 +54,41 @@ test('node:test reporter yields a case count before its file ends', async (t) =>
   async function* source() {
     for (const n of ['a', 'b']) { yield ev('test:start', n); yield ev('test:pass', n); yield ev('test:complete', n); }
     summaryRead = true;
-    yield { type: 'test:summary', data: { file } };
+    yield { type: 'test:summary', data: { file, counts: { skipped: 0, todo: 0 } } };
   }
   for await (const s of reporter(source())) said.push([s, summaryRead]);
   assert.deepEqual(said[0], ['TESTRUN cases=1\n', false], `no count came before the file's end: ${JSON.stringify(said)}`);
+  assert.deepEqual(said.pop(), ['TESTRUN skip\ta.test.mjs\t0\t0\n', true]);
   const sum = said.map(([s]) => Number(/^TESTRUN cases=(\d+)$/m.exec(s)[1])).reduce((n, x) => n + x, 0);
   assert.equal(sum, 2, `the count lines do not add up to the file's 2 cases: ${JSON.stringify(said)}`);
+});
+
+// Only the real pool shows if runAlone drops the reporter's counts or adds a second line of zeros.
+test('Board pool reports zero once for pooled cases and preserves partial skips for files run alone', (t) => {
+  const d = tmp(t);
+  const board = path.resolve(HERE, '../../../.claude/scripts/__tests__');
+  fs.writeFileSync(path.join(d, 'pool.test.mjs'), `import { cases } from ${JSON.stringify(path.join(board, 'dashboard-view.helpers.mjs'))};
+const test = cases(import.meta.url);
+test('passes', () => {});
+`);
+  fs.writeFileSync(path.join(d, 'alone.test.mjs'), `import test from 'node:test';
+test('first', () => {});
+test('second', () => {});
+test.skip('later', () => {});
+test.todo('planned');
+`);
+  const env = { ...process.env, CONVEYOR_WORKER_THREADS: '1',
+    NODE_OPTIONS: `--test-reporter="${HERE}/node-test.mjs" --test-reporter-destination=stdout` };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.CONVEYOR_TEST_LOG;
+  const r = spawnSync(process.execPath, [path.join(board, 'run-board-pool.mjs')], {
+    cwd: d, env, input: 'pool.test.mjs\nalone.test.mjs\n', encoding: 'utf8', timeout: 60000,
+  });
+  assert.equal(r.status, 0, r.stderr || r.error?.message);
+  assert.deepEqual(r.stdout.split('\n').filter((s) => /^(TESTRUN skip|-- )/.test(s)), [
+    'TESTRUN skip\tpool.test.mjs\t0\t0', '-- ok pool.test.mjs',
+    'TESTRUN skip\talone.test.mjs\t1\t1', '-- ok alone.test.mjs',
+  ], r.stdout + r.stderr);
 });
 
 // Bug it catches: the node:test pool worker never made its CONVEYOR_TEST_RED mark, so with the rule Stop a card's
