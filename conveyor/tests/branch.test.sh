@@ -322,14 +322,17 @@ t_branchfreshlabel() {
 
 # Bug it catches: branchjoin() of a card with a kept patch asked branchissue() for the tip's area too (branchrange(): a
 # squash merge of the tip into main and a diff), then threw that label away for the patch's. With a patch, no area
-# lookup of the tip is made: branchrange() is called no time, and the entry still carries the patch's area.
+# lookup of the tip is needed, even on a second retry when branchback() refreshes the existing entry's body.
 t_branchjoinnoarea() {
   local tip
   branchsetup; lane dep lib/x.sh x; tip=$(git -C "$R" rev-parse dep)
   tune '.labels.areaPaths = {paths: {"lib/": "area:engine"}, other: "area:plugin"}'
   fx_in 'mkdir -p "$ST/kp" && git diff main dep > "$ST/kp/c1-0.patch" || exit 3
     eval "orig_$(declare -f branchrange)"; branchrange() { echo "$1" >> "$T/$CASE/ranges"; orig_branchrange "$@"; }
-    branchback c1-0 "$(line c1-0 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\",\"tip\":\"'"$tip"'\"}"; line c1-0 0 blocked fail "{\"reason\": \"x\", \"kept\": \"kp\"}")" \
+    lines=$(line c1-0 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\",\"tip\":\"'"$tip"'\"}"; line c1-0 0 blocked fail "{\"reason\": \"x\", \"kept\": \"kp\"}")
+    branchback c1-0 "$lines" \
+      && jq -e ".cards[0].labels == [\"area:engine\"]" "$TACARDS" >/dev/null \
+      && branchback c1-0 "$lines" "" 1 \
       && jq -c ".cards[0].labels" "$TACARDS"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["area:engine"]' ] && [ ! -e "$T/$CASE/ranges" ] \
     || fail "branchback c1-0 with a kept patch of lib/x.sh gave the labels (want [\"area:engine\"]; exit $RC) $(cat "$T/$CASE/run.out"), or looked up the tip's area (branchrange of: $(cat "$T/$CASE/ranges" 2>/dev/null))"

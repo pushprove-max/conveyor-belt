@@ -248,7 +248,7 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
     if [ -z "$made" ]; then
       branchentry "$1" "$br" || return 0
       tip=$(branchkepttip "$1" "$2" "$tip") || return 1
-      bi=$(branchissue "$br" "$tip") \
+      bi=$(branchissue "$br" "$tip" 1) \
         || { echo "conveyor: the commit messages of branch $br could not be read for the entry of card $1; nothing changed" >&2; return 1; }
       branchrebody "$1" "$br" "$bi"; return
     fi
