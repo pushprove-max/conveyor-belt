@@ -1376,15 +1376,18 @@ the pack of your main checkout, not from the card's change.
 
 Git matches the pathspecs. A `*` also matches a `/`, and `:(exclude)<pathspec>` leaves files out.
 
-Which files a command gets:
+Conveyor runs the commands from the pack on main. It compares the pack at the base of the change with the pack
+in the changed tree to decide which files each command gets.
 
 - A command with `{files}` gets the changed files that `files` matches. A renamed file has its new path. A deleted
   file is never given.
-- When a file that `triggers` matches changes, the command gets every file of the tree that `files` matches. When the
-  `lint` field changes, every command does. A deleted or renamed source file does not do this.
+- A new or changed command gets every file in the tree that `files` matches. The same applies when a file that
+  its `triggers` match changes. Moving a command in the list or changing only `lint.policy` does not widen the check.
+- Every command gets all its matches when a setting in `lint` outside `commands` and `policy` changes, or when
+  Conveyor cannot read `lint` from the base or the changed tree.
 - When no file is left, the command is not called, and its result is `no files`.
-- A command without `{files}` runs when a changed file, also a deleted one, matches `files` or `triggers`, or when the
-  `lint` field changes. It is not called when no file of the tree matches `files`, and its result is `no files`.
+- A command without `{files}` runs when a changed file, also a deleted one, matches `files` or when the rules above
+  call for all its matches. If no file in the tree matches `files`, the result is `no files`.
 
 The tree is the worktree as `git add -A` would stage it: a file that is not tracked yet and not ignored is a file of
 the tree.
