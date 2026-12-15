@@ -390,18 +390,8 @@ lib/state/*  rules/state.md" ] || fail "tests spine core with two pipelineFiles,
 
 # A helper loaded through another Spine helper can be lost at reset unless the pack protects it.
 t_spinehelpers() {
-  local top=$SRC/.. protected f h reach off='' n=0 from=()
-  protected=$(jq -r '(.test.cardSpine + .test.spineHelpers)[]' "$top/.conveyor/project.json") \
-    && for f in $(jq -r '.test.cardSpine[]' "$top/.conveyor/project.json"); do from+=(--from "$f"); done \
-    && [ ${#from[@]} -gt 0 ] || fail "the Spine lists could not be read from this checkout's pack"
-  reach=$(bash "$SRC/tools/closure.sh" "${from[@]}" "$top" 2>&1) || fail "closure.sh --from the Spine failed: $reach"
-  while IFS= read -r h; do
-    n=$((n + 1))
-    grep -Fxq -- "$h" <<<"$protected" || off+=" $h"
-  done < <(grep -E '(^|/)(tests|__tests__)/' <<<"$reach" | grep -v '\.test\.')
-  # A walk that found no helper at all (the reader no longer following the files' loads) would pass with nothing checked.
-  [ "$n" -gt 0 ] || fail "no helper of the Spine files was found in: $reach"
-  [ -z "$off" ] || fail "a helper of a Spine file is missing from test.spineHelpers:$off"
+  local out
+  out=$(bash "$SRC/tools/closure.sh" --check-spine 2>&1) || fail "closure.sh --check-spine failed: $out"
 }
 
 # A helper finding must get its own follow-up while only the engine finding goes to PIPEHEAL.
