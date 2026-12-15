@@ -166,7 +166,7 @@ board_open() {
         exec </dev/null >"$log" 2>&1
         cd "${1:-.}" || exit 1
         if [ -n "${CONVEYOR_BOARD_START_CMD:-}" ]; then bash -c "$CONVEYOR_BOARD_START_CMD"
-        else "$BASH" "$here/../../../conveyor/conveyor.sh" board; fi || exit 1
+        else "$BASH" "$here/../../conveyor.sh" board; fi || exit 1
         for _ in {1..60}; do
           [ "$(board_page_ 2>/dev/null)" != board ] || { "$opener" "$url" >/dev/null 2>&1; exit 0; }
           sleep 1 # sleep: the started Board's server takes a moment to listen

@@ -9,13 +9,13 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CONVEYOR_HOOK_FIRE_LOG=/dev/null XDG_DATA_HOME=$T/data TMPDIR=$T/tmp
 # The prefix approval is the owner's: a card session gets none, so the cases are run as the owner's session.
 unset CONVEYOR_CARD
-mkdir -p "$T/tmp" "$T/hooks" "$T/scripts"
+mkdir -p "$T/tmp" "$T/conveyor/guards" "$T/.claude/scripts"
 # The hook as installed, beside a picker log that approves the packages "requests" and "@types/node" (approval.sh is
 # the hook's only reader of the owner's picker answers).
-ln -s "$SRC/.claude/hooks/dependency-addition-guard.sh" "$T/hooks/dependency-addition-guard.sh"
-ln -s "$SRC/.claude/hooks/lib" "$T/hooks/lib"
-printf '%s\n' '[ "$1" = "Dep requests" ] || [ "$1" = "Dep @types/node" ]' > "$T/scripts/approval.sh"
-HOOK=$T/hooks/dependency-addition-guard.sh
+ln -s "$SRC/conveyor/guards/dependency-addition-guard.sh" "$T/conveyor/guards/dependency-addition-guard.sh"
+ln -s "$SRC/conveyor/guards/lib" "$T/conveyor/guards/lib"
+printf '%s\n' '[ "$1" = "Dep requests" ] || [ "$1" = "Dep @types/node" ]' > "$T/.claude/scripts/approval.sh"
+HOOK=$T/conveyor/guards/dependency-addition-guard.sh
 PASS=0 FAIL=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the command the hook was given
 check() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "ok   $1"; else FAIL=$((FAIL+1)); echo "FAIL $1 (expected $2, got $3)$(said)"; fi }

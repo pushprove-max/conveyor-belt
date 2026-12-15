@@ -23,4 +23,13 @@ if [ "$rc" = 1 ] && [ "$out" = 'real.sh:2: pipefail-exit: an early exit kills th
   echo "ok 2 - real set -o pipefail: the head pipe is a finding"
 else bad=1; echo "not ok 2 - real set -o pipefail: the head pipe is a finding"
   echo "# lint-traps.sh real.sh (set -o pipefail, a head pipe): want the pipefail-exit finding on line 2, got exit $rc: $out"; fi
+mkdir -p "$T/conveyor/guards/lib"
+printf '%s\n' 'stat -c %Y file' > "$T/conveyor/guards/lib/search.sh"
+out=$(cd "$T" && bash "$HERE/lint-traps.sh" conveyor/guards/lib/search.sh 2>&1); rc=$?
+if [[ $rc == 1 && $out == 'conveyor/guards/lib/search.sh:1: raw-gnu-stat-date:'* ]]; then
+  echo "ok 3 - GNU stat in a shared guard fails portability lint"
+else
+  bad=1
+  echo "not ok 3 - stat -c %Y file in a shared guard got exit $rc: $out"
+fi
 exit "$bad"

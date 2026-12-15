@@ -46,7 +46,7 @@
 #   `auto reserved` in both. The Foreman's Stop hook runs it (foreman/stop.sh state) at the end of each turn.
 #   Fails, each host not reached named on stderr (hostrulings), when the items were not sent to a host or the profile
 #   cannot be read; a host not reached is sent them again at the next run, as its last send still carries the old items.
-# The owner's way of deciding is read from the project's ruling log (.claude/hooks/lib/rulings.sh rulings_log: every
+# The owner's way of deciding is read from the project's ruling log (conveyor/guards/lib/rulings.sh rulings_log: every
 # picker answer the owner gave, with whether it was the recommended option), never written here.
 # Test seams: CONVEYOR_LEDGER (decision.sh's), CONVEYOR_RULING_LOG (the ruling log).
 . "$HERE/lib/prompts.sh" || exit 1
@@ -373,12 +373,12 @@ EOF
       [ -n "${def//[[:space:]]/}" ] && [ "$def" != none ] || { hold "$id" "$q" "no recommended option"; continue; }
       # The owner's latest ruling on the same question: its id and whether it gave the recommended option ("true" or
       # "false"; empty when there is none). Only the latest counts: an earlier answer the owner later changed is not theirs.
-      # The ruling log keeps the label as picked, "(Recommended)" and all (recmark, .claude/hooks/lib/decision-id.jq);
+      # The ruling log keeps the label as picked, "(Recommended)" and all (recmark, conveyor/guards/lib/decision-id.jq);
       # the ledger's default has it cut off.
       # The rulings are this machine's ruling log and those the Foreman's machine sent (rulings); the latest by its time.
       rid='' same=''
       if [ "${#RLS[@]}" != 0 ]; then
-        IFS=$'\x1f' read -r rid same <<<"$(jq -nRr -L "$HERE/../.claude/hooks/lib" --arg q "$q" --arg d "$def" 'include "decision-id"; def flat: ascii_downcase | [scan("[a-z0-9]+")] | join(" ");
+        IFS=$'\x1f' read -r rid same <<<"$(jq -nRr -L "$HERE/guards/lib" --arg q "$q" --arg d "$def" 'include "decision-id"; def flat: ascii_downcase | [scan("[a-z0-9]+")] | join(" ");
           [inputs | fromjson? | objects | select(.source == "ask" and .void != true and ((.question // "") | flat) == ($q | flat))]
           | sort_by(.utc // "" | tostring) | last
           | select(. != null) | [(.id // "" | tostring), (((.answer // "") | sub(recmark; "") | flat) == ($d | flat) | tostring)]

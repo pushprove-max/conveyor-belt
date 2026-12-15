@@ -7,7 +7,7 @@
 # and the file is kept for the session to read by line range or search: in CONVEYOR_BRIEFS, the card's own folder
 # that goes with the card (conveyor/lib/session.sh builder()), when it is set, so none is left in TMPDIR (6,402 were
 # in /tmp, #1238); else where it is. A long result stays in every later turn of the
-# session (issue #543). The command guard (.claude/hooks/bash-guardrails.sh) runs a card session's non-test call with
+# session (issue #543). The command guard (conveyor/guards/bash-guardrails.sh) runs a card session's non-test call with
 # its output in the file, then this.
 [ $# = 2 ] && [ -f "$1" ] && [[ $2 =~ ^[0-9]+$ ]] || { echo "usage: outbrief.sh <output file> <exit code>" >&2; exit 2; }
 out=$1 rc=$2

@@ -37,7 +37,7 @@ bad=$(grep -n -I -E "$pat" "${files[@]}" 2>/dev/null | grep -Ev \
 # is taken out first, as bash takes it out before it runs that text (`\$'shots'` runs `shots`).
 ansi=$([ ${#tests[@]} = 0 ] || awk '/\$["'\'']/ { print FILENAME ":" FNR ":" $0 }' "${tests[@]}" 2>/dev/null)
 if [ -n "$ansi" ]; then
-  . .claude/hooks/lib/shell-words.sh || exit 1
+  . conveyor/guards/lib/shell-words.sh || exit 1
   while IFS= read -r line; do
     text=${line#*:*:}
     while [ -n "$text" ]; do

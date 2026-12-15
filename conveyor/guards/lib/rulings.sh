@@ -7,7 +7,7 @@
 # file's rulingPrefix (default r): <prefix>-<YYYYMMDD>-<HHMMSS>-<question number, or p for a typed message>-<6 random hex>.
 
 # The log's path; fails when the Foreman's folder cannot be named.
-rulings_log() { ( . "${BASH_SOURCE[0]%/*}/../../../conveyor/foreman/lib.sh" && [ -n "$FD" ] && printf '%s/rulings.jsonl\n' "$FD" ) 2>/dev/null; }
+rulings_log() { ( . "${BASH_SOURCE[0]%/*}/../../foreman/lib.sh" && [ -n "$FD" ] && printf '%s/rulings.jsonl\n' "$FD" ) 2>/dev/null; }
 
 # The id prefix; fails when the host file names one that is not letters and digits.
 rulings_prefix() {

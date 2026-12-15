@@ -264,12 +264,12 @@ shotstrusted() { # <page file> <worktree>
 # The Board folders a project with no Board of its own installs its page from (dashboard.sh), one a line: the one of
 # the plugin that the Board's user service runs, which may be another plugin version than this engine's (the
 # dashboard.sh of this machine's service file: the Mac's launchd agent, else the systemd unit, read by board_service_
-# in .claude/hooks/lib/board-open.sh, the reader board_dir_ uses), then the one beside this engine. A service file that
+# in conveyor/guards/lib/board-open.sh, the reader board_dir_ uses), then the one beside this engine. A service file that
 # is missing, names no dashboard.sh or names more than one line adds no line, and the other OS's service file is not
 # read.
 shotsboards() {
   local s
-  s=$(bash -c '. "$1" && board_service_' shots "${BASH_SOURCE[0]%/*}/../../.claude/hooks/lib/board-open.sh" 2>/dev/null) || s=''
+  s=$(bash -c '. "$1" && board_service_' shots "${BASH_SOURCE[0]%/*}/../guards/lib/board-open.sh" 2>/dev/null) || s=''
   [[ $s != /*/dashboard.sh ]] || printf '%s\n' "${s%/*/*}/dashboard"
   [ -z "${HERE:-}" ] || printf '%s\n' "$HERE/../.claude/dashboard"
 }

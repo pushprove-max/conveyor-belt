@@ -496,7 +496,7 @@ t_packfullreapended() {
 t_packnobrowser() {
   local out s=shots
   setup '[]'
-  packcopy .conveyor/no-browser-tests.sh .claude/hooks/lib/shell-words.sh
+  packcopy .conveyor/no-browser-tests.sh conveyor/guards/lib/shell-words.sh
   # Staged: the fixture's .gitignore leaves conveyor/ out, and the guard reads the files git lists.
   mkdir -p "$R/conveyor/tests" && printf '%s\n' "out=\"\$(printf %s \"'\"; bash conveyor/conveyor.sh \$'$s' a b)\"" > "$R/conveyor/tests/x.test.sh" \
     && git -C "$R" add -f conveyor/tests/x.test.sh || fail "the test file could not be made"
@@ -590,7 +590,7 @@ t_packpoolother() {
 t_packnobrowserbq() {
   local out s=shots
   setup '[]'
-  packcopy .conveyor/no-browser-tests.sh .claude/hooks/lib/shell-words.sh
+  packcopy .conveyor/no-browser-tests.sh conveyor/guards/lib/shell-words.sh
   mkdir -p "$R/conveyor/tests" && printf '%s\n' "out=\"\`bash conveyor/conveyor.sh \\\$'$s' a b\`\"" > "$R/conveyor/tests/x.test.sh" \
     && git -C "$R" add -f conveyor/tests/x.test.sh || fail "the test file could not be made"
   out=$(cd "$R" && bash .conveyor/no-browser-tests.sh 2>&1) && fail "the guard passed the line $(cat "$R/conveyor/tests/x.test.sh"): $out"

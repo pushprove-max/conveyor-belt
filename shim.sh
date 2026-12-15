@@ -23,7 +23,7 @@ set -uo pipefail
 # nothing (below).
 here=.; [[ ${BASH_SOURCE[0]} != */* ]] || here=${BASH_SOURCE[0]%/*}
 . "$here/conveyor/lib/nofsmonitor.sh" 2>/dev/null && nofsmonitor
-top=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
+top=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}}
 # waitercheck: the hook `waiter.sh --check` (each tool call and prompt of every session runs it) ends here, before the
 # shim reads the pack or runs the engine, when it has nothing to do; else it returns and the hook goes on. The session
 # is the input's session_id, read only as its first key in its first 256 bytes (a tool's output in the rest can be
@@ -216,6 +216,10 @@ if [ -n "$look" ] && [ ! -e "$dir" ]; then
   was=$commit; commit=$(engine)
   [[ $commit =~ ^[0-9a-f]{40}$ ]] && dir=${dir%/*}/$commit && [ -f "$dir/$1" ] \
     && echo "conveyor: the project's Conveyor commit $was was not installed; the plugin's $(jq -r .plugin.follow "$pack") was taken again, and this runs on $commit" >&2
+fi
+# Pins from before the guard move have the same hooks under .claude/hooks.
+if [ -n "${CONVEYOR_HOOK:-}" ] && [[ $1 == conveyor/guards/*.sh ]] && [ ! -f "$dir/$1" ]; then
+  set -- ".claude/hooks/${1#conveyor/guards/}" "${@:2}"
 fi
 # An installed commit (its conveyor/conveyor.sh is there) with no such path is older than this plugin copy, which names
 # a hook or skill the commit has not got: that commit runs no such guard, and every guard it has still runs, so a hook

@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.d
 FOREMAN = os.path.join(ROOT, "conveyor/foreman")
 # The bash files outside conveyor/foreman/ that source lib.sh. A file that no longer names foreman/lib.sh fails
 # test_sources, so a stale entry never counts calls that no longer run.
-SOURCERS = ("conveyor/commands/auto.sh", "conveyor/lib/standing.sh", ".claude/hooks/lib/rulings.sh", "hooks/units-fetch.sh")
+SOURCERS = ("conveyor/commands/auto.sh", "conveyor/lib/standing.sh", "conveyor/guards/lib/rulings.sh", "hooks/units-fetch.sh")
 DEF = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{(.*)$")
 # A word in a command's place: after the start of a line, a ; & | ( { ! or `, a $( or a then, do, else, if, while,
 # until, trap or exec, and after any VAR=value before it; and before the end of the line, a blank, ; & | ) ` or a

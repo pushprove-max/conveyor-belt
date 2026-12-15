@@ -438,7 +438,7 @@ branchdrop() { # <entry id>
 # url.<it>.insteadOf and pushInsteadOf the empty prefix), and a rewrite longer than the empty prefix still wins, so it
 # also sets push.gpgSign to a value that is no setting (LANESIGN): git push and send-pack read it before their options,
 # --no-signed included, and stop. A command's -c or GIT_CONFIG_* outranks any config
-# file: the plugin's git guard (.claude/hooks/git-safety.sh, before every Bash call of a session) refuses any push in
+# file: the plugin's git guard (conveyor/guards/git-safety.sh, before every Bash call of a session) refuses any push in
 # the lane.
 # A fetch in the lane is refused too; main's checkout fetches for it (reset does).
 LANEBR=fast-lane

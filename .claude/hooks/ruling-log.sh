@@ -17,8 +17,8 @@
 set -uo pipefail
 INPUT=$(cat)
 MODE=${1:-}
-. "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
-. "${BASH_SOURCE[0]%/*}/lib/rulings.sh"
+. "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
+. "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib/rulings.sh"
 
 EVENT=$(printf '%s' "$INPUT" | jq -r '.hook_event_name // empty' 2>/dev/null)
 case "$EVENT" in UserPromptSubmit|PostToolUse) ;; *) exit 0 ;; esac
@@ -78,7 +78,7 @@ answer_decisions() {
   local row id dlog err
   [ -n "$OPEN_ROWS" ] || return 0
   dlog="$(dirname "$LOG")/ask-records-decision.log"
-  printf '%s' "$INPUT" | jq -c -L "${BASH_SOURCE[0]%/*}/lib" --argjson open "$OPEN_ROWS" "$@" 2>/dev/null |
+  printf '%s' "$INPUT" | jq -c -L "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib" --argjson open "$OPEN_ROWS" "$@" 2>/dev/null |
   while IFS= read -r row; do
     id=$(jq -r '.[0]' <<<"$row")
     if [ "$(jq -r '.[2]' <<<"$row")" != true ]; then

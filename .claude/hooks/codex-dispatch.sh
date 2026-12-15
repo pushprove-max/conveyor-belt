@@ -87,7 +87,7 @@ trace() { # step, [timestamp]
 }
 
 INPUT=$(cat)
-. "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
+. "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
 
 # The three tools this script itself needs. jq reads every payload, python3
 # parses the trust table and the patch, git resolves the checkout: without any

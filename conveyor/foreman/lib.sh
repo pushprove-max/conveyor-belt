@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Foreman mode's shared reading (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b). Sourced, never run.
 # It holds only what a bash file still calls: the hooks that stay bash (waiter.sh, hooks/units-fetch.sh,
-# .claude/hooks/lib/rulings.sh), the watcher's wait between two polls (pollwait.sh) and the engine files that source it
+# conveyor/guards/lib/rulings.sh), the watcher's wait between two polls (pollwait.sh) and the engine files that source it
 # (commands/auto.sh, lib/standing.sh). Every other part of the Foreman is Python, in pylib/foreman/ (common.py, common_wake.py,
 # common_claim.py and common_filing.py hold the twins of the functions that were here); pylib/tests/foreman/
 # test_lib_callers.py fails on a function here that no bash file calls.

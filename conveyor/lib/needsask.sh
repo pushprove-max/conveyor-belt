@@ -155,7 +155,7 @@ needsask() {
 # needsYou.asks, lib/snapshot.sh). With card ids (a `run`'s, runasks()), only those cards' decisions are put and read.
 #   - Each asking (the card and the time of its decision line) gets one decision, id `ask-<card>`, once: the card's
 #     question, its options in order, and as its recommended option the one the session marked "(Recommended)" at its
-#     end, as AskUserQuestion's picker marks one (recindex and unmarked, .claude/hooks/lib/decision-id.jq), the
+#     end, as AskUserQuestion's picker marks one (recindex and unmarked, conveyor/guards/lib/decision-id.jq), the
 #     marker cut from the options; with no marked option, "none", so auto decide leaves it to the owner. Each option
 #     goes to the ledger as "<its number>. <its text>", each character the ledger refuses (a tab, a line break) made a
 #     space, whole (askread()'s ASKOMAX leaves room for the number under the ledger's limit): so every question
@@ -193,7 +193,7 @@ askcards() {
       --options "$(jq -c .options <<<"$a")" --reask "card $c asked at $t" 2>&1 >/dev/null) \
       && echo "conveyor: card $c asks the owner a decision: put to the owner as decision ask-$c" >&2 \
       || echo "conveyor: decision ask-$c could not be put to the owner: ${e//$'\n'/ }" >&2
-  done < <(jq -cs -L "$HERE/../.claude/hooks/lib" --argjson m "$ASKOMAX" 'include "decision-id";
+  done < <(jq -cs -L "$HERE/guards/lib" --argjson m "$ASKOMAX" 'include "decision-id";
     group_by(.card)[] | last | select(.step == "decision" and (.decision | type) == "object" and (.decision.options | type) == "array" and all(.decision.options[]; type == "string"))
     | (.decision.options | recindex) as $r
     | (.decision.options | unmarked | to_entries | map(.value |= gsub("[\\p{C}\\p{Z}]"; " "))) as $e

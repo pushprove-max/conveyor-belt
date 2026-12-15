@@ -99,10 +99,10 @@ const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
 // that the engine beside the Board's files (`conveyor.sh state-dir`) gives for the Board's primary checkout: the job's
 // CONVEYOR_MAIN, else the git common dir of the Board's scripts folder. Not this session's checkout: a Board run from
 // the plugin's checkout keeps its feed in that checkout's state folder. Prints the folder; exits 4 when it cannot be named.
-// Keep in step with dashboard.sh's PP_MAIN, OUT and install. board_dir_ in .claude/hooks/lib/board-open.sh and
+// Keep in step with dashboard.sh's PP_MAIN, OUT and install. board_dir_ in conveyor/guards/lib/board-open.sh and
 // feed_dir in desktop/units-mcp/server.py run this script, taken from this file: keep its first and last lines.
 // With the argument service it prints the job's script (its dashboard.sh) in place of the folder, exit 4 with none:
-// board_service_ in .claude/hooks/lib/board-open.sh, for shotsboards in conveyor/commands/shots.sh.
+// board_service_ in conveyor/guards/lib/board-open.sh, for shotsboards in conveyor/commands/shots.sh.
 const FEED_DIR = String.raw`
 unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME
 keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'
@@ -126,7 +126,7 @@ fi
 d=$(CONVEYOR_MAIN=$m bash "$(dirname "$(dirname "$h")")/conveyor/conveyor.sh" state-dir 2>/dev/null) && [ -n "$d" ] || exit 4
 printf '%s/dashboard\n' "$d"
 `
-// The Board's address that this machine's browser opens, from board_url in .claude/hooks/lib/board-open.sh, the one
+// The Board's address that this machine's browser opens, from board_url in conveyor/guards/lib/board-open.sh, the one
 // place that builds it (the session's port, else the Board's default port). Named once a begin, as the session's
 // environment does not change; a run that fails, or prints anything but one such address, leaves it '' and the next
 // poll asks again.
@@ -134,7 +134,7 @@ const BOARD_URL = String.raw`. "$1" && board_url`
 let boardUrl = ''
 const nameBoardUrl = async ($: EngineInterface, cwd: string) => {
   if (boardUrl) return boardUrl
-  const r = await $.process.run(['bash', '-c', BOARD_URL, 'board-url', `${$.plugin.root}/.claude/hooks/lib/board-open.sh`], { cwd, timeoutMs: 5000 }).catch(() => undefined)
+  const r = await $.process.run(['bash', '-c', BOARD_URL, 'board-url', `${$.plugin.root}/conveyor/guards/lib/board-open.sh`], { cwd, timeoutMs: 5000 }).catch(() => undefined)
   const u = r && r.exitCode === 0 ? r.stdout.trim() : ''
   boardUrl = /^https:\/\/localhost:[0-9]+\/$/.test(u) ? u : ''
   return boardUrl

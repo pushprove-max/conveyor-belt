@@ -6,7 +6,7 @@
 # short output (BRIEFLINES and BRIEFBYTES, below) it prints whole, with the log's path. It exits with
 # the command's exit code. A big test log printed whole stays in every later turn of the session (issue #540), so the
 # session reads the brief and then only the lines of the log it needs. The command guard
-# (.claude/hooks/bash-guardrails.sh) runs a card session's test command through it when the session did not.
+# (conveyor/guards/bash-guardrails.sh) runs a card session's test command through it when the session did not.
 # testbrief.sh --from <file> --rc <code>: the same brief of output already run into <file> with exit code <code>; the
 # file becomes the log, under its own name, so <file> is gone. The guard's rewritten call uses this form, so its text
 # has no `sh -c` script and no `rm`: Claude Code refuses a `sh -c` script that runs rm (issue #967).

@@ -5,7 +5,8 @@
 # workspace-write run's folders; it read the copy's paths from the session folder, not the call's tool_input.workdir;
 # and it refused a copy into a further folder the run may write ($TMPDIR, as /tmp, or a writable_roots folder).
 set -u
-HOOK=$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh
+SRC=$(cd "$(dirname "$0")/../../.." && pwd)
+HOOK=$SRC/conveyor/guards/bash-guardrails.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 EV=.claude/plans/x-evidence
 mkdir -p "$T/p/.conveyor" "$T/p/conveyor" "$T/p/$EV" "$T/state" "$T/home/.codex/sessions" "$T/scratch" "$T/tmp"
@@ -65,7 +66,7 @@ dispatch() {
   jq -cn --argjson p "$1" '{type: "turn_context", payload: {sandbox_policy: $p, approval_policy: "never"}}' > "$T/home/.codex/sessions/r.jsonl"
   jq -cn --arg c "${3:-cp b.jpg $EV/}" --arg d "$RP" --arg r "$T/home/.codex/sessions/r.jsonl" --arg s "s$N" \
     '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c}, cwd: $d, transcript_path: $r, session_id: $s}' | said_tee \
-    | (cd "$T" && env -u CODEX_HOME HOME="$T/home" TMPDIR="$T/tmp" XDG_CACHE_HOME="$T/cache" CONVEYOR_CODEX_SANDBOX=danger-full-access CONVEYOR_CODEX_ROOTS=/ CONVEYOR_DEADLINE='' CONVEYOR_CARD=c1 CONVEYOR_GUARD_STATE="$T/state" bash "${HOOK%/*}/codex-dispatch.sh") > "$T/out" 2> "$T/err" || rc=$?
+    | (cd "$T" && env -u CODEX_HOME HOME="$T/home" TMPDIR="$T/tmp" XDG_CACHE_HOME="$T/cache" CONVEYOR_CODEX_SANDBOX=danger-full-access CONVEYOR_CODEX_ROOTS=/ CONVEYOR_DEADLINE='' CONVEYOR_CARD=c1 CONVEYOR_GUARD_STATE="$T/state" bash "$SRC/.claude/hooks/codex-dispatch.sh") > "$T/out" 2> "$T/err" || rc=$?
   if [ "$rc" = 2 ] && grep -qF "$2" "$T/err"; then echo "ok   dispatch with a $1 record: ${3:-cp b.jpg $EV/}"
   else echo "FAIL dispatch with a $1 record: ${3:-cp b.jpg $EV/} (exit $rc, wanted 2 and '$2')$(said)"; sed 's/^/     /' "$T/err"; FAIL=1; fi
 }

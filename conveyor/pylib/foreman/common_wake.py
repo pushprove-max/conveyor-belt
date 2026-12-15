@@ -112,7 +112,7 @@ def act_rows(text):
 def hostacts(main):
     """The acts (act_rows) in the ruling log of the record's host, where ask runs, read as it is (rulings.sh
     rulings_log), so an older pinned engine's acts count too; none with no log."""
-    log = ('. "${1%/conveyor/conveyor.sh}/.claude/hooks/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && '
+    log = ('. "${1%/conveyor/conveyor.sh}/conveyor/guards/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && '
            '{ [ ! -e "$l" ] || cat -- "$l"; }')
     return act_rows(askrun(f'{engine_at(main)} && CONVEYOR_MAIN={shlex.quote(main)} bash -c {shlex.quote(log)} _ "$e"',
                            10)[1])

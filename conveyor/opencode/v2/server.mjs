@@ -28,9 +28,9 @@ const TOOLS = {
 }
 
 // The hook of one call: OpenCode 2.x gives {tool, sessionID, input, ...} and runs the call with the input left in it.
-// The worktree is the one the engine names (CLAUDE_PROJECT_DIR, as for a Claude session), else OpenCode's folder.
+// The worktree is the one the engine names (CONVEYOR_PROJECT_DIR or CLAUDE_PROJECT_DIR), else OpenCode's folder.
 function before(call) {
-  const dir = process.env.CLAUDE_PROJECT_DIR || process.cwd()
+  const dir = process.env.CONVEYOR_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || process.cwd()
   const tool = call && call.tool, map = TOOLS[tool]
   if (!map && tool !== "patch") throw new Error(`conveyor: the tool ${tool} is not one a card session may use (it may use ${Object.keys(TOOLS).join(", ")}, patch): refused`)
   const settings = process.env.CONVEYOR_GUARD_SETTINGS

@@ -61,7 +61,10 @@ ENTRY+=(hooks/units.tsx)
 ENTRY+=('conveyor/foreman/*.test.sh' 'commands/*.md')
 for h in "${HOOKS[@]}"; do ENTRY+=(".claude/hooks/$h.sh"); done
 # A missing hooks.json is named by the check of the set below; a hook it runs that is missing, by the walk (PLUGIN).
-[ ! -f "$ROOT/hooks/hooks.json" ] || HOOKS+=($(jq -r '.hooks[][].hooks[].command' "$ROOT/hooks/hooks.json" | sed -n 's|.*/shim\.sh \.claude/hooks/\([^ /]*\)\.sh.*|\1|p'))
+if [ -f "$ROOT/hooks/hooks.json" ]; then
+  mapfile -t plugin_hooks < <(jq -r '.hooks[][].hooks[].command' "$ROOT/hooks/hooks.json" | sed -En 's#.*/shim\.sh (\.claude/hooks|conveyor/guards)/([^ /]*)\.sh.*#\2#p')
+  HOOKS+=("${plugin_hooks[@]}")
+fi
 for h in "${HOOKS[@]}"; do ENTRY+=(".claude/hooks/__tests__/$h.*" ".claude/hooks/__tests__/$h-*"); done
 [ ${#FROM[@]} = 0 ] || ENTRY=("${FROM[@]}")
 

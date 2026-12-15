@@ -444,7 +444,7 @@ def cleared_(sid):
 def board_open():
     try:
         r = subprocess.run(["bash", "-c", '. "$1" && board_open "$2"', "_",
-                            os.path.join(common.CODE, "..", ".claude/hooks/lib/board-open.sh"), run.MAIN],
+                            os.path.join(common.CODE, "guards/lib/board-open.sh"), run.MAIN],
                            stdin=subprocess.DEVNULL, capture_output=True, check=False)
         sys.stderr.write(r.stderr.decode("utf-8", "surrogateescape"))
         return run.sub(r.stdout.decode("utf-8", "surrogateescape"))

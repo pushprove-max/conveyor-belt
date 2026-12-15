@@ -36,8 +36,8 @@ HELDIN='def heldre: (if test("\\A\\w") then "(?<!\\w)" else "" end) + gsub("(?<c
     + (if test("\\w\\z") then "(?!\\w)" else "" end);
   def heldnames($l): . as $t | [$l[] | select(. as $w | $t | test($w | heldre; "i"))];
   def heldin($l): heldnames($l) | length > 0;'
-# The ruling log's path (.claude/hooks/lib/rulings.sh rulings_log, of main's checkout); fails when it cannot be named.
-rulingslog() { [ -z "${CONVEYOR_RULING_LOG:-}" ] || { echo "$CONVEYOR_RULING_LOG"; return; }; CONVEYOR_MAIN=$MAIN bash -c '. "$1" && rulings_log' _ "$HERE/../.claude/hooks/lib/rulings.sh"; }
+# The ruling log's path (conveyor/guards/lib/rulings.sh rulings_log, of main's checkout); fails when it cannot be named.
+rulingslog() { [ -z "${CONVEYOR_RULING_LOG:-}" ] || { echo "$CONVEYOR_RULING_LOG"; return; }; CONVEYOR_MAIN=$MAIN bash -c '. "$1" && rulings_log' _ "$HERE/guards/lib/rulings.sh"; }
 # The owner's written profile of how they decide (owner-way.md, in the folder foreman/lib.sh FD names): its path when
 # it is there and not empty; fails when there is none.
 profilefile() {
@@ -97,7 +97,7 @@ standingon() { # <kind>: 0 when the pack turns that kind on
 standinglog() { # <kind> <what was done> [engine]
   local rl pre now stamp utc time id row
   rl=$(rulingslog) && [ -n "$rl" ] || { echo "conveyor: the ruling log cannot be named, so the $1 act was not logged" >&2; return 1; }
-  pre=$(bash -c '. "$1" && rulings_prefix' _ "$HERE/../.claude/hooks/lib/rulings.sh") || { echo "conveyor: the host file's rulingPrefix is not letters and digits, so the $1 act was not logged" >&2; return 1; }
+  pre=$(bash -c '. "$1" && rulings_prefix' _ "$HERE/guards/lib/rulings.sh") || { echo "conveyor: the host file's rulingPrefix is not letters and digits, so the $1 act was not logged" >&2; return 1; }
   now=$(date +%s); printf -v stamp '%(%Y%m%d-%H%M%S)T' "$now"; printf -v time '%(%Y-%m-%d %H:%M:%S %Z)T' "$now"
   utc=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$now")
   id=$pre-$stamp-s-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')

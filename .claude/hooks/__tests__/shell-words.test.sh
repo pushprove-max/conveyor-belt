@@ -6,7 +6,7 @@
 # a seg_words wrapper whose stream is not the array: one that prints a stray NUL (an extra empty word) for a text
 # with no words, or drops the empty word of `''`.
 set -u
-. "$(dirname "${BASH_SOURCE[0]}")/../lib/shell-words.sh" || { echo "FAIL shell-words.sh could not be sourced"; exit 1; }
+. "$(dirname "${BASH_SOURCE[0]}")/../../../conveyor/guards/lib/shell-words.sh" || { echo "FAIL shell-words.sh could not be sourced"; exit 1; }
 hex() { od -An -tx1 | tr -d ' \n'; }
 rc=0
 # check <text> <expected word>...: SEG_WORDS holds the expected words, and seg_words prints them with NULs.

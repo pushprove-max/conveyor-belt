@@ -198,7 +198,7 @@ def edit(value):
             return "Use a Foreman note or append one issue number to its project's wait file."
         with _directory(common.FD) as fd:
             for hook in ("dependency-addition-guard", "ruling-cite-gate"):
-                picker._call(f"hooks/{hook}.sh", hook_event_name="PreToolUse", tool_name="Edit",
+                picker._call(f"conveyor/guards/{hook}.sh", hook_event_name="PreToolUse", tool_name="Edit",
                              tool_input={"file_path": os.path.join(common.FD, path), "old_string": old, "new_string": new})
             try:
                 with _open(fd, path) as f:

@@ -516,7 +516,7 @@ class Pages:
 
     def set_open_at_start(self):
         """POST /open-at-start {openAtStart: true|false}: the Board's Open at start choice in Customize. It is written
-        whole to open.json in the served folder, beside time.json, where board_open (.claude/hooks/lib/board-open.sh)
+        whole to open.json in the served folder, beside time.json, where board_open (conveyor/guards/lib/board-open.sh)
         reads it before it opens the Board at a session's start, and the page reads it back when it loads. Same checks
         and order as /time; any other body is refused (400)."""
         # The base part's names, run in this namespace: globals() names them where a linter reads this file alone.

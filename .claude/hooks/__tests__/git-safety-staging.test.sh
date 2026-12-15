@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Blanket staging could sweep unrelated edits into the Foreman's or Fast lane's commit.
 set -eu
-HOOK=$(cd "$(dirname "$0")/.." && pwd)/git-safety.sh
+HOOK=$(cd "$(dirname "$0")/../../../conveyor/guards" && pwd)/git-safety.sh
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T XDG_CONFIG_HOME=$T/config CONVEYOR_FOREMAN_DIR=$T/foreman CONVEYOR_HOOK_FIRE_LOG=/dev/null

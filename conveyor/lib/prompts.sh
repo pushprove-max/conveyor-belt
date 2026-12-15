@@ -260,7 +260,7 @@ cardrulestail() { local x=$1 g=$2 p=''; [[ $x == $g ]] && return 0; [[ $x == */*
 # generic ones of each event. A pack adds hooks, never removes or changes one: nothing else of its file is read, and a
 # file of another shape fails. A pack with no hooks.json adds none. The generic hooks run from the engine's code (CODE:
 # its checkout, or a card's copy of an older commit, cardload() in lib/install.sh, which a later landing does not
-# move): a generic command starting "$CLAUDE_PROJECT_DIR" starts with that folder instead, so a project without those hook files still runs them. The pack's hooks are the project's own and stay as written.
+# move): a generic command starting "${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}" starts with that folder instead, so a project without those hook files still runs them. The pack's hooks are the project's own and stay as written.
 # Then the command hooks marked `onFailure: block`, the generic ones and the pack's, run so that a hook that fails to run refuses the
 # call naming itself and why, and a second failure blocks the card: each Stop one behind guardrun.sh, `bash <runner> <its timeout> <its
 # command, quoted>`, and those of each PreToolUse matcher group as one hook, at the first one's place, behind guard-dispatch.sh, `bash <dispatcher>
@@ -270,7 +270,7 @@ cardsettings() { # <file>; its env.BASH_MAX_TIMEOUT_MS is bashcap() of the card 
   [ ! -e "$h" ] || p=$(cat "$h") || return 1
   jq -e --argjson p "$p" --arg cap "$(bashcap "$(cardttl)")" --arg root "${CODE%/*}" --arg run "$CODE/guardrun.sh" --arg disp "$CODE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
     then .hooks |= ((. // {}) | map_values(map(.hooks |= map(if .type == "command"
-          then .command |= (if startswith("\"$CLAUDE_PROJECT_DIR\"") then "\u0027\($root | gsub("\u0027"; "\u0027\\\u0027\u0027"))\u0027" + ltrimstr("\"$CLAUDE_PROJECT_DIR\"") else . end)
+          then .command |= (if startswith("\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"") then "\u0027\($root | gsub("\u0027"; "\u0027\\\u0027\u0027"))\u0027" + ltrimstr("\"${CONVEYOR_PROJECT_DIR:-$CLAUDE_PROJECT_DIR}\"") else . end)
           else . end))))
       | .hooks = reduce ($p.hooks | to_entries[]) as $e (.hooks; .[$e.key] = (.[$e.key] // []) + $e.value)
       | def blk: .type == "command" and .onFailure == "block" and (.command | type) == "string"; if .hooks.Stop == null then . else .hooks.Stop |= map(.hooks |= map(

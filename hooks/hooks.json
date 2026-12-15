@@ -55,31 +55,31 @@
         "hooks": [
           {
             "type": "command",
-            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/git-safety.sh",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/git-safety.sh",
             "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/bash-guardrails.sh",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/bash-guardrails.sh",
             "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/machine-service-guard.sh",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/machine-service-guard.sh",
             "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/adversarial-review-gate.sh",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/adversarial-review-gate.sh",
             "timeout": 120,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/dependency-addition-guard.sh",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/dependency-addition-guard.sh",
             "timeout": 60,
             "onFailure": "block"
           },
@@ -94,13 +94,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/dependency-addition-guard.sh",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/dependency-addition-guard.sh",
             "timeout": 60,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/ruling-cite-gate.sh",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/ruling-cite-gate.sh",
             "timeout": 30,
             "onFailure": "block"
           }
@@ -111,7 +111,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh .claude/hooks/worker-ask-guard.sh",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/worker-ask-guard.sh",
             "timeout": 30,
             "onFailure": "block"
           },

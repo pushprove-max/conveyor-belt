@@ -129,7 +129,7 @@ export function screen(settings, dir, cwd, sessionID, tool, input) {
   const payload = { session_id: sessionID, cwd, hook_event_name: "PreToolUse", tool_name: tool, tool_input: input }
   const r = spawnSync("bash", [RUNNER, settings], {
     input: JSON.stringify(payload), encoding: "utf8", cwd: dir, maxBuffer: 16 * 1024 * 1024,
-    env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+    env: { ...process.env, CONVEYOR_PROJECT_DIR: dir, CLAUDE_PROJECT_DIR: dir },
   })
   if (r.status === 2) throw new Error((r.stderr || "").trim() || "conveyor: refused by a card guard, with no reason given")
   if (r.status !== 0) throw new Error(`conveyor: the card guards could not run (${r.error ? r.error.message : `exit ${r.status}`}): refused. ${(r.stderr || "").trim().slice(-400)}`)

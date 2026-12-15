@@ -7,7 +7,7 @@
 # sessions) and in conveyor/card-settings.json (card sessions, which load no plugin).
 set -u
 SRC=$(cd "$(dirname "$0")/../../.." && pwd)
-HOOK=$SRC/.claude/hooks/machine-service-guard.sh
+HOOK=$SRC/conveyor/guards/machine-service-guard.sh
 PIN=0123456789abcdef0123456789abcdef01234567
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CONVEYOR_HOOK_FIRE_LOG=/dev/null CLAUDE_PLUGIN_ROOT=$SRC XDG_DATA_HOME=$T/data TMPDIR=$T/tmp
@@ -49,7 +49,7 @@ check "is-active passes" rc=0 "$(run "systemctl --user is-active conveyor-machin
 # Bug: a backtick or $( that bash passes as data (escaped in double quotes, or in single quotes) made the guard read
 # the search text as a command and refuse the search. A live one still runs, so it is still refused.
 check "a search for the restart command in escaped backticks passes" rc=0 \
-  "$(run 'git grep -nF "\`systemctl --user '"'restart'"' conveyor-machine\`" -- .claude/hooks/machine-service-guard.sh' | tail -n 1)"
+  "$(run 'git grep -nF "\`systemctl --user '"'restart'"' conveyor-machine\`" -- conveyor/guards/machine-service-guard.sh' | tail -n 1)"
 check "a search for the restart command in backticks in single quotes passes" rc=0 \
   "$(run "git grep -F '\`systemctl restart conveyor-machine\`'" | tail -n 1)"
 check "a search for the restart command in \$( ) in single quotes passes" rc=0 \
@@ -216,15 +216,26 @@ check "a restart in bash -c with a quoted \\ and line end before the verb is ref
   "$(run "bash -c 'systemctl --user \\"$'\n'"restart conveyor-machine.service'" | tail -n 1)"
 check "is-active in bash -c with a quoted \\ and line end passes" rc=0 \
   "$(run "bash -c 'systemctl --user \\"$'\n'"is-active conveyor-machine.service'" | tail -n 1)"
+check "a restart through a pipe and a relative path is refused" rc=2 \
+  "$(run 'true | bin/../systemctl restart conveyor-machine.service' | tail -n 1)"
+check "a stop after a here-document is refused" rc=2 \
+  "$(run "cat <<'END'
+message
+END
+systemctl stop conveyor-machine.service" | tail -n 1)"
+check "separate commands do not combine into a restart" rc=0 \
+  "$(run 'systemctl status; echo restart conveyor-machine.service' | tail -n 1)"
+check "old Claude settings still refuse a restart" rc=2 \
+  "$(HOOK=$SRC/.claude/hooks/machine-service-guard.sh run 'systemctl restart conveyor-machine.service' | tail -n 1)"
 
 # Bug: a guard not registered, or registered with a command that cannot run it, refuses nothing in that session. Each
 # registered command is run as Claude Code runs it (bash -c, in a project): the plugin's through shim.sh, in a
 # set-up Conveyor project whose pinned engine holds the guard; the card settings' with CLAUDE_PROJECT_DIR at this
 # checkout, the engine's own, as cardsettings() pins it (rules.test.sh t_packrules checks that rewrite).
-git init -q "$T/proj"; mkdir -p "$T/proj/.conveyor" "$T/data/conveyor/versions/$PIN/.claude/hooks/lib"
+git init -q "$T/proj"; mkdir -p "$T/proj/.conveyor" "$T/data/conveyor/versions/$PIN/conveyor/guards/lib"
 jq -n --arg c "$PIN" '{plugin: {commit: $c}}' > "$T/proj/.conveyor/project.json"
-cp "$HOOK" "$T/data/conveyor/versions/$PIN/.claude/hooks/"
-cp "$SRC/.claude/hooks/lib/"*.sh "$T/data/conveyor/versions/$PIN/.claude/hooks/lib/"
+cp "$HOOK" "$T/data/conveyor/versions/$PIN/conveyor/guards/"
+cp "$SRC/conveyor/guards/lib/"*.sh "$T/data/conveyor/versions/$PIN/conveyor/guards/lib/"
 # registered <file>: each blocking PreToolUse Bash command hook of <file> that runs the guard, one a line. Claude Code
 # runs an entry as a command only when its type is command.
 registered() { jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.type == "command" and .onFailure == "block" and (.command | test("/machine-service-guard\\.sh$"))) | .command' "$1"; }

@@ -119,9 +119,14 @@ t_newhook() {
     mkdir -p "$HOME" "$T/shm" "$T/tmp" "$o/conveyor" "$M/.conveyor" && git init -q "$M" \
       && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
       && printf '#!/usr/bin/env bash\n' > "$o/conveyor/conveyor.sh" || fail "the fixture was not made"
-    out=$(echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" .claude/hooks/machine-service-guard.sh) \
+    out=$(echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/guards/machine-service-guard.sh) \
       || fail "the hook failed: $out"
     [ -z "$out" ] || fail "the hook printed for a hook the installed pin does not have: $out"
+    # A moved hook must still run the guard that the old pin supplies.
+    mkdir -p "$o/.claude/hooks" && printf '#!/usr/bin/env bash\necho pinned\n' > "$o/.claude/hooks/machine-service-guard.sh" \
+      && chmod +x "$o/.claude/hooks/machine-service-guard.sh" || fail "could not install the old guard"
+    out=$(CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/guards/machine-service-guard.sh) || fail "old guard failed"
+    [ "$out" = pinned ] || fail "the plugin skipped the pinned guard: $out"
   ) || exit 1
 }
 

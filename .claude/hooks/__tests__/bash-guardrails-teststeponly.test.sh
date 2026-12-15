@@ -6,7 +6,7 @@
 # after the session; or the rule refused a command that runs no test, or refused a test command with the rule off or
 # outside a card session.
 set -u
-HOOK=$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh
+HOOK=$(cd "$(dirname "$0")/../../../conveyor/guards" && pwd)/bash-guardrails.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/p/.conveyor" "$T/p/conveyor" "$T/state"
 # A pack shaped as this project's: the engine's case runner is a whole-suite command, test-file.sh the one-file runner.

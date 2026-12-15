@@ -17,7 +17,7 @@ t_universalrules() {
 
 # Missing project rules must remove npm advice without disabling the heap cap.
 t_universalheap() {
-  local root=$T/$CASE/project hook=$SRC/../.claude/hooks/bash-guardrails.sh cmd msg rc
+  local root=$T/$CASE/project hook=$SRC/guards/bash-guardrails.sh cmd msg rc
   git init -q "$root" && mkdir -p "$root/sub" "$root/.claude/rules" || fail "fixture setup"
   local CLAUDE_PROJECT_DIR=$root AGENT_KIND=codex
   export CLAUDE_PROJECT_DIR AGENT_KIND

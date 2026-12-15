@@ -330,7 +330,7 @@ _hook_fire_log_write() { # decision
     # A refused call never runs, so no tool-end follows its tool-start. A
     # Builder's event log (builder-event-log.sh) gets the outcome here, once for
     # every guard; dashboard_builders.jq closes the call by this id.
-    local builder=${CLAUDE_PROJECT_DIR-}/.claude/builder-events.jsonl
+    local builder=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR-}}/.claude/builder-events.jsonl
     [ -n "$use" ] && { [ "${CONVEYOR_BUILDER-}" = 1 ] || [ -f "$builder" ]; } \
       && printf '{"ts":"%(%Y-%m-%dT%H:%M:%SZ)T","event":"tool-refused","use":"%s","hook":"%s"}\n' -1 "$use" "${hook:0:64}" >> "$builder"
     wt=${f_cwd:-$PWD}

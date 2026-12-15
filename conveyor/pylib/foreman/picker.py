@@ -9,7 +9,7 @@ import tty
 
 from . import common, run, step
 
-DECIDE = "scripts/decision.sh"
+DECIDE = ".claude/scripts/decision.sh"
 MARK = "(Recommended)"
 
 
@@ -42,11 +42,11 @@ def valid(ask):
 
 def _call(script, *args, main=None, host="", timeout=None, **event):
     root = main or run.MAIN
-    env = dict(os.environ, CONVEYOR_MAIN=root, CLAUDE_PROJECT_DIR=root, CONVEYOR_FOREMAN_DIR=common.FD,
+    env = dict(os.environ, CONVEYOR_MAIN=root, CLAUDE_PROJECT_DIR=root, CONVEYOR_PROJECT_DIR=root, CONVEYOR_FOREMAN_DIR=common.FD,
                CONVEYOR_RULING_LOG=common.FD + "/rulings.jsonl")
     payload = dict(event, cwd=root, session_id=common.marked())
     # Local hooks receive the remote checkout in the event but cannot chdir into it.
-    result = subprocess.run(["bash", common.CODE + "/../.claude/" + script, *args], env=env,
+    result = subprocess.run(["bash", common.CODE + "/../" + script, *args], env=env,
                             cwd=None if host else main, timeout=timeout,
                             input=json.dumps(payload), text=True, capture_output=True, check=False)
     if result.returncode:
@@ -55,7 +55,7 @@ def _call(script, *args, main=None, host="", timeout=None, **event):
 
 
 def owner(text):
-    row = _call("hooks/ruling-log.sh", "--terminal", hook_event_name="UserPromptSubmit", prompt=text)
+    row = _call(".claude/hooks/ruling-log.sh", "--terminal", hook_event_name="UserPromptSubmit", prompt=text)
     return json.loads(row)["id"] if row else None
 
 
@@ -81,12 +81,12 @@ def open_question(history, ask, proposal=None):
     if not valid(ask) or private_output(ask) or private_output(proposal):
         raise step.Pause("Check the question and its options.")
     event = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": [ask]}}
-    _call("hooks/worker-ask-guard.sh", **event)
+    _call("conveyor/guards/worker-ask-guard.sh", **event)
     if os.path.exists(common.FD + "/rulings.jsonl"):
         previous = _call(DECIDE, "rulings", ask["question"])
         if previous:
             print(previous, end="", flush=True)
-    row = json.loads(_call("hooks/ask-records-decision.sh", "--terminal", **event))
+    row = json.loads(_call(".claude/hooks/ask-records-decision.sh", "--terminal", **event))
     if row["question"] != ask["question"] or row["answeredAt"] is not None:
         raise step.Pause("Check the Board question.")
     data = {"ask": ask, "decisionId": row["id"], "askedAt": row["askedAt"], "root": common._real(run.MAIN)}

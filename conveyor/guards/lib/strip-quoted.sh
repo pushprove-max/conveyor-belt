@@ -33,7 +33,10 @@
 # output, never a word of its own, so it prints the mark alone (GLUE): a caller that cuts at the backtick read it as
 # a command.
 _strip_keep_span() { # uses strip_quoted's MARK, SPAN, GLUE and OUT
-  if [ -n "$MARK" ] && [ -n "$SPAN" ]; then
+  # The service guard reads command substitutions with seg_words_into, including quoted verbs.
+  if [[ $ENDS == commands && ( -n $BQ || ${#STACK[@]} -gt 0 ) ]]; then
+    if [ -n "$BQ" ]; then OUT+=$SPAN; else OUT+="'$SPAN'"; fi
+  elif [ -n "$MARK" ] && [ -n "$SPAN" ]; then
     OUT+=$MARK
     [ -n "$GLUE" ] || case "$SPAN" in *[[:space:]\;\&\|\(\)\<\>]*) ;; *) OUT+=$SPAN ;; esac
   fi
@@ -159,6 +162,7 @@ strip_quoted() {
           $'\n') OUT+=$CHAR; if [ -n "$TAG" ]; then MODE=heredoc; LINE=""; fi ;;
           '(') DEPTH=$((DEPTH+1)); OUT+=$CHAR ;;
           ')') if [ "$DEPTH" -gt 0 ]; then DEPTH=$((DEPTH-1)); OUT+=$CHAR
+               elif [[ $ENDS == commands && $OUT == *'$(case '* && $OUT != *esac ]]; then OUT+=$CHAR
                elif [ "${#STACK[@]}" -gt 0 ]; then DEPTH=${STACK[-1]}; BQ=${BSTACK[-1]}; unset 'STACK[-1]' 'BSTACK[-1]'; OUT+=$CHAR; MODE=dq
                else OUT+=$CHAR; fi ;;
           *) OUT+=$CHAR ;;

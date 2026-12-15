@@ -14,7 +14,7 @@
 # one after the other), with the plain text of any other on stderr. Two hooks that both rewrite the call
 # (updatedInput) refuse it: only one rewrite can run. The stderr of an allowing hook is passed through on an allow only.
 # Fast-paths (fast()): skip stock hooks listed below when their own first check lets the call pass. A hook is stock
-# only when its command is exactly the one cardsettings() writes for it, '<engine checkout>'/.claude/hooks/<name>.sh,
+# only when its command is exactly the one cardsettings() writes for it, '<engine checkout>'/conveyor/guards/<name>.sh,
 # and that file is there; a pack's own hook (.conveyor/hooks.json) is always run. The call is parsed once, at the first
 # stock hook; a call that is not one JSON object of the shape fast() reads runs every hook.
 # Usage: guard-dispatch.sh <timeout in seconds> <hook command> [<timeout in seconds> <hook command>]... < <the call>
@@ -44,10 +44,10 @@ in=${in%x}
 # on the way is a symlink (it could land in .claude/rules), and its lib/edit-payload.sh there (missing, it refuses).
 # A per-edit file_path (MultiEdit) is a shape fast() does not read: every hook runs.
 root=${here%/*} stock='' call=()
-[[ $here != /* ]] || printf -v stock "'%s'/.claude/hooks/" "${root//\'/\'\\\'\'}"
+[[ $here != /* ]] || printf -v stock "'%s'/conveyor/guards/" "${root//\'/\'\\\'\'}"
 fast() {
   local n=${1#"$stock"} t c f p
-  [ -n "$stock" ] && [ "$1" = "$stock$n" ] && [ -f "$root/.claude/hooks/$n" ] && [ -x "$root/.claude/hooks/$n" ] || return 1
+  [ -n "$stock" ] && [ "$1" = "$stock$n" ] && [ -f "$root/conveyor/guards/$n" ] && [ -x "$root/conveyor/guards/$n" ] || return 1
   case $n in git-safety.sh | machine-service-guard.sh | dependency-addition-guard.sh | ruling-cite-gate.sh) ;;
     *) return 1 ;; esac
   [ ${#call[@]} -gt 0 ] || mapfile -d '' -t call < <(printf '%s' "$in" | jq -sj 'def str($k): (.tool_input | has($k) | not)
@@ -67,7 +67,7 @@ fast() {
       if [ "$t" = Bash ]; then p=${c//[\'\"\\\$\`$'\n']/}; [[ $p != *npm* && $p != *yarn* && $p != *pip* && $p != *uv* ]]
       else [[ $f != *package.json* && $f != *requirements* && $f != *pyproject* ]]; fi ;;
     ruling-cite-gate.sh)
-      [ -f "$root/.claude/hooks/lib/edit-payload.sh" ] || return 1
+      [ -f "$root/conveyor/guards/lib/edit-payload.sh" ] || return 1
       [ -n "$f" ] || return 0
       [[ $f == /* && $f != *.claude* && /$f/ != */../* ]] || return 1
       p=$f

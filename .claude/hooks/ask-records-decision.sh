@@ -15,8 +15,8 @@
 set -uo pipefail
 
 INPUT=$(cat)
-. "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
-. "${BASH_SOURCE[0]%/*}/lib/rulings.sh"
+. "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
+. "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib/rulings.sh"
 ROOT=${CLAUDE_PROJECT_DIR:-$(jq -r '.cwd // empty' <<<"$INPUT")}
 # A linked worktree has no ledger to write (worker-ask-guard.sh refuses its picker).
 owner_session "${ROOT:-.}" || exit 0
@@ -26,7 +26,7 @@ export CONVEYOR_MAIN
 LOG=$(rulings_log) && LOG="$(dirname "$LOG")/ask-records-decision.log" || LOG=/dev/null
 
 DECIDE="${BASH_SOURCE[0]%/*}/../scripts/decision.sh"
-ROWS=$(jq -c -L "${BASH_SOURCE[0]%/*}/lib" --arg day "$(date +%Y-%m-%d)" 'include "decision-id"; .tool_input.questions[]? | [
+ROWS=$(jq -c -L "${BASH_SOURCE[0]%/*}/../../conveyor/guards/lib" --arg day "$(date +%Y-%m-%d)" 'include "decision-id"; .tool_input.questions[]? | [
   decision_id($day),
   (.question // ""),
   ([.options[]?.label // ""] | recommended),

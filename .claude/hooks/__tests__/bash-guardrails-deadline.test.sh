@@ -6,7 +6,7 @@
 # default 600 s limit, ended its turn, and the CLI waited on that run until the timeout stopped the session; and
 # sessions went on with new work, with no word that their time was nearly out, until the timeout stopped them.
 set -u
-HOOK=$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh
+HOOK=$(cd "$(dirname "$0")/../../../conveyor/guards" && pwd)/bash-guardrails.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/p/.conveyor" "$T/state"
 printf '%s\n' '{"test": {"command": "bash t/all.sh"}}' > "$T/p/.conveyor/project.json"

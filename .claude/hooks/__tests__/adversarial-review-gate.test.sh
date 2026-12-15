@@ -8,7 +8,7 @@ SRC=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CONVEYOR_HOOK_FIRE_LOG=/dev/null XDG_DATA_HOME=$T/data TMPDIR=$T/tmp CONVEYOR_REVIEW_GATE_BYPASS=1
 mkdir -p "$T/tmp"
-HOOK=$SRC/.claude/hooks/adversarial-review-gate.sh
+HOOK=$SRC/conveyor/guards/adversarial-review-gate.sh
 PASS=0 FAIL=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the command the hook was given
 check() { if [ "$2" = "$3" ]; then PASS=$((PASS+1)); echo "ok   $1"; else FAIL=$((FAIL+1)); echo "FAIL $1 (expected $2, got $3)$(said)"; fi }
@@ -50,7 +50,7 @@ check "a different deploy name replaces the old trigger" none "$(read_as ./deplo
 check "a quoted mention stays data" none "$(read_as 'echo "./release.sh"')"
 # Only dispatch can catch a shortcut that skips a custom script before the hook runs.
 payload='{"tool_name":"Bash","tool_input":{"command":"true && bash ../bin/release.sh | cat"}}'
-out=$(CONVEYOR_REVIEW_GATE_BYPASS=0 REVIEW_GATE_BASE_REF=missing bash "$SRC/conveyor/guard-dispatch.sh" 120 "'$SRC'/.claude/hooks/adversarial-review-gate.sh" <<<"$payload" 2>&1)
+out=$(CONVEYOR_REVIEW_GATE_BYPASS=0 REVIEW_GATE_BASE_REF=missing bash "$SRC/conveyor/guard-dispatch.sh" 120 "'$SRC'/conveyor/guards/adversarial-review-gate.sh" <<<"$payload" 2>&1)
 check "a custom deploy with no resolvable base is refused through dispatch ($out)" 2 "$?"
 
 git init -q
