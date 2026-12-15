@@ -15,13 +15,17 @@ pagesays_pageclaims() { grep -qF -- "$2" <<<"$(tr '\n' ' ' < "$SRC/../$1" | tr -
 # A source file of the repository has <text> on one line; else the case's fact is gone and the page must be read again.
 codehas_pageclaims() { grep -qF -- "$2" "$SRC/../$1" || fail "$1 no longer has \"$2\": read the page sentence of this case again"; } # <file> <text>
 
-# Bug: docs/cards.md and conveyor/README.md said a self-heals entry waits until "its card" lands or closes, but an
-# entry of a card given back with `retry` waits for the next card of its issue, also before that card is picked
-# (the heals busy rule counts each issue of the retried file busy until a card of it has landed or closed).
+# Bug: the old claim made closed issues wait for a card that might never be picked after retry.
 t_pageclaimsretried() {
-  codehas_pageclaims conveyor/lib/heals.sh '+ ($ri - ($end | map(.issue))))}'
-  pagesays_pageclaims docs/cards.md 'the entry waits until the next card of its issue lands or closes, also before that card is picked' 'the heals busy rule reads the retried file'
-  pagesays_pageclaims conveyor/README.md 'waits until the next card of its issue lands or closes, also before that card is picked' 'the heals busy rule reads the retried file'
+  codehas_pageclaims conveyor/lib/heals.sh 'retries: ($ri - ($g | map(.[0].issue)))'
+  codehas_pageclaims conveyor/lib/heals.sh 'openissues number'
+  codehas_pageclaims conveyor/lib/heals.sh '.retries |= map(select($open[tostring] != null))'
+  local page
+  for page in docs/cards.md conveyor/README.md; do
+    pagesays_pageclaims "$page" "the issue's review entries wait until its next card lands or closes" 'card records take precedence'
+    pagesays_pageclaims "$page" 'the entries wait while the issue is open on GitHub or Conveyor cannot read the list of open issues' 'heals keeps retries if the read fails'
+    pagesays_pageclaims "$page" 'If the issue is closed on GitHub and has no open card, the entries are ready for a batch' 'heals filters retries by open issue number'
+  done
 }
 
 # Bug: docs/cards.md said a yes to a lint policy change lands the kept patch, but after the fast resolver's merge
