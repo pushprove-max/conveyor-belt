@@ -116,7 +116,7 @@ t_dwaccepted() {
 }
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
-# A GO could omit D3 or count withdrawn D2 in its place, even on a kept review.
+# Contract matrix: a GO could omit D3 or count withdrawn D2 in its place, even on a kept review.
 t_dwreviewholds() {
   ckpt after_build
   # shellcheck disable=SC2016 # expanded in fx_in's shell
@@ -128,7 +128,8 @@ t_dwreviewholds() {
       echo "{}"
     }
     last=2
-    reviewed "$wt" brief "" "[1,3]" && exit 1
+    why=$(reviewed "$wt" brief "" "[1,3]") && exit 1
+    [[ $why == *"missing DONE-WHEN: D3 holds"* ]] || { echo "$why"; exit 4; }
     cardreview
     [ "$go" = end ] || exit 2
     last=3
@@ -137,4 +138,70 @@ t_dwreviewholds() {
     [ -z "$go" ] && [ "$res" = GO ]'
   [ "$RC" = 0 ] && [ "$(paste -sd "|" "$T/$CASE/order")" = "try|try|block: review 0: the GO is missing DONE-WHEN: D3 holds|try" ] \
     || fail "expected two tries and a kept review block without D3, then GO with D1 and D3 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+
+  # GO prose invented findings, but ignoring all GO lines also lost minor P3s.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'wt=$FXWT
+    ctl() { echo "{\"rules\":{\"P3\":false}}"; }
+    for row in prose minor; do
+      echo "$row"
+      if [ "$row" = prose ]; then
+        printf "%s\n" "Status: I read the diff." "ALREADY-DONE: Main already covers this." "The check passes." "VERDICT: GO" > "$wt.review"
+        check="all(.[]; . == 0)"
+      else
+        printf "%s\n" "[P3] a.txt:2 redundant word" "VERDICT: NO-GO" > "$wt.review"
+        minor "$wt"
+        grep -q "^MINOR: \[P3\]" "$wt.review" || exit 1
+        check=".P3 >= 1"
+      fi
+      [ "$(reviewverdict "$wt.review" "[]")" = GO ] && counts "$wt.review" | jq -e "$check" || exit 2
+    done'
+  [ "$RC" = 0 ] || fail "GO counts (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.review")"
+
+  # An omitted result lost earlier proof, while an explicit retraction or owner decision must replace it.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'wt=$FXWT
+    lastreply() { cat "$1"; }
+    began() { :; }
+    ownerwait() { :; }
+    session() { echo "{}"; }
+    block() { echo "$4"; }
+    step=build
+    body="## Done when\n- Page\n- Link"
+    for row in build omitted retracted accepted; do
+      echo "$row"
+      case $row in
+        build) reply="D1 met: page.md\nD2 not met: missing link"; reason="D2 was reported not met"; open="[\"D2: Link\"]" ;;
+        omitted) reply="D2 met: link added"; reason="D1: no"; open="[]" ;;
+        retracted) reply="D1 not met: removed\nD2 met: link added"; reason="D1 was reported not met"; open="[\"D1: Page\"]" ;;
+        accepted) body+="\n## Owner decisions\nLeave D1 not met"; open="[]" ;;
+      esac
+      printf "## Done when\n%b\n" "$reply" > "$wt.out"
+      if why=$(dwchecked c7 7 "$wt" "{\"number\":7,\"body\":\"$body\"}" Build "$step" "{}"); then
+        [ "$row" = accepted ] || exit 1
+      else
+        [[ $row != accepted && $why == *"$reason"* ]] || { echo "$why"; exit 2; }
+      fi
+      got=$(dwopen c7) && [ "$got" = "$open" ] || { echo "$got"; exit 3; }
+      step=fix
+    done'
+  [ "$RC" = 0 ] || fail "builder or open items (exit $RC): $(cat "$T/$CASE/run.out")"
+
+  # A decline or a sweep of findings outside the diff could turn a lone blocker into GO.
+  loop control judge on || fail "enable judge"
+  loop control judge rare P0 P1 P2 || fail "set rare levels"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'wt=$FXWT
+    record c7 7 review NO-GO "{}" || exit 1
+    judgecall() { echo "F1 $ruling" > "$1.judge"; echo "{}"; }
+    for level in P0 P1; do
+      for ruling in "DECLINE: rare case: cold start" "DECLINE: other: unlikely" "ACCEPT: self-heals: stale read. Cost to every card: none"; do
+        echo "$level $ruling"
+        printf "[%s] b.txt:1 lost write\nVERDICT: NO-GO\n" "$level" > "$wt.review"
+        fields=$(judged c7 7 "$wt" brief "{}") || exit 2
+        jq -e ".judge | .failed == null and .accepted[0].place == \"outside\"" <<<"$fields" || { echo "$fields"; exit 3; }
+        [ "$(reviewverdict "$wt.review" "[]")" = NO-GO ] && grep -qF "[$level] b.txt:1" "$wt.review" || exit 4
+      done
+    done'
+  [ "$RC" = 0 ] || fail "Judge dropped a blocker (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.review")"
 }
