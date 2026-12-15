@@ -402,6 +402,8 @@ the note under **Pause all projects** say what the button does, at each width.
     works together with the project shown and the row of filters. When an update cannot say how the open issues
     split, no tile shows and no filter applies, and the pressed filter comes back with the next update that can. It ends when you leave **Held & Queued**, also
     for **Umbrellas**, and the address does not keep it.
+  - **Time in column** sorts issues by when they entered the column. If you hold an issue and queue it again,
+    its time in **Queue** starts when you queue it again. The Board keeps that time when you switch projects and come back.
   - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. A button shows only while its
     command can act on the card now. Each button acts on the second press. The first press
     changes its text to say what the second press does.

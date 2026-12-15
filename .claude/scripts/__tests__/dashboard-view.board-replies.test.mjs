@@ -27,6 +27,16 @@ test('Board: a card moved by an answer that came while another project was shown
   showAt(w, 'sample');
   // #23 (held by a rule, with no time) sorts last.
   assert.deepEqual(inCol(w, 'held'), [76, 20, 23]);
+
+  // Queue #76 between #20's Hold and late Queue so either the old snapshot time or the Hold time puts #20 first.
+  w.reply = record({ held: [20] }, T0 + 1000);
+  act(bcard(w, 76), 'release').click(); await settle(); await settle();
+  w.reply = new Promise((r) => { answer = r; });
+  act(bcard(w, 20), 'release').click();
+  showAt(w, 'widgetshop');
+  answer(record({ held: [] }, T0 + 2000)); await settle(); await settle();
+  showAt(w, 'sample');
+  assert.deepEqual(inCol(w, 'queue'), [76, 20, 21, 22], 'a late Queue keeps its move time back in the snapshot column');
 });
 
 // Bug it catches: Pause answered 504 while the panel showed its loading state (another project picked, its data not

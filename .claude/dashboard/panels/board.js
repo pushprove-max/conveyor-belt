@@ -119,8 +119,7 @@
   // under several parts, and it is shown once. One a control answer moved between Held and Queue since the snapshot
   // came to its column when the host answered that move (S.moved; none when not known), even one moved back: not when
   // the snapshot saw it in a column, nor when a later answer moved another card.
-  function lanes() {
-    const d = S.d, c = S.ctl;
+  function lanes({ d, ctl: c, ctlAt, moved } = S) {
     if (!d.queue || !d.held) return { held: d.held ? d.held.map((x) => Object.assign({ reasons: [{ kind: 'you' }] }, x)) : null, queue: d.queue || null, waits: [] };
     const by = new Map();
     issues(d.open && d.open.held).concat(d.held, d.queue, issues(d.waits), issues(d.skipped)).forEach((x) => by.set(x.issue, Object.assign({}, by.get(x.issue), x)));
@@ -140,8 +139,8 @@
     // A card the answer in force puts in another column than the snapshot's own record does, with no time a seen answer
     // gave it (one the page never drew before that answer: queued since its last drawing, or held from another tab),
     // came to its column when the host had that answer (S.ctlAt; none when not known), never at its old snapshot time.
-    const at = S.ctlAt ? new Date(S.ctlAt).toISOString() : null;
-    const movedAt = (x) => (S.moved.has(x.issue) ? S.moved.get(x.issue) : c && (x.reasons.length > 0) !== (reasonsOf(x, own).length > 0) ? at : undefined);
+    const at = ctlAt ? new Date(ctlAt).toISOString() : null;
+    const movedAt = (x) => (moved.has(x.issue) ? moved.get(x.issue) : c && (x.reasons.length > 0) !== (reasonsOf(x, own).length > 0) ? at : undefined);
     const came = (x) => { const t = movedAt(x); return t === undefined ? x : Object.assign({}, x, { since: t }); };
     return { held: all.filter((x) => x.reasons.length).map(came), queue: pinned.concat(queue.filter((x) => !order.includes(x.issue))).map(came), waits };
   }
@@ -284,15 +283,19 @@
   // as the Board's own answer does (render). Each card it moves into or out of Held came to its column then; the
   // others keep their time (a card the page did not draw before it takes the answer's time in lanes()). holds: the
   // answer is to Pause, Resume or Stop (S.ctlHolds: render holds only such an answer against a snapshot of another mode).
-  function heard(rec, ms, holds) {
-    const inHeld = () => new Set(issues(lanes().held).map((x) => x.issue));
+  function heard(rec, ms, holds, state = S) {
+    const inHeld = () => new Set(issues(lanes(state).held).map((x) => x.issue));
     const was = inHeld();
-    S.ctl = rec; S.ctlAt = ms; S.ctlHolds = holds === true;
-    const now = inHeld(), when = S.ctlAt ? new Date(S.ctlAt).toISOString() : null;
-    new Set([...was, ...now]).forEach((n) => { if (was.has(n) !== now.has(n)) S.moved.set(n, when); });
+    state.ctl = rec; state.ctlAt = ms; state.ctlHolds = holds === true;
+    const now = inHeld(), when = ms ? new Date(ms).toISOString() : null;
+    new Set([...was, ...now]).forEach((n) => { if (was.has(n) !== now.has(n)) state.moved.set(n, when); });
   }
   // One the Rules panel was answered with is drawn as the Board's own for the project shown; one for another project is kept for it (S.kept) until it is picked again (render). The line's Undo stays: an Undo of a change to the pins works out what it sends from the newest pins when it is clicked (pinsBack).
-  const keepFor = (repo, rec, ms, holds) => S.kept.set(repo, { floor: null, ...S.kept.get(repo), ctl: rec, ctlAt: ms, ctlHolds: holds === true });
+  const keepFor = (repo, rec, ms, holds) => {
+    const k = S.kept.get(repo);
+    if (k && k.d) heard(rec, ms, holds, k);
+    else S.kept.set(repo, { floor: null, ctl: rec, ctlAt: ms, ctlHolds: holds === true });
+  };
   // One heard before the Board has a part (another tab's snapshot holds none) is kept too: render takes it at the first draw.
   const hear = (repo, rec, ms, holds) => { if (S.d && repo === S.d.repo) { heard(rec, ms, holds); draw(); } else keepFor(repo, rec, ms, holds); };
   window.DASH_APP.control.hear(hear);
@@ -771,8 +774,8 @@
   // again, and the next raise would send 4. An answer that came with no time is replaced by the next snapshot.
   // Once a snapshot has replaced that answer, the answer's time stays the floor: a snapshot begun before it that
   // arrives later still would bring the old record back, so the Board keeps what it shows and redraws it.
-  // The part holds every project on the host: the one the address picks is drawn. Another project picked keeps the last one's control answer, floor and
-  // last drawing (S.kept), which stand again once it is picked again; it drops the rest of what was answered for it (a card that answer moved takes its time again in lanes()). Every panel of the tab is drawn from
+  // The part holds every project on the host: the one the address picks is drawn. Another project picked keeps the last one's control answer,
+  // move times, floor and last drawing (S.kept) until it is picked again. Every panel of the tab is drawn from
   // the same part: the first of them to get a snapshot takes it and draws them all; the others, given the same snapshot for the same project, draw only themselves.
   const readOf = (view, ctx) => { const at = view && typeof view.readAt === 'string' ? Date.parse(view.readAt) : NaN; return Number.isFinite(at) ? at : (typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null); };
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
@@ -792,7 +795,12 @@
   };
   // Another project picked (render): the one shown is kept (S.kept) and the one picked takes back what was kept for it.
   const switchTo = (repo) => {
-    const k = S.kept.get(repo) || { ctl: null, ctlAt: null, floor: null, d: null }; S.kept.delete(repo); S.kept.set(S.d.repo, { ctl: S.ctl, ctlAt: S.ctlAt, ctlHolds: S.ctlHolds, floor: S.floor, d: S.d }); S.d = k.d || null; S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.ctlHolds = k.ctlHolds === true; S.floor = k.floor; S.moved.clear(); S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.seats = null; S.picks.clear();
+    const k = S.kept.get(repo) || { ctl: null, ctlAt: null, floor: null, d: null };
+    S.kept.delete(repo);
+    S.kept.set(S.d.repo, { ctl: S.ctl, ctlAt: S.ctlAt, ctlHolds: S.ctlHolds, floor: S.floor, d: S.d, moved: S.moved });
+    S.d = k.d || null; S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.ctlHolds = k.ctlHolds === true; S.floor = k.floor;
+    S.moved = k.moved || new Map();
+    S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.seats = null; S.picks.clear();
   };
   // The first draw (no S.d yet) takes the record heard for its project before it (hear), which then stands as the
   // Board's own answer until a snapshot replaces it (render).
