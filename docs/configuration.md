@@ -1107,7 +1107,9 @@ it depends on. When Conveyor reads the issues again after the split is recorded,
 lines count, so a change made after the split stays, for example `conveyor.sh control depends <slice> remove
 <issue>`. The Board and a run with `--only` show the split as the reason. An issue that
 only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
-card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
+card filed in the pick order, and Conveyor holds those slices and then withdraws them. If you turn the rule Off,
+Conveyor records why it withdrew the slices and builds the issue whole. If you turn it On and retry the same issue,
+Conveyor checks it again even if you did not edit it. Conveyor blocks the card and does not build the
 issue in these conditions:
 
 - it cannot read the records that tell if a card stopped in a split,

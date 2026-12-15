@@ -31,7 +31,8 @@
 # keeps those it filed, picked or not, where they are, and records the split as its own line with resumed, with no new
 # judge call. Else (the rule is Shadow, or the issue was edited) it ends the plan: it gives the issue back the slices'
 # place in the pick order, withdraws the slices filed for it, and checks the issue as any other. With the rule Off the
-# plan is ended the same way, with no line, and the issue is built whole. A card whose plan cannot be read from the records, whose plan's slices cannot be read, or not
+# issue is built whole. A withdrawal without a check records result and verdict ended, resumed and why (splitretire()).
+# A card whose plan cannot be read from the records, whose plan's slices cannot be read, or not
 # all withdrawn (a close GitHub did not confirm, a slice that a card took: a close does not stop that card), is blocked: built whole, it could build their work twice.
 # In shadow the card goes on and builds the issue whole, as with the rule off. On, with a split verdict, the slices are
 # filed as follow-ups of the issue (splitfile()), held or queued as the issue is, and in its place in the pick order
@@ -209,10 +210,9 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     splitpid "$1" "$2"
     # Slices not read, or not all withdrawn (splitend()), may stay queued: the card is blocked. Bug: built whole beside them.
     made=$(splitmade "$old" "$2" "$sf") || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and $made"; return 1; }
-    # Off builds the issue whole, the plan ended with no line. Bug: Off did not read the plan, and left its slices queued.
     if [ "$rule" != shadow ] && [ "$rule" != on ]; then
-      gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#. }"; return 1; }
-      echo "conveyor: card $1: the rule Split large issues is Off$gone" >&2; return 0
+      splitretire "$1" "$2" "$old" "$sf" "$made" "the rule Split large issues is Off"
+      return
     fi
   fi
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
@@ -220,7 +220,8 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   # An issue that cannot be read is built as it is, with no line (with no plan): its card reads it again (card()). A released issue is split from the body the owner said yes to, or not at all (relbody(), lib/pick.sh). A follow-up is not split.
   # With a plan (x), an issue not read blocks the card; one not split ends the plan (splitend()), as under Off. Bug: built whole beside its slices, and the follow-up label added to the parent, or a failed read of it, left the plan's slices queued beside it.
   splitread "$2" || { p=$?; [ -n "$x" ] || return 0; [ "$p" = 2 ] || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and #$2 could not be read"; return 1; }
-    gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#. }"; return 1; }; echo "conveyor: card $1: #$2 is a follow-up or is not split$gone" >&2; return 0; }
+    splitretire "$1" "$2" "$old" "$sf" "$made" "#$2 is a follow-up or is not split"
+    return; }
   if [ -n "$x" ]; then
     if [ "$rule" = on ] && [ "$(jq -r .split.hash <<<"$x")" = "$h" ]; then
       # Rule On and the plan's text: this card files the slices the plan lacks, with no new judge call.
@@ -481,6 +482,14 @@ splitend() { # <card> <issue> <splitfile or splitcards> <made json>
     else w+=", so its cards ${f%, } were to be taken out of the queue, but $x"; r=1; fi # Bug: "are taken out" beside "none is".
   fi
   echo "$w"; return "$r"
+}
+# Off builds the issue whole. Bug: Off did not read the plan, and left its slices queued.
+# End the plan without a hash: a later check of the same text still needs the judge.
+splitretire() { # <card> <issue> <old card> <splitfile or splitcards> <made json> <why>
+  local gone
+  gone=$(splitend "$3" "$2" "$4" "$5") || { splitstop "$1" "$2" "${gone#. }"; return 1; }
+  RECSYNC=1 record "$1" "$2" split ended "$(jq -cn --arg c "$3" --arg w "$6$gone" '{split: {verdict: "ended", resumed: $c, why: $w}}')"
+  echo "conveyor: card $1: $6$gone" >&2
 }
 # The newest split that a card of <issue> planned (the plan on its start line of the filing, splitcheck()) and that no
 # split line records: neither the card's own line nor that of a card that finished it (split.resumed). Prints

@@ -13,6 +13,15 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
+# A withdrawal alone made Health show a Split check row with zero checks.
+t_splitwithdrawhealth() {
+  setup '[]'
+  fx_in 'record c7 7 split ended "{\"split\":{\"verdict\":\"ended\",\"resumed\":\"c6\",\"why\":\"Off\"}}"'
+  [ "$RC" = 0 ] || fail "record withdrawal: $(cat "$T/$CASE/run.out")"
+  loop health | jq -e 'has("split") and .split == null' >/dev/null \
+    || fail "Health counted a withdrawal as a split check"
+}
+
 # The edit that adds `Depends on: #6` to #7 on GitHub (the stub's issues), once.
 DEPS6='grep -q "Depends on: #6" "$STUB/issues.json" || { jq -c "map(if .number == 7 then .body += \"\nDepends on: #6\" else . end)" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; }'
 
