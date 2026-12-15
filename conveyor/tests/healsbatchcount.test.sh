@@ -8,6 +8,19 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A retry with no next card held review entries forever, even after the issue closed on GitHub.
+t_healsbatchretryclosed() {
+  setup "[$(issue 2 2026-01-01)]"
+  { landed 1; landed 2; } | jq -c '.step = "blocked" | .result = "blocked"' > "$ST/retried.jsonl"
+  jq -c '{id: "h-\(.issue)", card, issue, repo, area: "area:engine", finding: "[P2] src/a.sh:3 fault. Proof: p",
+    why: "w", effect: "self-heals", from: "review", time}' "$ST/retried.jsonl" > "$ST/selfheals.jsonl"
+  fx_in 'healsbatch area:engine "" --count'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 1 ] || fail "closed retry #1 did not count: $(cat "$T/$CASE/run.out")"
+  fx_in 'healsbatch area:engine ""'
+  [ "$RC" = 0 ] && jq -se 'map(select(.batched) | .issue) == [1]' "$ST/selfheals.jsonl" >/dev/null \
+    || fail "expected only closed retry #1 to batch and open retry #2 to wait: $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl")"
+}
+
 # Bug it catches: the count took the list's lock, as a filing does, so it waited for each filing and each earlier count
 # to end (a traced run on the build machine spent 12.5 seconds in that wait). The test holds the lock as a filing does.
 # 100 entries of 30 files, of 10 cards. Card c0-1 is in flight, and so is c9-2, the Tests page's new card for c0-2

@@ -1255,8 +1255,9 @@ issue. When that issue has no area label, the entry has no area, and the Board s
 The list is fixed in batches, by area. The Board's Self-heals tab shows each area with all of its
 entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
 cards of at most `rules.batchsize` entries each (10 at first). An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
-card's change. When that card was given back with `conveyor.sh retry`, the entry waits until the next card of its
-issue lands or closes, also before that card is picked. If you shut a batch card before it lands (`conveyor.sh shut`), its entries go back to the list for the
+card's change. After `conveyor.sh retry`, a review entry waits for the next card to land or close. If you close
+the issue on GitHub before Conveyor picks it again, the entry is ready for a batch. If Conveyor cannot read
+the issue list, the entry still waits. If you shut a batch card before it lands (`conveyor.sh shut`), its entries go back to the list for the
 next batch card. `conveyor.sh retry` of that card takes them again, and is refused when another batch card holds
 them. A later review that rules an entry of a batch card `harm` files no second card for it.
 When the sort moves findings of an audit issue to the self-heals list or the docs list, the issue's body still names them. The card of that issue

@@ -98,8 +98,8 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     # to the next batch card of its area once that card ends. A card with no GitHub issue given back by `retry` is
     # known by its new card too (TACARDS was): the entry waits while the card of its own id or its new card is busy.
     # An issue given back by `retry` has no line in the card records until its next card is picked (its lines are in the
-    # retried file), so it is busy too, until a card of it has landed or closed. So is a card with no GitHub issue given
-    # back so (a main-red fix card or a Tests page card): it is busy while the card of its record (TACARDS, MAINRED) has
+    # retried file). It waits while the issue is open or GitHub cannot be read. A retried card with no GitHub issue
+    # (a main-red fix card or a Tests page card) is busy while the card of its record (TACARDS, MAINRED) has
     # not landed or closed. That card is the given-back one until the pick, and its next card from the pick on: a
     # Tests page entry names the given-back card in its was, a main-red one by its commit, which the given-back card's
     # picked line (in the retried file) names. The retried file is long and the records grow, so each goes to jq as a
@@ -124,13 +124,22 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
       | ([($ta[0][], $re[0][]) | select((.card | type) == "string" and $ec[.card] == null) | .card, (.was // [])[]]
         + [$re[0][] | select((.card | type) == "string" and $ec[.card] == null) | .sha | strings | . as $s | $r[] | select(.red == $s) | .card]
         | map(select($rs[.] != null and $have[.] == null)) | unique) as $rc
-      | {cards: (($open | map(.card)) + $rc), issues: (($open | map(.issue | select(. != 0))) + ($ri - ($end | map(.issue))))}' "$hd/cards") \
+      | {cards: (($open | map(.card)) + $rc), issues: ($open | map(.issue | select(. != 0))),
+         retries: ($ri - ($g | map(.[0].issue)))}' "$hd/cards") \
       || { echo "conveyor: the card records could not be read; nothing filed" >&2; exit 1; }
+    if jq -e '.retries != []' <<<"$busy" >/dev/null; then
+      if openissues number > "$hd/issues" && jq -se 'length == 1 and (.[0] | type == "array" and all(.[]; .number | type == "number"))' "$hd/issues" >/dev/null; then
+        busy=$(jq -c --slurpfile gh "$hd/issues" 'INDEX($gh[0][]; .number) as $open
+          | .retries |= map(select($open[tostring] != null))' <<<"$busy") || exit 1
+      else
+        echo "conveyor: cannot read open issues. Entries for retried issues will wait." >&2
+      fi
+    fi
     # One pass over the list: the named ids, the busy cards and issues and each card the Tests page gave a new card for
     # (the first that names it in its was) are looked up by key (tojson, so 5 and "5" stay apart), not scanned again
     # for each entry.
     es=$(jq -cs --arg a "$a" --argjson ids "$ids" --slurpfile b <(printf '%s\n' "$busy") --slurpfile tc <(printf '%s\n' "$tac") \
-      'def idx: map({key: tojson, value: true}) | from_entries; ($ids | idx) as $want | ($b[0].cards | idx) as $bc | ($b[0].issues | idx) as $bi
+      'def idx: map({key: tojson, value: true}) | from_entries; ($ids | idx) as $want | ($b[0].cards | idx) as $bc | ($b[0] | .issues + .retries | idx) as $bi
       | (reduce $tc[0][] as $t ({}; reduce (($t.was // []) | arrays | .[] | tojson) as $w (.; if has($w) then . else .[$w] = $t.card end))) as $new
       | map(objects | select((if $ids == [] then (.area // "") == $a else $want[.id | tojson] != null end) and .batched == null))
       | map(.card as $c | . + {wait: (([$c, ($new[$c | tojson] // $c)] | any($bc[tojson] != null)) or (.from == "review" and $bi[.issue | tojson] != null))})' "$hd/list" 2>/dev/null) || es='[]'
