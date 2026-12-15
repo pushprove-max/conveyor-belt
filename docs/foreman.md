@@ -66,10 +66,10 @@ If you type a message instead, the Foreman declines the question and reads your 
 If you close the terminal, the open question comes back when you restart. An answer on the Board takes
 precedence over a later answer in the terminal.
 
-To show the terminal Foreman a tracked file, name its project and give the exact path in your message.
-Put quotes around a path with spaces. For a plan or report, say which it is. You can also name an HTML
-mockup or an image. These files must be in the project.
-The Foreman reads up to 32,768 bytes at a time. An image must fit in one read and the CLI must accept
+The terminal Foreman can read files that Git tracks in the group's projects. You need not name the path.
+Git must also track plans, reports, HTML mockups and images. The Foreman refuses private paths such as
+`.env`, `.ssh` and `.git`. It does not follow symbolic links.
+The Foreman reads up to 65,536 bytes at a time. An image must fit in one read and the CLI must accept
 attachments. The Foreman can also read the installed manual, a procedure by heading and its own notes.
 It records the path, size and time of a read. It leaves the file contents out of the turn log.
 
@@ -96,9 +96,10 @@ The work stays held until you approve a release. If the command fails after it p
 that issue before you ask for another. The terminal does not repeat the filing.
 
 The terminal Foreman can change its own `state.md`, `rules.md` and `owner-way.md`. A rule or profile
-line must quote your answer and cite its ruling. To replace a line, the Foreman must ask what should
-replace it and show you the file name and the full line. Your answer supplies the new text.
-It cannot delete a rule or profile line. The Foreman can append an issue number to
+line that it adds or changes must quote your answer and cite a valid ruling that no other line in
+that file uses. You can give the answer in your own words without a special question. To delete a
+line, the Foreman must match it with its valid ruling citation. A void ruling does not count.
+The Foreman can append an issue number to
 `await-<project>.txt` to wait for it or a negative number to cancel. It cannot edit the checkout.
 
 If the Foreman driver cannot confirm which conversation answered, it pauses and leaves the work pending.

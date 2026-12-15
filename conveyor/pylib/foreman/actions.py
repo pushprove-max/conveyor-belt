@@ -231,8 +231,9 @@ def page(history, key):
     body = history.sent[key]
     if not body:
         return "This action already returned."
-    more = "\n[more pages]" if len(body) > files.LIMIT else ""
-    text = body[:files.LIMIT - len(more)].decode("utf-8", "ignore")
+    limit = 32768
+    more = "\n[more pages]" if len(body) > limit else ""
+    text = body[:limit - len(more)].decode("utf-8", "ignore")
     history.sent[key] = body[len(text.encode()):]
     return text + more
 

@@ -161,8 +161,9 @@ class Turn(unittest.TestCase):
     def test_compact_before_next_turn(self):
         """A full journal must keep the plan read and high sequence without keeping private prompts."""
         path = common.FD + "/turns.jsonl"
-        Path(common.CONVEYOR_MAIN).mkdir()
+        subprocess.run(["git", "init", "-q", common.CONVEYOR_MAIN], check=True)
         Path(common.CONVEYOR_MAIN, "plan.md").write_text("private tool output")
+        subprocess.run(["git", "-C", common.CONVEYOR_MAIN, "add", "plan.md"], check=True)
         answers = [event('{"read":{"root":"project","path":"plan.md","offset":0,"length":32}}'),
                    event(json.dumps({"reply": "x" * 1500})), event(EDIT), event(), event()]
         with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run, \
@@ -318,6 +319,7 @@ class Turn(unittest.TestCase):
         return turn, plan
 
     def read_evidence(self, turn, path):
+        subprocess.run(["git", "-C", common.CONVEYOR_MAIN, "add", "--", path], check=True)
         request = {"root": "project", "path": str(path.relative_to(common.CONVEYOR_MAIN)), "offset": 0, "length": 1}
         self.assertIn("evidence", json.loads(turn.dispatch(self.reader, {"read": request})))
 
@@ -737,7 +739,7 @@ class Turn(unittest.TestCase):
 
         with mock.patch.object(subprocess, "run", side_effect=swap):
             good, big, other, bad = self.files([{"read": r} for r in (
-                read, dict(read, length=32769), dict(read, root="other"), read)])
+                read, dict(read, length=65537), dict(read, root="other"), read)])
         self.assertIn('"2345"', good)
         self.assertIn("byte range", big)
         self.assertIn("Cannot read", other)
@@ -765,32 +767,36 @@ class Turn(unittest.TestCase):
         self.assertNotIn("private plan", private)
 
     def test_project_evidence(self):
-        """Apostrophes and source folder names must not hide tracked files or grant access outside the project."""
+        """Unnamed tracked files allow a full read, but naming an untracked plan cannot grant access."""
         root = Path(common.CONVEYOR_MAIN)
-        paths = ["conveyor/foreman/foreman.sh", ".github/workflows/check build.yml", ".codex/config.toml"]
+        paths = ["conveyor/foreman/foreman.sh", ".github/workflows/check build.yml", ".codex/config.toml",
+                 ".env", ".ssh/config", "private.key"]
         for path in paths:
-            (root / path).parent.mkdir(parents=True)
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_text("tracked evidence")
+        (root / paths[0]).write_text("x" * 65536)
         subprocess.run(["git", "init", "-q", root], check=True)
         subprocess.run(["git", "-C", root, "add", "--", *paths], check=True)
         outside = Path(common.FD, "plan.md")
         outside.write_text("outside")
-        paths.append(str(outside))
-        owner = "Read the owner's plan " + " ".join(f'"{p}"' for p in paths)
+        (root / "plan.md").write_text("untracked")
+        paths.extend([".git/config", "plan.md", str(outside)])
+        owner = f"Read the owner's plan plan.md and {outside}"
         with mock.patch.object(step.client, "scratch_root", return_value=common.FD):
-            script, workflow, private, plan = self.files([
-                {"read": {"root": "project", "path": p, "offset": 0, "length": 100}} for p in paths], owner)
-        self.assertIn("tracked evidence", script)
+            script, workflow, *denied = self.files([
+                {"read": {"root": "project", "path": p, "offset": 0, "length": 65536}} for p in paths], owner)
+        self.assertIn("x" * 65536, script)
         self.assertIn("tracked evidence", workflow)
-        self.assertIn("byte range", private)
-        self.assertIn("Cannot read", plan)
+        for path, prompt in zip(paths[2:], denied, strict=True):
+            self.assertRegex(prompt, "byte range|Cannot read", path)
 
     def test_attachment(self):
         """Only approved bytes reach the driver, even when the original path changes."""
         root = Path(common.CONVEYOR_MAIN)
-        root.mkdir()
+        subprocess.run(["git", "init", "-q", root], check=True)
         image = root / "screen.gif"
         image.write_bytes(b"GIF89a")
+        subprocess.run(["git", "-C", root, "add", image], check=True)
         request = {"read": {"root": "project", "path": image.name, "offset": 0, "length": 100}}
         self.driver.attach = None
         unsupported, = self.files([request], "Read screen.gif")
@@ -839,32 +845,32 @@ class Turn(unittest.TestCase):
         self.assertEqual((folder / "await-project.txt").read_text(), "42\n-42\n")
         self.assertNotIn("updated note", (folder / "turns.jsonl").read_text())
 
-    def test_unrelated_prompt_cannot_replace_rule(self):
+    def test_void_ruling_cannot_delete_rule(self):
         folder = Path(common.FD)
         note = folder / "rules.md"
         note.write_text("A ruling:A")
-        (folder / "rulings.jsonl").write_text(json.dumps({"id": "p9", "source": "prompt", "answer": "ok"}))
-        self.files([{"edit": {"path": "rules.md", "old": "A ruling:A", "new": "ok ruling:p9"}}])
+        (folder / "rulings.jsonl").write_text(json.dumps({"id": "A", "source": "prompt", "answer": "A", "void": True}))
+        self.files([{"edit": {"path": "rules.md", "old": "A ruling:A", "new": ""}}])
         self.assertEqual(note.read_text(), "A ruling:A")
 
     def test_neighbor_ruling(self):
-        """A neighboring citation cannot authorize deleting a rule or replacing it with a copy."""
+        """A fresh ruling needs no special question, but a neighboring citation cannot replace a rule."""
         folder = Path(common.FD)
         rows = [{"id": key, "source": "prompt", "answer": key} for key in "AB"]
         rows.append({"id": "C", "source": "ask", "answer": "C",
-                     "question": "What should replace this line in rules.md? A ruling:A"})
+                     "question": "Which option?"})
         (folder / "rulings.jsonl").write_text("\n".join(map(json.dumps, rows)))
         a, b, c = [f"{key} ruling:{key}\n" for key in "ABC"]
         (folder / "rules.md").write_text(a + b)
         (folder / "owner-way.md").write_text(a + b)
         requests = [{"edit": {"path": path, "old": old, "new": new}} for path, old, new in (
-            ("rules.md", a, ""), ("owner-way.md", a, b), ("rules.md", a + b, b + b),
-            ("owner-way.md", a, c), ("rules.md", b, c), ("rules.md", a, c))]
+            ("owner-way.md", a, b), ("rules.md", a + b, b + b),
+            ("owner-way.md", a, ""), ("rules.md", a, c), ("rules.md", b, ""))]
         prompts = self.files(requests)
-        for prompt in prompts[:-1]:
+        for prompt in prompts[:2]:
             self.assertIn("Cannot edit", prompt)
-        self.assertEqual((folder / "rules.md").read_text(), c + b)
-        self.assertEqual((folder / "owner-way.md").read_text(), a + b)
+        self.assertEqual((folder / "rules.md").read_text(), c)
+        self.assertEqual((folder / "owner-way.md").read_text(), b)
 
     def test_missing_answer(self):
         """An incomplete ruling must not authorize a rule by converting a missing answer to text."""

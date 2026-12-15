@@ -1190,6 +1190,8 @@ Lanes and the Foreman:
   folder. Run the command with your choice of CLI to check the installed version. None of the three has passed
   the [live check](foreman.md) yet. An unlisted version stops before it takes the role. If Conveyor prints
   a sign-in command, run it in a terminal. Keep your usual settings and credentials where they are.
+  The [terminal Foreman](foreman.md) can read tracked project files without an exact path in your
+  message. It needs a valid ruling to add, change or delete a rule or profile line.
 - `foreman status [<project>]` prints the state of the Foreman's projects as short text ([Foreman](foreman.md)).
 - `foreman note-drop <line>` removes each line equal to `<line>` from the Foreman's `plugin-bugs.md` and prints how
   many it removed. `<line>` is one note line that starts with `- `. When it removes none, it prints 0, and this is not

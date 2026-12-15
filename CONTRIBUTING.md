@@ -176,6 +176,9 @@ Run `codex --version`, `opencode --version` or
 `CONVEYOR_FOREMAN_LIVE_CHECK='codex:codex-cli 0.177.3' conveyor.sh foreman --cli codex`.
 Use `opencode:` for OpenCode and `antigravity:` for agy. Keep the setting local to the command.
 If Conveyor asks you to sign in, use the command it shows and repeat the launch.
+For the file check, ask about tracked source without naming the path. Check that the terminal Foreman
+refuses an untracked plan even when you name it. Use a valid ruling to change a line in `rules.md`
+or `owner-way.md`, then delete the line with its citation.
 
 ## License
 
