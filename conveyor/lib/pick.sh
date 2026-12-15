@@ -898,6 +898,8 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
       if tcovl add "${n#c:}" "$d"; then OVLCARDS=$qa; else echo "conveyor: card ${n#c:} changes $f as $w does, and the dependency could not be added; it is picked without it" >&2; fi
       continue; fi
     [ -z "${OVL_SEEN[$n]+1}" ] || continue # the owner's × on the Board is not undone
+    c=$(ctl) || return 0 # the owner can put an issue on now while the check runs
+    jq -e --argjson n "$n" '.now | index($n) == null' <<<"$c" >/dev/null || continue
     b=$(mktemp) || b=''
     ans=$(DEPSBODY=$b depends "$n" add "$d" 2>&1) || { rm -f "$b"; echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; continue; }
     # The pick's first ready issue may now be one after it, and a card placed before that one in the order, which
