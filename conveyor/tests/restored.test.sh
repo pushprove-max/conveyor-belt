@@ -352,18 +352,24 @@ t_planstaterules() {
   [ "$RC" = 0 ] || fail "Plan card rules: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: Plan controls and shell navigation got no comparison guidance in a card's rules.
+# Bug it catches: Plan cards missed refresh rules even when they got the control guidance shared with the shell.
 t_plancontrolrules() {
   setup '[]'
   tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
     ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the Board area rules"
   fx_in 'for prefix in .claude/dashboard/parts parts; do
-    for part in plan-page plan-mockup ct-shell ct-shell-rules board-cards; do
+    for part in plan-page plan-review plan-mockup ct-shell ct-shell-rules board-cards; do
       path=$prefix/$part.js
-      case $part in board-*) rule=board-state ;; *) rule=board-plan ;; esac
-      expected=$(cat "$MAIN/.conveyor/rules/$rule.md") && [ -n "$expected" ] &&
-        rules=$(cardrules "{\"title\":\"$path\"}") && [[ $rules == *"$expected"* ]] ||
-        { echo "$path did not receive $rule"; exit 1; }
+      rules=$(cardrules "{\"title\":\"$path\"}") || exit 1
+      case $part in
+        plan-*) want=(board-plan board-state) ;;
+        board-*) want=(board-state) ;;
+        ct-*) want=(board-plan) ;;
+      esac
+      for rule in "${want[@]}"; do
+        expected=$(cat "$MAIN/.conveyor/rules/$rule.md") && [ -n "$expected" ] && [[ $rules == *"$expected"* ]] ||
+          { echo "$path did not receive $rule"; exit 1; }
+      done
     done
   done'
   [ "$RC" = 0 ] || fail "Board card rules: $(cat "$T/$CASE/run.out")"
