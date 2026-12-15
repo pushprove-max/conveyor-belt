@@ -238,11 +238,22 @@ teststeponly() { [ "$(jq -r '.rules.teststeponly' <<<"${CARDCTL:-$(ctl 2>/dev/nu
 # The card rules (plan section 10): the core rules, then the pack's card-rules.md, then each area rule file the pack's
 # areas map, by path glob, to a path the issue's title or body names (as written, or by its tail: cardrulestail()), in the pack's order, each file once (seen_area)
 # when two globs map to it; then, with test.cardSpine set, its text (spinetext(), lib/spine.sh). The pack's files are read from main's checkout, as the pack is; a pack with no card-rules.md adds none. With the rule Only the Test step runs tests on (teststeponly()), each paragraph that starts with the line TESTRUNS (up to its next empty line) is left out, and TESTSTEP stands in place of the first; off, the rules are the files' text. On failure, prints why.
-cardrules() { # <issue json>
-  local r t a g f x ps c; local -A seen_area=()
+cardstatic() {
+  local r t
   r=$(cat "$RULES" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "the card rules file $RULES is missing or empty; a card never builds without it"; return 1; }
   [ ! -e "$MAIN/.conveyor/card-rules.md" ] || { t=$(cat "$MAIN/.conveyor/card-rules.md") && r+=$'\n\n'$t; } \
     || { echo "the pack's card rules $MAIN/.conveyor/card-rules.md could not be read"; return 1; }
+  printf '%s' "$r"
+}
+# Only these two trusted files may enter Claude's system prompt.
+sysrules() {
+  local r
+  r=$(cardstatic) && r=$(cardrulesout "$r") || { echo "$r"; return 1; }
+  printf '# Rules\n\n%s' "$r"
+}
+cardrules() { # <issue json>
+  local r t a g f x ps c; local -A seen_area=()
+  r=$(cardstatic) || { echo "$r"; return 1; }
   a=$(spineareas) && c=$(spinetext) || { echo "the project pack $PACK could not be read"; return 1; }
   mapfile -t ps < <(jq -r '[.title, .body] | map(strings) | join("\n") | scan("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?")' <<<"$1")
   while IFS=$'\t' read -r g f; do

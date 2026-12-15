@@ -8,7 +8,7 @@
 LEANTOOLS=Bash,Read,Edit,Write
 # The rule Build prompt (buildPrompt of the control record the card started on, CARDCTL, else the one in force): lean
 # when it is the word lean; full for each other value, and for a record with no such key or that cannot be read. With
-# lean, session1() (lib/session.sh) gives each builder the short rules (leanargs()). Only Claude gets
+# lean, session1() (lib/session.sh) gives each builder the short rules (buildargs()). Only Claude gets
 # LEANTOOLS, the system prompt of leansystem() and no Serena.
 buildlean() { [ "$(jq -r '.buildPrompt' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = lean ]; }
 # The text of LEANSYSTEM (lib/paths.sh), the --system-prompt of a Claude session with the rule Build prompt lean
@@ -47,11 +47,22 @@ leanprompt() { # <prompt> <card>
   r=$(cardrulesout "$r") || { printf '%s\n' "$r"; return 1; }
   printf '%s' "$h$r$m${1#*"$m"}"
 }
-# session1()'s arguments (lib/session.sh: <worktree> <prompt> [step] [seat] [delta] [card prompt] ...) for a lean
-# builder session, in LEANA: its prompt <2> and card prompt <6> through leanprompt(), the rest as given, so a fix that
-# resumes the build is told the same card prompt the build was (fixwarm(), lib/claudelast.sh). Fails, printing why.
-leanargs() {
-  local p c=''; p=$(leanprompt "$2" "${1##*/}") || { echo "$p"; return 1; }
-  [ $# -lt 6 ] || { c=$(leanprompt "$6" "${1##*/}") || { echo "$c"; return 1; }; }
-  if [ $# -ge 6 ]; then LEANA=("$1" "$p" "$3" "$4" "$5" "$c" "${@:7}"); else LEANA=("$1" "$p" "${@:3}"); fi
+# Prepare session1's arguments before it checks whether the fix can resume the build.
+# A lean session replaces the rules in both the prompt and the card prompt used by fixwarm.
+buildargs() { # <agent> <session1 arguments...>
+  local agent=$1
+  shift
+  BUILDARGS=("$@")
+  if buildlean; then
+    BUILDLEAN=1
+    BUILDARGS[1]=$(leanprompt "$2" "${1##*/}") || { echo "${BUILDARGS[1]}"; return 1; }
+    [ $# -lt 6 ] || BUILDARGS[5]=$(leanprompt "$6" "${1##*/}") || { echo "${BUILDARGS[5]}"; return 1; }
+    [ "$agent" != claude ] || LEANSYS=$(leansystem) || { echo "$LEANSYS"; return 1; }
+  elif [ "$agent" = claude ]; then
+    claudedyn
+    if [ "$CONVEYOR_CLAUDEAPPEND" = 1 ]; then
+      SYSRULES=$(sysrules) || { echo "$SYSRULES"; return 1; }
+      BUILDARGS[1]=${2#"$SYSRULES"$'\n\n'}
+    fi
+  fi
 }

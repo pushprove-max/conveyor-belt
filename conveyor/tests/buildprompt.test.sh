@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the rule Build prompt (buildPrompt of the control record the card started on, CARDCTL): how a
-# build or fix session starts with it full, absent or lean (buildlean(), leanprompt() and leanargs(),
+# build or fix session starts with it full, absent or lean (buildlean(), leanprompt() and buildargs(),
 # lib/buildprompt.sh; session1() and builder(), lib/session.sh), and the command that sets it, `control build-prompt`
 # (lib/control.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -27,7 +27,7 @@ bpsetup() {
 # $T/$CASE/<name>.brief and its arguments, with the worktree's path as WT, to $T/$CASE/<name>.args.
 bprun() { # <name> <filter> [<step> <seat> [<brief file> <args file>]]
   printf '%s' "$2" > "$T/$CASE/$1.filter"; rm -f "$STUB/sessions" "$STUB/brief"
-  fx_in 'CARDCTL=$(ctl | jq -c -f "$T/$CASE/'"$1"'.filter") && [ -n "$CARDCTL" ] || exit 3
+  fx_in 'CONVEYOR_CLAUDEAPPEND='"$CONVEYOR_CLAUDEAPPEND"'; CARDCTL=$(ctl | jq -c -f "$T/$CASE/'"$1"'.filter") && [ -n "$CARDCTL" ] || exit 3
     cardsettings "$FXWT.settings" && cp "$FXWT.settings" "$T/$CASE/'"$1"'.settings" || exit 4
     p=$(cardprompt c7 "the header" "$(cardrules "$(cat "$T/$CASE/issue7")")" "the brief") && printf "%s" "$p" > "$T/$CASE/'"$1"'.card" || exit 5
     t=$(session "$FXWT" "$p" '"${3:-build} ${4:-builder}"') || exit 6
@@ -70,6 +70,59 @@ t_buildpromptfull() {
       || fail "the $k build's prompt does not ask for D<n> lines when the issue has an inline Done when: line"
   done
 }
+# A full build must share only the rendered core and pack rules, leaving the area and brief in stdin.
+t_buildpromptappend() {
+  bpsetup
+  tune '.areas = {"area.txt": ".conveyor/area.md"}'
+  echo 'Area only' > "$R/.conveyor/area.md"
+  printf '\nYour own test runs, in a build or fix session:\nOld pack instructions\n' >> "$R/.conveyor/card-rules.md"
+  # Capture the single argument, including its line breaks, before the stub joins the command words.
+  echo 'while [ $# -gt 1 ]; do if [ "$1" = --append-system-prompt ]; then printf "%s" "$2" > "$STUB/system"; break; fi; shift; done' > "$STUB/build"
+  fx_in 'CONVEYOR_CLAUDEAPPEND=1
+    CARDCTL=$(ctl | jq -c ".buildPrompt = \"full\" | .rules.teststeponly = true")
+    issue="{\"title\":\"area.txt\"}" vrule="" hdr="header"
+    rules=$(cardrules "$issue") && cardsettings "$FXWT.settings" || exit 3
+    p=$(cardprompt c7 "$hdr" "$rules" "private brief")
+    session "$FXWT" "$p" || exit 4
+    sys=$(cat "$STUB/system") || exit 5
+    core=$(cardrulesout "$(cat "$RULES")")
+    [[ $sys == "$(printf "# Rules\n\n%s\n\n%s" "$core" "$(cat "$SRC/lib/test-card-rules.md")")" && $sys == *"$TESTSTEP"* ]] || exit 6
+    # Removing the pack test paragraph can leave a blank line before the area rule.
+    [[ $(cat "$STUB/brief") =~ ^[[:space:]]*"Area only".*"Conveyor card c7. header".*"private brief" ]] || exit 7'
+  [ "$RC" = 0 ] || fail "Claude system rules (6 content, 7 stdin), exit $RC: $(cat "$T/$CASE/run.out")"
+}
+
+# A ping must replay the build rules, and a switch of those rules must invalidate the cached session.
+t_buildpromptswitch() {
+  bpsetup
+  : > "$STUB/build"
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-build"}' \
+    '{"type":"assistant","session_id":"s-build","message":{"model":"m","usage":{"input_tokens":3,"cache_read_input_tokens":50,"cache_creation_input_tokens":7}}}' \
+    '{"type":"result","session_id":"s-build","is_error":false,"result":"done","usage":{"input_tokens":3,"output_tokens":1}}' > "$STUB/claude-usage"
+  fx_in 'CONVEYOR_CLAUDEAPPEND=1
+    CARDCTL=$(ctl | jq -c ".buildPrompt = \"full\" | .rules.teststeponly = true")
+    issue="{\"title\":\"area.txt\"}" vrule="" hdr="header"
+    rules=$(cardrules "$issue") && cardsettings "$FXWT.settings" || exit 3
+    p=$(cardprompt c7 "$hdr" "$rules" "private brief")
+    buildargs claude "$FXWT" "$p" || exit 4
+    sys=$SYSRULES
+    hash=$(printf "%s" "$sys" | p_sha256) || exit 5
+    cat "$STUB/claude-usage" > "$FXWT.out"
+    claudelast "$FXWT" claude m "" build "${BUILDARGS[1]}" "" "$(cltools "$FXWT")"
+    jq -e --arg h "$hash" ".sysRulesHash == \$h" "$FXWT.claudelast" || exit 8
+    warmping "$FXWT" && [[ $(cat "$STUB/sessions") == *"--append-system-prompt $sys "* ]] || exit 6
+    [[ $(fixresume "$FXWT" m "" claude "$(cltools "$FXWT")") == s-build ]] && fixwarm "$FXWT" "$p" || exit 7
+    echo "Changed pack rule" >> "$MAIN/.conveyor/card-rules.md"
+    RAN=old OWN=1
+    noengine() { return 0; }
+    echo "{\"pid\":$$,\"commit\":\"new\"}" > "$SAYS"
+    switchcode c7 fix
+    [[ $rules == *"Changed pack rule"* ]] || exit 12
+    newtexts p
+    buildargs claude "$FXWT" "$p" && [[ $SYSRULES == *"Changed pack rule"* ]] || exit 13
+    [ -z "$(fixresume "$FXWT" m "" claude "$(cltools "$FXWT")")" ]'
+  [ "$RC" = 0 ] || fail "Claude rules (8 hash, 6 ping, 7 warm resume, 12 switch, 13 new rules, 1 stale resume), exit $RC: $(cat "$T/$CASE/run.out")"
+}
 # The lines of card-core.md, not empty, that card-lean.md does not have, in $T/$CASE/coreonly.
 bpcoreonly() { grep -vxF -f "$SRC/rules/card-lean.md" "$SRC/rules/card-core.md" | grep -v '^[[:space:]]*$' > "$T/$CASE/coreonly"; [ -s "$T/$CASE/coreonly" ] || fail "card-core.md has no line card-lean.md lacks"; }
 # The <name> session started lean: its arguments give the tools LEANTOOLS, the text of lean-system.md as its system
@@ -104,7 +157,7 @@ bplean() { # <name> [teststep]
 # Bug: a non-Claude builder got full rules on lean cards or received Claude's tool and system prompt flags.
 bpcli() {
   issue 7 2026-01-01 > "$T/$CASE/issue7"
-  bprun "$1" '.buildPrompt = "lean"' build builder "$2" "$3"
+  CONVEYOR_CLAUDEAPPEND=1 bprun "$1" '.buildPrompt = "lean"' build builder "$2" "$3"
   bprec "$1" lean
   local prompt
   if [ "$1" = antigravity ]; then
@@ -114,7 +167,7 @@ bpcli() {
   fi
   [[ $prompt == *$'# Rules\n\n'"$(cat "$SRC/rules/card-lean.md")"$'\n\nConveyor card c7. the header'*'the brief'* ]] \
     || fail "$1 did not get the lean rules and brief"
-  [ -s "$T/$CASE/$1.args" ] && ! grep -Eq -- '--(tools|system-prompt)([ =]|$)' "$T/$CASE/$1.args" || fail "$1 arguments: $(cat "$T/$CASE/$1.args")"
+  [ -s "$T/$CASE/$1.args" ] && ! grep -Eq -- '--(tools|system-prompt|append-system-prompt)([ =]|$)' "$T/$CASE/$1.args" || fail "$1 arguments: $(cat "$T/$CASE/$1.args")"
 }
 t_buildpromptcodex() {
   cxsetup; fx_wt : b.txt one
@@ -138,7 +191,8 @@ t_buildpromptagy() {
 # card's settings and hooks changed with it; or the card prompt a review and the judge read lost the full rules.
 t_buildpromptlean() {
   bpsetup; bpcoreonly
-  bprun full '.buildPrompt = "full"'; bprun lean '.buildPrompt = "lean"'
+  bprun full '.buildPrompt = "full"'; CONVEYOR_CLAUDEAPPEND=1 bprun lean '.buildPrompt = "lean"'
+  ! grep -qF -- '--append-system-prompt' "$T/$CASE/lean.args" || fail "lean Claude also got full system rules"
   bplean lean; bprec lean lean
   cmp -s "$T/$CASE/full.settings" "$T/$CASE/lean.settings" || fail "the card settings file differs with buildPrompt lean: $(diff "$T/$CASE/full.settings" "$T/$CASE/lean.settings" | head -n 5)"
   cmp -s "$T/$CASE/full.card" "$T/$CASE/lean.card" || fail "the card prompt a review reads changed with buildPrompt lean"
