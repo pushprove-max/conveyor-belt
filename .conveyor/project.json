@@ -451,6 +451,16 @@
           "max-depth"
         ],
         "run": "bash .conveyor/lint-js.sh {files}"
+      },
+      {
+        "files": [
+          ".claude/dashboard/*.css",
+          ":(exclude).claude/dashboard/vendor"
+        ],
+        "triggers": [
+          ".conveyor/lint-css.sh"
+        ],
+        "run": "bash .conveyor/lint-css.sh {files}"
       }
     ],
     "policy": [
@@ -461,6 +471,7 @@
       "ruff.toml",
       "ty.toml",
       ".conveyor/lint-js.sh",
+      ".conveyor/lint-css.sh",
       "eslint.config.js",
       ".conveyor/lint-traps.sh",
       ".conveyor/lint-py-traps.py"

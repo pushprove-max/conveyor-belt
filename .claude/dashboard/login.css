@@ -101,7 +101,7 @@ button, input { font: inherit; color: inherit; }
 /* The buttons. */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 11px; border-radius: var(--r-sm);
   border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text);
-  font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 120ms, border-color 120ms, color 120ms; }
+  font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--text-2); }
 .btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 .btn:disabled { opacity: 0.48; cursor: progress; }
@@ -111,9 +111,6 @@ button, input { font: inherit; color: inherit; }
 .btn-primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--cyan); border-color: var(--cyan); }
 .btn-quiet { background: transparent; border-color: var(--border); color: var(--text-2); }
 .btn-quiet:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
-@media (prefers-reduced-motion: reduce) {
-  .btn { transition: none; }
-}
 @media (max-width: 420px) {
   .login { padding: 10px; place-items: start center; }
 }
