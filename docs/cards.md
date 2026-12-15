@@ -200,7 +200,12 @@ card goes back to the queue. When `gh` cannot read that issue for another cause,
 
 The `buildPrompt` setting in the control record applies to Claude Code, Codex, OpenCode and Antigravity.
 Set it with `conveyor.sh control build-prompt full|lean` or the Build prompt row on the Board's Rules tab.
-The default is `full`. With `lean`, each build, fix and rebuild gets the short rules from
+The default is `full`. When Claude Code accepts `--append-system-prompt`, Conveyor adds the core rules and
+the pack's `.conveyor/card-rules.md` to the system prompt so cards can share a prompt cache. The area rules
+and the brief stay in the user message. If the system rules change, the next fix starts a new session.
+With older versions of Claude Code, all the rules stay in the user message.
+
+With `lean`, each build, fix and rebuild gets the short rules from
 `conveyor/rules/card-lean.md` under `# Rules`. They replace the core rules, the pack's `.conveyor/card-rules.md`,
 the area rules and the Card Spine text. The header, the issue and the rest of the brief stay the same.
 
@@ -234,6 +239,14 @@ function that the issue names. With ast-grep, ast-grep finds them in each file o
 that ast-grep reads, such as shell (Bats too), Java, JavaScript and Python. It finds a call in `$(name)`, a Java method
 and a JavaScript arrow function, which a text search misses. It does not list a file that names the function only in
 a comment or a string. Other files, and every file without ast-grep, come from a text search.
+
+For a split part, Conveyor looks for files and functions in the part first, then in the parent issue.
+The brief lists callers and mapped tests for up to 20 tracked files and 20 functions in all.
+
+For each local issue number or card ID on a `Depends on:` line, Conveyor checks the latest landing.
+If the main branch and the build worktree's commit both contain it, `# Landed predecessor changes` gives
+the short commit ID, changed files, function names that Git's changes reveal and tests the change touched.
+Use the list as a starting point. It can miss functions and stops at 2,000 characters.
 
 The brief of a build session has a `# What the review will check` section. For each kind of Done-when item (test,
 docs or behaviour), it gives the rule that the review applies, in the words of the review's own instructions, and
@@ -1014,14 +1027,19 @@ From the end of a card's build, through the checks before its review, and while 
 keeps the card's last Claude session in the prompt cache for the fix. Before a session of the card starts again (a
 fix, a rebuild or a rebase), Conveyor stops these requests and starts them again after it. It stops them when the card ends. When the `fix` or `testFix` seat could continue that session (the same CLI, model and account), and the session has had no
 answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
-and route as the session had, so that it uses the same prompt cache. When the route changed after the session's last
+and route as the session had. It also uses the session's effort when the record gives it. When the route changed after the session's last
 try started, Conveyor sends no request, and the `warm` line shows `failed` with that reason. It runs with the card's hooks off, so it gets
 none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The
 card's denied and ask permissions still apply to it.
 It sends two at most after each build, fix or rebase session, and two at most in each review. Each request shows in the card's steps as a `warm` line, and its bar on the card's track ends when the request ended. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
-After an answer that reads the session's prompt cache, the time limit for a fix that continues the session starts
-again. A request that gets no answer, or whose answer reads none of that cache, shows `failed` with its reason, the
-time limit does not start again, and Conveyor sends no more requests until the next session or review of the card. Set `tunables.fixWarmPing` to 0 to send none. An
+The time limit for a fix that continues the session starts again only if the answer meets these conditions.
+
+- It reads at least one token from the cache.
+- It reads at least as many tokens as it writes to the cache.
+- If the record gives the previous context size, it reads at least half that many tokens from the cache.
+
+If the request gets no answer or fails a check, the `warm` line shows `failed` and the reason.
+The time limit stays the same. Conveyor sends no more requests until the card's next session or review. Set `tunables.fixWarmPing` to 0 to send none. An
 OpenCode, Codex or Antigravity session gets no such request.
 
 A Codex fix session does the same with the card's last Codex session (`codex exec resume <thread_id>`), with the same

@@ -10,6 +10,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 
 # Declining the only finding used to block immediately without asking again for the missing hold.
 t_dwpromoted() {
@@ -541,9 +542,9 @@ t_truststop() {
     || fail "stopped c7-7 7 on a review whose c7-7.trust says it got the checklist: its line lacks trust: true: $(st 'select(.step == "review")') $(cat "$T/$CASE/run.out")"
 }
 
-# Card-specific instructions and diff paths used to break the shared rules prefix on each CLI.
+# Diff paths used to split the shared rules and instructions from Serena and AGENTS.md.
 t_reviewrulesfirst() {
-  agysetup '[]'; fx_wt : b.txt one
+  agysetup '[]'; serenaon '["review"]' serena; fx_wt : b.txt one
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" || fail "c8's worktree could not be made"
   echo "$GO" > "$STUB/opencode-answer"
   echo "$GO" > "$STUB/review.1"
@@ -557,6 +558,11 @@ EOF
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
   fx_in 'rules=$(printf "first rule\n\nsecond rule")
     printf -v prefix "# Rules\n\n%s\n\n" "$rules"
+    rule="project rule"
+    printf -v agents "# AGENTS.md\n%s" "$rule"
+    for c in c7 c8; do
+      echo "$rule" > "$CARDS/$c/AGENTS.md" && git -C "$CARDS/$c" add AGENTS.md || exit 1
+    done
     for cli in claude codex opencode antigravity; do for c in c7 c8; do
       ins=$REVIEW; [ $c = c7 ] || printf -v ins "%s\n\n%s\n\n%s" "$REVIEW" "$INHERIT" "$HELD"
       m=m; [ $cli != opencode ] || m=opencode:p/m; [ $cli != antigravity ] || m=gem-1
@@ -568,6 +574,14 @@ EOF
         echo "$cli review of $c lost the shared rules prefix, instructions or brief: ${p:0:300}"
         exit 1
       }
+      [ "$cli" != codex ] || continue
+      before=${p%%"$CARDS/$c.rv/"*}
+      [[ $before != "$p" && $before == "$prefix$ins"* ]] &&
+        [[ $cli == opencode || $before == *"$SERENATIP"* ]] &&
+        [[ $cli == antigravity || $before == *"$agents"* ]] || {
+          echo "$cli review of $c lost the worktree path or put it before the static sections"
+          exit 1
+        }
     done; done'
   [ "$RC" = 0 ] || fail "$(tail -n 5 "$T/$CASE/run.out")"
 }

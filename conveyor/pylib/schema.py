@@ -652,7 +652,7 @@ class CardRecord(Shape):
     buildPrompt: Literal["full", "lean"] = ABSENT  # the rule Build prompt a build session started with (session1())
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
-    cacheFirst: Annotated[CacheFirst | CodexFirst, ALT] = ABSENT  # a Claude session's first request {read, write}; a Codex review's first turn {input, cached} (REVIEWREAD)
+    cacheFirst: Annotated[CacheFirst | CodexFirst, ALT] = ABSENT  # Claude {read, write} or Codex {input, cached} for the first request or, on Codex, the first available turn
     diag: Annotated[Diag, ALT] = ABSENT
     misses: Misses | None = ABSENT
     missModels: AStrs = ABSENT

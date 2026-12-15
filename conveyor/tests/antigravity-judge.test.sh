@@ -6,6 +6,43 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
+
+# A staged path before the rules breaks the shared judge prefix. Partial markers must leave the brief intact.
+t_judgerulesfirst() {
+  agysetup '[]'; serenaon '["judge"]' serena; fx_wt : b.txt one
+  fx_in "$(cat <<'SH'
+    # Capture each launcher's stdin in its events file without starting a model.
+    slot_keepwords() { KEEP=(bash -c cat); }
+    ocrun() { cat; }
+    agyro() { cat; }
+    model=m effort=low js=() sec=$SECONDS
+    d=$(acctenv "$ACCT") || exit 1
+    codexsb read-only
+    printf -v gap '\n\n'
+    rules="# Rules${gap}shared$gap"
+    card="Conveyor card ${FXWT##*/}. header${gap}findings"
+    for cli in judgeclaude judgeoc judgecodex agyjudge; do
+      static=Instructions
+      [ "$cli" = judgeoc ] || static+="$gap$SERENATIP"
+      path=$FXWT.rv/staged.diff
+      [ "$cli" != judgecodex ] || path=
+      for brief in "$rules$card" "$card" "${rules}findings"; do
+        mkdir -p "$FXWT.rv" || exit 1
+        ("$cli" "$FXWT" Instructions "$brief" gem-1 low) || { echo "$cli failed"; exit 1; }
+        p=$(<"$FXWT.judge.events")
+        prefix=$static suffix=$brief
+        if [ "$brief" = "$rules$card" ]; then prefix=$rules$static; suffix=$card; fi
+        [[ $p == "$prefix"*"$path"*"$gap$suffix" ]] || {
+          echo "$cli misplaced rules, instructions, Serena, diff or findings for $brief: ${p:0:200}"
+          exit 1
+        }
+      done
+    done
+SH
+)"
+  [ "$RC" = 0 ] || fail "$(tail -n 15 "$T/$CASE/run.out")"
+}
 
 agyfinishfx() {
   judging "[$(issue 7 2026-01-01)]"; agystub

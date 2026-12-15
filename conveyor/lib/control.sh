@@ -858,24 +858,26 @@ cacheenv() {
 # that does work on any call does it there, not in a checkout), or not at all when no folder can be made:
 # CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after. The same
 # help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/pick.sh):
-# CONVEYOR_CLAUDESCHEMA (1 or 0), kept and exported as CONVEYOR_CLAUDEDYN is. It also says, in CONVEYOR_CLAUDEHEADLESS
+# CONVEYOR_CLAUDESCHEMA, and --append-system-prompt for full builds: CONVEYOR_CLAUDEAPPEND (both 1 or 0,
+# kept and exported as CONVEYOR_CLAUDEDYN is). It also says, in CONVEYOR_CLAUDEHEADLESS
 # (four digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
 # --no-chrome, --permission-prompts and --max-budget-usd: the array CLAUDE_HL holds each of the first two it takes (a
 # build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no slash
 # command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(), lib/review.sh),
 # and CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the dollars its card and issue limits
-# leave, usdstop() in lib/records.sh: builder(), lib/session.sh). Any one of the three answers not of its form reads the help again.
+# leave, usdstop() in lib/records.sh: builder(), lib/session.sh). Any one of the answers not of its form reads the help again.
 claudedyn() {
   local h='' d f hl=''
-  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01][01] ]]; then
+  if [[ ${CONVEYOR_CLAUDEAPPEND:-} != [01] || ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01][01] ]]; then
     if d=$(mktemp -d 2>/dev/null); then h=$(cd "$d" && timeout 60 claude --help 2>/dev/null < /dev/null) || :; rm -rf "$d"; fi
     grep -qE -- '(^|[[:space:],])--exclude-dynamic-system-prompt-sections([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDEDYN=1 || CONVEYOR_CLAUDEDYN=0
     grep -qE -- '(^|[[:space:],])--json-schema([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDESCHEMA=1 || CONVEYOR_CLAUDESCHEMA=0
+    grep -qE -- '(^|[[:space:],])--append-system-prompt([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDEAPPEND=1 || CONVEYOR_CLAUDEAPPEND=0
     for f in --disable-slash-commands --no-chrome --permission-prompts --max-budget-usd; do
       grep -qE -- "(^|[[:space:],])$f([[:space:],=]|\$)" <<<"$h" && hl+='1' || hl+='0'
     done
     CONVEYOR_CLAUDEHEADLESS=$hl
-    export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS
+    export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS CONVEYOR_CLAUDEAPPEND
   fi
   # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_HL by lib/pick.sh; CLAUDE_PP by lib/review.sh; CLAUDE_MB by lib/session.sh
   if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi

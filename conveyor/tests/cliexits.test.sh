@@ -58,7 +58,7 @@ ce_row() {
 ce_run() { # <cli> <stub> <record file> <exit>
   local c run
   echo "$1" >> "$STUB/runs"; c=c$(wc -l < "$STUB/runs")-7; rm -f "$STUB/comments"
-  if [ "$CE_STEP" = build ]; then run="session \"\$w\" 'Build the issue.'"; else run="review \"\$w\" 'Review the change.'"; fi
+  if [ "$CE_STEP" = build ]; then run="CONVEYOR_CLAUDEAPPEND=1 session \"\$w\" 'Build the issue.'"; else run="review \"\$w\" 'Review the change.'"; fi
   # A fork of the case's one engine load (its pack set by ce_row), on the slot's state daemon as fx_in's (zyg_stdb).
   engine_once "$(! zyg_ok || zyg_stdb)
     w=\$CONVEYOR_CARDS/$c; git -C \"\$CONVEYOR_MAIN\" worktree add -q --detach \"\$w\" && echo '{}' > \"\$w.settings\" \

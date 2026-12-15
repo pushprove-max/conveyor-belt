@@ -359,16 +359,9 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
 OPENCODEREAD=$(<"$CODE/jq/opencoderead.jq")
 # SESSIONREAD (above) and CODEXREAD, each with CPDEFS (lib/claudelast.sh) before it: the one test of a compaction line.
 SESSIONREAD=$CPDEFS$(<"$CODE/jq/sessionread.jq")
-CODEXREAD=$CPDEFS$(<"$CODE/jq/codexread.jq")
-# What a Codex review's events say of it: its tokens and split (the turns completed, else $run, the running
-# total its session file held), and its turns and tool calls by kind (the items that are not a message or reasoning), and cacheHit, the share of input read from the cache (null when no input). Nothing when no usage is there. cacheFirst: its first completed turn's {input (all its input tokens, cached among them), cached}, as a Claude line's keeps its first request's cache; none when no turn completed ($run is a running total, not a first turn).
-REVIEWREAD='[inputs | fromjson? // empty] as $all
-  | ([$all[] | select(.type == "item.completed") | .item.type // "item"]) as $it
-  | ($all | map(select(.type == "turn.completed") | .usage | objects)) as $t
-  | (if ($t | length) > 0 then $t elif $run != null then [$run] else [] end)
-  | {input: (map((.input_tokens // 0) - (.cached_input_tokens // 0)) | add), read: (map(.cached_input_tokens // 0) | add), output: (map(.output_tokens // 0) | add)}
-  | select(.input != null) | {tokens: {codex: (.input + .output)}, usage: ., model: $m, effort: $e, sec: $s, stats: {cacheHit: (if (.input + .read) > 0 then .read / (.input + .read) * 1000 | round / 1000 else null end),
-    turns: ($t | length), tools: ($it | map(select(IN("agent_message", "reasoning", "item") | not)) | group_by(.) | map({key: .[0], value: length}) | from_entries)}} + (if ($t | length) > 0 then {cacheFirst: ($t[0] | {input: (.input_tokens // 0), cached: (.cached_input_tokens // 0)})} else {} end)'
+CODEXUSAGE=$(<"$CODE/jq/codexusage.jq") || return 1
+CODEXREAD=$CPDEFS$CODEXUSAGE$(<"$CODE/jq/codexread.jq")
+REVIEWREAD=$CODEXUSAGE$(<"$CODE/jq/reviewread.jq") || return 1
 # What an OpenCode run's events (opencode run --format json) say of it, always one object: the usage each step reports
 # when it ends (step_finish: input, output, reasoning, cache read and write, each apart from the others, and cost, the
 # dollars OpenCode prices them at), summed. usage is {input, write, read, output, cost}, reasoning counted as output, as
@@ -430,9 +423,10 @@ stopuse() { # <card> <issue>
       f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$OCREVIEWREAD" "$wt.events" 2>/dev/null | tail -n 1 | jq -c 'del(.effort)' 2>/dev/null) ;;
     review:*) [ -s "$wt.events" ] || return 0
       # A review stopped before its turn completed: its running total from its session file (as review() reads it), else its live file's.
-      roll=$(rollout "$wt.events"); [ -z "$roll" ] || { run=$(cxtotal "$roll"); rm -f "$roll"; }
+      roll=$(rollout "$wt.events"); [ -z "$roll" ] || run=$(cxtotal "$roll")
       [ -n "$run" ] || run=$(liveusage "$wt.live")
-      f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" --argjson run "${run:-null}" "$REVIEWREAD" "$wt.events" 2>/dev/null | tail -n 1 | jq -c 'del(.effort)' 2>/dev/null) ;;
+      f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" --argjson run "${run:-null}" --rawfile roll "${roll:-/dev/null}" "$REVIEWREAD" "$wt.events" 2>/dev/null | tail -n 1 | jq -c 'del(.effort)' 2>/dev/null)
+      [ -z "$roll" ] || rm -f "$roll" ;;
     *) return 0 ;;
   esac; fi
   [ -n "$f" ] || f=$(jq -cn --argjson s "${s:-0}" --arg m "$m" '{model: $m, sec: $s, unread: "the output of the stopped session could not be read"}')
@@ -678,6 +672,7 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
     opencode) ocexec "$1" "$BUILD_TIMEOUT" "$3" "$4" "${7:-}" <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2${SERENA_SAY-}" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
     *) proxyenv && acctrun "$5" || exit 1; claudeargs "$1.settings"; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_ARGS: claudeargs(), lib/control.sh; the cap, above; BUILDLEAN: session1()
+      [ -z "${SYSRULES:-}" ] || a+=(--append-system-prompt "$SYSRULES")
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
         "${CLAUDE_ARGS[@]}" "${SERENA_A[@]}" --output-format stream-json --verbose <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
   esac
@@ -713,13 +708,9 @@ session1() {
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
     codex) read=$CODEXREAD; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
   esac
-  local BUILDLEAN='' LEANSYS='' LEANA=()
-  if buildlean; then
-    leanargs "$@" || return 1
-    set -- "${LEANA[@]}"
-    BUILDLEAN=1
-    [ "$agent" != claude ] || LEANSYS=$(leansystem) || { echo "$LEANSYS"; return 1; }
-  fi
+  local BUILDLEAN='' LEANSYS='' BUILDARGS=() SYSRULES=''
+  buildargs "$agent" "$@" || return 1
+  set -- "${BUILDARGS[@]}"
   rm -f "$1.spent" "$1.stalled"; { [ -n "$BUILDLEAN" ] && echo lean || echo full; } > "$1.out.prompt"; serenaargs "$1" "$([ -n "$LEANSYS" ] || serenarole "${3:-build}" "$role")" "$agent"; local tls=''; [ "$agent" != claude ] || tls=$(cltools "$1") || tls=''; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "$dir" "$fxa" "$tls") # tls: the tools and route this Claude session starts on (cltools()), read here, before it starts (and again before each retry, below): fixresume() compares them, and claudelast() records them, not a route the owner set while it ran. serenaargs: Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder(), set before fixresume() reads them: a Claude session is resumed only with the tools, MCP config and route it had (cltools(), lib/claudelast.sh), as other ones miss its whole prompt cache. fx: the warm session (Claude, OpenCode --session, Codex thread or agy --conversation) a review fix or a test fix resumes (lib/claudelast.sh)
   local wo=''; [ -z "$fxok$fxs" ] || [ ! -e "$1.p2warm" ] || { [ -n "$fx" ] || { : > "$1.p2cold"; echo "the build session went cold before the fix round of the review's P2 findings could resume it"; return 1; }; wo=1; };[ "$agent" != codex ] || : > "$1.out.codex" # .p2warm: a fix round afterreview() (lib/card.sh) gave a review's P2 findings (once a card) only as the warm session could fix them; its first try with that session gone cold (a wait for the API, a seat or a slot since) runs no session, marks <worktree>.p2cold and fails, and cardfix() files the findings as new-p2 would (bug: a cold fix ran on findings that were to be filed); with Fix session fresh (fxs) too, as no fix then resumes. It stays for each try of the round (cardfix() removes it after the session): wo, the round is warm only, so a later try that would run fresh (a lost resume, fixlost(); a stall; apitries()'s next session1()) does the same (bug: those ran a cold fix, as the first try had removed .p2warm). .out.codex: a try on Codex, so apitries() reads its words as Codex's (session() removes it)
   # sy: the Serena line builder() adds to a try's prompt (SERENA_SAY); none on the Claude try told only the delta dw of the warm session it resumes, whose same Serena (fixresume()'s tools check) was told that line already.
@@ -770,7 +761,7 @@ session1() {
     echo "conveyor: card ${1##*/}: its ${3:-build} made no progress for ${STUCK}s: ended, $([ -n "$wo" ] && echo "$P2COLDSAY" || echo "and run once more after ${REVIEW_PAUSE}s")" >&2
     sleep "$REVIEW_PAUSE"; [ ! -e "$1.out.unpriced" ] || outfirst "$1" # after the pause, as apitries() does: a stop in it keeps <worktree>.out once
   done
-  [ -z "$es" ] || f=$(jq -c --argjson p "$es" "$APIFOLD"' | .resumedEmpty = true' <<<"$f"); [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); [ -z "$fxs" ] || f=$(jq -c --arg s "$([ "$fxs" = fresh ] && echo fresh || { [ -n "$rf" ] && echo resume; } || echo lost)" '.fixSession = $s' <<<"$f"); [ "${3:-build}" != build ] || f=$(jq -c --arg b "$([ -n "$BUILDLEAN" ] && echo lean || echo full)" '.buildPrompt = $b' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" "$p" "$cz" "$tls"; [ -z "$rk" ] || { [ -e "$1.claudelast" ] && [ "$(cxroll "$(cxthread "$1.out")")" = "$rk" ]; } || rm -f "$rk" # claudelast: the session a fix after this one resumes (lib/claudelast.sh); rk: the last Codex session file this step kept, removed unless the record names it
+  [ -z "$es" ] || f=$(jq -c --argjson p "$es" "$APIFOLD"' | .resumedEmpty = true' <<<"$f"); [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); [ -z "$fxs" ] || f=$(jq -c --arg s "$([ "$fxs" = fresh ] && echo fresh || { [ -n "$rf" ] && echo resume; } || echo lost)" '.fixSession = $s' <<<"$f"); [ "${3:-build}" != build ] || f=$(jq -c --arg b "$([ -n "$BUILDLEAN" ] && echo lean || echo full)" '.buildPrompt = $b' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" "$p" "$cz" "$tls" "$effort"; [ -z "$rk" ] || { [ -e "$1.claudelast" ] && [ "$(cxroll "$(cxthread "$1.out")")" = "$rk" ]; } || rm -f "$rk" # claudelast: the session a fix after this one resumes (lib/claudelast.sh); rk: the last Codex session file this step kept, removed unless the record names it
   [ "$agent" != claude ] || proxypack; f=$(jq -c --arg a "$agent" '. + {cli: $a}' <<<"$f" 2>/dev/null || printf '%s\n' "$f") # cli: the CLI the seat ran it on (the Card Inspector's model pill), on its line and its spent one
   f=$(routed "$f" "$agent"); [ ! -s "$1.refusals" ] || f=$(jq -c --rawfile r "$1.refusals" '([$r | splits("\n") | select(test("^[A-Za-z0-9_.-]+$"))] | group_by(.) | map({key: .[0], value: length}) | from_entries) as $b | if $b == {} then . else .stats = ((.stats | objects) // {}) + {refusedBy: $b} end' <<<"$f" 2>/dev/null || printf '%s\n' "$f"); rm -f "$1.refusals" # the last try's guard refusals by guard (guardrefused(), lib/guardfail.sh): stats.refusedBy, {<guard name>: <count>}, beside stats.refused; a line that is not one name alone is not counted
   s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guard-dispatch.sh, guardrun.sh: blocks the card

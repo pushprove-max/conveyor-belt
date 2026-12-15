@@ -52,12 +52,12 @@ t_contractclaudeschema() {
 t_contractclaudeschemahelp() {
   # stub: --help prints $STUB/help and counts the call, as claudedyn() reads it
   cread 'printf "%s\n" "#!/usr/bin/env bash" "echo help >> \"\$STUB/helps\"; cat \"\$STUB/help\"" > "$STUB/claude"
-    echo "  --json-schema <schema>   JSON Schema for structured output" > "$STUB/help"
-    unset CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA; claudedyn; echo "$CONVEYOR_CLAUDEDYN$CONVEYOR_CLAUDESCHEMA"
-    echo "  --json-schemas <x>" > "$STUB/help"; CONVEYOR_CLAUDEDYN=1; unset CONVEYOR_CLAUDESCHEMA; claudedyn; echo "$CONVEYOR_CLAUDEDYN$CONVEYOR_CLAUDESCHEMA"
-    claudedyn; echo "$CONVEYOR_CLAUDEDYN$CONVEYOR_CLAUDESCHEMA"'
-  [ "$(cat "$T/$CASE/out")" = $'01\n00\n00' ] && [ "$(wc -l < "$STUB/helps")" = 2 ] \
-    || fail "claudedyn() on a help with --json-schema, then (CONVEYOR_CLAUDESCHEMA unset) one with --json-schemas, then with both known, did not give 01, 00, 00 with 2 help reads: $(cat "$T/$CASE/out") reads: $(cat "$STUB/helps" 2>&1)"
+    echo "  --append-system-prompt <text> --json-schema <schema>   JSON Schema for structured output" > "$STUB/help"
+    unset CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA; claudedyn; echo "$CONVEYOR_CLAUDEDYN$CONVEYOR_CLAUDESCHEMA$CONVEYOR_CLAUDEAPPEND"
+    echo "  --append-system-prompt-file --json-schemas <x>" > "$STUB/help"; CONVEYOR_CLAUDEDYN=1; unset CONVEYOR_CLAUDESCHEMA; claudedyn; echo "$CONVEYOR_CLAUDEDYN$CONVEYOR_CLAUDESCHEMA$CONVEYOR_CLAUDEAPPEND"
+    claudedyn; echo "$CONVEYOR_CLAUDEDYN$CONVEYOR_CLAUDESCHEMA$CONVEYOR_CLAUDEAPPEND"'
+  [ "$(cat "$T/$CASE/out")" = $'011\n000\n000' ] && [ "$(wc -l < "$STUB/helps")" = 2 ] \
+    || fail "schema and append flags or their near names gave the wrong capabilities or repeated the probe: $(cat "$T/$CASE/out") reads: $(cat "$STUB/helps" 2>&1)"
 }
 # Bug: askmodel() reads a Codex seat's answer from the file its -o flag names; a codex stub that writes it elsewhere fails
 # every call on a Codex seat.

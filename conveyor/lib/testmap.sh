@@ -769,18 +769,64 @@ briefcalls() { # <worktree> <name> <defs> [<briefsg() output>]
   briefat "$(awk 'FILENAME == ARGV[1] { print; seen[$0]; next } !($0 in seen)' \
     <(grep -vE -e "^[^:]*:[0-9]+:[[:space:]]*${n}[[:space:]]*$" <<<"$lines" | briefcode) <(briefcode <<<"$lines"))" < <(briefcode lines <<<"$lines")
 }
+# Read only identifiers from added declarations and Git's enclosing function hints.
+brieffunctions() { # <worktree> <commit>
+  git -C "$1" show --format= --first-parent --no-renames --no-color --no-ext-diff --no-textconv -U0 "$2" |
+    awk '/^@@ / { sub(/^@@ .* @@ /, ""); h = 1 }
+      /^diff --git / { h = 0 }
+      h && /^\+/ { sub(/^\+/, "") }
+      !h || /^-/ { next }
+      { sub(/^[ \t]*/, "")
+        sub(/^((export|async|pub|static|public|private) +)+/, "")
+        if (/^(const|let|var) +[A-Za-z_][A-Za-z_0-9]* *=.*=>/) sub(/^[a-z]+ +/, "")
+        else if (!sub(/^(function|def|func|fn) +/, "") && !/^[A-Za-z_][A-Za-z_0-9]* *\(\) *\{/) next
+        if (match($0, /^[A-Za-z_][A-Za-z_0-9]*/)) { n = substr($0, 1, RLENGTH); if (!seen[n]++) print n }
+      }'
+}
+
+briefprevious() { # <worktree> <issue json>
+  local wt=$1 refs rows ref sha short files tests funcs out=''
+  refs=$(jq -c "$DEPS"'needs + carddeps' <<<"$2") || return 1
+  [ "$refs" != '[]' ] || return 0
+  rows=$({
+    landedall | jq -Rc 'split("\t") | {card: .[0], issue: (.[1]|tonumber), sha: .[2], time: .[3], step: "landed"}' &&
+      olds && recs
+  } | jq -rn --argjson refs "$refs" '
+    [inputs | select(.step == "landed" and ((.issue | IN($refs[])) or (.card | IN($refs[]))))] as $lines
+    | $refs[] as $r | [$lines[] | select(.issue == $r or .card == $r)] | max_by(.time)
+    | select(.sha | strings | test("^([a-f0-9]{40}|[a-f0-9]{64})$"))
+    | [($r | if type == "number" then "#\(.)" else . end), .sha] | @tsv') || return 1
+  while read -r ref sha; do
+    [ -n "$sha" ] || continue
+    git -C "$wt" merge-base --is-ancestor "$sha" "refs/heads/$BRANCH" &&
+      git -C "$wt" merge-base --is-ancestor "$sha" HEAD || continue
+    short=$(git -C "$wt" rev-parse --short "$sha") || return 1
+    files=$(git -C "$wt" show --format= --first-parent --no-renames --name-only "$sha") || return 1
+    tests=$(testpaths <<<"$files") || return 1
+    funcs=$(brieffunctions "$wt" "$sha") || return 1
+    [ -n "$out" ] || out=$'\n\n# Landed predecessor changes\nUse these hints on '"$BRANCH"' as a starting point. Check the full scope in the issue.'
+    out+=$'\n'"- $ref ($short)"
+    [ -z "$funcs" ] || out+=" functions: $(paste -sd, - <<<"$funcs")"
+    [ -z "$tests" ] || out+=" tests: $(paste -sd, - <<<"$tests")"
+    out+=" files: $(paste -sd, - <<<"$files")"
+    if [ ${#out} -gt 2000 ]; then out="${out:0:1997}..."; break; fi
+  done <<<"$rows"
+  printf '%s' "$out"
+}
+
 # The build brief's starting point (card(), cardbuild()): for each tracked file (with or without a :line) and each
 # function (name() or name(args)) the issue names, in backticks or bare, the files that define it, the files that call
 # it, each with its first two lines there (file:12,40) (a call of a function; a file that names another by its
 # path or name) and the test files the test map (mapread())
 # ties to its file, one line each. The text says it is a starting point, never the scope: a call made by a name built at
-# run time, or in another language, is not found. Nothing when the issue names no tracked file or function, or the
-# search finds nothing for a name. The text starts with a blank line, as a part of the brief does.
-startbrief() { # <worktree> <issue json>
+# run time, or in another language, is not found. Scan the part before its parent. Landed dependencies get their
+# own section even when the caller search finds nothing.
+startbrief() { # <worktree> <issue json> [<parent issue json>]
   local wt=$1 toks t n defs dl hits tests m out='' lines='' fns=() files=() d sg
   mapfile -t toks < <(jq -r '[.title, .body] | map(strings) | join("\n") as $x
     | [($x | scan("`([^`\n]+)`") | .[0]), ($x | scan("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*\\(\\)"))
-       , ($x | scan("\\.?[A-Za-z0-9_][A-Za-z0-9_./-]*[A-Za-z0-9_](?::[0-9]+(?:-[0-9]+)?)?") | select(test("[./]")))] | unique | .[:80][]' <<<"$2")
+       , ($x | scan("\\.?[A-Za-z0-9_][A-Za-z0-9_./-]*[A-Za-z0-9_](?::[0-9]+(?:-[0-9]+)?)?") | select(test("[./]")))] | unique | .[:80][]' <<<"$2
+${3:-}")
   for t in "${toks[@]}"; do
     [[ $t =~ ^(.+):[0-9]+(-[0-9]+)?$ ]] && t=${BASH_REMATCH[1]}
     if [[ $t =~ ^([A-Za-z_][A-Za-z0-9_]*)\(.*\)$ ]]; then fns+=("${BASH_REMATCH[1]}"); else files+=("$t"); fi
@@ -788,9 +834,10 @@ startbrief() { # <worktree> <issue json>
   m=$(mapread "$wt" 2>/dev/null) || m=''
   if [ ${#files[@]} -gt 0 ]; then
     # Each path, ./ cut: its tracked file, else the one that ends with it (lib/x.sh: conveyor/lib/x.sh), none if two do.
-    mapfile -t files < <(git -C "$wt" ls-files -- 2>/dev/null | awk 'NR == FNR { sub(/^(\.\/)+/, ""); if ($0 != "") t[$0]; next }
-      { f[++k] = $0; if ($0 in t) x[$0]; s = $0; while (sub(/^[^\/]*\//, "", s)) if (s in t) { c[s]++; u[s] = $0 } }
-      END { for (s in c) if (c[s] == 1 && !(s in x)) y[u[s]]; for (i = 1; i <= k; i++) if (f[i] in x || f[i] in y) print f[i] }' <(printf '%s\n' "${files[@]}") - | head -n 20)
+    mapfile -t files < <(git -C "$wt" ls-files -- 2>/dev/null | awk 'NR == FNR { sub(/^(\.\/)+/, ""); if ($0 != "") { t[$0]; f[++k] = $0 } next }
+      { if ($0 in t) x[$0] = $0; s = $0; while (sub(/^[^\/]*\//, "", s)) if (s in t) { c[s]++; u[s] = $0 } }
+      END { for (s in c) if (c[s] == 1 && !(s in x)) x[s] = u[s]
+        for (i = 1; i <= k && n < 20; i++) if (f[i] in x && !seen[x[f[i]]]++) { print x[f[i]]; n++ } }' <(printf '%s\n' "${files[@]}") -)
     for t in "${files[@]}"; do
       hits=$({ git -C "$wt" -c core.quotePath=false grep -nIE -e "$(briefref "$wt" "$t")" -- . ':(exclude)*.md' 2>/dev/null; briefown "$wt" "$t"; } | briefcode lines | t=$t awk -F: '$1 != ENVIRON["t"]')
       hits=$(briefat "$(briefcode <<<"$hits")" <<<"$hits"); out=''; [ -z "$hits" ] || out="named in $(briefrank "$hits")"
@@ -817,7 +864,8 @@ startbrief() { # <worktree> <issue json>
     [ -z "$m" ] || [ -z "$defs" ] || tests=$(mapfile -t d <<<"$defs"; jq -r '.sources as $s | [$ARGS.positional[] as $f | ($s | objects | .[$f] // [])[]] | unique[]' --args "${d[@]}" <<<"$m")
     [ -z "$tests" ] || out+="${out:+; }mapped test files $(briefcap "$tests")"
     [ -z "$out" ] || lines+=$'\n'"- \`$n()\`: $out"
-  done < <(printf '%s\n' "${fns[@]}" | sort -u | head -n 20)
+  done < <(printf '%s\n' "${fns[@]}" | awk '!seen[$0]++ && ++n <= 20')
   [ -z "$lines" ] || printf '\n\n# Where to start: callers and mapped tests\nThe issue names these files and functions. The list is a starting point, not the scope: it can miss a caller (a name built at run time, a call in another language) and a test. Check it against the code, and change only what the issue asks for.%s\n' "$lines"
+  briefprevious "$wt" "$2"
 }
 . "${BASH_SOURCE[0]%/*}/testmaphand.sh" || return 1 # mapask(), maprunbuild(), mapquit(), mapwhole(), mapredo()

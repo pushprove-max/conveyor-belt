@@ -70,6 +70,10 @@ SPLITASKMOCKUP='# Approved mockup
 The slices inherit the approved mockup of the parent issue as <worktree>.mockup.html.
 For every UI slice, include an explicit visual parity item in doneWhen that checks the layout, cards and sections,
 spacing, hierarchy and formatting against <worktree>.mockup.html. Keep the visual requirements alongside the functional checks.'
+SPLITASKDONE='- Every slice doneWhen item must be verifiable during build and test. Use code behavior, tests, docs or checks.
+  Never add or copy external or post-build gates into doneWhen. These include live owner approval of protected-file
+  or lint-policy changes, review sign-off, merge or landing, release and deployment. Conveyor enforces approval,
+  policy and review separately after the build. Tests of approval behavior are fine.'
 SPLITASK='One coding session is about to build the issue below as one change. Large issues often go wrong when they are
 built as one change. Decide whether this issue is better built as 2 to 6 smaller issues (slices), each built,
 reviewed and landed on its own, one after the other.
@@ -79,6 +83,7 @@ The rules of a split:
 - Each slice has a title, Done-when items of its own, and the numbers of the Done-when items of the issue that it
   covers (D1, D2 and so on, as they are numbered below).
 - Each Done-when item of the issue is covered by exactly one slice.
+'"$SPLITASKDONE"'
 - A slice that changes the same code as an earlier slice depends on it: give the numbers of the earlier slices it
   depends on (1 is the first slice).
 - When the issue gives an order for its work, the slices follow that order (slice 1 does the first step): the
@@ -576,6 +581,7 @@ The rules of a split:
 - A slice is a part the issue does not need: a complete change that works on its own once the core has landed. It
   has a title, Done-when items of its own, and the files of the change it takes (those files go back to what main
   has on this card, and the slice builds them again).
+'"$SPLITASKDONE"'
 - Each file of the change is in exactly one part: the core or one slice. The core has one file at least.
 - A slice that changes the same code as an earlier slice depends on it: give the numbers of the earlier slices it
   depends on (1 is the first slice).

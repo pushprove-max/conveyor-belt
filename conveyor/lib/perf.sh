@@ -312,7 +312,7 @@ PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type)
 # Codex, which gives none: the step's seconds), and their cache reads as a share of all their input tokens. Claude's
 # readBands and requestsP50 are of the build, fix and judge lines, by step: the three bands of their stats.readBands
 # ({n, read} each) summed, and the median of their stats.requests. Codex's firstCachedPct is the median of cached over
-# input of the cacheFirst of its lines (a review's first turn). A line written before these fields has none and is left
+# input of the cacheFirst of its review and judge lines. A line written before these fields has none and is left
 # out of them. A reading
 # with nothing to read from is left out, and so is a CLI with none. The jq def perfai is that reading, of the records
 # given as its input array and of the session readings $ss, which perfretried has given their retries to: perf_series

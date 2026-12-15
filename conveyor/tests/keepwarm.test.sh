@@ -8,6 +8,53 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A shared prefix hid a cache rebuild and bought another ping. Pings also lost the build's effort.
+t_keepwarmcache() {
+  setup '[]'
+  : > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$CONVEYOR_CARDS/c7
+    git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
+    answer() {
+      jq -cn --argjson r "$1" --argjson c "$2" "
+        {type: \"system\", subtype: \"init\"}, {type: \"assistant\", message: {model: \"m\", usage:
+          {input_tokens: 0, cache_read_input_tokens: \$r, cache_creation_input_tokens: \$c}}},
+        {type: \"result\", is_error: false, result: \"done\"} | .session_id = \"s-cache\"" > "$STUB/claude-usage"
+    }
+    answer 88000 2000
+    CARDCTL=$(ctl | jq -c ".buildPrompt = \"lean\"")
+    s=$(seat fix) && jqget "$s" model model agent agent && r=$(seatroute "$agent" "$model") || exit 4
+    { read -r model; read -r dir; read -r _; } <<<"$r"
+    cat "$STUB/claude-usage" > "$w.out"
+    claudelast "$w" claude "$model" "$dir" build brief "" "$(cltools "$w")" low
+    jq -r .effort "$w.claudelast"
+    jq ".end = 1" "$w.claudelast" > "$w.old" && mv "$w.old" "$w.claudelast" || exit 5
+    warmdue() { echo 0; }
+    record() { echo "$4"; }
+    answer 6000 84000
+    (keepwarm "$w")
+    jq -r .reason "$w.warm"
+    warmrec c7 7 "$w"
+    jq -r .end "$w.claudelast"
+    answer 88000 2000
+    warmping "$w" && jq -e ".end > 1" "$w.claudelast" || exit 6
+    grep -q -- "--effort low" "$STUB/sessions" || exit 7
+    [ "$(seat fix | jq -r .effort)" != low ] && fixcanresume "$w" || exit 8
+    answer 40000 1000
+    ! warmping "$w" || exit 10
+    jq "del(.effort, .ctx)" "$w.claudelast" > "$w.old" && mv "$w.old" "$w.claudelast" || exit 11
+    : > "$STUB/sessions"
+    answer 6000 84000
+    ! warmping "$w" || exit 12
+    answer 6000 6000
+    warmping "$w" || exit 13
+    ! grep -q -- "--effort" "$STUB/sessions"'
+  [ "$RC" = 0 ] && [ "$(head -1 "$T/$CASE/run.out")" = low ] &&
+    grep -Eq '6000.*84000.*90000' "$T/$CASE/run.out" &&
+    [ "$(tail -n +3 "$T/$CASE/run.out")" = $'failed\n1\ntrue' ] ||
+    fail "cache rebuild, effort replay or higher-effort resume (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Self-heals list (E2, E3 of its review). Bug it catches: warmon() for a review kept the keepwarm() still running from
 # the checks, which could have spent both its pings, so a long review ended past FIXRESUMEAGE and the fix started cold;
 # and a fix of that which stopped the worker made the review wait for a ping in flight, and recorded its warm line after
