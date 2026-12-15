@@ -483,6 +483,21 @@ t_branchprivmsg() {
     || fail "land-branch $a (slice title 'Slice for Zed in <home>/x') in a public repository landed a commit message that is not the masked one: $(git -C "$R" log -1 --format=%B main)"
 }
 
+# The same-file probe counted a first block that retry refuses when both branch and patch are gone.
+t_branchprobe() {
+  setup '[]'
+  mkdir -p "$ST/testactions" "$ST/kept/cB"
+  echo patch > "$ST/kept/cB/cB.patch"
+  jq -cn '{cards: ["cA","cB"] | map({id: ., card: ., title: ., body: "Do it."})}' > "$(nicards)"
+  fx_in 'for c in cA cB; do
+      append "$(line "$c" 0 picked ok "{\"branch\":\"gone-$c\",\"entry\":\"$c\"}")" || exit 4
+      append "$(line "$c" 0 blocked ok "{\"reason\":\"build failed\",\"kept\":\"kept/$c\"}")" || exit 4
+    done
+    LOCKHELD="" TCPROBE=id testpick "[]"'
+  grep -q '^c:cB ' "$T/$CASE/run.out" && ! grep -q '^c:cA ' "$T/$CASE/run.out" \
+    || fail "with both branches gone the probe should count only cB with its kept patch: $(cat "$T/$CASE/run.out")"
+}
+
 # Push off: split part A landed a commit of the branch side, which main does not hold (as after the pack's defaultBranch
 # was set to a branch from before A landed), and part C landed main's own commit. Cards B and D, not picked yet, depend
 # on A and on C by their card ids. Bug caught: the pick of the cards with no GitHub issue (testpick()) counted A's
