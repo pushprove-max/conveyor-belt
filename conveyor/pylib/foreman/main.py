@@ -688,6 +688,13 @@ def _usage(argv):
     """The check of the command and its arguments: 2, said, when they are wrong; note runs note.sh in this process's
     place. None when the command goes on."""
     cmd = argv[0] if argv else ""
+    if cmd in ("wait", "native"):
+        options = ("--session",) if cmd == "wait" else ("PreInvocation", "Stop", "PostToolUse", "tick")
+        if len(argv) == 3 and step.valid_id(argv[2]) and argv[1] in options:
+            return None
+        _err("usage: conveyor.sh foreman wait --session <id>" if cmd == "wait" else
+             f"usage: foreman.sh native <{'|'.join(options)}> <id>")
+        return 2
     if cmd == "off" and (len(argv) > 2 or len(argv) == 2 and not step.valid_id(argv[1])):
         _err("usage: foreman.sh off [session id]")
         return 2
@@ -756,11 +763,17 @@ def main(argv):
         run.RULES_APART = "--rules-apart" in argv[1:]
         run.STATE_APART = "--state-apart" in argv[1:]
     with_args = {"claim": lambda a: start.claim_cmd(a[0], observed=a[1] if len(a) > 1 else None),
+                 "wait": _native, "native": _native,
                  "off": lambda a: start.off(*a), "ask": ask_cmd, "live": _live, "setup": setup,
                  "launch": launch, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:
         return with_args[cmd](argv[1:])
     return {"start": start.start, "words": start.words, "rules": context.rules, "state": context.state}[cmd]()
+
+
+def _native(args):
+    from . import native
+    return native.run(*args)
 
 
 def _live(_args):

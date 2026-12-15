@@ -8,6 +8,7 @@
 # `conveyor.sh foreman check-issue <body-file> [--kind fix|feat] [-R owner/name]`: checks an issue body file before the Foreman files it
 # (foreman/check-issue.sh).
 shift
+[ "${1:-}" != wait ] || { CONVEYOR_MAIN=$MAIN exec bash "$HERE/foreman/foreman.sh" "$@"; }
 [ "${1:-}" != status ] || { shift; CONVEYOR_MAIN=$MAIN exec bash "$HERE/foreman/watch-conveyor.sh" --status "$@"; }
 [ "${1:-}" != note ] || { shift; . "$HERE/commands/foreman-note.sh"; exit; }
 [ "${1:-}" != note-drop ] || { [ $# = 2 ] || { echo "usage: conveyor.sh foreman note-drop <line>" >&2; exit 2; }

@@ -22,6 +22,11 @@ PROC = os.path.join(common.FHERE, "procedures.md")
 
 
 class Words(Base):
+    def test_invalid_native_event_does_not_suggest_wait(self):
+        with mock.patch.object(main, "_err") as error:
+            self.assertEqual(main.main(["native", "Bogus", "s1"]), 2)
+        self.assertIn("foreman.sh native", error.call_args.args[0])
+
     def assert_prompt_notice(self, say, first, second):
         say.assert_called_once()
         notice = say.call_args.args[0]["hookSpecificOutput"]

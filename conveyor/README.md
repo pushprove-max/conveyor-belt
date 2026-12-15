@@ -3943,6 +3943,13 @@ transcript is still there, the launcher reopens that conversation (`claude --res
 `conveyor.sh foreman --new`, it starts a fresh session. If a live session holds the role, the launcher starts
 a fresh session and asks you whether to take over. The default is **Leave it**.
 
+In an interactive Antigravity chat, the Foreman runs `conveyor.sh foreman wait --session <id>`
+with `run_command`, `IsDaemon: true` and `WaitMsBeforeAsync: 500`. One wait serves the current
+claim. It checks in every 15 seconds and prints only the pending work before it exits.
+After 60 seconds without a check, the watchers keep saving wakes for another 90 minutes.
+Four hours without new user input ends monitoring even with a live wait. A takeover or
+`/conveyor-belt:foreman off` ends the old wait at once. Saved wakes survive both.
+
 `conveyor.sh foreman --cli <name>` selects `codex`, `opencode` or `antigravity` (`agy`) for one launch.
 Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Before the [Foreman](../docs/foreman.md)
 claims the role and again before each step, Conveyor checks the first `X.Y.Z` in the output of `--version`.

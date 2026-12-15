@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Foreman's role at a session's start and by claim: foreman.sh start, claim, off and words (main.py says what
 each does). A terminal holds its lock. Without a Claude Code sessions/<pid>.json holder, a verified waiter and its
-live session process hold the role. A Claude holder is gone when its transcript (projects/*/<id>.jsonl) has not been written
+live session process hold the role. Interactive Antigravity uses its delivery lease instead.
+A Claude holder is gone when its transcript (projects/*/<id>.jsonl) has not been written
 for GONE seconds: 24 hours, as its waiter wakes a live Foreman at least every 23 (waiter.sh)."""
 import contextlib
 import glob
@@ -102,6 +103,11 @@ def running(sid):
     """Whether the session is not gone."""
     if common.terminal(sid):
         return common.terminal_live(sid)
+    from . import native
+    lease = native.current(sid)
+    if lease:
+        native._status(lease, int(time.time()))
+        return lease["state"] != "EXPIRED"
     if holders(sid):
         w = written(sid)
         return w is None or int(time.time()) - w <= GONE
@@ -353,6 +359,8 @@ def picker(m):
     w = _date(w) if w else "unknown"
     p = ", ".join(r for r, _ in common.mine(quiet=True) or []) or "this project"
     cmd = f"{bashq(plugin_root())}/shim.sh conveyor/foreman/foreman.sh claim {bashq(run.SID)} {bashq(m)}"
+    if os.environ.get("CONVEYOR_INTERACTIVE_CLI") == "agy":
+        cmd = "CONVEYOR_INTERACTIVE_CLI=agy " + cmd
     out = ("# Foreman: another live session holds the role, so this session did not take it. As your first act, before "
            "anything else, ask the owner by the picker (AskUserQuestion), with this question and two options, \"Take "
            "over\" and \"Leave it\" (default):\n"
@@ -506,7 +514,7 @@ def words():
     once, a Foreman session that start did not name (title), or warns a former Foreman or reclaims from an ended one."""
     if not inmain():
         return 0
-    if run.WORDS:
+    if run.WORDS or (os.environ.get("CONVEYOR_INTERACTIVE_CLI") == "agy" and common.marked() == run.SID):
         if not common.foreman(run.SID):
             return common.locked(_notice, run.SID, True) if _pending_notice(run.SID, True) else 0
         if common._read(common.FD + "/titled") == run.SID:

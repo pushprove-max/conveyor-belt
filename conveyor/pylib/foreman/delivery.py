@@ -37,8 +37,8 @@ def valid(names):
             and len(set(names)) == len(names))
 
 
-def batch():
-    result = subprocess.run(["bash", common.FHERE + "/waiter.sh", "--pending", common_claim.terminal_sid],
+def batch(session=None):
+    result = subprocess.run(["bash", common.FHERE + "/waiter.sh", "--pending", session or common_claim.terminal_sid],
                             env=_env(), stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, check=False)
     if result.returncode:
         raise step.Pause("Could not check pending wakes.")
@@ -56,7 +56,7 @@ def batch():
         files.append(name)
         parts.append(text)
     # Rearm the pipe for new arrivals only, even if this batch contained only Claude pings.
-    if not writeatomic(common.FD + "/terminal-seen", "".join(name + "\n" for name in seen)):
+    if session is None and not writeatomic(common.FD + "/terminal-seen", "".join(name + "\n" for name in seen)):
         raise step.Pause("Could not signal the Foreman waiter.")
     return {"files": files, "text": "".join(parts)} if files else None
 

@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Interactive Antigravity delivery. All state transitions hold claim.lock."""
+import hashlib
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from ..snapshot.facts import writeatomic
+from ..snapshot.procs import alive, started
+from ..snapshot.timesplan import bashq
+from . import common, common_claim, delivery, step
+
+
+def _read(name):
+    try:
+        return json.loads(Path(common.FD, name).read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def _save(name, data):
+    if not writeatomic(os.path.join(common.FD, name), json.dumps(data)):
+        raise OSError(f"Could not save {name}")
+
+
+def _generation():
+    mark = os.stat(common.MARK)
+    return f"{mark.st_ino}-{mark.st_mtime_ns}"
+
+
+def begin(sid):
+    now = int(time.time())
+    lease = {"session": sid, "mark": _generation(), "generation": str(time.time_ns()), "activity": now,
+             "heartbeat": now, "state": "DEGRADED", "repaired": False}
+    _save("delivery.json", lease)
+    return lease
+
+
+def current(sid):
+    lease = _read("delivery.json")
+    if lease and lease["session"] == sid and common.marked() == sid and lease["mark"] == _generation():
+        return lease
+    return None
+
+
+def _status(lease, now):
+    consumer = _read("wait-consumer.json")
+    healthy = False
+    if consumer and consumer["session"] == lease["session"] and consumer["generation"] == lease["generation"]:
+        lease["heartbeat"] = consumer["heartbeat"]
+        healthy = "files" not in consumer and now - lease["heartbeat"] < 60 and alive(consumer["pid"], consumer["started"])
+    else:
+        consumer = {}
+    if now - lease["activity"] >= 4 * 3600 or now - lease["heartbeat"] >= 60 + 90 * 60:
+        lease["state"] = "EXPIRED"
+    else:
+        lease["state"] = "ACTIVE" if healthy else "DEGRADED"
+    return consumer
+
+
+def _activity(lease, prompt, now):
+    if prompt:
+        digest = hashlib.sha256(prompt.encode()).hexdigest()
+        if digest != lease.get("input"):
+            if lease["state"] == "EXPIRED":
+                lease = begin(lease["session"])
+            lease.update(activity=now, input=digest, repaired=False)
+    return lease
+
+
+def _command(lease):
+    return (f"CONVEYOR_FOREMAN_GENERATION={lease['generation']} bash {bashq(common.ENGINE)} "
+            f"foreman wait --session {lease['session']}")
+
+
+def _ack(lease, consumer, tool):
+    # Only a completed command with its actual output proves delivery. A daemon launch does not.
+    if tool.get("tool_input", {}).get("command") != _command(lease):
+        return
+    files = consumer.get("files")
+    response = tool.get("tool_response")
+    if not isinstance(response, str) or not delivery.valid(files):
+        return
+    if hashlib.sha256(response.encode()).hexdigest() == consumer["output"]:
+        delivery.settle("native", files)
+
+
+def _arm(lease, drain):
+    if drain and any(Path(common.PENDING).glob("*.wake")):
+        batch = delivery.batch(lease["session"])
+        if batch:
+            print(batch["text"], flush=True)
+            delivery.settle("native", batch["files"])
+    print(f"Use run_command once with CommandLine: `{_command(lease)}`, "
+          "IsDaemon: true, WaitMsBeforeAsync: 500. Leave it running in the background.")
+
+
+def _hook(event, sid, prompt, tool=None):
+    if common.marked() != sid or common.terminal(sid):
+        return 1 if event == "tick" else 0
+    lease = current(sid)
+    if not lease:
+        if event == "tick":
+            return 1
+        lease = begin(sid)
+    before = lease.copy()
+    now = int(time.time())
+    consumer = _status(lease, now)
+    if tool:
+        _ack(lease, consumer, tool)
+    lease = _activity(lease, prompt, now)
+    state = lease["state"]
+    arm = state == "DEGRADED" and (event == "PreInvocation" or event == "Stop" and not lease["repaired"])
+    if state == "ACTIVE":
+        lease["repaired"] = False
+    if arm and event == "Stop":
+        lease["repaired"] = True
+    if before != lease:
+        _save("delivery.json", lease)
+    if arm:
+        _arm(lease, event == "PreInvocation")
+    return int(state == "EXPIRED")
+
+
+def _poll(sid, own):
+    lease = current(sid)
+    if not lease or os.environ.get("CONVEYOR_FOREMAN_GENERATION", lease["generation"]) != lease["generation"]:
+        return 0
+    now = int(time.time())
+    consumer = _status(lease, now)
+    if lease["state"] == "EXPIRED":
+        return 0
+    if not own:
+        if lease["state"] == "ACTIVE":
+            raise step.Pause("A Foreman wait is already running for this session.")
+        pid = os.getpid()
+        birth = started(pid)
+        if not birth:
+            raise step.Pause("Cannot verify the Foreman wait process.")
+        own.update(session=sid, generation=lease["generation"], pid=pid, started=birth, heartbeat=now)
+        _save("wait-consumer.json", own)
+    elif own != consumer:
+        return 0
+    elif now - own["heartbeat"] >= 15:
+        own["heartbeat"] = now
+        _save("wait-consumer.json", own)
+    if any(Path(common.PENDING).glob("*.wake")):
+        batch = delivery.batch(sid)
+        if batch:
+            # The next PreInvocation delivers from disk even if the daemon died during this write.
+            print(batch["text"], end="", flush=True)
+            own["files"] = batch["files"]
+            own["output"] = hashlib.sha256(batch["text"].encode()).hexdigest()
+            _save("wait-consumer.json", own)
+            return 0
+    return None
+
+
+def run(event, sid):
+    try:
+        if event == "--session":
+            own = {}
+            while (result := common.locked(_poll, sid, own)) is None:
+                time.sleep(1)  # sleep: poll the inbox without holding claim.lock
+            return result
+        if event == "tick":
+            # A takeover holds claim.lock while it waits for this waiter to stop.
+            fd = common_claim._lockfile(common.FD + "/claim.lock", 0)
+            if fd is None:
+                return 0
+            try:
+                return _hook(event, sid, "")
+            finally:
+                os.close(fd)
+        data = json.load(sys.stdin) if event in ("PreInvocation", "PostToolUse") else {}
+        prompt = data.get("prompt") if event == "PreInvocation" else ""
+        return common.locked(_hook, event, sid, prompt if isinstance(prompt, str) and prompt.strip() else "",
+                             data if event == "PostToolUse" else None)
+    except (OSError, ValueError, step.Pause) as exc:
+        print(f"foreman wait: {exc}", file=sys.stderr)
+        return 1

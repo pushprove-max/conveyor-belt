@@ -163,13 +163,15 @@ in the settings file the Foreman names and set `GEMINI_API_KEY`.
 For an interactive Antigravity session, run `conveyor.sh setup --foreman` after you install `agy`.
 If `agy` is on your path or `~/.gemini/config` exists, setup adds the `conveyor` group to
 `~/.gemini/config/hooks.json`. It keeps the other groups. The hooks give the session its Foreman instructions,
-check commands that file issues and deliver wakes. While the session is idle, Conveyor runs
-`agy --conversation <id> --print` to send the wake to the same conversation. During a turn or
-while you answer a picker, the wake waits for the turn to end or for your next prompt.
+check commands that file issues and deliver wakes. Antigravity runs
+`conveyor.sh foreman wait --session <id>` in the background. You can keep typing.
+When work arrives, the command prints the wake and ends. The live chat streams the reply
+and shows its usual pickers. If the wait stops early, your next prompt picks up saved wakes.
 Interactive Antigravity subagents leave the Foreman role with their parent session.
-In an idle chat, the watchers keep running when Orca restarts `agy` and `orca-provider-exec`.
-They stop when you close the last tab for that chat, quit Orca or give up the Foreman role.
-In a terminal, they stop when you quit `agy`.
+The wait checks in every 15 seconds. After a minute without a check, the watchers keep
+saving wakes for up to 90 more minutes. They stop after four hours without new user input
+even if the wait still runs. Saved wakes stay on disk. Another chat can take over at once.
+Run `/conveyor-belt:foreman off` to stop watching now.
 The hooks run only when the project selects an installed engine version. The terminal Foreman uses its own settings.
 
 When the background waiter queues a wake for your next prompt, Conveyor can show a desktop
@@ -177,7 +179,7 @@ notification on macOS or on Linux with `notify-send`. It shows up to 160 charact
 non-empty line of the newest wake, at most once a minute.
 You can [turn off desktop notifications](../conveyor/README.md#foreman) before you start the Foreman.
 
-In Orca, Conveyor can send wakes to an idle Codex, OpenCode or Antigravity session.
+In Orca, Conveyor can send wakes to an idle Codex or OpenCode session.
 You can keep typing while the waiter runs in the background. If `ORCA_CLI_COMMAND` points to an
 executable, Conveyor sends wakes to the chat in `ORCA_AGENT_SESSION_ID` or, if that is empty,
 to the terminal in `ORCA_TERMINAL_HANDLE`. If all three attempts fail, Conveyor queues the wake

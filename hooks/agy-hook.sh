@@ -12,8 +12,6 @@ pass() {
   exit 0
 }
 input=$(cat)
-# A print-mode resume belongs to the existing holder. Keep its filing checks.
-if [ "${CONVEYOR_AGY_RESUME:-}" = 1 ] && [ "$event" != PreToolUse ] && [ "$event" != PostToolUse ]; then pass; fi
 if [ "$event" = SessionStart ] || [ "$event" = PreInvocation ]; then
   jq -e --arg event "$event" --arg root "${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}" '
     ($event == "SessionStart" or .invocationNum == 0) and
@@ -28,14 +26,8 @@ hook=$(jq -c '{session_id:.conversationId, cwd, transcript_path:.transcriptPath,
 [ -n "$hook" ] || pass
 export CONVEYOR_INTERACTIVE_CLI=agy
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
-idle=$FD/agy-idle
-holder="$CONVEYOR_FOREMAN_SESSION_PID ${sid:?}"
-if [ "${CONVEYOR_AGY_RESUME:-}" != 1 ] && [ -f "$idle" ] && [ "$(<"$idle")" = "$holder" ]; then
-  rm -f "$idle"
-fi
-agy_idle() {
-  foreman "$sid" && printf '%s\n' "$holder" > "$idle"
-  return 0
+native_hook() {
+  bash "${here:?}/foreman.sh" native "$event" "${sid:?}" <<<"$hook"
 }
 case $event in
   SessionStart | PreInvocation)
@@ -46,7 +38,6 @@ case $event in
       action=words
     fi
     context "$action" | jq -Rs 'rtrimstr("\n") | if length > 0 then {injectSteps:[{systemMessage:{systemMessage:.}}]} else {} end'
-    [ "$event" != SessionStart ] || agy_idle
     ;;
   PreToolUse | PostToolUse)
     if jq -e '.toolCall.name == "run_command" and (.toolCall.args.CommandLine | strings | length > 0)' <<<"$input" >/dev/null; then
@@ -62,15 +53,13 @@ case $event in
         filing_hook filed >/dev/null
       fi
     fi
-    [ "$event" != PostToolUse ] || [ "${CONVEYOR_AGY_RESUME:-}" = 1 ] || check
+    if [ "$event" = PostToolUse ] && foreman "$sid" && native_hook; then check; fi
     pass
     ;;
   Stop)
-    check
     jq -e '.continuationActive == false and .terminationReason == "NO_TOOL_CALL"' <<<"$input" >/dev/null || pass
-    wake=$(drain) || pass
-    if [ -z "$wake" ]; then agy_idle; pass; fi
-    jq -Rsc '{decision:"continue",reason:rtrimstr("\n")}' <<<"$wake"
+    foreman "$sid" && repair=$(native_hook) && [ -n "$repair" ] || pass
+    jq -cn --arg reason "$repair" '{decision:"continue",reason:$reason}'
     ;;
   *) pass ;;
 esac

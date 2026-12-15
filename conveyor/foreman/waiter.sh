@@ -9,7 +9,7 @@
 # (--held, on this waiter's own lock, so no other waiter can start between the two): its watchers run, and what they
 # find stays in pending during a turn. For Claude Code the next stop takes over from it (stops it, then takes the lock)
 # and delivers what is pending at once, so a wake seen during a turn reaches the session once that turn ends, once.
-# For interactive Antigravity the held waiter can resume the conversation between turns (agy_send).
+# Interactive Antigravity reads pending through foreman wait. The held waiter monitors its lease.
 # --check is every other hook of the Foreman session (UserPromptSubmit, PostToolUse): when nothing holds waiter.lock
 # (the waiter died, or its hook was ended at its timeout) it starts a --held waiter; when a waiter runs it does
 # nothing. shim.sh ends that hook before this runs when it can tell at once that it has nothing to do (waitercheck),
@@ -118,7 +118,7 @@ pending_check() {
 # $FD/started (lib.sh await_start), at most 10 s; then the mark is read once.
 [ "$MODE" != --start ] || [ -z "$SID" ] || await_start "$SID"
 foreman "$SID" || exit 0
-# The terminal calls --pending only under claim.lock, while its waiter holds waiter.lock.
+# Terminal and native consumers call --pending under claim.lock.
 if [ "$MODE" = --pending ]; then
   pending_check
   pending_run '' "$CHECKED"
@@ -164,6 +164,7 @@ fi
 # do, as below: it ends here, before the walk up the processes, which only a hook that starts a waiter or takes one
 # over needs. Each prompt and tool call of the session runs it, so this is the common case.
 if [ "$MODE" = --check ] && [ -e "$FD/waiter.lock" ] && ! flock -n "$FD/waiter.lock" true 2>/dev/null; then
+  [ "${CONVEYOR_INTERACTIVE_CLI:-}" != agy ] || exit 0
   { read -r _ _ osp _ < "$FD/waiter.pid"; } 2>/dev/null
   [[ ${osp:-} =~ ^[0-9]+$ ]] && ! kill -0 "$osp" 2>/dev/null || exit 0
   osp='' # read again below, when the lock is still held
@@ -347,17 +348,17 @@ stop_all() {
   stop_groups "${PID[@]}"
   wait "${PID[@]}" 2>/dev/null; rm -f "$ACK" "$FD/watchers.pid"
 }
-# live: returns 0 while the host lives and, for interactive agy, the chat stays open and holds the Foreman role.
+# Interactive Antigravity's lease survives a worker restart.
 # Otherwise the waiter stops its watchers and exits, freeing the lock without relaying a wake.
 # fnclash: allow live: waiter.sh is the Foreman's hook script, run as its own process, never sourced beside views.sh's live()
 live() {
-  if ! kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null; then
-    why="the session's process $CONVEYOR_FOREMAN_SESSION_PID has ended"
-  elif [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ] && ! foreman "$SID"; then
-    why="the session no longer holds the Foreman role"
+  if [ -z "$terminal" ] && [ "$MODE" = --held ] && [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ]; then
+    foreman "$SID" && bash "$FHERE/foreman.sh" native tick "$SID" 7>&- && return 0
+    why="the Foreman lease ended"
+  elif kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null; then
+    return 0
   else
-    agy_chat_closed || return 0
-    why="the Orca chat has closed"
+    why="the session's process $CONVEYOR_FOREMAN_SESSION_PID has ended"
   fi
   stop_all
   exit 0
@@ -408,32 +409,6 @@ notify_pending() {
     p_notify Conveyor "${line:0:160}" 7>&-
     break
   done 2>/dev/null < "$newest"
-}
-
-# Run outside the watcher loop. Keep claim.lock only through the launch, never through the turn.
-agy_send() {
-  local idle=$FD/agy-idle holder="$CONVEYOR_FOREMAN_SESSION_PID $SID" text child
-  local -a names
-  exec 9>>"$FD/claim.lock" && lockturn || return
-  trap lockfree EXIT
-  exec 8>>"$FD/agy-send.lock" && flock -n 8 || return
-  [ "$(marked)" = "$SID" ] && [ -f "$idle" ] && [ "$(<"$idle")" = "$holder" ] || return
-  pending_check
-  mapfile -d '' -t names < <(pending_run '' "$CHECKED")
-  (( ${#names[@]} )) || return
-  names=("${names[@]/#/"$PENDING/"}")
-  text=$(cat -- "${names[@]}") || return
-  [ -n "$text" ] && kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" && [ "$(marked)" = "$SID" ] &&
-    [ -f "$idle" ] && [ "$(<"$idle")" = "$holder" ] || return
-  CONVEYOR_AGY_RESUME=1 agy --conversation "$SID" --print "$text" 8>&- 9>&- &
-  child=$!
-  trap - EXIT
-  lockfree
-  if wait "$child"; then
-    rm -f -- "${names[@]}"
-  else
-    log "agy could not resume $SID; wake left pending"
-  fi
 }
 
 # The terminal keeps the held waiter's watchers across turns and reads pending itself.
@@ -508,10 +483,6 @@ while :; do
   [ -z "$terminal" ] || terminal_ready
   if [ "$MODE" = --held ]; then
     left=$look
-    if [ -z "$terminal" ] && [ -f "$FD/agy-idle" ] &&
-      compgen -G "$PENDING/*.wake" >/dev/null; then
-      agy_send 7>&- </dev/null >/dev/null 2>&1 &
-    fi
   elif [ "$left" -le 0 ]; then
     echo "Renew: $((renew / 3600)) hours with nothing to report. When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures \"Findings that repeat\" and follow it; else no action needed. Reply: Idle" | pending_put
     deliver; why="$why (the renew)"; stop_all; handoff; exit 2
