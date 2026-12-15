@@ -3,14 +3,19 @@
 # (hostclis(), lib/control.sh). Sourced by conveyor.sh.
 if [[ ${2:-} == --smoke ]]; then
   shift 2
+  paid=0
+  if [[ ${1:-} == --paid ]]; then
+    paid=1
+    shift
+  fi
   [ "$#" -gt 0 ] || set -- $CLINAMES
   for cli; do
     [[ $cli =~ ^[a-z]+$ && " $CLINAMES " == *" $cli "* ]] || {
-      echo "usage: conveyor.sh clis --smoke [$CLINAMES]" >&2
+      echo "usage: conveyor.sh clis --smoke [--paid] [$CLINAMES]" >&2
       exit 2
     }
   done
-  . "$HERE/tests/cli-smoke.sh" || exit 1
+  . "$HERE/tests/cli-smoke.sh" "$paid" "$@" || exit 1
   exit 0
 fi
 . "$HERE/lib/prompts.sh" || exit 1

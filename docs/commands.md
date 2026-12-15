@@ -1237,6 +1237,10 @@ Setup and the engine:
   `conveyor.sh clis --smoke codex antigravity` checks Codex and agy. It checks the version, flags and read-only
   guards in a temporary folder, with 15 seconds per check. It sends no prompt and uses no paid tokens.
   Each check prints `PASS` or `FAIL`. A missing CLI prints `SKIP`. If any check fails, the command exits nonzero.
+- `clis --smoke --paid [<cli>...]` also sends one prompt to each installed CLI you select. This can cost money.
+  Each CLI has 60 seconds in its own temporary folder to return `{"ok":true}`. OpenCode gets the JSON schema
+  in the prompt. The other CLIs get it through a command flag. For example, `conveyor.sh clis --smoke --paid codex`
+  runs the free checks and the paid check for Codex alone.
 
 Reading the belt:
 

@@ -41,14 +41,15 @@ on() { local c p=''; for c; do p+=$CLIDIR/$c:; done; echo "$p$NOCLI"; } # <cli>.
 
 # A missing flag or a finish denial (even with exit 0) must fail the smoke run.
 t_clissmoke() {
-  local out c PATH=$PATH
+  local out c PATH=$PATH BAD='' EXTRA=''
+  export BAD EXTRA
   setup '[]'
   out=$(loop nosuch 2>&1)
-  [[ $out == *'clis [--smoke [<cli>...]]'* ]] || fail "main usage omits clis smoke filters: $out"
+  [[ $out == *'clis [--smoke [--paid] [<cli>...]]'* ]] || fail "main usage omits clis smoke filters: $out"
   out=$(loop clis --smoke antigravity) || fail "missing agy failed: $out"
   [[ $out == "SKIP antigravity"* ]] || fail "missing agy not skipped: $out"
   mkdir "$STUB/smoke"
-  # stub: vary the advertised flags and accept only prompt-free CLI probes.
+  # stub: vary advertised flags and record paid turns separately from free probes.
   cat > "$STUB/probe" <<'EOF'
 #!/usr/bin/env bash
 case "${0##*/} $*" in
@@ -60,6 +61,23 @@ case "${0##*/} $*" in
   "opencode --help") echo 'opencode run [message..]' ;;
   "opencode run --help") echo '--format --session' ;;
   "agy --help") echo '--input-format --output-format --json-schema --conversation' ;;
+  "claude -p "*" --json-schema "*)
+    echo claude >> "$STUB/paid"
+    echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"ok":true}}' ;;
+  "codex exec "*" --output-schema "*)
+    echo codex >> "$STUB/paid"
+    while [[ $# -gt 1 && $1 != -o ]]; do shift; done
+    echo '{"ok":true}' > "$2"
+    exit "${BAD:-0}" ;;
+  "opencode run "*" --format json")
+    grep -q additionalProperties || exit 2
+    echo opencode >> "$STUB/paid"
+    echo '{"type":"text","part":{"text":"{\"ok\":true}"}}'
+    if [[ -z $BAD ]]; then echo '{"type":"step_finish","part":{"reason":"stop"}}'; fi ;;
+  "agy -p  --input-format stream-json "*" --json-schema "*)
+    [[ $CONVEYOR_AGY_FORM == 1 ]] || exit 2
+    echo agy >> "$STUB/paid"
+    echo '{"event":"result","result":{"status":"SUCCESS","structured_output":{"ok":true'"$EXTRA"'}}}' ;;
   *) exit 2 ;;
 esac
 EOF
@@ -68,10 +86,20 @@ EOF
     ln -s ../probe "$STUB/smoke/$c" || fail "cannot stub $c"
   done
   PATH=$STUB/smoke:$PATH
+  loop clis --paid codex 2>/dev/null && fail "accepted --paid without --smoke"
   out=$(loop clis --smoke) || fail "valid CLI contracts failed: $out"
+  [[ ! -e $STUB/paid ]] || fail "sent a prompt without --smoke --paid"
   for c in claude codex opencode antigravity; do
     [[ $out == *"PASS $c version"* && $out == *"PASS $c flags"* && $out == *"PASS $c guard"* ]] || fail "missed $c: $out"
   done
+  out=$(loop clis --smoke --paid claude codex opencode antigravity codex) || fail "valid paid contracts failed: $out"
+  [[ $(<"$STUB/paid") == $'claude\ncodex\nopencode\nagy' ]] || fail "expected one paid turn per CLI: $out"
+  for c in claude codex opencode antigravity; do
+    [[ $out == *"PASS $c paid"* ]] || fail "missed paid turn for $c: $out"
+  done
+  out=$(BAD=1 EXTRA=',"other":1' loop clis --smoke --paid codex opencode antigravity) && fail "accepted failed turns: $out"
+  [[ $out == *"FAIL codex paid"* && $out == *"FAIL opencode paid"* && $out == *"FAIL antigravity paid"* && $out != *claude* ]] ||
+    fail "missed nonzero exit, unfinished text or extra field: $out"
   echo '{}' > "$STUB/empty.json"
   out=$(CONVEYOR_CARD_SETTINGS=$STUB/empty.json loop clis --smoke claude) && fail "accepted Claude without hooks: $out"
   [[ $out == *"FAIL claude guard"* ]] || fail "missed the absent Claude guard: $out"

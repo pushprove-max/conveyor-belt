@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Sourced only by clis --smoke. Never give a CLI a prompt, even on stdin.
+# Sourced only by clis --smoke. Only smokepaid sends a prompt.
 smokecheck() {
   local label=$1
   shift
@@ -44,12 +44,44 @@ smokeguard() {
   esac
 }
 
+smokepaid() (
+  local schema='{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}'
+  local prompt='Return only {"ok":true}.' readout
+  mkdir "$cli" && cd "$cli" || exit 1
+  case $cli in
+    claude)
+      timeout -k 1 60 claude -p "$prompt" --output-format json --json-schema "$schema" --tools '' > events || exit 1
+      readout='select(length == 1) | .[0] | select(.type == "result" and .subtype == "success" and .is_error == false) | structured' ;;
+    codex)
+      echo "$schema" > schema.json || exit 1
+      timeout -k 1 60 codex exec --skip-git-repo-check --sandbox read-only --output-schema schema.json -o events - <<<"$prompt" >/dev/null || exit 1
+      readout='select(length == 1) | .[0]' ;;
+    opencode)
+      # OpenCode run has JSON events but no schema flag.
+      OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny"}}' OPENCODE_DISABLE_PROJECT_CONFIG=1 \
+        timeout -k 1 60 opencode run --standalone --archived --format json <<<"$prompt JSON schema: $schema" > events || exit 1
+      readout='select(all(.type != "error") and .[-1].type == "step_finish" and .[-1].part.reason == "stop")
+        | [.[] | select(.type == "text") | .part.text] | join("") | fromjson' ;;
+    antigravity)
+      . "$HERE/lib/agy.sh" || exit 1
+      (agyexec 60 "" "" --json-schema "$schema" <<<"$prompt") > events || exit 1
+      readout='.[-1] | select(.event == "result" and .result.status == "SUCCESS") | .result | structured' ;;
+  esac
+  jq -es 'def structured: .structured_output | if type == "string" then fromjson else . end;
+    '"$readout"' | . == {ok:true}' events >/dev/null
+)
+
 (
+  paid=$1
+  shift
   d=$(mktemp -d) || exit 1
   trap 'rm -rf "$d"' EXIT
   cd "$d" || exit 1
   failed=0
+  seen=''
   for cli; do
+    [[ " $seen " != *" $cli "* ]] || continue
+    seen+=" $cli"
     bin=${CLIBIN[$cli]:-$cli}
     if ! command -v "$bin" >/dev/null; then
       echo "SKIP $cli ($bin missing)"
@@ -67,6 +99,7 @@ smokeguard() {
       antigravity) smokecheck flags smokehelp '' --input-format --output-format --json-schema --conversation ;;
     esac
     smokecheck guard smokeguard
+    [ "$paid" = 0 ] || smokecheck paid smokepaid
   done
   exit "$failed"
 )
