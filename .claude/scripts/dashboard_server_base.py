@@ -527,12 +527,14 @@ class Events:
 
 
 class Feed:
-    """data.js as the page's live feed: one thread looks at the file every 0.2 s and, when it changed, reads it whole;
-    every /events client waits on the one condition for a newer version. Each panel's text (sorted keys), which a
-    client compares to find the panels that changed, is worked out here once a version, not once a client; so is each
-    event a client sends (Events). Each panel id has a rev, 1 at its first load and raised by 1 at each load where its
-    text differs from the last load's (or the last load had no such panel): ranks holds the last rev of every id seen,
-    so a panel that comes back never gets a rev a page has seen."""
+    """data.js as the page's live feed: one thread looks at the file every 0.2 s while at least one /events follower
+    is connected (sleeping when none are, so an idle server skips parsing and panel serialization) and, when it
+    changed, reads it whole; on-demand callers (GET /part, GET /bench, and each new /events follower) refresh
+    synchronously via look(), and every /events client waits on the one condition for a newer version. Each panel's
+    text (sorted keys), which a client compares to find the panels that changed, is worked out here once a version,
+    not once a client; so is each event a client sends (Events). Each panel id has a rev, 1 at its first load and
+    raised by 1 at each load where its text differs from the last load's (or the last load had no such panel): ranks
+    holds the last rev of every id seen, so a panel that comes back never gets a rev a page has seen."""
 
     def __init__(self, directory):
         self.path = os.path.join(directory, 'data.js')
@@ -546,12 +548,37 @@ class Feed:
         # before it is sent again; run() sets it to SEND_GAP, and a caller that only looks sends every change at once.
         self.read, self.sent, self.gap = None, {}, 0.0
         self.followers = 0
+        self.stopped = False
         # threading is the server's, run in this namespace: globals() names it where a linter reads this file alone.
         self.loading = globals()['threading'].Lock()
 
+    def follow(self):
+        """Registers one SSE follower (up to MAX_FOLLOWERS) and wakes run() when the first attaches; False at cap."""
+        with self.cond:
+            if self.followers >= MAX_FOLLOWERS:
+                return False
+            self.followers += 1
+            if self.followers == 1:
+                self.cond.notify_all()
+            return True
+
+    def unfollow(self):
+        """Removes one SSE follower and wakes run() when the last leaves so it sleeps while idle."""
+        with self.cond:
+            self.followers -= 1
+            if self.followers == 0:
+                self.cond.notify_all()
+
+    def stop(self):
+        """Stops the background loop (run()), waking it if idle or sleeping between ticks."""
+        with self.cond:
+            self.stopped = True
+            self.cond.notify_all()
+
     def look(self):
-        # The feed's thread and each new /events page look: under one lock, a second look at a new data.js waits for
-        # the first and finds it read, so the file is parsed and its version counted once, not once a caller.
+        # The feed's thread, GET /part, bench_tag() and each new /events page look: under one lock, a second look at a
+        # new data.js waits for the first and finds it read, so the file is parsed and its version counted once, not
+        # once a caller.
         with self.loading:
             self.load()
 
@@ -619,9 +646,15 @@ class Feed:
     def run(self):
         self.gap = SEND_GAP
         while True:
+            with self.cond:
+                self.cond.wait_for(lambda: self.followers > 0 or self.stopped)
+                if self.stopped:
+                    return
             self.look()
             due = self.release()
-            time.sleep(0.2 if due is None else min(0.2, due))
+            delay = 0.2 if due is None else min(0.2, due)
+            with self.cond:
+                self.cond.wait_for(lambda: self.stopped or self.followers == 0, delay)
 
     def wait(self, version, timeout):
         """(version, data, texts, events, read): the newest, once it is newer than `version` or `timeout` seconds have

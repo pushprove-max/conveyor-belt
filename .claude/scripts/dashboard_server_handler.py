@@ -703,10 +703,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             return self.reply(401, 'log in to follow the dashboard')
         if feed is None:
             return self.reply(503, 'the live feed is not running')
-        with feed.cond:
-            if feed.followers >= MAX_FOLLOWERS:
-                return self.reply(503, 'too many pages are following the dashboard')
-            feed.followers += 1
+        if not feed.follow():
+            return self.reply(503, 'too many pages are following the dashboard')
         try:
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
@@ -755,8 +753,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         except (OSError, ssl.SSLError, ValueError):
             return  # the page went away
         finally:
-            with feed.cond:
-                feed.followers -= 1
+            feed.unfollow()
             self.close_connection = True
 
     def do_POST(self):

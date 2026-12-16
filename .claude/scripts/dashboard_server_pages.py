@@ -113,10 +113,13 @@ def kept_read(key, tag, keep, fetch, keeps=None):
 
 def bench_tag():
     """The state of the live feed's bench part (data.js's: the run in progress, its guard and the runs file's key,
-    runsKey), which GET /bench's kept copy is of: its text as the feed last read it (Feed.wait()'s read); None when the
-    feed has read none, and then no copy is kept or given."""
+    runsKey), which GET /bench's kept copy is of: its text as the feed reads it now (Feed.look(), Feed.wait()'s read);
+    None when the feed has read none, and then no copy is kept or given."""
     feed = globals()['FEED'][0]
-    read = feed.wait(None, 0)[4] if feed is not None else None
+    if feed is None:
+        return None
+    feed.look()
+    read = feed.wait(None, 0)[4]
     return read.get('bench') if isinstance(read, dict) else None
 
 

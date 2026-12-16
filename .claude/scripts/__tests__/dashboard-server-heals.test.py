@@ -11,6 +11,7 @@ import io
 import json
 import math
 import os
+import queue
 import subprocess
 import threading
 import time
@@ -164,6 +165,85 @@ class _SpyLock:
 
     def __exit__(self, *exc):
         self._lock.release()
+
+
+class _IdleCond(threading.Condition):
+    """Condition that signals an Event whenever a thread blocks with no timeout (Feed.run() idle wait)."""
+    def __init__(self):
+        super().__init__()
+        self.idle = threading.Event()
+
+    def wait(self, timeout=None):
+        if timeout is None:
+            self.idle.set()
+        return super().wait(timeout)
+
+
+class _EventStream:
+    """In-memory wfile for Handler.events(): queues each SSE frame and closes after `limit` frames."""
+    def __init__(self, limit):
+        self.limit, self.frames, self.closed = limit, queue.Queue(), threading.Event()
+        self._buf, self._head_done, self._sent = bytearray(), False, 0
+
+    def write(self, data):
+        if self.closed.is_set():
+            raise BrokenPipeError
+        self._buf.extend(data)
+        return len(data)
+
+    def flush(self):
+        if self.closed.is_set():
+            raise BrokenPipeError
+        if not self._head_done:
+            sep = self._buf.find(b'\r\n\r\n')
+            if sep < 0:
+                return
+            self._head_done = True
+            del self._buf[:sep + 4]
+        while (end := self._buf.find(b'\n\n')) >= 0:
+            raw = bytes(self._buf[:end]).decode()
+            del self._buf[:end + 2]
+            if raw.startswith(':'):
+                continue
+            ev, body = None, None
+            for line in raw.splitlines():
+                if line.startswith('event: '):
+                    ev = line[7:]
+                elif line.startswith('data: '):
+                    body = json.loads(line[6:])
+            self.frames.put((ev, body))
+            self._sent += 1
+            if self._sent >= self.limit:
+                raise BrokenPipeError
+
+
+class _JsonSpy:
+    """Proxy over json counting loads() and dumps() calls inside dashboard_server's namespace."""
+    def __init__(self, mod):
+        self._mod, self.loads_count, self.dumps_count = mod, 0, 0
+
+    def loads(self, *a, **k):
+        self.loads_count += 1
+        return self._mod.loads(*a, **k)
+
+    def dumps(self, *a, **k):
+        self.dumps_count += 1
+        return self._mod.dumps(*a, **k)
+
+    def __getattr__(self, name):
+        return getattr(self._mod, name)
+
+
+class _ClockProxy:
+    """Proxy over time exposing a controllable monotonic() clock for deterministic SEND_GAP checks."""
+    def __init__(self, mod, now):
+        self._mod, self._now = mod, now
+
+    def monotonic(self):
+        return self._now[0]
+
+    def __getattr__(self, name):
+        return getattr(self._mod, name)
 
 
 class BoardServer(unittest.TestCase):
@@ -641,6 +721,167 @@ class BoardServer(unittest.TestCase):
         step2 = dh.code_with(mfa_jar, next_code)
         self.assertEqual((step2.status, dh.get('/me', mfa_jar).status), (200, 200))
         self.assertEqual((dh.post('/logout', {}, mfa_jar).status, dh.get('/me', mfa_jar).status), (200, 401))
+
+    def _start_feed(self, name, initial=None):
+        """Creates a Feed with an _IdleCond in a fresh subdir, starts its background thread, and registers cleanup."""
+        d = os.path.join(dh.TOP, name)
+        os.makedirs(d)
+        feed = dh.ds.Feed(d)
+        if initial is not None:
+            self._replace_data(feed, initial)
+        cond = _IdleCond()
+        feed.cond = cond
+        runner = threading.Thread(target=feed.run, daemon=True)
+        runner.start()
+        self.addCleanup(lambda: (feed.stop(), runner.join(5)))
+        self.assertTrue(cond.idle.wait(5), 'Feed.run() did not enter idle wait with zero followers')
+        return feed, cond
+
+    @staticmethod
+    def _replace_data(feed, raw):
+        tmp = feed.path + '.tmp'
+        dh.write(tmp, raw)
+        os.replace(tmp, feed.path)
+
+    def _open_events(self, feed, limit, path='/events'):
+        """Runs a real Handler.events() request in a background thread and returns (stream, thread)."""
+        stream = _EventStream(limit)
+        raw = f'GET {path} HTTP/1.1\r\nHost: {dh.H}\r\nCookie: {self.jar.header()}\r\n\r\n'.encode()
+        h = dh.ds.Handler.__new__(dh.ds.Handler)
+        h.server, h.client_address, h.directory, h.request = dh.SERVER, ('127.0.0.1', 50000), dh.OUT, None
+        h.rfile, h.wfile, h.close_connection = io.BytesIO(raw), stream, True
+        t = threading.Thread(target=h.handle_one_request, daemon=True)
+        t.start()
+
+        def close():
+            stream.closed.set()
+            with feed.cond:
+                feed.version += 1
+                feed.cond.notify_all()
+            t.join(5)
+
+        self.addCleanup(close)
+        return stream, t
+
+    def test_idle_feed_skips_background_parsing_and_refreshes_on_demand(self):
+        # Bug it catches (#3548): Feed.run() parsed and serialized data.js in the background even with zero SSE
+        # followers; idle updates must not parse, while GET /part, bench_tag(), and GET /events refresh synchronously
+        # and keep last-good data on invalid input.
+        def snap(v, runs_key):
+            return 'window.DATA = ' + json.dumps({
+                'updatedAt': f'2026-12-16T00:00:0{v}Z',
+                'panels': {'bench': {'error': None, 'data': {
+                    'repo': 'sample', 'repos': ['sample'], 'others': {}, 'runsKey': runs_key, 'v': v,
+                }}},
+            }) + ';\n'
+
+        spy = _JsonSpy(json)
+        with mock.patch.object(dh.ds, 'json', spy):
+            feed, cond = self._start_feed('feed-idle', initial=snap(0, 'k0'))
+            with mock.patch.object(dh.ds, 'FEED', [feed]):
+                # Startup and stream updates with zero followers trigger zero background parsing or panel serialization.
+                self._replace_data(feed, snap(1, 'k1'))
+                self._replace_data(feed, snap(2, 'k2'))
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version, feed.data), (0, 0, 0, None),
+                                 'zero-follower updates must not trigger background Feed parsing or serialization')
+
+                # Direct GET /part synchronously refreshes to the newest snapshot and leaves Feed.run() idle.
+                cond.idle.clear()
+                r = dh.get('/part?repo=sample&tab=bench', self.jar)
+                self.assertEqual((r.status, r.json()['panels']['bench']['data']['v'], feed.version), (200, 2, 1))
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not stay idle after GET /part refresh')
+
+                # Another update while still idle is not parsed in the background; bench_tag() refreshes it on demand.
+                before_bench = (spy.loads_count, spy.dumps_count)
+                self._replace_data(feed, snap(3, 'k3'))
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_bench, 1))
+                cond.idle.clear()
+                tag = dh.ds.bench_tag()
+                self.assertEqual((json.loads(tag)['data']['runsKey'], feed.version), ('k3', 2))
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not stay idle after bench_tag() refresh')
+
+                # Invalid data.js while idle is skipped in the background and retains last-good data for /part and /events.
+                before_bad = (spy.loads_count, spy.dumps_count)
+                self._replace_data(feed, 'window.DATA = {broken')
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_bad, 2))
+                r_bad = dh.get('/part?repo=sample&tab=bench', self.jar)
+                self.assertEqual((r_bad.status, r_bad.json()['panels']['bench']['data']['v']), (200, 3))
+
+                cond.idle.clear()
+                s1, t1 = self._open_events(feed, limit=1)
+                ev1, body1 = s1.frames.get(timeout=5)
+                t1.join(5)
+                self.assertEqual((ev1, body1['panels']['bench']['data']['v'], body1['revs'], body1['revsRun']),
+                                 ('snapshot', 3, {'bench': 2}, feed.revs_run))
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not return to idle after SSE follower disconnected')
+
+                # Repairing data.js while idle skips background parsing; subscribing parses it once and refreshes.
+                before_ok = (spy.loads_count, spy.dumps_count)
+                self._replace_data(feed, snap(4, 'k4'))
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_ok, 2))
+                cond.idle.clear()
+                s2, t2 = self._open_events(feed, limit=1)
+                ev2, body2 = s2.frames.get(timeout=5)
+                t2.join(5)
+                self.assertEqual((ev2, body2['panels']['bench']['data']['v'], body2['revs'], body2['revsRun']),
+                                 ('snapshot', 4, {'bench': 3}, feed.revs_run))
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not return to idle after second SSE follower left')
+                self.assertEqual(spy.loads_count - before_ok[0], 1, 'subscribe + woken run() must parse data.js once')
+
+    def test_feed_reconnect_preserves_revs_revs_run_and_held_panel_timing(self):
+        # Bug it catches (#3548): reconnecting SSE followers after an idle pause must keep revsRun, advance panel revs
+        # monotonically across disappearance and return, hold fast updates for SEND_GAP and release the newest data,
+        # and still enforce MAX_FOLLOWERS.
+        now = [100.0]
+        clock = _ClockProxy(time, now)
+        with mock.patch.object(dh.ds, 'time', clock):
+            feed, cond = self._start_feed('feed-revs')
+            with mock.patch.object(dh.ds, 'FEED', [feed]):
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t1","panels":{"a":1,"b":1}};\n')
+                s1, t1 = self._open_events(feed, limit=2)
+                ev1, snap1 = s1.frames.get(timeout=5)
+                self.assertEqual((ev1, snap1['panels'], snap1['revs']), ('snapshot', {'a': 1, 'b': 1}, {'a': 1, 'b': 1}))
+                run_id = snap1['revsRun']
+                self.assertEqual(run_id, feed.revs_run)
+
+                # While follower 1 is connected, panel `a` disappears; Feed.run() delivers the update and then idles
+                # once follower 1 disconnects.
+                cond.idle.clear()
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t2","panels":{"b":1}};\n')
+                self.assertEqual(s1.frames.get(timeout=5), ('updated', {'updatedAt': 't2'}))
+                t1.join(5)
+                self.assertEqual(feed.followers, 0)
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not idle after follower 1 disconnected')
+
+                # While idle, panel `a` returns with its original value; nothing parses until follower 2 subscribes,
+                # and when it does `a` gets rev 2 (never reusing rev 1) under the same revsRun.
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t3","panels":{"a":1,"b":1}};\n')
+                self.assertEqual(feed.version, 2)
+                now[0] = 102.0
+                s2, t2 = self._open_events(feed, limit=4)
+                ev2, snap2 = s2.frames.get(timeout=5)
+                self.assertEqual((ev2, snap2['panels'], snap2['revs'], snap2['revsRun']),
+                                 ('snapshot', {'a': 1, 'b': 1}, {'a': 2, 'b': 1}, run_id))
+
+                # MAX_FOLLOWERS cap still refuses excess SSE connections with 503.
+                with mock.patch.object(dh.ds, 'MAX_FOLLOWERS', 1):
+                    cap = dh.get('/events', self.jar)
+                self.assertEqual((cap.status, feed.followers), (503, 1))
+
+                # Two updates within SEND_GAP hold panel `a`, then release only its newest value once SEND_GAP passes.
+                now[0] = 102.2
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t4","panels":{"a":2,"b":1}};\n')
+                self.assertEqual(s2.frames.get(timeout=5), ('updated', {'updatedAt': 't4'}))
+
+                now[0] = 102.5
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t5","panels":{"a":3,"b":1}};\n')
+                self.assertEqual(s2.frames.get(timeout=5), ('updated', {'updatedAt': 't5'}))
+
+                now[0] = 103.0
+                self.assertEqual(s2.frames.get(timeout=5),
+                                 ('panel', {'id': 'a', 'part': 3, 'rev': 4, 'updatedAt': 't5'}))
+                t2.join(5)
+                self.assertEqual(feed.followers, 0)
 
 
 if __name__ == '__main__':
