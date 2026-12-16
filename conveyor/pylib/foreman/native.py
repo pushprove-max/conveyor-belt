@@ -88,16 +88,27 @@ def _settle_delivered(lease, consumer):
         delivery.settle("native", files)
 
 
-def _arm(lease, drain, consumer):
-    if drain:
-        _settle_delivered(lease, consumer)
-        if any(Path(common.PENDING).glob("*.wake")):
-            batch = delivery.batch(lease["session"])
-            if batch:
-                print(batch["text"], flush=True)
-                delivery.settle("native", batch["files"])
+def _arm(lease, drain):
+    if drain and any(Path(common.PENDING).glob("*.wake")):
+        batch = delivery.batch(lease["session"])
+        if batch:
+            print(batch["text"], flush=True)
+            delivery.settle("native", batch["files"])
     print(f"Use run_command once with CommandLine: `{_command(lease)}`, "
           "IsDaemon: true, WaitMsBeforeAsync: 500. Leave it running in the background.")
+
+
+def _dispatch(event, lease, consumer, arm):
+    if event == "tick":
+        # A wait that returned files still needs the tool response to acknowledge them.
+        files = consumer.get("files")
+        waiting = delivery.valid(files) and any(Path(common.PENDING, name).is_file() for name in files)
+        print("armed" if lease["state"] == "ACTIVE" or waiting else "missing")
+        return
+    if lease["state"] == "DEGRADED" and event in ("PreInvocation", "Stop"):
+        _settle_delivered(lease, consumer)
+    if arm:
+        _arm(lease, event == "PreInvocation")
 
 
 def _hook(event, sid, prompt, tool=None):
@@ -122,13 +133,7 @@ def _hook(event, sid, prompt, tool=None):
         lease["repaired"] = True
     if before != lease:
         _save("delivery.json", lease)
-    if event == "tick":
-        # A wait that returned files still needs the tool response to acknowledge them.
-        files = consumer.get("files")
-        waiting = delivery.valid(files) and any(Path(common.PENDING, name).is_file() for name in files)
-        print("armed" if state == "ACTIVE" or waiting else "missing")
-    if arm:
-        _arm(lease, event == "PreInvocation", consumer)
+    _dispatch(event, lease, consumer, arm)
     return int(state == "EXPIRED")
 
 
