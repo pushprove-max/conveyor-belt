@@ -269,7 +269,7 @@ window.DASH_APP.panel({
       // check()): the loop reads on without them, and the owner decides what each was. A line the check accepts again
       // goes back by itself (putback()), so the next step keeps a right record in place for that. The next step is drawn
       // by ctx.text.fill, its file names as code spans: one sentence as a plain string kept its backticks (sentenceList).
-      // Its line is a text-sentence-line, inline beside the Next label: a why-line is a block (ct-shell.css).
+      // Its line is a text-sentence-line, inline beside the Next label: a why-line is a block (ct-panels.css).
       const quarantined = Array.isArray(r.quarantined) ? r.quarantined.filter((q) => q && typeof q === 'object') : [];
       if (quarantined.length) check(`Records set aside${of}`, ctx.chip(`${quarantined.length} line${quarantined.length === 1 ? '' : 's'}`, 'warn'),
         plain(quarantined.map((q) => `line ${q.line}: ${q.field} refused, ${q.time}`).join('; '))).next = ctx.text.fill(h('span'),

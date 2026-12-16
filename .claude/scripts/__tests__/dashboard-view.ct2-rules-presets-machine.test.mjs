@@ -79,9 +79,10 @@ test('All projects daily limit: after Save, the bar colour uses todayExact rathe
 });
 
 // Self-heals entries h0b7f07ff7ebe/haee81b155d0a, hc668b268dcf1.
-// Bug it catches: Presets kept a separate row-to-key map for Lanes and review rows (drift marks break if they drift
-// from rules-setup.js), and kept separate descriptions for cap, push and split instead of reading ROWCOPY.
-test('Presets shares ROWKEYS_EXTRA for drift marks and ROWCOPY for cap, push and split descriptions', async () => {
+// Bug it catches: Presets kept separate descriptions for cap, push and split instead of reading ROWCOPY (the ROWCOPY
+// check below fails without that fix). The drift-mark loop checks that wiring ROWS from shared ROWKEYS_EXTRA keeps
+// preset drift marks on Lanes and the three review rows.
+test('Presets marks Lanes and review rows for drift via ROWKEYS_EXTRA and reads ROWCOPY for cap, push and split', async () => {
   const d = full(), r = d.panels.rules.data;
   r.control.lanes = [['issue'], ['test']];
   r.control.laneLend = false;

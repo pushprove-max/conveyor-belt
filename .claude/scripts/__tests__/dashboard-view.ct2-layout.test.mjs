@@ -47,7 +47,7 @@ test('under reduced motion nothing animates', () => {
   assert.match(css, /:root\[data-motion="off"\] \*[^{]*\{ animation: none !important; transition: none !important; \}/);
 });
 
-// A stylesheet test: jsdom runs no animation, so the rules of the Board's look (the first part of ct-shell.css, which
+// A stylesheet test: jsdom runs no animation, so the rules of the Board's look (ct-base.css through ct-floor.css, which
 // index.html loads) are read as text.
 test('the stylesheet animates transform and opacity only; outside the name\'s belt, each under 300 ms and none loops', () => {
   const css = lookCss;
@@ -545,7 +545,7 @@ test('Needs you: a closed timeline that another card\'s change redraws opens aga
 });
 
 // ---- long paths and wide tables stay inside their panel ----
-// jsdom lays nothing out and applies no @media rule, so page() adds the rules of ct-shell.css that match a window of the
+// jsdom lays nothing out and applies no @media rule, so page() adds the rules of index.html's stylesheets that match a window of the
 // given width (cssAt) and each case reads the computed styles of the drawn panel. edit(d) changes the snapshot before
 // it is sent; open names the closed panels to draw.
 function page(width, id, edit = () => {}, open = []) {
@@ -629,7 +629,7 @@ const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(pars
 // one a finger can reach. The top row (.topbar) is left out: the owner approved 36px for each of its controls in the
 // mockup of #2949 (ct-shell.css, the tablet and phone block), so its Menu at 36px is by design, not a short control.
 // A belt card's buttons on its track's line (CARD_ROW) are 30px at every width, by the owner's mockup of the compact
-// card row (ct-shell.css .track-line): they are checked at 30px, not at 44px; the Card Inspector's keep 44px.
+// card row (ct-panels.css .track-line): they are checked at 30px, not at 44px; the Card Inspector's keep 44px.
 const CARD_ROW = '.track-line .card-acts .btn';
 for (const tab of ['overview', 'rules']) {
   test(`at 390px each listed control on ${tab} is 44px high or more, but a card row's buttons at 30px`, () => {

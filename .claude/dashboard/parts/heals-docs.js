@@ -34,7 +34,7 @@
   }
   const again = () => drawDocs(S.m, S.parts.dpane);
   const checkedNow = () => S.m.docs.filter((r) => picks.has(r.key));
-  // A check box in a label.sh-pick (44px high on a phone, ct-shell.css); set(on) checks or clears what it stands for.
+  // A check box in a label.sh-pick (44px high on a phone, ct-floor.css); set(on) checks or clears what it stands for.
   function pickEl(set) {
     const lab = h('label', 'sh-pick sh-doc-pick'), box = h('input', 'sh-check');
     box.type = 'checkbox';

@@ -209,7 +209,7 @@ test('Card Spine picker: 200 files at a time with Show more, and the total over 
   toggle(w, files[2].file);
   assert.equal(total(w).textContent, 'Picked: 3 files, total 150 s');
   assert.equal(total(w).dataset.over, 'true', '150 s is drawn in the warning colour');
-  // Stylesheet rule: jsdom computes no colour from ct-shell.css, so the rule that colours data-over is read as text.
+  // Stylesheet rule: jsdom computes no colour from ct-board.css, so the rule that colours data-over is read as text.
   assert.match(css, /\.rules-spine-total\[data-over="true"\] \.rules-spine-sum \{ color: var\(--warn\); \}/);
 });
 

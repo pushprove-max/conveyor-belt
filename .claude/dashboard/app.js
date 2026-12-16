@@ -38,7 +38,7 @@
   // No data has loaded, so the page does not know of a build machine (remote()): it names none.
   const NOTHING = 'The page could not load the Board\'s data, so there is nothing to show yet. Press Restart the Board\'s feed, above.';
   const MOTION_MS = 260;    // every animation this script runs stays under 300 ms
-  const FOLD_MS = 140;      // a collapsing panel's body fades out (ct-shell.css .folding), then the panels below close up
+  const FOLD_MS = 140;      // a collapsing panel's body fades out (ct-panels.css .folding), then the panels below close up
   const SVG = 'http://www.w3.org/2000/svg';
   const ICONS = {
     grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',

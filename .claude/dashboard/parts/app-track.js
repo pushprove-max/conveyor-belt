@@ -46,7 +46,7 @@
     return fixName(s, n) || s.name;
   }
   // A running Build step that rebuilds or ports the card's change after a landing conflict (track.jq back): drawn in
-  // the warning colour (ct-shell.css .step6[data-back]) with the mark ↩.
+  // the warning colour (ct-panels.css .step6[data-back]) with the mark ↩.
   const backNow = (s) => s.name === 'Build' && s.back === true && s.state === 'now';
   // Build step s's name in its reply check fix or lint fix, or after it, or in a rebuild; null for another step or state.
   function buildFixName(s) {
@@ -379,7 +379,7 @@
     const bars = groups.map((g) => { const b = barOf(g), i = all.indexOf(g[0]), f = g.length !== 1 ? null : i === all.length - 1 && g[0].state === 'now' ? fixNow(t) : fixOf(all, i); return f ? Object.assign(b, { name: f.name, said: f.why }) : b; });
     return { bars, wait };
   }
-  // The row of bar b in "Show the time of every step": its name, a chip of its state, its pills (metaPills), its time and its lane on the time axis (ct-shell.css,
+  // The row of bar b in "Show the time of every step": its name, a chip of its state, its pills (metaPills), its time and its lane on the time axis (ct-panels.css,
   // .tl-item), then what its steps say. at: the track (t), the card, the timeline drawn before (mine), the steps
   // (all), and the repository for the findings (repoUrl, repo).
   // A step between a review and the landing (Fits main, Lint, Between steps): its result chip (track.py records),
@@ -506,7 +506,7 @@
     const text = (timed ? `${took(span / 1000)} from ${at(from)} to ${open ? 'now' : at(to)}${work < span / 1000 - 60 ? `, ${took(work)} of it in steps` : ''}` : `${took(work)} in steps`)
       + (num(wait) ? ` · waited ${took(wait)} in the queue before` : '')
       + (cost && num(cost.usd) ? ` · ${money(cost.usd)}${ended ? '' : ' so far'}` : '');
-    // The line is one line high and may be cut (ct-shell.css, .tl-total): its full text is its tip.
+    // The line is one line high and may be cut (ct-panels.css, .tl-total): its full text is its tip.
     if (total.textContent !== text) { total.textContent = text; tip(total, text); }
   }
   // Each bar's time, place and length on the axis and its words, at the draw. The axis is fixed then: while a step
@@ -667,7 +667,7 @@
     return `${(sp > 60 ? cut.slice(0, sp) : cut).replace(/[\s,:;]+$/, '')}…`;
   }
   // The sentence a blocked card leads with, then its explanation, shown without a tap in a block labelled "Why it
-  // blocked" (ct-shell.css .why-block), by the kind of block: a review block ("the fix for [P1] ... did not hold after 1
+  // blocked" (ct-panels.css .why-block), by the kind of block: a review block ("the fix for [P1] ... did not hold after 1
   // round") draws its finding as the Declined panel does (level, linked place, claim, proof); a test block its failing
   // files and cases with their first failure lines (testFails); any other the reason as recorded, in full. A sentence
   // that already says the whole reason has no block. Code spans and file paths are drawn as fill draws them, linked in

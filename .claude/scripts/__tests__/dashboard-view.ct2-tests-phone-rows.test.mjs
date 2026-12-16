@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Tests › File Explorer (index.html), its table on a phone (issue 2679): ct-shell.css hides its head row
-// and shows each file as a block, so each figure shows under its heading (data-label), each long Status note is cut at
+// Control Tower v2's Tests › File Explorer (index.html), its table on a phone (issue 2679): ct-panels.css and ct-board.css hide its head row
+// and show each file as a block, so each figure shows under its heading (data-label), each long Status note is cut at
 // 2 lines with the whole text in its title, and a Sort select over the table sorts in place of the hidden headings.
 // Also the selection bar's Bulk Optimize modal, closed by a redraw.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
@@ -26,7 +26,7 @@ test('Tests on a phone: each figure cell of a file row has its column\'s heading
 });
 
 // Bug it catches: a long Status note (here a wholeOnly file's cost sentence) ran to 15 lines or more in a phone's
-// narrow column. Its class must be the one ct-shell.css cuts at 2 lines on a phone only, and its title the whole text.
+// narrow column. Its class must be the one ct-board.css cuts at 2 lines on a phone only, and its title the whole text.
 // TA.snap() with a wholeOnly file, WHOLE, whose Status has a long note: what a change to it costs.
 // more: other fields of WHOLE.
 function withWhole(more = {}) {
@@ -263,7 +263,7 @@ test('Tests: File with its only file now wholeOnly does not ask to file again', 
   assert.doesNotMatch(rm.modal.querySelector('.tests-selbar-preview > .board-head').textContent, /Edit them|file them/);
 });
 
-// The Tests part of a window `width` px wide: ct-shell.css's rules at that width (cssAt) in a style element, so
+// The Tests part of a window `width` px wide: index.html's stylesheets' rules at that width (cssAt) in a style element, so
 // getComputedStyle gives what that width shows (jsdom lays nothing out, but it applies the rules).
 const styled = (w, width) => { const s = w.document.createElement('style'); s.textContent = cssAt(width); w.document.head.append(s); return w; };
 const style = (el) => el.ownerDocument.defaultView.getComputedStyle(el);

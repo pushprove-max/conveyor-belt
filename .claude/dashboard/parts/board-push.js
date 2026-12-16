@@ -493,7 +493,7 @@
   // The runs of fullTest f under the newest (f.runs[1..9], its records only): at most 9; [] with one run or none.
   const earlierOf = (f) => (isObj(f) && Array.isArray(f.runs) ? f.runs.filter(isObj).slice(1, 10) : []);
   // Earlier runs, under the line: earlierOf(f) as rows in one closed fold (kept open over a redraw: foldOpen); null
-  // with one run or none. It takes a whole line of .board-ctl, and a row wraps on a phone (ct-shell.css).
+  // with one run or none. It takes a whole line of .board-ctl, and a row wraps on a phone (ct-panels.css).
   function earlierRuns(f) {
     const h = S.ctx.h, runs = earlierOf(f);
     if (!runs.length) return null;
@@ -658,7 +658,7 @@
   // numbers are the snapshot's with the holds and releases on the Board since (countNow), whatever the filter shows. With no split known no count filters (pressed()), and the
   // count pressed comes back with the next split.
   const COUNTS = [['count', 'open'], ['queued', 'queued'], ['you', 'held by you', 'warn'], ['labelOrRule', 'held by a label or skipped by a rule'], ['belt', 'on the belt', 'info']];
-  // On a phone Held is closed to its heading until opened (ct-shell.css): a press on a count of Held opens it, as its
+  // On a phone Held is closed to its heading until opened (ct-floor.css): a press on a count of Held opens it, as its
   // Show button does, so the issues it counts show.
   const pickCount = (k) => {
     S.count = k; draw();
@@ -826,7 +826,7 @@
       if (!find()) { const all = elOf(PART).querySelector(`.board-col[data-col="${col}"] .show-more [data-act="list-all"]`); if (all) all.click(); }
       const c = find();
       if (!c) return;
-      // On a phone (ct-shell.css) Held is folded until its button opens it: open the column first.
+      // On a phone (ct-floor.css) Held is folded until its button opens it: open the column first.
       const fold = c.closest('.board-col:not(.open)')?.querySelector(':scope > .board-head .board-fold');
       if (fold) fold.click();
       const g = c.closest('details');

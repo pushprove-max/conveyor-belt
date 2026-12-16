@@ -34,7 +34,7 @@
   // landed counts the newest landed cards the snapshot keeps, not the day's count (Landed today): so "Just landed", as its bay.
   const HEAD = { run: 'Running', blocked: 'Stuck', waiting: 'Waiting', held: 'Held', queued: 'Queued', landed: 'Just landed' };
   const BAYS = [['queued', 'Queued'], ['waiting', 'Waiting on a card'], ['held', 'Held'], ['landed', 'Just landed']];
-  // The chip tone of a card's state in the details, as its bay's colour (ct-shell.css .b3-c-*).
+  // The chip tone of a card's state in the details, as its bay's colour (ct-floor.css .b3-c-*).
   const TONE = { run: 'info', blocked: 'bad', waiting: 'warn', held: 'quiet', queued: 'quiet', landed: 'ok' };
   const MARK = { done: '✓', now: '▶', skipped: '–', failed: '✕', todo: '' };
   const SIGN = { done: '✓', skipped: '–', failed: '✕' };

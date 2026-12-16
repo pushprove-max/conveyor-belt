@@ -308,7 +308,7 @@ test('Setup, preset Builder with a providerless OpenCode model: leaving the find
 });
 
 // Bug it catches: on a 390px phone the find field and its rows keep a desktop width and run past the row, or are cut.
-// jsdom lays nothing out, so the phone rule of the field's class is read from ct-shell.css.
+// jsdom lays nothing out, so the phone rule of the field's class is read from ct-board.css.
 test('Builder row find field at 390px: its box has the full-width class, whose phone rule takes the full width', async () => {
   const w = shown(undefined, MANY, 390);
   pick(act(builderRow(w), 'builder-cli'), 'opencode');

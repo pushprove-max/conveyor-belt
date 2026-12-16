@@ -101,7 +101,7 @@
       b.type = 'button'; b.dataset.act = `machine-${act}`;
       b.title = act === 'pause' ? 'No project starts a new card; cards running finish. No project\'s own pause or cap changes.' : 'Each project picks again as its own record says.';
       b.addEventListener('click', () => { b.disabled = true; send(act); });
-      // What it does, printed at phone width (ct-shell.css, .phone-note), where no hover text shows.
+      // What it does, printed at phone width (ct-base.css, .phone-note), where no hover text shows.
       parts.push(b, h('span', 'phone-note', b.title));
     }
     // Paused: who paused it and how to start it again, in one line. By the all-projects limit, a link to where it is

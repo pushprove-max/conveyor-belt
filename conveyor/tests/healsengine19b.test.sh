@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases of the review's findings on one self-heals batch of area:engine, each by a direct call of the function
 # that had the fault: the pin of an issue whose card still files its follow-ups or whose issue closed (adopt()), the
-# turn's read of the open issues when the minute's sample is due (nowclosed()) and a failed pick's return to now (pickedput()).
+# turn's read of the open issues when the minute's sample is due (nowclosed()), a failed pick's return to now
+# (pickedput()) and closing inherited descriptors when fileeach.sh is sourced alone (fe_clock(), fileeach()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \

@@ -166,7 +166,7 @@
       send('order', ['--was', JSON.stringify(was.map(String))].concat(o.map(String)), null, null, back(was, [id, String(at[k + by])]));
     };
     const seq = shown(order), pins = new Map(ids.map((id) => {
-      // board-acts, not board-moves: ct-shell.css hides board-moves above phone width, and a pin has no drag in its place.
+      // board-acts, not board-moves: ct-board.css hides board-moves above phone width, and a pin has no drag in its place.
       const k = seq.indexOf(id), li = h('li', 'board-pin'), acts = h('div', 'board-acts'), sel = selKey({ card: id });
       li.dataset.card = id;
       acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(id, -1)) : null,
@@ -435,7 +435,7 @@
     if (armed) stop.dataset.armed = '';
     acts.append(stop);
     el.append(acts);
-    // What the two controls do, printed under them at phone width (ct-shell.css, .phone-note), where no hover text shows.
+    // What the two controls do, printed under them at phone width (ct-base.css, .phone-note), where no hover text shows.
     // Stopped, Stop now is disabled, so the note says nothing of it.
     el.append(h('p', 'phone-note', `${mode === 'run' ? 'Pause after current: the cards in progress finish, and Conveyor picks nothing new.' : `Resume ${repo}: Conveyor picks again.`}${mode === 'stop' ? '' : ' Stop now: the cards in progress end and go back to the queue.'}`));
     el.append(weeklyLimit(d, h));
@@ -606,7 +606,7 @@
     head.id = `board-col-${key}`;
     const count = h('span', 'panel-count');
     head.append(count, headButton(key));  // Select (parts/board-select.js)
-    // On a phone (ct-shell.css) Held is its heading and count until tapped open; wider, the button is not shown and the
+    // On a phone (ct-floor.css) Held is its heading and count until tapped open; wider, the button is not shown and the
     // column is always open.
     if (key === 'held') {
       const fold = h('button', 'board-fold', 'Show');

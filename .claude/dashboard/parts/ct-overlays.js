@@ -53,7 +53,7 @@
     el.hidden = false;
     if (button) button.setAttribute('aria-expanded', 'true');
     if (kind === 'popover') return;
-    // A tip open outside el closes: the tip box sits above #overlay-bg (ct-shell.css), and an overlay that only hid
+    // A tip open outside el closes: the tip box (ct-base.css .tip-pop) sits above #overlay-bg (ct-shell.css .overlay-bg), and an overlay that only hid
     // the one before it (the Inspector, on Ctrl+K) leaves the tip's item connected, so nothing else closes it.
     const app = env && env.app;
     if (app && app.tipAt && !el.contains(app.tipAt)) app.closeTip();

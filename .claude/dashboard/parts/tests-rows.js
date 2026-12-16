@@ -45,7 +45,7 @@
   function bars(f) {
     const h = S.ctx.h, runs = list(f.runs).filter((r) => obj(r) && num(r.cpu) !== null).slice().reverse(), el = h('span', 'tests-bars');
     const top = Math.max(...runs.map((r) => r.cpu), 0), opt = optRuns(f);
-    // The run where a landed Optimize took effect has a mark (ct-shell.css) and says so on hover.
+    // The run where a landed Optimize took effect has a mark (ct-views.css) and says so on hover.
     runs.forEach((r) => {
       const b = h('span', opt.has(r) ? 'tests-bar tests-bar-opt' : 'tests-bar');
       b.style.transform = `scaleY(${top > 0 ? Math.max(0.04, r.cpu / top) : 0})`;
@@ -102,7 +102,7 @@
     sub.filter(Boolean).forEach((s) => t.append(typeof s === 'string' ? h('span', 'tests-tile-sub', s) : s));
     return t;
   }
-  // Its last 4 timed runs as bars, oldest first: each bar takes the focus and shows its value on hover and on focus (ct-shell.css).
+  // Its last 4 timed runs as bars, oldest first: each bar takes the focus and shows its value on hover and on focus (ct-views.css).
   function lastBars(f) {
     const h = S.ctx.h, runs = list(f.runs).filter((r) => obj(r) && num(r.cpu) !== null).slice(0, 4).reverse();
     if (!runs.length) return h('span', 'tests-tile-big', '—');
@@ -283,7 +283,7 @@
   function more(f, readOnly = false) {
     if (tabOf(f.file) === 'timeline') readOlder(f);
     const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file), all = events(f), opt = optRuns(f), any = anyIssueUrl([f]);
-    // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts all but the failure note in the row: noteEl; ct-shell.css),
+    // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts all but the failure note in the row: noteEl; ct-board.css),
     // less the Wall only reason when the diagnosis (stateOf) shows it (a wholeOnly file's state is the whole-suite
     // sentence, so its notes keep that reason), the rest of its actions, the editors picked, the tiles, its failures,
     // its Debug run and the 3 latest events. Historical deleted files render read-only without actions, editors or debuggers.
@@ -457,7 +457,7 @@
     return out;
   }
   // A note of notesOf by the shared text renderer, or with tiles (failKinds) "Failed:" and count tiles, never cut. In Status
-  // (fileChips) a span titled its text, cut at 2 lines but the failure note (tests-clamp; ct-shell.css); whole: an Overview paragraph.
+  // (fileChips) a span titled its text, cut at 2 lines but the failure note (tests-clamp; ct-board.css); whole: an Overview paragraph.
   function noteEl([cls, text, tiles], whole) {
     const el = S.ctx.h(whole ? 'p' : 'span', `tests-quiet ${tiles ? 'fact-row ' : whole ? '' : 'tests-clamp '}${cls}`);
     if (tiles) el.append(S.ctx.h('span', null, 'Failed:'), ...tiles.map(([n, word, kind]) => S.ctx.text.count(n, word, kind)));
@@ -516,7 +516,7 @@
     return el;
   }
   // The status chips of file f (fileRow): chips; its issue as a link; Runs other test files and Whole suite only as
-  // grey text; its long notes (notesOf, noteEl) each in its place among them, as on a desktop; ct-shell.css moves the notes
+  // grey text; its long notes (notesOf, noteEl) each in its place among them, as on a desktop; ct-board.css moves the notes
   // under the chips on a phone only.
   function fileChips(f, any) {
     const h = S.ctx.h, chips = h('span', 'rules-marks'), notes = notesOf(f).map((n) => noteEl(n, false));
@@ -555,7 +555,7 @@
     return chips;
   }
   // The figures of a timed file f (fileRow), a cell each, from CPU s to Mutants caught, each with its column's heading
-  // (data-label), which ct-shell.css shows over it on a phone, where the head row is hidden.
+  // (data-label), which ct-panels.css shows over it on a phone, where the head row is hidden.
   function figureCells(f) {
     const last = obj(f.lastRun) || {};
     // The newest run's clock time, with its date and time on hover.
@@ -787,7 +787,7 @@
   // Build the Tests panel's child sections for the active view (called inside placed() so kept fields take fresh handlers).
   function testsParts(has, t, every, files, deleted, gone) {
     const parts = headChips();  // the nightly and Release-Tier notices head each view (parts/tests-suite.js)
-    // The Suite speed box, beside the Test map (ct-shell.css): parts/tests-suite.js
+    // The Suite speed box, beside the Test map (ct-board.css): parts/tests-suite.js
     if (has('map')) parts.push(...(obj(S.d.testMap) ? [mapPart(S.d.testMap)] : []), suitePart());
     parts.push(...(has('patterns') ? [patternsPart()] : []), ...(has('reset') && !has('table') ? [resetPart()] : []));  // Commit patterns: parts/tests-patterns.js; Suite reset (its own view alone): parts/tests-reset.js
     if (!t) {
@@ -821,9 +821,9 @@
     manyModal();  // on index.html, Optimize's preview: opened, filled or closed (parts/tests-actions.js)
     const wasRecent = el.querySelector('.tests-results');
     if (wasRecent) S.recentOpen = wasRecent.open;
-    // The table scrolls sideways when wider than the panel (ct-shell.css): a new snapshot keeps its place.
+    // The table scrolls sideways when wider than the panel (ct-board.css): a new snapshot keeps its place.
     const side = el.querySelector('.tests-scroll'), left = side ? side.scrollLeft : 0;
-    // An opened row's tab pane scrolls inside (ct-shell.css): a new snapshot keeps the place read in it, by file and tab,
+    // An opened row's tab pane scrolls inside (ct-views.css): a new snapshot keeps the place read in it, by file and tab,
     // also where the pane is put in anew (its file's row opened again by its key).
     const paneKey = (p) => `${(p.closest('[data-file]') || { dataset: {} }).dataset.file}|${p.dataset.pane}`;
     const read = new Map(Array.from(el.querySelectorAll('.tests-pane'), (p) => [paneKey(p), p.scrollTop]));

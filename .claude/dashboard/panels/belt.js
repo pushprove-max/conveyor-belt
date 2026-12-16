@@ -27,7 +27,7 @@
   const LANE_KINDS = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const kindOf = (c) => (Object.prototype.hasOwnProperty.call(LANE_KINDS, c.cardKind) ? c.cardKind : 'issue');
-  // The lane card c started on ("Card 3", its picked line's), in its kind's colour (ct-shell.css .lk-*), the kind named on
+  // The lane card c started on ("Card 3", its picked line's), in its kind's colour (ct-board.css .lk-*), the kind named on
   // hover and to a screen reader: never the colour alone. The list row and a Stages card draw it.
   function laneChip(ctx, c) {
     const k = kindOf(c), lc = ctx.chip(`Card ${c.lane}`, 'quiet');
@@ -332,7 +332,7 @@
         // (textParts), so its text is not the title's.
         const said = c.title || 'untitled', heads = [['link', [c.issue, c.name, c.part, c.url], () => ctx.issueLink(c)], ['title', null, () => h('span', 'title')]];
         if (typeof c.parent === 'number' && c.parent > 0) heads.push(['parent', c.parent, () => h('span', 'parent', `↳ #${c.parent}`)]);
-        // The lane it started on ("Card 3", its picked line's), in its kind's colour (ct-shell.css .lk-*), the kind named
+        // The lane it started on ("Card 3", its picked line's), in its kind's colour (ct-board.css .lk-*), the kind named
         // on hover and to a screen reader: never the colour alone.
         if (Number.isInteger(c.lane) && c.lane >= 1) heads.push(['lane', [c.lane, kindOf(c)], () => laneChip(ctx, c)]);
         pieces(head, heads, again);
@@ -345,7 +345,7 @@
         // The dollars and the tokens (the builder's and the reviewer's together) are the finished steps and the running one so far; before
         // any token is read there is no figure, and when the running session's route reports no usage until it ends (atEnd), it says so.
         const tok = c.tokens && num(c.tokens.claude) && num(c.tokens.codex) ? c.tokens.claude + c.tokens.codex : null;
-        // One unwrapped piece of the meta row, dollars and tokens together a held width (ct-shell.css, .live-cost): it counts on as refreshes come.
+        // One unwrapped piece of the meta row, dollars and tokens together a held width (ct-panels.css, .live-cost): it counts on as refreshes come.
         // The effort the step runs at beside its model, as the seat lines name it (board.js seatText()); none known, the model alone.
         // A card the snapshot reader added from the card records (fromRecords: in no full build yet) has no model or
         // cost yet: the next snapshot gives them. A step with no model says what it does (BELT_RULES.idleWords). A
