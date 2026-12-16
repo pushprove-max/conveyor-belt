@@ -20,7 +20,7 @@ from ..views import enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
 from .facts import PackError, jsonlines, readjson, readtext, writeatomic
-from .jqv import alt, fromdate_or, jcmp, loads, sort_by, todate, unique
+from .jqv import alt, fromdate_or, jcmp, loads, localmidnight, sort_by, todate, unique
 from .testhist import fromstart, jsonl
 
 PARTS = "snapparts"
@@ -274,11 +274,8 @@ def offmain(f, mc, shas):
 def days(t):
     """(day, since, prev, t0d, t0w, t0p): the local day of t, 6 and 13 days before, and their midnights."""
     d = datetime.date.fromtimestamp(t)
-
-    def mid(x):
-        return int(time.mktime((x.year, x.month, x.day, 0, 0, 0, 0, 0, -1)))
     w, p = d - datetime.timedelta(days=6), d - datetime.timedelta(days=13)
-    return d.isoformat(), w.isoformat(), p.isoformat(), mid(d), mid(w), mid(p)
+    return d.isoformat(), w.isoformat(), p.isoformat(), localmidnight(d), localmidnight(w), localmidnight(p)
 
 
 def maintest(f, issues):

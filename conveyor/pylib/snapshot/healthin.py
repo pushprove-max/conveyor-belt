@@ -124,17 +124,66 @@ def dayfile(st, n):
 
 def otherspent(f, repo, m, st):
     """dayspent() of another record of the host file: its own lines, priced with its own pack; None when it cannot be
-    read."""
+    read. Card lines refused as unknown by the record check are dropped, matching recs()/skipunknown()."""
     if not os.path.isdir(st):
         return None
     try:
         c, r = records.ask(st, [("lines", ["cards"]), ("lines", ["retried"])])
     except (sqlite3.Error, OSError, ValueError):
         return None
-    return dayspent(Facts(st, {**f.o, "main": m, "repo": repo}), c + r)
+    _, unk = records.checked(c)
+    if unk:
+        drop = {n for n, _ in unk}
+        c = [l for i, l in enumerate(c, 1) if i not in drop]
+    return dayspent(Facts.for_project(st, m, repo, f.host, f.now, f.binpath), c + r)
 
 
-def machinedaywhy(f, spent):
+class _NeedOwn(Exception):
+    """Raised by the CLI when this project's own fresh spend must come from bash dayspent()."""
+
+
+def _record_state(f, m, bash):
+    if sameplace(m, f.main):
+        return f.st
+    env = {k: v for k, v in os.environ.items() if k != "CONVEYOR_CARDS"}
+    env.update(CONVEYOR_MAIN=m, PATH=f.binpath)
+    p = _run([bash, os.path.join(f.code, "conveyor.sh"), "state-dir"], 60, env=env)
+    return p.stdout.rstrip("\n") if p is not None and p.returncode == 0 else ""
+
+
+def _record_spend(f, r, m, n, bash, own_day, get_own):
+    st = _record_state(f, m, bash)
+    if not st:
+        return None
+    s = own_day if st == f.st else dayfile(st, n)
+    if s is not None:
+        return s
+    v = get_own() if st == f.st else otherspent(f, r, m, st)
+    return v["usd"] if v is not None else None
+
+
+def _sum_projects(f, rs, n, bash, spent):
+    own_day = dayfile(f.st, n) if f.st else None
+    own_val = []
+
+    def get_own():
+        if not own_val:
+            own_val.append(spent())
+        return own_val[0]
+
+    if f.st and own_day is None and any(sameplace(m, f.main) for _, m in rs):
+        get_own()
+    total, misses = 0, []
+    for r, m in rs:
+        s = _record_spend(f, r, m, n, bash, own_day, get_own)
+        if s is None:
+            misses.append(r)
+        else:
+            total += s
+    return total, misses
+
+
+def machinedaywhy(f, spent, on_bad=None, on_miss=None, bash="bash"):
     """machinedaywhy() (lib/records.sh): why the all-projects daily limit (the host file's dayUsd) pauses the loop,
     None when it does not. The spend of each record of the host file is its fresh day file, else read now (this
     project's with spent()); one that does not read counts as $0."""
@@ -146,21 +195,13 @@ def machinedaywhy(f, spent):
         return None
     rs = hostrecords(h, f)
     if rs is None:
+        if on_bad is not None:
+            on_bad(f.host)
         return None
-    n, total = f.clock(), 0
-    for r, m in rs:
-        if sameplace(m, f.main):
-            st = f.st
-        else:
-            env = {k: v for k, v in os.environ.items() if k != "CONVEYOR_CARDS"}
-            env.update(CONVEYOR_MAIN=m, PATH=f.binpath)
-            p = _run(["bash", os.path.join(f.code, "conveyor.sh"), "state-dir"], 60, env=env)
-            st = p.stdout.rstrip("\n") if p is not None and p.returncode == 0 else ""
-        s = dayfile(st, n) if st else None
-        if s is None and st:
-            v = spent() if st == f.st else otherspent(f, r, m, st)
-            s = v["usd"] if v is not None else None
-        total += s or 0
+    total, misses = _sum_projects(f, rs, f.clock(), bash, spent)
+    if on_miss is not None:
+        for r in misses:
+            on_miss(r)
     if total * 100 >= d * 90 - 1e-6:
         return f"today's spend of every project, {usd(total)}, is 90% or more of the ${tostring(d)} all-projects daily limit"
     return None
@@ -546,3 +587,45 @@ def prclosed(f, lp):
     car = sorted({o.get("card") for o in (_obj(x) for x in ls) if o and o.get("step") == "pushed" and o.get("pr") == n}
                  | set(lp.get("carried") if isinstance(lp.get("carried"), list) else []), key=str)
     prstate(f, m["number"], lambda x, t: {**x, "closed": t, "merged": m["mergedAt"], "carried": car})
+
+
+def _parse_own(s):
+    if not s or s == "-":
+        return None
+    try:
+        v = loads(s)
+    except ValueError:
+        return None
+    return v if isinstance(v, dict) and isnum(v.get("usd")) and v["usd"] >= 0 else None
+
+
+def _cli(argv):
+    if len(argv) not in (7, 8) or argv[0] != "machinedaywhy":
+        print("usage: pylib.snapshot.healthin machinedaywhy <state-dir> <main> <repo> <host> <now> <bash> [<own>]", file=sys.stderr)
+        return 2
+    _, st, main, repo, host, now, bash, *rest = argv
+    env = os.environ
+    f = Facts.for_project(st, main, repo, host, now, env.get("PATH"))
+    note = bool(env.get("DAYNOTE"))
+
+    def need_own():
+        raise _NeedOwn()
+
+    spent = (lambda: _parse_own(rest[0])) if rest else need_own
+    try:
+        why = machinedaywhy(
+            f, spent,
+            on_bad=lambda p: print(f"conveyor: the records of {p} are not understood", file=sys.stderr),
+            on_miss=(lambda r: print(f"conveyor: the all-projects daily dollar limit counts {r} as $0: its spend today could not be read",
+                                     file=sys.stderr)) if note else None,
+            bash=bash or "bash")
+    except _NeedOwn:
+        return 3
+    if why is None:
+        return 1
+    print(why)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_cli(sys.argv[1:]))

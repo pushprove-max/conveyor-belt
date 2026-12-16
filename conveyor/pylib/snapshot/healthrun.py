@@ -7,11 +7,10 @@ import datetime
 import functools
 import os
 import re
-import time
 
 from . import acts, health, healthin, hostcli, procs, records, stuck
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
-from .jqv import fromdate_or, isnum, todate
+from .jqv import fromdate_or, isnum, localmidnight, todate
 from .linesum import HEALTH, linesum
 from .timesplan import timesadd
 from .upnext import graph
@@ -279,7 +278,7 @@ def dayends(now):
     the local day (dayfile(), healthin.py), so their pause in health.state holds only until then; a reader on another
     host (the Foreman over SSH) compares its own clock with this, not its own local date."""
     d = datetime.date.fromtimestamp(now) + datetime.timedelta(days=1)
-    return todate(int(time.mktime((d.year, d.month, d.day, 0, 0, 0, 0, 0, -1))))
+    return todate(localmidnight(d))
 
 
 def unknown(k):

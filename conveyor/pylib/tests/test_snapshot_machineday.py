@@ -5,8 +5,10 @@ changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/te
 # unit: conveyor/pylib/snapshot/healthrun.py
 # unit: conveyor/pylib/snapshot/healthin.py
 import importlib
+import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -34,6 +36,26 @@ class MachineDay(unittest.TestCase):
             m = healthrun.Machine(f, {}, None, lambda: None, 0)
         self.assertEqual((m.state, m.why, m.runst), ("paused by all-projects daily limit", WHY, "paused by all-projects daily limit"))
         self.assertEqual(day.call_count, 1, day.call_args_list)
+
+    def test_otherspent_drops_unknown_card_lines(self):
+        # Bug it catches (review E2): otherspent() read another project's card lines without dropping lines this
+        # engine's record check marks unknown (such as a newer engine's field), so it priced lines recs()/skipunknown()
+        # dropped. Here the valid line spends $0.20 and the unknown line spends $5.00; only $0.20 counts.
+        with tempfile.TemporaryDirectory() as d:
+            st, m = os.path.join(d, "st"), os.path.join(d, "main")
+            os.mkdir(st)
+            os.mkdir(m)
+            base = {"card": "c1", "issue": 0, "step": "build", "time": "2026-11-01T12:00:00Z",
+                    "tokens": {"claude": 10000, "codex": 0}, "result": "ok", "sha": "", "reason": "",
+                    "repo": "other", "model": "claude-opus-5-5",
+                    "usage": {"input": 0, "write": 0, "write1h": 0, "read": 0, "output": 10000}}
+            unk = {**base, "card": "c2", "tokens": {"claude": 250000, "codex": 0},
+                   "usage": {**base["usage"], "output": 250000}, "futureField": 1}
+            with open(os.path.join(st, "cards.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(base) + "\n" + json.dumps(unk) + "\n")
+            f = mock.Mock(host="", now="1793534400", binpath=os.defpath)
+            got = healthin.otherspent(f, "other", m, st)
+            self.assertEqual(got, {"usd": 0.2, "unpriced": 0})
 
 
 if __name__ == "__main__":

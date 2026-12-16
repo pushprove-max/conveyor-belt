@@ -53,8 +53,8 @@ The keys, each <key>=<value>, as the shell has them:
                               privacy hit (privshut(), lib/cardland.sh): no blocked list of health or Needs you has it;
                               empty or left out: none is left out
   movedout                    MOVEDOUT (lib/paths.sh), the reason of the closed line of a split part the owner dropped
-                              as moved out (snapopen.slicecards() reads it as ended, not landed; rowsio.withlive() marks
-                              its row movedOut, which metrics.landed() reads as not landed); empty or left out: none
+                              as moved out (rowsio.withlive() marks its row movedOut, which metrics.landed() reads as
+                              not landed and snapopen.slicecards() reads as ended); empty or left out: none
   healsfixre                 HEALSFIXRE (lib/control.sh), what a finding `heals fix` takes holds one of, case
                               ignored; left out: selfheals' fixable gives no ids (heals.fixable())
   healsfixest                 HEALSFIXEST (lib/control.sh), the usd an entry of `heals fix` when the pack sets no
@@ -192,6 +192,21 @@ class Facts:
         self.healsfixre, self.healsfixest = o.get("healsfixre"), o.get("healsfixest")
         for k in NEEDED[4:]:
             setattr(self, k, o[k])
+
+    @classmethod
+    def for_project(cls, st, main, repo, host="", now="", binpath=None):
+        """A minimal Facts for reading one project's daily spend and pack (healthin.otherspent(), machinedaywhy CLI)."""
+        f = cls.__new__(cls)
+        f.st, f.o = st, {}
+        f.main, f.cards, f.repo, f.host = main, "", repo, host
+        f.home, f.github, f.now = os.environ.get("HOME", ""), "", now
+        f.binpath = os.environ.get("PATH", os.defpath) if binpath is None else binpath
+        f.code = CODE
+        f.pack = os.path.join(main, ".conveyor", "project.json")
+        f.schemafile = os.path.join(CODE, "schema", "pack.schema.json")
+        f.engine = os.path.join(main, ".git", "conveyor-engine.json")
+        f._pack = None
+        return f
 
     def path(self, name):
         return os.path.join(self.st, FILES[name])

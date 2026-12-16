@@ -129,7 +129,7 @@ def beltrow(s, c):
             "notPriced": sf["notPriced"], "estimate": sf["estimate"], "reading": sf["reading"], "atEnd": sf["atEnd"], "live": liveof(c, w),
             "done": {"tokens": x.get("tokens"), "usd": c.get("usd"), **gp, "reading": any(y.get("step") != "test" for y in each(alt(c.get("runSteps"), c.get("steps")))),
                      "step": begun(c, log)},
-            "parent": s.parent(c), "reviews": rv, "track": s.track(c, s.perr, rv), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
+            "parent": s.parent(c), "reviews": rv, "track": s.track(c, s.perr, rv, w), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
             "split": x.get("split"), "seats": seatsof(c), "stalls": jadd(x.get("stalls"), 1 if truth(g(c, "live", "stalled")) else 0),
             "beyond": None if ld else x.get("beyond"), "lane": None if ld else x.get("lane"), "cardKind": x.get("cardKind"), "followup": followup(s, c),
             "testSkipped": bool(tl) and tl[-1].get("result") == "skipped",

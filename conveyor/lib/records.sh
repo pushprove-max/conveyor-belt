@@ -729,28 +729,23 @@ recordstate() { # <main>
   else env -u CONVEYOR_CARDS CONVEYOR_MAIN="$1" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null; fi
 }
 # The all-projects daily dollar limit, the host file's dayUsd (whole dollars, 0 or none for off): daywhy() for the sum
-# of today's spend of each record of the host file (projects(), lib/machine.sh), its loop's <STATE>.day in the state
-# folder that record's own commands use (recordstate()). One
-# that is missing, empty, not a spend, more than 15 minutes old or written before today's local midnight (the clock
-# is CONVEYOR_NOW when set, as dayspent()'s) is read fresh with dayspent() in that record's state folder, priced with
-# its own pack; one that still cannot be read counts as 0, and with DAYNOTE set the loop's log names the record. It
-# fails when the records do not read (projects() says why). state() then says "paused by all-projects daily limit".
+# of today's spend of each record of the host file (hostrecords(), pylib/snapshot/healthin.py), its loop's <STATE>.day
+# in that record's state folder (this checkout's, or what `conveyor.sh state-dir` gives for another). One that is
+# missing, empty, not a spend, more than 15 minutes old or written before today's local midnight (the clock is
+# CONVEYOR_NOW when set, as dayspent()'s) is read fresh (this project's with dayspent(), another's with
+# healthin.otherspent(), priced with its own pack); one that still cannot be read counts as 0, and with DAYNOTE set
+# the loop's log names the record. It fails, saying why, when the records do not read. state() then says "paused by
+# all-projects daily limit". Shared with the snapshot's health (machinedaywhy(), pylib/snapshot/healthin.py).
 machinedaywhy() {
-  local d n l r m e st s sum=0
-  ! nohost && d=$(jq -er '.dayUsd | numbers | select(. > 0)' "$HOST" 2>/dev/null) || return 1
-  declare -F projects >/dev/null || . "$HERE/lib/machine.sh" || return 1
-  l=$(projects) || return 1
-  n=${CONVEYOR_NOW:-$(date +%s)}
-  while IFS=$'\t' read -r r m e; do
-    [ -n "$r" ] || continue
-    st=$(recordstate "$m") || st=''
-    s=$([ -n "$st" ] && e=$(p_stat "$st/cards.jsonl.day") && jq -sce --argjson t "${e#* }" --argjson n "$n" 'select(length == 1 and $n - $t <= 900
-      and ($t | strflocaltime("%F")) == ($n | strflocaltime("%F"))) | {usd: (.[0].usd | numbers | select(. >= 0))}' "$st/cards.jsonl.day" 2>/dev/null) \
-      || if [ -z "$st" ]; then false; elif [ "$st" = "${STATE%/*}" ]; then s=$(dayspent); else s=$(unset DAYSPENT DRYPICK; STATE=$st/cards.jsonl RETRIED=$st/retried.jsonl REPO=$r
-        READ=$STATE READ_OLD=$RETRIED; PACK=$m/.conveyor/project.json dayspent); fi || { s='{"usd":0}'; [ -z "${DAYNOTE:-}" ] || echo "conveyor: the all-projects daily dollar limit counts $r as \$0: its spend today could not be read" >&2; }
-    sum=$(jq -n --argjson a "$sum" --argjson s "$s" '$a + $s.usd')
-  done <<<"$l"
-  jq -enr --argjson d "$d" --argjson s "$sum" "$USDFMT"'$s | select(. * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend of every project, \(usd), is 90% or more of the $\($d) all-projects daily limit"'
+  ! nohost && grep -q '"dayUsd"' "$HOST" 2>/dev/null || return 1
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  local rc=0 s
+  PYTHONPATH="$CODE" DAYNOTE="${DAYNOTE:-}" \
+    python3 -S -c "$PYMOD" pylib.snapshot.healthin machinedaywhy "${STATE%/*}" "$MAIN" "$REPO" "$HOST" "${CONVEYOR_NOW:-}" "$BASH" || rc=$?
+  [ "$rc" -eq 3 ] || return "$rc"
+  s=$(dayspent) || s=-
+  PYTHONPATH="$CODE" DAYNOTE="${DAYNOTE:-}" \
+    python3 -S -c "$PYMOD" pylib.snapshot.healthin machinedaywhy "${STATE%/*}" "$MAIN" "$REPO" "$HOST" "${CONVEYOR_NOW:-}" "$BASH" "$s"
 }
 
 # The measurements (README.md). The newest weekly limit reading's percent, from the readings file

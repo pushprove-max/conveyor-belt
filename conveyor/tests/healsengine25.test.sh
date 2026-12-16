@@ -151,3 +151,58 @@ t_h25usdissue() {
     && jq -es 'any(.[]; .card == "c2" and .step == "blocked" and (.reason | contains("stopped at the dollar limit of issue #5: its cards spent $11 of $10")))' "$ST/cards.jsonl" > /dev/null \
     || fail "usdstop() did not count c1's judge charge toward issue #5's \$10 limit (sessions $(wc -l < "$STUB/sessions" 2>/dev/null || echo 0)): $(cat "$T/$CASE/run.out") $(tail -n 3 "$ST/cards.jsonl")"
 }
+
+# Self-heals entry h44a309dedd29. Checks records.sh machinedaywhy() and state() through their real callers after
+# sharing the all-projects daily limit calculation with pylib/snapshot/healthin.py: summing two projects' fresh day
+# files, reading this project fresh into DAYSPENT when its day file is empty (keeping dayspent()'s midnight guard so
+# pricing for an earlier day leaves DAYSPENT empty, and skipunknown() so unknown card lines in this project or another
+# are not priced), noting an unreadable record under DAYNOTE, and refusing bad host records with the
+# records-not-understood message.
+t_h25machineday() {
+  local o=$T/$CASE/other sd=$T/$CASE/otherstate now noon
+  setup '[]'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$o" "$sd" || fail "other project dirs"
+  now=$(date -u +%FT%TZ)
+  USDREPO=belt usdline c0-m 0 build 0.6 "$T/$CASE/today" && jq -c --arg t "$now" '.time = $t' "$T/$CASE/today" >> "$ST/cards.jsonl" \
+    && jq -c --arg t "$now" '.card = "c0-u" | .time = $t | .futureField = 1 | .tokens.claude = 250000 | .usage.output = 250000' "$T/$CASE/today" >> "$ST/cards.jsonl" \
+    && USDREPO=belt usdline c0-old 0 build 1.2 "$ST/cards.jsonl" \
+    && USDREPO=other usdline c0-o 0 build 0.2 "$T/$CASE/otoday" && jq -c --arg t "$now" '.time = $t' "$T/$CASE/otoday" >> "$sd/cards.jsonl" \
+    && jq -c --arg t "$now" '.card = "c0-ou" | .time = $t | .futureField = 1 | .tokens.claude = 250000 | .usage.output = 250000' "$T/$CASE/otoday" >> "$sd/cards.jsonl" \
+    || fail "priced lines"
+  # shellcheck disable=SC2034 # read by fx_in's commands
+  noon=XXX$((10#${now:11:2} - 12))
+  echo '{"usd":0.5}' > "$ST/cards.jsonl.day" && echo '{"usd":0.4}' > "$sd/cards.jsonl.day" \
+    && jq -n --arg m "$R" --arg o "$o" --arg sd "$sd" \
+      '{main: $o, stateDir: $sd, dayUsd: 1, records: [{repo: "belt", main: $m}, {repo: "other", main: $o}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "host file and day files"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'check >/dev/null 2>&1 || exit 1
+    export TZ=$noon
+    printf "state1: %s\n" "$(state "{}" 0 99999999)"
+    printf "why1: %s\n" "$(machinedaywhy)"
+    : > "$STATE.day"
+    DAYSPENT=$T/$CASE/fresh.day why2=$(machinedaywhy); printf "why2: %s\n" "$why2"
+    printf "day: %s\n" "$(jq -c .usd "$T/$CASE/fresh.day")"
+    : > "$T/$CASE/late.day"
+    why3=$(TZ=UTC CONVEYOR_NOW=1793577599 DAYSPENT=$T/$CASE/late.day machinedaywhy); printf "why3: %s\n" "$why3"
+    printf "late: %s\n" "$(cat "$T/$CASE/late.day")"
+    rm -f "'"$sd"'/cards.jsonl.day"
+    machinedaywhy >"$T/$CASE/other.out" 2>"$T/$CASE/other.err"; printf "otherrc: %s\n" "$?"
+    jq -n --arg m "$MAIN" "{dayUsd: 1, records: [{repo: \"belt\", main: \$m}, {repo: \"gone\", main: \"$T/$CASE/missing\"}]}" > "$HOST"
+    DAYNOTE=1 machinedaywhy >"$T/$CASE/miss.out" 2>"$T/$CASE/miss.err"; printf "missrc: %s\n" "$?"
+    echo "{\"dayUsd\":1,\"records\":\"bad\"}" > "$HOST"
+    machinedaywhy >"$T/$CASE/bad.out" 2>"$T/$CASE/bad.err"; printf "badrc: %s\n" "$?"'
+  [ "$RC" = 0 ] \
+    && grep -qx 'state1: paused by all-projects daily limit' "$T/$CASE/run.out" \
+    && grep -qx "why1: today's spend of every project, \$0.90, is 90% or more of the \$1 all-projects daily limit" "$T/$CASE/run.out" \
+    && grep -qx "why2: today's spend of every project, \$1, is 90% or more of the \$1 all-projects daily limit" "$T/$CASE/run.out" \
+    && grep -qx 'day: 0.6' "$T/$CASE/run.out" \
+    && grep -qx "why3: today's spend of every project, \$1.20, is 90% or more of the \$1 all-projects daily limit" "$T/$CASE/run.out" \
+    && grep -qx 'late: ' "$T/$CASE/run.out" \
+    && grep -qx 'otherrc: 1' "$T/$CASE/run.out" \
+    && grep -qx 'missrc: 1' "$T/$CASE/run.out" \
+    && grep -q 'counts gone as \$0' "$T/$CASE/miss.err" \
+    && grep -qx 'badrc: 1' "$T/$CASE/run.out" \
+    && grep -q 'are not understood' "$T/$CASE/bad.err" \
+    || fail "machinedaywhy/state mismatch (exit $RC): out=$(cat "$T/$CASE/run.out") other=$(cat "$T/$CASE/other.out" "$T/$CASE/other.err" 2>&1) miss=$(cat "$T/$CASE/miss.err" 2>&1) bad=$(cat "$T/$CASE/bad.err" 2>&1)"
+}

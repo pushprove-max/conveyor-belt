@@ -236,7 +236,7 @@ class Assemble(unittest.TestCase):
     def test_moved_out_part_not_landed(self):
         """Bug caught: a blocked split part the owner dropped with `shut <card id> --moved` ends with a closed line
         whose reason is MOVEDOUT; the row gave it no blockedAt (rows.jq reads the shut reasons alone), so landed()
-        (metrics.py) read it as landed: Landed today listed it and landedCount counted it, though its work never ran."""
+        (metrics.py) read it as landed: Landed today listed it and landedCount counted it, though it did not land."""
         path, part = os.path.join(self.st, "cards.jsonl"), "c20261110T060000-ex-0"
         with open(path, encoding="utf-8") as f:
             was = f.read()
