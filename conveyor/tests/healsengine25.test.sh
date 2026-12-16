@@ -155,9 +155,9 @@ t_h25usdissue() {
 # Self-heals entry h44a309dedd29. Checks records.sh machinedaywhy() and state() through their real callers after
 # sharing the all-projects daily limit calculation with pylib/snapshot/healthin.py: summing two projects' fresh day
 # files, reading this project fresh into DAYSPENT when its day file is empty (keeping dayspent()'s midnight guard so
-# pricing for an earlier day leaves DAYSPENT empty, and skipunknown() so unknown card lines in this project or another
-# are not priced), noting an unreadable record under DAYNOTE, and refusing bad host records with the
-# records-not-understood message.
+# pricing for an earlier day leaves DAYSPENT empty, and skipunknown() so checked unknown card lines in this project
+# are not priced), keeping another project's lines with a newer engine's field when read fresh via otherspent(),
+# noting an unreadable record under DAYNOTE, and refusing bad host records with the records-not-understood message.
 t_h25machineday() {
   local o=$T/$CASE/other sd=$T/$CASE/otherstate now noon
   setup '[]'
@@ -199,7 +199,8 @@ t_h25machineday() {
     && grep -qx 'day: 0.6' "$T/$CASE/run.out" \
     && grep -qx "why3: today's spend of every project, \$1.20, is 90% or more of the \$1 all-projects daily limit" "$T/$CASE/run.out" \
     && grep -qx 'late: ' "$T/$CASE/run.out" \
-    && grep -qx 'otherrc: 1' "$T/$CASE/run.out" \
+    && grep -qx 'otherrc: 0' "$T/$CASE/run.out" \
+    && grep -qx "today's spend of every project, \$5.80, is 90% or more of the \$1 all-projects daily limit" "$T/$CASE/other.out" \
     && grep -qx 'missrc: 1' "$T/$CASE/run.out" \
     && grep -q 'counts gone as \$0' "$T/$CASE/miss.err" \
     && grep -qx 'badrc: 1' "$T/$CASE/run.out" \

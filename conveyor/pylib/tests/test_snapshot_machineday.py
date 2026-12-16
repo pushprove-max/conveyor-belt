@@ -7,6 +7,7 @@ changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/te
 import importlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -37,25 +38,37 @@ class MachineDay(unittest.TestCase):
         self.assertEqual((m.state, m.why, m.runst), ("paused by all-projects daily limit", WHY, "paused by all-projects daily limit"))
         self.assertEqual(day.call_count, 1, day.call_args_list)
 
-    def test_otherspent_drops_unknown_card_lines(self):
-        # Bug it catches (review E2): otherspent() read another project's card lines without dropping lines this
-        # engine's record check marks unknown (such as a newer engine's field), so it priced lines recs()/skipunknown()
-        # dropped. Here the valid line spends $0.20 and the unknown line spends $5.00; only $0.20 counts.
+    def test_otherspent_prices_newer_engine_fields_for_another_project(self):
+        # Bug it catches: otherspent() called records.checked() and dropped card lines with fields this engine does not
+        # know, even when another project's day file was stale (>15 min) and its .checked carried a newer engine's sum.
+        # Here own spends $0.45 and other spends $0.50 on a line with an unknown field ($0.95 total >= 90% of dayUsd 1).
         with tempfile.TemporaryDirectory() as d:
-            st, m = os.path.join(d, "st"), os.path.join(d, "main")
-            os.mkdir(st)
-            os.mkdir(m)
-            base = {"card": "c1", "issue": 0, "step": "build", "time": "2026-11-01T12:00:00Z",
-                    "tokens": {"claude": 10000, "codex": 0}, "result": "ok", "sha": "", "reason": "",
-                    "repo": "other", "model": "claude-opus-5-5",
-                    "usage": {"input": 0, "write": 0, "write1h": 0, "read": 0, "output": 10000}}
-            unk = {**base, "card": "c2", "tokens": {"claude": 250000, "codex": 0},
-                   "usage": {**base["usage"], "output": 250000}, "futureField": 1}
-            with open(os.path.join(st, "cards.jsonl"), "w", encoding="utf-8") as fh:
-                fh.write(json.dumps(base) + "\n" + json.dumps(unk) + "\n")
-            f = mock.Mock(host="", now="1793534400", binpath=os.defpath)
-            got = healthin.otherspent(f, "other", m, st)
-            self.assertEqual(got, {"usd": 0.2, "unpriced": 0})
+            own_st, other_st = os.path.join(d, "own-st"), os.path.join(d, "other-st")
+            own_m, other_m = os.path.join(d, "own-main"), os.path.join(d, "other-main")
+            for p in (own_st, other_st, own_m, other_m):
+                os.mkdir(p)
+            n = 1793534400
+            host = os.path.join(d, "host.json")
+            with open(host, "w", encoding="utf-8") as fh:
+                json.dump({"dayUsd": 1, "records": [{"repo": "own", "main": own_m}, {"repo": "other", "main": other_m}]}, fh)
+            for st, usd, at in ((own_st, 0.45, n), (other_st, 0.0, n - 901)):
+                p = os.path.join(st, "cards.jsonl.day")
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"usd": usd}) + "\n")
+                os.utime(p, (at, at))
+            line = {"card": "c1", "issue": 0, "step": "build", "time": "2026-11-01T12:00:00Z",
+                    "tokens": {"claude": 25000, "codex": 0}, "result": "ok", "sha": "", "reason": "",
+                    "repo": "other", "model": "claude-opus-5-5", "futureField": 1,
+                    "usage": {"input": 0, "write": 0, "write1h": 0, "read": 0, "output": 25000}}
+            with open(os.path.join(other_st, "cards.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(line) + "\n")
+            with open(os.path.join(other_st, "cards.jsonl.checked"), "w", encoding="utf-8") as fh:
+                fh.write('0 0 0 0\n{"check":"1 1","unknown":{"count":0,"newest":null,"lines":[]}}\n')
+            f = healthin.Facts.for_project(own_st, own_m, "own", host, str(n), os.defpath)
+            sd = subprocess.CompletedProcess([], 0, stdout=other_st + "\n", stderr="")
+            with mock.patch.object(healthin, "_run", return_value=sd):
+                got = healthin.machinedaywhy(f, lambda: None)
+            self.assertEqual(got, "today's spend of every project, $0.95, is 90% or more of the $1 all-projects daily limit")
 
 
 if __name__ == "__main__":

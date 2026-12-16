@@ -124,17 +124,13 @@ def dayfile(st, n):
 
 def otherspent(f, repo, m, st):
     """dayspent() of another record of the host file: its own lines, priced with its own pack; None when it cannot be
-    read. Card lines refused as unknown by the record check are dropped, matching recs()/skipunknown()."""
+    read."""
     if not os.path.isdir(st):
         return None
     try:
         c, r = records.ask(st, [("lines", ["cards"]), ("lines", ["retried"])])
     except (sqlite3.Error, OSError, ValueError):
         return None
-    _, unk = records.checked(c)
-    if unk:
-        drop = {n for n, _ in unk}
-        c = [l for i, l in enumerate(c, 1) if i not in drop]
     return dayspent(Facts.for_project(st, m, repo, f.host, f.now, f.binpath), c + r)
 
 
