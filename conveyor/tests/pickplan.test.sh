@@ -449,7 +449,8 @@ t_pickplanshutback() {
 t_pickplanred() {
   setup '[]'
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' 'cA 2026-11-01T00:00:01Z' | ppcards
-  jq -c '.cards |= map(.file = "a.test.sh" | .foreman = true)' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "the cards' file and Foreman mark were not set"
+  jq -c '.cards |= map(.file = "a.test.sh" | .title = ("Tests page: " + .file) | .foreman = true)' "$ST/testactions/cards.json" > "$STUB/c.new" &&
+    mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "the cards' file, title and Foreman mark were not set"
   ppback cA
   ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
   ppturn "$(ppfree)" 'building=1 redtc="[\"a.test.sh\"]"; '"$PPSPY"
