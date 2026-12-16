@@ -52,14 +52,19 @@
   // A price as shown: up to 4 decimal places, no trailing zeros; — for none.
   const usd = (v) => (num(v) !== null ? `$${+v.toFixed(4)}` : '—');
   const writeOf = (r) => (num(r.cacheWrite) !== null ? r.cacheWrite : num(r.input) !== null ? r.input * 1.25 : null);
-  // Whether a value saved here ({repo, for, at, over}) still shows: for its project, until a snapshot begun at or after
-  // the host's answer (at); with no answer time or no snapshot time, until the next snapshot (now is not for).
+  // Whether a value saved here ({for, at}) is still fresh against a view read at read: until a snapshot begun at or
+  // after the host's answer (at); with no answer time or no snapshot time, until the next snapshot (now is not for).
+  const savedFresh = (s, now, read = S.read) => !!s && (s.at !== null && read !== null ? read < s.at : s.for === now);
+  // Whether a value saved here ({repo, for, at, over}) still shows: for its project, while savedFresh holds.
   // The project's is the one of view d read at read: the one on screen, or one a change was sent from (run()), whose
   // answer can come after another project is picked.
-  const savedShown = (s, now, d = S.d, read = S.read) => !!s && s.repo === d.repo && (s.at !== null && read !== null ? read < s.at : s.for === now);
+  const savedShown = (s, now, d = S.d, read = S.read) => savedFresh(s, now, read) && s.repo === d.repo;
+  // The saved entry s for field k of view d read at read while it shows; none for a field d holds as copied (shownCopy):
+  // the copy is what d shows. anyRepo: true for machine-wide state (presets), which shows in every project.
+  const savedEntry = (s, d, read, k, anyRepo = false) => (s && d && !list(d.copied).includes(k) && (anyRepo ? savedFresh(s, d[k], read) : savedShown(s, d[k], d, read)) ? s : null);
   // The value saved here for field k of view d (S.priceSaved, S.standingSaved, S.pickSaved, S.splitSaved keep one a
-  // project, by repo), while it shows; none for a field d holds as copied (shownCopy): the copy is what d shows.
-  const savedFor = (m, d, read, k) => { const s = m.get(d.repo); return !list(d.copied).includes(k) && savedShown(s, d[k], d, read) ? s : null; };
+  // project, by repo), while it shows.
+  const savedFor = (m, d, read, k) => savedEntry(m.get(d.repo), d, read, k);
   // The view d with the fields of patch as the Setup box copies them (rules-setup.js), each built from the value shown
   // (these *Shown) with the copy over it: d.copied names them, so a value saved here does not show over the copy.
   const shownCopy = (d, patch) => Object.assign({}, d, patch, { copied: list(d.copied).concat(Object.keys(patch)) });
@@ -85,8 +90,7 @@
   // machine, under the repo it was made in: every project's snapshot reads the same presets file, so a save shows in
   // each project until a snapshot of it read after the answer (with no answer or no snapshot time, while d's presets
   // are the ones it was saved over).
-  const presetsSavedFor = (d = S.d, read = S.read) => { const s = [...S.presetsSaved.values()].pop();
-    return s && d && !list(d.copied).includes('presets') && (s.at !== null && read !== null ? read < s.at : s.for === d.presets) ? s : null; };
+  const presetsSavedFor = (d = S.d, read = S.read) => savedEntry([...S.presetsSaved.values()].pop(), d, read, 'presets', true);
   const presetsShown = (d = S.d, read = S.read) => { if (!d) return null; const s = presetsSavedFor(d, read); return s ? s.over
     : d.presets && typeof d.presets === 'object' ? d.presets : null; };
   // The presets book after `preset <w>` that the host took, with its answer said: a save puts the preset it answers

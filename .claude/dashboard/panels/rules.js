@@ -255,7 +255,7 @@
     }
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];
     if (action === 'judge' && a[0] === 'always') return ['judge', ['always'].concat(list(c.judgeAlways).filter((k) => typeof k === 'string'))];
-    if (action === 'judge' && a[0] === 'rare') { const lv = ['P0', 'P1', 'P2', 'P3'].filter((p) => list(c.judgeRare).includes(p)); return ['judge', ['rare'].concat(lv.length ? lv : ['none'])]; }
+    if (action === 'judge' && a[0] === 'rare') return ['judge', rareArgs(rareLevels(c))];
     if (action === 'model' || action === 'reviewer' || action === 'judge') {
       const s = c[action] && typeof c[action] === 'object' ? c[action] : null;
       if (!s) return [action, ['default']];
@@ -654,7 +654,7 @@
     title.id = 'onboard-title'; title.tabIndex = -1;
     note.setAttribute('aria-live', 'polite');
     const foot = h('div', 'onboard-foot');
-    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows the value of the preset or project picked on Step 0. With none, or for a rule that it does not set, a rule shows its value now when no rule is set yet, else its default. Build prompt always shows its value now. Press the default to keep the default.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
+    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows the value of the preset or project picked on Step 0. With none, or for a rule that it does not set, a rule shows its value now when no rule is set yet (Build prompt shows its value now even when rules are set), else its default. Press the default to keep the default.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => onbBack()),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
     dlg.append(title, onbStudio(h('div', 'onboard-body'), note, foot));  // the rail on the left, the step on the right (rules-setup.js)
@@ -798,7 +798,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, guarded,
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, guarded, rareLevels, rareArgs,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,

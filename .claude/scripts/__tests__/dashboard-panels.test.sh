@@ -241,4 +241,9 @@ cli_sub=$(env -u CONVEYOR_HOOK_FIRE_LOG XDG_CONFIG_HOME="$HDIR/cfg" CONVEYOR_MAI
 [ "$(jq -c '[(.panels | keys), (.panels.landed.data.cards | map(.card))]' <<<"$cli_sub")" = '[["cost","declined","landed","metrics"],["c20261209T114000-p0-10","c20261209T112000-p0-11"]]' ] \
   || fail "dashboard.sh --history returned wrong cards on non-history-malformed input: $cli_sub"
 
+# panels() publishes IDLE_CYCLE as idleCycleSec so the Board reads the collector's idle wait from the snapshot.
+parts '{"limit": null}' "$(snap)"
+IDLE_CYCLE=600 q '.idleCycleSec' '600' "panels() emits IDLE_CYCLE as idleCycleSec"
+IDLE_CYCLE='' q '.idleCycleSec' 'null' "panels() emits null idleCycleSec when IDLE_CYCLE is unset"
+
 echo "dashboard-panels: ok"

@@ -764,7 +764,7 @@ render() {
   publish
 }
 
-# panels [limit|history] -- {updatedAt, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
+# panels [limit|history] -- {updatedAt, idleCycleSec, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
 # not read}), from the same jq run. With `history`, only the four historical panels (landed, metrics, cost, declined),
 # from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes. It fails when the build fails or gives nothing (-e). update.json (one object, else null) is read in this jq run too: a --publish runs jq 3 times at most.
@@ -782,7 +782,7 @@ panels() {
   upd=$(cat -- "$OUT/update.json" 2>/dev/null) || upd=''; fnt=$(foreman_notes) || fnt='{}'
   jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
     --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" --arg inst "$(board_install)" \
-    --arg at "$(iso "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (((try ($upd | fromjson) catch null) | objects | select((.install // "") == $inst)) // null) as $upd | {updatedAt: $at, panels: ('"$PANELS_JQ"')}'"$two"
+    --arg at "$(iso "$NOW")" --argjson idle "${IDLE_CYCLE:-null}" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (((try ($upd | fromjson) catch null) | objects | select((.install // "") == $inst)) // null) as $upd | {updatedAt: $at, idleCycleSec: $idle, panels: ('"$PANELS_JQ"')}'"$two"
 }
 # board_install -- the install this Board runs from, as update.json's install names it: nothing when its code is the
 # checkout it reads ($BOARD is $PP_MAIN/.claude, or not set); else the first 12 characters of the name of $BOARD's

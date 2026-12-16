@@ -240,3 +240,12 @@ test('a snapshot 400 s old before the first heartbeat is not Stale; the heartbea
   pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
   assert.equal(word(), 'Live', 'the heartbeat says the Board is in its idle wait');
 });
+
+// Bug it catches: hard-coding IDLE_MS in app.js ignored a shorter IDLE_CYCLE sent by the collector in idleCycleSec.
+test('before the first heartbeat a snapshot respects idleCycleSec: within limit is not Stale, past limit is Stale', () => {
+  const wOk = live({}, { ...full(T0 - 380000), idleCycleSec: 600 });
+  assert.notEqual($(wOk, '#status').dataset.word, 'Stale', 'within STALE_MS + idleCycleSec waits for the heartbeat');
+  const w = live({}, { ...full(T0 - 500000), idleCycleSec: 120 });
+  assert.equal($(w, '#status').dataset.word, 'Stale', 'past STALE_MS + collector idleCycleSec is Stale');
+  assert.equal($(w, '#restart').hidden, false, 'Stale shows Restart');
+});

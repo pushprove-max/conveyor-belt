@@ -222,7 +222,7 @@
   // ---- a file's status ----
   function marks(f) {
     const share = num(obj(settings().slower) && settings().slower.share) === null ? 0.25 : settings().slower.share;
-    const last = obj(f.lastRun) || {}, runner = f.wholeOnly === true;
+    const last = obj(f.lastRun) || {}, runner = isRunner(f);
     return MARKS.filter(([k]) => ({
       slower: f.slower === true, faster: num(f.change) !== null && f.change <= -share,
       waits: !runner && num(last.clockPerCpu) !== null && last.clockPerCpu > WAITS, flaky: (num(f.flaky) || 0) > 0,
@@ -453,8 +453,8 @@
         : 'Conveyor cannot tell whether a wrapper can give it.';
     return `${no} No action: ${why}`;
   }
-  // What ran a run, in words (#130): parts/tests-runs.js.
-  const { runBy, putBack } = window.DASH_TESTS_RULES;
+  // What ran a run, in words (#130), flaky Put back and the runner rule: parts/tests-runs.js.
+  const { runBy, putBack, runner: isRunner } = window.DASH_TESTS_RULES;
   const asking = (kind, file) => S.ask && S.ask.repo === S.d.repo && S.ask.kind === kind && (file === undefined || S.ask.file === file);
   function field(act, label, value, set, o = {}) {
     const x = S.ctx.h(o.area ? 'textarea' : 'input', `field rules-field tests-field${o.area ? ' tests-body' : ''}`);
@@ -520,7 +520,7 @@
   }
   // The items of an opened row's More menu: act, words, why it is disabled (null: it is not), and what it does.
   function moreItems(f) {
-    const file = f.file, runner = f.wholeOnly === true;
+    const file = f.file, runner = isRunner(f);
     const edit = (what, act) => () => {
       S.edit.add(`${dk(file)}|${what}`);
       if (what === 'mark' && !S.drafts.has(dk(`mark:${file}`))) S.drafts.set(dk(`mark:${file}`), shown(`mark:${file}`));
@@ -600,7 +600,7 @@
   // check (speedproof.sh optproof()) times the file alone, and a card's Test step never runs a runner alone, so Make it run alone
   // comes first; a runner is not split.
   function nextStep(f) {
-    if (f.wholeOnly === true) return 'run';
+    if (isRunner(f)) return 'run';
     const v = verdictOf(f.file);
     if (v && v.verdict === 'indirect') return 'rewrite-direct';
     if (v && v.verdict === 'split') return 'split';
@@ -611,24 +611,24 @@
   // card's change caused), Fix hollow cases (Hollow), Fix the waiting (Waits), Make it run and Delete it (Never run),
   // Rewrite as a direct check (the verdict indirect), Split it (the verdict split), Run and More; the next step suggested is the primary one.
   function stepButtons(f) {
-    const h = S.ctx.h, file = f.file, now = h('div', 'tests-act-row tests-steps'), noSeat = !tmodel(), next = nextStep(f);
+    const h = S.ctx.h, file = f.file, now = h('div', 'tests-act-row tests-steps'), noSeat = !tmodel(), next = nextStep(f), runner = isRunner(f);
     const btn = (key, text, act, label, fn) => button(text, `${key === next ? 'btn-primary' : 'btn-quiet'} tests-act`, act, label, fn);
     const judge = btn('judge', 'Judge', 'judge', `${ACTS.judge}: ${file}`, () => start('judge', file));
     if (noSeat) judge.title = NO_SEAT;
     // A runner (wholeOnly): its time is its files' time, so no issue asks to optimize it.
     const again = optsOf(f).some((o) => o.state === 'landed');
     const opt = btn('optimize', again ? 'Optimize again' : 'Optimize', 'optimize', `Optimize: ${asks()} ${file}`, () => {
-      if (f.wholeOnly === true) { S.notes.set(dk(file), { what: 'Optimize', state: 'refused', text: RUNNER_WHY }); draw(); return; }
+      if (runner) { S.notes.set(dk(file), { what: 'Optimize', state: 'refused', text: RUNNER_WHY }); draw(); return; }
       askIssue(draftIssue, f);
     });
-    if (f.wholeOnly === true) opt.title = RUNNER_WHY;
+    if (runner) opt.title = RUNNER_WHY;
     // Fix failures (#188), on a file with failures no card's change caused: the same preview as Optimize, of a Fix
     // failures issue (draftFix()).
     const fix = fixable(f).length ? btn('fix', 'Fix failures', 'fix-failures', `Fix failures: ${asks()} ${file}`, () => askIssue(draftFix, f)) : null;
     // The other fix issues (#189), each on a file with its status: the same preview, of its own draft.
     const has = (k) => marks(f).some((m) => m[0] === k);
     const fixes = [[has('hollow'), 'Fix hollow cases', 'fix-hollow', draftHollow], [has('waits'), 'Fix the waiting', 'fix-waits', draftWaits],
-      [has('never'), 'Make it run', 'make-run', draftRun], [has('never'), 'Delete it', 'delete-file', draftDelete], [f.wholeOnly === true, 'Make it run alone', 'make-alone', draftAlone],
+      [has('never'), 'Make it run', 'make-run', draftRun], [has('never'), 'Delete it', 'delete-file', draftDelete], [runner, 'Make it run alone', 'make-alone', draftAlone],
       [next === 'rewrite-direct', 'Rewrite as a direct check', 'rewrite-direct', draftDirect], [next === 'split', 'Split it', 'split', draftSplit]]
       .filter(([on]) => on).map(([, text, act, draft]) => btn(act, text, act, `${text}: ${asks()} ${file}`, () => askIssue(draft, f)));
     // Record CPU time (#190), on a Wall only file whose test command the engine can wrap: the change, shown first.

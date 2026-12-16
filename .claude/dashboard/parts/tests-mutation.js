@@ -284,7 +284,7 @@
         S.tabs.set(dk(f.file), 'overview'); askIssue((x) => (fix ? draftFix(x, a) : draftIssue(x, a)), f, { act: 'issue-body', file: f.file, scroll: true });
       });
       // A runner's time is its files' time, so no Optimize; its failures are its own, so Fix failures holds.
-      if (f.wholeOnly === true && !fix) { b.disabled = true; b.title = RUNNER_WHY; }
+      if (window.DASH_TESTS_RULES.runner(f) && !fix) { b.disabled = true; b.title = RUNNER_WHY; }
       line.append(' ', b);
     }
     return line;

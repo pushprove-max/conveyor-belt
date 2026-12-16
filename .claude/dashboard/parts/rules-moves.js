@@ -310,14 +310,18 @@
     box.append(...choices);
     return box;
   }
-  // The Judge row's "May decline as a rare case": one switch a level, pressed for each level of the record c's judgeRare,
-  // and "no level" said when it has none. A click sends the levels whole (control judge rare), or none when it leaves no level.
+  // The Judge row's "May decline as a rare case": the valid levels in order, those the record c holds, and the
+  // `control judge` argument list (`rare <levels>` or `rare none`). Shared with panels/rules.js's Undo.
+  const RARE_LEVELS = ['P0', 'P1', 'P2', 'P3'];
+  const rareLevels = (c) => RARE_LEVELS.filter((p) => list(c.judgeRare).includes(p));
+  const rareArgs = (levels) => ['rare'].concat(levels.length ? levels : ['none']);
+  // One switch a level, pressed for each level of the record c's judgeRare, and "no level" said when it has none.
+  // A click sends the levels whole (control judge rare), or none when it leaves no level.
   function judgeRare(c) {
-    const h = S.ctx.h, LV = ['P0', 'P1', 'P2', 'P3'], rare = LV.filter((p) => list(c.judgeRare).includes(p));
-    const to = (levels) => ['rare'].concat(levels.length ? levels : ['none']), box = h('span', 'rules-list');
+    const h = S.ctx.h, rare = rareLevels(c), box = h('span', 'rules-list');
     box.append(h('span', 'board-from', rare.length ? 'may decline as a rare case at' : 'may decline as a rare case at no level'),
-      seg('May decline as a rare case', ...LV.map((p) => choice(p, `judge-rare-${p}`, `May decline a ${p} finding as a rare case: ${rare.includes(p) ? 'on' : 'off'}`,
-        rare.includes(p), () => send('judge', to(LV.filter((x) => (x === p) !== rare.includes(x))), null, ['judge', to(rare)])))));
+      seg('May decline as a rare case', ...RARE_LEVELS.map((p) => choice(p, `judge-rare-${p}`, `May decline a ${p} finding as a rare case: ${rare.includes(p) ? 'on' : 'off'}`,
+        rare.includes(p), () => send('judge', rareArgs(RARE_LEVELS.filter((x) => (x === p) !== rare.includes(x))), null, ['judge', rareArgs(rare)])))));
     return box;
   }
   // The values a field offers to pick from (its list), or null when there is none to offer. Its id is <id>-<n>, new at
@@ -639,7 +643,7 @@
     // The change's words name each row by its one name (ROWCOPY, panels/rules.js).
     ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptWhat, guessed, tabLine, post, send, undoSkips,
-      undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
+      undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
       held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
   });
 })();

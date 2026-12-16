@@ -33,8 +33,7 @@
   const ROW_PX = 8;          // a row that ends this far below a length drag's edge still counts as above it (lengthDrag)
   const REFRESH_MS = 15000;
   const ALIVE_MS = 45000;   // the collector's heartbeat is written every 15 s; three misses is a stopped collector
-  const STALE_MS = 300000;  // a collection runs every 60 s (more while idle: alive.js idleSec, status() in app-feed.js)
-  const IDLE_MS = 600000;   // the longest idle wait between two collections: dashboard_service.sh IDLE_CYCLE
+  const STALE_MS = 300000;  // a collection runs every 60 s (more while idle: alive.js idleSec, data.js idleCycleSec, status() in app-feed.js)
   // What every panel says when the page has had no data at all: what is not seen, and the one thing to try.
   // No data has loaded, so the page does not know of a build machine (remote()): it names none.
   const NOTHING = 'The page could not load the Board\'s data, so there is nothing to show yet. Press Restart the Board\'s feed, above.';
@@ -385,8 +384,7 @@
     tools.size.id = `size-${id}`; tools.size.setAttribute('aria-label', `Width of ${title}`); tools.size.title = `Width of ${title}`;
     widthsOf(id).forEach((s) => { const o = h('option', null, s[0].toUpperCase() + s.slice(1)); o.value = s; tools.size.append(o); });
     tools.size.addEventListener('change', () => { const to = tools.size.value; change(() => { lay().sizes[id] = to; }, `${title} is now ${to}`); });
-    // Whether a panel shows is set in Customize only: an × on the head read as "close", and one stray tap on a phone
-    // took the panel off the page.
+    // No hide (×) button on the panel head: it read as "close", and one stray tap on a phone took the panel off the page.
     const bar = h('div', 'panel-tools');
     bar.append(tools.size, tools.up, tools.down, tools.collapse);
     // A panel's own actions on its whole list (ctx.headActs), between its count and the panel's tools.
@@ -733,7 +731,7 @@
   // binds a part's own names from `app` at once and again each time another part loads, so by start() every name is bound.
   const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-format.js', 'parts/app-facts.js', 'parts/app-steps.js', 'parts/app-followups.js', 'parts/app-pins.js', 'parts/app-split.js', 'parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
   const binds = [];
-  const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, IDLE_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
+  const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
     chip, counter, doc, drawTabs, submitter, form, goLogin, h, icon, modules, money, motion, now, num, panels, parse, pausedSaid,
     post, prefsOf, stamp, stored, twice, uncounted, undoLine, bind(f) { binds.push(f); f(); } };

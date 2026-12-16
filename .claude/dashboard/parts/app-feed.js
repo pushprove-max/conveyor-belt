@@ -5,13 +5,13 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, IDLE_MS, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
+  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
     arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
     dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
     setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when, withOlder;
-  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, IDLE_MS, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
+  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
@@ -477,17 +477,24 @@
     if (app.failedLoads > 1) return `Stale: the last refreshes could not reach ${remote() ? 'the build machine' : 'the Board'}. This is the last data that loaded. If this continues, ${RESTART}.`;
     return `Stale: the newest data is ${age === null ? 'of unknown age' : `${ago(age)} old`}, so what you see can be out of date. If it stays old, ${RESTART}.`;
   }
+  // Positive whole seconds as ms, or fallback when absent or invalid.
+  const secMs = (s, fallback) => (Number.isInteger(s) && s > 0 ? s * 1000 : fallback);
+  // Data older than STALE_MS before the page's first alive.js read ends (for at most ALIVE_MS) stays Loading: the
+  // page does not know yet whether the Board is in its idle wait. Data older than the collector's idle cycle allows
+  // (idleCycleSec, from dashboard_service.sh IDLE_CYCLE) is Stale either way; a snapshot without it waits on alive.js.
+  function waitingOnBeat(age) {
+    const beatDue = firstBeat !== null && now() - firstBeat <= ALIVE_MS;
+    if (!beatDue || age === null || !(age > STALE_MS) || app.failedLoads > 1) return false;
+    const cap = app.last ? app.last.idleCycleMs : null;
+    return cap === null || age <= STALE_MS + cap;
+  }
   // The mark's word and tone for data of this age (ms, or null when there is none): [word, tone].
   function markOf(age) {
     let word = 'Loading', tone = 'quiet';
-    const idleMs = app.alive && Number.isInteger(app.alive.idleSec) && app.alive.idleSec > 0 ? app.alive.idleSec * 1000 : 0;  // the slow idle cycle is not Stale (alive.js idleSec)
-    // Data older than STALE_MS before the page's first alive.js read ends (for at most ALIVE_MS) stays Loading: the
-    // page does not know yet whether the Board is in its idle wait. Data older than the longest idle wait allows
-    // (IDLE_MS) is Stale either way.
-    const beatDue = firstBeat !== null && now() - firstBeat <= ALIVE_MS;
+    const idleMs = secMs(app.alive && app.alive.idleSec, 0);  // the slow idle cycle is not Stale (alive.js idleSec)
     if (app.alive !== null && !app.aliveOld && now() - app.aliveSeenAt > ALIVE_MS) { word = 'Feed stopped'; tone = 'bad'; }
     else if (!app.loaded) { if (app.failedLoads) { word = 'No data'; tone = 'bad'; } }
-    else if (beatDue && age !== null && age > STALE_MS && age <= STALE_MS + IDLE_MS && app.failedLoads <= 1) { /* Loading */ }
+    else if (waitingOnBeat(age)) { /* Loading */ }
     else if (age === null || age > STALE_MS + idleMs || app.failedLoads > 1) { word = 'Stale'; tone = 'warn'; }
     // Live only while the feed is open (it sends a panel's newest change, and can skip the ones between); fresh data
     // read from data.js at each refresh is Polling.
@@ -571,7 +578,8 @@
     const was = app.last;
     // run: the server's run the revs count in (revsRun, dashboard_server_base.py Events); null when it names none.
     const run = typeof data.revsRun === 'string' && data.revsRun ? data.revsRun : null;
-    app.last = { updatedAt: data.updatedAt, panels: Object.assign({}, data.panels), revs: revsOf(data.revs), run, cut: cut === true };
+    const idleCycleMs = secMs(data.idleCycleSec, null);
+    app.last = { updatedAt: data.updatedAt, idleCycleMs, panels: Object.assign({}, data.panels), revs: revsOf(data.revs), run, cut: cut === true };
     keepAsked(was); askParts();
     // A panel event the scroll holds (app-hold.js) is older than this snapshot: drawn when the hold ends, it would undo it.
     dropHeld('panel:');

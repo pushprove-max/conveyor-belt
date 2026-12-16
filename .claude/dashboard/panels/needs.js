@@ -301,8 +301,8 @@ window.DASH_APP.panel({
     const foremanChip = () => ctx.chip('Foreman has it', 'info');
     // The blocked cards whose <details> (.block-more) the owner left open: a row whose key changes (its card retried)
     // is drawn anew, and opens it again (blockedRow). stepsOpen: the cards whose "Show the time of every step" the owner left open.
-    // Both are read at each show() (openNow), before it draws a row: Show more calls it after this draw, and a fold opened
-    // or closed since then is drawn as the owner left it.
+    // Read once per panel draw before the groups run, and again when Show more redraws the blocked list, so a fold
+    // opened or closed since the draw stays as the owner left it.
     const openNow = () => [new Set(Array.from(el.querySelectorAll('li[data-card]'), (li) => (li.querySelector(':scope > details.block-more[open]') ? li.dataset.card : null)).filter(Boolean)),
       new Set(Array.from(el.querySelectorAll('details.track-detail[open]:not(.tl-earlier)[data-card]'), (x) => x.dataset.card))];
     let opened = new Set(), stepsOpen = new Set();
@@ -755,7 +755,8 @@ window.DASH_APP.panel({
         .then((r) => saidOf(r).then(({ ok, status, said, taken }) => {
           // A 5xx reply already says what was recorded; it is shown as the host wrote it. The draft goes once the host
           // recorded the answer (taken), with its ruling logged or not: the typed text stays in the field until a reload.
-          // A 5xx that may have recorded nothing keeps it. The build machine's reply is shown only when the answer was not recorded.
+          // A 5xx that may have recorded nothing keeps it. The build machine's reply is shown only when the request
+          // failed (non-2xx, including a 5xx whose answer was recorded).
           if (taken) ctx.keep('draft', draftOf(x), '');
           if (ok) return { ok: true, msg: 'Answered: it leaves Needs you in about a minute.' };
           return { ok: false, msg: status >= 500 ? said : `Not recorded: ${said}` };
@@ -857,6 +858,7 @@ window.DASH_APP.panel({
     make.shutDeps = (x) => [x.issue, x.dependency].every((n) => Number.isSafeInteger(n) && n > 0)
       ? askPart.opsRow(x, ctx, sendChoice) : entryRow(x);
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
+    [opened, stepsOpen] = openNow();
     for (const key of Object.keys(items)) {
       const g = el.querySelector(`[data-group="${key}"]`), warn = g.querySelector('.warn-note');
       warn.textContent = errors[key] || '';
@@ -879,7 +881,6 @@ window.DASH_APP.panel({
         return same(now)[same(was).indexOf(x)] || null;
       };
       const show = (xs) => {
-        [opened, stepsOpen] = openNow();
         // The same card: a blocked row's card (data-card), else the row's key.
         const idOf = (n) => n.dataset.card || n.dataset.key;
         const recs = new Map(Array.from(rows.children).filter((n) => n.dataset.key).map((n) => [idOf(n), n]));
@@ -912,7 +913,9 @@ window.DASH_APP.panel({
       const apart = ctx.sorted();
       // The cards the Foreman has (hasNote) come after those that wait for the owner, in the same order.
       const newest = items.blocked.slice().sort((a, b) => (hasNote(a) - hasNote(b)) || (apart && a.repo !== b.repo ? (a.repo < b.repo ? -1 : 1) : String(b.since || '').localeCompare(String(a.since || ''))));
-      const more = ctx.more('blocked', newest, show), old = g.querySelector('.show-more');
+      let drawn = false;
+      const more = ctx.more('blocked', newest, (xs) => { if (drawn) [opened, stepsOpen] = openNow(); show(xs); }), old = g.querySelector('.show-more');
+      drawn = true;
       if (old) old.replaceWith(more); else g.append(more);
     }
     needsOpened(el, d, ctx);

@@ -218,9 +218,8 @@
     // A preset's Pack's setting (null) sends default: the record then follows the pack's push.landAs or push.prMerge.
     if (PACK_ROWS.includes(k)) return [[k, [src[ROWKEYS[k][0]] ?? 'default']]];
     if (k === 'judge') {
-      const rare = list(src.judgeRare).filter((x) => ['P0', 'P1', 'P2', 'P3'].includes(x));
       if (typeof src.judgeOn !== 'boolean') return null;
-      return [['judge', [src.judgeOn ? 'on' : 'off']], seat('judge'), ['judge', ['rare'].concat(rare.length ? rare : ['none'])], undoOf(src, 'judge', ['always'])];
+      return [['judge', [src.judgeOn ? 'on' : 'off']], seat('judge'), undoOf(src, 'judge', ['rare']), undoOf(src, 'judge', ['always'])];
     }
     if (k === 'never') {
       const to = list(src.rules.never).filter((a) => typeof a === 'string'), now = list(c.rules && c.rules.never);

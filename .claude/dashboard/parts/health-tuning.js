@@ -55,7 +55,7 @@
         (e) => { r.error = e && e.message ? e.message : 'no answer'; r.data = null; })
       .then(() => { r.busy = false; ctx.redraw(); });
   }
-  // Opens the target's reading when it has none yet.
+  // Reads the target's tuning when it has neither a reading nor a failed read yet (Check again retries a failed read).
   const want = (target, ctx) => { const r = R[target]; if (!r.data && !r.error) read(target, ctx); };
   // Gives the keyboard focus to tab `to` of the bar box, after a redraw removed the element that had it.
   const focusTab = (ctx, box, to) => {
