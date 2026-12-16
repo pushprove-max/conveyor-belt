@@ -874,7 +874,7 @@ plancmd() {
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
     shots:*) planshots "$@" ;;
-    update-issue:3 | edit:4 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | step:2 | step:8 | mockup:2 | draft:[1-4] | draft:[7-9] | draft:10 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5] | file:[89])
+    update-issue:3 | edit:4 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-5] | file:[89])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -886,23 +886,25 @@ plancmd() {
       fi
       local usage=''
       if [[ $c = draft || $c = step ]]; then
-        usage="plan $c takes <id> [--cli <cli> --model <model> --effort <effort>]"
-        if [ "$c" = draft ]; then usage+=' [--rev <planRev>] [<message file | ->]'
+        usage="plan $c takes <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>]"
+        if [ "$c" = draft ]; then usage+=' [<message file | ->]'
         else usage+=' <message file | ->'; fi
         usage+=", not: $*; nothing started"
+      elif [ "$c" = mockup ]; then
+        usage="plan mockup takes <id> [--rev <planRev>] <message file | ->, not: $*; nothing started"
       fi
-      if [[ -n $usage && $# -ge 7 ]]; then
+      if [[ ( $c = draft || $c = step ) && $# -ge 7 ]]; then
         [[ $2 = --cli && $4 = --model && $6 = --effort && -n $3 && -n $5 && -n $7 ]] \
           || { plandie "$usage"; return; }
         cli=$3 model=$5 effort=$7
         set -- "$1" "${@:8}"
       fi
-      if [[ $c = draft ]] && (( $# % 2 == 0 )); then
+      if [[ $c = draft || $c = step || $c = mockup ]] && (( $# % 2 == 0 )); then
         [[ -n ${!#} && ${!#} != --* ]] || { plandie "$usage"; return; }
         u=${!#}
         set -- "${@:1:$#-1}"
       fi
-      [[ $c != resume && $c != stop && $c != draft || $# = 1 || ($c = stop && $# = 2 && -z $ks) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
+      [[ $c != resume && $c != stop && $c != draft && $c != step && $c != mockup && $c != preflight || $# = 1 || ($c = stop && $# = 2 && -z $ks) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "${usage:-plan $c takes <id> [--rev <planRev>]$m, not: $*}"; return; }
       [[ $c != pick || $# = 3 || ($4 = --rev && $5 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "plan pick takes <id> <decision> <option | none> [--rev <planRev>], not: $*; nothing changed"; return; }
@@ -923,8 +925,8 @@ plancmd() {
         rename|copy) planname "$c" "$@" ;;
         edit) planedit "$@" ;;
         read-draft) planlocked "$1" planreaddraft "$1" ;;
-        step) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" "" "" "$cli" "$model" "$effort" ;;
-        mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
+        step) m=$(planmsg "$u") || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" "" "" "$cli" "$model" "$effort" ;;
+        mockup) m=$(planmsg "$u") || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" mockup ;;
         draft)
           m=$(plandraftmsg) || return
           if [ -n "$u" ]; then
@@ -939,9 +941,9 @@ plancmd() {
         artifact) prvartifact "$@" ;;
         decide) prvdecide "$@" ;;
         gate) planlocked "$1" prvgate "$1" ;;
-        preflight) pfpreflight "$1" ;;
+        preflight) pfpreflight "$1" "${3:-}" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], edit <id> --rev <planRev> -, update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], edit <id> --rev <planRev> -, update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

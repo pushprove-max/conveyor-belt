@@ -97,3 +97,59 @@ t_planbatchmissingmockup() {
   x=$(loop plan list | jq -c '.[0] | [.batch, (.batchMissingMockup // null)]')
   [ "$x" = '["refused",null]' ] || fail "expected invalid batch JSON to omit batchMissingMockup: $x"
 }
+
+# Self-heals entry h590143dbb905 (B4). Bug it catches (plancmd(), lib/planrun.sh; prvreview(), lib/planreview.sh;
+# pfpreflight(), commands/plan-file.sh): plan step, mockup, review and preflight accepted no --rev, so a plan changed
+# after a caller read it got a paid turn, review or preflight on the newer revision with no refusal.
+t_planrevchecks() {
+  local d rev stale out rc
+  pf_setup
+  d=$ST/plans/$PFID
+  rev=$(jq -r .planRev "$d/plan.json") && stale=$((rev - 1)) || fail "could not read planRev"
+  printf 'Next step.\n' > "$T/$CASE/msg"
+  # Stale --rev must refuse each command with exit 2 under the plan lock and run nothing.
+  for cmd in \
+    "plan step $PFID --rev $stale $T/$CASE/msg" \
+    "plan step $PFID --cli codex --model gpt-6.1-sol --effort low --rev $stale $T/$CASE/msg" \
+    "plan mockup $PFID --rev $stale $T/$CASE/msg" \
+    "plan review $PFID --rev $stale --seat codex,gpt-6.1-sol,low,arch" \
+    "plan preflight $PFID --rev $stale"; do
+    rc=0; read -ra args <<<"$cmd"; out=$(loop "${args[@]}" 2>&1) || rc=$?
+    [ "$rc" = 2 ] && [[ $out == *"plan $PFID is at planRev $rev, not $stale"* && $out == *"nothing changed"* ]] \
+      || fail "$cmd did not refuse stale rev (rc $rc): $out"
+  done
+  # Malformed --rev values must refuse with exit 2.
+  for cmd in \
+    "plan step $PFID --rev bad $T/$CASE/msg" \
+    "plan mockup $PFID --rev -1 $T/$CASE/msg" \
+    "plan review $PFID --rev bad --seat codex,gpt-6.1-sol,low,arch" \
+    "plan preflight $PFID --rev bad"; do
+    rc=0; read -ra args <<<"$cmd"; out=$(loop "${args[@]}" 2>&1) || rc=$?
+    [ "$rc" = 2 ] || fail "$cmd did not refuse bad rev (rc $rc): $out"
+  done
+  [ "$(jq -r .run "$d/plan.json")" = 1 ] && [ ! -e "$d/reviews/2" ] \
+    || fail "refused stale/bad --rev started a run or review"
+  # Matching --rev passes plan preflight, review, step and mockup through their real callers.
+  loop plan preflight "$PFID" --rev "$rev" > "$T/$CASE/out" 2>&1 \
+    || fail "plan preflight --rev $rev failed: $(cat "$T/$CASE/out")"
+  loop plan review "$PFID" --rev "$rev" --seat codex,gpt-6.1-sol,low,arch > "$T/$CASE/out" 2>&1 \
+    || fail "plan review --rev $rev failed: $(cat "$T/$CASE/out")"
+  [ -f "$d/reviews/2/round.json" ] && [ "$(jq -r .key.planRev "$d/reviews/2/round.json")" = "$rev" ] \
+    || fail "plan review --rev $rev did not freeze round 2 at rev $rev"
+  loop plan step "$PFID" --rev "$rev" "$T/$CASE/msg" > "$T/$CASE/out" 2>&1 \
+    || fail "plan step --rev $rev failed: $(cat "$T/$CASE/out")"
+  # Polled: plan step starts plango()'s detached background runner, which this case cannot join directly; a direct
+  # helper call cannot exercise plancmd()'s --rev dispatch under planlocked(), and run 2 must end before resetting state.
+  wait_until "[ \"\$(jq -r .state '$d/plan.json')\" != running ]" "cat '$d/plan.json'" || fail "step did not finish"
+  [ "$(jq -r .run "$d/plan.json")" = 2 ] || fail "plan step --rev $rev did not start run 2"
+  # The shared codex stub is not a planner stub so run 2 ends failed with no answer; reset state to exercise plan mockup --rev on the new rev.
+  rm -f "$d/messages.jsonl" && jq '.state = "done"' "$d/plan.json" > "$d/plan.json.new" && mv "$d/plan.json.new" "$d/plan.json" || fail "mark done"
+  rev=$(jq -r .planRev "$d/plan.json") || fail "rev after step"
+  loop plan mockup "$PFID" --rev "$rev" "$T/$CASE/msg" > "$T/$CASE/out" 2>&1 \
+    || fail "plan mockup --rev $rev failed: $(cat "$T/$CASE/out")"
+  # Polled: plan mockup starts plango()'s detached background runner, which this case cannot join directly; a direct
+  # helper call cannot exercise plancmd()'s --rev dispatch under planlocked(), and run 3 must end before the case returns.
+  wait_until "[ \"\$(jq -r .state '$d/plan.json')\" != running ]" "cat '$d/plan.json'" || fail "mockup did not finish"
+  [ "$(jq -r '"\(.run) \(.mockupRun)"' "$d/plan.json")" = '3 3' ] \
+    || fail "plan mockup --rev $rev did not start mockup run 3: $(cat "$d/plan.json")"
+}

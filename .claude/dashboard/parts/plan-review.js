@@ -177,7 +177,7 @@
     const sent = ct.planSeatSent(seat, role, 'Reviewer', 'review');
     const blocked = reviewWhy(plan) || sent.error || (!capOf(plan) && 'No reviewer seats available.');
     box.append(api.button(h, 'Run Optional Review', 'btn btn-primary', 'btn-run-rev', api.busy || Boolean(blocked) || ct.planAtCap(plan),
-      () => api.review({ seats: [{ ...sent.seat, lens: 'general' }] })));
+      () => api.review({ rev: plan.planRev, seats: [{ ...sent.seat, lens: 'general' }] })));
     if (blocked) box.append(h('div', 'board-from', blocked));
     const fill = (node, value) => ctx.text.fill(node, value, '', new Set(), 'why');
     if (dr.note?.tone === 'bad') box.append(fill(h('div', 'why-block'), dr.note.text));

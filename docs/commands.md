@@ -936,7 +936,7 @@ Plans:
   in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
   that you run the command in.
-- `plan step <id> [--cli <cli> --model <model> --effort <effort>] <message file | ->` sends your next message and
+- `plan step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | ->` sends your next message and
   starts the next turn. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
   are checked as for `plan start`, and the plan keeps them for its next turns. If the check fails, nothing starts and
   the plan keeps its CLI, model and effort. The planner gives each
@@ -955,7 +955,7 @@ Plans:
   at most, and a block over 65,536 bytes is not kept. For a block that is not kept, the talk gets a line with the
   role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are
   not read.
-- `plan mockup <id> <message file | ->` starts a turn as `plan step` does. The planner must read a project file.
+- `plan mockup <id> [--rev <planRev>] <message file | ->` starts a turn as `plan step` does. The planner must read a project file.
   A read after `cd` on the same command line counts if the file is in the project. A search from outside
   the project does not count. When the turn ends with an answer, the
   plan keeps the HTML page of the answer as the next mockup version, `v<n>`: the text from the first
@@ -1028,7 +1028,7 @@ Plans:
   `chosen` of the decision that the plan keeps as `<decision>`. `none` takes the choice away. A changed choice adds 1
   to the plan's `planRev` and makes the last review stale. The command changes nothing and exits 2 for a decision the
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
-- With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
+- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan resume`, `plan stop`, `plan pick`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
   and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner
@@ -1097,7 +1097,7 @@ Plans:
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   text again changes nothing.
-- `plan review <id> --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
+- `plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
   6 reviewers at the same time, and then with a Judge if you give one. The Judge is not one of the 6. Each seat is
   checked as `plan start` checks its model, and runs read-only. The lens is a word in small letters that tells the
   reviewer what to look for most, for example `csp` or `scope`. A reviewer does not see the work of the others. The
@@ -1125,7 +1125,7 @@ Plans:
   Use `plan decide` to accept, defer or decline each P0. If the round is stale or a later review stopped or
   failed, run `plan review` again. A completed review replaces the previous result. When the gate passes,
   it names the last completed round and lists the findings you declined in that round.
-- `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
+- `plan preflight <id> [--rev <planRev>]` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`
   (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside

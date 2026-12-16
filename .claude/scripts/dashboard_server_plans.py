@@ -9,7 +9,7 @@
 #   GET  /api/plans/<id>/log?repo=<repo>&cursor=<n>      the plan's events after its first n lines (events.jsonl)
 #   GET  /api/plans/<id>/talk?repo=<repo>                the plan's saved talk, {messages} (messages.jsonl)
 #   POST /api/plans {repo, cli, model, effort, message[, usd, issue, shots]}   `plan start`, the message on stdin
-#   POST /api/plans/<id>/step {repo, message[, seat]}    `plan step [--cli --model --effort]`, the message on stdin
+#   POST /api/plans/<id>/step {repo, rev, message[, seat]}  `plan step [--cli --model --effort] --rev <rev> -`
 #   GET  /api/plans/issues?repo=<repo>                   open GitHub issues
 #   POST /api/plans/<id>/draft {repo, rev[, message, seat]}  `plan draft [--cli --model --effort] --rev <rev> [-]`
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
@@ -17,11 +17,11 @@
 #   POST /api/plans/<id>/rename or /copy {repo, rev, name}        `plan rename | copy <id> --rev <rev> -` (rename also takes description)
 #   POST /api/plans/<id>/stop {repo, rev, run | round}   `plan stop --rev <rev>` requires exactly one target,
 #                                                        a run number or a review round (`--round <round>`)
-#   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
+#   POST /api/plans/<id>/preflight {repo, rev}           `plan preflight --rev <rev>`: each check of a filing, nothing filed
 #   POST /api/plans/<id>/file {repo, rev}                recovery adds journalSha, at, resolution and a found issue's url
-#   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
+#   POST /api/plans/<id>/review {repo, rev, seats[, judge]}  `plan review --rev <rev>`, each seat {cli, model, effort, lens} a --seat,
 #                                                        the judge {cli, model, effort} the --judge (plan_review_script())
-#   POST /api/plans/<id>/review {repo, reviewer, judge}  the same with one seat: the reviewer {cli, model, effort}, with
+#   POST /api/plans/<id>/review {repo, rev, reviewer, judge}  the same with one seat: the reviewer {cli, model, effort}, with
 #                                                        the lens general (plan_review_body())
 #   POST /api/plans/<id>/decide {repo, finding, how, round[, decided][, reason]}   `plan decide ... --round <round>
 #                                                        [--decided <decided>]`, the reason on stdin
@@ -77,11 +77,11 @@ PLAN_SHOT_MAX = 5 << 20
 PLAN_SHOT_COUNT = 8
 PLAN_SHOT_BODY = 4 * ((PLAN_SHOT_MAX + 2) // 3) + 4096
 PLAN_CHANGES = ('archive', 'unarchive', 'purge', 'update-issue')
-PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'issue', 'shots'}), 'step': ({'repo', 'message'}, {'seat'}),
+PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'issue', 'shots'}), 'step': ({'repo', 'rev', 'message'}, {'seat'}),
              'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
-             'draft': ({'repo', 'rev'}, {'message', 'seat'}), 'preflight': ({'repo'}, set()),
+             'draft': ({'repo', 'rev'}, {'message', 'seat'}), 'preflight': ({'repo', 'rev'}, set()),
              'file': ({'repo', 'rev'}, {'journalSha', 'at', 'resolution', 'url'}),
-             'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
+             'review': ({'repo', 'rev', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
              'delete': ({'repo', 'rev'}, set()), 'restore': ({'repo', 'rev'}, set()),
              'rename': ({'repo', 'rev', 'name'}, {'description'}),
              'edit': ({'repo', 'rev', 'markdown', 'issues'}, set()),
@@ -89,13 +89,13 @@ PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'i
              'pick': ({'repo', 'decision', 'option', 'rev'}, set()),
              **{act: ({'repo', 'rev'}, set()) for act in PLAN_CHANGES},
              'shots': ({'repo', 'name', 'data'}, set()), 'remove': ({'repo'}, set())}
-PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume|draft|file --rev` takes (plancmd(), lib/planrun.sh)
+PLAN_REV_MAX = 999999999  # the largest planRev `plan <act> --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'edit': PLAN_PREFLIGHT_LIMIT, 'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT, 'rename': PLAN_READ_LIMIT, 'copy': PLAN_READ_LIMIT, 'delete': PLAN_READ_LIMIT, 'restore': PLAN_READ_LIMIT,
                'pick': PLAN_READ_LIMIT, 'shots': PLAN_READ_LIMIT, 'remove': PLAN_READ_LIMIT, **dict.fromkeys(PLAN_CHANGES, PLAN_READ_LIMIT)}
 PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'delete', 'restore', 'pick', 'shots', 'remove', *PLAN_CHANGES)  # the acts whose reply is the host's answer, with no run started
-PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, reviewer, judge} form (plan_review_body())
+PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, rev, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
 
@@ -112,12 +112,12 @@ def plan_seat_ok(s, keys):
 
 
 def plan_review_body(act, body):
-    """A review's body of the one-seat form, {repo, reviewer, judge}, as the {repo, seats, judge} of stage 4's Review
+    """A review's body of the one-seat form, {repo, rev, reviewer, judge}, as the {repo, rev, seats, judge} of stage 4's Review
     plan: one --seat, the Reviewer's with the lens PLAN_REVIEW_LENS. Any other act's or body's body as it came, for
     plan_body_ok() to check."""
-    if (act == 'review' and isinstance(body, dict) and set(body) == {'repo', 'reviewer', 'judge'} and isinstance(body['reviewer'], dict)
+    if (act == 'review' and isinstance(body, dict) and set(body) == {'repo', 'rev', 'reviewer', 'judge'} and isinstance(body['reviewer'], dict)
             and 'lens' not in body['reviewer']):
-        return {'repo': body['repo'], 'seats': [{**body['reviewer'], 'lens': PLAN_REVIEW_LENS}], 'judge': body['judge']}
+        return {'repo': body['repo'], 'rev': body['rev'], 'seats': [{**body['reviewer'], 'lens': PLAN_REVIEW_LENS}], 'judge': body['judge']}
     return body
 
 
@@ -265,9 +265,7 @@ def plan_script(act, conv, plan, body):
     if act == 'stop':
         return (f'{conv} plan stop {q(plan)} --rev {int(body["rev"])}' + (f' {int(body["run"])}' if 'run' in body else '')
                 + (f' --round {int(body["round"])}' if 'round' in body else ''))
-    if act == 'preflight':
-        return f'{conv} plan preflight {q(plan)}'
-    if act in ('file', 'edit', 'rename', 'copy', 'delete', 'restore', *PLAN_CHANGES):  # on the planRev the owner confirmed
+    if act in ('preflight', 'file', 'edit', 'rename', 'copy', 'delete', 'restore', *PLAN_CHANGES):  # on the planRev the owner confirmed
         desc = f' --description {q(body["description"])}' if 'description' in body else ''
         return f'{conv} plan {act} {q(plan)} {plan_rev_args(act, body)}{desc}'
     if act == 'decide':
@@ -291,7 +289,7 @@ def plan_launch_script(act, conv, plan, body):
         if act == 'shots':
             return head
     else:
-        arg = '' if act == 'step' else f' --rev {int(body["rev"])}'
+        arg = f' --rev {int(body["rev"])}'
         if 'seat' in body:
             arg = f' --cli {q(body["seat"]["cli"])} --model {q(body["seat"]["model"])} --effort {q(body["seat"]["effort"])}{arg}'
         if 'message' in body:
@@ -312,7 +310,7 @@ def plan_review_script(conv, plan, body):
     judge = f' --judge {q(",".join((j["cli"], j["model"], j["effort"])))}' if j else ''
     return (f'trap "" HUP; d=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
             f'p="$d/plans/"{q(plan)}; e=$(mktemp) || exit 1; '
-            f'{conv} plan review {q(plan)} {seats}{judge} > /dev/null 2> "$e" < /dev/null & k=$!; '
+            f'{conv} plan review {q(plan)} --rev {int(body["rev"])} {seats}{judge} > /dev/null 2> "$e" < /dev/null & k=$!; '
             f'for _ in $(seq {PLAN_REVIEW_WAIT}); do kill -0 "$k" 2> /dev/null; a=$?; '
             'n=$(jq -r --argjson k "$k" \'select(.pid == $k) | .round\' "$p"/reviews/*/round.json 2> /dev/null | head -n 1); '
             f'[ -z "$n" ] || {{ rm -f "$e"; echo "conveyor: plan "{q(plan)}": review round $n started"; exit 0; }}; '

@@ -270,12 +270,13 @@
   function more() {
     const p = planOf(view.repo), D = window.PLAN_DEC;
     const d = D.activeOf(D.stateOf(draftOf(view.repo), p.id), D.decisionsOf(p).list);
-    armNewest('step', { message: `Give 4 more visual options for decision ${d.id}, up to 8 total. Keep the existing options and update the comparison rows.` }, `Ask the planner for 4 more visual options of ${d.id}`);
+    armOn('step', p, `Ask the planner for 4 more visual options of ${d.id}`,
+      { message: `Give 4 more visual options for decision ${d.id}, up to 8 total. Keep the existing options and update the comparison rows.` });
   }
   function turn(text, title) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo), why = turnCannot(p, dr);
     if (why) { say(repo, 'error', why); return paint(); }
-    const s = dr.reseat[p.id], body = { message: text };
+    const s = dr.reseat[p.id], body = { rev: p.planRev, message: text };
     if (!s) {
       const ro = CT().planRoster(roleOf(), p);
       if (!ro.typed && ro.cannot) { say(repo, 'error', `The Planner cannot start: ${ro.cannot}.`); return paint(); }
@@ -480,18 +481,17 @@
       }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
       .finally(async () => { await reread(repo); dr.busy = false; redraw(repo); });
   }
-  // Preflight: `plan preflight` of the plan in view, sent at once (it files nothing, so it is not armed). Its answer is
-  // a pass, or a refusal (409) with the batch validator's own line; any other answer (no host, a time limit) is no
-  // answer of the validator, and goes to the bar. The host checks the plan as it is when the preflight runs, which may
-  // be a later rev than the one shown: so the plan list is read again after the answer, and the answer is kept on the
-  // same rev with unchanged artifacts and review. The bar still explains a concurrent accept.
+  // Preflight: `plan preflight --rev <rev>` of the plan in view, sent at once (it files nothing, so it is not armed).
+  // Its answer is a pass, or a refusal (409) with the host's own line; any other answer (no host, a time limit) is no
+  // answer of the validator, and goes to the bar. The host checks rev under the plan lock; the plan list is also read
+  // again after the answer so the answer is kept only on the same rev with unchanged artifacts and review.
   function preflight() {
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
     const st = window.PLAN_FILE.stateOf(dr, p.id), rev = p.planRev, before = window.PLAN_FILE.preKey(p);
     dr.busy = true; dr.note = null;
     paint();
-    return ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo })
+    return ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo, rev })
       .then((res) => res.text().then((t) => {
         const text = String(t || '').trim() || `The server answered ${res.status}.`;
         st.pre = null;

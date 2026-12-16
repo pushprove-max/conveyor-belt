@@ -171,6 +171,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
     await settle(); await settle();
     const post = w.planPosts.at(-1);
     assert.equal(post.url, `api/plans/${plan.id}/step`);
+    assert.equal(post.body.rev, plan.planRev);
     assert.match(post.body.message, message);
     d.options = Array.from(ids, (id) => ({ id, name: id, visualHtml: `<b onclick="bad()">${label}</b><script>bad()</script>` }));
     d.comparison = [['Flow', ...Array.from(ids, (id) => label + id)]];
@@ -427,6 +428,7 @@ test('Send choices sends the choices the plan saved as one planner turn, and no 
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/step`]);
+  assert.equal(w.planPosts[0].body.rev, one.planRev);
   assert.match(w.planPosts[0].body.message, /D-02 \(Layout\): Option B, changed: keep two tabs/);
 });
 
