@@ -2,8 +2,12 @@
 
 - A save of part of a setting never cuts an array. Merge the sent items into the stored array, or send the whole
   array. Test a save with an empty array, a missing array and an array of two or more items.
-- Undo puts back only what the user changed. Before Undo writes, read the stored value again. When another save
-  changed it after the user's change, keep that save and tell the user. Test Undo after a second save from another tab.
+- Undo puts back only what the user changed. Guard each Undo write on the host under its lock (such as `from`, `--was`,
+  `--at`, `--released` or `undoes`), checking the stored value against what the user's change left or what Undo was built
+  from, rather than reading and then writing unconditionally. When another save changed the value after the user's
+  change (including one that reaches the host between a read and the write), refuse Undo, keep that save and tell the
+  user. Test Undo after a second save from another tab and when a second save changes the stored value before the
+  guarded write runs.
 - When a poll, SSE update or read refresh redraws a Board panel or Plan drawer, keep open folds, Wrap settings,
   open drawers and keyboard focus. Keep each reply or edit composer on the same item. If a merge renumbers the
   item, remap its ID. If the item is gone, close the composer and clear its target. In jsdom, simulate a refresh

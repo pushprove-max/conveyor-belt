@@ -105,7 +105,9 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    ([Where the suite runs](#where-the-suite-runs)); the Rules tab shows this machine's slots, not the box's. The
    next parallel run reads the setting. The run's record keeps the number it used as `atOnce`, beside `mode`, and
    `conveyor.sh release-run atonce` prints it. The output shows each file's
-   lines together, with its `-- ok` or `-- FAIL` line, when the file ends. In parallel, the suite starts the longest
+   lines together, with its `-- ok` or `-- FAIL` line, when the file ends. When a parallel run stops at its time
+   limit, the suite waits for each running file to exit. It prints the output of those files before it removes the temp
+   folders. In parallel, the suite starts the longest
    files first. Conveyor reads `suiteruns.jsonl` in the state folder. It counts only whole runs from the Board or
    a release that did not pause for cards. For each file, it takes the median of the last five times the file
    passed. With three or four times, it uses their median. With one or two, it uses the newest time.
