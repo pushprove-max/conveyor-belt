@@ -275,13 +275,36 @@ def keep_mtime(m):
             pass
 
 
+def _seen_read(path):
+    """First-seen epoch seconds recorded for older engines' 3-field rows in $SF/in ({row: epoch})."""
+    out = {}
+    for x in common._read(path, whole=True).split("\n"):
+        row, sep, ts = x.rpartition("\t")
+        if sep and row and re.fullmatch(r"[0-9]+", ts):
+            out[row] = int(ts)
+    return out
+
+
+def _seen_sync(path, seen):
+    """Persist first-seen times for remaining 3-field rows, or remove path when none remain."""
+    try:
+        if not seen:
+            os.unlink(path)
+        else:
+            with open(path, "w", encoding="utf-8", errors="surrogateescape") as o:
+                o.writelines(f"{k}\t{v}\n" for k, v in seen.items())
+    except OSError:
+        pass
+
+
 def ends():
     """Under the shared lock: each end left in $SF/ended takes its line from $SF/in (its first 3 fields); a line added
-    over 600 s ago (its 4th field, epoch seconds; with none, as an older engine's, the file's mtime, which this engine's
-    writes leave as it was: keep_mtime()) is dropped, said on
+    over 600 s ago (its 4th field, epoch seconds; with none, as an older engine's, the earliest of the file's mtime,
+    which this engine's writes leave as it was via keep_mtime(), and the first-seen time kept in $SF/seen so a pinned
+    older engine's later write without keep_mtime() cannot make a seen row young again) is dropped, said on
     stderr (a call another hook refused gets no filed hook); a line kept is kept whole, as an older engine ends its own
     by the whole line."""
-    fin = SF + "/in"
+    fin, fseen = SF + "/in", SF + "/seen"
     m = in_mtime()
     _ended(fin)
     keep_mtime(m)
@@ -290,21 +313,27 @@ def ends():
     except OSError:
         rows = ""
     if not rows or m is None:
+        _seen_sync(fseen, {})
         return
-    now, keep, gone = common.filing_now(), [], []
+    now, seen, next_seen, keep, gone = common.filing_now(), _seen_read(fseen), {}, [], []
     for x in rows.removesuffix("\n").split("\n"):
         at = _at(x)
-        if now - (m if at is None else at) > 600:
+        eff = (min(m, seen[x]) if x in seen else m) if at is None else at
+        if now - eff > 600:
             gone.append(x.split("\t")[0])
         else:
             keep.append(x)
+            if at is None:
+                next_seen[x] = eff
     if not gone:
+        _seen_sync(fseen, next_seen)
         return
     try:
         with open(fin, "w", encoding="utf-8", errors="surrogateescape") as o:
             o.writelines(x + "\n" for x in keep)
     except OSError:
         return
+    _seen_sync(fseen, next_seen)
     keep_mtime(m)
     print(f"foreman filing: a filing of session {' '.join(gone)} had no filed hook in 600 s (another hook refused its "
           f"call, or its session ended); it no longer holds new issues ({SF}/in)", file=sys.stderr)

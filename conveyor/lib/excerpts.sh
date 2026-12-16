@@ -63,11 +63,17 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
       [ "$(jq length <<<"$got")" -le $((a - ra)) ] || kept=1
       out=$(jq -c --arg at "$at" --arg s "$side" --argjson a "$ra" --argjson l "$got" '. + [{at: $at, side: $s, from: $a, lines: $l}]' <<<"$out"); k=$((k + 1))
     done
-  done < <(sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//; s/ \(judge: .*\)$//' "${3:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --argjson n "$EXCERPTCITES" \
+  done < <(excite "$1" "${3:-$1.review}")
+  printf '%s\n' "$out"
+}
+# The file:line citations of <findings file> (default <worktree>.review), up to EXCERPTCITES per finding, deduplicated
+# in citation-index order: `<path>\t<first>\t<last>` (last empty for a single line). Shared by excerpts(), rulingtrees()
+# and judgefindings().
+excite() { # <worktree> [<findings file>]
+  sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//; s/ \(judge: .*\)$//' "${2:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --argjson n "$EXCERPTCITES" \
     "$LIMITCUT$WTLESS"'wtless($wt; $real) | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")
       | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")]] | reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end)
-      | to_entries | .[0:$n][] | [.key] + .value | @tsv' | sort -s -t $'\t' -k1,1n | awk -F '\t' '!seen[$2 FS $3 FS $4]++' | cut -f 2-)
-  printf '%s\n' "$out"
+      | to_entries | .[0:$n][] | [.key] + .value | @tsv' | sort -s -t $'\t' -k1,1n | awk -F '\t' '!seen[$2 FS $3 FS $4]++' | cut -f 2-
 }
 # The staged lines each hunk of a diff (on stdin, as git diff -U0 prints it) adds: <file>\t<first>\t<last> a hunk. A
 # file's name is read from its `+++ b/` line before its first hunk; a deleted file gives none. A hunk that adds no line
@@ -101,15 +107,18 @@ exshown() { # <ranges>
 # file a quoted file and line, named <file, its / as @>:<line> (as excerpts() keeps its lines, above), which
 # judgemarks() and cardreview() (lib/card.sh) read there; with no folder that can be made, each line is read as before.
 proofline() { # <worktree> [<was>]
-  local f p n want got re='^.*At ([A-Za-z0-9_./-]+):([0-9]+): `(.+)`' real was=${2:-} wreal='' kd k
+  local p n want got real was=${2:-} wreal='' kd k
   real=$(cd "$1" && pwd -P) || return 1
   [ -z "$was" ] || wreal=$(cd "${was%/*}" 2>/dev/null && pwd -P)/${was##*/} || wreal=''
   kd=$(git -C "$1" write-tree 2>/dev/null) && kd=$1.excerpts/proof/$kd && mkdir -p "$kd" 2>/dev/null || kd=''
   sed -E 's/^[[:space:]]*((DECLINED|MINOR|OUTSIDE|SELFHEALS):[[:space:]]*)+//; s/ \(judge: .*\)$//' "$1.review" | grep -Ev "$NOTFINDING" \
-    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | while IFS= read -r f; do
-    [[ $f =~ $re ]] || { echo none; continue; }
-    p=${BASH_REMATCH[1]}; n=$((10#${BASH_REMATCH[2]})); want=$(proofnorm "${BASH_REMATCH[3]}")
-    p=${p#"$1"/}; p=${p#"$real"/}; [ -z "$was" ] || p=${p#"$was"/}; [ -z "$wreal" ] || p=${p#"$wreal"/}; p=${p#./}
+    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' \
+    | jq -Rr --arg wt "$1/" --arg real "$real/" --arg was "${was:+$was/}" --arg wreal "${wreal:+$wreal/}" "$WTLESS"'
+      (capture("^.*At (?<p>[A-Za-z0-9_./-]+):(?<n>[0-9]+): `(?<w>.+)`") // null)
+      | if . == null then "" else "\(.p | wtless($wt; $real) | if $was != "" then wtless($was; if $wreal != "" then $wreal else $was end) else . end | ltrimstr("./"))\u001f\(.n)\u001f\(.w)" end' \
+    | while IFS=$'\x1f' read -r p n want; do
+    [ -n "$n" ] || { echo none; continue; }
+    n=$((10#$n)); want=$(proofnorm "$want")
     k=$kd/${p//\//@}:$n
     if [ -n "$kd" ] && [ -e "$k" ]; then got=$(<"$k")
     else

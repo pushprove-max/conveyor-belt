@@ -107,15 +107,15 @@ t_pickplanthree() {
     || fail "the new plan did not take #9 alone: started $(cat "$T/$CASE/started" 2>&1), picked lines of #7 $(ppcount 7), of #8 $(ppcount 8): $out"
 }
 
-# In the turn's shell: each call of upnext(), testpick(), tcparents() and farstates() adds "<name> <pass> <lock>" to
+# In the turn's shell: each call of upnext(), upread(), testpick(), tcparents() and farstates() adds "<name> <pass> <lock>" to
 # calls: its pass (PICKPASS, none outside the pick's passes) and whether the card records' lock was held then.
-PPWATCH='for f in upnext testpick tcparents farstates; do eval "$(declare -f "$f" | sed "1s/^$f /ppw_$f /")"
+PPWATCH='for f in upnext upread testpick tcparents farstates; do eval "$(declare -f "$f" | sed "1s/^$f /ppw_$f /")"
     eval "$f() { local ppwl=free; flock -n \"\$STATE\" true || ppwl=held; echo \"$f \${PICKPASS:-none} \$ppwl\" >> \"\$T/\$CASE/calls\"; ppw_$f \"\$@\"; }"; done'
 
 # Bug it catches: the commit built the ordered candidate list again under the records' lock: with a Tests page card
-# that depends on an issue of another repository, upnext(), testpick(), tcparents() and farstates() ran again while
-# the lock was held, and every other writer waited for them. Here the plan calls them (the watch works), and the
-# commit, which takes #7, calls none of them, and none runs while the lock is held.
+# that depends on an issue of another repository, upnext()/upread(), testpick(), tcparents() and farstates() ran again
+# under the lock, and every other writer waited for them. Here the plan calls upread(), testpick() and farstates() (the
+# watch works), and the commit, which takes #7, calls none of them, and none runs while the lock is held.
 t_pickplancommit() {
   setup "[$(issue 7 2026-01-01)]"
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
@@ -123,8 +123,8 @@ t_pickplancommit() {
   ppturn : "$PPWATCH"
   local out calls; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1); calls=$(cat "$T/$CASE/calls" 2>&1)
   [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] || fail "the pick turn did not start #7: $out"
-  grep -q '^upnext plan free$' <<<"$calls" && grep -q '^testpick plan free$' <<<"$calls" && grep -q '^farstates plan free$' <<<"$calls" \
-    || fail "the plan's calls of upnext(), testpick() and farstates() were not seen, so the watch proves nothing: $calls"
+  grep -q '^upread plan free$' <<<"$calls" && grep -q '^testpick plan free$' <<<"$calls" && grep -q '^farstates plan free$' <<<"$calls" \
+    || fail "the plan's calls of upread(), testpick() and farstates() were not seen, so the watch proves nothing: $calls"
   ! grep -qE ' commit | held$' <<<"$calls" || fail "the pick's commit built the candidate list again, or a read of it ran under the records' lock: $calls"
 }
 
@@ -139,7 +139,7 @@ t_pickplancommit() {
 t_pickplanbackparents() {
   local a=c20261101T000000-main-0 out y o
   setup "[]"
-  printf 'Fix it.\n\nDepends on: %s\n' "$a" > "$STUB/body.7" && printf 'Fix it.\n' > "$STUB/body.8" && mkdir -p "$ST/testactions" && jq -n --arg a "$a" '{cards: [
+  jq -cn --arg a "$a" '[{number: 7, body: "Fix it.\n\nDepends on: \($a)\n"}, {number: 8, body: "Fix it.\n"}]' > "$STUB/closed-issues.json" && mkdir -p "$ST/testactions" && jq -n --arg a "$a" '{cards: [
     {id: $a, title: "a", body: "Do a.", time: "2026-10-31T00:00:00Z", card: $a, label: "Card"},
     {id: "cX", title: "x", body: "Do x.", time: "2026-11-01T00:00:00Z", card: null, label: "Review follow-up of #7", parent: 7},
     {id: "cZ", title: "z", body: "Do z.", time: "2026-11-03T00:00:00Z", card: null, label: "Review follow-up of #8", parent: 8},
@@ -179,14 +179,14 @@ Depends on: '"$a"'" "" Card > "$T/$CASE/o" && tcback null ""; echo "back: $?"'
 
 # Bug it catches: each pick of a loop turn after the third on the turn's shared plan (PICKTURN) counted the
 # candidates the turn's own earlier commits took as failed, and planned again. Here 4 picks on one turn's plan take
-# #7, #8, #9 and #10, and the queue is read in a plan once (each plan's upnext() call adds a line to plans).
+# #7, #8, #9 and #10, and the queue is read in a plan once (each plan's upread() call adds a line to plans).
 t_pickplantook() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03), $(issue 10 2026-01-04)]"
-  fx_in 'eval "$(declare -f upnext | sed "1s/^upnext /ppupnext /")"; upnext() { [ "${PICKPASS:-}" != plan ] || echo plan >> "$T/$CASE/plans"; ppupnext "$@"; }
+  fx_in 'eval "$(declare -f upread | sed "1s/^upread /ppupread /")"; upread() { [ "${PICKPASS:-}" != plan ] || echo plan >> "$T/$CASE/plans"; ppupread "$@"; }
     PICKTURN=$(mktemp -d); i=$(cat "$STUB/issues.json"); for p in 1 2 3 4; do pick "" "" "$i" | cut -d " " -f 2; done; rm -rf "$PICKTURN"'
-  local out; out=$(cat "$T/$CASE/run.out")
+  local out n=0; out=$(cat "$T/$CASE/run.out"); [ ! -f "$T/$CASE/plans" ] || n=$(wc -l < "$T/$CASE/plans")
   [ "$(grep -x '[0-9][0-9]*' <<<"$out" | tr '\n' ' ')" = '7 8 9 10 ' ] || fail "4 picks on one turn's plan did not take #7, #8, #9 and #10: $out"
-  [ "$(wc -l < "$T/$CASE/plans")" = 1 ] || fail "the picks of one turn planned $(wc -l < "$T/$CASE/plans") times, not once, for the candidates the turn took itself: $out"
+  [ "$((n))" = 1 ] || fail "the picks of one turn planned $((n)) times, not once, for the candidates the turn took itself: $out"
 }
 
 # Bug it catches: a pick on the turn's shared plan started an issue that the same-file check (overlap()) made wait
@@ -286,7 +286,7 @@ t_pickplanheld() {
 # runs during the plan's GitHub read: no card of cU is picked.
 t_pickplansplitpart() {
   setup '[]'
-  printf 'Fix it.\n' > "$STUB/body.7" && mkdir -p "$ST/testactions" && jq -n '{cards: [
+  printf '%s\n' '[{"number": 7, "body": "Fix it.\n"}]' > "$STUB/closed-issues.json" && mkdir -p "$ST/testactions" && jq -n '{cards: [
     {id: "cF", title: "f", body: "Depends on: other/repo#5", time: "2026-11-01T00:00:00Z", card: null, label: "Card"},
     {id: "cP", title: "p", body: "Do p.", time: "2026-11-01T00:00:01Z", card: null, label: "Split part of #7", held: true},
     {id: "cU", title: "u", body: "Fix u.", time: "2026-11-01T00:00:02Z", card: null, label: "Review follow-up of #7", parent: 7}]}' > "$ST/testactions/cards.json" \

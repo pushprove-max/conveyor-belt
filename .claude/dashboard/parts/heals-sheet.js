@@ -52,16 +52,28 @@
     if (window.history.state && window.history.state.sheet === at) { shut = at; window.history.back(); } else goAddr(null, false);
   }
   const closeSheet = () => { leave(); S.ctx.redraw(); };
+  const liveCtl = (el) => Boolean(el) && el.isConnected && !el.disabled && !el.closest('[hidden]');
   // The control on the page that opens sheet sh: its area's Review batch or File docs sweep card, read when the drawer
-  // closes (the page may have drawn it again). The drawer gives the focus back to it when no control on the page had
-  // the focus as the drawer opened (a reload or Forward opened the sheet): else Cancel, Self-heals list and Esc would
-  // give the focus back to the body, and a keyboard user would have to tab in again.
+  // closes (the page may have drawn it again). If the original area has no entries left (after a reload or another
+  // filing), fall back to another visible area button of the same project (preferring an area still in the sheet), then
+  // the selected Self-heals sub-tab, then any visible focusable control in S.el so Cancel, Self-heals list and Esc
+  // never drop focus back to the body.
   const openerOf = (sh) => () => {
     const act = sh.list === 'docs' ? 'heals-docs' : 'heals-batch';
-    return Array.from(S.el.querySelectorAll(`[data-act="${act}"]`)).find((b) => {
+    const btns = Array.from(S.el.querySelectorAll(`[data-act="${act}"]`)).filter((b) => {
       const c = b.closest('[data-area]'), tag = c && c.querySelector('.project-tag');
-      return Boolean(c) && (c.dataset.area || null) === (sh.area || null) && (!tag || tag.dataset.project === sh.repo);
-    }) || null;
+      return liveCtl(b) && Boolean(c) && (!tag || tag.dataset.project === sh.repo);
+    });
+    const same = btns.find((b) => (b.closest('[data-area]').dataset.area || null) === (sh.area || null));
+    if (same) return same;
+    if (btns.length) {
+      const pool = S.m ? poolOf(S.m, sh) : [];
+      const areas = new Set(sh.keys.map((k) => pool.find((x) => x.key === k)).filter(Boolean).map((r) => r.e.area || null));
+      return btns.find((b) => areas.has(b.closest('[data-area]').dataset.area || null)) || btns[0];
+    }
+    const tab = S.el.querySelector('[role="tab"][aria-selected="true"]');
+    if (liveCtl(tab)) return tab;
+    return Array.from(S.el.querySelectorAll('button, a[href]')).find(liveCtl) || null;
   };
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept but those
   // of off. count: the last count asked (countOf, parts/heals-cards.js), null before the first.
@@ -151,7 +163,11 @@
     marks.forEach((b) => { const f = fresh.querySelector(`[data-act="${b.dataset.act}"]`); if (f && f.dataset.label !== b.dataset.label) delete b.dataset.armed; });
     if (drawn && drawnFor === S.sheet && drawn.parentNode === R && R.childNodes.length === 1) patch(drawn, Array.from(fresh.childNodes));
     else { R.replaceChildren(fresh); drawn = fresh; drawnFor = S.sheet; }
-    if (OV() && !OV().shows(R)) { hold(); R.setAttribute('aria-label', fresh.getAttribute('aria-label')); OV().dialog(R, 'drawer', R.querySelector('.sh-sheet-title'), S.el.contains(document.activeElement) ? null : openerOf(S.sheet)); }
+    if (OV() && !OV().shows(R)) {
+      hold(); R.setAttribute('aria-label', fresh.getAttribute('aria-label'));
+      const had = S.el.contains(document.activeElement) ? document.activeElement : null, fall = openerOf(S.sheet);
+      OV().dialog(R, 'drawer', R.querySelector('.sh-sheet-title'), () => (liveCtl(had) ? had : fall()));
+    }
     armed.map(([x, end]) => [R.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
     if (k) S.ctx.focusQuiet(Array.from(R.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k));
   }
@@ -159,11 +175,11 @@
   // parts/heals-cards.js), no title or a filing on its way.
   const over = (v) => window.DASH_APP.use('heals-cards').overBy(v.kept.length);
   const fileOff = (v) => S.busy || !v.kept.length || over(v) > 0 || !titleSaid(v);
-  // n: the cards it files, as `heals batch --count` gives it (parts/heals-cards.js), null until it comes; a docs sweep is one card. Asked
+  // n: the cards it files, as `heals batch|docs --count` gives it (parts/heals-cards.js), null until it comes. Asked
   // once for each set of entries kept, never while the filing (S.busy) is on its way.
   const countNow = (v) => window.DASH_APP.use('heals-cards').countOf(v.sh, v.kept.map((r) => r.e.id), S.busy, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
   function sheetEl(m) {
-    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = docs ? 1 : countNow(v);
+    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = countNow(v);
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
     const crumb = h('nav', 'sh-crumb'), back = h('button', 'btn btn-quiet sh-crumb-list', 'Self-heals list');
     crumb.setAttribute('aria-label', 'Where this sheet is');
@@ -172,9 +188,9 @@
     const head = h('div', 'sh-sheet-head'), main = h('div', 'sh-head-main'), acts = h('div', 'sh-acts'), foot = h('footer', 'sh-sheet-bar');
     const title = h('h3', 'sh-title sh-sheet-title', docs ? 'File a docs sweep card' : 'File a batch card');
     title.tabIndex = -1;
-    main.append(title, h('p', 'sh-lede', docs ? 'One card makes the docs match what users see, for the entries you keep here.'
+    main.append(title, h('p', 'sh-lede', docs ? 'The entries you keep here are filed in docs sweep cards, as many as the build machine makes of them, to make the docs match what users see. An entry you leave out stays on the docs list.'
       : 'The entries you keep here are filed in batch cards, as many as the build machine makes of them. An entry you leave out stays on the list.'));
-    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File and queue · ${plural(v.kept.length, 'entry', 'entries')}` : `File ${n === null ? 'batch cards' : plural(n, 'batch card', 'batch cards')} and queue`);
+    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File ${n === null ? 'docs sweep cards' : plural(n, 'docs sweep card', 'docs sweep cards')} and queue` : `File ${n === null ? 'batch cards' : plural(n, 'batch card', 'batch cards')} and queue`);
     cancel.type = 'button'; cancel.dataset.act = 'sheet-cancel'; cancel.addEventListener('click', closeSheet);
     [[held, 'held', 'Click again to file it held'], [queue, 'queue', 'Click again to file and queue it']].forEach(([b, how, ask]) => {
       b.type = 'button'; b.dataset.act = `sheet-${how}`; b.dataset.focus = `sheet-${how}`; b.dataset.label = b.textContent; b.disabled = fileOff(v);
@@ -186,7 +202,7 @@
     // The footer (sticky, ct-shell.css: it stays in view as the entries scroll): the project, the entries kept, the cards
     // they make once counted, and the filing buttons: the project a measure, the entries and the cards count tiles.
     const T = S.ctx.text, facts = h('p', 'sh-sheet-said fact-row');
-    facts.append(T.measure('Project', sh.repo), T.count(v.kept.length, `${v.kept.length === 1 ? 'entry' : 'entries'} kept`), ...(docs || n === null ? [] : [T.count(n, `${n === 1 ? 'card' : 'cards'} estimated`)]));
+    facts.append(T.measure('Project', sh.repo), T.count(v.kept.length, `${v.kept.length === 1 ? 'entry' : 'entries'} kept`), ...(n === null ? [] : [T.count(n, `${n === 1 ? 'card' : 'cards'} estimated`)]));
     foot.append(facts, acts);
     if (over(v)) foot.append(h('p', 'sh-hint sh-sheet-over', `A filing takes at most ${window.DASH_APP.use('heals-cards').MOST} entries. Leave out ${plural(over(v), 'entry', 'entries')} to file it.`));
     // The host's answer, its backticks as code spans (said, linkless), as the page's note draws it.
@@ -204,7 +220,7 @@
     S.ctx.focusInto(Array.from(root().querySelectorAll('.sh-sheet [data-focus]')).find((x) => x.dataset.focus === `keep:${key}`));
   }
   function sheetEntries(v) {
-    const { sh, docs } = v, side = h('div', 'sh-list sh-sheet-entries'), top = h('div', 'sh-sheet-top');
+    const { sh, docs } = v, what = docs ? 'the card' : 'the batch', side = h('div', 'sh-list sh-sheet-entries'), top = h('div', 'sh-sheet-top');
     const all = h('button', 'btn btn-quiet', 'Keep all'), more = h('button', 'btn btn-quiet', 'Add from other areas');
     all.type = 'button'; all.dataset.act = 'sheet-keep-all'; all.dataset.focus = 'keep-all';
     // The sheet is written in place, so each control that it keeps reads the sheet as it is now (sheetModel), not v.
@@ -216,7 +232,7 @@
     v.rs.forEach((r) => {
       const on = sh.keep.has(r.key), li = h('li', `sh-row sh-sheet-row${on ? '' : ' is-out'}`), box = h('input', 'sh-check'), main = h('div', 'sh-row-main');
       li.dataset.key = r.key;
-      box.type = 'checkbox'; box.checked = on; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in the batch: ${r.title}`);
+      box.type = 'checkbox'; box.checked = on; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in ${what}: ${r.title}`);
       box.addEventListener('change', () => { if (box.checked) sh.keep.add(r.key); else sh.keep.delete(r.key); remember(sh); drawSheet(); });
       const t = h('p', 'sh-open');
       t.append(h('code', 'sh-key', r.e.id), pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e));
@@ -240,7 +256,7 @@
         const li = h('li', 'sh-row sh-doc'), main = h('div', 'sh-row-main'), b = h('button', 'btn btn-quiet', 'Add');
         li.dataset.key = r.key;
         main.append(said(h('span', 'sh-row-title'), r.title, r.e), h('p', 'sh-row-meta', r.e.area || 'No area'));
-        b.type = 'button'; b.dataset.act = 'sheet-add'; b.setAttribute('aria-label', `Add to the batch: ${r.title}`);
+        b.type = 'button'; b.dataset.act = 'sheet-add'; b.setAttribute('aria-label', `Add to ${what}: ${r.title}`);
         b.addEventListener('click', () => addEntry(sh, r.key));
         li.append(main, b);
         add.append(li);
@@ -324,7 +340,8 @@
   // read askOne in parts/app-tabs.js does): ids, the ids on it, held, each id a batch card holds with that card (its
   // batched; and each id the dropped record holds as fixed by a batch card's end, with that card: healsbatchgone(),
   // lib/healsrejudge.sh, moves there the entries of a batch card that ended, so a card that landed before this read
-  // still counts; one healsfixed() dropped, with dropped.batch false (healsgone(), lib/heals.sh), is no filing), and readAt, when the project's snapshot the list is of began (null: not given); else null when the
+  // still counts; dropped.batch must be a non-empty string or finite number (as healsbatchgone() writes), so a
+  // healsfixed() drop — whether batch false or missing batch from an older build machine — is not counted as a filing), and readAt, when the project's snapshot the list is of began (null: not given); else null when the
   // answer is not that shape or has no such list. Data only: no page.
   function listNow(x, sh) {
     const p = x && x.panels && x.panels.declined, ls = p && !p.error && p.data && p.data.heals;
@@ -332,9 +349,10 @@
     const one = mine ? (sh.list === 'docs' ? mine.docs : mine) : null, es = one && one.entries, b = one && one.batched;
     if (!Array.isArray(es) || !b || typeof b !== 'object' || Array.isArray(b)) return null;
     const held = new Map(Object.entries(b));
+    const idOk = (v) => (typeof v === 'string' && v !== '') || (typeof v === 'number' && Number.isFinite(v));
     (Array.isArray(mine.dropped) ? mine.dropped : []).forEach((e) => {
-      const d = e && typeof e === 'object' ? e.dropped : null, c = d && typeof d === 'object' ? d.filed : null;
-      if (d && d.why === 'fixed' && d.batch !== false && ((typeof c === 'string' && c !== '') || typeof c === 'number') && typeof e.id === 'string' && !held.has(e.id)) held.set(e.id, c);
+      const d = e && typeof e === 'object' ? e.dropped : null, c = d && typeof d === 'object' ? d.filed : null, batch = d && typeof d === 'object' ? d.batch : null;
+      if (d && d.why === 'fixed' && idOk(batch) && idOk(c) && typeof e.id === 'string' && !held.has(e.id)) held.set(e.id, c);
     });
     return { ids: new Set(es.filter((e) => e && typeof e === 'object').map((e) => e.id)), held,
       readAt: typeof mine.readAt === 'string' ? mine.readAt : null };
@@ -382,7 +400,7 @@
   }
   // The list read again (x, from a snapshot begun after the filing got no answer), for the kept entries of v: one a
   // batch card holds now, or that a batch card that ended took to the dropped record, was filed (in that card: now.held,
-  // listNow()); one still on the list was not. All filed: as a
+  // listNow()); one still on the list is not marked filed (its GitHub issue can still exist, below). All filed: as a
   // filing that answered. Some: the sheet keeps the others. None left: not known whether a GitHub issue was made. No such list: not known.
   // An entry still on the list can be one whose GitHub issue the build machine made before it stopped, not yet marked
   // (healsbatchone(), conveyor/lib/heals.sh): the note says to look for that issue (lookFirst) both when none left

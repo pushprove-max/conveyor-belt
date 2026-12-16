@@ -100,7 +100,15 @@ def busy(repo, held):
         rc, snap = common.ask(repo, main_, "snapshot", "--fresh")
         if rc != 0 or not jq_e(snap, fresh_ok):
             return 3, None
-    t = idleline(snap, relheld.names(repo) if hasrow(snap) else ())
+    if hasrow(snap):
+        rel, newer = relheld.names_snap(repo)
+        if newer is not None:
+            if not jq_e(newer, fresh_ok):
+                return 3, None
+            snap = newer
+        t = idleline(snap, rel)
+    else:
+        t = None
     return (0, None) if t is None else (1, t)
 
 

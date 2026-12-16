@@ -207,16 +207,17 @@ def firstused: (.firstTry.spent // {}) as $f
 # A fix step's resumedFix and resumeLost, true only, else null: a step line's (stepline) or a failed one's (spentline).
 def resumed: {resumedFix: (if .step == "fix" and .resumedFix == true then true else null end),
               resumeLost: (if .step == "fix" and .resumeLost == true then true else null end)};
-# A step of a line that is no mark and not the card's first such line: $pt is the time of the one before it. A judge
-# (or warm) line moves no clock (see fold()): its seconds are its own call's sec (reviewlines(), lib/card.sh), not the time since
-# $pt, null when the judge call ran none.
-def stepline($pt): firstused | {step, time, sec: (if .step | IN("judge", "warm") then .sec else (.time | fromdate) - ($pt | fromdate) end), tokens, usage} + (if .model then {model} else {} end)
+# A step of a line that is no mark and not the card's first such line: $pt is the time of the one before it (a line's
+# own sec goes in ran, which Metrics reads first). A warm line moves no clock (see fold()) and may carry no sec, so its
+# sec stays its own call's .sec, not the time since $pt.
+def stepline($pt): firstused | {step, time, sec: (if .step == "warm" then .sec else (.time | fromdate) - ($pt | fromdate) end), tokens, usage} + (if .model then {model} else {} end)
       # judgeWrites: the cache writes of a review's judge session (the review line's judge), {model, write, write1h},
       # when it wrote any. A Claude judge keeps no transcript (--no-session-persistence), so its line is their one record.
       # alsoUsed: the usage an earlier try on another model counted (BOTHTRIES, APIFOLD), priced at its own model.
       # wait: a test line's seconds of waiting for test slots (testrec(), lib/testrun.sh), part of its sec but no
-      # running time (rates(), jq/metrics.jq): its slotWait, the step's over all its runs, else (a line from before
-      # slotWait) its last run's wait; waitAt: when that wait was, its slotWaitAt ([[<from>, <to>], ...]), none on a line
+      # running time (rates(), jq/metrics.jq): its slotWait, the step's over all its runs (excluding any pause between
+      # the runs and a mutation check), else (a line from before slotWait) its last run's wait; waitAt: when those
+      # waits and any pause before a mutation check were, its slotWaitAt ([[<from>, <to>], ...]), none on a line
       # from before it, whose wait rates() takes as the step's first seconds; runEnd: when its runs ended, its runEnd,
       # none on a line from before it, whose seconds rates() places back from its time.
       # resumedFix, resumeLost: a fix line's, true only (session1(), lib/session.sh): resumeroll() (jq/metrics.jq) counts

@@ -128,6 +128,8 @@ def unfit(data):
 def check(folder, t):
     """state.py check: schema.check() of the table's lines (of stdin's with t "-"), one `<line> TAB <field> TAB <kind>`
     each."""
+    if t not in ("-", "cards", "retried"):
+        fail(f"check reads the card lines (cards, retried) alone: {t}")
     if t == "-":
         lines = stdin().decode("utf-8", "replace").split("\n")
         if lines[-1] == "":
@@ -413,14 +415,13 @@ def main(argv):
     if len(argv) < 3:
         fail("usage: state.py <state folder> append <table> [sync] | ask <question> [<arg>...] [-- ...]")
     folder, cmd = argv[1], argv[2]
-    if cmd in ("append", "rewrite") and len(argv) in (4, 5) and argv[3] in TABLES and argv[4:] in ([], ["sync"]):
-        durable = argv[4:] == ["sync"]
-        return append(folder, argv[3], durable) if cmd == "append" else rewrite(folder, argv[3], stdin(), durable)
+    if cmd == "append" and len(argv) in (4, 5) and argv[3] in TABLES and argv[4:] in ([], ["sync"]):
+        return append(folder, argv[3], argv[4:] == ["sync"])
+    if cmd == "rewrite" and len(argv) in (4, 5) and argv[3] in TABLES and argv[4:] in ([], ["sync"]):
+        return rewrite(folder, argv[3], stdin(), argv[4:] == ["sync"])
     if cmd == "keep" and len(argv) == 6 and argv[3] in TABLES and argv[4].isdigit() and argv[5].isdigit():
         return keep(folder, argv[3], int(argv[4]), int(argv[5]))
     if cmd == "check" and len(argv) == 4:
-        if argv[3] not in ("-", "cards", "retried"):
-            fail(f"check reads the card lines (cards, retried) alone: {argv[3]}")
         return check(folder, argv[3])
     if cmd == "sync" and len(argv) == 4:
         return syncfile(mine(argv[3]))

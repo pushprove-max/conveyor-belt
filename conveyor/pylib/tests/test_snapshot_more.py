@@ -162,6 +162,59 @@ class Owners(unittest.TestCase):
                       "--slurpfile", "refs", os.path.join(d, "refs"))
         self.assertEqual(enc([testfiles.caseowners(defs, refs, s) for s in names]), want)
 
+    def test_testtracked_includes_python_unit_modules(self):
+        # Bug caught (#3559): without explicit tests.patterns, Python and shell testtracked() only matched `.test.`
+        # paths or disagreed, leaving tracked Python unit modules untracked or disagreeing with doctor's Release-Tier
+        # count, while fixture/helper folders and runners must stay excluded.
+        factsmod, testsmod = importlib.import_module("pylib.snapshot.facts"), importlib.import_module("pylib.snapshot.tests")
+        with tempfile.TemporaryDirectory() as d:
+            main, st = os.path.join(d, "main"), os.path.join(d, "st")
+            os.makedirs(st)
+            pack = json.loads(json.dumps(snapfix.PACK))
+            pack["test"]["wholeCommands"], pack["test"]["cardSpine"] = ["tests/test_runner.py"], ["t/a.test.sh"]
+            snapfix.write(os.path.join(main, ".conveyor", "project.json"), json.dumps(pack))
+            for rel, body in (
+                ("t/a.test.sh", "t_a() { :; }\n"), ("conveyor/pylib/tests/snapfix.py", "X = 1\n"),
+                ("conveyor/pylib/tests/test_.py", "X = 1\n"), ("tests/test_runner.py", "pass\n"),
+                ("tests/fixtures/test_sample.py", "pass\n"), ("helpers/test_util.py", "pass\n"), ("Mocks/test_api.py", "pass\n"),
+                ("conveyor/pylib/tests/test_codexstream.py", "import unittest\nclass C(unittest.TestCase):\n    def test_a(self): pass\n"),
+                ("conveyor/pylib/tests/test_snapshot_helpers.py", "import unittest\nclass H(unittest.TestCase):\n    def test_h(self): pass\n"),
+                ("conveyor/pylib/tests/foreman/test_archive.py", "import unittest\nclass F(unittest.TestCase):\n    def test_b(self): pass\n"),
+                ("conveyor/pylib/foreman/tests/test_fm.py", "import unittest\nclass M(unittest.TestCase):\n    def test_c(self): pass\n"),
+            ):
+                snapfix.write(os.path.join(main, rel), body)
+            snapfix.gitdo(main, "init", "-q")
+            snapfix.gitdo(main, "add", "-A")
+            snapfix.gitdo(main, "commit", "-qm", "init")
+            snapfix.write(os.path.join(st, "suiteruns.jsonl"), json.dumps({
+                "time": "2026-11-09T00:00:00Z", "wall": 10, "how": "full",
+                "files": {"conveyor/pylib/tests/test_codexstream.py": {"result": "ok", "sec": 0.2, "cpu": 0.1}},
+            }) + "\n")
+            sh = {"fd": 14, "tam": 3, "tdx": 2, "tdl": 60}
+            f = factsmod.Facts(st, factsmod.parse(snapfix.snapargs(main, d, sh)))
+            want = ["conveyor/pylib/foreman/tests/test_fm.py", "conveyor/pylib/tests/foreman/test_archive.py",
+                    "conveyor/pylib/tests/test_codexstream.py", "conveyor/pylib/tests/test_snapshot_helpers.py", "t/a.test.sh"]
+            self.assertEqual(testfiles.testtracked(f), want)
+            part = testsmod.testspart(f, [], {}, "2026-11-03", {}, {})
+            rows = {r["file"]: r for r in part["files"]}
+            for p in want:
+                self.assertTrue(rows[p]["tracked"], f"{p} should be tracked")
+            for p in ("conveyor/pylib/tests/snapfix.py", "tests/test_runner.py", "tests/fixtures/test_sample.py",
+                      "helpers/test_util.py", "Mocks/test_api.py"):
+                self.assertNotIn(p, rows)
+            env = {**os.environ, "CONVEYOR_MAIN": main, "CONVEYOR_CARDS": os.path.join(d, "cards"), "XDG_CONFIG_HOME": os.path.join(d, "cfg")}
+            shcmd = '. "$1/conveyor.sh" state-dir >/dev/null && for l in records prompts issues suiterecord testfiles spine; do . "$1/lib/$l.sh"; done && testtracked && echo --- && releasedoctor \'["t/a.test.sh"]\''
+            out = subprocess.run(["bash", "-c", shcmd, "_", CONVEYOR], env=env, capture_output=True, text=True, check=True).stdout
+            tracked_sh, doc_sh = out.split("---\n", 1)
+            self.assertEqual(tracked_sh.splitlines(), want)
+            self.assertIn(f"Release Tier: {part['releaseTier']['files']} files,", doc_sh)
+            # Explicit tests.patterns still controls matching in both Python and shell when configured.
+            snapfix.write(os.path.join(main, ".conveyor", "project.json"), json.dumps({**pack, "tests": {"patterns": ["*.test.sh"]}}))
+            f2 = factsmod.Facts(st, factsmod.parse(snapfix.snapargs(main, d, sh)))
+            self.assertEqual(testfiles.testtracked(f2), ["t/a.test.sh"])
+            out2 = subprocess.run(["bash", "-c", shcmd, "_", CONVEYOR], env=env, capture_output=True, text=True, check=True).stdout
+            self.assertEqual(out2.split("---\n", 1)[0].splitlines(), ["t/a.test.sh"])
+
 
 class Dollars(unittest.TestCase):
     def test_step_dollars(self):
@@ -189,6 +242,9 @@ class Rates(unittest.TestCase):
         h = timerates.hstart(7200 * 1000) + 3600  # a local hour's start, whatever the zone
         tab = timerates.table([{"iv": [[h - 1200, h + 1800]], "e": h + 1800, "usd": 0.0001, "est": False, "k": "build", "o": "other"}], [], 0)
         self.assertAlmostEqual(tab[h]["usd"], 0.00006, places=12, msg=f"the part of a $0.0001 step that ran 30 of its 50 minutes in the hour: {tab}")
+        # Self-heals entry h23ea4b7899e8: origin spend splits across hours with usd, never charged whole to the end hour.
+        self.assertAlmostEqual(tab[h]["org"]["other"], 0.00006, places=12, msg=f"the origin share in the end hour: {tab}")
+        self.assertAlmostEqual(tab[h - 3600]["org"]["other"], 0.00004, places=12, msg=f"the origin share in the prior hour: {tab}")
 
     def test_grown_and_fit_steps_are_judge_dollars_as_jq(self):
         """Bug (#2942): a grown or fit step (a row's judge call: growcheck(), fitrec()) had no kind, so it was no step
@@ -467,8 +523,8 @@ class Record(unittest.TestCase):
     def test_shut_dep_held_and_pr_card_row(self):
         """#81 waits for #80, whose card the owner shut; p7 is pushed into the open landing pull request #12. Bugs
         caught: with #80 held (control hold 80), shutDeps said only `retry 80`, after which #80 stays held and #81
-        still waits; and p7's pushedCards entry carried its whole landed row (reviews, track, metrics, rollout), which
-        no reader of pushedCards reads, on every poll."""
+        still waits; and p7's pushedCards entry built a landed row and sent six fields no reader of pushedCards reads
+        (self-heals entry h7fa01c6a37e0) instead of a boolean open-PR marker."""
         runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you"),
                 snapfix.card("p7", 7, "landed", "2026-11-10T03:00:00Z", "2026-11-10T04:00:00Z", sha="abc",
                              log=[snapfix.ln("landed", "04:00:00"), snapfix.ln("pushed", "04:10:00", pr=12)])]
@@ -481,8 +537,8 @@ class Record(unittest.TestCase):
         for ctl, run in (({}, "conveyor.sh retry 80"), ({"held": [80]}, "conveyor.sh control release 80, then conveyor.sh retry 80,")):
             r = snapmain.out({**i, "control": ctl})
             self.assertEqual([x["reason"] for x in r["needsYou"]["shutDeps"]], [why.format(run)], ctl)
-        self.assertEqual([x.get("landed") for x in r["pushedCards"]],
-                         [{"card": "p7", "issue": 7, "title": "p7", "step": "landed", "time": "2026-11-10T04:00:00Z", "sha": "abc"}])
+        self.assertEqual([(x.get("card"), x.get("pr"), x.get("inPr"), "landed" in x) for x in r["pushedCards"]],
+                         [("p7", 12, True, False)])
 
     def test_shut_dep_direct_and_followup(self):
         """The Board can remove #80 from #81's Depends on line, but #82 waits for it through #79."""

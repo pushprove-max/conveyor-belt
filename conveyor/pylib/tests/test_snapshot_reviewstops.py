@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's reviewStops (snapcost.reviewstops()): why the last 50 cards that ended their reviews ended them, from
-the stop of each card's last review line, on review lines read from record lines by the snapshot's own reader
+the stop of each card's last review or loopend line, on lines read from record lines by the snapshot's own reader
 (rowsio.judgedline()); and its packReviews (parts.reviewset()). The whole record's is in test_snapshot_assemble.py (ReviewStops). Run by conveyor/unit/unit.sh
 when a module named below changes, or from the repository's root:
 python3 -S -m unittest conveyor/pylib/tests/test_snapshot_reviewstops.py."""

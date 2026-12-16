@@ -363,9 +363,10 @@ fullowed() { # <commit>
 }
 fullline() { jq -c --arg t "$(clock)" --arg i "$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" '{time: $t, id: $i} + .' <<<"$1" >> "$FULLTEST"; } # <the line, without its time and id>
 # The push of <commit> (push()), as {ok, reason}: ok once origin holds it; else, when this push stopped before it
-# started (no push line: a release run, the lock, the rules, or pushfirst() when the missing pushed lines could not be
-# written), the why of its last push record ($PUSHFULL, pushlast(), lib/push.sh), not an older push line's reason;
-# when a release run refused it (push() exit 3), that reason (RELNOPUSH); else the reason of the card's last push line.
+# started (no push line: a release run, the lock, the rules, or pushfirst() when the default branch fetch failed with
+# Land as pr or the missing pushed lines could not be written), the why of its last push record ($PUSHFULL, pushlast(),
+# lib/push.sh), not an older push line's reason; when a release run refused it (push() exit 3), that reason (RELNOPUSH);
+# else the reason of the card's last push line.
 fullpush() { # <commit> <card> <issue>
   local rc t w
   t=$(date -u +%FT%TZ)
@@ -794,10 +795,16 @@ relfixes() { # [record]
   # the read, which says so. `relfixes record` reads it each time.
   # A fix kept as not landed whose card has a landed line (the card records or the ended list, as relfixlist() reads
   # them) is read once more: its card left the belt as it landed, and only that read writes it landed.
-  if [ -z "$rec" ] && jq -e '.waitStopped != null and (.fixesRead | type) == "number"' <<<"$r" > /dev/null && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs); then
-    printf '%s\n%s' "$ce" "$cs" | jq -se --argjson r "$r" "$RELFIXJQ"'[onbelt[] | {issue: .[0].issue, card: .[0].card}] as $b | [.[] | select(.step == "landed")] as $l
-      | any($r.fixes[]?; . as $x | .state == "open" or (.state != "landed" and any($b[], $l[]; ($x.issue != null and .issue == $x.issue) or (.card | IN(($x.ids // [])[])))))' > /dev/null
-    [ $? != 1 ] || return 0
+  if [ -z "$rec" ]; then
+    case $(jq -r 'if .waitStopped != null and (.fixesRead | type) == "number" then if any(.fixes[]?; .state == "open") then "read" elif any(.fixes[]?; .state != "landed") then "check" else "done" end else "read" end' <<<"$r") in
+      done) return 0 ;;
+      check)
+        if cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs); then
+          printf '%s\n%s' "$ce" "$cs" | jq -se --argjson r "$r" "$RELFIXJQ"'[onbelt[] | {issue: .[0].issue, card: .[0].card}] as $b | [.[] | select(.step == "landed")] as $l
+            | any($r.fixes[]?; . as $x | .state != "landed" and any($b[], $l[]; ($x.issue != null and .issue == $x.issue) or (.card | IN(($x.ids // [])[]))))' > /dev/null
+          [ $? != 1 ] || return 0
+        fi ;;
+    esac
   fi
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1
   is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) && is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")") \

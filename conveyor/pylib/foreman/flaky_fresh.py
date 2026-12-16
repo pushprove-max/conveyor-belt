@@ -13,11 +13,11 @@ too. A record whose control record does not read, or holds no list of numbers, a
 shape, keep the line as it is."""
 import glob
 import json
-import os
 import re
 import sys
 
 from ..cardruns import isnum
+from ..snapshot.facts import writeatomic
 from . import common
 
 # The line; its held list as cut at any character (a whole list is one form of it), checked against the length below.
@@ -122,12 +122,7 @@ def main():
             continue
         t = fresh(old, now).rstrip("\n")
         if t != old.rstrip("\n"):
-            try:
-                with open(f + ".tmp", "w", encoding="utf-8") as fh:
-                    fh.write(t + "\n")
-                os.replace(f + ".tmp", f)
-            except OSError:
-                pass
+            writeatomic(f, t + "\n")
     return 0
 
 

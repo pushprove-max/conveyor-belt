@@ -86,9 +86,11 @@ def sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def kept(path, k, make, size, part, sig=None):
+def kept(path, k, make, size, part, sig=None, *, digest=sha, check=None):
     """The summary at path (key k) of a record of size bytes, brought up to its end, as its lines. part(a, b): the
     record's bytes a to b; make(bytes): the lines the form makes of whole lines; sig: the record's lineage, else None.
+    digest(bytes): the sum of the first bytes when sig is None (sha by default; linesum() passes crc). check(lines):
+    optional validation of the saved lines; when it returns False the summary is made anew from the start.
     An empty record makes no line and leaves the summary as it is."""
     if size == 0:
         return []
@@ -98,12 +100,14 @@ def kept(path, k, make, size, part, sig=None):
         h = head.removesuffix(b"\n").decode("utf-8", "replace").split(" ")
         if (head.endswith(b"\n") and len(h) == 3 and h[0].isdigit() and h[2] == k and int(h[0]) <= size
                 and (not body or body.endswith(b"\n"))
-                and h[1] == (sig if sig is not None else sha(part(0, int(h[0]))))):
-            n, lines = int(h[0]), body.decode("utf-8", "surrogateescape").split("\n")[:-1]
+                and h[1] == (sig if sig is not None else digest(part(0, int(h[0]))))):
+            saved = body.decode("utf-8", "surrogateescape").split("\n")[:-1]
+            if check is None or check(saved):
+                n, lines = int(h[0]), saved
     if n == size:
         return lines
     lines = lines + make(part(n, size))
-    _put(path, (f"{size} {sig if sig is not None else sha(part(0, size))} {k}\n" + "".join(x + "\n" for x in lines)).encode("utf-8", "surrogateescape"))
+    _put(path, (f"{size} {sig if sig is not None else digest(part(0, size))} {k}\n" + "".join(x + "\n" for x in lines)).encode("utf-8", "surrogateescape"))
     return lines
 
 
@@ -151,24 +155,14 @@ HEALTH = ("health", healthvals, views.__file__)
 TESTS = ("tests", testvals, testhist.__file__)
 
 
-def summed(text, key, size, cs, part):
-    """The bytes of the file the summary text has read (its offset) when it fits the file, else -1. cs is the copy's
-    lineage, or None with none: the summary's sum is then the crc of the file's first <offset> bytes."""
-    h = text.split("\n", 1)[0].split(" ", 2)
-    if len(h) != 3 or h[2] != key or not h[0].isdigit() or int(h[0]) > size:
-        return -1
-    o = int(h[0])
-    return o if h[1] == (cs if cs is not None else crc(part(0, o))) else -1
-
-
-def linesum(kept, lines, reader, lineage=None, link=None):
+def linesum(path, lines, reader, lineage=None, link=None):
     """What reader (HEALTH or TESTS) makes of each line of a records file, as a list of values, read from its summary
-    kept at <kept>.copy and brought up to the file's end. lines: the file's lines (no newline); with lineage
+    kept at <path>.copy and brought up to the file's end via kept(). lines: the file's lines (no newline); with lineage
     ((lineage, bytes), records.Copy.lineage) they are the copy's, whose bytes are read from link up to those bytes. An
     empty file gives none and leaves its summary as it is. Each value is read back from its JSON line, so a build from
     the summary and one from the whole file give the same values."""
-    name, fn, path = reader
-    kept += ".copy"
+    name, fn, modpath = reader
+    path += ".copy"
     if lineage is not None and link is not None:
         cs, size, data, src = lineage[0], lineage[1], None, link
     elif lineage is not None:
@@ -179,30 +173,18 @@ def linesum(kept, lines, reader, lineage=None, link=None):
     if size == 0:
         return []
     part = byterange(data, src)
-    key = codekey(name, path)
-    try:
-        with open(kept, encoding="utf-8", errors="surrogateescape") as fh:
-            text = fh.read()
-    except OSError:
-        text = ""
-    n = summed(text, key, size, cs, part)
-    got = [x for x in text.split("\n")[1:] if x] if n >= 0 else []
-    try:
-        was = [views.parse(x, f"line {i} of {kept}") for i, x in enumerate(got, 2)]
-    except views.Refused:
-        n, got, was = -1, [], []
-    if n == size:
-        return was
-    got += [views.enc(v) for v in fn(part(max(n, 0), size))]
-    tmp = f"{kept}.{os.getpid()}"
-    try:
-        with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as o:
-            o.write(f"{size} {cs if cs is not None else crc(part(0, size))} {key}\n" + "".join(x + "\n" for x in got))
-        os.replace(tmp, kept)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-    return was + [views.parse(x, f"line {i} of {kept}") for i, x in enumerate(got[len(was):], len(was) + 2)]
+    was = []
+
+    def ok(saved):
+        try:
+            was[:] = [views.parse(x, f"line {i} of {path}") for i, x in enumerate(saved, 2)]
+        except views.Refused:
+            was.clear()
+            return False
+        return True
+
+    got = kept(path, codekey(name, modpath), lambda b: [views.enc(v) for v in fn(b)], size, part, cs, digest=crc, check=ok)
+    return was + [views.parse(x, f"line {i} of {path}") for i, x in enumerate(got[len(was):], len(was) + 2)]
 
 
 def main(argv):

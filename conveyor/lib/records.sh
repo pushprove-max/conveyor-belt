@@ -302,10 +302,24 @@ outsideruled() { # <card> <issue>
   [ -z "$l" ] || printf '# Findings ruled OUTSIDE on the cards of this issue\n%s' "$l"
 }
 # Whether a judged review's fields (judged()) hold a ruling: a finding the judge declined or ruled OUTSIDE (judge.declined,
-# judge.outside, or judge.selfheals marked outside). card() keeps the tree the first such review read (ftree), so the judge of a later
-# review can tell lines a fix round changed after a ruling (it may take also one from before a later ruling: it then rules from the code).
+# judge.outside, or judge.selfheals marked outside). card() keeps the tree each ruled finding's citations were first ruled
+# on (ftree, via rulingtrees()), so the judge of a later review can tell lines a fix round changed after that ruling.
 judgeruled() { # <the review's fields>
   jq -e '.judge | objects | ((.declined // []) + (.outside // []) + [(.selfheals // [])[] | select(.outside == true)]) | length > 0' <<<"$1" >/dev/null 2>&1
+}
+# Appends `<file>\t<from>\t<to>\t<tree>` to <existing> for each file:line citation of the findings ruled in <review fields>
+# (judgeruled()), keeping the earliest tree for each (file, from, to) so a later ruling never replaces an earlier one.
+rulingtrees() { # <worktree> <the review's fields> <tree> [<existing>]
+  local p a b out=${4:-} add
+  add=$(jq -r '.judge | objects | ((.declined // []) + (.outside // []) + [(.selfheals // [])[] | select(.outside == true)])[] | .finding | strings' <<<"$2" 2>/dev/null) || { printf '%s' "$out"; return 0; }
+  [ -n "$add" ] || { printf '%s' "$out"; return 0; }
+  while IFS=$'\t' read -r p a b; do
+    [ -n "$p" ] && [[ $a =~ ^[0-9]+$ ]] || continue
+    a=$((10#$a)); [ "$a" -ge 1 ] || continue
+    [[ ${b:-} =~ ^[0-9]+$ ]] && b=$((10#$b)) && [ "$b" -ge "$a" ] || b=$a
+    out+=${out:+$'\n'}$p$'\t'$a$'\t'$b$'\t'$3
+  done < <(excite "$1" <(printf '%s\n' "$add"))
+  [ -z "$out" ] || awk -F '\t' '!seen[$1 FS $2 FS $3]++' <<<"$out"
 }
 # What a reader needs of each line of a records file of whole lines (READ, READ_OLD, or what recs or olds gave),
 # written to <to>: the output of <filter> for each line, in the file's order, from a running summary of the file kept
@@ -427,7 +441,7 @@ line() { # <card> <issue> <step> <result> [extra json]
          | if $ws == [] then . else .waits = $ws end end
      | if has("tail") then .tail |= '"($TAIL)"' else . end'
 }
-# A line's tail (a blocked line's output, the findings of a NO-GO review or of a GO with an OUTSIDE line): its last 60 lines, each whole, so no line loses what it says and identical lines stay
+# A line's tail (a blocked line's output, the findings of a NO-GO review or of a GO with an OUTSIDE, SELFHEALS or DECLINED line): its last 60 lines, each whole, so no line loses what it says and identical lines stay
 # identical (the Board folds them).
 TAIL='split("\n") | .[-60:] | join("\n")'
 # A build, fix or rebase line written with no price to read (no usage: its output held none, or the session's fields
@@ -540,10 +554,10 @@ recwhy() { local w; w=$(awk -v p="${2:-.}" 'NF { l = $0; if ($0 ~ p) m = $0 } EN
 # The dollars of steps at list price (dashboard_limit.py work, the Board's price table with the pack's prices over it):
 # steps [{step, model, usage, tokens, ...}] as a JSON array on stdin; null when one of them has no price, or the price
 # could not be read. spent() and replayusd() (lib/replay.sh) price with it. stepswork prints the pricer's whole answer,
-# {usd, state, unpriced, basis} (usd the priced steps' sum, unpriced how many have no price), or nothing when it failed. stepswork floor prices a step whose usage was read in part (unread: a try's usage unknown) at the usage it counted, as the pricer leaves such an estimate out: what a build's cap (usdleft()) takes as spent at least. Each try on another model it holds (alsoUsed: APIFOLD, BOTHTRIES) is a step of its own there, as the pricer prices it on an unread step (bug: floor dropped those tries, as the pricer reads alsoUsed only with unread set).
+# {usd, state, unpriced, basis} (usd the priced steps' sum, unpriced how many have no price), or nothing when it failed. stepswork floor prices a step whose usage was read in part (unread: a try's usage unknown) at the usage it counted, unrounded (exact: true), as the pricer leaves such an estimate out and otherwise rounds to 4 places: what a build's cap (usdleft()) takes as spent at least. Each try on another model it holds (alsoUsed: APIFOLD, BOTHTRIES) is a step of its own there, as the pricer prices it on an unread step (bug: floor dropped those tries, as the pricer reads alsoUsed only with unread set).
 stepswork() { # [floor]
   local pp; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
-  jq -c --argjson p "$pp" --arg f "${1:-}" '{steps: (if $f == "floor" then map(. as $s | del(.unread, .alsoUsed), (if (($s.unread | strings) // "") != "" then $s.alsoUsed | arrays | .[] | objects | select((.usage | type) == "object") | {step: $s.step, model, usage, stats, time: $s.time} else empty end)) else . end), live: null, prices: $p}' 2>/dev/null | python3 "$CODE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null
+  jq -c --argjson p "$pp" --arg f "${1:-}" '{steps: (if $f == "floor" then map(. as $s | del(.unread, .alsoUsed), (if (($s.unread | strings) // "") != "" then $s.alsoUsed | arrays | .[] | objects | select((.usage | type) == "object") | {step: $s.step, model, usage, stats, time: $s.time} else empty end)) else . end), live: null, prices: $p, exact: ($f == "floor")}' 2>/dev/null | python3 "$CODE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null
 }
 stepsusd() {
   local u; u=$(stepswork | jq -c 'if .state == "known" then .usd else null end' 2>/dev/null) || u=''
@@ -619,7 +633,7 @@ USDSTOPAT='stopped at the dollar limit'
 # rounded up to it), and the retry ran past the limit.
 usdleft() { # [dollars]
   local d=${1:-0} l
-  [[ $d =~ ^[0-9]+(\.[0-9]+)?$ ]] || d=0
+  [[ $d =~ ^[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] || d=0
   # shellcheck disable=SC2034 # USDLEFT is read by builder(), lib/session.sh
   USDLEFT=''
   [[ ${USDBASE:-} =~ ^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] \
@@ -715,28 +729,23 @@ recordstate() { # <main>
   else env -u CONVEYOR_CARDS CONVEYOR_MAIN="$1" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null; fi
 }
 # The all-projects daily dollar limit, the host file's dayUsd (whole dollars, 0 or none for off): daywhy() for the sum
-# of today's spend of each record of the host file (projects(), lib/machine.sh), its loop's <STATE>.day in the state
-# folder that record's own commands use (recordstate()). One
-# that is missing, empty, not a spend, more than 15 minutes old or written before today's local midnight (the clock
-# is CONVEYOR_NOW when set, as dayspent()'s) is read fresh with dayspent() in that record's state folder, priced with
-# its own pack; one that still cannot be read counts as 0, and with DAYNOTE set the loop's log names the record. It
-# fails when the records do not read (projects() says why). state() then says "paused by all-projects daily limit".
+# of today's spend of each record of the host file (hostrecords(), pylib/snapshot/healthin.py), its loop's <STATE>.day
+# in that record's state folder (this checkout's, or what `conveyor.sh state-dir` gives for another). One that is
+# missing, empty, not a spend, more than 15 minutes old or written before today's local midnight (the clock is
+# CONVEYOR_NOW when set, as dayspent()'s) is read fresh (this project's with dayspent(), another's with
+# healthin.otherspent(), priced with its own pack); one that still cannot be read counts as 0, and with DAYNOTE set
+# the loop's log names the record. It fails, saying why, when the records do not read. state() then says "paused by
+# all-projects daily limit". Shared with the snapshot's health (machinedaywhy(), pylib/snapshot/healthin.py).
 machinedaywhy() {
-  local d n l r m e st s sum=0
-  ! nohost && d=$(jq -er '.dayUsd | numbers | select(. > 0)' "$HOST" 2>/dev/null) || return 1
-  declare -F projects >/dev/null || . "$HERE/lib/machine.sh" || return 1
-  l=$(projects) || return 1
-  n=${CONVEYOR_NOW:-$(date +%s)}
-  while IFS=$'\t' read -r r m e; do
-    [ -n "$r" ] || continue
-    st=$(recordstate "$m") || st=''
-    s=$([ -n "$st" ] && e=$(p_stat "$st/cards.jsonl.day") && jq -sce --argjson t "${e#* }" --argjson n "$n" 'select(length == 1 and $n - $t <= 900
-      and ($t | strflocaltime("%F")) == ($n | strflocaltime("%F"))) | {usd: (.[0].usd | numbers | select(. >= 0))}' "$st/cards.jsonl.day" 2>/dev/null) \
-      || if [ -z "$st" ]; then false; elif [ "$st" = "${STATE%/*}" ]; then s=$(dayspent); else s=$(unset DAYSPENT DRYPICK; STATE=$st/cards.jsonl RETRIED=$st/retried.jsonl REPO=$r
-        READ=$STATE READ_OLD=$RETRIED; PACK=$m/.conveyor/project.json dayspent); fi || { s='{"usd":0}'; [ -z "${DAYNOTE:-}" ] || echo "conveyor: the all-projects daily dollar limit counts $r as \$0: its spend today could not be read" >&2; }
-    sum=$(jq -n --argjson a "$sum" --argjson s "$s" '$a + $s.usd')
-  done <<<"$l"
-  jq -enr --argjson d "$d" --argjson s "$sum" "$USDFMT"'$s | select(. * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend of every project, \(usd), is 90% or more of the $\($d) all-projects daily limit"'
+  ! nohost && grep -q '"dayUsd"' "$HOST" 2>/dev/null || return 1
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  local rc=0 s
+  PYTHONPATH="$CODE" DAYNOTE="${DAYNOTE:-}" \
+    python3 -S -c "$PYMOD" pylib.snapshot.healthin machinedaywhy "${STATE%/*}" "$MAIN" "$REPO" "$HOST" "${CONVEYOR_NOW:-}" "$BASH" || rc=$?
+  [ "$rc" -eq 3 ] || return "$rc"
+  s=$(dayspent) || s=-
+  PYTHONPATH="$CODE" DAYNOTE="${DAYNOTE:-}" \
+    python3 -S -c "$PYMOD" pylib.snapshot.healthin machinedaywhy "${STATE%/*}" "$MAIN" "$REPO" "$HOST" "${CONVEYOR_NOW:-}" "$BASH" "$s"
 }
 
 # The measurements (README.md). The newest weekly limit reading's percent, from the readings file
@@ -843,14 +852,15 @@ ASKSOWNER='the session changed nothing and asks the owner: ' NEEDSOWNER="the ses
 # holds it back (room(), ROOMF); with none of these it waits on nothing and is not named. A red main holds no pick
 # back: a card that waits for main's fix leaves its slot (mainwait()). The metrics add these up per card (waitWhy,
 # jq/metrics.jq).
-sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stands]
-  local load mem disk queued='' issues line='' w='' ovl room k full
+sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stands] [open issues json without far states]
+  local load mem disk queued='' issues line='' w='' ovl room k full nofar=${5:-}
   # queued: the issues a pick would take now, the control record's holds and rules applied (upnext's filter, on its
   # whole list); null when GitHub does not list them. Asked here, out of the loop's turn (run() starts this apart),
-  # one asking at a time. Before GitHub's limit resets (ghwait(), lib/ghlimit.sh) the issues kept last are read, as
-  # GitHub is not asked then.
+  # one asking at a time. When the turn already read the open issues with NOFAR=1 (nowclosed(), lib/control.sh), only
+  # farstates() runs here in the background, avoiding a second open-issues read. Before GitHub's limit resets
+  # (ghwait(), lib/ghlimit.sh) the kept issues (or that list) are read, as GitHub is not asked then.
   exec 6>>"$SAMPLES.lock" && flock -n 6 || return 0
-  issues=$({ p_newer "$ISSUES" "$SAMPLE" && cat "$ISSUES" || if ghwait > /dev/null; then cat "$ISSUES"; else openissues "$FIELDS"; fi; } 2>/dev/null) && line=$(upnext "$issues" '' all 2>/dev/null) \
+  issues=$({ if [ -n "$nofar" ]; then if ghwait > /dev/null; then printf '%s\n' "$nofar"; else farstates "$nofar"; fi; elif p_newer "$ISSUES" "$SAMPLE"; then cat "$ISSUES"; elif ghwait > /dev/null; then cat "$ISSUES"; else openissues "$FIELDS"; fi; } 2>/dev/null) && line=$(upnext "$issues" '' all 2>/dev/null) \
     && queued=$(jq -e 'map(select((.hold | not) and .rule == null and (.waits == [] or .forced) and (.before | not))) | length' <<<"$line" 2>/dev/null) || { queued=''; line=''; }
   if [ -n "$line" ] && { [ "$3" = running ] || [ "$3" = "paused by guard" ]; }; then
     ovl=$(for k in "${!OVL_SEEN[@]}"; do [[ ! $k =~ ^[0-9]+$ ]] || echo "$k"; done | jq -cs .) || ovl='[]'

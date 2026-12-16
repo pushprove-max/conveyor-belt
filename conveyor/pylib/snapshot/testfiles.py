@@ -15,6 +15,8 @@ WRAP = {"exec", "env", "command", "nohup", "time", "timeout", "then", "do", "els
         "python3"}
 DEF = re.compile(r"^(t_)?([A-Za-z0-9_]+)\(\)")
 REF = re.compile(r"[A-Za-z0-9_.-]+\.test\.[A-Za-z0-9]+")
+PYUNIT = re.compile(r"(^|/)test_[A-Za-z0-9_]+\.py\Z")
+SHAREDDIR = re.compile(r"(^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?|stubs?)/", re.IGNORECASE)
 
 
 def git(f, *args):
@@ -159,7 +161,10 @@ def testtracked(f, fs=None):
     if isinstance(pk, dict) and isinstance((pk.get("tests") or {}).get("patterns"), list):
         rn = testpaths(f, runnerfiles(f, fs))
         return sorted({p for p in fs if ".test." in p} | set(testpaths(f, fs, rn)), key=lambda s: s.encode("utf-8", "surrogateescape"))
-    return [p for p in fs if ".test." in p]
+    py = [p for p in fs if PYUNIT.search(p) and not SHAREDDIR.search(p)]
+    rn = set(runnerfiles(f, fs)) if py else set()
+    return sorted({p for p in fs if ".test." in p} | {p for p in py if p not in rn},
+                  key=lambda s: s.encode("utf-8", "surrogateescape"))
 
 
 def read(top, path):

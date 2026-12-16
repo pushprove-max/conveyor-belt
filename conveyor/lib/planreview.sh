@@ -436,7 +436,7 @@ PRVSTOP='. + {state: "stopped", pid: null, pstart: null, reason: "stopped by pla
   seats: (.seats | map(if .status == "running" then . + {status: "skipped", reason: "the round was stopped"} else . end))}'
 # The exit of a seat that plan stop ended as its CLI ran (prvseat()): a TERM's, as the stop sends one.
 PRVCUT=143
-# <id> <seat option...>: one review round, run to its end by this command: its packet frozen (prvfreeze()), its
+# <id> [--rev <planRev>] <seat option...>: one review round, run to its end by this command: its packet frozen (prvfreeze()), its
 # reviewers run in one read-only worktree of the packet's commit, each blind to the others (those on other CLIs at
 # once, then each Codex one alone), then the Judge
 # (prvjudge()); a seat whose CLI fails or whose answer is not of the form asked is failed. Prints the round's sum.
@@ -447,11 +447,15 @@ PRVCUT=143
 # itself keeps its own reason (bug: a seat that had timed out before the stop was saved as stopped by it).
 # A step that fails once the worktree is made (prvseated()) drops the worktree and marks the round failed.
 prvreview() {
-  local id=$1 seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]' prvstopped='' prvjv='' prvlive=() rc=0
+  local id=$1 rev='' seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]' prvstopped='' prvjv='' prvlive=() rc=0
   shift
+  if [ "${1-}" = --rev ]; then
+    [[ $# -ge 2 && $2 =~ ^(0|[1-9][0-9]{0,8})$ ]] || { plandie "plan review --rev takes a planRev, not ${2:-nothing}; nothing started"; return; }
+    rev=$2; shift 2
+  fi
   seats=$(prvseats "$@") || return
   trap prvterm TERM
-  n=$(planlocked "$id" prvfreeze "$id" "$seats") || return
+  n=$(planlocked "$id" planat "$id" "$rev" prvfreeze "$id" "$seats") || return
   d=$PLANS/$id/reviews/$n; s=$d/seats; wt=$CARDS/plans/$id.review$n
   sha=$(jq -r .key.commitSha "$d/round.json") || return 1
   if ! x=$(mkdir -p "$CARDS/plans" 2>&1 && git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null \

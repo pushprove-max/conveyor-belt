@@ -8,12 +8,14 @@
 # findings of an audit with different numbers are two findings, whatever their wording: rno), level, kind and id marks,
 # which a later review gives it another way, without the backticks an audit puts round a place, without the line numbers of its file:line places, which move when a line is added
 # above them, and without the stops that end it (key); the entries of <list> that a sighting $l ({card, issue, repo, finding,
-# effect, why, from}; $id, the id its entry would have) names (same): its own id, or on the self-heals list one no batch card
-# holds with the same finding of this repository (a listing of a card matches a live entry that card holds by its exact finding
+# effect, why, from}; $id, the id its entry would have; $hb, the batch ids healsids() gives the sighting's card) names
+# (same): its own id, or on the self-heals list one that the sighting's card does not itself hold (so a repeat review on
+# another card never adds a second unbatched row beside a held one, while the batch card's own review appends an unbatched
+# row that outlives healsbatchgone() when the batch card lands with the finding unfixed) with the same finding of this repository (a listing of a card matches a live entry that card holds by its exact finding
 # alone: two findings of one card that differ in their line numbers only are two findings; an entry another card saw is that
 # card's now; in the record of expired entries (same(true)) one card's finding may have moved, so its line numbers need not
 # match), and for a sort of the same issue, an entry of a sort alone; and what a sighting at time $t does to such an entry
-# (again): it is seen now, one more time (sightings, which the Board's Self-heals page shows as "seen N×"), loses a
+# (again): it is seen now (on the self-heals list, seen), one more time (sightings, which the Board's Self-heals page shows as "seen N×"), loses a
 # check's fixed-unchanged mark (lib/healscheck.sh: the finding came back after that check, so `heals fixed` and `heals
 # check keep` refuse the old mark; bug: they took it), and, as no batch card holds it, it is of the card that saw it (and, from a review, of its issue: heals
 # batch waits for that card to end), takes the area $l gives when it has none (an entry listed before the pack had its
@@ -33,12 +35,13 @@ HEALSKEYS="$HEALSONE"'def exk: one | sub("(?i)[.:;]* (- how|proof):.*$"; "");
   def key: sub("^R[0-9]+ "; "") | sub("^(\\[[^\\]]*\\] ?)+"; "") | gsub("`"; "")
     | gsub("(?<f>[A-Za-z0-9_./-]+):[0-9]+(-[0-9]+)?(?![0-9A-Za-z]):?"; "\(.f)") | sub("[.:;]+$"; "");
   def healskeys: exk | {exk: ., key: key, rno: rno};'
-HEALSSAME='def same($d): .k as $k | .e | type == "object" and (.id == $id or ($l.effect != "docs drift" and .batched == null and ($l.effect == null or $d or .card != $l.card or $k.exk == $lk.exk) and $k.key == $lk.key
+HEALSSAME='def heldby: .batched != null and ((.batched | tostring) as $x | ($x | IN(($hb // [])[] | tostring)) or (($l.issue | type) == "number" and $l.issue != 0 and ($l.issue | tostring) == $x) or (($l.card | type) == "string" and $l.card != "" and $l.card == $x));
+  def same($d): .k as $k | .e | type == "object" and (.id == $id or ($l.effect != "docs drift" and (heldby | not) and ($l.effect == null or $d or .card != $l.card or $k.exk == $lk.exk) and $k.key == $lk.key
     and ($k.rno == null or $lk.rno == null or $k.rno == $lk.rno)
     and (.repo // $l.repo) == $l.repo and ($l.from != "sort" or (.from == "sort" and .issue == $l.issue))));
   def same: same(false);
   def tier($x): if $x == 2 then .k.exk == $lk.exk elif $x == 1 then (.e.finding | lkey) == ($l.finding | lkey) else true end;
-  def again: .seen = $t | .sightings = (.sightings // 0) + 1 | (if .check.verdict? == "fixed-unchanged" then del(.check) else . end) | if .batched == null then .card = $l.card | (if .from == "review" then .issue = $l.issue else . end)
+  def again: (if $sd then .seen = $t else . end) | .sightings = (.sightings // 0) + 1 | (if .check.verdict? == "fixed-unchanged" then del(.check) else . end) | if .batched == null then .card = $l.card | (if .from == "review" then .issue = $l.issue else . end)
     | (if (.area // "") == "" and ($l.area // "") != "" then .area = $l.area else . end)
     | (if $l.effect then .effect = $l.effect | .why = $l.why | (if $l.heal then .heal = $l.heal else del(.heal) end) | (if .from == "sort" and $l.from != "sort" then . else .finding = $l.finding end) else . end) else . end;'
 # jq: a row of HEALSDROPPED that a listing takes back to the self-heals list keeps its dropped mark as expired, with the
@@ -57,15 +60,15 @@ HEALSBACK='def healswas: ["card", "issue", "area", "effect", "why", "heal", "fin
   def healsback: (.keptdrop != null) as $kd | (if $kd then .keptdrop else .expired end) as $m | ($m.was // null) as $w
     | .dropped = ($m | del(.was)) | (if $kd then del(.keptdrop) else del(.expired) end)
     | if $w == null then . else reduce healswas[] as $k (.; if $w | has($k) then .[$k] = $w[$k] else del(.[$k]) end) end;'
-# jq, on {f: <list's entries>, d: <HEALSDROPPED's>, fw, dw, rids}: the sightings of $ls ([{id, l}], each a sighting $l
-# with the id $id its entry would have, HEALSSAME) at time $t, in order, each on the entries as the ones before it left
+# jq, on {f: <list's entries>, d: <HEALSDROPPED's>, fw, dw, rids}: the sightings of $ls ([{id, l, b?}], each a sighting $l
+# with the id $id its entry would have and optional batch ids $hb from healsids(), HEALSSAME) at time $t, in order, each on the entries as the ones before it left
 # them (healsagain() says what one does; $all: no listing, $sd: the list is the self-heals list). A sighting names the
 # first entry of the nearest tier that has one: 2, its finding text as the sighting has it (its Proof and How aside, its
 # line numbers kept: exk), 1, the same but for the level marks, backticks and the colon after a place (lkey), 0, the
 # same but for the line numbers too (key). fw and dw say which list changed; rids gets the id each sighting names, or "".
 HEALSMANY="$HEALSKEYS$HEALSBACK"'def kept: {e: ., k: (if type == "object" then .finding | healskeys else null end)};
   .f |= map(kept) | .d |= map(kept)
-  | reduce $ls[] as {id: $id, l: $l} (.; ($l.finding | healskeys) as $lk | '"$HEALSSAME"'
+  | reduce $ls[] as {id: $id, l: $l, b: $hb} (.; ($l.finding | healskeys) as $lk | '"$HEALSSAME"'
   .f as $fs | .d as $ds
   | (first(range(2; -1; -1) as $x | (first($fs[] | select(same(false) and tier($x)) | .e.id) // null) as $rid
       | (if $sd and ($all or $rid == null) then first($ds[] | select(same(true) and tier($x)) | .e.id) // null else null end) as $drid
@@ -105,9 +108,10 @@ healsmany() { # <list> <time> <restore: 1 | 0> <sightings: JSON>
 # that is no listing leaves an expired entry in the record, with its seen set to the sighting (the record shows the
 # finding came back), whether or not a live entry of the list is named too: its finding is filed another way. Prints the
 # id of the entry. Returns 3 when no entry is named, and fails when a file cannot be written.
-healsagain() { # <list> <id | ""> <the sighting: JSON> <time> <restore: 1 | 0>
-  local s rid
-  s=$(jq -cn --arg id "$2" --argjson l "$3" '[{id: $id, l: $l}]') && rid=$(healsmany "$1" "$4" "$5" "$s") || return 1
+healsagain() { # <list> <id | ""> <the sighting: JSON> <time> <restore: 1 | 0> [<batch ids: JSON>]
+  local s rid b=${6:-}
+  [ -n "$b" ] || b=$(healsids "$(jq -r 'if (.card | type) == "string" then .card else "" end' <<<"$3")" "$(jq -r 'if (.issue | type) == "number" then .issue else 0 end' <<<"$3")") || return 1
+  s=$(jq -cn --arg id "$2" --argjson l "$3" --argjson b "$b" '[{id: $id, l: $l, b: $b}]') && rid=$(healsmany "$1" "$4" "$5" "$s") || return 1
   [ -n "$rid" ] || return 3
   printf '%s\n' "$rid"
 }
@@ -117,12 +121,13 @@ healsagain() { # <list> <id | ""> <the sighting: JSON> <time> <restore: 1 | 0>
 # such a finding is filed as a follow-up or fixed in the card, so it is not listed a second time. judged() (lib/review.sh)
 # and healsapply() (lib/heals.sh) call it, as such a finding goes to no list. Fails when the list cannot be written.
 healsseen() { # <card> <issue> <finding>...
-  local ls t
+  local ls t b
   [[ $2 =~ ^[0-9]+$ && $1 == *[![:space:]]* ]] || return 2
   [ -s "$SELFHEALS" ] || [ -s "$HEALSDROPPED" ] || return 0
   [ $# -gt 2 ] || return 0
   t=$(clock) || return 1
-  ls=$(jq -cn --arg c "$1" --argjson n "$2" --arg repo "$REPO" '[$ARGS.positional[] | {id: "", l: {card: $c, issue: $n, repo: $repo, finding: ., effect: null, from: null}}]' --args "${@:3}") || return 1
+  b=$(healsids "$1" "$2") || return 1
+  ls=$(jq -cn --arg c "$1" --argjson n "$2" --arg repo "$REPO" --argjson b "$b" '[$ARGS.positional[] | {id: "", l: {card: $c, issue: $n, repo: $repo, finding: ., effect: null, from: null}, b: $b}]' --args "${@:3}") || return 1
   ( flock 9 || exit 1
     healsmany "$SELFHEALS" "$t" 0 "$ls" >/dev/null ) 9>>"$SELFHEALS.lock"
 }

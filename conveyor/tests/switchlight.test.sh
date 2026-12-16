@@ -167,21 +167,34 @@ t_cardmoved() {
   ! grep -qxF "has C code" <<<"$out" || fail "c-5, loaded on $B, has commit C's slicemark() from the checkout: $out"
 }
 
+# swland <worktree> <commit message>: lands <worktree>'s staged change onto $D through Conveyor's landing path
+# (locked land, lib/claim.sh), with $D as main and its own state folder ($D/conveyor/state).
+swland() {
+  [ -f "$D/.conveyor/project.json" ] || { mkdir -p "$D/.conveyor" && cp "$R/.conveyor/project.json" "$D/.conveyor/project.json"; } || return 1
+  ( R=$D; serveeng "$D/conveyor" "locked land c-land 0 '$1' '$2' '{}'" )
+}
+
 # Bug it catches: switchcode() read the new code's form of step files (STEPFILES) from the checkout, not from the
 # shared copy of the commit it loads (codecache()). Here commit C, which raises STEPFILES to 2, lands in the checkout
-# after switchcode() has seen it on $B (in noengine()): a card on $A must still take $B, whose copy reads form 1.
+# through Conveyor's landing path after switchcode() has seen it on $B (paused after noengine()): a card on $A must
+# still take $B, whose copy reads form 1.
 # Bug it catches too: a loop start's sweep (codesweep()) removed the shared copies of $A and $B, past the 20 newest
 # here, while switchcode() read them (here just after it gets $B's), so the load failed: the sweep must keep both
 # while a card reads them, and remove them at the next sweep.
 t_switchsteps() {
-  local out c i
+  local out c i wt=$T/$CASE/wtc lp
   setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
   for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
+  git -C "$D" worktree add -q --detach "$wt" "$B" && sed 's/^STEPFILES=1$/STEPFILES=2/' "$wt/conveyor/lib/card.sh" > "$T/$CASE/card.sh" \
+    && mv "$T/$CASE/card.sh" "$wt/conveyor/lib/card.sh" && git -C "$wt" add conveyor/lib/card.sh || fail "commit C's worktree was not made"
+  ( ev_wait swc && swland "$wt" C > "$T/$CASE/land.out" 2>&1; echo $? > "$T/$CASE/land.rc"; ev_signal swcdone ) & lp=$!
   out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule=""; sayself "$B" "$D/conveyor" || exit 9
     eval "$(declare -f noengine | sed "1s/^noengine /realnoengine /")"; eval "$(declare -f codecache | sed "1s/^codecache /realcache /")"
-    noengine() { local r=0; realnoengine "$@" || r=$?; sed -i "s/^STEPFILES=1$/STEPFILES=2/" "$D/conveyor/lib/card.sh" && git -C "$D" commit -qam C || exit 9; return "$r"; }
+    noengine() { local r=0; realnoengine "$@" || r=$?; ev_signal swc && ev_wait swcdone || exit 9; return "$r"; }
     codecache() { realcache "$@" || return 1; [ "$1" != "$B" ] || ( codesweep ); }
     began c-5 5 build && echo "on $RAN"; codesweep; ls "$ST/codecache" | grep -c "^new" | sed "s/^/kept /"; ls "$ST/codecache" | grep -vc "^new" | sed "s/^/others /"' 2>&1)
+  [ -e "$T/$CASE/land.rc" ] || kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
+  [ "$(cat "$T/$CASE/land.rc" 2>/dev/null)" = 0 ] || fail "commit C did not land onto $D: $(cat "$T/$CASE/land.out" 2>&1) $out"
   grep -qxF "conveyor: card c-5: Conveyor took commit $B; the card goes on with the new code from its build step, and no passed step runs again" <<<"$out" \
     && grep -qxF "on $B" <<<"$out" || fail "c-5 on $A did not take $B once commit C raised STEPFILES in the checkout and a sweep ran during the load: $out"
   grep -qxF "kept 20" <<<"$out" && grep -qxF "others 0" <<<"$out" || fail "the sweep after c-5's switch did not keep the 20 newest copies alone: $out"
@@ -189,30 +202,46 @@ t_switchsteps() {
 
 # Bug it catches: switchcode() loaded the shell code of the commit it took ($B2) from the shared copy (codecache()) but
 # read the engine's other files from the checkout (RULES, CODE: rules/card-core.md, card-settings.json, schema/), so
-# commit C, landed after switchcode() saw the checkout on $B2 (in noengine()) and before cardrules() ran, gave the card
-# $B2's code with C's core rule and settings.
+# commit C, landed through Conveyor's landing path after switchcode() saw the checkout on $B2 (paused after noengine())
+# and before cardrules() ran, gave the card $B2's code with C's core rule and settings.
 # Bug it catches too: a check after the rules were made that the checkout was still on $B2's files passed when a revert
-# of C landed after cardrules() and cardsettings() read C's files (here just after cardsettings()), so the card still
+# of C landed after cardrules() and cardsettings() read C's files (paused after cardsettings()), so the card still
 # took them.
 # Bug it catches too: once on $B2, the card read the engine's schemas from the checkout (CODE), so commit D, landed
 # after the switch, changed the judge schema its reviews read (schema/judge.schema.json, lib/judgerun.sh).
 # $B2 has a rule and a setting of its own, so the card must show $B2's, not C's, D's or $A's.
 t_switchmoved() {
-  local out B2
+  local out B2 wtc=$T/$CASE/wtc wtr=$T/$CASE/wtr wtd=$T/$CASE/wtd lp
   setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
-  swmark() { # <commit name>: commits a core rule and a card setting of its own in the checkout
-    echo "- The rule of commit $1." >> "$D/conveyor/rules/card-core.md" && jq ".env.MARK = \"$1\"" "$D/conveyor/card-settings.json" > "$T/$CASE/cs.json" \
-      && mv "$T/$CASE/cs.json" "$D/conveyor/card-settings.json" && git -C "$D" commit -qam "$1"
+  swmark() { # <worktree> <commit name>: stages a core rule and a card setting of its own in <worktree>
+    echo "- The rule of commit $2." >> "$1/conveyor/rules/card-core.md" && jq ".env.MARK = \"$2\"" "$1/conveyor/card-settings.json" > "$T/$CASE/cs.json" \
+      && mv "$T/$CASE/cs.json" "$1/conveyor/card-settings.json" && git -C "$1" add conveyor/rules/card-core.md conveyor/card-settings.json
   }
-  swmark B2 && B2=$(git -C "$D" rev-parse HEAD) || fail "commit B2 was not made"
+  swmark "$D" B2 && git -C "$D" commit -qm B2 && B2=$(git -C "$D" rev-parse HEAD) || fail "commit B2 was not made"
+  git -C "$D" worktree add -q --detach "$wtc" "$B2" && swmark "$wtc" C || fail "commit C's worktree was not made"
+  ( rc=1
+    if ev_wait swc && swland "$wtc" C > "$T/$CASE/land.out" 2>&1; then
+      echo 0 > "$T/$CASE/land1.rc"; ev_signal swcdone
+      if ev_wait swrev && git -C "$D" worktree add -q --detach "$wtr" main \
+        && git -C "$wtr" checkout "$B2" -- conveyor/rules/card-core.md conveyor/card-settings.json \
+        && swland "$wtr" "Revert C" >> "$T/$CASE/land.out" 2>&1; then
+        rc=0
+      fi
+      echo "$rc" > "$T/$CASE/land.rc"; ev_signal swrevdone
+    else
+      echo 1 > "$T/$CASE/land1.rc"; echo 1 > "$T/$CASE/land.rc"; ev_signal swcdone
+    fi ) & lp=$!
   out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule="" rules="the rules of A"; sayself "$B2" "$D/conveyor" || exit 9
     eval "$(declare -f noengine | sed "1s/^noengine /realnoengine /")"; eval "$(declare -f cardsettings | sed "1s/^cardsettings /realsettings /")"
-    noengine() { local r=0; realnoengine "$@" || r=$?; swmark C || exit 9; return "$r"; }
-    cardsettings() { realsettings "$@" && git -C "$D" revert --no-edit HEAD >/dev/null || exit 9; }
+    noengine() { local r=0; realnoengine "$@" || r=$?; ev_signal swc && ev_wait swcdone && [ "$(cat "$T/$CASE/land1.rc" 2>/dev/null)" = 0 ] || exit 9; return "$r"; }
+    cardsettings() { realsettings "$@" && ev_signal swrev && ev_wait swrevdone || exit 9; }
     began c-5 5 build && echo "on $RAN"; case $rules in *"rule of commit C"*) echo "rules of C" ;; *"rule of commit B2"*) echo "rules of B2" ;; *) printf "rules: %s\n" "$rules" ;; esac
     jq -r ".env.MARK // \"none\" | \"settings of \(.)\"" "$CARDS/c-5.settings"
-    jq ".[\"x-mark\"] = \"D\"" "$D/conveyor/schema/judge.schema.json" > "$T/$CASE/js.json" && mv "$T/$CASE/js.json" "$D/conveyor/schema/judge.schema.json" && git -C "$D" commit -qam D || exit 9
+    git -C "$D" worktree add -q --detach "'"$wtd"'" main && jq ".[\"x-mark\"] = \"D\"" "'"$wtd"'/conveyor/schema/judge.schema.json" > "$T/$CASE/js.json" \
+      && mv "$T/$CASE/js.json" "'"$wtd"'/conveyor/schema/judge.schema.json" && git -C "'"$wtd"'" add conveyor/schema/judge.schema.json && swland "'"$wtd"'" D >/dev/null || exit 9
     jq -r "\"judge schema of \(.[\"x-mark\"] // \"B2\")\"" "$CODE/schema/judge.schema.json"' 2>&1)
+  [ -e "$T/$CASE/land.rc" ] || kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
+  [ "$(cat "$T/$CASE/land.rc" 2>/dev/null)" = 0 ] || fail "commit C or its revert did not land onto $D: $(cat "$T/$CASE/land.out" 2>&1) $out"
   grep -qxF "conveyor: card c-5: Conveyor took commit $B2; the card goes on with the new code from its build step, and no passed step runs again" <<<"$out" \
     && grep -qxF "on $B2" <<<"$out" || fail "c-5 on $A did not take $B2 once commit C landed in the checkout and was reverted during the switch: $out"
   grep -qxF "rules of B2" <<<"$out" || fail "c-5 did not get $B2's core rule once commit C landed in the checkout and was reverted while its rules were made: $out"

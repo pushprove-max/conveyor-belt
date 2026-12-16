@@ -40,10 +40,11 @@
   const CARDS_DOC ='https://github.com/pushprove-max/conveyor-belt/blob/main/docs/cards.md#harm-or-self-heals';
   // What the owner did here, through every redraw: the search, sort, kind chip, the row shown in the detail panel, the
   // rows checked, the entries moved or dropped here (gone: hidden until a snapshot no longer lists them), the last
-  // answer of the host (note) and whether the dropped entries are open. tile: the tile pressed (seen, leaving or harm),
-  // else null. pill: the area card's kind pill pressed ({ id, repo, area, kind }), else null; it sets kind too.
-  // sheet: the batch sheet open, else null.
-  const S = { q: '', sort: 'leaves', kind: 'all', tile: null, pill: null, sel: null, checked: new Set(), gone: new Set(), note: '', dropOpen: false, aboutOpen: false, busy: false, ctx: null, m: null, at: null, el: null, sheet: null };
+  // answer of the host (note), whether the dropped entries are open and their revealed page limit (dropLimit, reset when
+  // collapsed or when Show picks another project, dropScope). tile: the tile pressed (seen, leaving or harm), else null.
+  // pill: the area card's kind pill pressed ({ id, repo, area, kind }), else null; it sets kind too. sheet: the batch sheet open, else null.
+  const S = { q: '', sort: 'leaves', kind: 'all', tile: null, pill: null, sel: null, checked: new Set(), gone: new Set(), note: '', dropOpen: false, dropLimit: null, dropScope: null, aboutOpen: false, busy: false, ctx: null, m: null, at: null, el: null, sheet: null };
+  const scopeOf = (ctx) => ctx.only() || '';
   const list = (v) => (Array.isArray(v) ? v : []);
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
@@ -106,7 +107,6 @@
       level: levelOf(e), title: titleOf(e, lead), place: placeOf(text(e)), also: lead.more, seen: num(e.sightings) || 0, time: Date.parse(e.time) || 0 };
   }
   const listsOf = (d) => list(d && d.heals).filter((x) => x && typeof x === 'object');
-  const liveOf = (d) => listsOf(d).flatMap((x) => list(x.entries).filter((e) => e && !S.gone.has(keyOf(e))));
   function model(d, now) {
     const lists = listsOf(d);
     return { lists, now, many: new Set(lists.map((x) => x.repo)).size > 1,
@@ -294,8 +294,9 @@
       harm: [harmsOf(m).length, 'seen in real logs'], unchanged: [m.es.filter((r) => TILES.unchanged(r, m)).length, 'the check says fixed; read these'] };
     Array.from(S.parts.tiles.children).forEach((t) => { const [n, sub] = said[t.dataset.tile]; S.ctx.setText(t.children[1], String(n)); S.ctx.setText(t.children[2], sub); });
   }
-  // Press a tile (or none): the rows show what it counts. A tile ends a pressed kind pill (and its kind), as a pill
-  // ends a pressed tile: one of them filters at a time, so each shows all it counts.
+  // Press a tile (or none): filter the rows to what it counts, still narrowed by any active search (and, for non-harm
+  // tiles, any kind chip). A tile clears a pressed kind pill (and its kind), as a pill clears a pressed tile, so the
+  // two do not stack.
   function pickTile(k) {
     S.tile = k;
     if (S.pill) { S.pill = null; S.kind = 'all'; }
@@ -366,8 +367,8 @@
     ctx.setText(foot, n >= READY ? '✓ Ready to batch' : `${READY - n} more to batch`);
     ctx.toggle(review, 'btn-primary', n >= READY);
   }
-  // Press a kind pill (or none): its kind is the kind chip's too; with none, every kind shows again. A pill ends a
-  // pressed tile, so the entries shown are all the entries the pill counts.
+  // Press a kind pill (or none): its kind is the kind chip's too; with none, every kind shows again. A pill clears a
+  // pressed tile so the two do not stack; shown() still applies any active search.
   function pickPill(p) {
     S.pill = p;
     if (p) S.tile = null;
@@ -570,24 +571,57 @@
     out.push(acts, h('p', 'sh-hint', `${r.kind === 'harm' ? 'Queue its harm card' : 'Move up to harm'} when it shows up in real logs or records. It then gets its own follow-up card at once.`));
     return out;
   }
-  // The footer's parts by their key (the Dropped button, the list it opens), each kept: the list's rows are kept by
-  // their entry (patch), a row that came put in and one that left taken out. The rows' count is the line above them
-  // (ctx.more, #2986): nothing counts them under the last row.
+  // The footer's parts by their key (the Dropped button, the list it opens, and its pagination bar when the dropped list
+  // has more than one page), each kept: the rendered rows are kept by goneKey (patch), a row that came put in and one
+  // that left taken out, while m.dropped stays whole for harmsOf() and the toggle's total count. The active rows' count
+  // is the line above them (ctx.more, #2986): nothing counts them under the last row.
   function drawFoot(m) {
     const ctx = S.ctx, gone = m.dropped, any = gone.length;
-    const keys = (any ? ['dropped'] : []).concat(any && S.dropOpen ? ['list'] : []);
-    ctx.list(S.parts.foot, keys, (k) => k, (k) => (k === 'dropped' ? droppedBtn() : h('ul', 'sh-dropped')), (node, k) => {
-      // It counts every entry the list it opens holds: expired, dropped by the owner or moved up to harm (each says which).
+    if (!any) S.dropLimit = null;
+    const page = any && S.dropOpen ? cards.droppedPage(gone, S.dropLimit) : null;
+    const paged = !!page && page.total > cards.DROPPED_PAGE;
+    const keys = (any ? ['dropped'] : []).concat(page ? ['list'] : []).concat(paged ? ['more'] : []);
+    ctx.list(S.parts.foot, keys, (k) => k, (k) => (k === 'dropped' ? droppedBtn() : k === 'list' ? h('ul', 'sh-dropped') : droppedMoreEl()), (node, k) => {
+      // It counts every entry the list holds (not only the rendered page): expired, dropped by the owner, fixed or moved up to harm.
       if (k === 'dropped') { ctx.setText(node, `Dropped entries (${gone.length}) ›`); ctx.setAttr(node, 'aria-expanded', String(S.dropOpen)); }
+      if (k === 'more') fillDroppedMore(node, page);
     });
-    const list = S.parts.foot.querySelector(':scope > .sh-dropped');
-    if (list) patch(list, Array.from(droppedEl(gone).childNodes));
+    const ul = S.parts.foot.querySelector(':scope > .sh-dropped');
+    if (ul && page) patch(ul, page.items.map(goneEl));
   }
   function droppedBtn() {
     const b = h('button', 'btn btn-quiet sh-dropped-link');
     b.type = 'button'; b.dataset.focus = 'dropped';
-    b.addEventListener('click', () => { S.dropOpen = !S.dropOpen; drawEntries(); });
+    b.addEventListener('click', () => {
+      S.dropOpen = !S.dropOpen;
+      if (!S.dropOpen) S.dropLimit = null;
+      drawFoot(S.m);
+      if (S.dropOpen) {
+        const ul = S.parts.foot.querySelector(':scope > .sh-dropped');
+        if (ul) S.ctx.textParts(ul);
+      }
+    });
     return b;
+  }
+  function droppedMoreEl() {
+    const box = h('div', 'sh-dropped-more'), count = h('span', 'sh-dropped-count'), b = h('button', 'btn btn-quiet sh-dropped-more-btn');
+    b.type = 'button'; b.dataset.act = 'dropped-more'; b.dataset.focus = 'dropped-more';
+    b.addEventListener('click', () => {
+      const had = document.activeElement === b;
+      S.dropLimit = (S.dropLimit || cards.DROPPED_PAGE) + cards.DROPPED_PAGE;
+      drawFoot(S.m);
+      const ul = S.parts.foot.querySelector(':scope > .sh-dropped');
+      if (ul) S.ctx.textParts(ul);
+      if (had && b.hidden) { count.tabIndex = -1; S.ctx.focusQuiet(count); }
+    });
+    box.append(count, b);
+    return box;
+  }
+  function fillDroppedMore(box, page) {
+    const ctx = S.ctx, [count, b] = box.children, done = page.remaining <= 0;
+    ctx.setText(count, done ? `Showing all ${page.total}` : `Showing ${page.shown} of ${page.total}`);
+    if (b.hidden !== done) b.hidden = done;
+    if (!done) ctx.setText(b, `Show ${page.next} more`);
   }
   // A dropped entry, in the Dropped entries and in the harm tile's rows: its title, where and why it left, and its notes.
   function goneEl(e) {
@@ -603,14 +637,9 @@
     const st = e.dropped.why === 'harm' && typeof e.dropped.state === 'string' ? e.dropped.state : null, bad = st === 'blocked' || st === 'no record', stuck = bad && e.again !== false;
     if (st) why.append(' ', S.ctx.chip(st, bad ? 'bad' : 'quiet'));
     meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`), why, S.ctx.since(e.dropped.time, ' ago'));
-    if (stuck) { const b = h('button', 'btn', 'Queue again'); b.type = 'button'; b.dataset.act = 'harm-again'; b.disabled = S.busy; meta.append(' ', S.ctx.twice(b, 'spend', 'Click again to queue its card', () => send([{ e, key: goneKey(e) }], 'again'))); }
+    if (stuck) { const b = h('button', 'btn', 'Queue again'); b.type = 'button'; b.dataset.act = 'harm-again'; b.dataset.key = 'harm-again'; b.disabled = S.busy; meta.append(' ', S.ctx.twice(b, 'spend', 'Click again to queue its card', () => send([{ e, key: goneKey(e) }], 'again'))); }
     li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...chk.gone(e, meta), ...fix.gone(e, meta), ...notesOf(e));
     return li;
-  }
-  function droppedEl(gone) {
-    const ul = h('ul', 'sh-dropped');
-    gone.slice().sort((a, b2) => String(b2.dropped.time).localeCompare(String(a.dropped.time))).forEach((e) => ul.append(goneEl(e)));
-    return ul;
   }
   // POST /control heals <harm | drop | fixed> <ids> (fixed: the Last check's Drop as fixed, parts/heals-check.js), a project at a time, at most healsMax (parts/heals-audit.js) ids a
   // request, one after another; the first refusal stops the rest. An entry the host took is gone from the page at once.
@@ -644,9 +673,12 @@
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   const openSheet = (list, repo, area, keys) => sheet.open(list, repo, area, keys);
-  let sheet = null, audit = null, chk = null, fix = null, help = null, docs = null;
+  let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null;
   function render(el, d, ctx) {
     S.ctx = ctx; S.el = el; S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
+    const scope = scopeOf(ctx);
+    if (S.dropScope !== null && S.dropScope !== scope) S.dropLimit = null;
+    S.dropScope = scope;
     // An entry moved or dropped here is hidden until a snapshot no longer lists it; then it may come back as listed again.
     const live = new Set(listsOf(d).flatMap((x) => list(x.entries).filter(Boolean).map(keyOf)));
     S.gone.forEach((k) => { if (!live.has(k)) S.gone.delete(k); });
@@ -745,16 +777,17 @@
   // The count and the attention of the tab, read at each feed event: counted again only for another part's data or
   // another set of entries moved or dropped here (S.gone, which is small). Kept for each data object: the panel's count
   // reads the copy cut to the project Show picks (shownData, parts/app-tabs.js) and the tab's mark the whole part, so
-  // one must not put out the other's.
+  // one must not put out the other's. Before heals is loaded on a cut snapshot, reads healsSummary (parts/heals-cards.js).
   const countFor = new WeakMap();
   function healsCount(d) {
-    const gone = Array.from(S.gone).join('\n'), was = d && typeof d === 'object' ? countFor.get(d) : null;
+    if (!d || typeof d !== 'object') return 0;
+    const gone = Array.from(S.gone).join('\n'), was = countFor.get(d);
     if (was && was.gone === gone) return was.n;
-    const n = liveOf(d).length;
-    if (d && typeof d === 'object') countFor.set(d, { gone, n });
+    const n = cards.activeCount(d, S.gone, window.DASH_APP.healsSummaryCount);
+    countFor.set(d, { gone, n });
     return n;
   }
-  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
+  window.DASH_APP.part('heals-page', () => (cards = window.DASH_APP.use('heals-cards'), sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
     docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk }), {
     id: 'selfheals',
     title: 'Self-heals',
@@ -769,8 +802,10 @@
     attention: healsCount,
     isEmpty: (d) => !listsOf(d).some((x) => list(x.entries).length || list(x.docs && x.docs.entries).length || list(x.dropped).length),
     empty(el, ctx, d) {
-      // An open sheet ends with the list: a later entry must not open it again.
+      // An open sheet or pressed pill ends with the list: a later entry or switch back must not bring either back.
       S.ctx = ctx; sheet.end();
+      if (S.pill) { S.pill = null; S.kind = 'all'; }
+      S.dropLimit = null; S.dropScope = scopeOf(ctx);
       // The page's note stays in view: the filing of the last entries (its answer, or the list read again) says here.
       const note = h('p', 'sh-note');
       noteTo(note);

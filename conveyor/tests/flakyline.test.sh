@@ -46,3 +46,79 @@ t_flakybundleleft() {
     && [ "$(jq -c --arg c "$c" '[.filed[] | select(.case == $c)]' "$ST/flaky.json")" = '[]' ] \
     || fail "a refused comment left the line an earlier ask wrote on #9, or the case on it (rc $RC): $(jq -r .body "$STUB/filed"; cat "$ST/flaky.json" "$T/$CASE/run.out")"
 }
+
+# Bug it catches (self-heals h25795a1c5319): redclosed() called flaky() -> flakyfile() while locked() still held the
+# card records lock ($STATE), blocking every other card from writing records during GitHub issue creation. Both real
+# callers (greenclose and rednochange) must release $STATE's lock before flakyfile() calls gh.
+t_redflakylock() {
+  setup '[]'
+  local c='a.test.sh: one' t sha w1 w2
+  printf -v t '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  sha=$(git -C "$R" rev-parse HEAD)
+  w1="$T/$CASE/w1" w2="$T/$CASE/w2"
+  git -C "$R" worktree add -q --detach "$w2" HEAD || fail "worktree could not be made"
+  echo 'if flock -n "$STATE" true 2>/dev/null; then echo free >> "$STUB/lock-during-gh"; else echo held >> "$STUB/lock-during-gh"; fi' > "$STUB/create-cmd" # stub: probes $STATE lock during gh issue create
+  # Caller 1: greenclose() (lib/card.sh)
+  jq -cn --arg c "$c" --arg t "$t" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}], filed: []}' > "$ST/flaky.json" \
+    && jq -cn --arg s "$sha" --arg c "$c" '{reds: [{sha: $s, card: "c1", cases: [{case: $c, file: "a.test.sh"}]}]}' > "$ST/mainred.json" \
+    && echo "Main is no longer red for a.test.sh: one: it passes on main at ${sha:0:12}, so the card closes as already done." > "$w1.unfixed" \
+    || fail "the greenclose fixture could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'export STATE
+    REDSHA="'"$sha"'" REDRAN=$(redcases c1) REDPASS='\''["'"$c"'"]'\''
+    clean() { :; }
+    greenclose c1 0 "'"$w1"'"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/lock-during-gh" 2>/dev/null)" = free ] \
+    || fail "greenclose() held \$STATE lock while flakyfile() called gh (rc $RC): $(cat "$STUB/lock-during-gh" 2>&1; cat "$T/$CASE/run.out")"
+  # Caller 2: rednochange() (lib/redfix.sh)
+  rm -f "$STUB/lock-during-gh" "$STUB/filed"
+  jq -cn --arg c "$c" --arg t "$t" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}], filed: []}' > "$ST/flaky.json" \
+    && jq -cn --arg s "$sha" --arg c "$c" '{reds: [{sha: $s, card: "c2", cases: [{case: $c, file: "a.test.sh"}]}]}' > "$ST/mainred.json" \
+    || fail "the rednochange fixture could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'export STATE
+    redproof() { REDSHA="'"$sha"'" REDRAN=$(redcases c2) REDPASS='\''["'"$c"'"]'\''
+      echo "Main is no longer red for a.test.sh: one: it passes on main at '"${sha:0:12}"', so the card closes as already done." > "$2.unfixed"; return 3; }
+    clean() { :; }
+    rednochange c2 0 "'"$w2"'" "no change" "words"'
+  git -C "$R" worktree remove -f "$w2" 2>/dev/null || :
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/lock-during-gh" 2>/dev/null)" = free ] \
+    || fail "rednochange() held \$STATE lock while flakyfile() called gh (rc $RC): $(cat "$STUB/lock-during-gh" 2>&1; cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (self-heals h92cb1c1a0381): redclosed() logged two write errors when flaky() could not write $FLAKY,
+# and wrongly logged "the flaky-test record could not be written" when flakyput() saved the entries and only gh failed.
+t_redflakyerr() {
+  setup '[]'
+  local c='a.test.sh: one' t sha w out
+  printf -v t '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  sha=$(git -C "$R" rev-parse HEAD)
+  w="$T/$CASE/w"
+  # Case 1: flaky() cannot lock/write $FLAKY -> exactly one write-error line on stderr.
+  rm -rf "$ST/flaky.json.lock" && mkdir -p "$ST/flaky.json.lock" \
+    && jq -cn --arg s "$sha" --arg c "$c" '{reds: [{sha: $s, card: "c1", cases: [{case: $c, file: "a.test.sh"}]}]}' > "$ST/mainred.json" \
+    && echo "Main is no longer red for a.test.sh: one, so the card closes as already done." > "$w.unfixed" \
+    || fail "the unwritable flaky fixture could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'REDSHA="'"$sha"'" REDRAN=$(redcases c1) REDPASS='\''["'"$c"'"]'\''
+    clean() { :; }
+    greenclose c1 0 "'"$w"'"'
+  rmdir "$ST/flaky.json.lock" 2>/dev/null || :
+  out=$(grep 'flaky-test record' "$T/$CASE/run.out" || :)
+  [ "$RC" = 0 ] && [ "$(printf '%s\n' "$out" | grep -c .)" = 1 ] \
+    && [[ $out == *"conveyor: card c1: the flaky-test record could not be written: $c"* ]] \
+    || fail "write failure did not log exactly one card write-error line (rc $RC): $out"
+  # Case 2: flakyput() saves entries, then gh issue create fails -> entries saved, no "could not be written" line.
+  echo 'echo "HTTP 500: Internal Server Error" >&2; exit 1' > "$STUB/create-cmd" # stub: gh refuses issue creation after entries are saved
+  jq -cn --arg c "$c" --arg t "$t" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}], filed: []}' > "$ST/flaky.json" \
+    && jq -cn --arg s "$sha" --arg c "$c" '{reds: [{sha: $s, card: "c2", cases: [{case: $c, file: "a.test.sh"}]}]}' > "$ST/mainred.json" \
+    || fail "the gh-fail fixture could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'REDSHA="'"$sha"'" REDRAN=$(redcases c2) REDPASS='\''["'"$c"'"]'\''
+    clean() { :; }
+    greenclose c2 0 "'"$w"'"'
+  [ "$RC" = 0 ] && [ "$(jq -r '[.entries[] | select(.source == "c2")] | length' "$ST/flaky.json")" = 1 ] \
+    && ! grep -q 'could not be written' "$T/$CASE/run.out" \
+    && grep -q 'flaky' "$T/$CASE/run.out" \
+    || fail "gh filing failure misreported a write error or dropped saved entries (rc $RC): $(cat "$T/$CASE/run.out"; cat "$ST/flaky.json")"
+}

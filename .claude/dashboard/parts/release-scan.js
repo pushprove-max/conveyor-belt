@@ -112,8 +112,33 @@
   // (sentRev()). The one rule: a mark holds while its answer has not come (wait: any record drawn may have been read
   // before the write), and then until a record of the rev the answer names (after) or a later one, which is the store's
   // even where it disagrees (another tab took the write back since). Each request ends the wait (send()). An answer
-  // that names no rev (the record could not show the write, or the answer was lost) leaves the guess: a record of
-  // another rev than the one drawn when the mark was sent (rev), or one that agrees, drops it.
+  // that names no rev (the record could not show the write, or the answer was lost) inherits the rev of any non-undone
+  // predecessor mark plus the writes since it, waiting while one is still out; with no predecessor rev either, a record
+  // of a newer rev than when the mark was sent drops it (or one that agrees, on records without rev).
+  function afterOf(m) {
+    if (Number.isFinite(m.after)) return m.after;
+    let p = m.prev, bump = 0;
+    while (p) {
+      if (!p.undone) {
+        bump += 1;
+        if (Number.isFinite(p.after)) return p.after + bump;
+      }
+      p = p.prev;
+    }
+    return null;
+  }
+  function pending(m) {
+    if (m.wait) return true;
+    if (Number.isFinite(m.after)) return false;
+    for (let p = m.prev; p; p = p.prev) if (!p.undone && p.wait) return true;
+    return false;
+  }
+  function settled(was, pw, e) {
+    const after = afterOf(was);
+    if (Number.isFinite(after)) return Number.isFinite(pw.rev) && pw.rev >= after;
+    if (Number.isFinite(was.rev) && Number.isFinite(pw.rev)) return pw.rev > was.rev;
+    return was.rev !== pw.rev || was.gone === e.gone;
+  }
   function split(pw, marks, key) {
     const all = new Map(), why = (x) => (typeof x.why === 'string' ? line(x.why) : '');
     list(pw.items).forEach((x) => { const p = itemParts(x), k = p && key(x); if (p && !all.has(k)) all.set(k, { p, gone: false, why: '' }); });
@@ -121,8 +146,7 @@
     const out = { shown: [], gone: [] };
     all.forEach((e, k) => {
       const was = marks.get(k);
-      if (was && !was.wait && (Number.isFinite(was.after) ? Number.isFinite(pw.rev) && pw.rev >= was.after
-        : was.rev !== pw.rev || was.gone === e.gone)) marks.delete(k);
+      if (was && !pending(was) && settled(was, pw, e)) marks.delete(k);
       const m = marks.get(k), gone = m ? m.gone : e.gone;
       if (gone) out.gone.push({ p: e.p, why: m ? m.why : e.why }); else out.shown.push(e.p);
     });
@@ -173,17 +197,24 @@
     S.open.delete(k);
     const m = { gone: true, why, rev: w.pw.rev, wait: true }, undo = mark(k, m);
     send(w.ctx, w.repo, 'release-scan-dismiss', [x.id, x.file, String(x.line), '--why', why, ...drawn(w.pw)],
-      () => { undo(); S.open.set(k, why); },
+      () => { if (undo()) S.open.set(k, why); },
       answered(m, `Dismissed ${what(w.p)}: the next diff scan leaves it out while that line stays as it is.`));
     w.ctx.redraw();
   }
   // The scan the page drew, as Dismiss and Keep send it: its commit and its tag (a warning's line is read at one of them).
   const drawn = (pw) => ['--sha', String(pw.sha), '--base', String(pw.baseTag)];
-  // Warning k marked m; gives the undo, which puts its mark before back.
+  // Warning k marked m; gives the undo, which restores the latest non-undone predecessor only while m is still active.
   function mark(k, m) {
-    const had = S.mark.has(k), was = S.mark.get(k);
+    m.prev = S.mark.get(k) || null;
     S.mark.set(k, m);
-    return () => { if (had) S.mark.set(k, was); else S.mark.delete(k); };
+    return () => {
+      m.undone = true;
+      if (S.mark.get(k) !== m) return false;
+      let p = m.prev;
+      while (p && p.undone) p = p.prev;
+      if (p) S.mark.set(k, p); else S.mark.delete(k);
+      return true;
+    };
   }
   // The rev of the run's record that release-scan dismiss or keep wrote, from its answer (commands/release-scan.sh), or
   // null when it names none (it could not write the record).

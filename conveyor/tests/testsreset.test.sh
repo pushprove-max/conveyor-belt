@@ -289,8 +289,9 @@ t_testsresetapplyrefuse() {
   git -C "$R" revert --no-edit HEAD > /dev/null || fail "the plan commit could not be reverted"
   resetrefused "the plan committed on main is not the plan reviewed" --plan "$(jq -r .committedId "$ST/testsreset.json")"
   # Bug it catches: apply looked only at test files, so it took a replay of a main whose code under test changed since.
-  # Main edits p.sh, the existing code file that k.test.sh reads (no test file, no doc), after the replay and leaves the
-  # plan and every test file as they were; the replay ran k.test.sh on the old p.sh, so its count may no longer hold.
+  # Main edits p.sh (a non-test, non-doc file that k.test.sh reads) after resetreplayfile() records the old HEAD and
+  # leaves the plan and every test file as they were; that replay record belongs to the old p.sh, so its count may no
+  # longer hold.
   RESETMSG='change code' resetfiles 'p.sh=echo changed'
   resetrefused "p.sh changed on main after the replay: run tests reset replay first, or give --no-replay" --plan "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
   resetreplayfile "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"

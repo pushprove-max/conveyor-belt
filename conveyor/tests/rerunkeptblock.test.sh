@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: which changed JS files codesame() (lib/testlines.sh, for rerunsince()) reads as no change of code.
+# Engine cases: lib/testlines.sh codesame() and linesmove() for rerunsince().
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -25,4 +25,27 @@ t_rerunkeptblock() {
   LASTPASS='' cachelistrun 'printf "%s\n" a.js b.js c.js | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
   [ "$(paste -sd ' ' - < "$T/$CASE/run.out")" = "a.js" ] \
     || fail "codesame of a.js (a closed block comment's words changed), b.js (the code after such a comment changed) and c.js (unclosed comment) did not print a.js alone: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a comment-only first fix replaces uncovered line 3 (`// a`) and covered line 4 (`x(); // b`) with
+# `x(); // ab` and a blank line (`@@ -3,2 +3,2 @@`). Mapping equal-count hunks 1-to-1 moved coverage to blank line 4
+# and left `x();` at line 3 uncovered, so a second fix changing line 3 to `z(); // ab` kept a stale pass for v.test.sh.
+t_rerunkeptlinesmove() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 t1 b
+  echo v > "$R/v.test.sh"; echo q > "$R/q.test.sh"; printf '%s\n' 1 2 '// a' 'x(); // b' 5 > "$R/s.js"
+  cachelistsetup v.test.sh q.test.sh s.js
+  b=$(git -C "$R" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
+    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
+    && printf '%s\n' 1 2 'x(); // ab' '' 5 > "$w/s.js" && git -C "$w" add -A || fail "the first fix could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
+    cachelistrun 'printf "v.test.sh\ts.js\t%s\t4\t4\t%s\n" '"$b $t1"' > "$TESTLINES" || exit 1
+      rerunsince "$wt" one "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tq.test.sh' ] \
+    || fail "after a comment-only first fix moving x(); from line 4 to line 3 (rerunsince \$wt one HEAD tree), the list did not keep v.test.sh and q.test.sh (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
+  printf '%s\n' 1 2 'z(); // ab' '' 5 > "$w/s.js" && git -C "$w" add -A || fail "the second fix could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
+    cachelistrun 'rerunsince "$wt" two "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
+    || fail "after a second fix changing moved code line 3 to z(); // ab (rerunsince \$wt two HEAD tree), the list kept a stale pass for v.test.sh (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }

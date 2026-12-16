@@ -149,12 +149,13 @@ pfdraftcheck() {
   printf '%s\n' "${out:0:4000}"
   return 3
 }
-# `plan preflight <id>`: pfready() on a copy of the batch frozen in a temporary folder, removed at the end, then the
-# read of the repository gh files in (pfghrepo()), as a filing makes both before its journal.
+# `plan preflight <id> [--rev <planRev>]`: pfready() on a copy of the batch frozen in a temporary folder, removed at the
+# end, then the read of the repository gh files in (pfghrepo()), as a filing makes both before its journal. With a rev,
+# runs only while the plan is at that planRev, checked under the plan's lock (planat()).
 pfpreflight() {
-  local t rc=0
+  local t rc=0 rev=${2:-}
   t=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-preflight.XXXXXX") || return 1
-  { planlocked "$1" pfready "$1" "$t" && pfghrepo "plan preflight" > /dev/null; } || rc=$?
+  { planlocked "$1" planat "$1" "$rev" pfready "$1" "$t" && pfghrepo "plan preflight" > /dev/null; } || rc=$?
   chmod -R u+w "$t"; rm -rf "$t"
   [ "$rc" = 0 ] && echo "conveyor: plan $1 passes each check of its filing; nothing filed"
   return "$rc"

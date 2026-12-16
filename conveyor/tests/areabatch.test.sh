@@ -6,6 +6,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # utcat()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pick.sh" # pickfn()
 
 # Bug it catches: a bundle of one area must hold at most 10 cases, in the order fullfix() is given them. A grouping
@@ -28,7 +29,7 @@ t_fullfixbatch() {
 t_flakybundle() {
   setup '[]'
   local c='b.test.sh: two' e
-  printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  e=$(utcat "$((EPOCHSECONDS - 60))")
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [{case: "a.test.sh: one", issue: 9, area: "other"}]}' > "$ST/flaky.json" && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
     && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n## Done when\n- The case fails no more.\n\n## Notes\nSee the logs.", labels: []}' > "$STUB/filed" \
@@ -53,7 +54,7 @@ t_flakybundle() {
 t_flakybundleold() {
   setup '[]'
   local c='b.test.sh: two' e
-  printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  e=$(utcat "$((EPOCHSECONDS - 60))")
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [{case: "a.test.sh: one", issue: 9}, {case: "d.test.sh: four", issue: 12, area: "other"}, {case: "c.test.sh", issue: 7, time: $t}]}' > "$ST/flaky.json" \
     && echo OPEN > "$STUB/state.9" && echo CLOSED > "$STUB/state.12" && echo OPEN > "$STUB/state.7" \
@@ -77,7 +78,7 @@ t_flakybundleold() {
 t_flakybundleedit() {
   setup '[]'
   local c='b.test.sh: two' e
-  printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  e=$(utcat "$((EPOCHSECONDS - 60))")
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [{case: "a.test.sh: one", issue: 9, area: "other"}]}' > "$ST/flaky.json" && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
     && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n## Done when\n- The case fails no more.", labels: []}' > "$STUB/filed" \
@@ -132,7 +133,7 @@ t_flakyprunebundleline() {
 t_flakybundlehash() {
   setup '[]'
   local c='b.test.sh: two' e
-  printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  e=$(utcat "$((EPOCHSECONDS - 60))")
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [{case: "a.test.sh: one", issue: 9, area: "other"}]}' > "$ST/flaky.json" && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
     && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n# Done when\n- The case fails no more.\n~~~\n## Example\n~~~\n\n## Notes\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.", labels: []}' > "$STUB/filed" \
@@ -149,7 +150,7 @@ t_flakybundlehash() {
 t_flakybundlecomment() {
   setup '[]'
   local c='b.test.sh: two' e
-  printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  e=$(utcat "$((EPOCHSECONDS - 60))")
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [{case: "a.test.sh: one", issue: 9, area: "other"}]}' > "$ST/flaky.json" && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
     && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n## Done when\n- The case fails no more.", labels: []}' > "$STUB/filed" \
@@ -167,7 +168,7 @@ t_flakybundlecomment() {
 t_flakybundlefull() {
   setup '[]'
   local c='k.test.sh: eleven' e
-  printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  e=$(utcat "$((EPOCHSECONDS - 60))")
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [range(1; 11) | {case: "f\(.).test.sh: one", issue: 9, area: "other"}]}' > "$ST/flaky.json" && echo OPEN > "$STUB/state.9" \
     || fail "the fixture could not be written"

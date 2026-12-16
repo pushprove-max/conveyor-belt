@@ -618,7 +618,7 @@ mergeone() { # <who> [<n> [<zone>]]
   # A read or merge GitHub's limit refused says first when the limit resets, in <zone>, the Board's (`conveyor.sh pr
   # merge --time`), as the owner can do nothing until then (ghresetsay(), lib/ghlimit.sh).
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
-    || { ! ghlimited "$out" || ! w=$(ghresetsay "${3:-}") || out="$w: $out"
+    || { ! ghlimited "$out" || ! w=$(ghresetsay "${3:-}" rest) || out="$w: $out"
       echo "conveyor: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
   # With <n> (the Board's and the pane's Merge name the pull request their confirm showed), only that one is merged:
   # one opened after the confirm was drawn is not, nor is another one's merge said as done.
@@ -1000,21 +1000,44 @@ batchdue() {
 # (pushfixowed()): the landings the block held wait for it (issue 1683). With no push owed and none running, the landed
 # cards whose commits reached the remote's default branch with no push that worked get their pushed lines
 # (pushfillnow(): issue 3153).
+# Whether any landed card with a commit in the live card records lacks a pushed line (fast local check so pushturn()
+# never fetches origin when every landed card already has its pushed line).
+pushunpushed() {
+  stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step == "pushed") | .card) as $have
+    | any(.[]; .step == "landed" and (.sha | type) == "string" and .sha != "" and (.card | IN($have[]) | not))' > /dev/null 2>&1
+}
+# Fetches origin's default branch and fills missing pushed lines (pushfillnow()) when a landed card has none, at most
+# once per IDLE seconds (fillat, cleared whenever a push starts so the turn right after a failed push always checks).
+# Returns 0 when it fetched and checked (so a held owed push can re-check owed()), 1 when skipped.
+pushfillturn() {
+  pushunpushed || return 1
+  if [ -z "${fillat:-}" ] || [ $((SECONDS - fillat)) -ge "${IDLE:-60}" ]; then
+    fillat=$SECONDS
+    ( prfetch > /dev/null 2>&1 || :; pushfillnow ) > /dev/null 2>&1 || :
+    return 0
+  fi
+  ( pushfillnow ) > /dev/null 2>&1 || :
+  return 1
+}
 pushturn() {
   local why=''
   if [ -z "$pusher" ] && [ -z "$nopack" ] && owed=$(owed 2>/dev/null); then
     batchheld=''
     if [ -n "$new" ]; then why='the loop restarts on new code first, and the new loop starts the push'
-    elif pushbatch && ! batchdue && ! pushfixowed; then why="$PUSHBATCHWAIT"; batchheld=$owed
+    elif pushbatch && ! batchdue && ! pushfixowed; then
+      if pushfillturn && ! owed=$(owed 2>/dev/null); then :; else why="$PUSHBATCHWAIT"; batchheld=$owed; fi
     elif [ "$owed" = "$tried" ] && [ $((SECONDS - triedat)) -lt "$PUSH_RETRY" ]; then
-      if [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
+      if pushfillturn && ! owed=$(owed 2>/dev/null); then :
+      elif [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
       else why="its last push failed; the next try waits for the pack's pushRetry time"; fi
     else
-      tried=$owed; triedat=$SECONDS; triedwhy=''; read -r c n _ <<<"$owed"
-      if checkheld; then why="its last push failed its check on main's commit; no push starts until main moves"; else rm -f "$PUSHLOOP"; push "$c" "$n" & pusher=$!; fi
+      tried=$owed; triedat=$SECONDS; triedwhy=''; fillat=''; read -r c n _ <<<"$owed"
+      if checkheld; then
+        if pushfillturn && ! owed=$(owed 2>/dev/null); then :; else why="its last push failed its check on main's commit; no push starts until main moves"; fi
+      else rm -f "$PUSHLOOP"; push "$c" "$n" & pusher=$!; fi
     fi
   elif [ -z "$pusher" ] && [ -z "$nopack" ]; then
-    ( pushfillnow ) > /dev/null 2>&1 || : # a subshell: record() ends its process when a line cannot be written
+    pushfillturn || :
   fi
   pushheld "$why"
 }

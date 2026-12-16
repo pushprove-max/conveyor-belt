@@ -11,8 +11,9 @@
 - Tests come in two tiers. The Card Spine (`test.cardSpine` in `.conveyor/project.json`) runs in each card's Test
   step, unless the rule Skip the Test step is on; every other test file is the Release Tier, which a release runs
   whole. A feature card that changes no core path adds no new test by default. A change to a core path (a
-  `pipelineFiles` path, or a path whose area rule says it keeps core state, as `.conveyor/rules/records-state.md`
-  does) needs a check that runs the changed code through its real caller. A change with no code a caller can run
+  `pipelineFiles` path, or a path whose area rule file has the line `Core: yes` in its first 10 lines, as
+  `.conveyor/rules/records-state.md` does) needs a check that runs the changed code through its real caller. A change
+  with no code a caller can run
   (test files alone, test files and pages that no test reads, or comments alone in product files) needs no such
   check. A bug fix outside the core adds one focused case to the Release-Tier file that owns the behaviour, not a
   Spine file and not a new file.

@@ -139,10 +139,11 @@ fi
 # the main checkout's card records (cards.jsonl in the folder that this hook's own install's conveyor.sh state-dir
 # names for that checkout -- a project on the plugin has no engine of its own -- where conveyor.sh's
 # land writes one `landed` line per commit). Reviewed: the card landed on a GO, or under the 3-review rule with every leftover finding
-# filed (leftover true, and followups names the issues: on a filed line of the card after its landed line, as
-# conveyor.sh files them once the card has landed; or, on records written before that order, on the landed line
-# itself). A filed line before the landed line was withdrawn when that landing did not land, so it counts for none. A
-# landed line with leftovers and no filed issue, a line that is not a whole record, and a commit with no card record
+# filed (leftover true, and followups names the filed follow-ups, issues or follow-up card ids, on a filed line of the
+# card after its landed line, as conveyor.sh files them once the card has landed; or, on records written before that
+# order, on the landed line itself). A filed line before the landed line was withdrawn when that landing did not land,
+# so it counts for none. A landed line with leftovers and no filed follow-up, a line that is not a whole record, and a
+# commit with no card record
 # give no line, so that commit stays unreviewed. No conveyor.sh beside this hook's install, no state folder from it, or no
 # records file (a machine Conveyor does not run on): no line.
 # pre-push's parts_note reads this through --conveyor-reviewed, so the two cannot disagree.

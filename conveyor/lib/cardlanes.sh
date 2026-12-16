@@ -101,14 +101,16 @@ lanekey() { # <control record>
 # open, and it starts a card only with the belt empty (pickcap()): a card with no GitHub issue has nothing there to
 # change the same file as, and an issue the check did not judge is refused (pickjudged(), lib/pick.sh). Bugs: a cap
 # lowered from 2 to 1 during the check, Card 1 still free, held the pick for a turn (self-heals entry h16b88619d610),
-# also when no free lane of the check's plan was open.
+# also when no free lane of the check's plan was open, or when dropping the lanes past the new cap left every kept lane
+# open so lanekey() returned null (self-heals entry hb27951f5e6a5).
 lanesame() { # <seen> <control record>
   local k
   k=$(lanekey "$2") || return 1
   [ "$1" = "$k" ] && return 0
-  jq -en --argjson a "$1" --argjson b "$k" --argjson d "$CAP0" '($a.cap // $d) as $ca | ($b.cap // $d) as $cb
-    | def used($x): [range($cb) as $i | $x.lanes[$i] // []];
-    $a != null and $b != null and $cb < $ca and $a.lend == $b.lend and used($a) == used($b)' > /dev/null 2>&1
+  jq -en --argjson a "$1" --argjson b "$2" --argjson d "$CAP0" '($a.cap // $d) as $ca | ($b.cap // $d) as $cb
+    | def used($x): [range($cb) as $i | ($x.lanes // [])[$i] // []];
+    $a != null and ($b | type) == "object" and ($ca | type) == "number" and ($cb | type) == "number"
+      and $cb >= 1 and $cb < $ca and $a.lend == ($b.laneLend == true) and used($a) == used($b)' > /dev/null 2>&1
 }
 # lanequeue <control record> <held> <open issues json> <retried or "">: the plan from the kinds of the cards queued
 # now, on its first line, then the issues of upnext() in order as "<issue> <kind>" lines, which pick() reads again for

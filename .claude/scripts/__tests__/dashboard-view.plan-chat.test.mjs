@@ -171,6 +171,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
     await settle(); await settle();
     const post = w.planPosts.at(-1);
     assert.equal(post.url, `api/plans/${plan.id}/step`);
+    assert.equal(post.body.rev, plan.planRev);
     assert.match(post.body.message, message);
     d.options = Array.from(ids, (id) => ({ id, name: id, visualHtml: `<b onclick="bad()">${label}</b><script>bad()</script>` }));
     d.comparison = [['Flow', ...Array.from(ids, (id) => label + id)]];
@@ -427,6 +428,7 @@ test('Send choices sends the choices the plan saved as one planner turn, and no 
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/step`]);
+  assert.equal(w.planPosts[0].body.rev, one.planRev);
   assert.match(w.planPosts[0].body.message, /D-02 \(Layout\): Option B, changed: keep two tabs/);
 });
 
@@ -440,6 +442,69 @@ test('a running plan opened while another plan\'s run is followed has its own lo
   $(w, `#plan-resume-${older.id}`).click(); await settle(); await settle();
   advance(w, 5000); await settle(); await settle();  // the page's own 2 s list read, while a plan runs
   assert.ok(w.logAsks.includes(`api/plans/${older.id}/log?repo=sample&cursor=0`), w.logAsks.join('\n'));
+});
+
+// Bug it catches: starting plan B while following running plan A left A in dr.ran without clearing it, so reopening
+// plan A while both ran skipped reading A's log again.
+test('reopening a running plan after Start plan replaced its log follows it again', async () => {
+  const planA = { ...PLAN, id: '0123456789ab', state: 'running', run: 2 };
+  const planB = { ...PLAN, id: 'fedcba987654', state: 'running', run: 1, created: '2026-12-08T06:00:00Z' };
+  let plans = [planA];
+  const w = await page([planA]);
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(plans) });
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt && url === 'api/plans') {
+      w.planPosts.push({ url, body: JSON.parse(opt.body) });
+      plans = [planB, planA];
+      return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${planB.id}","run":1,"runId":"${planB.id}.1"}`) });
+    }
+    return baseFetch(url, opt);
+  };
+  assert.deepEqual(w.logAsks, [`api/plans/${planA.id}/log?repo=sample&cursor=0`], 'plan A is followed first');
+  $(w, '#plan-back').click();
+  const brief = $(w, '#plan-brief');
+  brief.value = 'Start plan B'; brief.dispatchEvent(new w.Event('input', { bubbles: true }));
+  // Start plan B even though planA is running in the list (simulating start -> follow(B)).
+  plans = [planA];
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(plans.map((p) => (p.id === planA.id ? { ...p, live: undefined } : p))) });
+  $(w, '#plan-start').click();
+  await settle(); await settle(); await settle();
+  assert.ok(w.logAsks.includes(`api/plans/${planB.id}/log?repo=sample&cursor=0`), `plan B log followed: ${w.logAsks.join(', ')}`);
+  const before = w.logAsks.filter((u) => u.includes(planA.id)).length;
+  // Reopen running plan A while both A and B are running.
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${planA.id}`).click();
+  await settle(); await settle();
+  const after = w.logAsks.filter((u) => u.includes(planA.id)).length;
+  assert.ok(after > before, `plan A log was not followed again after Start plan replaced it: ${w.logAsks.join(', ')}`);
+});
+
+// Bug it catches: one failed /log request called stop() and kept dr.ran[id] set, permanently stopping the stream for
+// that run instead of retrying on LOG_MS and recovering on the next read.
+test('one failed log read retries and recovers instead of stopping the stream', async () => {
+  const running = { ...PLAN, state: 'running', run: 2 };
+  const w = await page([]);
+  let logCalls = 0;
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (!opt && /^api\/plans\/[0-9a-f]{12}\/log\?/.test(url)) {
+      logCalls += 1;
+      if (logCalls === 1) return Promise.resolve({ ok: false, status: 502, json: () => Promise.reject(new Error('bad gateway')) });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ cursor: 2, more: false, events: [{ run: 2, kind: 'start', sharedAccount: true }, { run: 2, kind: 'end', state: 'done' }] }) });
+    }
+    return baseFetch(url, opt);
+  };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([running]) });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  await settle(); await settle();
+  assert.equal(logCalls, 1, 'first log fetch failed');
+  assert.match(barText(w), /could not read the planner's answer/);
+  advance(w, 2000); await settle(); await settle();
+  assert.equal(logCalls, 2, 'readLog retried after LOG_MS');
+  assert.ok($(w, '.plan-shared'), 'recovered log read applied sharedAccount start event');
+  assert.doesNotMatch(barText(w), /could not read the planner's answer/, 'transient error cleared after recovery');
 });
 
 test('a timed list read keeps the caret where it was in the brief', async () => {

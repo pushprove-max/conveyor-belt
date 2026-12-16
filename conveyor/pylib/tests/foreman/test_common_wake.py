@@ -90,7 +90,7 @@ class Restuck(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.t, True)
         for m, k in ((common, "FD"), (common, "PENDING"), (R, "SEEN"), (R, "HELDF"), (R, "RECS")):
             self.addCleanup(setattr, m, k, getattr(m, k))
-        self.seen, self.health, self.said, self.events = self.t + "/seen", {}, {}, []
+        self.seen, self.health, self.longwait, self.said, self.events = self.t + "/seen", {}, {}, {}, []
         self.recs = [("alpha", self.t + "/alpha"), ("beta", self.t + "/beta")]
         common.FD, common.PENDING, R.SEEN, R.HELDF, R.RECS = self.t, self.t + "/pending", self.seen, self.t + "/held", self.recs
 
@@ -101,7 +101,7 @@ class Restuck(unittest.TestCase):
                     o.write(self.said[repo] + "\n")
             # Health gives each stuck entry its issue and since, as snap() does: restuck() wakes with health's text.
             stuck = [{"issue": 1, "since": "2026-12-08T09:00:00Z", **e} for e in self.health.get(repo, [])]
-            return 0, json.dumps({"blocked": [], "stuck": stuck})
+            return 0, json.dumps({"blocked": [], "stuck": stuck, "longWait": self.longwait.get(repo, [])})
 
         def put(text):
             self.events.append(("wake", text))
@@ -231,6 +231,28 @@ class Restuck(unittest.TestCase):
         self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake(rows[:1]) + "beta: not yet reported: blocked #7 (card c7)\n")],
                          "the early stuck wake left out beta's blocked card no session has got, or a later wake repeated it")
 
+    def test_restuck_rechecks_long_wait_rows(self):
+        # Bug caught (self-heals list): _unrep() skipped rows of kind "waiting" (health.longWait), so in a group of two
+        # projects a long wait on alpha whose holder landed while beta was read still woke the Foreman; and one still
+        # waiting was not refreshed or woken before beta's health read.
+        lw = {"card": "c1", "issue": 1, "step": "waiting", "since": "2026-12-08T09:00:00Z", "waitedMin": 31, "waitedOn": [{"card": "c2", "issue": 2}]}
+        snaps = {"alpha": json.dumps({"health": {"blocked": [], "stuck": [], "longWait": [lw]}}), "beta": snap("c2", "build")}
+        wrow = "alpha\tlongwait:c1\twaiting\t#1\t#1 has waited 31 minutes on #2"
+        rows = [wrow, stuckrow("beta", "c2")]
+        self.health = {"beta": [{"card": "c2", "step": "build"}]}
+        self.longwait = {"alpha": []}
+        self.assertEqual(self.poll(rows, snaps), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:]))],
+                         "alpha's long wait that ended during beta's read still woke the Foreman")
+        os.remove(self.seen)
+        self.events = []
+        self.health = {"beta": []}
+        self.longwait = {"alpha": [{**lw, "waitedMin": 35}]}
+        refreshed = "alpha\tlongwait:c1\twaiting\t#1\t#1 has waited 35 minutes on #2"
+        self.assertEqual(self.poll(rows, snaps), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake([refreshed])), ("ask", "beta")],
+                         "alpha's live long wait was not refreshed and woken before beta's health read")
+
 
 class Recheck(unittest.TestCase):
     def test_recheck_keeps_healths_entry_of_a_stuck_card(self):
@@ -262,6 +284,60 @@ class Recheck(unittest.TestCase):
         with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps({"blocked": [], "stuck": [], "longWait": []}))):
             out = json.loads(common_wake.recheck("alpha", "/x", rec, os.devnull))
         self.assertEqual(out["health"]["longWait"], [], "the snapshot's long wait was kept, though health lists none now")
+
+    def test_recheck_nowblocked_skips_redundant_blocked_filter(self):
+        # Bug caught (self-heals h9f8eaa653a77 / E1): with both recordsNow.blocked and recordsNow.waiting present,
+        # foreman status redundantly filtered .health.blocked in recheck() before status_needs() replaced both lists
+        # with NOWBLOCKED, while still needing the health read so set-aside notes (qsay) are restored and printed.
+        b1 = {"card": "c1", "issue": 1, "since": "2026-12-08T09:00:00Z", "reason": "stale"}
+        b2 = {"card": "c2", "issue": 2, "since": "2026-12-08T09:05:00Z", "reason": "fresh"}
+        base = {"snapshotAt": "2026-12-08T09:00:00Z", "recordsNewer": True, "belt": [],
+                "health": {"loop": True, "gh": True, "time": "2026-12-08T09:00:00Z", "pushFailingSince": None,
+                           "blocked": [b1], "waiting": [], "stuck": []},
+                "recordsNow": {"blocked": [b2], "waiting": []}}
+        with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps({"blocked": [], "stuck": []}))) as ask:
+            out = json.loads(common_wake.recheck("alpha", "/x", json.dumps(base), os.devnull, nowblocked=True))
+        ask.assert_called_once()
+        self.assertEqual(out["health"]["blocked"], [b1])
+        # With a stuck card too, health is read for stuck, and .health.blocked is still left for NOWBLOCKED.
+        with_stuck = {**base, "health": {**base["health"], "stuck": [{"card": "c3", "issue": 3, "step": "build", "since": "2026-12-08T09:00:00Z"}]}}
+        with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps({"blocked": [], "stuck": []}))):
+            out = json.loads(common_wake.recheck("alpha", "/x", json.dumps(with_stuck), os.devnull, nowblocked=True))
+        self.assertEqual(out["health"]["stuck"], [])
+        self.assertEqual(out["health"]["blocked"], [b1])
+        # Without recordsNow.waiting, NOWBLOCKED does not apply, so recheck() still filters .health.blocked.
+        partial = {**base, "recordsNow": {"blocked": [b2]}}
+        with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps({"blocked": [], "stuck": []}))):
+            out = json.loads(common_wake.recheck("alpha", "/x", json.dumps(partial), os.devnull, nowblocked=True))
+        self.assertEqual(out["health"]["blocked"], [])
+        # Through the real caller watch_conveyor.status_one(): health is still read (so set-aside notes print via say),
+        # and status prints NOWBLOCKED's c2.
+        watch_jq = importlib.import_module("pylib.foreman.watch_jq")
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        for m, k in ((common, "FD"), (R, "KINDS"), (R, "PROBLEMS"), (R, "SEEN"), (R, "RECS")):
+            self.addCleanup(setattr, m, k, getattr(m, k))
+        common.FD, R.SEEN, R.RECS = t, t + "/conveyor-reported.txt", [("alpha", "/x")]
+        R.KINDS, R.PROBLEMS = ROOT + "/.claude/scripts/dashboard_needs.json", watch_jq.problems()
+        errf = t + "/err"
+        open(errf, "w", encoding="utf-8").close()
+        note = common_wake.HEARD + "c9 passes the record check now"
+
+        def fake_health(_r, _m, _cmd, **_k):
+            _k["err"](note)
+            return 0, json.dumps({"blocked": [], "stuck": []})
+
+        buf = io.StringIO()
+        with mock.patch.object(R, "ask", return_value=(0, json.dumps(base))), \
+                mock.patch.object(common_wake, "ask", side_effect=fake_health) as ask, \
+                mock.patch.object(watch_conveyor.relheld, "lines", return_value=[]), \
+                mock.patch.object(common, "filed_of", return_value=[]), \
+                contextlib.redirect_stdout(buf):
+            watch_conveyor.status_one("alpha", "/x", errf)
+        ask.assert_called_once()
+        self.assertIn(f"alpha: {note}", buf.getvalue())
+        self.assertIn("#2 is blocked since 2026-12-08T09:05:00Z: fresh", buf.getvalue())
+        self.assertNotIn("#1 is blocked", buf.getvalue())
 
 
 class FreshGone(unittest.TestCase):
@@ -475,6 +551,13 @@ class StatusTail(unittest.TestCase):
             f.write("watch-limit.sh\n")
         self.assertEqual(self.status()[0], "watcher: last poll ended 2026-12-06T14:37:11Z, took 2 s (alpha ok)",
                          f"status of {self.t}")
+
+    def test_common_reexports_wake_helpers(self):
+        # Self-heals entry hbda6be722e35: common.py re-exports the wake helpers without a circular import.
+        for name in ("recheck", "restuck", "retryable", "rrheld", "renewnotes", "setasidekeep", "status_tail"):
+            self.assertIs(getattr(common, name), getattr(common_wake, name), name)
+        with self.assertRaises(AttributeError):
+            _ = common.no_such_wake_helper
 
 
 if __name__ == "__main__":

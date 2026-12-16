@@ -54,10 +54,11 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
 
   // A small studio of soft light panels, baked once into the environment map that lights every surface.
   {
-    const room = new THREE.Scene();
-    room.add(new THREE.Mesh(new THREE.BoxGeometry(60, 30, 60), new THREE.MeshBasicMaterial({ color: 0x171c27, side: THREE.BackSide })));
+    const room = new THREE.Scene(), temp = [];
+    const put = (geo, material) => { temp.push(geo, material); return new THREE.Mesh(geo, material); };
+    room.add(put(new THREE.BoxGeometry(60, 30, 60), new THREE.MeshBasicMaterial({ color: 0x171c27, side: THREE.BackSide })));
     const panel = (color, power, w, h, x, y, z) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide }));
+      const m = put(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide }));
       m.position.set(x, y, z);
       m.lookAt(0, 0, 0);
       room.add(m);
@@ -66,9 +67,13 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     panel('#aebcff', 4, 14, 10, -28, 6, 8);
     panel('#ffdcbc', 3, 12, 8, 26, 5, -14);
     const pm = new THREE.PMREMGenerator(renderer);
-    scene.environment = pm.fromScene(room, 0.035).texture;
-    scene.environmentIntensity = 0.5;
-    pm.dispose();
+    try {
+      scene.environment = pm.fromScene(room, 0.035).texture;
+      scene.environmentIntensity = 0.5;
+    } finally {
+      pm.dispose();
+      for (const r of temp) r.dispose();
+    }
   }
   scene.add(new THREE.HemisphereLight(0xc4ceff, 0x0c0f15, 0.45));
   const key = new THREE.DirectionalLight(0xfff3e4, 2.3);
@@ -127,14 +132,16 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     g.fillStyle = r; g.fillRect(0, 0, 128, 128);
   });
 
+  const ghostBox = new THREE.BoxGeometry(1.8, 0.86, 1.5);
   const G = {
     slab: rbox(69, 0.2, 2.36, 0.09), rim: rbox(69.14, 0.12, 2.5, 0.05), beltBody: new THREE.BoxGeometry(36.4, 0.14, 1.6), tread: new THREE.PlaneGeometry(36, 1.5),
     rail: new THREE.BoxGeometry(36.8, 0.1, 0.07), roller: new THREE.CylinderGeometry(0.17, 0.17, 1.74, 20), pad: rbox(2.5, PAD_H, 2.0, 0.09), glow: new THREE.PlaneGeometry(5.4, 2.3),
     rowHit: new THREE.BoxGeometry(69, 0.9, 2.5), bay: rbox(16, 0.2, 9, 0.16), bayRim: rbox(16.16, 0.12, 9.16, 0.05), crate: rbox(1.8, 0.86, 1.5, 0.15), lid: rbox(1.94, 0.17, 1.64, 0.075),
     lamp: new THREE.BoxGeometry(0.62, 0.1, 0.05), cardHit: new THREE.BoxGeometry(15.2, 1.3, 2.1),
     // One length long, stretched between the two steps; the ghost is a crate's outline.
-    back: new THREE.PlaneGeometry(1, 1.5), backEdge: new THREE.BoxGeometry(1, 0.05, 0.07), ghost: new THREE.EdgesGeometry(new THREE.BoxGeometry(1.8, 0.86, 1.5)),
+    back: new THREE.PlaneGeometry(1, 1.5), backEdge: new THREE.BoxGeometry(1, 0.05, 0.07), ghost: new THREE.EdgesGeometry(ghostBox),
   };
+  ghostBox.dispose();
   const M = {
     beltBody: mat('#0b0d13', { roughness: 0.8 }), metal: mat('#3b4458', { roughness: 0.38, metalness: 0.75 }), rim: mat('#262d3c', { roughness: 0.7 }), rimBad: mat('#5a2b2e', { roughness: 0.7 }),
     bay: mat('#131721', { roughness: 0.86 }), hit: new THREE.MeshBasicMaterial({ visible: false }),
@@ -374,6 +381,7 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
   const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
   function aim(e) {
     const r = renderer.domElement.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, cam);
     const hits = rows.map((w) => w.hit).concat(Array.from(crates.values(), (k) => k.hit));
@@ -384,8 +392,28 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
     }
     return null;
   }
-  renderer.domElement.addEventListener('pointermove', (e) => { const k = aim(e); renderer.domElement.style.cursor = k ? 'pointer' : ''; hover(k, e.clientX, e.clientY); });
-  renderer.domElement.addEventListener('pointerleave', () => hover(null, 0, 0));
+  let moveRaf = null, moveEv = null;
+  function flushMove() {
+    moveRaf = null;
+    const e = moveEv;
+    moveEv = null;
+    if (!e) return;
+    const k = aim(e);
+    renderer.domElement.style.cursor = k ? 'pointer' : '';
+    hover(k, e.clientX, e.clientY);
+  }
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    moveEv = { clientX: e.clientX, clientY: e.clientY };
+    if (moveRaf !== null) return;
+    if (typeof window.requestAnimationFrame === 'function') moveRaf = window.requestAnimationFrame(flushMove);
+    else flushMove();
+  });
+  renderer.domElement.addEventListener('pointerleave', () => {
+    moveEv = null;
+    if (moveRaf !== null && typeof window.cancelAnimationFrame === 'function') { window.cancelAnimationFrame(moveRaf); moveRaf = null; }
+    renderer.domElement.style.cursor = '';
+    hover(null, 0, 0);
+  });
   renderer.domElement.addEventListener('click', (e) => pick(aim(e)));
 
   let t = 0;

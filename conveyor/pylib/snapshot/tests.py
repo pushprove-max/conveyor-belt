@@ -293,7 +293,8 @@ class Part:
                "hollow": alt(self.hv.get(fl), None), "proxy": alt(self.px.get(fl), None),
                "mutation": None if mut is None else {**{k: mut.get(k) for k in ("file", "at", "sha", "seed", "state", "reason")},
                                                      "of": jlen(mut.get("mutants")),
-                                                     **{k: mut.get(k) for k in ("tried", "killed", "survived", "noresult", "notMutated", "end")}},
+                                                     **{k: mut.get(k) for k in ("tried", "killed", "survived", "noresult", "notMutated", "end")},
+                                                     **({"runs": mut["runs"]} if mut.get("runs") is not None else {})},
                "mutationPlace": self.place.get(fl), "cases": alt(cs, []) if test(fl, r"\.(sh|bash)$") else cs,
                "waits": None if js is None or js.get("waits") == [] else js.get("waits")}
         ta = [grp[0] for grp in group_by([x for x in self.ta if x["file"] == fl], lambda x: x.get("issue"))]

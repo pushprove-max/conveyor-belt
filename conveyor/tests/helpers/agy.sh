@@ -117,8 +117,8 @@ SH
 # agydecide <worktree>: each line on stdin, <the settings file or --readonly> TAB <the call>, answered by guard.mjs's
 # decide() in one Node run, a line each: the hook's JSON answer, or an empty line for none. AGYCALL holds the line's
 # number (from 1) while its call is decided, so a stub on PATH that the call starts can tell its call apart. A case
-# checks guard decisions this way, not one Node a call: that only starts the CLI again; t_agyguardtools keeps one
-# smoke call of the hook as agy starts it.
+# checks guard decisions this way, not one Node a call: that only starts the CLI again; t_agyguardtools keeps two
+# smoke calls of the hook as agy starts it (valid settings and a missing settings file).
 agydecide() {
   node --input-type=module -e '
 const { decide } = await import(process.argv[1])

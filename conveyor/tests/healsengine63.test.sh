@@ -68,7 +68,7 @@ t_h63nowparent() {
   setup "[$(issue 5 2026-01-01)]"
   mkdir -p "$ST/testactions"
   echo '{}' > "$ST/pickparents"
-  echo 'Depends on: #5' > "$STUB/body.7"
+  printf '%s\n' '[{"number": 7, "body": "Depends on: #5\n"}]' > "$STUB/closed-issues.json"
   jq -cn --arg id "$id" '{cards: [{id: $id, card: null, held: true, parent: 7, label: "Review follow-up of #7",
     title: "f", body: "", time: "2026-12-01T00:00:01Z", labels: []}]}' > "$ST/testactions/cards.json" || fail "the record of cards"
   out=$(loop control now "$id" 2>&1) && fail "control now $id accepted a follow-up waiting on #5"
@@ -126,4 +126,43 @@ t_h63gatecited() {
     rm "$FXWT/page.md"; checkedgate c7 7 "$FXWT" "$i" prompt fix "{}"'
   [ "$(cat "$T/$CASE/run.out")" = $'fix line\nrest\nchecked() and its DWFIX' ] \
     || fail "a lint fix that edited a cited file whose evidence still held started a DWFIX, or one that took the cited file out did not (want fix line, rest, checked()): $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h32233454a7da. Bug it catches: when a size split restores an existing file to HEAD (moving a cited
+# test case to a follow-up slice), the file still exists on disk so donewhen() leaves no note and checkedgate() kept
+# the stale D1 claim without falling back to checked() and DWFIX. Dropping an unrelated file keeps D1 met.
+t_h63gatesplit() {
+  setup '[]'
+  fx_wt 'echo new >> page.md; echo x >> other.md' page.md old other.md old
+  jq -cn '{number: 7, title: "t", body: "## Done when\n- page.md names the step"}' > "$T/$CASE/issue" || fail "the issue"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'i=$(cat "$T/$CASE/issue"); dwsave "$FXWT" "$i" "$(printf "%s\n" "## Done when" "D1 met: page.md names the step")"
+    checked() { echo "checked() and its DWFIX"; }; record() { echo "fix line"; }; ownerwait() { :; }; checkedrest() { echo "rest"; }
+    git -C "$FXWT" restore --source=HEAD --staged --worktree -- other.md
+    DWDROPPED=other.md checkedgate c7 7 "$FXWT" "$i" prompt fix "{}"
+    git -C "$FXWT" restore --source=HEAD --staged --worktree -- page.md
+    echo kept >> "$FXWT/other.md"
+    DWDROPPED=page.md checkedgate c7 7 "$FXWT" "$i" prompt fix "{}"'
+  [ "$(cat "$T/$CASE/run.out")" = $'fix line\nrest\nchecked() and its DWFIX' ] \
+    || fail "a size split dropping a cited existing file did not fall back to checked(), or dropping an unrelated file did (want fix line, rest, checked()): $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h38b9fc206542. Bug it catches: a closed parent with an invalid `Depends on:` line was omitted from
+# pickparents (same as an unreadable parent), so pickfar() forced a full pick on every idle turn even though no remote
+# issue can make the follow-up ready. The follow-up stays unpicked, and an unreadable closed parent still forces a pick.
+t_h63pickidlebadparent() {
+  setup '[]'
+  mkdir -p "$ST/testactions"
+  jq -cn '{cards: [{id: "c20261201T000001-t-0", card: null, parent: 7, label: "Review follow-up of #7", title: "f", body: "",
+    time: "2026-12-01T00:00:01Z", labels: []}]}' > "$ST/testactions/cards.json" || fail "the record of cards"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$H63IDLE"'
+    issuesask() { printf "{\"data\": {\"repository\": {\"i7\": {\"body\": \"Depends on: #5 6\"}}}}\n"; }
+    out=$(TCPROBE=1 testpick "[]" 2>> "$T/$CASE/pick.err"); [ -z "$out" ] || echo "picked:$out"
+    h63keep; h63idle
+    issuesask() { return 1; }
+    TCPROBE=1 testpick "[]" > /dev/null 2>> "$T/$CASE/pick.err"
+    h63keep; h63idle'
+  [ "$(paste -sd' ' "$T/$CASE/run.out")" = 'kept skip none full' ] \
+    || fail "a closed parent with invalid Depends on forced a full pick on idle turns, picked the follow-up, or an unreadable parent skipped (want kept skip none full): $(cat "$T/$CASE/run.out")"
 }

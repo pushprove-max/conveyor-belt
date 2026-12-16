@@ -20,13 +20,14 @@ WRMAX=60000
 # The question, fixed (issue 3214).
 WRQ="These parts were built to deliver the parent's text together. Name each thing the parent's text or the mockup promises a user that does not work from start to end on this tree: a piece of data that nothing writes in a real run, an action whose result does not reach the page, a stage a user cannot reach. Give the file and line of each reader and say what is missing. Do not report a fault inside one part that its own review could see."
 # The reviewer's instructions, in place of a card review's (review()'s third argument): no staged change, the tree alone.
-WRSAY='This worktree is main as it stands, after each part of the parent issue below landed. No change is staged but
-the copy of the stored mockup, when the message below names one: read the code with your tools. Do not run tests or builds and change nothing. Answer the question at the end of this
+WRSAY='This worktree is main as it stands, after each part of the parent issue below landed. No change is staged: read
+the code with your tools. Do not run tests or builds and change nothing. Answer the question at the end of this
 message. Report each finding on one line: `[P0|P1|P2|P3] file:line what. Proof: <proof>`. Write no other line: any
 other line is read as a finding. Last line, exactly: `VERDICT: GO` when you report nothing, otherwise `VERDICT: NO-GO`.'
 # The stored mockup's copy in the review's worktree: a reviewer with no shell reads no file outside it (ocrun(),
-# lib/review.sh). It is staged (git add -f): the review, its second try and the judge each put the worktree back from
-# its index after their run (git restore, then git clean, which removes an untracked file), so a staged copy stays.
+# lib/review.sh). It is ignored (excludeadd(), lib/serena.sh) and not staged: the review, its second try and the judge
+# each put the worktree back after their run (git restore, then git clean -fdq, which keeps ignored files), so the copy
+# stays while `git diff --cached` stays empty (no mockup diff sent to the reviewer or judge).
 WRMOCK=.conveyor-whole-mockup.html
 # The text of a part in another repository whose body could not be read (gh issue view --repo failed), before what
 # gh said.
@@ -108,7 +109,7 @@ wrrun() { # <parent> <parent json> <records>
   # The main tree as it is, in a worktree of its own, as the fast lane's preview reads it (lanereview(), lib/lane.sh).
   if ! out=$(git worktree add -q --detach "$wt" "refs/heads/$BRANCH" 2>&1); then
     rc=1; out="the main tree could not be checked out for it: ${out:0:300}"
-  elif [ -n "$mk" ] && ! { cp "$MOCKUPS/$p.html" "$mk" && git -C "$wt" add -f -- "$WRMOCK"; } > /dev/null 2>&1; then rc=1; out="the stored mockup could not be copied to $mk"
+  elif [ -n "$mk" ] && ! { excludeadd "$wt" "/$WRMOCK" && git -C "$wt" check-ignore -q -- "$WRMOCK" && cp "$MOCKUPS/$p.html" "$mk"; } > /dev/null 2>&1; then rc=1; out="the stored mockup could not be copied to $mk"
   else out=$(reviewed "$wt" "$t" "$WRSAY" < /dev/null); rc=$?; fi
   if [ "$rc" != 0 ]; then
     out=$(jq -cn --argjson n "$p" --arg t "$(clock)" --arg c "$card" --arg r "${out%%$'\n'*}" '{issue: $n, time: $t, result: "failed", card: $c, reason: $r}')

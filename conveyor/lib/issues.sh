@@ -39,6 +39,33 @@ retryends() { # <key> <jq args>...
         | if . == null then "open" elif .step == "closed" and (.reason | IN($shut, $own, $eng)) then "blocked" elif .step == "closed" and ((.reason // "") | startswith($swap)) then "swapped" elif .step == "closed" and .reason == $mv then "moved" else .step end end)
     | if length == 0 then "none" elif index("open") then "open" elif index("landed") or index("closed") then "landed" elif index("swapped") then "swapped" elif index("moved") then "moved" else "blocked" end'
 }
+# The refusal line for a card closed as replaced by a push block (SWAPPED: redswapped(), lib/redfix.sh): checks the
+# replacement card named by its main-red entry (live or archived via cardall()) so it does not report main stays red
+# once that card has already landed or closed, or when the entry is no longer in MAINRED.
+retryswapped() { # <what> <card lines>
+  local s rc lines state
+  s=$(jq -rs 'map(select(.step == "picked") | .mainRed | strings) | first // ""' <<<"$2" 2>/dev/null)
+  rc=$(jq -r --arg s "$s" '([.reds[]? | select($s != "" and .sha == $s)] | first) | if . == null then "missing" else (.card // "") end' "$MAINRED" 2>/dev/null) || rc=missing
+  if [ "$rc" = missing ]; then
+    echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card; nothing changed" >&2; return 1
+  elif [ -z "$rc" ]; then
+    echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card, and main stays red until that card lands; nothing changed" >&2; return 1
+  fi
+  lines=$(cardall "$rc" 2>/dev/null) || { echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc); nothing changed" >&2; return 1; }
+  state=$(retryends '.card == $c' --arg c "$rc" <<<"$lines" 2>/dev/null) || state=''
+  if [ "$state" = landed ]; then
+    if jq -se 'any(.step == "landed" or .step == "pushed")' <<<"$lines" >/dev/null 2>&1; then
+      echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc), which has already landed; nothing changed" >&2
+    else
+      echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc), which closed as already done; nothing changed" >&2
+    fi
+  elif [ -n "$state" ]; then
+    echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc), and main stays red until that card lands; nothing changed" >&2
+  else
+    echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc); nothing changed" >&2
+  fi
+  return 1
+}
 retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the next card builds from nothing]
   local n=$1 ends l what k='.issue == $n' a p f c d='' g='' BACKID='' BACKKEPT='' # BACKID, BACKKEPT: the record entry and the kept folder branchback() made; d: the folder fresh drops kept work to; g: the card was given back already
   check || return 1
@@ -74,7 +101,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     open) local lv oc='($s | split("\n") | map(split("\t") | select(length == 2) | {key: .[0], value: .[1]}) | from_entries) as $a | [group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked", "pushed") | not)) | .[0].card | select($a[.]) | "\(.) \($a[.])"] | first // empty'; c=$(jq -rs --arg s "${STUCKALIVE:-}" "$oc" <<<"$l" 2>/dev/null) || c=''; lv=$(jq -rs --arg s "${SHUTLEAVES:-}" "$oc" <<<"$l" 2>/dev/null) || lv=''; { cardprocs <<<"$l"; if [ -n "$c" ]; then echo "conveyor: $what has a card that health lists as stuck, card ${c% *}, its own process ${c#* } alive; nothing changed. To end it, run \`conveyor.sh shut ${c% *}\`, then retry"; elif [ -n "$lv" ]; then echo "conveyor: $what has a card that is still open, card ${lv% *}, its process running in its ${lv#* } step, which shut leaves to finish; nothing changed: retry once it has ended"; else echo "conveyor: $what has a card that is still open, its process running; nothing changed. To stop it, run \`conveyor.sh shut $1\` first, then retry"; fi; } >&2; return 1 ;; # cardprocs(): its pid and the processes under it; the reason last, the line the Board shows
     landed) echo "conveyor: $what has a card that landed, or that closed it as already fixed; nothing changed" >&2; return 1 ;;
     moved) echo "conveyor: $what was dropped as moved out of its issue (\`conveyor.sh shut <card id> --moved\`): it did not land, and its work is now another card's; nothing changed" >&2; return 1 ;;
-    swapped) echo "conveyor: $what closed as replaced: a push block gave its main-red entry a new fix card, and main stays red until that card lands; nothing changed" >&2; return 1 ;; # redswapped(), lib/redfix.sh
+    swapped) retryswapped "$what" "$l"; return ;; # redswapped(), lib/redfix.sh
   esac; [ "$k" != '.issue == $n' ] || splitrefuse "{\"held\": [$n]}" "$n" || return # a split's umbrella: splitrefuse()
   # A blocked card's process can still be ending (stopped by TERM, say): it writes a second blocked line and keeps its
   # change as a patch from its worktree. Its lines moved out and its worktree taken before that, its change was lost
@@ -134,7 +161,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
     echo "conveyor: its next card starts from the kept patch $ends only if it now applies to main; if not, it is built from nothing: the issue's section of what customers or staff will see changed since that patch was reviewed"; return 0
   fi
-  echo "conveyor: its next card starts from the kept patch $ends: applied if it still applies to main; if not, merged onto main three ways (a card that would land with no review gets one review of the merged change, and no session), and brought onto main by a session when that merge leaves a conflict"
+  echo "conveyor: its next card starts from the kept patch $ends: applied if it still applies to main; if not, merged onto main three ways (a card that would land with no review gets one review of the merged change, and no session), and brought onto main by a session when that merge fails or leaves a conflict"
 }
 # Under the lock, at a turn of the loop that found a blocked card's issue closed: a blocked card whose issue is closed
 # (among the issue numbers given), for whatever reason, is done waiting on the owner. It ends with a closed line whose
@@ -228,7 +255,7 @@ startagain() { # <open issues, a json list>
     startonce "$n" && s=$(startnow "$s" "$n") || continue
     [ -n "${tried[$s]+1}" ] || { echo "$EPOCHSECONDS" > "$ST/startcheck"; if startcheck "$s"; then tried[$s]=1; else tried[$s]=''; fi; }
     ok=${tried[$s]}; [ -n "$ok" ] || continue
-    echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: $([[ $n =~ ^[0-9]+$ ]] && echo "issue #$n" || echo "card $n"), whose card's session did not reach its model (its CLI stopped before any work, or the model API refused each try), is put back"
+    echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: $([[ $n =~ ^[0-9]+$ ]] && echo "issue #$n" || echo "card $n"), whose card stopped before any work or when the model API refused each try, is put back"
     { locked retry "$n"; stdbkeeps; } || true
   done < <(jq -rs --slurpfile open <(printf '%s' "$1") --argjson p "$API_PAUSE" '$open[0] as $open | def open: all(.step != "landed" and .step != "pushed" and .step != "closed");
     map(select(.step != "push")) | group_by(.issue)[]
@@ -351,7 +378,7 @@ carried() { # <issue> <worktree> [<card>]
 # them holds the card to them.
 healsbrief() { # <issue>
   cat "$SELFHEALS" "$HEALSDROPPED" "$DOCSDRIFT" 2>/dev/null | jq -rs --argjson n "$1" --arg repo "$REPO" 'map(objects | select(.from == "sort" and .issue == $n and (.repo // $repo) == $repo)) | select(length > 0)
-    | "# Findings of this issue that are on the self-heals list or the docs list\nThe sort moved the findings below from this issue to the self-heals list, or to the docs list (an entry that starts with d), and said so in a comment on the issue. A batch card or a docs sweep card of their area fixes them, so they are out of this card'"'"'s scope, whatever the issue'"'"'s body or its Done when says: do not fix them here, and a Done-when line is met without them. Name them in the reply as moved. An entry marked expired left the list unfixed; it stays out of this card'"'"'s scope too.\n"
+    | "# Findings of this issue that the sort moved to the self-heals list or the docs list\nThe sort moved the findings below from this issue to the self-heals list, or to the docs list (an entry that starts with d), and said so in a comment on the issue. A batch card or a docs sweep card of their area fixes those still on a list, and an entry marked expired left the list unfixed; all of them are out of this card'"'"'s scope, whatever the issue'"'"'s body or its Done when says: do not fix them here, and a Done-when line is met without them. Name them in the reply as moved.\n"
       + (map("- \(.finding) (list entry \(.id)\(if .dropped then ", expired" else "" end))") | join("\n"))' 2>/dev/null || :
 }
 
@@ -406,10 +433,12 @@ patterntest() { haspatterns && [ "$(printf '%s\n' "$1" | testpaths 2> /dev/null)
 # <checkout> (main's, $MAIN, by default; with <commit>, those of that commit) named *.test.*, and those the pack's own
 # tests.patterns match (testpaths()) when it sets them (haspatterns(); #1048: a project's test-*.mjs files were not
 # found). With none set, not the schema's default patterns, whose tests/ and test/ take in fixtures and helpers: the
-# *.test.* files alone. Each path once, sorted, one a line; with -z, each ended by a NUL. Fails when <checkout> is no
-# git checkout or <commit> is not in it, with Git's error on stderr (the Done-when block reason shows it, dwchecked()).
+# *.test.* files and Python test_*.py modules outside fixture/helper folders and runner files (matching
+# pylib/snapshot/testfiles.py testtracked()). Each path once, sorted, one a line; with -z, each ended by a NUL. Fails
+# when <checkout> is no git checkout or <commit> is not in it, with Git's error on stderr (the Done-when block reason
+# shows it, dwchecked()).
 testtracked() { # [-z] [<checkout> [<commit>]]
-  local nul='' d ls=(ls-files -z) fs=() f l='' out=()
+  local nul='' d ls=(ls-files -z) fs=() f l='' out=() r
   [ "${1:-}" != -z ] || { nul=1; shift; }
   d=${1:-$MAIN}
   [ -z "${2:-}" ] || ls=(ls-tree -r -z --name-only "$2")
@@ -421,9 +450,18 @@ testtracked() { # [-z] [<checkout> [<commit>]]
       printf '%s\0' "${fs[@]}" | testpaths -z 2> /dev/null; } | LC_ALL=C sort -zu | if [ -n "$nul" ]; then cat; else tr '\0' '\n'; fi
     return 0
   fi
-  # The *.test.* files alone, by the shell (the snapshot reads this list twice): git lists the paths sorted as
-  # `LC_ALL=C sort` sorts them, a path of the index once a stage, so each path is kept once and in that order.
-  for f in "${fs[@]}"; do [[ $f == *.test.* && $f != "$l" ]] && out+=("$f") && l=$f; done
+  local -A rn=()
+  [ -z "${SUITERUNNERS:-}" ] || while IFS= read -r r; do [ -z "$r" ] || rn[$r]=1; done <<<"$SUITERUNNERS"
+  # *.test.* files and Python test_*.py modules (outside fixture/helper folders and runner files), by the shell: git
+  # lists the paths sorted as `LC_ALL=C sort` sorts them, a path of the index once a stage, so each path is kept once
+  # and in that order.
+  for f in "${fs[@]}"; do
+    [ "$f" != "$l" ] || continue
+    if [[ $f == *.test.* ]] || { [[ $f == *.py && $f =~ (^|/)test_[A-Za-z0-9_]+\.py$ ]] && [ -z "${rn[$f]:-}" ] \
+        && ! [[ ${f,,} =~ (^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?|stubs?)/ ]]; }; then
+      out+=("$f"); l=$f
+    fi
+  done
   [ ${#out[@]} = 0 ] || if [ -n "$nul" ]; then printf '%s\0' "${out[@]}"; else printf '%s\n' "${out[@]}"; fi
 }
 # The JavaScript files <file>... load, each ended by a NUL: each <file>, with the local modules it imports (also by a
@@ -663,7 +701,7 @@ privwords() {
   # gh_write holds a public write). Bug: the check ran with no terms, and a public rollout's commit carried a term.
   # With a second argument the terms file is not used at all: one that passes termsfile() can still fail to open (a
   # socket), and the check would fail again.
-  terms=$(termsfile); [ -z "${2:-}" ] || terms=''
+  terms=''; [ -n "${2:-}" ] || terms=$(termsfile)
   [ -n "$terms" ] || [ -n "${2:-}" ] || ! termsnamed || { echo "conveyor: privacy: the host file's terms file cannot be read" >&2; return 1; }
   t=$(mktemp) || return 1
   # One line per word: the word, then each decoding of it (line breaks made spaces). jq reads the text from a file (bug: a big diff passed one argument over Linux's 128 KiB limit).
@@ -766,7 +804,7 @@ openissues() { # <json fields> [gh issue list arguments]
   [ -z "$GITHUB" ] || { [ -s "$GITHUB/issues" ] && cat "$GITHUB/issues"; return; }  # the snapshot's fields, as `github` kept them
   # The field is cut out of the list in the shell (no tr, grep and paste start for it).
   [[ ,$f, != *,authorAssociation,* ]] || { a=1; f=,$f,; while [[ $f == *,authorAssociation,* ]]; do f=${f/,authorAssociation,/,}; done; f=${f#,}; f=${f%,}; }
-  while :; do t=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate') || return 1; h=$(head -c 64 "$CONTROL.heldat" 2>/dev/null); if [ -z "${CONVEYOR_NOW:-}" ] && [ "$h" = "$t" ]; then sleep "$(jq -rn 'now as $n | ($n | floor) + 1 - $n')" || return 1; continue; fi # t: when the read began, h: the hold stamp then
+  while :; do t=$(clock) || return 1; h=$(head -c 64 "$CONTROL.heldat" 2>/dev/null); if [ -z "${CONVEYOR_NOW:-}" ] && [ "$h" = "$t" ]; then sleep "$(jq -rn 'now as $n | ($n | floor) + 1 - $n')" || return 1; continue; fi # t: when the read began, h: the hold stamp then
     out=$(ghissues open "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; } # every page (ghissues(), lib/grow.sh)
     [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
   if [ -n "${a:-}" ]; then

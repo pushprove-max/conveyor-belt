@@ -25,8 +25,8 @@ ppgh() { # <what the read does> [<test: a bash test of the gh call's arguments> 
   # stub: the shared stub cannot pause one GitHub read the pick makes (by default gh's issue view of another repository, which the plan makes outside the lock) at the point the case controls
   printf '%s\n' "$s" > "$STUB/gh" && chmod +x "$STUB/gh" || fail "the gh stub was not written"
 }
-# The loop's pick turn (turnpick: run()'s variables for a turn below a cap of 1, so the same-file check judges one issue
-# and calls no model; serve, so a failed pick does not end it), in the background, after <before> (in the turn's
+# The loop's pick turn (turnpick: run()'s variables for a turn below a cap of 1 on an empty belt, so the same-file check
+# sees one issue at most and returns before judging or calling a model; serve, so a failed pick does not end it), in the background, after <before> (in the turn's
 # shell: a variable of the turn set, a function wrapped). Once the plan's GitHub read began (ingh), the case's other
 # process does <commands> (as one, in this shell), then lets the read end (go). The turn's output is in turn.out, the
 # issues it started in started.

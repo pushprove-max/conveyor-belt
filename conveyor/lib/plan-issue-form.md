@@ -5,7 +5,7 @@ The filing checks read the plan and each issue body by these rules. A draft that
 ## Each issue body
 
 - Each body has the sections `## Cause`, `## What to build`, `## Design` and `## Done when` as level 2 headings. A body with `## What to build` needs `## Design` too.
-- `## Done when` has one `- <item>` bullet for each item. A body has one "Done when" heading only: a second one fails, also in a fenced code block. Put no fenced code block in the `## Done when` section.
+- `## Done when` has one `- <item>` bullet for each item. Keep only one "Done when" heading in a body: a second unfenced one always fails, and a fenced one fails when it changes the bullets read (a fenced one after the last bullet, or before the section with identical bullets, passes the gate). Put no fenced code block in the `## Done when` section.
 - Each body has a line that starts with `Benefit: <the live case it fixes, or the gain as measured>` or `Guards: <the risk>`.
 - An issue that must wait for an earlier issue of the array has a line `Depends on: @<k>`. k is the place of that issue in the array, from 1. Example: `Depends on: @2`. k is less than the place of this issue. The line holds only `@<k>` and issue numbers in the forms `#N`, `<owner>/<repo>#N` and `<repo> #N`, with a comma or a space between two of them. `Depends on: @2 and #123` fails: write `Depends on: @2, #123`.
 - Prefer one standalone issue for a small, cohesive plan. Give it `Mockup lines:` when it builds the mockup. Only in a plan with several issues is the first issue the parent. That parent has no `Mockup lines:` line.

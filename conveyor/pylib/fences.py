@@ -23,7 +23,7 @@ line is kept: a line in a block gets \\x01 before it and its opening fence \\x02
 is. With code a line of indented code outside a block is left out too: a line indented four columns past the text of
 the list items it is in, where no paragraph goes on (after a blank line, a heading or other indented code, or at the
 start of a list item); a line so indented just after paragraph text goes on that paragraph and is kept. The readers of
-a slice's note use it, so a note an issue pastes as code is not the issue's own. Only they use code 2, the loose read
+a slice's note and unfencedkind() (lib/followups.sh) use it, so a note or `Release fix:` line pasted as code is not the issue's own. Only they use code 2, the loose read
 of a text the reader refuses: it refuses none of the shapes below. The reader of a planner's decision blocks
 (plandecsave() of lib/planrun.sh) calls unfenced() with mark and loose, in-process. A line that starts an HTML block is kept, with the
 lines of its block (with html False all are left out, as GitHub shows no Markdown heading in them: the Chain heading
@@ -143,7 +143,6 @@ class Reader:
         self.inhtml = False  # loose: an HTML block is open (html())
         self.hend = None  # its end mark, None when a blank line ends it
         self.hide = False  # a browser hides its text: its later lines are left out
-        self.hw = 0  # the text column of the list item it is in: a line indented less ends it
         self.W = self.W1 = self.I1 = self.LI = 0
         self.M, self.S = [], []
         self.P = self.L = self.Q = False  # Q: P as Markdown reads it (para())
@@ -281,7 +280,7 @@ class Reader:
         self.P = self.Q = self.icode = False
         if self.keephtml:
             out.append(line)
-        self.inhtml, self.hend, self.hide, self.hw = True, None, False, self.W
+        self.inhtml, self.hend, self.hide = True, None, False
         for start, end, hide in HEND:
             if g := start.match(self.c):
                 self.inhtml, self.hend, self.hide = not end.search(self.c, g.end()), end, hide
@@ -350,18 +349,16 @@ class Reader:
 
     def record(self, no, rec, out):
         """Read the line rec (line no of the text) and put what is kept of it in out."""
-        # A line indented less than the list item of an open HTML block ends the item, and the block in it: it has no
-        # lazy line. Bug: such a block waited for a blank line, so it kept a note in the `~~~` fence after `- <details>`.
-        if self.inhtml and not blank(rec) and col(rec) < self.hw:
-            self.inhtml = False
+        # A line indented less than the list item of an open HTML block or fence ends the item, and its block with it:
+        # neither has a lazy line. Bug: an HTML block waited for a blank line, so it kept a note in the `~~~` fence
+        # after `- <details>`.
+        if (self.inhtml or self.open) and not blank(rec) and col(rec) < self.W:
+            self.inhtml, self.open = False, ""
         if self.inhtml:  # loose: a line of an open HTML block (html())
             self.inhtml = not (blank(rec) if self.hend is None else self.hend.search(rec))
             if not self.hide and self.keephtml:
                 out.append(rec)
             return
-        # A line indented less than the list item of an open fence ends the item, and its block with it.
-        if self.open and self.W > 0 and not blank(rec) and col(rec) < self.W:
-            self.open = ""
         line = rec
         while line is not None:
             line = self.inside(line, out) if self.open else self.outside(no, rec, line, out)

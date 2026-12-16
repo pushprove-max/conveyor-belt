@@ -114,12 +114,13 @@ dwsaved() { # <worktree> <issue json>
 # old evidence again. In its place the saved reply (dwsaved()) is checked again on the tree the fix left (donewhen()),
 # its line carrying the result (dwagain()), then ownerwait() and checkedrest(). A fix that edits a file the reply
 # cites while its evidence still holds (a lint fix in that file) so starts no session. With no saved reply, or when
-# that check cannot run, fails an item or has a note (a file the reply names is not in the worktree: a split moved it
-# out of the card), so the fix broke a citation, it is checked() itself: the fix's own reply is checked, and its DWFIX
-# session says the evidence on the tree now. Fails when the card blocked.
+# that check cannot run, fails an item or has a note (a file the reply names is not in the worktree, or a size split
+# moved it to a slice, DWDROPPED), so the fix broke a citation, it is checked() itself: the fix's own reply is checked,
+# and its DWFIX session says the evidence on the tree now. Fails when the card blocked.
 checkedgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields> (checked()'s)
-  local r k
-  r=$(dwsaved "$3" "$4") && r=${r#*$'\n'} && k=$(donewhen "$3" "$4" "$r" 2>/dev/null) \
+  local r k drop=${DWDROPPED:-}
+  local DWDROPPED=''
+  r=$(dwsaved "$3" "$4") && r=${r#*$'\n'} && k=$(DWDROPPED=$drop donewhen "$3" "$4" "$r" 2>/dev/null) \
     && { [ -z "$k" ] || [ "$(jq '(.failed | length) + (.notes // [] | length)' <<<"$k" 2>/dev/null)" = 0 ]; } || { checked "$@"; return; }
   dwagain "$1" "$2" "$3" "$4" "$(treeof "$3")" "$r" "$7" "$(jq -r '.reason // ""' <<<"$7")" "$k" || return 1
   ownerwait "$1" "$2" "$3" "$6" || return 1

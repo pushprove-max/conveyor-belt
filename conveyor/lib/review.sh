@@ -353,7 +353,7 @@ reviewtools() { # [noshell]
   local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP (lib/control.sh)
   REVIEW_BIN='' REVIEW_SAY='You have no shell'; [ "${1:-}" = noshell ] || reviewbin
   if [ -n "$REVIEW_BIN" ]; then t+=,Bash a=(--allowedTools 'Bash(cb-ast:*)')
-    REVIEW_SAY="Your shell runs one command, cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every command that writes"; fi
+    REVIEW_SAY="Your shell is read-only: it runs cb-ast, a read-only ast-grep (cb-ast run -p '<pattern>' -l <language> [<path>...]), and Claude Code's own read-only commands. It refuses every command that writes"; fi
   REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
 }
 # REVIEW_BIN: bin/ (cb-ast) when bin/ast-grep runs, else empty; reviewpath() puts it first on PATH (a Codex one too).
@@ -361,7 +361,7 @@ reviewbin() { REVIEW_BIN=$(sgbindir) || REVIEW_BIN=''; } # sgbindir(): lib/agy.s
 reviewpath() { [ -z "$REVIEW_BIN" ] || export PATH="$REVIEW_BIN:$PATH"; }
 # One Claude review (a backup when Codex usage runs out), called by review() and ending as it does: the same
 # instructions and brief, the same answer file, record fields and spent file, its stream read as a session's is
-# (SESSIONREAD). It cannot change anything: its tools are Read, Grep and Glob, with a shell for cb-ast alone when
+# (SESSIONREAD). It cannot change anything: its tools are Read, Grep and Glob, with a read-only shell (cb-ast and Claude Code's own read-only commands) when
 # ast-grep is installed, and no tool that edits or writes; no settings, hooks or MCP servers (reviewtools()) but Serena's
 # search tools by the rule Serena (serenaargs()). Should a write get through all the same, the worktree is put back to the
 # change review() was given (everything is staged before a review): any file it changed or added is undone, bar Serena's
@@ -456,8 +456,9 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # <worktree>.effects ({finding, effect, reason} a line, with a self-heals ruling's heal and a first review's round1, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
 # card, and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
 # reason gives, its reason saying so: it is never moved, and at the card's last review it goes where any harm finding
-# goes as the card lands (afterreview(), lib/card.sh): it is filed as a follow-up, or, on a follow-up at the depth cap,
-# a P2 or P3 goes on the self-heals list and a P0 or P1 gets its own card (capheals(), lib/fufile.sh). A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own but the one above, and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()). HEALWAYS: the ways a self-heals finding heals, as the judge is told them (JUDGE, below; healsrejudgeprompt(), lib/healsrejudge.sh), set here, not in lib/paths.sh, as JUDGE reads it when this file is sourced, also by a test that sources this file alone.
+# goes as the card lands (afterreview(), lib/card.sh): followups() (lib/followups.sh) or capheals() (lib/fufile.sh)
+# files it as a follow-up, parks a P2 or P3 on the self-heals list (or a P0 or P1 as its own card at the depth cap),
+# or records a commitonly() finding on the filed line without filing one. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own but the one above, and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()). HEALWAYS: the ways a self-heals finding heals, as the judge is told them (JUDGE, below; healsrejudgeprompt(), lib/healsrejudge.sh), set here, not in lib/paths.sh, as JUDGE reads it when this file is sourced, also by a test that sources this file alone.
 HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment)' HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that
@@ -648,10 +649,11 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
 # each finding of <worktree>.judge.marks with the lines it cites (excerpts(), as the Board shows them), less the staged ones that change adds each of (exshown()):
 # the judge reads a larger diff (its file, judgediffsay()) and the code by its tools. A finding with no lines that can be read has none beside it.
 # Each finding's lines come with JUDGECONTEXT lines before and after them, and, with <the tree before the last fix round>, the lines that fix deleted too,
-# as the Board shows them; with <the tree of the card's first ruling> (card()'s ftree), the lines as they were then, when they differ. The replay (replay.sh) writes the marks file it reads.
+# as the Board shows them; with <the ruling trees> (card()'s ftree: `<file>\t<from>\t<to>\t<tree>` per ruled citation),
+# the lines at that citation's first ruling, when they differ. The replay (replay.sh) writes the marks file it reads.
 JUDGECONTEXT=10
-judgefindings() { # <worktree> [<the tree before the last fix round> [<the tree of the card's first ruling>]]
-  local d m f ex ex2 h=''
+judgefindings() { # <worktree> [<the tree before the last fix round> [<the ruling trees, one "<file>\t<from>\t<to>\t<tree>" a line>]]
+  local d m f ex ex2 h='' p a b rt at
   d=$(git -C "$1" diff --cached 2>/dev/null) || d=''
   [ -z "$d" ] || ! judgediffinline "$(wc -l <<<"$d")" || { printf '%s\n%s\n\n' "$JUDGEDIFFHEAD" "$d"; h=$(git -C "$1" diff --cached -U0 2>/dev/null | diffhunks 0); }
   echo '# The findings'
@@ -659,9 +661,35 @@ judgefindings() { # <worktree> [<the tree before the last fix round> [<the tree 
     jq -r '"F\(.n) [\({inside: "inside the diff", outside: "outside the diff", none: "no place"}[.place])\(if .kind then "; always accepted: \(.kind)" else "" end); proof line: \(.proof // "none")] \(.finding)"' <<<"$m"
     f=$(jq -r .finding <<<"$m")
     ex=$(excerpts "$1" "${2:-}" <(printf '%s\n' "$f") "$JUDGECONTEXT") || ex='[]'
-    [ -z "${3:-}" ] || [ "$3" = "${2:-}" ] || { ex2=$(excerpts "$1" "$3" <(printf '%s\n' "$f") "$JUDGECONTEXT") && ex2=$(jq -c --argjson e "$ex2" '. as $x | . + [$e[] | select(.side == "fix") | select(. as $y | any($x[]; .side == "fix" and .lines == $y.lines) | not) | .side = "ruling"]' <<<"$ex") && ex=$ex2; } || :; [ -z "$h" ] || { ex2=$(exshown "$h" <<<"$ex") && ex=$ex2; } || :
+    if [ -n "${3:-}" ]; then
+      while IFS=$'\t' read -r p a b; do
+        [ -n "$p" ] && [[ $a =~ ^[0-9]+$ ]] || continue
+        at=$p:$a; [ -z "$b" ] || at+=-$b
+        a=$((10#$a)); [ "$a" -ge 1 ] || continue
+        [[ ${b:-} =~ ^[0-9]+$ ]] && b=$((10#$b)) && [ "$b" -ge "$a" ] || b=$a
+        rt=$(rulingtree "$3" "$p" "$a" "$b")
+        [ -n "$rt" ] && [ "$rt" != "${2:-}" ] || continue
+        ex2=$(excerpts "$1" "$rt" <(printf '[P2] %s\n' "$at") "$JUDGECONTEXT") && ex2=$(jq -c --argjson e "$ex2" '. as $x | . + [$e[] | select(.side == "fix") | select(. as $y | any($x[]; (.side | IN("fix", "ruling")) and .at == $y.at and .lines == $y.lines) | not) | .side = "ruling"]' <<<"$ex") && ex=$ex2 || :
+      done < <(excite "$1" <(printf '%s\n' "$f"))
+    fi
+    [ -z "$h" ] || { ex2=$(exshown "$h" <<<"$ex") && ex=$ex2; } || :
     jq -r '.[] | .from as $f | "  Lines at \(.at) (\({new: "the staged change", old: "the code before the change", fix: "the code before the last fix round", ruling: "the code at the first ruling"}[.side])):", (.lines | to_entries[] | "    \($f + .key): \(.value)")' <<<"$ex"
   done < <(jq -c '.[]' "$1.judge.marks")
+}
+# The earliest ruling tree in <ftree lines> for citation <file> <from> <to>: exact (file, from, to) match first, else
+# the earliest entry on <file> overlapping [from, to], else overlapping [from - JUDGECONTEXT, to + JUDGECONTEXT], else
+# the earliest entry on <file>, else empty.
+rulingtree() { # <ftree lines> <file> <from> <to>
+  awk -F '\t' -v p="$2" -v a="$3" -v b="$4" -v c="$JUDGECONTEXT" '
+    BEGIN { a += 0; b += 0; c += 0 }
+    $1 == p {
+      f = $2 + 0; t = $3 + 0
+      if (f == a && t == b) { print $4; found = 1; exit }
+      if (!ov && f <= b && t >= a) ov = $4
+      if (!near && f <= b + c && t >= a - c) near = $4
+      if (!any) any = $4
+    }
+    END { if (!found) { if (ov) print ov; else if (near) print near; else if (any) print any } }' <<<"$1"
 }
 # The findings the last fix round of the card was told to fix, each with its id and the reason the judge gave when it
 # accepted it, none when the judge gave no readable line for it (the reason findings.jsonl keeps for the review that
@@ -749,6 +777,18 @@ healsnone() { # <card> <worktree>
   [ ! -s "$2.effects" ] || { jq -c --argjson f "$fs" 'select(.finding | IN($f[]) | not)' "$2.effects" > "$2.effects.new" && mv -f "$2.effects.new" "$2.effects"; } || return 1
   healsunput "$1" <(jq -cn --argjson f "$fs" '{d: ($f | map({finding: .}))}') all
 }
+# Each finding of <worktree>.review when it stands with no judge (`control judge off`, or a failed judge) that an entry
+# of the self-heals list names is seen again on <card> of <issue>, resetting its expiry date (healsseen(), lib/healslist.sh).
+healsseenreview() { # <card> <issue> <worktree>
+  local s items=()
+  { [ -s "$SELFHEALS" ] || [ -s "$HEALSDROPPED" ]; } && [ "$(verdict "$3.review")" != none ] || return 0
+  s=$(leftovers "$3.review" | jq -rR 'gsub("[[:space:]]+"; " ") | select(. != "")') || return 1
+  [ -z "$s" ] || { mapfile -t items <<<"$s"; healsseen "$1" "$2" "${items[@]}"; }
+}
+healsstood() { # <card> <issue> <worktree>: judged()'s stand-as-written cleanup and sighting
+  healsnone "$1" "$3" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2
+  healsseenreview "$1" "$2" "$3" || echo "conveyor: cannot tell the self-heals list which of the findings of $1 were seen again" >&2
+}
 # Whether the light judge (judgelight(), lib/control.sh) may judge the review beside <worktree>: none of its findings
 # is at P0 (a finding's level as counts() reads it, lib/donewhen.sh: its first [P0] to [P3] mark, P1 with none), and its staged
 # change touches no pipeline file (the pack's pipelineFiles, or a file under one: onpipeline(), lib/followups.sh).
@@ -782,10 +822,10 @@ def refused($d; $e):
 # The review beside the worktree, judged: prints the review's fields, with judge (above) when the judge was asked.
 # The judge is the light one (judgelight()) when the record sets one the pack allows and lightok() holds, else the
 # judge seat (judgeseat()). It never fails: whatever goes wrong, the review stands as the reviewer wrote it.
-judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the tree of the card's first ruling>]]]
+judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the ruling trees>]]]
   local wt=$3 ja before outside readat j why f back fu area r1 light stood='' je='' jr rare
   ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
-    || { healsnone "$1" "$wt" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2; printf '%s\n' "$5"; return 0; }
+    || { healsstood "$1" "$2" "$wt"; printf '%s\n' "$5"; return 0; }
   # fu: the card is a review follow-up (its issue's "Follow-up depth: N", N 1 or more); area: its issue's area label,
   # which its self-heals list entries keep; r1: this is a later review of the card, not its first (an earlier review line of the card with a verdict). With unreadable records, keep the first review protections.
   fu=$(jq -r '[.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0 | if . > 0 then "1" else "" end' <<<"${6:-null}" 2>/dev/null) || fu=''
@@ -871,8 +911,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
       outside: ($d | map(select(.outside and (.heals | not)) | del(.accept, .outside)))} + (($d | map(select(.heals) | del(.accept, .heals))) as $h | if $h == [] then {} else {selfheals: $h} end)
       + (if $s.whole then {} else {failed: "the answer of the judge does not hold exactly one line for each finding and no other, each accepted one with its reason and cost", decided: ($d | map(select(.undecided | not)) | length), raw: ($r | .[-2000:])} end)' <<<"$j")
   fi
-  # A review that stands as the reviewer wrote it: its findings keep no kind an earlier round gave them (healsnone()).
-  [ -z "$stood" ] || healsnone "$1" "$wt" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2
+  # A review that stands as the reviewer wrote it: its findings keep no kind an earlier round gave them, and reset any matching self-heals entry's expiry date (healsstood()).
+  [ -z "$stood" ] || healsstood "$1" "$2" "$wt"
   rm -f "$wt.judge" "$wt.judge.marks" "$wt.judge.said" "$wt.judge.events" "$wt.judge.err" "$wt.review.new" "$wt.outside.new" "$wt.effects.new" "$wt.judge.said.new"
   # The judge's line keeps the findings of the last fix round it was given (back: fixedbefore()'s lines, with their
   # E<n> ids), which the judge replay (lib/replay.sh) gives its judge in turn: the rounds file is not kept with the records.

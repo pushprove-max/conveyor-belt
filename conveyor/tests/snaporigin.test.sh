@@ -35,3 +35,23 @@ t_snaptimesbuild() {
   [ "$x" = '[true,true,true,true]' ] && [ ! -e "$ST/snapshot.json.times.7.pending" ] \
     || fail "after a build of a full times file ($k lines) and one pending line: [kept $k, oldest two cut, pending line next, the build's own ok line last] = $x; $(tail -2 "$ST/snapshot.json.times")"
 }
+
+# Bug it catches (self-heals h609e8dfa0387): a test map build waiting for a slot writes only .conveyor/test-map.build.json,
+# which snapinputs() did not watch, so a young kept snapshot stayed not due and the Board showed the old build state.
+t_snapmapbuild() {
+  local due f t
+  setup '[]'
+  f="$R/.conveyor/test-map.build.json"
+  echo '{"state":"made","kind":"build"}' > "$f" || fail "test-map.build.json could not be written"
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) + 5))
+  touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "snapshot mtime could not be set"
+  due=$( ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; trap 'if snapinputs; then echo due >&3; else echo same >&3; fi' EXIT
+    . "$SRC/conveyor.sh" snapshot --times > /dev/null 2>&1 ) 3>&1 )
+  [ "$due" = same ] || fail "a clean young snapshot was already due before updating test-map.build.json: $due"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) + 10))
+  echo '{"state":"waiting","kind":"build"}' > "$f" && touch -t "$t" "$f" || fail "test-map.build.json could not be updated"
+  due=$( ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; trap 'if snapinputs; then echo due >&3; else echo same >&3; fi' EXIT
+    . "$SRC/conveyor.sh" snapshot --times > /dev/null 2>&1 ) 3>&1 )
+  [ "$due" = due ] || fail "updating .conveyor/test-map.build.json did not make the young kept snapshot due: $due"
+}

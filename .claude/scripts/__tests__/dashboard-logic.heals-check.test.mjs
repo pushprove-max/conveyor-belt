@@ -166,11 +166,14 @@ test('checkNamesOf: an entry checked by an earlier run keeps its readers\' names
 });
 
 // Bug it catches: a fix run step whose landing had nothing to land (main held its change) counted as a commit on main,
-// so the run's Landed as said "1 commit on main" for a run that landed none.
+// so the run's Landed as said "1 commit on main" for a run that landed none. Bug it also catches (self-heals entry
+// h06ec9af65e04): a pre-update no-op record kept main's starting sha with no nothing flag and counted as 1 commit.
 test('commitsOf: a fix run counts the commits it landed, not a step with nothing to land or a failed one', () => {
   const landing = [{ step: 'judge', landed: true, sha: 'abc1234' }, { step: 'second', landed: true, nothing: true }];
   assert.equal(fix.commitsOf({ landing }), 1);
   assert.equal(fix.commitsOf({ landing: [landing[1], { step: 'judge', landed: false, reason: 'lint' }] }), 0);
+  assert.equal(fix.commitsOf({ sha: 'abc1234567890', landing: [{ step: 'judge', landed: true, sha: 'abc1234' }] }), 0, 'a landing sha that matches the run start sha made no new commit');
+  assert.equal(fix.commitsOf({ sha: 'def9999999999', landing: [{ step: 'judge', landed: true, sha: 'abc1234' }] }), 1, 'a distinct landing sha counts');
 });
 
 // Bug it catches: an entry whose step had nothing to land (main held its change) showed the chip Landed, for a run

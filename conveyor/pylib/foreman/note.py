@@ -18,6 +18,7 @@ import os
 import re
 import sys
 
+from ..snapshot.facts import writeatomic
 from . import common, common_claim
 from .tell import oneline
 
@@ -55,25 +56,15 @@ def put(sid, card, kind, text, recs):
         return 1
     noted = common.FD + "/noted"
     try:
-        with open(noted, "rb") as f:
+        with open(noted, encoding="utf-8", errors="replace") as f:
             old = f.read()
     except OSError:
-        old = b""
-    r = repo.encode()
-    if old.split(b"\n", 1)[0].decode("utf-8", "surrogateescape") != sid:
-        new = sid.encode() + b"\n" + r + b"\n"
+        old = ""
+    if old.split("\n", 1)[0] != sid:
+        new = f"{sid}\n{repo}\n"
     else:
-        new = old + (b"" if r in old.split(b"\n") else r + b"\n")
-    tmp = f"{noted}.{os.getpid()}"
-    try:
-        with open(tmp, "wb") as f:
-            f.write(new)
-        os.replace(tmp, noted)
-    except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        new = old + ("" if repo in old.split("\n") else f"{repo}\n")
+    if not writeatomic(noted, new):
         print(f"foreman.sh note: {noted} cannot be written", file=sys.stderr)
         return 1
     return 0

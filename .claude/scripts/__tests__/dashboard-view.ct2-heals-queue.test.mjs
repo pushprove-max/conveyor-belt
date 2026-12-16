@@ -248,6 +248,22 @@ test('Docs sheet: no answer, and the list read again has none of the kept entrie
   assert.match(shownNote(w) || '', /^Filed: .*3 kept entries left it, filed in 1 card\./, 'the note is in no hidden pane');
 });
 
+// Bug it catches (issue 3539): the Docs batch sheet hardcoded 1 card and never asked `heals docs --count`, so its
+// button and footer did not show the split card count.
+test('Docs sheet: asks heals docs --count and shows the multi-card count on the button and footer', async () => {
+  const w = v2({ query: '?tab=selfheals&list=docs&sheet=docs%7Csample%7Carea%3Aboard' });
+  let answer;
+  w.replies = { control: new Promise((r) => { answer = r; }) };
+  showDocs(w); await settle();
+  const counts = () => w.posts.filter((p) => p.url === 'control' && p.body.args.includes('--count')).map((p) => [...p.body.args.slice(0, 3), ...p.body.args.slice(3).sort()]);
+  assert.deepEqual(counts(), [['docs', 'area:board', '--count', 'bug1', 'bug2', 'cln']]);
+  assert.equal(w.document.querySelector('.sh-sheet [data-act="sheet-queue"]').textContent, 'File docs sweep cards and queue');
+  answer({ ok: true, status: 200, text: () => Promise.resolve('2') });
+  await settle(); await settle(); await settle();
+  assert.equal(w.document.querySelector('.sh-sheet [data-act="sheet-queue"]').textContent, 'File 2 docs sweep cards and queue');
+  assert.match(w.document.querySelector('.sh-sheet .sh-sheet-said').textContent, /2\s*cards estimated/);
+});
+
 // Bug it catches: a sheet the address opened (a reload) had no control in focus as its drawer opened, so the drawer
 // gave the focus back to the page's body when Cancel or Self-heals list closed it, and a keyboard user had to tab in again.
 [['Cancel', '[data-act="sheet-cancel"]'], ['Self-heals list', '.sh-crumb-list']].forEach(([name, sel]) => {
@@ -275,4 +291,26 @@ test('Batch sheet: Add focuses the added entry\'s check box with the drawer scro
   try { doc.querySelector('.sh-sheet [data-act="sheet-add"]').click(); await settle(); } finally { w.HTMLElement.prototype.focus = was; }
   // The first focus of the check box is Add's; a later redraw may keep the focus there without a scroll.
   assert.deepEqual(calls.find(([k]) => k === 'keep:sample:bug1'), ['keep:sample:bug1', false]);
+});
+
+// Bug it catches: after a reload (or another filing removing the original area's last entry while the sheet is open),
+// the sheet's original area has no Review batch button left, so openerOf() returned null and Cancel or Self-heals list
+// dropped focus back to document.body.
+[['Cancel', '[data-act="sheet-cancel"]'], ['Self-heals list', '.sh-crumb-list']].forEach(([name, sel]) => {
+  test(`Batch sheet whose original area has no entries left: ${name} focuses a live control in the Self-heals panel`, async () => {
+    const w = v2({ query: '?tab=selfheals&sheet=batch%7Csample%7Carea%3Aboard' }), doc = w.document;
+    w.history.replaceState({ sheet: 'batch|sample|area:board', sheetKeys: ['sample:bug1'] }, '', w.location.href);
+    const d = full(T0);
+    d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+      entries: [{ ...ENTRY('bug1', 'harm'), area: 'area:engine' }], docs: { areas: [], entries: [] }, dropped: [] }];
+    deliver(w, d);
+    await settle();
+    assert.equal(doc.querySelector('.sh-drawer').hidden, false, 'sheet restored from history with the other area entry');
+    const b = doc.querySelector(`.sh-sheet ${sel}`);
+    b.focus(); b.click();
+    await settle();
+    assert.ok(doc.querySelector('.sh-drawer').hidden, 'the sheet closed');
+    assert.ok(doc.activeElement && doc.activeElement !== doc.body && doc.activeElement.matches('.sh-area[data-area="area:engine"] .sh-area-batch'),
+      `focus dropped to ${doc.activeElement && doc.activeElement.outerHTML.slice(0, 80)}`);
+  });
 });

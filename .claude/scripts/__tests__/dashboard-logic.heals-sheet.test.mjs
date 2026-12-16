@@ -21,7 +21,7 @@ const SH = { repo: 'sample', list: 'batch' };
 // were filed in 1 card, and that the landed card's entries left with no batch card. A hand drop (why dropped) is no filing.
 test('judgeFiling: entries a landed batch card moved to the dropped record count as filed, in their own card', () => {
   const now = listNow(answer([], { bug1: 101 }, [
-    { id: 'bug2', dropped: { time: '2026-12-10T09:59:00Z', why: 'fixed', filed: 'c-landed' } },
+    { id: 'bug2', dropped: { time: '2026-12-10T09:59:00Z', why: 'fixed', filed: 'c-landed', batch: 102 } },
     { id: 'cln', dropped: { time: '2026-12-10T09:59:00Z', why: 'dropped' } },
   ]), SH);
   // A JSON copy: the part runs in its own realm, whose arrays deepEqual does not match with this one's.

@@ -41,7 +41,7 @@ case "$c:$*" in
   'codex:exec --help' | 'codex:features list' | 'codex:debug models') exit 0 ;;
   opencode:--version) echo 'opencode v2.4.4'; exit 0 ;;
   opencode:models) echo 'prov/mod-1'; exit 0 ;;
-  agy:models) [ ! -f "$STUB/pl-nolist" ] || exit 1; echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
+  agy:models) [ ! -f "$STUB/pl-nolist" ] || exit 1; [ ! -f "$STUB/pl-agymodels" ] || { cat "$STUB/pl-agymodels"; exit 0; }; echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
   'opencode:run --help') printf '%s\n' '  --standalone  run without the shared service' '  --archived  archive the session when it ends'; exit 0 ;;
 esac
 printf '%s %s\n' "$c" "$*" >> "$STUB/pl-args"; echo "$PWD" >> "$STUB/pl-dirs"; cat > "$STUB/pl-prompt"

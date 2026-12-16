@@ -38,8 +38,9 @@ as the commit's author. To sign off commits you made already, run `git rebase --
   file limit now, and the functions (`<path><TAB><name>`) that are over the function limit or that the linter cannot
   measure (`lint-funcs.sh --list` says `not measured`). A change that splits an exempt file or function so it is in
   the limit removes its line from the exempt file. The function-length entry's `files` name the exempt file and leave
-  out `.conveyor/lint-funcs.sh`, `.conveyor/lint-shell.sh` and `.conveyor/lint-js.sh`: a change that only removes lines from a file those
-  `files` match needs no owner's yes, which is right for the exempt file and wrong for a linter.
+  out `.conveyor/lint-funcs.sh`, `.conveyor/lint-shell.sh`, `.conveyor/lint-js.sh` and `.conveyor/lint-traps.sh`: a
+  change that only removes lines from a file those `files` match needs no owner's yes, which is right for the exempt
+  file and wrong for a linter.
 - ruff is the linter of the Python files: the pack's `lint` field runs `ruff check` on each changed `.py` file, read
   only (`--no-fix`). Its config, `ruff.toml`, keeps ruff's default rules and adds the complexity rules `C901` and
   `PLR0915`, with their limits. ruff is a tool of the build machine, not a dependency of the Board or the engine; with
@@ -79,9 +80,10 @@ A test says why the behaviour matters and fails when it breaks; an existing test
 - Tests come in two tiers. The Card Spine, the files of `test.cardSpine` in `.conveyor/project.json`, runs in each
   card's Test step with the card's own test files, unless the rule Skip the Test step is on; every other test file is
   the Release Tier, which a release runs whole. A feature card that changes no core path adds no new test by
-  default. A change to a core path (a path or folder in the pack's `pipelineFiles`, or a path whose area rule says it
-  keeps core state, as `.conveyor/rules/records-state.md` does) needs a check that runs the changed code through its
-  real caller. A change with no code a caller can run (test files alone, test files and pages that no test reads, or
+  default. A change to a core path (a path or folder in the pack's `pipelineFiles`, or a path whose area rule file has
+  the line `Core: yes` in its first 10 lines, as `.conveyor/rules/records-state.md` does) needs a check that runs the
+  changed code through its real caller. A change with no code a caller can run (test files alone, test files and pages
+  that no test reads, or
   comments alone in product files) needs no such check. A bug fix outside the core adds one focused case to the
   Release-Tier file that owns the behaviour, not a Spine file and not a new file. Each Spine file and the shared
   helpers and fixtures the Spine loads are in `pipelineFiles`, so a change to them needs the owner's approval.
@@ -157,7 +159,7 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   processes of their cases. Each fork then copies fewer page table entries, so the tests use less system time. A
   `glibc.malloc.hugetlb` entry that `GLIBC_TUNABLES` has already stays as it is. To turn the setting off, set
   `CONVEYOR_TEST_HUGETLB=0` before the run. On macOS, and with the mode `never`, the tests set nothing.
-- `/units` (`hooks/units.tsx`): `claude plugin validate .` in the plugin's checkout. The project's checks run it when
+- `/pulse` (`hooks/units.tsx`): `claude plugin validate .` in the plugin's checkout. The project's checks run it when
   a change touches `hooks/`, `types/` or `.claude-plugin/`.
 - To run one card in the foreground, with no service, run `CONVEYOR_MAIN="$PWD" conveyor.sh run 1` in the project's
   checkout. `CONVEYOR_MAIN` names the project, as the engine's own checkout is the default.

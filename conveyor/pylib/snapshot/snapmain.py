@@ -26,9 +26,6 @@ def branches(s):
     return out
 
 
-PRLANDED = ("card", "issue", "title", "step", "time", "sha")
-
-
 def pushedcards(s):
     op = s.h.get("landingPr") if isinstance(s.h.get("landingPr"), dict) else None
     out = []
@@ -44,11 +41,9 @@ def pushedcards(s):
         if isnum(p.get("pr")):
             r["pr"] = p["pr"]
         if inpr:
-            # The landed row's own fields alone (PRLANDED): no reader of pushedCards reads the rest of the row (track,
-            # reviews, metrics, rollout; /units counts these rows by card and pr, hooks/sources.ts prCardsOf), which
-            # landed and the history give, and it was sent on every poll.
-            lr = s.landedrow(c)
-            r["landed"] = {k: lr.get(k) for k in PRLANDED}
+            # Open landing pull request marker alone: snaptail.py cuts() uses it to keep rows past PUSHKEEP;
+            # /units reads only card and pr (hooks/sources.ts prCardsOf), and no consumer reads a landed row here.
+            r["inPr"] = True
         out.append(r)
     return out
 
@@ -72,7 +67,7 @@ def out(i):
          "drift": i["dr"], "flaky": i["fl"], "belt": belt(s), "queue": q, "open": openpart(s), "control": ctl, "modelSettings": i["settings"], "researchReports": i["rr"],
          "accounts": i["accts"], "limits": i["ga"],
          "inFlight": cards.inflight(s.c),
-         "areaPrefix": i["area"], "packLandAs": None if i["pla"] == "" else i["pla"], "presets": i["pst"],
+         "areaPrefix": i["area"], "packLandAs": None if i["pla"] == "" else i["pla"], "presets": i["pst"], "suiteDefaults": i["sd"],
          "packPrMerge": None if i["ppm"] == "" else i["ppm"], "packPick": packpick(i["pef"], i["efforts"]), "packSplit": i["psp"], "packReviews": i["prv"],
          "waitWake": i["ww"], "forecast": s.forecast(), "awaitingDeploy": None if built is None else [{**e, **s.byof(e)} for e in built],
          "landed": landedpart(s), "landedCount": sum(1 for c in week(s) if day(c["x"]["endAt"]) == i["day"]), "branches": branches(s),

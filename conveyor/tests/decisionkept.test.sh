@@ -360,7 +360,7 @@ t_askfilingissues() {
 # card follows up, both held; the Tests page's record has no card of them; and a pick with both open takes neither.
 t_askfilingcards() {
   dkfollow; local out
-  echo '["type: bug", "area: engine"]' > "$STUB/issuelabels.7" # #7's labels, as GitHub gives a closed issue's
+  echo '[{"number": 7, "labels": [{"name": "type: bug"}, {"name": "area: engine"}]}]' > "$STUB/closed-issues.json" # #7's labels, as GitHub gives a closed issue's
   loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
   dkanswer 3; out=$(cat "$T/$CASE/run.out")
   [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] || fail "askowner() of $DKC answered with a FILE: option and its follow-ups did not go on: $out"

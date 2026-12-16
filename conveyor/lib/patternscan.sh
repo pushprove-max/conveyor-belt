@@ -170,8 +170,9 @@ psfacts() { # <id>
   # moves one it writes again, to its end),
   # so a scan that finds a known topic again uses its id, and psstore() writes that entry again (issue 3257: each scan
   # gave a known topic a new id, and the store kept one entry a scan). A store that does not read gives none. Their
-  # ids go to $TESTACTS/<id>.known, so psstore() closes those of them the scan does not give again (issue 3261) from
-  # the list this prompt got, not from the store at the scan's end, which another scan may have changed.
+  # ids go to $TESTACTS/<id>.known, so on a whole-history scan of every file (since all, no --area, no --diff) psstore()
+  # closes those of them the scan does not give again (issues 3261, 3264) from the list this prompt got, not from the
+  # store at the scan's end, which another scan may have changed.
   if [ -n "$st" ] && kp=$(jq -ce --argjson n "$PSMAXKNOWN" '[.patterns[] | select(.status | IN("proposed", "filed"))
     | select(.id | test("^[a-z0-9][a-z0-9-]{0,63}$"))] | .[-$n:]' <<<"$st" 2>/dev/null); then
     known=$(jq -r '.[] | [.id, .tier, .target, .summary] | map(strings // "" | gsub("\\s+"; " ")) | join(" | ")' <<<"$kp") \
@@ -307,7 +308,7 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # from a text the fence reader refuses) adds {id, reason} to
 # gone, the reason cut at 200 characters; psstore() reads it, and psend() leaves it out of the record. fenceRefused is
 # the fence reader's refusal of the text (null when it read it), so psstore() closes no pattern as stale on a scan
-# that kept no card; psend() leaves it out of the record too.
+# whose text the fence reader refused; psend() leaves it out of the record too.
 PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "");
   def skip($l; $w): .skipped += [{line: $l, why: $w}];
   def trimmed: until(length == 0 or (.[0] | test("\\S")); .[1:]) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
@@ -759,15 +760,14 @@ psdismiss() { # dismiss <id> <pattern id> --why <reason>
 # pattern: [{id, landedSha, before, after, outcome, estimate}], of a pattern a scan counted (it has before, and an
 # outcome: a timed-out one's before and after are null) with estimate null, or of a pattern kept with only the old rates
 # a week (baselinePerWeek and afterPerWeek numbers, no before) with before, after and outcome null and estimate
-# {baselinePerWeek, afterPerWeek}}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each null.
-# The records are each $TESTACTS/*.json but the store: when one of them does not read, none do, as in testacts().
+# {baselinePerWeek, afterPerWeek}}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each store key is null (`running` and `latest` still come from the scan records).
+# The records are each $TESTACTS/*.json but the store (tarecords(), tadead(), lib/testaction.sh): when one of them does not read, none do, as in testacts().
 pssnap() {
-  local s=null w h m n=null a=[] r=null p i hs=null dead=() fs=()
-  [ ! -d "$TESTACTS" ] || for p in "$TESTACTS"/*.json; do [ ! -e "$p" ] || [ "$p" = "$TESTACTS/$PSSTORE" ] || fs+=("$p"); done
-  [ "${#fs[@]}" = 0 ] || a=$(jq -cs 'map(objects | select(.action == "pattern-scan"))' "${fs[@]}" 2>/dev/null) || a=[]
-  for p in $(jq -r '.[] | select(.state == "running") | .pid | numbers' <<<"$a"); do kill -0 "$p" 2>/dev/null || dead+=("$p"); done
-  r=$(jq -c '($ARGS.positional | map(tonumber)) as $d | [.[] | select(.state == "running" and (.pid | IN($d[]) | not))]
-    + ([.[] | select(.state == "queued")] | sort_by(.asked)) | .[0]' --args "${dead[@]}" <<<"$a") && [ -n "$r" ] || r=null
+  local s=null w h m n=null a d r=null i hs=null
+  a=$(tarecords "$PSSTORE" 'map(select(.action == "pattern-scan"))')
+  d=$(tadead "$a")
+  r=$(jq -c --argjson d "$d" '[.[] | select(.state == "running" and (.pid | IN($d[]) | not))]
+    + ([.[] | select(.state == "queued")] | sort_by(.asked)) | .[0]' <<<"$a") && [ -n "$r" ] || r=null
   s=$(jq -c '[.[] | select(.state == "done")] | max_by(.end) | if . == null then null else {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs, source,
     patterns: (.patterns // []), cards: (.cards // []), skipped: (.skipped // []),
     promoteHarm: (.promoteHarm // []), dropStale: (.dropStale // []), clusterBatches: (.clusterBatches // []),

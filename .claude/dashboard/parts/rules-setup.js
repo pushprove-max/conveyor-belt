@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg;
+    lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg;
   let shared0;  // the shared parts themselves, for what a later part adds (leaveSetup: parts/rules-studio.js)
 
   // ---- the setup of a repository not yet onboarded ----
@@ -187,15 +187,9 @@
     }
     return o;
   }
-  // The review rules' rows (Most and Least reviews per card, Minor findings end the reviews): a record holds each only
-  // once it is set (control-defaults.json has none: the pack's value counts), so the rows name no data-keys and are
-  // asked whatever the record holds; their keys are read here.
-  const REVIEW_ROWS = ['reviewsmax', 'reviewsmin', 'minorstop'];
-  // The keys of rule k in a record: its row's (ROWKEYS), Lanes' own, a review rule's, Build prompt's, and the Judge's
-  // with its always-accepted kinds. Build prompt's row names no data-keys: control-defaults.json has no buildPrompt (a
-  // record without it reads as full), and a row with keys is asked only when the record holds one (onbAsked).
-  const keysOf = (k) => (k === 'lanes' ? ['lanes', 'laneLend'] : REVIEW_ROWS.includes(k) ? [`rules.${k}`] : k === 'build-prompt' ? ['buildPrompt']
-    : (ROWKEYS[k] || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []));
+  // The keys of rule k in a record: its row's (ROWKEYS and ROWKEYS_EXTRA, rules-moves.js), and the Judge's with its
+  // always-accepted kinds.
+  const keysOf = (k) => ((ROWKEYS_EXTRA && ROWKEYS_EXTRA[k]) || (ROWKEYS && ROWKEYS[k]) || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []);
   // The rows whose Pack's setting a preset can choose: their record field is the row's one key (ROWKEYS).
   const PACK_ROWS = ['land-as', 'pr-merge'];
   const valOf = (o, x) => (x.startsWith('rules.') ? o.rules[x.slice(6)] : o[x]);
@@ -218,9 +212,8 @@
     // A preset's Pack's setting (null) sends default: the record then follows the pack's push.landAs or push.prMerge.
     if (PACK_ROWS.includes(k)) return [[k, [src[ROWKEYS[k][0]] ?? 'default']]];
     if (k === 'judge') {
-      const rare = list(src.judgeRare).filter((x) => ['P0', 'P1', 'P2', 'P3'].includes(x));
       if (typeof src.judgeOn !== 'boolean') return null;
-      return [['judge', [src.judgeOn ? 'on' : 'off']], seat('judge'), ['judge', ['rare'].concat(rare.length ? rare : ['none'])], undoOf(src, 'judge', ['always'])];
+      return [['judge', [src.judgeOn ? 'on' : 'off']], seat('judge'), undoOf(src, 'judge', ['rare']), undoOf(src, 'judge', ['always'])];
     }
     if (k === 'never') {
       const to = list(src.rules.never).filter((a) => typeof a === 'string'), now = list(c.rules && c.rules.never);
@@ -746,11 +739,13 @@
   // read while the record named no rule confirmed opened it on every rule) is no longer asked, and Next does not send
   // it. With none left the setup shuts. The step shown stays (a step that lost all its rules gives way to the one after
   // it): its index counts only the steps before it that are left, so no step not yet sent is passed over. same: the
-  // part is the one drawn (but its read time): with no asked rule gone and the Card Spine the box was drawn with
-  // (OB.spine: a Tests part alone keeps the Rules part), the box is shown as drawn, not drawn again (a redraw replaced
-  // the control in focus on each refresh of an idle Board).
+  // part is the one drawn (but its read time): with no asked rule gone and, when the step shown includes Card Spine,
+  // the Card Spine the box was drawn with (OB.spine: a Tests part alone keeps the Rules part), the box is shown as
+  // drawn, not drawn again (a redraw replaced the control in focus on each refresh of an idle Board).
   function onbKeepAsked(todo, same) {
-    if (same && OB.spine === shared0.spineKey() && OB.keys.every((k) => todo.includes(k))) { S.ctx.setHidden(OB.box, false); return; }
+    const cur = !OB.start ? onbSteps()[OB.step] : null;
+    const spine = !cur || !cur[1].includes('spine') || OB.spine === shared0.spineKey();
+    if (same && spine && OB.keys.every((k) => todo.includes(k))) { S.ctx.setHidden(OB.box, false); return; }
     const before = onbSteps().slice(0, OB.step).map(([name]) => name);
     OB.keys = OB.keys.filter((k) => todo.includes(k));
     if (!OB.keys.length) { onbClose(false); return; }
@@ -797,7 +792,7 @@
   }
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg } = shared);
+      lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg } = shared);
     shared0 = shared;
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap
     // and onbCopyPick for their test (dashboard-logic.rules-prices.test.mjs).

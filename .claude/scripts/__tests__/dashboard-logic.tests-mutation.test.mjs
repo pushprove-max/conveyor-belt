@@ -14,7 +14,7 @@ const S = {
   ctx: { h: el, now: () => Date.parse('2026-01-01T00:00:10Z'), when: (iso) => iso, refusal: (t) => t, post: null },
 };
 const shared = {
-  S, ACTS: { run: 'Run this file now', 'suite-plan': 'Suite speed plan' }, ID: /^[0-9a-f]{12}$/, WAIT: 'wait', SENDING: 'sending',
+  S, ACTS: { run: 'Run this file now', 'suite-plan': 'Suite speed plan' }, ID: /^[0-9a-f]{12}$/, WAIT: 'wait', SENDING: 'sending', FILES_MAX: 20,
   num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null),
   obj: (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null),
   list: (v) => (Array.isArray(v) ? v : []),
@@ -38,6 +38,19 @@ test('mutState: a resumed check that ended after the ask is Done, not Queued, wh
   assert.match(api.mutState({ file: 'a.test.sh', mutation: stopped }), /^Queued/, 'the snapshot from before the check went on');
   const f = { file: 'a.test.sh', mutation: { state: 'done', at: '2026-01-01T00:00:01Z', end: '2026-01-01T00:00:08Z', killed: 2, of: 3 } };
   assert.match(api.mutState(f), /^Done /);
+  assert.equal(S.mutAsked.has('a.test.sh'), false);
+});
+
+// Bug it catches: an ask cleared only by a change of its check's at, state or end: a check that went on and paused
+// again before the next snapshot (same at, still stopped, no end, one more mutant tried) stayed Queued, not Paused.
+test('mutState: a resumed check that paused again before a snapshot is Paused, not Queued', async () => {
+  S.ctx.post = () => Promise.resolve({ ok: true, status: 200, headers: null, text: () => Promise.resolve('queued') });
+  const stopped = { state: 'stopped', at: '2026-01-01T00:00:01Z', tried: 1, of: 3, reason: 'a card needs a test slot' };
+  const out = said();
+  api.mutAsk([{ file: 'a.test.sh', mutation: stopped }], true);
+  await out;
+  assert.match(api.mutState({ file: 'a.test.sh', mutation: stopped }), /^Queued/, 'the snapshot from before the check went on');
+  assert.match(api.mutState({ file: 'a.test.sh', mutation: { ...stopped, tried: 2 } }), /^Paused for a card: .*mutant 3 of 3/);
   assert.equal(S.mutAsked.has('a.test.sh'), false);
 });
 

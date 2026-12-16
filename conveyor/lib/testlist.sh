@@ -385,7 +385,7 @@ covkeep() { # <worktree>
 # cases of the files the fix changed, then the run's timeout), stay kept. Else (a file run whole, or a log that names
 # no case) it keeps no `pass` line, nor, in a run that was given `changed` lines (rerunsince()), its `ok` lines.
 # With no HEAD or tree (git write-tree failed, as under load) it keeps no list: the next run could not compare the
-# trees, so it keeps none of its passes (tests() testkeep()) and runs the card's whole selection.
+# trees, so it drops its kept rerun list (tests() testkeep()) and runs the card's selection (still excluding flaky cases and valid cache hits).
 rerunlist() { # <worktree> <the staged change's id> <testfails() of the run> <HEAD> <tree>
   local old ran='' sel='' logs=() ch=''
   [ -n "${4:-}" ] && [ -n "${5:-}" ] || { rm -f "$1.rerun"; return 0; }

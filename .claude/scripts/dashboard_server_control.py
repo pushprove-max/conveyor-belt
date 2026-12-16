@@ -3,7 +3,8 @@
 # /control's and POST /machine's bodies, the host file, the plugin problem notes, the commands the host runs, the
 # answers and the ruling log, and run_script.
 
-import re  # already in the namespace run_part() gives; named here so ruff finds the name the checks below use
+import os  # already in the namespace run_part() gives; named here so ruff finds the names the checks below use
+import re  # likewise
 
 
 def suite_word(x, first, extra, longest):
@@ -204,8 +205,9 @@ def control_ok(body):
             return n in (2, 3) and v[0] in HEALS_STEPS and globals()['MODEL'].fullmatch(v[1]) is not None and (n == 2 or (v[1] != 'default' and v[2] in globals()['EFFORTS']))  # the Rules tab's Self-heals rows: one step's model [effort], or default
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
         rest = v[2:]
+        entry = globals()['DOCS_ID'] if v[0] == 'docs' else globals()['HEALS_ID']  # the base part's
         if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
-            return v[0] == 'batch' and 1 <= len(rest) - 1 <= 400 and all(globals()['HEALS_ID'].fullmatch(x) for x in rest[1:])  # the base part's
+            return 1 <= len(rest) - 1 <= 400 and all(entry.fullmatch(x) for x in rest[1:])
         if rest[:1] in (['--held'], ['--queue']):
             rest = rest[1:]
         if rest[:1] == ['--prio']:
@@ -216,7 +218,6 @@ def control_ok(body):
             if len(rest) < 2 or not globals()['said_ok'](rest[1]) or len(rest[1]) > 200:  # the base part's
                 return False
             rest = rest[2:]
-        entry = globals()['DOCS_ID'] if v[0] == 'docs' else globals()['HEALS_ID']  # the base part's
         return len(rest) <= 400 and all(entry.fullmatch(x) for x in rest)
     if a in ('approve', 'decline'):  # the issue (or the card id of a card with no issue), then a condition (approve) or a reason (decline), if any
         g = globals()  # the base part's names
@@ -358,13 +359,30 @@ def test_files(action, args):
     return each if len(each) > 1 else None
 
 
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(globals()['HERE']))  # the checkout or Board install this server runs from
+
+
+def tests_title_max(root):
+    """The editor's title limit (TITLE_MAX) of root's .claude/dashboard/panels/tests.js, read there so TEST_ISSUE_TITLE
+    and PS_FILE_BODY never drift from the Tests page. Any shape other than one TITLE_MAX = <N> (1 to 9999) is a
+    ValueError naming the file and line, so the server does not start with a limit it cannot read."""
+    path = os.path.join(root, '.claude', 'dashboard', 'panels', 'tests.js')
+    with open(path, encoding='utf-8') as f:
+        found = [(i, m.group(1).strip()) for i, line in enumerate(f, 1)
+                 for m in re.finditer(r'(?<![A-Za-z0-9_$])TITLE_MAX\s*=\s*([^,;]*)', line.split('//', 1)[0])]
+    if len(found) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', found[0][1]):
+        where = f'{path}:{found[0][0]}' if len(found) == 1 else f'{path} (lines {[i for i, _ in found]})'
+        raise ValueError(f'{where}: one TITLE_MAX = <N> expected, found {[v for _, v in found]}')
+    return int(found[0][1])
+
+
 # The Auto-file guards and settings of a rule, and a value of one, as `conveyor.sh testrules` takes them (it checks each).
 RULE_GUARDS = frozenset({'perDay', 'maxOpen', 'quietDays', 'burst'})
 RULE_KEYS = frozenset({'on', 'measure', 'limit', 'runs', 'minRuns', 'days', 'minClock'})
 RULE_VALUE = re.compile(r'true|false|usual|clock|flaky|failed|[0-9]{1,6}(\.[0-9]{1,3})?')
 USD = re.compile(r'off|[1-9][0-9]{0,4}|100000')  # a dollar limit `control rules` and `machine daylimit` take: whole dollars 1 to 100000, or off
 TEST_ISSUE_BODY = 2500  # the most characters of an issue body the Tests page files: 3 bytes each still fit MAX_CONTROL_BODY
-TEST_ISSUE_TITLE = 200  # the most characters of an issue's title the Tests page files (TITLE_MAX, panels/tests.js)
+TEST_ISSUE_TITLE = tests_title_max(PLUGIN_ROOT)  # read from TITLE_MAX in .claude/dashboard/panels/tests.js
 # The most files of one Tests page action on a list of files; such a body may be TEST_FILES_MAX times MAX_CONTROL_BODY.
 TEST_FILES_MAX = 20
 MAX_TEST_LIST_BODY = TEST_FILES_MAX * MAX_CONTROL_BODY
@@ -449,7 +467,6 @@ def host_file():
         raise ValueError('conveyor/host.json is missing or not understood') from e
 
 
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(HERE))  # the checkout this Board runs from
 NOTE_LINE = re.compile(r'- (?P<at>\S+) · card (?P<card>\S+) · (?P<text>.*)')  # a plugin-bugs.md note (foreman/stop.sh)
 # A note that names the issue it was filed as (foreman/stop.sh's and foreman.sh's test): it is not filed again.
 # The note's guessed cause (foreman/stop.sh's "cause not checked: <text>" part): it ends at the card, evidence or filed part, each in its own shape, a card id or "-", a path or "-" (so a cause that says ", card lookups" goes on).
@@ -627,8 +644,8 @@ def control_script(action, args, main, today, record=None, user=None):
     held there, once the owner confirmed it) closes the issue with a comment that says so, then shuts its blocked card, if any (conveyor.sh shut). close-issue (the Queue page's Close issue, one issue a call) shuts the issue's card first when one waits or runs (conveyor.sh shut), then closes the issue with its comment. build files a declined finding of the record's list
     as an ordinary issue (conveyor.sh declined build: once, however often it is asked); dismiss marks lines of that list
     dismissed by the Board user, so they leave the Declined panel (conveyor.sh declined dismiss); heals batch files
-    cards of at most rules.batchsize entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs one docs
-    sweep card with an area's entries of the docs list (conveyor.sh heals docs); heals harm files each entry of the
+    cards of at most rules.batchsize entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs docs
+    sweep cards in the same way with an area's entries of the docs list (conveyor.sh heals docs); heals harm files each entry of the
     self-heals list named as its own follow-up and takes it off the list, heals drop takes them off (conveyor.sh heals
     harm, heals drop), heals harm --again gives back a dropped harm entry's blocked card or files its card with no record again (conveyor.sh heals harm --again), heals fixed takes entries a check marked fixed-unchanged off as fixed and heals keep keeps them open (conveyor.sh heals fixed, heals check keep); heals-check starts a check of the self-heals list against main and heals-check-stop stops it (conveyor.sh heals check, heals check stop); heals-fix starts a fix of the open comment and doc cleanups and heals-fix-stop stops it (conveyor.sh heals fix, heals fix stop).record is the checkout of the record the action
     is for: every action runs on its Conveyor record (and approve, decline and unlabel in its GitHub repository), never
@@ -705,8 +722,10 @@ done'''
     if action == 'release-run':
         # Release: the owner's yes to release-prep, then release, which run on the host after the answer; prep: release-prep
         # alone (Draft notes, Run suite); or Stop. A release over a red suite (anyway) or with no suite run (skip) is logged
-        # under the Board user who confirmed it.
-        return f'{conv} release-run {" ".join(q(x) for x in args)}' + (f' --by {q(f"Board user {user}")}' if args[:1] in (['anyway'], ['skip']) else '')
+        # under the Board user who confirmed it; skip bounds its wait so the Board request never times out on a slow release.
+        return (('CONVEYOR_RELSKIP_WAIT=30 ' if args[:1] == ['skip'] else '')
+                + f'{conv} release-run {" ".join(q(x) for x in args)}'
+                + (f' --by {q(f"Board user {user}")}' if args[:1] in (['anyway'], ['skip']) else ''))
     if action in ('test-settings', 'prices', 'split-limits'):
         # The record's pack (.conveyor/project.json of its main), changed by the engine's own command, which checks it.
         return '%s %s %s' % (conv, action, ' '.join(q(x) for x in args))
@@ -867,8 +886,8 @@ def run_script(args, timeout, env=None, stdin=None):
     with (sp := globals()['subprocess']).Popen(args, stdin=None if stdin is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, start_new_session=True, env=env) as p:
         try:
             out, err = p.communicate(stdin, timeout=timeout)
-        except subprocess.TimeoutExpired:
+        except sp.TimeoutExpired as e:
             os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
+            e.output, e.stderr = p.communicate()
             raise
     return subprocess.CompletedProcess(args, p.returncode, out, err)

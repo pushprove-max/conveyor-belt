@@ -41,7 +41,9 @@
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
   including cards outside `now`. When all slots are full, the `now` card takes a slot beyond the cap, and the
   Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
-  most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked or when it closes. A
+  most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked, or when a list of open
+  issues that the loop reads after the issue's latest `control now` no longer shows it (this cleanup runs even when all
+  3 extra slots are full). A
   paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
@@ -194,7 +196,8 @@
   card lands with no more tests, and its landed record and its pull request line say "Tests: skipped by the owner".
   The card runs no more tests for the same change, also when main moves or when it waits for another card.
   With `fix`, the card goes to a fix round with the test failures found so far, also when main moved. A card that
-  has had all its fix rounds for failed tests, or whose failures repeat those of a run before an earlier fix round,
+  has had all its fix rounds for failed tests, or whose failures repeat those of a run before an earlier fix round on
+  the same base commit, main commit and staged tree,
   is blocked with those failures instead, and the command says so. When the run
   is a batch's run, the batch stops and the other cards of the batch wait to be tested again. The command refuses
   `fix` while no test file of the run has failed or gone past its time limit. It refuses a card that is not in its Test step, or whose test run has not started
@@ -394,7 +397,7 @@ The loop:
 Cards:
 
 - `parts <parent> <issue>...` attaches the issues as GitHub sub-issues of the parent. `parts <parent> --new <title> <body>...` files the parts in order, each held and each waiting on the one before it, and attaches them ([Issues](#issues)).
-- `planissues <plan-file> [--mockup <file | ->] [--umbrella] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section, when a body has no `Benefit:` or `Guards:` line, or, in a public repository, when the privacy check flags a title or a body. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine. With `--check`, it makes each check, files nothing and writes nothing to GitHub. With `--filed`, the numbers are the issues filed before for the first titles and bodies: it makes each check of all of them, files only the issues after them, and reads each `Depends on: @<k>` line as those numbers. A body with a `Mockup lines:` line outside a fenced code block needs `--mockup`. If another plan's HTML file stops `foreman.sh ask`, open this plan in the same session, ask the owner in the picker "Does the plan `plan.md` have no mockup?" with the actual file name and retry after a Yes.
+- `planissues <plan-file> [--mockup <file | ->] [--umbrella] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section, when a body has no `Benefit:` or `Guards:` line, or, in a public repository, when the privacy check flags a title or a body. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine. With `--check`, it makes each check, files nothing and writes nothing to GitHub. With `--filed`, the numbers are the issues filed before for the first titles and bodies: it makes each check of all of them except the Data and Chain checks, files only the issues after them, and reads each `Depends on: @<k>` line as those numbers. A body with a `Mockup lines:` line outside a fenced code block needs `--mockup`. If another plan's HTML file stops `foreman.sh ask`, open this plan in the same session, ask the owner in the picker "Does the plan `plan.md` have no mockup?" with the actual file name and retry after a Yes.
   With `--umbrella`, give 2 to 40 issues. Conveyor attaches issues 2 through the last as GitHub sub-issues of the first.
   If you resume with `--filed`, the first number you give is the umbrella. Conveyor closes it when all its children land.
   If Conveyor refuses the plan before filing any issues, correct the plan or command. There are no children to attach.
@@ -536,12 +539,14 @@ Tests:
   step is on: cards do not run it, and the rules for fewer tests are off", or "No Spine is set: a card chooses its
   test files". When the Spine is set and `pipelineFiles` is empty, it adds "The Spine is set, but pipelineFiles names
   no core path: the rules for fewer tests are off". When the total is over 120 seconds and the rule Skip the Test step
-  is off, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no file. `conveyor doctor` shows the same two lines about the rules
+  is off, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no project or pack file (if the
+  state files or cards folder do not exist yet, it initializes them empty). `conveyor doctor` shows the same two lines about the rules
   for fewer tests as warnings.
 - `tests spine core` shows the core paths of the Card Spine. It prints each path in `pipelineFiles` with the word
   `pipelineFiles` beside it. Then it prints each glob in `areas` whose rule file has the line `Core: yes` in its
   first 10 lines, with that rule file beside it. When no path is core, it prints "No core path: pipelineFiles is
-  empty, and no area rule file has the line Core: yes". It changes no file.
+  empty, and no area rule file has the line Core: yes". It changes no project or pack file (if the state files or cards
+  folder do not exist yet, it initializes them empty).
 - `tests spine add <test file>...` adds each file to the Card Spine and to `pipelineFiles`. It refuses a path that git
   does not track, a file that is not in the newest commit of the default branch, or a file that is not a test file by
   your test patterns. It names the path and changes nothing.
@@ -646,8 +651,9 @@ Tests:
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when no scan has set the store's `watermarkSha` yet) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
-  At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
-  (`conveyor/README.md`, Test actions).
+  At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
+  a suite plan or a pattern scan (use `testaction suite-plan stop <id>` or `testaction pattern-scan stop <id>` for those;
+  `conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
@@ -785,7 +791,7 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   and the entries that leave the list first go in the first card. A file with more entries than that is cut into cards
   of that size. With more than one card, each title ends in "(<i> of <n>, <k> findings)", or your `--title` text ends in
   "(<i> of <n>)". The command prints a line for each card, then a line with the number of cards and entries. An
-  entry whose card has not landed or closed waits. With no entry ready in the area, it
+  entry whose card has not ended (landed, closed or finished a whole-feature review) waits. With no entry ready in the area, it
   files nothing and exits 2. After the area, these options are optional: `--held` files each card held until you
   release it. `--queue` puts each in the queue, also when new issues start held. `--prio P2` (or `P3`) gives each that
   priority in place of the pack's last one. `--title <text>`
@@ -793,14 +799,14 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   keeps the area's label. When an id is not an open entry of the list, it files nothing and exits 2. `--count`, in
   place of `--held` or `--queue`, files nothing: it prints the number of cards that the same command files now, or 0
   when no entry is ready. It does not wait for a filing of the list that is still running.
-- `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
+- `heals docs <area | ->` files docs sweep cards of at most `rules.batchsize` entries each (10 at first) with the area's open entries of the docs list, grouped by file in the same way,
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
-  (`control rules docsweeps=on`), the loop files them too, at most one for each area in 24 hours.
+  (`control rules docsweeps=on`), the loop files them too, at most one sweep for each area in 24 hours.
 - The rule Auto-file self-heals batches (`control rules healbatch=on|off`, off at first) decides if the loop files a
   `heals batch` card for each area of the self-heals list with ready entries that are not harm entries and no open
   Self-heals batch card. The card holds up to `rules.batchsize` entries (10 at first) and goes to the queue.
 - The rule Batch card size (`control rules batchsize=<1-20>`, 10 at first) sets `rules.batchsize`: the most entries one
-  batch card of the self-heals list holds, for `heals batch`, its `--count`, and the rules Auto-file harm batches and
+  batch card or docs sweep card holds, for `heals batch`, `heals docs`, their `--count`, and the rules Auto-file docs sweeps, Auto-file harm batches and
   Auto-file self-heals batches. Any other value is refused with the usage text, and the record keeps its value. A card
   filed before a change keeps its entries ([Batch card size](configuration.md#batch-card-size)).
 - `heals harm <id>...` moves entries of the self-heals list up to harm: each gets its own follow-up card at once and
@@ -930,7 +936,7 @@ Plans:
   in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
   that you run the command in.
-- `plan step <id> [--cli <cli> --model <model> --effort <effort>] <message file | ->` sends your next message and
+- `plan step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | ->` sends your next message and
   starts the next turn. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
   are checked as for `plan start`, and the plan keeps them for its next turns. If the check fails, nothing starts and
   the plan keeps its CLI, model and effort. The planner gives each
@@ -949,7 +955,7 @@ Plans:
   at most, and a block over 65,536 bytes is not kept. For a block that is not kept, the talk gets a line with the
   role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are
   not read.
-- `plan mockup <id> <message file | ->` starts a turn as `plan step` does. The planner must read a project file.
+- `plan mockup <id> [--rev <planRev>] <message file | ->` starts a turn as `plan step` does. The planner must read a project file.
   A read after `cd` on the same command line counts if the file is in the project. A search from outside
   the project does not count. When the turn ends with an answer, the
   plan keeps the HTML page of the answer as the next mockup version, `v<n>`: the text from the first
@@ -1022,7 +1028,7 @@ Plans:
   `chosen` of the decision that the plan keeps as `<decision>`. `none` takes the choice away. A changed choice adds 1
   to the plan's `planRev` and makes the last review stale. The command changes nothing and exits 2 for a decision the
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
-- With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
+- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan resume`, `plan stop`, `plan pick`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
   and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner
@@ -1084,13 +1090,14 @@ Plans:
   not counted. Its `batch` gives the `at`, `title` and `body` of each issue of the batch, in order, as `plan file`
   files them, with `ui`, the visible change as the pick reads it (`seen`, `section`, `approved`) and `benefit`
   (`hold`, `missing` or `ok`): the batch that a filing froze, or else the decision `batch` when a filing can read it.
-  It is `"refused"` for a decision `batch` that a filing does not take, and `null` when there is neither. Its `filing`
+  It is `"refused"` for a decision `batch` that a filing does not take (with `batchMissingMockup` when a valid unfrozen
+  batch names a mockup the plan no longer has), and `null` when there is neither. Its `filing`
   gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), and the
   state of each issue: `null` before a filing.
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   text again changes nothing.
-- `plan review <id> --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
+- `plan review <id> [--rev <planRev>] --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
   6 reviewers at the same time, and then with a Judge if you give one. The Judge is not one of the 6. Each seat is
   checked as `plan start` checks its model, and runs read-only. The lens is a word in small letters that tells the
   reviewer what to look for most, for example `csp` or `scope`. A reviewer does not see the work of the others. The
@@ -1118,7 +1125,7 @@ Plans:
   Use `plan decide` to accept, defer or decline each P0. If the round is stale or a later review stopped or
   failed, run `plan review` again. A completed review replaces the previous result. When the gate passes,
   it names the last completed round and lists the findings you declined in that round.
-- `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
+- `plan preflight <id> [--rev <planRev>]` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`
   (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside
@@ -1138,8 +1145,10 @@ Plans:
   child to `@1` (`parts`), and stores the mockup for each issue with a `Mockup lines:` line (`mockup`). The command
   ignores examples in fenced code blocks. The plan's `filing/journal.json` records each issue's link,
   its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
-  go on. When a filing goes on and `planissues` refuses the issues left before it asks GitHub for one, the filing
-  stops with no issue ambiguous and exits 2: run `plan file <id>` again when the cause is fixed.
+  go on. When a filing goes on with at least one issue already filed and `planissues` refuses the issues left before it
+  asks GitHub for one, the filing stops with no issue ambiguous and exits 2: run `plan file <id>` again when the cause
+  is fixed. When no issue is filed yet, a refusal removes the filing folder and exits 2, so you can fix the batch and
+  run `plan file <id>` again.
   When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
   (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After
   that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
@@ -1411,10 +1420,11 @@ GitHub and releases:
   card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
   area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file
   in `pipelineFiles`. With `rules.releaseissues` off it is a card with no GitHub issue. The command keeps
-  `{id, file, text, line, at, card, time}` for each warning in `release/scan-filed.json` in the cards folder. The key
-  is a dismissal's, with the line read at the tag for a pattern whose `side` is `del`, and the line number in commit
-  `at`. A scan of that commit holds only the warning at that line. A scan of another commit, or an entry with no
-  `at`, holds each warning of that id, file and text, as it cannot tell which line was filed. While that card has not landed or closed, and was not shut
+  `{id, file, text, line, at, blob, card, time}` for each warning in `release/scan-filed.json` in the cards folder. The key
+  is a dismissal's, with the line read at the tag for a pattern whose `side` is `del`, the line number in commit
+  `at`, and the file's git blob `blob`. A scan where the file has the same `blob` (or commit `at`) holds only the
+  warning at that line. Once the file changes, or for an entry with neither `blob` nor `at`, it holds each warning of
+  that id, file and text, as it cannot tell which line was filed. While that card has not landed or closed, and was not shut
   or closed before its first pick, the scan gives the warning with `filed: <card>`, and the command does not file it
   in a second card. Past 500 entries, the command drops those of cards that have ended. It exits 2 and files nothing when the last scan holds no such warning,
   or when each warning is in such a card already. `release-prep` and `release` do not wait for the card.

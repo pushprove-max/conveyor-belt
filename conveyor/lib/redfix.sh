@@ -167,6 +167,9 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
   [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] && err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
     || { ncblock "$c" "$n" "$wt" "$t. The engine could not run its $([ "$push" = null ] && echo cases || echo "push check") again on main: the worktree is not clean or could not be moved to main. ${err:0:400}" "$why"; return 0; }
   if [ "$push" != null ]; then
+    # Open a Test step start line before redpushrun() writes step: "test" live records (pushgatelive()), matching
+    # cardtest() (lib/cardland.sh), so the snapshot keeps both the slot-wait and hook-run live records visible.
+    began "$c" "$n" test
     redpushrun "$wt" "$(jq -r '.check // "the pre-push hook"' <<<"$push")" || { ncblock "$c" "$n" "$wt" "$t. $REDPUSHWHY" "$why"; return 0; }
     pr=${REDPUSHWHY%.}; res="Not needed: the session made no change, and ${pr,}."
   fi
@@ -186,6 +189,7 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
       elif res=$(head -n 1 "$wt.unfixed"); res=${res/, so the card closes as already done/}; [[ $err == "$REDMOVED"* && $res == "Main is no longer red for "* ]]; then res=${res#Main is no longer red for }; t+=". Its cases ran on main before it moved: ${res/: they pass / pass }"
       else t+=".$NCRED$res"; fi
       ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return 0; }
+  redflaky "$c"
   clean "$wt"
 }
 # The push check of a push block's fix card that left no change (rednochange()): main's pre-push hook (`git rev-parse
@@ -200,7 +204,7 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
 # its step (stuckcard(), lib/run.sh) and stop it before its time limit. Git's trace2 events of the dry run
 # (<worktree>.trace, read by hookfailed(), lib/push.sh) tell a hook that failed from a dry run that failed with no hook
 # failing (a remote that refuses the push or cannot be reached). Sets REDSHA (the commit
-# it ran on), and unsets REDRAN and REDPASS (no case ran: redclosed()). Sets REDPUSHWHY to the result. 0: it passed:
+# it ran on), and unsets REDRAN and REDPASS (no case ran: redclosed(), redflaky()). Sets REDPUSHWHY to the result. 0: it passed:
 # "The push check <check> passed on main at <commit>.". 1: it failed, ran past its time limit, the dry run failed with
 # no hook failing, or it cannot run on this machine (no pre-push hook that can run, the rule Land as, push.env or the
 # test slots cannot be had): why; a failure names each failing test the hook's output names (each "FAILED <name>"

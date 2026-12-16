@@ -72,11 +72,13 @@ test('split: a mark holds through records of other writes until the rev its own 
   assert.equal(marks.size, 0, 'the mark outlived the record of its own write');
 });
 
-// Bug it catches (review E2): Dismiss, Keep, then another tab's Dismiss before a refresh: the old guess read the newer
-// dismissal (a record of another rev, where the Dismiss left it) as the Dismiss's write and kept the warning in the
-// table. From the rev of its own write on, the record is the store's.
-test('split: a record past the rev of the page\'s own write shows another tab\'s newer dismissal', () => {
+// Bug it catches (review E2): Dismiss (rev 2), Keep (rev 3), then another tab's Dismiss (rev 4) before a refresh.
+// Below after (rev 2, this page's own Dismiss), the Keep mark must hold (old split() dropped it because rev !== 1);
+// from after on (rev 4, another tab's newer dismissal), the mark drops and the store's dismissal wins.
+test('split: a Keep mark holds at the Dismiss rev before after, then yields to another tab\'s newer dismissal past after', () => {
   const marks = new Map([[key(A), { gone: false, rev: 1, after: 3 }]]);
+  assert.deepEqual(where({ items: [], dismissedItems: [{ ...A, why: 'first' }], rev: 2 }, marks), { shown: ['test-sleep'], gone: [] });
+  assert.equal(marks.size, 1);
   assert.deepEqual(where({ items: [], dismissedItems: [{ ...A, why: 'again' }], rev: 4 }, marks), { shown: [], gone: [['test-sleep', 'again']] });
   assert.equal(marks.size, 0);
 });
@@ -87,6 +89,21 @@ test('split: a mark whose answer has not come holds at any record', () => {
   const marks = new Map([[key(A), { gone: true, why: 'waits', rev: 1, wait: true }]]);
   assert.deepEqual(where({ items: [A], rev: 9 }, marks), { shown: [], gone: [['test-sleep', 'waits']] });
   assert.equal(marks.size, 1);
+});
+
+// Bug it catches (self-heals entry h351b0aaf5965): Dismiss at rev 1 (rev 2 returned), then Keep before rev 2 arrives
+// whose HTTP 200 body is lost (after is null). split() dropped the Keep mark on the stale rev 1 record (was.gone ===
+// e.gone), and on rev 2 (was.rev !== pw.rev), so rev 2 hid the warning until rev 3 came.
+test('split: a Keep mark with a lost reply body holds past rev 1 and Dismiss rev 2 until rev 3', () => {
+  const dismissMark = { gone: true, why: 'x', rev: 1, wait: false, after: 2 };
+  const keepMark = { gone: false, rev: 1, wait: false, after: null, prev: dismissMark };
+  const marks = new Map([[key(A), keepMark]]);
+  assert.deepEqual(where({ items: [A], rev: 1 }, marks), { shown: ['test-sleep'], gone: [] });
+  assert.equal(marks.size, 1, 'stale rev 1 dropped the Keep mark');
+  assert.deepEqual(where({ items: [], dismissedItems: [{ ...A, why: 'x' }], rev: 2 }, marks), { shown: ['test-sleep'], gone: [] }, 'Dismiss rev 2 hid the kept warning');
+  assert.equal(marks.size, 1, 'Dismiss rev 2 dropped the Keep mark');
+  assert.deepEqual(where({ items: [A], rev: 3 }, marks), { shown: ['test-sleep'], gone: [] });
+  assert.equal(marks.size, 0, 'Keep rev 3 did not drop the mark');
 });
 
 // Bug it catches (review E1, E2): a rev misread from the command's answer (commands/release-scan.sh's last line), or a

@@ -27,7 +27,7 @@ wait_poll [ ! -e "$SWE_FX/hold" ]
 # The real loop starts no card unless its queue takes the task's issue: the dry pick on the sandbox's pack, control
 # record and issue, by the engine under test (a fake that skipped it missed an arm's policy keeping the issue off).
 # The open issues are read as the real loop reads them (openissues(), with who opened each), from the sandbox's gh.
-q=$(mktemp) && (set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/portable.sh" && . "$SWE_SRC/lib/paths.sh" && . "$SWE_SRC/lib/prompts.sh" && . "$SWE_SRC/lib/issues.sh" && GITHUB='' openissues "$FIELDS") > "$q" \
+q=$(mktemp) && (set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/portable.sh" && . "$SWE_SRC/lib/paths.sh" && . "$SWE_SRC/lib/prompts.sh" && . "$SWE_SRC/lib/control.sh" && . "$SWE_SRC/lib/issues.sh" && GITHUB='' openissues "$FIELDS") > "$q" \
   && p=$(bash "$SWE_SRC/conveyor.sh" pick --dry --issues "$q" --state "$CONVEYOR_MAIN/conveyor/state" 2>> "$SWE_FX/pick.err"); rm -f "$q"; [ -n "${p:-}" ] || exit 0
 mkdir -p "$CONVEYOR_MAIN/conveyor/state"
 rec() { jq -nc --arg s "$1" --arg r "$2" --arg w "${3:-}" --argjson j "${4:-null}" --arg t "${5:-}" --argjson k "${6:-null}" '{card: "c1", issue: 1, step: $s, result: $r, reason: $w, time: "2026-11-01T00:00:00Z", tokens: {claude: 100, codex: 10}}

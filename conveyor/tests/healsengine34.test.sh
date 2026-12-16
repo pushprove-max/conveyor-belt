@@ -120,3 +120,24 @@ t_h34ordermoved() {
     && grep -qx 'turnpick 1 waits=1' "$T/$CASE/run.out" && ! grep -q '^started' "$T/$CASE/run.out" \
     || fail "#6 and #7 judged, then control hold 8, release 8 with the same text and order 8 6 7 during the check: the turn did not wait, or started a card (exit $RC, judged '$(cat "$STUB/judged" 2>/dev/null)', order $(jq -c .order "$ST/control.json" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry hc3617db20673. Bug it catches: decide on a landed no-issue card whose entry was trimmed read
+# cardall() once in carddecideno() and again in tcfixed() inside carddecideon(). It now refuses with the same message
+# while reading cardall() once.
+t_h34decidetrimmed() {
+  local c=c20261101T000000-r-0 out rc
+  setup '[]'
+  cardrecline "$c" 0 picked 2026-11-01T00:00:00Z
+  cardrecline "$c" 0 landed 2026-11-01T00:01:00Z
+  out=$(loop decide "$c" 'Use the left panel' 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"card $c has landed;"* ]] \
+    || fail "decide $c on a landed no-issue card with no entry did not refuse it as landed (exit $rc): $out"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/testcardact.sh" || exit 1
+    f=$T/$CASE/cardall.n; : > "$f"; orig=$(declare -f cardall); eval "${orig/cardall ()/orig_cardall ()}"
+    cardall() { echo x >> "$f"; orig_cardall "$@"; }
+    out=$(carddecideno "'"$c"'" "Use the left panel" 2>&1); rc=$?
+    printf "rc=%s n=%s out=%s\n" "$rc" "$(wc -l < "$f" | tr -d " ")" "$out"'
+  [ "$RC" = 0 ] && grep -q "^rc=2 n=1 out=.*card $c has landed;" "$T/$CASE/run.out" \
+    || fail "carddecideno on trimmed landed card $c did not read cardall() once (exit $RC): $(cat "$T/$CASE/run.out")"
+}

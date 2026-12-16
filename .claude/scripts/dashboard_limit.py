@@ -260,6 +260,11 @@ def cached_usage(status, usage_path):
 
 
 def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):
+    with globals()["request_cache_scope"]():
+        return _build(status, usage_path, now, cache_dir, projects, sessions, roots)
+
+
+def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):
     usage, read_at = cached_usage(status, usage_path)
     at = min(read_at, int(now)) if read_at is not None else None
     seven = (usage or {}).get("seven_day") or {}

@@ -86,11 +86,70 @@ test('countOf: a set past the host\'s limit asks nothing; one at the limit asks 
   assert.equal(asks[0][1].args.length, 3 + 5);
 }));
 
-const { ageParts } = parts['heals-cards']();
+// Bug it catches (issue 3539): countOf hardcoded 'batch', so a Docs batch sheet could never ask `heals docs --count`.
+test('countOf: sends docs for a Docs sheet and batch for a Self-heals sheet', () => {
+  const asks = [], post = (...a) => { asks.push(a); return new Promise(() => {}); };
+  countOf({ list: 'docs', repo: 'r', area: 'area:docs' }, ['d1', 'd2'], false, post, () => {});
+  countOf({ list: 'batch', repo: 'r', area: 'area:board' }, ['h1'], false, post, () => {});
+  assert.deepEqual(asks.map((a) => [...a[1].args]), [['docs', 'area:docs', '--count', 'd1', 'd2'], ['batch', 'area:board', '--count', 'h1']]);
+});
+
+const { ageParts, activeCount } = parts['heals-cards']();
 const HOURS = (n) => n / 24;
 // Bug it catches: with entries staying 1 day the parts ended at 1 and 2 days, so every live entry (healsexpiry() takes
 // it off at 1 day) fell in the first part, and "leaving soon" stayed empty even for an entry 20 hours old.
 test('ageParts: under 3 days the parts end at thirds of the days, in hours', () => {
   const p = ageParts([{ age: HOURS(2) }, { age: HOURS(10) }, { age: HOURS(20) }, { age: null }, { age: 0, stays: true }], 1);
   assert.deepEqual({ ...p, parts: [...p.parts], ends: [...p.ends] }, { parts: [1, 1, 1], unread: 1, stay: 1, unit: 'hour', ends: [8, 16] });
+});
+
+// Bug it catches (#3549): activeCount read healsSummary even after heals loaded (ignoring locally removed entries or an
+// empty loaded list), or read d.heals twice and broke single-read caching.
+test('activeCount: prefers loaded heals (minus gone) over healsSummary, falls back to summary before load', () => {
+  const sum = (d) => (d && d.healsSummary ? d.healsSummary.active : null);
+  assert.equal(activeCount({ healsSummary: { active: 4 } }, new Set(['sample:a1']), sum), 4, 'uses summary before heals load');
+  assert.equal(activeCount({ lines: [] }, new Set(), sum), 0, 'returns 0 with neither heals nor summary');
+  let reads = 0;
+  const loaded = {
+    healsSummary: { active: 99 },
+    get heals() { reads += 1; return [{ repo: 'sample', entries: [{ repo: 'sample', id: 'a1' }, { repo: 'sample', id: 'a2' }] }]; },
+  };
+  assert.equal(activeCount(loaded, new Set(['sample:a1']), sum), 1, 'loaded heals minus gone beats healsSummary');
+  assert.equal(reads, 1, 'reads d.heals once');
+  assert.equal(activeCount({ heals: [], healsSummary: { active: 4 } }, new Set(), sum), 0, 'empty loaded heals returns 0, not summary');
+});
+
+const { DROPPED_PAGE, droppedPage } = parts['heals-cards']();
+// Bug it catches (#3551): droppedPage sorted missing dropped.time before ISO timestamps, mutated the caller's dropped
+// array, miscounted remaining/next page sizes, ignored DROPPED_PAGE when limit is null, or broke tie ordering across equal timestamps.
+test('droppedPage: sorts newest first without mutating input, puts missing times last, and computes bounded pages', () => {
+  const mk = (repo, id, time) => ({ repo, id, dropped: time === undefined ? { why: 'expired' } : { why: 'expired', time } });
+  const raw = [
+    mk('b', 'old', '2026-12-01T00:00:00Z'),
+    mk('b', 'tie', '2026-12-10T00:00:00Z'),
+    mk('a', 'tie', '2026-12-10T00:00:00Z'),
+    mk('a', 'no-time', undefined),
+    mk('a', 'newest', '2026-12-15T00:00:00Z'),
+    null,
+    { repo: 'a', id: 'not-dropped' },
+  ];
+  const before = raw.slice();
+  const p1 = droppedPage(raw, 2, 2);
+  assert.deepEqual(raw, before, 'does not mutate input array');
+  assert.deepEqual(p1.items.map((e) => `${e.repo}:${e.id}`), ['a:newest', 'a:tie']);
+  assert.deepEqual({ total: p1.total, shown: p1.shown, remaining: p1.remaining, next: p1.next }, { total: 5, shown: 2, remaining: 3, next: 2 });
+
+  const p2 = droppedPage(raw, 4, 2);
+  assert.deepEqual(p2.items.map((e) => `${e.repo}:${e.id}`), ['a:newest', 'a:tie', 'b:tie', 'b:old']);
+  assert.deepEqual({ total: p2.total, shown: p2.shown, remaining: p2.remaining, next: p2.next }, { total: 5, shown: 4, remaining: 1, next: 1 });
+
+  const p3 = droppedPage(raw, 6, 2);
+  assert.deepEqual(p3.items.map((e) => `${e.repo}:${e.id}`), ['a:newest', 'a:tie', 'b:tie', 'b:old', 'a:no-time']);
+  assert.deepEqual({ total: p3.total, shown: p3.shown, remaining: p3.remaining, next: p3.next }, { total: 5, shown: 5, remaining: 0, next: 0 });
+
+  const many = Array.from({ length: DROPPED_PAGE * 2 + 5 }, (_, i) => mk('a', `d${i}`, new Date(Date.UTC(2026, 11, 1) + i * 1000).toISOString()));
+  const def = droppedPage(many, null);
+  assert.deepEqual({ total: def.total, shown: def.shown, remaining: def.remaining, next: def.next }, { total: DROPPED_PAGE * 2 + 5, shown: DROPPED_PAGE, remaining: DROPPED_PAGE + 5, next: DROPPED_PAGE });
+  const empty = droppedPage(null);
+  assert.deepEqual({ ...empty, items: [...empty.items] }, { items: [], total: 0, shown: 0, remaining: 0, next: 0 });
 });

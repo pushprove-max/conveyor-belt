@@ -39,3 +39,60 @@ test('resetWhy: a reading with no running hour says so, not that the limit was n
   assert.equal(R(true, { ptsPerHour: 0.5, projectedPct: 60, hoursToReset: 30 }, why), why);
   assert.equal(R(true, {}, why), 'no running hour yet', 'a snapshot with no limitProjection');
 });
+
+// Bug it catches: selecting the first build step instead of the last in Recent cards, or mishandling missing effort / timeline.
+test('builderOf and builderSaid pick the last build step with a model', () => {
+  const { builderOf, builderSaid } = ctx.window.DASH_METRICS_RULES;
+  const name = (m) => `name:${m}`;
+  const multi = {
+    timeline: [
+      { step: 'build', model: 'first-model', effort: 'low' },
+      { step: 'review', model: 'rev-model', effort: 'high' },
+      { step: 'build', model: '', effort: 'high' },
+      { step: 'build', model: 'last-model', effort: 'high' },
+      { step: 'fix', model: 'fix-model', effort: 'medium' },
+    ],
+  };
+  assert.deepEqual(structuredClone(builderOf(multi)), { model: 'last-model', effort: 'high' });
+  assert.equal(builderSaid(multi, name), 'name:last-model · high');
+  assert.deepEqual(structuredClone(builderOf({ timeline: [{ step: 'build', model: 'solo' }] })), { model: 'solo', effort: null });
+  assert.equal(builderSaid({ timeline: [{ step: 'build', model: 'solo' }] }, name), 'name:solo');
+  assert.equal(builderOf({ timeline: [{ step: 'review', model: 'rev' }] }), null);
+  assert.equal(builderOf({}), null);
+  assert.equal(builderSaid({}, name), '—');
+});
+
+// Bug it catches: Recent cards Lead / Run showing "— (— run)" when both times are missing, or dropping a single present value.
+test('leadSaid formats lead and run seconds and collapses double dashes to one dash', () => {
+  const { leadSaid } = ctx.window.DASH_METRICS_RULES;
+  const sec = (v) => (typeof v === 'number' ? `${v}s` : '—');
+  assert.equal(leadSaid({ leadSec: 120, runSec: 45 }, sec), '120s (45s run)');
+  assert.equal(leadSaid({ leadSec: null, runSec: 45 }, sec), '— (45s run)');
+  assert.equal(leadSaid({ leadSec: 120, runSec: null }, sec), '120s (— run)');
+  assert.equal(leadSaid({}, sec), '—');
+});
+
+// Bug it catches: Recent cards showing a restarted-card "this run" block for single-run cards or omitting its formatted fields.
+test('runsOf returns the restarted-card summary only when runs > 1 and thisRun is present', () => {
+  const { runsOf } = ctx.window.DASH_METRICS_RULES;
+  const fmt = {
+    sec: (v) => (typeof v === 'number' ? `${v}s` : '—'),
+    money: (v, est) => (typeof v === 'number' ? `${est ? '~' : ''}$${v}` : '—'),
+    tokens: (v) => (typeof v === 'number' ? `${v}t` : '—'),
+  };
+  assert.equal(runsOf({ runs: 1, thisRun: { runSec: 10 } }, fmt), null);
+  assert.equal(runsOf({ runs: 2 }, fmt), null);
+  assert.equal(runsOf({}, fmt), null);
+  const got = runsOf({
+    runs: 3,
+    runSec: 90,
+    thisRun: {
+      usd: 2.5, estimate: true, runSec: 30, buildSec: 10, reviewSec: 5,
+      fixSec: 4, testSec: 6, tokens: 1200, reviews: 2, fixes: 1, testRuns: 3,
+    },
+  }, fmt);
+  assert.deepEqual(structuredClone(got), {
+    runs: 3, inAll: '90s', cost: '~$2.5', run: '30s', build: '10s',
+    review: '5s', fix: '4s', test: '6s', tokens: '1200t', reviews: 2, fixes: 1, testRuns: 3,
+  });
+});

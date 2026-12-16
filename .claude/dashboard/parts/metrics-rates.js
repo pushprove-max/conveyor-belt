@@ -37,7 +37,27 @@
       peak(w.peakFiveHourPct), peak(w.peakWeeklyPct), sec(w.guardSec), w.holds, w.warmPings, w.warmCold,
     ]);
   }
-  window.DASH_METRICS_RULES = { resetWhy, guardRows };
+  // A model and its effort as one label: '<model> · <effort>', or the model alone.
+  const modelSaid = (modelName, x) => `${modelName(x.model)}${x.effort ? ` · ${x.effort}` : ''}`;
+  // A card's builder: the model (and effort) of its last build step in its timeline; null with none.
+  const builderOf = (m) => (m && Array.isArray(m.timeline) ? m.timeline : []).filter((st) => st && st.step === 'build' && typeof st.model === 'string' && st.model)
+    .map((st) => ({ model: st.model, effort: typeof st.effort === 'string' ? st.effort : null })).pop() || null;
+  // A Recent cards row's Builder label (modelSaid, or '—' with no build step) and Lead / Run ('—' with neither).
+  const builderSaid = (m, modelName, none = '—') => { const b = builderOf(m); return b ? modelSaid(modelName, b) : none; };
+  const leadSaid = (m, sec, none = '—') => {
+    const s = `${sec(m && m.leadSec)} (${sec(m && m.runSec)} run)`;
+    return s === `${none} (${none} run)` ? none : s;
+  };
+  // A restarted card's runs breakdown (m.runs > 1 and m.thisRun): formatted values for its row, or null for a single run.
+  function runsOf(m, { sec, money, tokens }) {
+    const n = m && typeof m.runs === 'number' && Number.isFinite(m.runs) ? m.runs : null;
+    const t = m && m.thisRun && typeof m.thisRun === 'object' ? m.thisRun : null;
+    if (n === null || n <= 1 || !t) return null;
+    return { runs: n, inAll: sec(m.runSec), cost: money(t.usd, t.estimate === true), run: sec(t.runSec),
+      build: sec(t.buildSec), review: sec(t.reviewSec), fix: sec(t.fixSec), test: sec(t.testSec),
+      tokens: tokens(t.tokens), reviews: t.reviews, fixes: t.fixes, testRuns: t.testRuns };
+  }
+  window.DASH_METRICS_RULES = { resetWhy, guardRows, modelSaid, builderOf, builderSaid, leadSaid, runsOf };
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const objs = (v) => (Array.isArray(v) ? v.filter(obj) : []);
   const h = (...a) => C.h(...a);

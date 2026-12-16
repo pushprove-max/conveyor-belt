@@ -202,10 +202,13 @@ def keepkeys(rec, hist=True):
     wake), or the next two polls of the rebuilt snapshot woke again for the same idle state; while the history was
     asked for and did not read (hist False: Record.history()), the owed-check keys, or the next good history read woke
     again for the same check; while a follow-up is still in the queue (queue.cards), its file-change keys: a released
-    card has no fileChanged (parts.fufiles() reads held cards only), so a hold again on the same commit woke again."""
+    card has no fileChanged (parts.fufiles() reads held cards only), so a hold again on the same commit woke again;
+    while a card is open on the belt (belt, landed not true), its longwait:<card> key, so an intervening poll while it
+    runs between waits does not drop the key and let a later wait (with carried wait time) wake again."""
     v = _last(rec)
-    # A new held issue's key stays always: the engine keeps its hold while it is closed, so it reopened held as new
-    # and woke again.
+    # A new held issue's key stays always: while it is closed, its hold either stays (until a fresh read sees a
+    # higher-numbered open issue, snapshot/records.py) or is added again when it reopens (stateReason REOPENED), so
+    # dropping the key would wake again on reopen.
     keep = ["newheld:"] + ([] if hist else ["owed:"])
     if v is None:
         return "|".join(keep)
@@ -214,6 +217,9 @@ def keepkeys(rec, hist=True):
     cs = q.get("cards") if isinstance(q, dict) else None
     keep += [f"fuchanged:{re.escape(x['card'])}:" for x in cs if isinstance(x, dict) and isinstance(x.get("card"), str)
              and x["card"] != ""] if isinstance(cs, list) else []
+    bl = v.get("belt")
+    keep += [f"longwait:{re.escape(x['card'])}$" for x in bl if isinstance(x, dict) and x.get("landed") is not True
+             and isinstance(x.get("card"), str) and x["card"] != ""] if isinstance(bl, list) else []
     return "|".join(keep + ([] if not isinstance(h, dict) or h.get("before") is not None else ["before:"])
                     + (["benefit:"] if v.get("open") is None else [])
                     + (["idle"] if v.get("controlNewer") is True and v.get("belt") == [] else []))

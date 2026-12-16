@@ -144,7 +144,7 @@ spinedoctor() {
   fi
   while IFS= read -r f; do
     [ "$(git -C "$MAIN" -c core.quotePath=false ls-files -- ":(literal)$f" 2>/dev/null)" != "$f" ] || continue
-    echo "missing: $f in git, which test.cardSpine in .conveyor/project.json names (while the rule Skip the Test step is off, each card's Test step stops at a Spine file git does not track); fix: commit $f, or take it out of test.cardSpine"
+    echo "missing: $f in git, which test.cardSpine in .conveyor/project.json names (each card whose Test step runs stops at a Spine file git does not track); fix: commit $f, or take it out of test.cardSpine"
     rc=1
   done < <(jq -r '.[]' <<<"$sj" | awk '!s[$0]++')
   s=$(ctl 2>/dev/null | jq -r '.rules.testskip' 2>/dev/null) || s=''

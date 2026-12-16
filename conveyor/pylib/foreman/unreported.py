@@ -65,8 +65,8 @@ def line_repo(line, repos):
 
 
 def folder_alias():
-    """{<this checkout's folder name>: <its own record's name>}, as lib.sh fresh_alias gives it (mine own): a wake the
-    checkout queued under its folder name before a record named it is that record's. {} when no record is this
+    """{<this checkout's folder name>: <its own record's name>} (mine own; lib.sh fresh_alias calls this too): a wake
+    the checkout queued under its folder name before a record named it is that record's. {} when no record is this
     checkout's, or the folder name is a record's own name."""
     f = common.CONVEYOR_MAIN.split("/")[-1]
     recs, own = common.records(quiet=True), common.mine(quiet=True, own_only=True)
@@ -152,15 +152,31 @@ def status_left(left, nowall):
     return left + unique([x for x in out if x not in left])
 
 
-def names(texts, c, r, n, slug):
-    """Whether a text names the card id c, or the issue n with the project r, or with the repository slug
-    ("owner/name"), written together; a word is matched whole, as #7 is not #70, c7 is not c70 and alpha is not
-    alpha-2, and a project's name not after a "/", as fork/alpha is another repository."""
+def _line_kind(line, repos):
+    """The kind ("blocked" or "asks") of a "not yet reported" line of repos, read only after "<repo>: " so a
+    checkout name holding ": not yet reported: asks " or ": not yet reported: blocked " is never mistaken for it."""
+    r = line_repo(line, repos)
+    if r is None:
+        return None
+    rest = line[len(r) + 2:]
+    if rest.startswith("not yet reported: blocked "):
+        return "blocked"
+    if rest.startswith("not yet reported: asks "):
+        return "asks"
+    return None
+
+
+def names(texts, c, r, n, slug, aliases=()):
+    """Whether a text names the card id c, or the issue n with the project r (or a folder alias of r from the relayed
+    wake), or with the repository slug ("owner/name"), written together; a word is matched whole, as #7 is not #70,
+    c7 is not c70 and alpha is not alpha-2, and a project's name not after a "/", as fork/alpha is another repository."""
     def word(w):
         return r"(?<![A-Za-z0-9._-])" + w + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])"
     pats = [re.compile(word(re.escape(c)))] if c else []
     if n:
-        pats.append(re.compile(word(r"(?<!/)(`?)" + re.escape(r) + r"\1(?:'s)?(?:\s+issue)?\s*#" + n)))
+        for p in (r, *aliases):
+            if p:
+                pats.append(re.compile(word(r"(?<!/)(`?)" + re.escape(p) + r"\1(?:'s)?(?:\s+issue)?\s*#" + n)))
         pats += [re.compile(r"(?:^|[^A-Za-z0-9._/-]|://[A-Za-z0-9.-]+/)" + re.escape(slug) + r"(?:#|/issues/)" + n
                             + r"(?![0-9])", re.IGNORECASE)] if slug else []
     return any(p.search(x) for x in texts if isinstance(x, str) for p in pats)
@@ -204,8 +220,11 @@ class Cards:
     """What the stop reads, once each, to judge the cards: the turn, health now, this Foreman's ruling log, the
     record's slug, its host's acts and its auto log's lines; repos are the projects this Foreman watches (mine)."""
 
-    def __init__(self, turn, now, repos, lines, waked):
+    def __init__(self, turn, now, repos, lines, waked, alias=None):
         self.turn, self.now, self.repos = turn, now, repos
+        self.aliases = {}
+        for k, v in (alias or {}).items():
+            self.aliases.setdefault(v, []).append(k)
         log = common._read(common.FD + "/rulings.jsonl")
         # This Foreman's own ruling log: rows of an act, {utc, answer}; and its owner's live rulings, {utc, answer: the
         # question}: a row of the owner's answer to a picker (.claude/hooks/ruling-log.sh, source "ask") with an answer
@@ -295,18 +314,19 @@ class Cards:
         nm = re.fullmatch(r"#([0-9]+)", ref)
         n = nm.group(1) if nm else ""
         slug = self._slug(r) if n else self.slug.get(r, "")
+        al = self.aliases.get(r, ())
         since, hc, hw = self.entry(r, ref, c, kind, kept)
         since, c = since or self.ws.get(line, "") or self.wt, c or hc
-        if names(self.turn["asks"], c, r, n, slug):
+        if names(self.turn["asks"], c, r, n, slug, al):
             return True
         if kind == "asks":
-            return bool(since) and names(_since(self.own, since), c, r, n, slug) or self.left_for_owner(r, c, hw)
+            return bool(since) and names(_since(self.own, since), c, r, n, slug, al) or self.left_for_owner(r, c, hw)
         if not since:
             return False
         if r not in self.hostacts:
             m = common.recmain(r)
             self.hostacts[r] = common_wake.hostacts(m) if m else []
-        return names(_since(self.acts + self.hostacts[r], since), c, r, n, slug) or self.retried(r, c, n, since)
+        return names(_since(self.acts + self.hostacts[r], since), c, r, n, slug, al) or self.retried(r, c, n, since)
 
     def retried(self, r, c, n, since):
         """Whether `retry` gave back the card c at or after since, its block time (retried.jsonl on the record's host),
@@ -358,10 +378,10 @@ def unreported(turn, w):
         left = [x for x in left if not common_wake.fresh_gone(x, {**after, **now}, known=known)]
     except JqError:
         pass
-    cards, kept = Cards(turn, now, repos, lines, waked), common.keptblocked(now, lrepos)
+    cards, kept = Cards(turn, now, repos, lines, waked, alias=alias), common.keptblocked(now, lrepos)
     keep = [x for x in left if not cards.cleared(x, kept)]
-    kb = "; ".join(x for x in keep if ": not yet reported: blocked " in x)
-    ka = "; ".join(x for x in keep if ": not yet reported: asks " in x)
+    kb = "; ".join(x for x in keep if _line_kind(x, repos) == "blocked")
+    ka = "; ".join(x for x in keep if _line_kind(x, repos) == "asks")
     t = (f"A blocked card is not yet reported: {kb}. Before the turn ends, take a step on each one: retry or shut it, or "
          "take a standing kind and log it with `auto act <kind> \"<what you did>\"`, or ask the owner with "
          "AskUserQuestion. Name the card in the act or the question by its card id, or, for a card named here by its "

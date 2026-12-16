@@ -205,7 +205,7 @@
   function send(repo, a) {
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
-    const tell = (word, tone, text, refusedRetry) => { dr.note = { word, tone, text, refusedRetry }; };
+    const tell = (word, tone, text) => { dr.note = { word, tone, text }; };
     const sent = { brief: dr.brief, record: dr.record };  // what a start sends: openTaken() clears only that
     dr.busy = true; dr.note = null;
     if (a.act === 'file') { dr.filingPending = true; tick(); }
@@ -213,8 +213,10 @@
     ctx.post(path, Object.assign({ repo }, a.body))
       .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
       .then(({ ok, status, t }) => {
-        if (!ok) return tell('refused', 'bad', t || `The server answered ${status}.`,
-          a.retryRun && { id: a.id, run: a.retryRun });
+        if (!ok) {
+          if (a.retryRun) (dr.refusedRetry ||= {})[a.id] = a.retryRun;
+          return tell('refused', 'bad', t || `The server answered ${status}.`);
+        }
         let j;
         try { j = JSON.parse(t); } catch { j = null; }
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
@@ -268,12 +270,13 @@
   function more() {
     const p = planOf(view.repo), D = window.PLAN_DEC;
     const d = D.activeOf(D.stateOf(draftOf(view.repo), p.id), D.decisionsOf(p).list);
-    armNewest('step', { message: `Give 4 more visual options for decision ${d.id}, up to 8 total. Keep the existing options and update the comparison rows.` }, `Ask the planner for 4 more visual options of ${d.id}`);
+    armOn('step', p, `Ask the planner for 4 more visual options of ${d.id}`,
+      { message: `Give 4 more visual options for decision ${d.id}, up to 8 total. Keep the existing options and update the comparison rows.` });
   }
   function turn(text, title) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo), why = turnCannot(p, dr);
     if (why) { say(repo, 'error', why); return paint(); }
-    const s = dr.reseat[p.id], body = { message: text };
+    const s = dr.reseat[p.id], body = { rev: p.planRev, message: text };
     if (!s) {
       const ro = CT().planRoster(roleOf(), p);
       if (!ro.typed && ro.cannot) { say(repo, 'error', `The Planner cannot start: ${ro.cannot}.`); return paint(); }
@@ -304,13 +307,12 @@
     const dr = draftOf(repo);
     if (!dr.cursor) dr.cursor = {};
     dr.live = { id, run: n, cursor: dr.cursor[id] || 0 };
-    (dr.ran = dr.ran || {})[id] = n;
     readLog(repo, dr.live);
   }
   function followLive(repo) {
     const dr = draftOf(repo), p = planOf(repo);
-    if (!p || p.state !== 'running' || !Number.isInteger(p.run) || p.run < 1 || (dr.live && dr.live.id === p.id) || (dr.ran && dr.ran[p.id] === p.run)) return;
-    if (dr.live && dr.ran) delete dr.ran[dr.live.id];
+    if (!p || p.state !== 'running' || !Number.isInteger(p.run) || p.run < 1
+      || (dr.live && dr.live.id === p.id && dr.live.run === p.run) || (dr.ran && dr.ran[p.id] === p.run)) return;
     follow(repo, p.id, p.run);
   }
   function started(dr, live, mine) {
@@ -324,7 +326,7 @@
     const dr = draftOf(repo), reading = () => dr.live === live, stop = (text) => {
       if (dr.live === live) dr.live = null;
       if (text) say(repo, 'error', text, live.id);
-      else if (dr.note?.forRun?.id === live.id && dr.note.forRun.run === live.run) dr.note = null;
+      else if ((dr.note?.forRun?.id === live.id && dr.note.forRun.run === live.run) || dr.note?.forLog === live) dr.note = null;
       redraw(repo);
       // The last answer can reach the log before the list shows a new revision.
       if (dr.talk[live.id]) dr.talk[live.id].at = null;
@@ -338,13 +340,30 @@
         if (!j || !Array.isArray(j.events) || !Number.isInteger(j.cursor) || j.cursor < live.cursor) throw new Error('the server gave no log of the shape the Board reads');
         const mine = j.events.filter((e) => e && typeof e === 'object' && e.run === live.run);
         live.cursor = j.cursor; dr.cursor[live.id] = j.cursor;
+        const cleared = dr.note?.forLog === live;
+        if (cleared) dr.note = null;
         const was = started(dr, live, mine);
         const end = mine.find((e) => e.kind === 'end');
-        if (end) return stop(end.state === 'done' ? null : `The run ended ${typeof end.state === 'string' ? end.state : 'with no answer'}${typeof end.reason === 'string' && end.reason ? `: ${end.reason}` : ''}.`);
+        if (end) {
+          (dr.ran = dr.ran || {})[live.id] = live.run;
+          return stop(end.state === 'done' ? null : `The run ended ${typeof end.state === 'string' ? end.state : 'with no answer'}${typeof end.reason === 'string' && end.reason ? `: ${end.reason}` : ''}.`);
+        }
         window.setTimeout(() => readLog(repo, live), j.more ? 0 : LOG_MS);
-        if (was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo);
+        if (cleared || was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo);
       })
-      .catch((e) => { if (reading()) stop(`The Board could not read the planner's answer: ${(e && e.message) || e}`); });
+      .catch((e) => {
+        if (!reading()) return;
+        const text = `The Board could not read the planner's answer: ${(e && e.message) || e}`;
+        const r = readOf(repo), inList = plansIn(r).find((x) => x.id === live.id);
+        if ((inList && Number.isInteger(inList.run) && inList.run >= live.run && inList.state !== 'running')
+          || (!inList && !dr.wait && Array.isArray(r.list) && !r.failed)) return stop(text);
+        if (!dr.note || dr.note.forLog === live) {
+          say(repo, 'error', text, live.id);
+          if (dr.note && dr.note.text === text) dr.note.forLog = live;
+          redraw(repo);
+        }
+        window.setTimeout(() => readLog(repo, live), LOG_MS);
+      });
   }
   // Saved turns supply the estimate for More options on older plans.
   function readTalk(repo, plan) {
@@ -462,18 +481,17 @@
       }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
       .finally(async () => { await reread(repo); dr.busy = false; redraw(repo); });
   }
-  // Preflight: `plan preflight` of the plan in view, sent at once (it files nothing, so it is not armed). Its answer is
-  // a pass, or a refusal (409) with the batch validator's own line; any other answer (no host, a time limit) is no
-  // answer of the validator, and goes to the bar. The host checks the plan as it is when the preflight runs, which may
-  // be a later rev than the one shown: so the plan list is read again after the answer, and the answer is kept on the
-  // same rev with unchanged artifacts and review. The bar still explains a concurrent accept.
+  // Preflight: `plan preflight --rev <rev>` of the plan in view, sent at once (it files nothing, so it is not armed).
+  // Its answer is a pass, or a refusal (409) with the host's own line; any other answer (no host, a time limit) is no
+  // answer of the validator, and goes to the bar. The host checks rev under the plan lock; the plan list is also read
+  // again after the answer so the answer is kept only on the same rev with unchanged artifacts and review.
   function preflight() {
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
     const st = window.PLAN_FILE.stateOf(dr, p.id), rev = p.planRev, before = window.PLAN_FILE.preKey(p);
     dr.busy = true; dr.note = null;
     paint();
-    return ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo })
+    return ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo, rev })
       .then((res) => res.text().then((t) => {
         const text = String(t || '').trim() || `The server answered ${res.status}.`;
         st.pre = null;
@@ -613,6 +631,12 @@
     if (p && p.state !== 'running' && (Number.isInteger(p.run) ? p.run : 0) >= launch.run) dr.note = null;
     const review = dr.note?.forRound;
     if (review && window.PLAN_REVIEW.roundOf(CT().planInView(r.list, review.id)).round?.n >= review.round) dr.note = null;
+    if (dr.refusedRetry && Array.isArray(r.list)) {
+      for (const [id, run] of Object.entries(dr.refusedRetry)) {
+        const q = CT().planInView(r.list, id);
+        if (!q || q.state !== 'running' || q.run !== run) delete dr.refusedRetry[id];
+      }
+    }
   }
   function dropStaleArm(dr, r) {
     dropStaleNote(dr, r);

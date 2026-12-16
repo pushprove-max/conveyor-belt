@@ -37,7 +37,7 @@
   chan.onmessage = (e) => {
     const m = e && e.data;
     if (!m || typeof m !== 'object' || typeof m.repo !== 'string' || !m.repo || !m.rec || typeof m.rec !== 'object' || Array.isArray(m.rec)
-      || typeof m.rec.mode !== 'string' || !(m.at === null || Number.isFinite(m.at)) || typeof m.holds !== 'boolean') return;
-    mine(null, m.repo, m.rec, m.at, m.holds);
+      || typeof m.rec.mode !== 'string' || !(m.at === null || Number.isFinite(m.at)) || !(m.holds === undefined || typeof m.holds === 'boolean')) return;
+    mine(null, m.repo, m.rec, m.at, m.holds === true);
   };
 })();

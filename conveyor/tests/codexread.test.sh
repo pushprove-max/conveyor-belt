@@ -83,3 +83,34 @@ t_codexreadwrites() {
 [5,5,15,0.5]'
   [ "$(cat "$d/run.out")" = "$want"$'\n'"$want" ] || fail "Codex session and review [input,write,tokens,hit] without and with writes: $(cat "$d/run.out")"
 }
+
+# Self-heals entry hf1f9d740291d. Bug it catches: watch() subtracted only cached_input_tokens and hardcoded write: 0 for
+# both Codex turn.completed events and rollout running totals, disagreeing with CODEXREAD when cache_write_input_tokens
+# is reported.
+t_codexwatchwrites() {
+  setup '[]'
+  local d=$T/$CASE
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'd="'"$d"'"; LIVE=0.01
+    mkfifo "$d/go" || exit 3
+    sleep() { if [ -e "$d/stop" ]; then rm -f "$d/stop"; echo ok > "$d/go"; else : > "$d/stop"; fi; }
+    cat > "$d/roll.jsonl" <<EOF
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":13,"cached_input_tokens":6,"cache_write_input_tokens":2,"output_tokens":3}}}}
+EOF
+    rollout() { echo "$d/roll.jsonl"; }
+    : > "$d/out"; rm -f "$d/stop"
+    ( read -r _ < "$d/go" ) & p=$!
+    watch "$p" "$d/out" "$d/live1" build cx-1 codex low codex
+    u1=$(jq -c ".usage" <<<"$WATCHED")
+    rollout() { :; }
+    printf "%s\n" "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":13,\"cached_input_tokens\":6,\"cache_write_input_tokens\":2,\"output_tokens\":3}}" > "$d/out2"
+    rm -f "$d/stop"
+    ( read -r _ < "$d/go" ) & p=$!
+    watch "$p" "$d/out2" "$d/live2" build cx-1 codex low codex
+    u2=$(jq -c ".usage" <<<"$WATCHED")
+    u3=$(liveusage | jq -c "$CODEXUSAGE[.] | codexusage | {input, write, write1h: 0, read, output}")
+    printf "%s\n%s\n%s\n" "$u1" "$u2" "$u3"'
+  local want='{"input":5,"write":2,"write1h":0,"read":6,"output":3}'
+  [ "$RC" = 0 ] && [ "$(cat "$d/run.out")" = "$want"$'\n'"$want"$'\n'"$want" ] \
+    || fail "watch() or liveusage() for Codex rollout and turn.completed disagreed with codexusage (exit $RC): $(cat "$d/run.out")"
+}

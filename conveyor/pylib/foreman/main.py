@@ -76,14 +76,15 @@ filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): 
   before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. The
   filing command is read by an allowlist (pylib/foreman/filing_cause.py filing_read): one plain `gh
   issue create ... --body-file <path>` or `foreman.sh ask <project> testissue ...`; any other (a pipe, a command list,
-  a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. A fix
+  a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. An
+  unfenced `Plan:` line in the body is refused next (PLAN_LINE); a fix
   issue (a `## What happens now` section or a `bug` label) with no `## Cause` section is refused next
   (issue_no_cause); an issue with a `## What to build` section and no `## Design` section is refused next
   (issue_no_design), then an issue whose `## Done when` section asks a doc or the brief for a flat rule (no, never,
   only, every, all, nothing, none, always) with no `Exceptions:` line in its `## Design` section
   (issue_no_exceptions), and after that an issue with no line `Benefit: <text>` or `Guards: <text>`
-  (issue_no_benefit), and last an issue with no `## Done when` section that holds a `- <text>` bullet
-  (issue_no_donewhen).
+  (issue_no_benefit), then an issue with no `## Done when` section that holds a `- <text>` bullet
+  (issue_no_donewhen), and last an issue whose mockup `## Controls` or `## Data` checks fail (issue_no_actions).
   filing, before the command runs, marks the record the command files in and no other project's (filing-target.sh
   targets, pylib/foreman/filing_target.py: the record of its -R or --repo repository, else of the checkout the hook
   input's cwd is in; a command whose project cannot be read is refused, however many records the host file has)
@@ -140,7 +141,6 @@ from . import (
     step,
     terminal,
 )
-from .common_wake import status_tail
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
          "[<argument>...] | note <card> [--ask] <what you do about it> | off [session id] | start | rules | state | words | live | "
@@ -588,7 +588,8 @@ def member(repo, *, require_record=False):
 
 
 def ask_cmd(args):
-    """foreman.sh ask <repo> <command> [<argument>...]: the command, by common_filing.ask, of this Foreman's record."""
+    """foreman.sh ask <repo> <command> [<argument>...]: the command, by common_filing.ask, of this Foreman's record
+    (`release-run skip` runs with no ask time limit, matching actions.py, so it waits for the release to finish)."""
     repo, rest = args[0], args[1:]
     main = member(repo)
     if not main:
@@ -603,7 +604,7 @@ def ask_cmd(args):
                 run.out(run.sub(out) + "\n")
             return rc
         run.out("".join(x + "\n" for x in run.sub(out).split("\n") if not re.match(r"(delivery|watcher|waiter): ", x)))
-        status_tail()
+        common.status_tail()
         return 0
     # `mockup <issue> <file>`: the file is on this machine, so it goes on stdin (ASK_IN) and the command reads `-`.
     if rest[0] == "mockup" and len(rest) == 3 and rest[2] != "-":
@@ -617,6 +618,10 @@ def ask_cmd(args):
             _err(f"foreman: ask: planissues: the mockup {rest[3]} is not a file that can be read: nothing filed")
             return 1
         return common_filing.ask(repo, main, *rest[:3], "-", *rest[4:], envs={"ASK_IN": rest[3]})[0]
+    # `release-run skip` waits for the detached release to finish, so run it with no ask time limit (matching actions.py)
+    # instead of stopping at the 45-second default ASK_LIMIT.
+    if rest[:2] == ["release-run", "skip"]:
+        return common.ask(repo, main, *rest, limit=None, err=common.INHERIT, inherit=True)[0]
     return common_filing.ask(repo, main, *rest)[0]
 
 

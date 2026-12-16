@@ -334,8 +334,11 @@ case $1 in
   control) echo '{"mode":"run"}' ;;
   state-dir) echo "F/state" ;;  # the host's state folder, where the Release panel's notes are saved
   retry) echo "conveyor: issue #$2 can be picked again" ;;
-  # pr merge <n>: merged, as prmerge() says it; with F/pr-after, merged but a follow-up failed (its exit 3).
-  pr) echo "conveyor: pull request #$3 is merged into origin/main"
+  # pr merge <n>: merged, as prmerge() says it; with F/pr-after, merged but a follow-up failed (its exit 3);
+  # with F/pr-stall-before or F/pr-stall, stalls before or after printing the merged line (killed by timeout).
+  pr) [ ! -e "F/pr-stall-before" ] || sleep 5  # watchdog: real timeout kill before merge finishes
+    echo "conveyor: pull request #$3 is merged into origin/main"
+    [ ! -e "F/pr-stall" ] || sleep 5  # watchdog: real timeout kill of a stalled post-merge fetch
     [ ! -e "F/pr-after" ] || { echo "conveyor: $(cat "F/pr-after")" >&2; exit 3; } ;;
   # shut: the GitHub writes made before it ran, so a case can check whether the close came before or after it.
   shut) cat "F/gh-writes" > "F/shut-saw" 2>/dev/null || :
@@ -386,7 +389,7 @@ sh -c "${@: -1}"
 '''
 FRESH_CONTROL = ('testissue-mark', 'conveyor-calls', 'unlabeled-calls', 'member-calls', 'yes-calls', 'gh-calls', 'gh-writes', 'gh-pwd', 'gh-body', 'ssh-calls',
                  'conveyor-refuse', 'waiting', 'waiting-card', 'before', 'ssh-down', 'shut-none', 'shut-fails', 'shut-unlocked', 'gh-fails', 'shut-saw', 'shut-why', 'gh-argv',
-                 'flaky-saw', 'flaky-pwd', 'conveyor-argv', 'undoes-calls', 'undoes-moved', 'pr-after')
+                 'flaky-saw', 'flaky-pwd', 'conveyor-argv', 'undoes-calls', 'undoes-moved', 'pr-after', 'pr-stall', 'pr-stall-before')
 
 
 def host_file(records):

@@ -3,6 +3,8 @@
 another project searched the code and its history for what a release fixed, and named fixed problems as open. Each
 case runs in a folder of its own and puts back the module's globals and the environment. Run by conveyor/unit/unit.sh
 when pylib/foreman/context.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -75,11 +77,35 @@ class ManualLine(unittest.TestCase):
         self.assertEqual(common.CODE, CHECKOUT + "/conveyor")
         self.check(CHECKOUT)
 
+    def test_launcher_warning_includes_os_error(self):
+        # Bug caught (self-heals h5cfdfa6df6f5): _install() dropped the OSError reason when writing the launcher failed,
+        # so the start's # WARNING line hid Permission denied.
+        d = self.t + "/data/conveyor"
+        os.makedirs(d)
+        os.chmod(d, 0o555)
+        self.addCleanup(os.chmod, d, 0o755)
+        head, _ = context._start_parts(checks="")
+        warn = next((line for line in head.splitlines() if line.startswith("# WARNING: ")), "")
+        self.assertIn("cannot be made new", warn, head)
+        self.assertIn("Permission denied", warn, warn)
+
+    def test_pitfalls_due_line_on_missing_and_overdue_state(self):
+        # Bug caught (self-heals h8f729fe2e3a4): SessionStart did not tell the Foreman to run pitfalls when state.md
+        # lacked a pitfalls item or held one older than 7 days, so an active Foreman missed the weekly report.
+        os.makedirs(common.FD, exist_ok=True)
+        self.assertIn('procedures "Findings that repeat"', context.context_head())
+        with open(common.FD + "/state.md", "w", encoding="utf-8") as f:
+            f.write("- 2020-01-01 pitfalls: run conveyor.sh pitfalls again (foreman.sh procedures, Findings that repeat)\n")
+        self.assertIn('procedures "Findings that repeat"', context.context_head())
+        with open(common.FD + "/state.md", "w", encoding="utf-8") as f:
+            f.write("- 2099-01-01 pitfalls: run conveyor.sh pitfalls again (foreman.sh procedures, Findings that repeat)\n")
+        self.assertNotIn('procedures "Findings that repeat"', context.context_head())
+
 
 class PluginNotes(unittest.TestCase):
     def test_start_leaves_out_a_note_that_names_its_issue(self):
-        # Catches a Foreman start that does not read conveyor/foreman/filed-note.ere, the filter /units counts by, or
-        # reads its [[:space:]] as a Python class: the start then asked again to file a note already filed as #12.
+        # Catches a Foreman start that reads conveyor/foreman/filed-note.ere's [[:space:]] as a Python character class
+        # instead of \s: the start then asked again to file a note already filed as "#12 .".
         t = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, t, True)
         saved = common.FD
@@ -95,6 +121,32 @@ class PluginNotes(unittest.TestCase):
         got = context.context_notes(10_000)
         self.assertIn("review stops", got, f"the open note is not listed: {got}")
         self.assertNotIn("setup fails", got, f"the note filed as #12 is listed to file again: {got}")
+
+    def test_terminal_start_notes_overflow_omits_claude_code_text(self):
+        # Bug caught (self-heals h227fc1c16da1): a terminal start (`foreman --cli codex`) with more open plugin notes
+        # than fit still used Claude-only FIT text ("Claude Code cuts a start over 10,000 characters") on the overflow
+        # line.
+        t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, t, True)
+        saved = (common.FD, common.NAME)
+        self.addCleanup(lambda: setattr(common, "FD", saved[0]) or setattr(common, "NAME", saved[1]))
+        common.FD, common.NAME = t, "Foreman"
+        with open(t + "/plugin-bugs.md", "w", encoding="utf-8") as f:
+            f.write("# Plugin problems\n" + "".join(
+                f"- 2026-12-01T00:00:00Z · card c{i} · {'x' * 300} note {i} · evidence: e{i}.log\n" for i in range(40)))
+        with mock.patch.object(common, "plugin_home", return_value=True), \
+                mock.patch.object(context, "names", return_value="alpha"), \
+                mock.patch.object(context, "launcher", return_value=""), \
+                mock.patch.object(context, "_subagent_warning", return_value=""), \
+                mock.patch.object(context, "context_mid", return_value="\n"), \
+                mock.patch.object(context, "live", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            got = context.context(checks="")
+        self.assertIn("more such notes did not fit in this start: Read ", got)
+        self.assertNotIn("Claude Code cuts", got)
+        with mock.patch.object(common, "plugin_home", return_value=True):
+            claude_notes = context.context_notes(2000)
+        self.assertIn(context.FIT, claude_notes)
 
 
 if __name__ == "__main__":

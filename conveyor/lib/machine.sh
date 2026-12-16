@@ -293,8 +293,9 @@ machinemode() { # <pause | resume>
   else echo "conveyor: the machine's Conveyor runs again: each project picks as its own record says"; fi
 }
 # conveyor.sh machine-restart [--now | --cancel] (docs/setup.md, Run): a restart of the machine's Conveyor that ends no
-# card. It writes the restart's marker (RESTARTF, lib/pick.sh) under the machine's lock, where each loop's room()
-# reads it, so no project starts a card from then on, and a card granted a slot before it is in its project's slot
+# card. It writes the restart's marker (RESTARTF, lib/pick.sh) under the machine's lock, where each current loop's room()
+# reads it, so no project on a current engine starts a card from then on (an older pinned engine ignores the marker, and
+# restartbusy() still counts and waits for its cards), and a card granted a slot before it is in its project's slot
 # file. Every MACHINE_RESTART_POLL seconds it reads each project's cards and release run (restartbusy()); once none runs, it restarts
 # the service once, then removes the marker, both under the machine's lock (restartgo()), so a loop of the old service
 # starts no card in between.
@@ -337,7 +338,7 @@ machinerestart() { # [--now | --cancel]
       mlocked restartdrop "$mine"
       echo "conveyor: the machine's Conveyor is not restarted: cards or a release run still run after $lim minute$([ "$lim" = 1 ] || echo s) in $busy; each project starts new cards again" >&2; return 1
     fi
-    [ -n "$told" ] || { told=1; echo "conveyor: no project starts a new card; the machine's Conveyor restarts once the cards and release runs running end: $busy"; }
+    [ -n "$told" ] || { told=1; echo "conveyor: no project on a current engine starts a new card (older pinned engines ignore the marker); the machine's Conveyor restarts once the cards and release runs running end: $busy"; }
     sleep "$MACHINE_RESTART_POLL"
   done
   case $rc in

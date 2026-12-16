@@ -41,7 +41,7 @@ pickinputs() { # <open issues json>
   ! pickfar "$1" || return 1
   m=$(p_stat "$STATE") && [ -n "$m" ] && m=${m#* } || m=0
   # An empty list has no readAt: the pick reads the time of a full read that found none (ISSUESREAD,
-  # lib/paths.sh: the last one, or an older one after the records' last write), weighed the same.
+  # lib/paths.sh: the last one, or an older one that was after the records' last write when newer empty reads were skipped), weighed the same.
   l=$(ISSUESREADAT=$(issuesreadat) jq -ce --argjson m "$m" 'if type != "array" or any(.[]; type != "object") then error("not a list of issues")
       elif any(if length == 0 then $ENV.ISSUESREADAT // "" | select(. != "") else .[].readAt end; type == "string" and fromdateiso8601 <= $m) then error("read in the second of the card records last write")
       else map(del(.readAt)) end' <<<"$1" 2>/dev/null) || return 1
@@ -52,7 +52,8 @@ pickinputs() { # <open issues json>
 # or landed is not taken again but by a retry, which writes the card records), which names such an issue on its
 # `Depends on:` lines (farneeds), or is a review follow-up whose parent issue names one: an open parent in <open
 # issues>, a closed one in the lines the last pick read (PICKPARENTS: they are asked of GitHub at the pick,
-# tcparentskeep(), lib/partwait.sh), a closed parent with no lines there counting as one that names one. The full
+# tcparentskeep(), lib/partwait.sh), a closed parent whose lines could not be read (absent from PICKPARENTS) counting
+# as one that names one, while one read with an invalid `Depends on:` line (false) does not. The full
 # pick asks GitHub for that issue's state (farstates() in testpick()), so its closing changes no pick input. 0 too
 # when the records do not read; 1 with no such entry, or no TACARDS that reads (testpick() reads no card then).
 pickfar() { # <open issues json>
@@ -61,7 +62,7 @@ pickfar() { # <open issues json>
   ids=$(jq -c --slurpfile o <(printf '%s' "${1:-[]}") --rawfile k <(cat "$PICKPARENTS" 2>/dev/null) "$DEPS"'($o[0] | if type == "array" then . else [] end
       | map(objects | {key: (.number | tostring), value: .}) | from_entries) as $open | (($k | try fromjson catch null | objects) // {}) as $kept
     | [.cards | arrays | .[] | objects | select((.held | not) and (farneeds != [] or (((.label | strings) // "" | startswith("Review follow-up of "))
-        and (.parent | type == "number") and ((.parent | tostring) as $p | $open[$p] // ($kept[$p] | strings | {body: .}) // null
+        and (.parent | type == "number") and ((.parent | tostring) as $p | $open[$p] // ($kept[$p] | if type == "string" then {body: .} elif . == false then {body: ""} else null end) // null
           | . == null or farneeds != [])))) | .card]' "$TACARDS" 2>/dev/null) || return 1
   [ "$ids" != '[]' ] || return 1
   l=$({ stdb ask issue cards 0 && echo && endedrecs; } 2>/dev/null) || return 0

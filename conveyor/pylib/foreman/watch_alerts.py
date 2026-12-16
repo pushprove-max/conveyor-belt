@@ -15,8 +15,9 @@ import subprocess
 import sys
 import time
 
-from ..rowsview import JqError, g, jcmp
+from ..rowsview import JqError, g, jcmp, unique
 from ..snapshot.acts import interp, values
+from ..snapshot.facts import writeatomic
 from ..views import enc
 from . import common
 
@@ -62,13 +63,7 @@ def rules(limit, decisions, steps=()):
 def _choices(opts):
     """The options of a decision as a set of choices, as jq's unique: in jq's order, each once. Two asks of one question
     with the same choices in another order are the same question; a value that is not an array is kept as it is."""
-    if not isinstance(opts, list):
-        return opts
-    out = []
-    for o in sorted(opts, key=functools.cmp_to_key(jcmp)):
-        if not out or jcmp(out[-1], o) != 0:
-            out.append(o)
-    return out
+    return unique(opts) if isinstance(opts, list) else opts
 
 
 def ledger_open(repo, path):
@@ -163,9 +158,7 @@ def fresh():
                     os.unlink(f)
                 n += 1
             elif t != old.rstrip("\n"):
-                with open(f + ".tmp", "w", encoding="utf-8") as h:
-                    h.write(t + "\n")
-                os.replace(f + ".tmp", f)
+                writeatomic(f, t + "\n")
         except OSError:
             continue
     print(n)
@@ -232,11 +225,7 @@ def poll(seen):
     if new and not common.pending_put("".join(f"Alert: {interp(x.get('line'))}\n" for x in new)):
         return False
     # Only the alerts active now stay seen: one that clears and comes back wakes again.
-    try:
-        with open(seen + ".tmp", "w", encoding="utf-8") as f:
-            f.write("".join(k + "\n" for k in sorted({x["key"] for x in al})))
-        os.replace(seen + ".tmp", seen)
-    except OSError:
+    if not writeatomic(seen, "".join(k + "\n" for k in sorted({x["key"] for x in al}))):
         return False
     return bool(new)
 

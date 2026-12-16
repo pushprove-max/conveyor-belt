@@ -10,7 +10,7 @@ IDLE_FRESH=30
 IDLE_CYCLE=600  # s --loop waits between two cycles while idle (60 s while not)
 idle() {
   local at
-  at=$(stat -c %Y "$OUT/idle.json" 2>/dev/null) && [ $(( $(date +%s) - at )) -le "$IDLE_FRESH" ] \
+  [ -e "$OUT/idle.json" ] && at=$(stat -c %Y "$OUT/idle.json" 2>/dev/null) && [ $((EPOCHSECONDS - at)) -le "$IDLE_FRESH" ] \
     && jq -es 'length == 1 and (.[0] | type == "object" and keys == ["idle", "since"] and .idle == true and (.since | type == "string"))' "$OUT/idle.json" >/dev/null 2>&1
 }
 # pause -- --loop waits 60 s. The watcher waits only the time left in its first tick after polling.

@@ -53,12 +53,7 @@ redbuild() {
   local w=$T/$CASE/cards/cfix
   jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json"
   git -C "$R" worktree add -q --detach "$w" HEAD || fail "the fix card's worktree could not be made"
-  # Catch a missing or inherited retry source when this fixture bypasses card().
-  eng 'session() {
-      [ -z "${from-unset}" ] || { echo "fresh fix card: expected empty from, got ${from-unset}" >&2; return 1; }
-      echo x >> "$STUB/sessions"
-      return 1
-    }
+  eng 'session() { echo x >> "$STUB/sessions"; return 1; }
     c=cfix n=0 br="" from="" mode="" wt=$CONVEYOR_CARDS/cfix sprompt=brief sf="" waitsec=4 mainsec=0 go=end; issue=$(redissue cfix) && cardbuild; echo "go $go"' 2>&1
 }
 

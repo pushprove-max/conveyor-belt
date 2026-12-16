@@ -21,7 +21,7 @@ lwlive() { # <card> <holder> <wait began> <seconds waited before> <cards waited 
 # other cards ...", though issue 1802 says a card that waits on another card is never stuck. Card #1 has waited 31
 # minutes in all (10 before, 21 now) on #2 and #3, both open, with waitLimitMin 30: `conveyor.sh health` and the
 # snapshot (its Python port) list it in longWait and not in stuck, and the Foreman's needs-you item for it is a wait
-# (kind waiting, key waiting:<card>) with no word "stuck", its text the card's name and ID first. Card #4 has waited as
+# (kind waiting, key longwait:<card>) with no word "stuck", its text the card's name and ID first. Card #4 has waited as
 # long on #5, whose process is gone: it stays in stuck, its item names the wait on #5, and it is not in longWait. Card
 # #6 has waited 29 minutes before and 2 now on #7, whose process just died: the bug that put it in longWait, as the
 # check for a gone holder asks for STUCK seconds on the current wait, is caught here; it is in stuck. CONVEYOR_NOW
@@ -55,11 +55,48 @@ t_longwait() {
   # issues TAB text.
   rows=$(needsrows "$T/$CASE/snap.json" "$n") || fail "the Foreman's problems did not read the snapshot: $rows"
   row=$(grep -F "$c1" <<<"$rows")
-  [[ $row == "waiting:$c1"$'\t'"waiting"$'\t'"Tidy the docs"$'\t'"Tidy the docs (card $c1) has waited 31 minutes on #2, #3" ]] \
+  [[ $row == "longwait:$c1"$'\t'"waiting"$'\t'"Tidy the docs"$'\t'"Tidy the docs (card $c1) has waited 31 minutes on #2, #3" ]] \
     && [[ $row != *stuck* ]] \
     || fail "the Foreman's needs-you row of $c1 (longWait, 31 minutes on #2 and #3) is not the wait item: $row; all rows: $rows"
   # #4's stuck item names the card it waits on and its wait, not "no new step and no output".
   row=$(grep -F "stuck:$c4" <<<"$rows")
   [[ $row == *"#4 is stuck: it waits on #5, which is gone, since "*"; it has waited 31 minutes in all on #5" ]] \
     || fail "the Foreman's stuck row of $c4 (a wait on #5, whose process is gone) does not name the wait: $row; all rows: $rows"
+}
+
+# Bug (self-heals list) it catches: the Python snapshot port (pylib/snapshot/stuck.py, healthrun.py) never attached
+# alive ({pid, shut}) to longWait or stuck entries whose card process is alive, unlike `conveyor.sh health`. Here c1
+# (longWait in build: shut true), c8 (longWait in land: shut false) and c4 (stuck on gone c5, in build: shut true) all
+# have a live worktree PID: `conveyor.sh health` and `snapshot --fresh` must give the same alive.pid and alive.shut.
+t_longwaitalive() {
+  setup '[]'
+  local now c1=c20261209T000000-r-1 c2=c20261209T000000-r-2 c4=c20261209T000000-r-4 c5=c20261209T000000-r-5 c8=c20261209T000000-r-8
+  local n LWNOW p st h s want view
+  tune '.tunables.waitLimitMin = 30'
+  n=$(date +%s); now=$(jq -rn --argjson n "$n" '$n | todate'); LWNOW=$now
+  sleep 60 & p=$! # sleep: live stand-in process for the open cards' worktree PIDs
+  st=$(p_started "$p") || { kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; fail "p_started failed for $p"; }
+  for c in "$c1" "$c2" "$c4" "$c5" "$c8"; do
+    cardrecline "$c" "${c##*-}" picked "$now" '{}'
+  done
+  for c in "$c1" "$c4" "$c8"; do
+    cardrecline "$c" "${c##*-}" worktree "$now" "$(jq -cn --argjson p "$p" --arg s "$st" '{pid: $p, started: $s}')"
+  done
+  cardrecline "$c5" 5 worktree "$now" '{"pid": 999999999, "started": "Thu Jan  1 00:00:00 1970"}'
+  for c in "$c1" "$c2" "$c4" "$c5"; do
+    cardrecline "$c" "${c##*-}" start "$now" '{"of": "build"}'
+  done
+  cardrecline "$c8" 8 start "$now" '{"of": "land"}'
+  lwlive "$c1" "$c2" "$(jq -rn --argjson n "$n" '$n - 1860 | todate')" 0 "[\"$c2\"]"
+  lwlive "$c4" "$c5" "$(jq -rn --argjson n "$n" '$n - 1860 | todate')" 0 "[\"$c5\"]"
+  jq -cn --arg h "$c2" --arg at "$(jq -rn --argjson n "$n" '$n - 1860 | todate')" --arg now "$LWNOW" \
+    '{step: "land", at: $at, last: $now, turns: 0, waits: {on: $h, paths: ["a.txt"]}, waited: {before: 0, behind: [$h]}}' > "$T/$CASE/cards/$c8.live"
+  view='[([.longWait[] | {card, alive}] | sort_by(.card)), ([.stuck[] | select(.card == "'"$c4"'") | {card, alive}])]'
+  want=$(jq -cn --argjson p "$p" --arg c1 "$c1" --arg c4 "$c4" --arg c8 "$c8" \
+    '[[{card: $c1, alive: {pid: $p, shut: true}}, {card: $c8, alive: {pid: $p, shut: false}}], [{card: $c4, alive: {pid: $p, shut: true}}]]')
+  h=$(CONVEYOR_NOW=$n loop health | jq -c "$view")
+  s=$(CONVEYOR_NOW=$n loop snapshot --fresh | jq -c ".health | $view")
+  kill "$p" 2>/dev/null; wait "$p" 2>/dev/null || :
+  [ "$h" = "$want" ] || fail "conveyor.sh health alive on longWait/stuck: $h, not $want"
+  [ "$s" = "$want" ] || fail "snapshot --fresh dropped or mismatched alive on longWait/stuck: $s, not $want"
 }

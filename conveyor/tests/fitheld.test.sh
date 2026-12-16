@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/packrunners.sh" # packcopy()
 
 # Card c7 changes line 2 of c.txt to "card" and adds <test file>, the line "grep -qx card c.txt", which passes when
 # c.txt has a line "card". Main then adds <test file> as <main's test file> and changes c.txt to <main's c.txt>, which
@@ -27,7 +28,7 @@ fitheld() { # <main's c.txt> <issue> <test file> <main's test file> [<commands b
   # shellcheck disable=SC2016 # expanded when the stub runs
   printf '%s\n' 'case $CONVEYOR_TEST_FILE in' '  *.py|*.mjs) PYTHONDONTWRITEBYTECODE=1 bash .conveyor/test-file.sh "$CONVEYOR_TEST_FILE" 2>&1 ;;' \
     '  *) bash "$CONVEYOR_TEST_FILE" ;;' 'esac' > "$STUB/test-cmd"
-  for i in .conveyor/test-file.sh .conveyor/test-share.sh; do cp "$SRC/../$i" "$R/$i" && git -C "$R" add -f "$i" || fail "$i could not be copied into main"; done
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
   fx_wt 'printf "one\ncard\nthree\n" > c.txt; mkdir -p "$(dirname "'"$3"'")"; echo "grep -qx card c.txt" > "'"$3"'"' c.txt $'one\ntwo\nthree' docs.md "$FHDOC"
   mkdir -p "$R/$(dirname "$3")" && printf '%s\n' "$1" > "$R/c.txt" && printf '%s\n' "$4" > "$R/$3" && git -C "$R" add c.txt "$3" \
     && git -C "$R" commit -qm "main holds $3 and changes c.txt" || fail "main could not move"

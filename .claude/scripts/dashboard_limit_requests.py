@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard_limit.py, run in its namespace (run_part()), not a module of its own: the requests of Claude
 # Code's and Codex's transcripts, Codex's own reading and history, the billing, the API week and the cache writes.
+import contextlib
+import json  # dashboard_limit.py imports json and os; named here so a linter reading this file alone finds them
+import os
 
 
 def under(folder, roots):
@@ -41,6 +44,95 @@ def reuses(cache, since, now):
         and isinstance(held[0], (int, float)) and held[0] <= since
 
 
+_BUILD_CACHES = None  # active per-build request-cache dict while build() runs; None outside build()
+
+
+@contextlib.contextmanager
+def request_cache_scope():
+    """Share loaded request-cache dicts across helpers inside one build() call, restoring state on exit."""
+    global _BUILD_CACHES
+    prev = _BUILD_CACHES
+    _BUILD_CACHES = {}
+    try:
+        yield _BUILD_CACHES
+    finally:
+        _BUILD_CACHES = prev
+
+
+def _valid_claude_cache(cache):
+    return (isinstance(cache, dict) and cache.get("version") == 8
+            and all(isinstance(cache[k], dict) for k in ("offsets", "requests", "cwd", "session", "side"))
+            and all(isinstance(v, list) for v in cache["requests"].values())
+            and isinstance(cache.get("unread", []), list))
+
+
+def _valid_codex_cache(cache):
+    return (isinstance(cache, dict) and cache.get("version") == 6
+            and all(isinstance(cache[k], dict) for k in ("files", "requests", "cwd", "session"))
+            and isinstance(cache.get("unread", []), list))
+
+
+def _load_cache(cache_path, valid):
+    """Return `(cache, from_memo)` from this build's cache scope or disk, or `(None, False)` if missing or invalid."""
+    caches = _BUILD_CACHES
+    key = os.path.abspath(cache_path) if caches is not None else None
+    from_memo = key is not None and key in caches
+    try:
+        if from_memo:
+            cache = caches[key]
+        else:
+            with open(cache_path) as f:
+                cache = json.load(f)
+        return (cache, from_memo) if valid(cache) else (None, False)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None, False
+
+
+def _save_cache(cache_path, data):
+    """Atomically write `data` to `cache_path` (0600) and keep it in this build's cache scope."""
+    tmp = f"{cache_path}.{os.getpid()}"
+    # The cache names transcripts, working folders and session ids: only its owner reads it. dashboard_limit.py's,
+    # run in this namespace: globals() names it for a linter.
+    with globals()["private_open"](tmp) as f:
+        # json.dumps, not json.dump: same text through the C encoder. This file reaches 50 MB.
+        f.write(json.dumps(data))
+    os.replace(tmp, cache_path)
+    if _BUILD_CACHES is not None:
+        _BUILD_CACHES[os.path.abspath(cache_path)] = data
+
+
+def _load_claude_state(cache_path, since, now):
+    """Load or reuse the Claude request cache: `(True, (seen, where, sess))` on reuse, else `(False, state)`."""
+    cache, from_memo = _load_cache(cache_path, _valid_claude_cache)
+    if cache is None:
+        return False, ({}, {}, {}, {}, {}, set(), None)
+    offsets, seen, where, sess, side = cache["offsets"], cache["requests"], cache["cwd"], cache["session"], cache["side"]
+    missing, held = set(cache.get("unread", [])), cache.get("covered")
+    if reuses(cache, since, now):
+        if _BUILD_CACHES is not None and not from_memo:
+            _BUILD_CACHES[os.path.abspath(cache_path)] = cache
+        return True, (seen, where, sess)
+    if from_memo:
+        seen, where, sess, side = dict(seen), dict(where), dict(sess), dict(side)
+    return False, (offsets, seen, where, sess, side, missing, held)
+
+
+def _load_codex_state(cache_path, since, now):
+    """Load or reuse the Codex request cache: `(True, (seen, where))` on reuse, else `(False, state)`."""
+    cache, from_memo = _load_cache(cache_path, _valid_codex_cache)
+    if cache is None:
+        return False, ({}, {}, {}, {}, set(), None)
+    files, seen, where, sess = cache["files"], cache["requests"], cache["cwd"], cache["session"]
+    missing, held = set(cache.get("unread", [])), cache.get("covered")
+    if reuses(cache, since, now):
+        if _BUILD_CACHES is not None and not from_memo:
+            _BUILD_CACHES[os.path.abspath(cache_path)] = cache
+        return True, (seen, where)
+    if from_memo:
+        seen, where, sess = dict(seen), dict(where), dict(sess)
+    return False, (files, seen, where, sess, missing, held)
+
+
 def requests(projects, cache_path, since, now, roots=None, places=None):
     """Each distinct API request's row from Claude Code's transcripts (subagents included) since `since`.
 
@@ -60,21 +152,13 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
     globals()["private_mode"](cache_path)
     if not os.path.isdir(projects):
         return None
-    try:
-        with open(cache_path) as f:
-            cache = json.load(f)
-        offsets, seen, where, sess, side = cache["offsets"], cache["requests"], cache["cwd"], cache["session"], cache["side"]
-        # Version 5 also keeps requests logged without a requestId, version 6 each request's session,
-        # version 7 whether it was a sidechain's, version 8 a line with neither requestId nor message id (counted
-        # under its own uuid, which version 7 skipped at an offset it never reads again); an older cache is read again.
-        if cache.get("version") != 8 or not all(isinstance(v, list) for v in seen.values()) or not isinstance(where, dict) \
-                or not isinstance(sess, dict) or not isinstance(side, dict):
-            raise ValueError("cache from before requests kept their working folder, session and sidechain flag")
-        missing, held = set(cache.get("unread", [])), cache.get("covered")
-        if reuses(cache, since, now):
-            return picked(seen, where, sess)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        offsets, seen, where, sess, side, missing, held = {}, {}, {}, {}, {}, set(), None
+    # Version 5 also keeps requests logged without a requestId, version 6 each request's session,
+    # version 7 whether it was a sidechain's, version 8 a line with neither requestId nor message id (counted
+    # under its own uuid, which version 7 skipped at an offset it never reads again); an older cache is read again.
+    reused, state = _load_claude_state(cache_path, since, now)
+    if reused:
+        return picked(*state)
+    offsets, seen, where, sess, side, missing, held = state
     # A file or folder deleted since it was listed is gone, and its cached rows stay. One that is there
     # and cannot be read leaves the totals unknown: a smaller number would read as measured.
     # `missing` carries such paths across calls until one reads them: a later call from a later `since`
@@ -132,15 +216,9 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
             live[path] = off
     seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * WEEK}
     missing = {p for p in missing if not gone(p)}  # gone since: it spent nothing unseen
-    tmp = f"{cache_path}.{os.getpid()}"
-    # The cache names transcripts, working folders and session ids: only its owner reads it. dashboard_limit.py's,
-    # run in this namespace: globals() names it for a linter.
-    with globals()["private_open"](tmp) as f:
-        # json.dumps, not json.dump: same text through the C encoder. This file reaches 50 MB.
-        f.write(json.dumps({"version": 8, "offsets": live, "requests": seen, "cwd": {k: where.get(k) for k in seen},
-                            "session": {k: sess.get(k) for k in seen}, "side": {k: side.get(k, False) for k in seen},
-                            "unread": sorted(missing), "complete": not missing, "covered": covered(held, since, now), "cycle": now}))
-    os.replace(tmp, cache_path)
+    _save_cache(cache_path, {"version": 8, "offsets": live, "requests": seen, "cwd": {k: where.get(k) for k in seen},
+                             "session": {k: sess.get(k) for k in seen}, "side": {k: side.get(k, False) for k in seen},
+                             "unread": sorted(missing), "complete": not missing, "covered": covered(held, since, now), "cycle": now})
     if unread:
         print(f"dashboard_limit: {len(unread)} transcript path(s) could not be read, so requests and cost are unknown: {unread[0]}", file=sys.stderr)
         return None
@@ -311,7 +389,8 @@ def codex_row(r, model, tier):
     (collect.py) both use it, so the two cannot price the same response differently.
     """
     p = r.get("payload") if isinstance(r.get("payload"), dict) else {}
-    if not isinstance(p.get("usage"), dict) or not isinstance(p.get("response_id"), str) or epoch(r.get("timestamp")) is None:
+    at = globals()["epoch"](r.get("timestamp"))
+    if not isinstance(p.get("usage"), dict) or not isinstance(p.get("response_id"), str) or at is None:
         return None
     n = lambda d, k: d.get(k) if isinstance(d.get(k), int) else None
     u = p["usage"]
@@ -319,8 +398,8 @@ def codex_row(r, model, tier):
     # The one tier mapping: nothing recorded is unknown (priced at standard, and estimated); the Codex log says
     # "default" and "priority", and "standard" and "fast" mean the same two; any other name stays in the model name, priced
     # only if listed.
-    mode = UNKNOWN_TIER if tier is None else "" if tier in ("default", "standard") else ":fast" if tier in ("priority", "fast") else f":{tier}"
-    return [epoch(r["timestamp"]), f"{model or 'unknown Codex model'}{mode}",
+    mode = globals()["UNKNOWN_TIER"] if tier is None else "" if tier in ("default", "standard") else ":fast" if tier in ("priority", "fast") else f":{tier}"
+    return [at, f"{model or 'unknown Codex model'}{mode}",
             None if inp is None else max(0, inp - (read or 0) - (write or 0)), write, 0, read, n(u, "output_tokens")]
 
 
@@ -351,19 +430,13 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
     sessions_dirs = [d for d in sessions_dirs if d and not absent(d)]
     if not sessions_dirs:
         return None
-    try:
-        with open(cache_path) as f:
-            cache = json.load(f)
-        files, seen, where, sess = cache["files"], cache["requests"], cache["cwd"], cache["session"]
-        # Version 6 prices an untiered response as unknown; a version-5 cache priced it as
-        # standard and would never re-read it, so it is read again.
-        if cache.get("version") != 6 or not all(isinstance(x, dict) for x in (files, seen, where, sess)):
-            raise ValueError("not this reader's cache")
-        missing, held = set(cache.get("unread", [])), cache.get("covered")
-        if reuses(cache, since, now):
-            return [v for k, v in seen.items() if since <= v[0] <= now and under(where.get(k), roots)]
-    except (OSError, ValueError, KeyError, TypeError):
-        files, seen, where, sess, missing, held = {}, {}, {}, {}, set(), None
+    # Version 6 prices an untiered response as unknown; a version-5 cache priced it as
+    # standard and would never re-read it, so it is read again.
+    reused, state = _load_codex_state(cache_path, since, now)
+    if reused:
+        seen, where = state
+        return [v for k, v in seen.items() if since <= v[0] <= now and under(where.get(k), roots)]
+    files, seen, where, sess, missing, held = state
     live = {}
 
     def lost(e):  # requests()'s `missing`: kept across calls until a read clears it
@@ -420,26 +493,27 @@ def codex_requests(sessions_dirs, cache_path, since, now, missed=None, roots=Non
                         tier = s["service_tier"] if isinstance(s.get("service_tier"), str) else tier
                     elif r.get("type") == "turn_context" and isinstance(p.get("model"), str):
                         model = p["model"]
-                    elif r.get("type") == "token_usage_record" and codex_row(r, model, tier):
-                        seen[p["response_id"]] = codex_row(r, model, tier)
-                        where[p["response_id"]], sess[p["response_id"]] = cwd, name[:-6]
                     elif r.get("type") == "token_usage_record":
-                        # Never dropped: a usage line this reader cannot use is spend of unknown size, kept as a
-                        # request with no counts so the week reads it as unpriced. Keyed by where it sits in the file.
-                        at = epoch(r.get("timestamp"))
-                        seen[f"unreadable:{path}:{off}"] = [min(int(st.st_mtime), now) if at is None else at,
-                                                            "unreadable Codex record", None, None, 0, None, None]
-                        where[f"unreadable:{path}:{off}"], sess[f"unreadable:{path}:{off}"] = cwd, name[:-6]
+                        row = codex_row(r, model, tier)
+                        if row:
+                            rid = p["response_id"]
+                            seen[rid] = row
+                            where[rid], sess[rid] = cwd, name[:-6]
+                        else:
+                            # Never dropped: a usage line this reader cannot use is spend of unknown size, kept as a
+                            # request with no counts so the week reads it as unpriced. Keyed by where it sits in the file.
+                            at = globals()["epoch"](r.get("timestamp"))
+                            bad = f"unreadable:{path}:{off}"
+                            seen[bad] = [min(int(st.st_mtime), now) if at is None else at,
+                                         "unreadable Codex record", None, None, 0, None, None]
+                            where[bad], sess[bad] = cwd, name[:-6]
             missing.discard(path)
             live[path] = [off, model, tier, cwd]
-    seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * WEEK}
+    seen = {k: v for k, v in seen.items() if v[0] >= now - 2 * globals()["WEEK"]}
     missing = {p for p in missing if not gone(p)}  # gone since: it spent nothing unseen
-    tmp = f"{cache_path}.{os.getpid()}"
-    with globals()["private_open"](tmp) as f:  # as requests(): the cache names session files, folders and ids
-        f.write(json.dumps({"version": 6, "files": live, "requests": seen, "cwd": {k: where.get(k) for k in seen},
-                            "session": {k: sess.get(k) for k in seen},
-                            "unread": sorted(missing), "complete": not missing, "covered": covered(held, since, now), "cycle": now}))
-    os.replace(tmp, cache_path)
+    _save_cache(cache_path, {"version": 6, "files": live, "requests": seen, "cwd": {k: where.get(k) for k in seen},
+                             "session": {k: sess.get(k) for k in seen},
+                             "unread": sorted(missing), "complete": not missing, "covered": covered(held, since, now), "cycle": now})
     return [v for k, v in seen.items() if since <= v[0] <= now and under(where.get(k), roots)]
 
 
@@ -532,13 +606,20 @@ def cache_writes(rows, now, places=None):
         return None
     day, cards = [], {}
     for i, r in enumerate(rows):
-        folder, session = places[i] if places else (None, None)
+        in_day = cache_day([r], now)
+        if not in_day:
+            continue
+        day.extend(in_day)
+        writers = [x for x in in_day if x[3] + x[4] > 0]
+        if not writers or not places:
+            continue
+        folder, session = places[i]
         card = card_of(folder)
-        for x in cache_day([r], now):
-            day.append(x)
-            if card and x[3] + x[4] > 0:
-                c = cards.setdefault((card, session, x[1]), {"card": card, "model": x[1], "first": x[0], "last": x[0], "write": 0, "write1h": 0})
-                c.update(first=min(c["first"], x[0]), last=max(c["last"], x[0]), write=c["write"] + x[3], write1h=c["write1h"] + x[4])
+        if not card:
+            continue
+        for x in writers:
+            c = cards.setdefault((card, session, x[1]), {"card": card, "model": x[1], "first": x[0], "last": x[0], "write": 0, "write1h": 0})
+            c.update(first=min(c["first"], x[0]), last=max(c["last"], x[0]), write=c["write"] + x[3], write1h=c["write1h"] + x[4])
     return {"write": sum(r[3] for r in day), "write1h": sum(r[4] for r in day),
             "cards": sorted(cards.values(), key=lambda c: (-(c["write"] + c["write1h"]), c["card"], c["first"]))}
 

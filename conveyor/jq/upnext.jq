@@ -146,5 +146,5 @@
     # named: the issues another open issue waits on (a Depends on line), read before the filter below drops the waiting
     # issues. Of equal owner order, follow-up position and priority, one of them is picked first: it unblocks others.
     | (reduce (.[] | .number as $m | .waits[] | numbers | select(. != $m)) as $d ({}; .[$d | tostring] = true)) as $named
-    | map(select($all != "" or ((.hold | not) and .rule == null and (.waits == [] or .forced) and (.before | not))))
+    | map(select($all != "" or upready))
     | sort_by(.number as $n | ($ctl.order | index($n)) // ($ctl.order | length), .later, .rank, ($named[.number | tostring] | not), .createdAt)

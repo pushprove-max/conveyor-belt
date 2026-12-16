@@ -5,8 +5,9 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("dashboard_limit", Path(__file__).parents[1] / "dashboard_limit.py")
 limit = importlib.util.module_from_spec(spec)
@@ -62,6 +63,308 @@ class UsageHistory(unittest.TestCase):
             limit.record_five_hour(path, now, 20, now + 60, now, "two")
             self.assertEqual(limit.read_five_hour_history(path, "one"), [(cutoff, 10, cutoff + 60)])
             self.assertEqual(limit.read_five_hour_history(path, "two"), [(now, 20, now + 60)])
+
+
+def _claude_line(at, rid, cwd, sess="s1", model="claude-sonnet-5-5", inp=100, w5=20, w1=0, read=50, out=30):
+    return json.dumps({
+        "type": "assistant", "timestamp": limit.iso(at), "requestId": rid, "cwd": cwd, "sessionId": sess,
+        "message": {"model": model, "usage": {
+            "input_tokens": inp, "cache_read_input_tokens": read, "output_tokens": out,
+            "cache_creation": {"ephemeral_5m_input_tokens": w5, "ephemeral_1h_input_tokens": w1},
+        }},
+    }) + "\n"
+
+
+def _codex_usage_line(at, rid, inp=200, cached=50, out=40):
+    return json.dumps({
+        "type": "token_usage_record", "timestamp": limit.iso(at),
+        "payload": {"response_id": rid, "usage": {"input_tokens": inp, "cached_input_tokens": cached, "output_tokens": out}},
+    }) + "\n"
+
+
+def _codex_limit_line(at, used, resets_at):
+    return json.dumps({
+        "type": "event_msg", "timestamp": limit.iso(at),
+        "payload": {"rate_limits": {"primary": {"window_minutes": 10080, "used_percent": used, "resets_at": resets_at}}},
+    }) + "\n"
+
+
+def _run_build(status, usage, now, cache, projects, sessions=None, roots=None, env=None):
+    buf = io.StringIO()
+    with mock.patch.dict(os.environ, env or {}, clear=False), redirect_stdout(buf):
+        rc = limit.build(status, str(usage), now, str(cache), str(projects),
+                         str(sessions) if sessions is not None else None, roots)
+    return rc, json.loads(buf.getvalue())
+
+
+# Thursday 15:00 UTC: >72 h after host-local Monday and >=3 h after host-local midnight in every timezone.
+MIDWEEK_NOW = int(limit.epoch("2027-01-21T15:00:00Z"))
+
+
+@contextmanager
+def _count_cache_parses(*paths):
+    counts = {str(p): 0 for p in paths}
+    real_load = limit.json.load
+
+    def counting_load(fp, *a, **kw):
+        name = getattr(fp, "name", None)
+        if name in counts:
+            counts[name] += 1
+        return real_load(fp, *a, **kw)
+
+    with mock.patch.object(limit.json, "load", side_effect=counting_load):
+        yield counts
+
+
+class RequestCacheAndRows(unittest.TestCase):
+    def test_build_parses_request_caches_and_codex_rows_once_and_keeps_codex_history(self):
+        # Bug: one build() call re-parsed limit-requests.json and codex-requests.json for each helper call
+        # and evaluated codex_row() twice per valid token_usage_record line.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache, projects, sessions = root / "cache", root / "projects", root / "codex-sessions"
+            repo, review_home, scratch = root / "repo", root / "codex-review", root / "scratch"
+            for d in (cache, projects / "p1", sessions, repo, review_home, scratch):
+                d.mkdir(parents=True)
+            now = MIDWEEK_NOW
+            usage = cache / "usage.json"
+            usage.write_text(json.dumps({"seven_day": {"utilization": 25, "resets_at": limit.iso(now + 2 * limit.DAY)}}))
+            os.utime(usage, (now, now))
+            (root / "billing.json").write_text(json.dumps({"billing": "api", "weeklyLimitUsd": 500}))
+            claude_log = projects / "p1" / "sess.jsonl"
+            claude_log.write_text(_claude_line(now - 60, "req-1", str(repo)))
+            os.utime(claude_log, (now - 60, now - 60))
+            codex_log = sessions / "cx1.jsonl"
+            codex_log.write_text(
+                json.dumps({"type": "session_meta", "payload": {"cwd": str(repo)}}) + "\n"
+                + json.dumps({"type": "event_msg", "payload": {"type": "thread_settings_applied",
+                              "thread_settings": {"model": "gpt-6.1-sol", "service_tier": "default"}}}) + "\n"
+                + _codex_usage_line(now - 120, "resp-1")
+                + _codex_usage_line(now - 60, "resp-2")
+                + json.dumps({"type": "token_usage_record", "timestamp": limit.iso(now - 30), "payload": {}}) + "\n"
+                + _codex_limit_line(now - 60, 18.0, now + 3 * limit.DAY)
+            )
+            os.utime(codex_log, (now - 30, now - 30))
+            claude_cache, codex_cache = cache / "limit-requests.json", cache / "codex-requests.json"
+            claude_cache.write_text(json.dumps({"version": 8, "offsets": {}, "requests": {}, "cwd": {}, "session": {},
+                                                "side": {}, "unread": [], "complete": True,
+                                                "covered": [now - limit.WEEK, now - 600], "cycle": now - 600}))
+            codex_cache.write_text(json.dumps({"version": 6, "files": {}, "requests": {}, "cwd": {}, "session": {},
+                                               "unread": [], "complete": True,
+                                               "covered": [now - limit.WEEK, now - 600], "cycle": now - 600}))
+            env = {"CONVEYOR_CODEX_REVIEW_HOME": str(review_home), "CONVEYOR_SCRATCH": str(scratch)}
+            codex_row_calls = []
+            real_codex_row = limit.codex_row
+
+            def counting_codex_row(r, model, tier):
+                codex_row_calls.append(r.get("payload", {}).get("response_id"))
+                return real_codex_row(r, model, tier)
+
+            with _count_cache_parses(claude_cache, codex_cache) as parses, \
+                 mock.patch.object(limit, "codex_row", side_effect=counting_codex_row):
+                rc, out = _run_build("fresh", usage, now, cache, projects, sessions, [str(repo)], env)
+            self.assertEqual(rc, 0)
+            self.assertEqual(parses, {str(claude_cache): 1, str(codex_cache): 1})
+            self.assertEqual(codex_row_calls, ["resp-1", "resp-2", None])
+            self.assertEqual(out["requests"], 1)
+            self.assertEqual(out["api"]["requests"], 4)
+            self.assertEqual(out["today"]["requests"], 4)
+            self.assertEqual(out["codex"]["history"], [{"at": limit.iso(now - 60), "pct": 18.0}])
+            # A later build keeps earlier codex_history() observations persisted on disk.
+            with open(codex_log, "a") as f:
+                f.write(_codex_limit_line(now + 30, 22.0, now + 3 * limit.DAY))
+            os.utime(codex_log, (now + 30, now + 30))
+            _, out2 = _run_build("fresh", usage, now + 60, cache, projects, sessions, [str(repo)], env)
+            self.assertEqual(out2["codex"]["history"],
+                             [{"at": limit.iso(now - 60), "pct": 18.0}, {"at": limit.iso(now + 30), "pct": 22.0}])
+            self.assertEqual(len((cache / "codex-limit-history.jsonl").read_text().splitlines()), 2)
+
+    def test_cache_writes_skips_card_attribution_outside_day_filter_with_parity(self):
+        # Bug: cache_writes() ran card_of() attribution on every row before filtering to the active 24 h window.
+        now = MIDWEEK_NOW
+        card_a = "c20261215T010204-repo-12"
+        card_b = "c20261215T010205-repo-13"
+        old_folder_1 = "/tmp/cards/c20261214T010203-repo-10"
+        old_folder_2 = "/tmp/cards/c20261215T010203-repo-11"
+        missing_folder = f"/tmp/cards/{card_b}"
+        zero_folder = "/tmp/cards/c20261215T010206-repo-14"
+        in_day_folder = f"/tmp/cards/{card_a}"
+        advisor = [now - 3600, "claude-opus-5-5", 10, 40, 10, 5, 20]
+        rows = [
+            [now - 2 * limit.DAY, "claude-sonnet-5-5", 10, 500, 0, 5, 10],         # 48 h old: excluded
+            [now - limit.DAY - 1, "claude-sonnet-5-5", 10, 400, 0, 5, 10],         # 24 h + 1 s old: excluded
+            [now - limit.DAY, "claude-sonnet-5-5", 10, 100, 20, 5, 10],            # exact 24 h boundary: included
+            [now - 3600, "claude-sonnet-5-5", 10, 50, 30, 5, 10, advisor],         # in-day + advisor call: included
+            [now - 1800, "claude-sonnet-5-5", None, 200, 0, 5, 10],                # unknown input count: excluded
+            [now - 600, "claude-sonnet-5-5", 10, 70, 5, 5, 10],                    # non-card folder: counted in total only
+            [now - 300, "claude-sonnet-5-5", 10, 0, 0, 5, 10],                     # zero cache writes: no card entry
+        ]
+        places = [
+            (old_folder_1, "s0"), (old_folder_2, "s1"), (in_day_folder, "s2"),
+            (in_day_folder, "s2"), (missing_folder, "s4"), ("/tmp/other", "s5"), (zero_folder, "s6"),
+        ]
+        seen_folders = []
+        real_card_of = limit.card_of
+
+        def tracking_card_of(folder):
+            seen_folders.append(folder)
+            return real_card_of(folder)
+
+        with mock.patch.object(limit, "card_of", side_effect=tracking_card_of):
+            got = limit.cache_writes(rows, now, places)
+        self.assertNotIn(old_folder_1, seen_folders)
+        self.assertNotIn(old_folder_2, seen_folders)
+        self.assertNotIn(missing_folder, seen_folders)
+        self.assertEqual(got, {
+            "write": 260,
+            "write1h": 65,
+            "cards": [
+                {"card": card_a, "model": "claude-sonnet-5-5", "first": now - limit.DAY, "last": now - 3600,
+                 "write": 150, "write1h": 50},
+                {"card": card_a, "model": "claude-opus-5-5", "first": now - 3600, "last": now - 3600,
+                 "write": 40, "write1h": 10},
+            ],
+        })
+        self.assertIsNone(limit.cache_writes(None, now, places))
+        self.assertEqual(limit.cache_writes(rows, now, None), {"write": 260, "write1h": 65, "cards": []})
+
+    def test_cache_reuse_preserves_schema_upgrade_and_coverage_extension(self):
+        # Bug: reusing an in-memory request cache across build() helpers could skip schema upgrades
+        # (Claude v7 -> v8, Codex v5 -> v6) or falsely reuse a narrower subscription coverage window for API week.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache, projects, sessions = root / "cache", root / "projects", root / "codex-sessions"
+            review_home, scratch = root / "codex-review", root / "scratch"
+            for d in (cache, projects / "p1", sessions, review_home, scratch):
+                d.mkdir(parents=True)
+            now = MIDWEEK_NOW
+            monday = limit.epoch(limit.api_week(None, None, now)["windowStart"])
+            usage = cache / "usage.json"
+            # Subscription window starts 12 h ago while API Monday is >72 h earlier: Call 2 must extend coverage.
+            usage.write_text(json.dumps({"seven_day": {"utilization": 10, "resets_at": limit.iso(now + 6 * limit.DAY + 43200)}}))
+            os.utime(usage, (now, now))
+            (root / "billing.json").write_text(json.dumps({"billing": "api", "weeklyLimitUsd": 500}))
+            env = {"CONVEYOR_CODEX_REVIEW_HOME": str(review_home), "CONVEYOR_SCRATCH": str(scratch)}
+            old_log = projects / "p1" / "mon.jsonl"
+            old_log.write_text(_claude_line(monday + 60, "req-mon", "/tmp/work"))
+            os.utime(old_log, (monday + 60, monday + 60))
+            cur_log = projects / "p1" / "now.jsonl"
+            line1 = _claude_line(now - 120, "req-now1", "/tmp/work")
+            cur_log.write_text(line1)
+            os.utime(cur_log, (now - 120, now - 120))
+            cx_log = sessions / "cx.jsonl"
+            cx_log.write_text(
+                json.dumps({"type": "turn_context", "payload": {"model": "gpt-6.1-sol"}}) + "\n"
+                + _codex_usage_line(now - 90, "cx-1")
+            )
+            os.utime(cx_log, (now - 90, now - 90))
+            claude_cache, codex_cache = cache / "limit-requests.json", cache / "codex-requests.json"
+            claude_cache.write_text(json.dumps({"version": 7, "offsets": {str(cur_log): len(line1)}, "requests": {},
+                                                "cwd": {}, "session": {}, "side": {}, "unread": [], "complete": True,
+                                                "covered": [monday, now], "cycle": now}))
+            codex_cache.write_text(json.dumps({"version": 5, "files": {str(cx_log): [9999, "gpt-6.1-sol", None, None]},
+                                               "requests": {}, "cwd": {}, "session": {}, "unread": [], "complete": True,
+                                               "covered": [monday, now], "cycle": now}))
+            with _count_cache_parses(claude_cache, codex_cache) as parses:
+                _, out = _run_build("fresh", usage, now, cache, projects, sessions, None, env)
+            self.assertEqual(parses, {str(claude_cache): 1, str(codex_cache): 1})
+            self.assertEqual(out["requests"], 1)  # only req-now1 in the 12 h subscription window
+            self.assertEqual(out["api"]["requests"], 3)  # req-mon + req-now1 + cx-1 after coverage extended to monday
+            saved = json.loads(claude_cache.read_text())
+            self.assertEqual(saved["version"], 8)
+            self.assertEqual(saved["covered"][0], monday)
+            self.assertEqual(saved["offsets"][str(cur_log)], len(line1))
+            self.assertEqual(json.loads(codex_cache.read_text())["version"], 6)
+
+    def test_cache_reuse_preserves_expiration_and_offset_handling(self):
+        # Bug: reusing the request cache across build() helpers could retain expired >2-week rows,
+        # fail to advance offsets on appended lines, or miss truncation resets when a file shrinks.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache, projects, scratch = root / "cache", root / "projects", root / "scratch"
+            for d in (cache, projects / "p1", scratch):
+                d.mkdir(parents=True)
+            now = MIDWEEK_NOW
+            usage = cache / "usage.json"
+            usage.write_text(json.dumps({"seven_day": {"utilization": 10, "resets_at": limit.iso(now + 5 * limit.DAY)}}))
+            os.utime(usage, (now, now))
+            env = {"CONVEYOR_SCRATCH": str(scratch)}
+            cur_log = projects / "p1" / "now.jsonl"
+            line1 = _claude_line(now - 120, "req-now1", "/tmp/work")
+            cur_log.write_text(line1)
+            os.utime(cur_log, (now - 120, now - 120))
+            rewritten = projects / "p1" / "shrunk.jsonl"
+            long_line = _claude_line(now - 180, "req-long-original-id", "/tmp/work/long/path", sess="session-long")
+            rewritten.write_text(long_line)
+            os.utime(rewritten, (now - 180, now - 180))
+            claude_cache = cache / "limit-requests.json"
+            _run_build("fresh", usage, now, cache, projects, None, None, env)
+            saved = json.loads(claude_cache.read_text())
+            saved["requests"]["req-expired"] = [now - 2 * limit.WEEK - 10, "claude-sonnet-5-5", 10, 0, 0, 0, 10]
+            saved["cwd"]["req-expired"], saved["session"]["req-expired"], saved["side"]["req-expired"] = "/tmp/work", "s0", False
+            claude_cache.write_text(json.dumps(saved))
+            line2 = _claude_line(now + 30, "req-now2", "/tmp/work")
+            with open(cur_log, "a") as f:
+                f.write(line2)
+            os.utime(cur_log, (now + 30, now + 30))
+            short_line = _claude_line(now + 20, "r", "/tmp/w", sess="s", inp=1, w5=0, w1=0, read=0, out=1)
+            self.assertLess(len(short_line), saved["offsets"][str(rewritten)])
+            rewritten.write_text(short_line)
+            os.utime(rewritten, (now + 20, now + 20))
+            with _count_cache_parses(claude_cache) as parses:
+                _, out = _run_build("fresh", usage, now + 60, cache, projects, None, None, env)
+            self.assertEqual(parses[str(claude_cache)], 1)
+            saved2 = json.loads(claude_cache.read_text())
+            self.assertNotIn("req-expired", saved2["requests"])
+            self.assertEqual(set(saved2["requests"]), {"req-now1", "req-long-original-id", "req-now2", "r"})
+            self.assertEqual(saved2["offsets"][str(cur_log)], len(line1) + len(line2))
+            self.assertEqual(saved2["offsets"][str(rewritten)], len(short_line))
+            self.assertEqual(out["requests"], 4)
+
+    def test_cache_reuse_preserves_unread_paths_deletions_and_completeness(self):
+        # Bug: reusing an incomplete request cache in build() could mark it complete or lose unread paths
+        # before the unread path is read or deleted, or lose cached rows when a read file is deleted.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache, projects, scratch = root / "cache", root / "projects", root / "scratch"
+            for d in (cache, projects / "p1", scratch):
+                d.mkdir(parents=True)
+            now = MIDWEEK_NOW
+            usage = cache / "usage.json"
+            usage.write_text(json.dumps({"seven_day": {"utilization": 15, "resets_at": limit.iso(now + 6 * limit.DAY)}}))
+            os.utime(usage, (now, now))
+            env = {"CONVEYOR_SCRATCH": str(scratch)}
+            ghost = projects / "p1" / "ghost.jsonl"
+            ghost.write_text("")
+            os.utime(ghost, (now - 3 * limit.DAY, now - 3 * limit.DAY))
+            ephemeral = projects / "p1" / "ephemeral.jsonl"
+            ephemeral.write_text(_claude_line(now - 60, "req-keep", "/tmp/work"))
+            os.utime(ephemeral, (now - 60, now - 60))
+            claude_cache = cache / "limit-requests.json"
+            claude_cache.write_text(json.dumps({
+                "version": 8, "offsets": {}, "requests": {}, "cwd": {}, "session": {}, "side": {},
+                "unread": [str(ghost)], "complete": False, "covered": [now - limit.DAY, now - 120], "cycle": now - 120,
+            }))
+            with _count_cache_parses(claude_cache) as parses:
+                _run_build("fresh", usage, now, cache, projects, None, None, env)
+            self.assertEqual(parses[str(claude_cache)], 1)
+            saved = json.loads(claude_cache.read_text())
+            self.assertEqual(saved["unread"], [str(ghost)])
+            self.assertFalse(saved["complete"])
+            self.assertIn("req-keep", saved["requests"])
+            # Deleting both files clears the unread path (complete becomes True) and drops ephemeral's offset
+            # while keeping its already-cached request row.
+            ghost.unlink()
+            ephemeral.unlink()
+            with _count_cache_parses(claude_cache) as parses2:
+                _, out2 = _run_build("fresh", usage, now + 60, cache, projects, None, None, env)
+            self.assertEqual(parses2[str(claude_cache)], 1)
+            saved2 = json.loads(claude_cache.read_text())
+            self.assertEqual(saved2["unread"], [])
+            self.assertTrue(saved2["complete"])
+            self.assertNotIn(str(ephemeral), saved2["offsets"])
+            self.assertIn("req-keep", saved2["requests"])
+            self.assertEqual(out2["requests"], 1)
 
 
 if __name__ == "__main__":

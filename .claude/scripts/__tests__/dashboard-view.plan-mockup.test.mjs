@@ -82,9 +82,30 @@ test('a live mockup must count up without a refresh and block conflicting action
   // A surviving CLI blocks resume. The refusal used to leave no way to stop it.
   const stopRun = $(w, '.plan-bar-run button');
   assert.equal(stopRun.textContent, 'Stop');
+  // Bug it catches: refusedRetry lived on dr.note, so a refused stop or switching screens/editing the draft cleared
+  // dr.note and hid Stop behind Retry last turn again.
+  const prevFetch = w.fetch;
+  let failStop = true;
+  w.fetch = (url, opt) => {
+    if (failStop && opt && url.endsWith('/stop')) {
+      w.planPosts.push({ url, body: JSON.parse(opt.body) });
+      failStop = false;
+      return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('stop failed temporarily') });
+    }
+    return prevFetch(url, opt);
+  };
   stopRun.click();
   await settle(); await settle();
-  assert.equal(w.planPosts[1].url, `api/plans/${PLAN.id}/stop`);
-  assert.equal(w.planPosts[1].body.run, live.run);
-  assert.equal(w.planPosts[1].body.rev, PLAN.planRev);
+  assert.equal($(w, '.plan-bar-run button').textContent, 'Stop', 'Stop stays available after a refused stop');
+  // Switching to All Plans and editing the brief clears dr.note, yet Stop must stay visible on reopen.
+  $(w, '#plan-back').click();
+  const brief = $(w, '#plan-brief');
+  brief.value = 'edit'; brief.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-resume-' + PLAN.id).click();
+  assert.equal($(w, '.plan-bar-run button').textContent, 'Stop', 'Stop stays available after screen switch and draft edit');
+  $(w, '.plan-bar-run button').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts.at(-1).url, `api/plans/${PLAN.id}/stop`);
+  assert.equal(w.planPosts.at(-1).body.run, live.run);
+  assert.equal(w.planPosts.at(-1).body.rev, PLAN.planRev);
 });

@@ -194,7 +194,7 @@ hostrule() { # <command name>
   # shellcheck disable=SC2034,SC2088 # SH_POST is read by relsuite(), commands/release-prep.sh; the devbox's ~ is its own
   case $SH_KIND in
     ssh) SH_NAME=${SH_TARGET#*@} SH_POST='a Linux box over ssh' ;;
-    devbox) SH_NAME="Namespace Devbox $SH_SIZE" SH_POST=$SH_NAME SH_DIR='~/conveyor-suite'
+    devbox) SH_NAME="Namespace Devbox $SH_SIZE" SH_POST=$SH_NAME SH_DIR=$SUITEDIR
       # A named box: its size is the box's own, and its name is the owner's, never posted.
       [ -z "$SH_BOX" ] || { SH_NAME="Namespace Devbox $SH_BOX" SH_POST='Namespace Devbox'; } ;;
     *) SH_KIND=local SH_NAME='this machine' SH_POST='the build machine' ;;
@@ -490,7 +490,7 @@ hoststop() { # <pid> <since>
   # One read: nothing when the record is not the run's, null when the run has no suite's run on a box to stop.
   m=$(jq -c --argjson p "$1" --arg s "$2" 'select(.pid == $p and .since == $s) | ('"$HOSTLIVE"') // null' "$RELRUN" 2>/dev/null) && [ -n "$m" ] || return 2
   [ "$m" != null ] || return 0
-  SH_KIND=$(jq -r .kind <<<"$m") SH_TARGET=$(jq -r '.target // ""' <<<"$m") SH_DIR=$(jq -r '.dir // "~/conveyor-suite"' <<<"$m") SH_LEASE=$(jq -r '.lease // ""' <<<"$m") SH_BOX=$(jq -r '.box // ""' <<<"$m") && hostd
+  SH_KIND=$(jq -r .kind <<<"$m") SH_TARGET=$(jq -r '.target // ""' <<<"$m") SH_DIR=$(jq -r --arg d "$SUITEDIR" '.dir // $d' <<<"$m") SH_LEASE=$(jq -r '.lease // ""' <<<"$m") SH_BOX=$(jq -r '.box // ""' <<<"$m") && hostd
   [ "$SH_KIND" != ssh ] || via=' over ssh'
   out=$(hostkill "$via") || echo "conveyor: release-run stop: the suite's run on $(jq -r .name <<<"$m") $out" >&2
   hostrelease "release-run stop"

@@ -241,7 +241,7 @@
     ['split', ['split-donewhen', 'split-files', 'split-areas', 'split-chars'], (c, r) => r.split === 'off', 'Split large issues is Off: these limits apply once it is Shadow or On.'],
     ['judge', ['judge-always'], (c) => c.judgeOn !== true, 'The Judge is Off: these kinds apply once it is On.'],
     ['land-as', ['pr-merge'], (c) => landNow(c) !== 'pr', 'Send landed cards to is Main: there is no pull request to merge.'],
-    ['suite-mode', ['atonce'], (c) => c.suiteMode === 'serial', 'Release suite mode is One by one: a release runs one test file at a time. A Full suite run from the Tests page still uses this.'],
+    ['suite-mode', ['atonce'], (c) => c.suiteMode === 'serial', 'Release suite mode is One by one: a release runs one test file at a time unless you pick In parallel for it. Run full test suite and Push landed in Push and tests still use this.'],
     ['testskip', ['teststep'], (c, r) => r.testskip === true, 'Run the Test step is Off: there is no Test step to skip.'],
   ];
   // Each such row sits under its rule's row (data-parent), dimmed while that rule is off (data-dim), with the note; its
@@ -324,7 +324,7 @@
     const h = S.ctx.h;
     const capSet = num(c.cap), capNow = capOf(d, c);
     const back = capSet !== null ? String(capSet) : 'off', capTo = (to) => capSend(c, back, to); // its Undo puts back the lanes it drops too
-    el.append(row('cap', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count',
+    el.append(row('cap', ...ROWCOPY.cap,
       stepper('cards at once', String(capNow), () => capTo(String(capNow - 1)), () => capTo(String(capNow + 1)), capNow > 1, capNow < 100),
       h('span', 'board-from', capSet !== null ? 'set here' : 'the default'),
       capSet !== null ? button('Default', 'btn-quiet', 'cap-off', 'Cards at once: back to the default', () => capTo('off')) : null));
@@ -337,7 +337,7 @@
     const far = suiteSlots(c);
     const note = far ? (far.n === null ? null : `Capped at the suite machine's slots: ${far.n} on the ${far.kind === 'devbox' ? 'devbox' : 'box'}.`)
       : at !== null && slots !== null && at > slots ? `Runs at ${slots}: the machine has ${slots} test slot${slots === 1 ? '' : 's'}.` : null;
-    el.append(row('atonce', 'Test files at once', 'test files a parallel release suite runs together',
+    el.append(row('atonce', 'Test files at once', 'test files a parallel release suite runs together, and the slot limit for Run full test suite and Push landed',
       at === null ? newer(false) : stepper('test files at once', String(at), to(at - 1), to(at + 1), at > 1, at < 999),
       note ? h('span', 'board-from', note) : null));
   }
@@ -436,12 +436,12 @@
 
     // Auto-push landed cards: On pushes each card once it lands; Off (the default, control-defaults.json) lands only, and what landed waits for
     // Push landed on the Board.
-    const pushOn = r.push !== false, pushKnown = typeof r.push === 'boolean';
-    const pOn = choice('On', 'push-on', 'Auto-push landed cards: on', pushOn, () => { if (!pushOn) send('rules', ['push=on'], null, ['rules', ['push=off']]); });
-    const pOff = choice('Off', 'push-off', 'Auto-push landed cards: off', !pushOn, () => { if (pushOn) send('rules', ['push=off'], null, ['rules', ['push=on']]); });
+    const pushOn = r.push !== false, pushKnown = typeof r.push === 'boolean', pushName = ROWCOPY.push[0];
+    const pOn = choice('On', 'push-on', `${pushName}: on`, pushOn, () => { if (!pushOn) send('rules', ['push=on'], null, ['rules', ['push=off']]); });
+    const pOff = choice('Off', 'push-off', `${pushName}: off`, !pushOn, () => { if (pushOn) send('rules', ['push=off'], null, ['rules', ['push=on']]); });
     pOn.disabled = pOff.disabled = !pushKnown;
-    el.append(row('push', 'Auto-push landed cards', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Batch pushes after combined tests is On',
-      seg('Auto-push landed cards', pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Overview tab pushes them') : newer(pushKnown)));
+    el.append(row('push', ...ROWCOPY.push,
+      seg(pushName, pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Overview tab pushes them') : newer(pushKnown)));
   }
   function rulesLand(el, c) {
     const h = S.ctx.h;
@@ -509,14 +509,14 @@
     // Split large issues: On (the default) files the slices as follow-ups and holds the issue as their umbrella; Shadow
     // records what the Judge would split a large issue into, and builds it whole; Off checks nothing. An engine whose
     // record has no rules.split is sent none of them. Undo sends the setting it had.
-    const splitAt = ['off', 'shadow', 'on'].includes(r.split) ? r.split : null;
+    const splitAt = ['off', 'shadow', 'on'].includes(r.split) ? r.split : null, splitName = ROWCOPY.split[0];
     const splitTo = (v, label) => {
-      const b = choice(label, `split-${v}`, `Split large issues: ${label.toLowerCase()}`, splitAt === v, () => { if (splitAt !== v) send('rules', [`split=${v}`], null, ['rules', [`split=${splitAt}`]]); });
+      const b = choice(label, `split-${v}`, `${splitName}: ${label.toLowerCase()}`, splitAt === v, () => { if (splitAt !== v) send('rules', [`split=${v}`], null, ['rules', [`split=${splitAt}`]]); });
       b.disabled = splitAt === null;
       return b;
     };
-    el.append(row('split', 'Split large issues', 'the Judge reads a large issue before its build and says whether to build it as 2 or 3 follow-ups',
-      seg('Split large issues', splitTo('off', 'Off'), splitTo('shadow', 'Shadow'), splitTo('on', 'On')),
+    el.append(row('split', ...ROWCOPY.split,
+      seg(splitName, splitTo('off', 'Off'), splitTo('shadow', 'Shadow'), splitTo('on', 'On')),
       splitAt === null ? newer(false) : splitAt === 'shadow' ? h('span', 'board-from rules-off', 'shadow: the verdict is recorded, and the issue is built whole')
         : splitAt === 'off' ? offLine(false, 'no issue is checked') : null));
   }
@@ -797,12 +797,22 @@
     const none = el.querySelector('.rules-none'), typed = S.ruleFind.trim();
     if (none) { none.hidden = any; none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.'; }
     lanesIndex(el);  // then Rules › Lanes, or the Lanes row in short (parts/rules-lanes.js); then the heads' counts (the mockup's) of the rows shown: each card its rules, each group its rules, cards and project
-    el.querySelectorAll('.rules-set > .rules-group').forEach((g) => { g.querySelector(':scope > .rules-group-count').textContent = String(g.querySelectorAll('.rules-row:not([hidden])').length); });
-    el.querySelectorAll('.rules-set').forEach((set) => { set.querySelector(':scope > .rules-set-count').textContent = setCount(Array.from(set.querySelectorAll(':scope > .rules-group:not([hidden])'), (g) => g.querySelectorAll('.rules-row:not([hidden])').length), S.d.repo); });
+    el.querySelectorAll('.rules-set').forEach((set) => {
+      const gs = Array.from(set.querySelectorAll(':scope > .rules-group'));
+      const c = setCounts(gs.map((g) => ({ shown: !g.hidden, rows: Array.from(g.querySelectorAll('.rules-row'), (r) => !r.hidden) })), S.d.repo);
+      gs.forEach((g, i) => { g.querySelector(':scope > .rules-group-count').textContent = c.sections[i]; });
+      set.querySelector(':scope > .rules-set-count').textContent = c.head;
+    });
     return el;
   }
   // A card's head count: its rules shown (groups: the count of each section shown), its sections shown and the project.
   const setCount = (groups, repo) => [plural(groups.reduce((a, n) => a + n, 0), 'rule', 'rules'), plural(groups.length, 'section', 'sections'), repo].filter(Boolean).join(' · ');
+  // Counts for a card of rules and each of its sections (index()): groups is [{ shown, rows }], each boolean in rows
+  // whether that rule row is shown. Returns { sections: string[], head: string }.
+  function setCounts(groups, repo) {
+    const counts = groups.map((g) => g.rows.filter(Boolean).length);
+    return { sections: counts.map(String), head: setCount(counts.filter((_, i) => groups[i].shown), repo) };
+  }
   window.DASH_APP.part('rules-rows', function (shared) {
     ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
@@ -810,8 +820,8 @@
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
-    // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault
-    // and setCount: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).
-    return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl, effortDefault, setCount, guard5hChoices };
+    // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
+    // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).
+    return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl, effortDefault, setCount, setCounts, guard5hChoices };
   });
 })();

@@ -28,7 +28,7 @@
 #   and the wait cannot end, one forced past its wait left out, and a parent left out while one of its open parts is
 #   in the queue's order, on the belt, or released and waiting only on issues that build, file their follow-ups or are
 #   queued (partsgo(), pylib/snapshot/snapneeds.py), as the loop closes it once they land: issue, title, dependency, card: the shut card, since: its end,
-#   reason: who shut it and the way out; null when gh cannot list the issues),
+#   direct: whether the dependency is on the issue's own Depends on: line, reason: who shut it and the way out; null when gh cannot list the issues),
 #   and engine (for a pack that follows the plugin's main, the newest commit of it this machine did not take, until a
 #   later one is taken: commit, reason (its failed check, or the hooks it lacks), since; else null), and testRules
 #   (when the last pass of the test rules, lib/testrules.sh, had the switch on and matched more files than one day's
@@ -170,7 +170,7 @@
 #   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
 #   "owner/repo#N" and card ids (a slice whose split note names a card with a plan no split line records waits on its
 #   parent, as testpick() holds it, SPLITUNREC in lib/grow.sh; a review follow-up's include the split parts of its issue in flight or ready, splitwait(), lib/partwait.sh, and those its parent issue's `Depends on:` lines name, and
-#   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is not a list of #N, the
+#   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is neither a list of #N nor a valid card id, the
 #   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, or its `Depends on:` line that is neither one card id nor a list of #N (cardbaddeps, badrule: DEPS, lib/prompts.sh), as the pick holds it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
 #   part of an issue not the owner's; fileChanged, only on a held review follow-up whose first `Where:` file has a
@@ -217,6 +217,8 @@
 #   when the pack cannot be read.
 # presets: the Rules presets of the machine, as `conveyor.sh preset list` gives them (presetlist(), lib/preset.sh):
 #   {file, unread, presets, skipped, here}; null when they cannot be read.
+# suiteDefaults: the suite-machine defaults from control-defaults.json (defaults.suiteMachine: {size, idleStop, dir});
+#   null when they cannot be read.
 # packPrMerge: the pack's push.prMerge (button, release or idle), the rule Merge PR while the control record's prMerge
 #   is null; null when the pack cannot be read.
 # standing: the pack's auto.standing, the standing kinds of routine yes that are on (lib/standing.sh), for the Rules
@@ -269,8 +271,8 @@
 #   the record of the last `heals check` (HEALSCHECK, lib/healscheck.sh; one that says running whose runner has ended
 #   says failed), null when none ran. An entry the check marked, on the list or dropped, has its check in its line;
 #   fix, the record of the last `heals fix` (HEALSFIX, lib/healsfix.sh; one that says running whose runner has ended
-#   says failed) with entries, the lines of its run's file healsfix-<run id>.jsonl, null when none ran: those two
-#   files alone. An entry a fix marked, on the list or dropped, has its fix in its line;
+#   says failed; pre-update no-op landings whose commit in main is not of that run are marked nothing: true) with
+#   entries, the lines of its run's file healsfix-<run id>.jsonl, null when none ran. An entry a fix marked, on the list or dropped, has its fix in its line;
 #   fixable, what a start of `heals fix` takes now: {ids (the entries healsfixentries() gives against main's head;
 #   null when git cannot list main's files), estimate (the pack's heals.fix.estimate, HEALSFIXEST when not set, null
 #   when it is no number)}; stepModels, the model each Self-heals step runs on when the control record's heals sets
@@ -283,18 +285,19 @@
 #   lane left as it was is told its change landed however many land after it.
 # pushedCards: every card whose commit was pushed on a day of the 7 days to today, or into the open landing pull
 #   request (its pr, or health.landingPr's carried) on any day, whenever it landed (metrics.cards
-#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: /units draws the cards of the open one as waiting), and for a card of the open one (its pr, or health.landingPr's carried) landed: its card, issue, title, step, time and sha as its entry of landed gives them, also after the day it landed. The Foreman's watcher wakes on an awaited issue's push
+#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: /units draws the cards of the open one as waiting), and for a card of the open one (its pr, or health.landingPr's carried) inPr: true (snaptail.py cuts() uses it to keep the row past PUSHKEEP). The Foreman's watcher wakes on an awaited issue's push
 #   from it (#4042), and names its commit from sha: landed holds only today's landings (metrics.cards' sha, each card's
 #   landed commit, names it while the push is in no pushed line yet). It holds the newest PUSHKEEP of them, by the push, and past them each card of the open one (so /units draws every card its header counts): the watcher looks once a minute, and reads
 #   HISTORY for an awaited issue that is in neither this list nor metrics.cards.
 # The lists that grow with every card that lands are cut to their newest SNAPKEEP, so a snapshot read every second
-# stays the same size however many cards land (README.md says its bound): landed, metrics.cards, cost.cards,
-# cost.unpriced (newest step first; steps of one time in their order) and declinedRest (and pushedCards, above). Each list whole is in HISTORY, written by every snapshot as it
+# stays bounded for those lists (README.md describes the cuts): landed, metrics.cards, cost.cards,
+# cost.unpriced (newest step first; steps of one time in their order) and declinedRest (pushedCards is cut to PUSHKEEP,
+# except cards pushed into the open landing pull request, which stay past the cut until that PR merges or closes). Each list whole is in HISTORY, written by every snapshot as it
 # ends; `conveyor.sh history` prints it, and the Board reads it when a panel that shows them opens. historySum: the
-#   cksum of that history as written, less every waitMaxSec and runSec in metrics.cards (thisRun's too), which grow
-#   with the clock while a card is blocked or open, less metrics.origins, which moves with the clock too, and less day,
-#   which the Board compares on its own (null when it could not be written); the Board reads the history again only when
-#   it or the day changed.
+#   cksum of that history as written (null when the history could not be written), less every waitMaxSec and runSec in
+#   metrics.cards (thisRun's too), which grow with the clock while a card is blocked or open, less metrics.origins,
+#   which moves with the clock too, and less day, which the Board compares on its own; the Board reads the history again
+#   only when it or the day changed.
 # health: the health record, which names builderCap, models and efforts as in force (the control record's, else the seed's),
 #   and timesPlan, what Record test times would do while its untimed is above 0 (timesplan(), lib/setup.sh: {kind: report |
 #   wrap | card | any, ...}), else null. Its runState is the state the control record would give with mode run (null
@@ -305,7 +308,8 @@
 # testSkip: the rule Skip the Test step (rules.testskip of the control record, testskip(), lib/testrun.sh), true or
 #   false; null when the control record cannot be read. /units leaves out the Test column of a project with it true.
 # flaky: the cases of the flaky-test record (lib/flaky.sh) with entries in the last FLAKY_DAYS days to the health
-#   record's time, or marked off by an older entry the record keeps (FLAKY_KEEP, as flakyoff() reads them all), most
+#   record's time, or kept off (by an older entry FLAKY_KEEP keeps, or by an open flaky issue even after all entries
+#   age out, as flakyoff() reads them all), most
 #   entries first: case, count (the entries in those FLAKY_DAYS days), cards (how many of those a card's test step
 #   added, with its card and no note, on or after the Test history start (testsFrom): the Health panel's Fix failures
 #   shows only then, as only such a step is a failure the Tests page can fix; a push's, a nightly run's or a Board

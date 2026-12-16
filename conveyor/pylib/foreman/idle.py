@@ -109,7 +109,8 @@ def idlerow(v, held=()):
     waiting = len(each(g(v, "needsYou", "heldCards"), optional=True))
     for issue in each(g(v, "open", "held"), optional=True):
         reasons = each(g(issue, "reasons"), optional=True)
-        # As in heldwhy, releasing a split parent would build nothing.
+        # Exclude a split umbrella even when heldwhy still shows an owner hold from before the split: the idle total
+        # counts the held slices, and releasing the umbrella would build nothing.
         if any(g(r, "kind") == "split" for r in reasons):
             continue
         if (g(issue, "umbrella") or g(issue, "sliceCards")) and any(

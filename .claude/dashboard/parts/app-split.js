@@ -10,6 +10,8 @@
   const splitUmbrella = (c) => c.step === 'closed' && Boolean(c.split) && c.split.result === 'split';
   // splitNotBuilt: such an umbrella with its parts filed as issues (split.filed) or made cards with no issue
   // (split.cards), which still have to land: not already fixed. One that filed no part reads as already fixed.
-  const splitNotBuilt = (c) => splitUmbrella(c) && [c.split.filed, c.split.cards].some((x) => Array.isArray(x) && x.length > 0);
+  // The Board collector already provides sliced on live and history rows (dashboard_panels.sh); /units reads raw
+  // snapshot rows directly without the collector, so split.filed / split.cards stay as fallback when sliced is absent.
+  const splitNotBuilt = (c) => splitUmbrella(c) && (typeof c.sliced === 'boolean' ? c.sliced : [c.split.filed, c.split.cards].some((x) => Array.isArray(x) && x.length > 0));
   globalThis.DASH_SPLIT = { splitUmbrella, splitNotBuilt };
 })();

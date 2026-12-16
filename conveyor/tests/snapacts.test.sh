@@ -33,3 +33,24 @@ t_snapactsnow() {
   jq -e --arg c "$c" '[.belt[] | select(.card == $c) | .acts] == [["shut"]]' <<<"$s" > /dev/null \
     || fail "the row of $c, started since, has not the buttons shut takes: $(jq -c --arg c "$c" '[.belt[] | select(.card == $c) | {step, acts}]' <<<"$s")"
 }
+
+# Bug it catches (self-heals hac8ccb885e4c): when a card on the kept belt blocked after the snapshot and got a Foreman
+# note, snapprint() added it to .needsYou.blocked but left it on .belt, so /units and the Board drew it as both running
+# and blocked until the next full build.
+t_snapnotebelt() {
+  local s t a=c20261101T000000-belt-7 b=c20261101T000000-belt-9
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 9 2026-11-01 P2))"
+  line() { jq -cn --arg c "$1" --argjson n "$2" --arg t "$3" --argjson x "$4" '{card: $c, issue: $n, step: $x.step, time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + $x'; }
+  { line "$a" 7 2026-11-01T00:00:00Z '{"step": "picked"}'; line "$a" 7 2026-11-01T00:00:01Z '{"step": "brief"}'
+    line "$b" 9 2026-11-01T00:00:00Z '{"step": "picked"}'; line "$b" 9 2026-11-01T00:00:01Z '{"step": "brief"}'; } >> "$ST/cards.jsonl" \
+    || fail "the card lines could not be written"
+  s=$(loop snapshot --fresh) && jq -e --arg a "$a" --arg b "$b" '[.belt[].card] | sort == ([$a, $b] | sort)' <<<"$s" > /dev/null \
+    || fail "both cards were not on the kept belt: $(jq -c '[.belt[].card]' <<<"$s")"
+  snapback; t=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  line "$a" 7 "$t" '{"step": "blocked", "result": "", "reason": "build failed"}' >> "$ST/cards.jsonl" \
+    || fail "the blocked line could not be written"
+  loop foreman note s1 "$a" --does "checking build failure" > /dev/null || fail "foreman note failed"
+  s=$(snapkept) || fail "the kept snapshot read failed: $s"
+  jq -e --arg a "$a" --arg b "$b" '([.needsYou.blocked[].card] | index($a) != null) and ([.belt[].card] == [$b])' <<<"$s" > /dev/null \
+    || fail "noted blocked card $a was left on .belt or missing from .needsYou.blocked: $(jq -c '{belt: [.belt[].card], blocked: [.needsYou.blocked[].card]}' <<<"$s")"
+}

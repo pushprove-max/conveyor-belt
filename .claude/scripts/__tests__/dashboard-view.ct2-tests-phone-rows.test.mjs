@@ -6,7 +6,7 @@
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, act, cases, cssAt, settle, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, act, cases, cssAt, settle, recordFocus, later, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -203,11 +203,10 @@ test('Tests: a snapshot that drops the last selected file closes Bulk Optimize w
   act(tp(w), 'bulk-optimize').click();
   const modal = doc.querySelector('.tests-optimize-modal');
   assert.equal(modal.hidden, false, 'Optimize opens its preview');
-  const opener = act(tp(w), 'bulk-optimize'), own = w.HTMLElement.prototype.focus, calls = [];
-  w.HTMLElement.prototype.focus = function (...a) { calls.push([this, JSON.stringify(a)]); return own.apply(this, a); };
+  const opener = act(tp(w), 'bulk-optimize');
   const t = d.panels.tests.data.tests;
   t.files = t.files.filter((f) => f.file !== MERGE);
-  try { next(w, d); } finally { w.HTMLElement.prototype.focus = own; }
+  const calls = recordFocus(w, () => next(w, d));
   assert.equal(modal.hidden, true, 'the redraw closes the preview');
   assert.deepEqual(calls.filter(([el]) => el === opener).map(([, a]) => a), ['[{"preventScroll":true}]'], 'the focus goes back to Optimize with no scroll');
 });
@@ -245,8 +244,8 @@ test('Tests: Ctrl+K while Bulk Optimize files keeps the modal open and opens no 
   assert.equal(w.document.getElementById('cmdk').hidden, true, 'Ctrl+K while filing: the palette stays closed');
 });
 
-// Bug it catches: when the newest snapshot made the only file of the preview a runner, File took it out and the note
-// still said "Check the preview, then file it." with nothing left to file.
+// Bug it catches: when the newest snapshot made the only file of the preview a runner (or the user removed the last
+// draft), File took it out and the note or the preview heading still asked the user to edit and file with nothing left.
 test('Tests: File with its only file now wholeOnly does not ask to file again', () => {
   const d = snap(), { w, modal, note } = optimizing(d, [MERGE]);
   d.panels.tests.data.tests.files.find((f) => f.file === MERGE).wholeOnly = true;
@@ -255,6 +254,13 @@ test('Tests: File with its only file now wholeOnly does not ask to file again', 
   const input = `preview of ${MERGE}, a snapshot marks it wholeOnly, then File`;
   assert.match(note().textContent, /Nothing was filed\. No issue is left to file\./, `${input}: the note`);
   assert.doesNotMatch(note().textContent, /file it/, `${input}: the note asks to file nothing`);
+  const head = modal.querySelector('.tests-selbar-preview > .board-head').textContent;
+  assert.doesNotMatch(head, /Edit them|file them/, `${input}: the preview heading asks to file nothing`);
+  assert.equal(act(modal, 'bulk-file').disabled, true, `${input}: File is disabled`);
+  // Removing the only draft directly leaves no edit/file prompt either.
+  const rm = optimizing(snap(), [MERGE]);
+  act(rm.item(MERGE), 'many-remove').click();
+  assert.doesNotMatch(rm.modal.querySelector('.tests-selbar-preview > .board-head').textContent, /Edit them|file them/);
 });
 
 // The Tests part of a window `width` px wide: ct-shell.css's rules at that width (cssAt) in a style element, so
@@ -314,7 +320,7 @@ test('Tests on a phone: a file cell with a case match wraps, and its name may sh
   const d = snap(), long = 'a file an Optimize merged shows under Removed by Optimize with its issue and the file that took its cases';
   d.panels.tests.data.tests.files.find((x) => x.file === MERGE).cases = [long];
   const w = styled(show(d), 320), s = act(tp(w), 'search'), q = 'a file an Optimize merged';
-  s.value = q; s.dispatchEvent(new w.Event('input'));
+  s.value = q; s.dispatchEvent(new w.Event('input')); later(w);
   const cellOf = rowOf(w, MERGE).querySelector('.tests-file'), hit = cellOf.querySelector('.tests-matched');
   assert.equal(hit.textContent, `Case: ${long}`, `the search "${q}" finds ${MERGE} by its case`);
   assert.equal(style(cellOf).whiteSpace, 'normal', `the file cell of ${MERGE} at 320px, search "${q}"`);

@@ -94,7 +94,8 @@ class Verdict(unittest.TestCase):
 
     def test_no_break_space_heading_leaves_no_item(self):
         # Bug caught (review E1): with `- <no-break space>`, then `##<no-break space>Notes` and `- y`, both filing gates
-        # read no heading at the Notes line and counted `- y`, though DONEWHEN ends the section there and reads no item.
+        # counted the no-break space bullet as text (stopping there), though DONEWHEN drops it, ends the section at the
+        # Notes heading and reads no item.
         # The hook, then gh_write's issueform in bash: no direct Python call runs the bash function.
         text = GOOD.replace("- A test shows the board in the pane.", "- \xa0\n##\xa0Notes\n- y\n")
         rc, out = self.body(text)
@@ -128,6 +129,22 @@ class InProcess(unittest.TestCase):
                         mock.patch("sys.stdout", out):
                     self.assertEqual(main._filing_hook("filing"), 0, payload)
                     self.assertEqual(out.getvalue(), "", payload)
+
+    def test_ordinary_filing_unreadable_target_denies_without_hold_reason(self):
+        # Bug caught (self-heals hcb8dc6c6bb60): an ordinary session (check_only=True) takes no hold, but an expansion
+        # in -R was still refused with the Foreman's "cannot set only that project's new issues to start held" reason.
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, CONVEYOR_LANE=""), \
+                mock.patch.object(common, "foreman", return_value=False), \
+                mock.patch.object(common, "records", return_value=[("alpha", d)]):
+            payload = {"tool_input": {"command": 'gh issue create -R "$R" --title t --body-file b.md'}}
+            out = io.StringIO()
+            with mock.patch.object(run, "IN", json.dumps(payload)), mock.patch.object(run, "VALS", [payload]), \
+                    mock.patch("sys.stdout", out):
+                self.assertEqual(main._filing_hook("filing"), 0, payload)
+        got = json.loads(out.getvalue())["hookSpecificOutput"]
+        self.assertEqual(got["permissionDecision"], "deny", got)
+        self.assertIn("cannot check whether this project runs Conveyor", got["permissionDecisionReason"])
+        self.assertNotIn("start held", got["permissionDecisionReason"])
 
     def test_a_check_that_stops_on_an_error_refuses_the_filing(self):
         # Bug caught: an error in the checks printed no refusal, and was read as an issue that passed every check.

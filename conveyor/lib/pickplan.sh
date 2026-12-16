@@ -39,7 +39,7 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   [ -z "${LOCKHELD:-}" ] || { pickrun "$@"; return; }
   local d r rc t=2 k='' kept='' m
   : >> "$STATE" || return 1 # the card records, made as the lock makes them (lockedfor): the plan's check() reads them first
-  if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ] && [ -z "${NOWONLY:-}${BEYOND:-}" ] && k=$(jq -c 'map(.number)' <<<"${3:-[]}" 2>/dev/null) && k=$(printf '%s\0' "${ONLY:-}" "${2:-}" "${4:-}" "$k" | p_sha256) && [ -n "$k" ]; then
+  if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ] && [ -z "${NOWONLY:-}${BEYOND:-}${REDFIRST:-}" ] && k=$(jq -c 'map(.number)' <<<"${3:-[]}" 2>/dev/null) && k=$(printf '%s\0' "${ONLY:-}" "${2:-}" "${4:-}" "$k" | p_sha256) && [ -n "$k" ]; then
     d=$PICKTURN/plan.$k; [ ! -e "$d/key" ] || [ "$(cat "$d/key" 2>/dev/null)" != "$k" ] || ! { m=$(cat "$d/mode" 2>/dev/null) && { [ "$m" = "${1:-}" ] || [ -z "$m" ]; }; } || kept=1
     [ -n "$kept" ] || [ -z "${PLANONLY:-}" ] || return 0
     [ -n "$kept" ] || { rm -rf "$d" && mkdir "$d" && ghplan "$d"; } || { rm -rf "$d"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }
@@ -98,31 +98,57 @@ planput() { [ "${PICKPASS:-}" != plan ] || [ -z "${GHPLAN:-}" ] || printf '%s\n'
 # and its issues' kinds (upkinds, which planupretried() cuts to the retried issues) of a turn's plan made for ""
 # (mode) that a `pick retried` commits on (PLANMODE): those it reads hang on the mode.
 planget() { # <name>
-  [ "$1" = up ] || [ "$1" = upkinds ] || [ ! -e "$GHPLAN/mode" ] || [ "$(cat "$GHPLAN/mode" 2>/dev/null)" = "${PLANMODE-}" ] || { : > "$GHPLAN/missed"; echo "conveyor: the pick's plan was made for another mode, so its commit does not read its reading $1; the pick plans again" >&2; return 1; }
+  [ "$1" = up ] || [ "$1" = upkinds ] || [ "$1" = upretried ] || [ ! -e "$GHPLAN/mode" ] || [ "$(cat "$GHPLAN/mode" 2>/dev/null)" = "${PLANMODE-}" ] || { : > "$GHPLAN/missed"; echo "conveyor: the pick's plan was made for another mode, so its commit does not read its reading $1; the pick plans again" >&2; return 1; }
   [ ! -e "$GHPLAN/reads/pick.$1" ] || { cat "$GHPLAN/reads/pick.$1"; return; }
   : > "$GHPLAN/missed"; echo "conveyor: the pick's plan did not keep its reading $1, so its commit under the card records' lock does not read it; the pick plans again" >&2; return 1
 }
+# Reads the queue once in upread() (lib/pick.sh) for pickread() and locked --only picks: sets UPKEPT/UPKEY, UPALL/UPALLKEY
+# when ONLY is set (so pickonly() reuses it without a second read), UPLANE/UPLANEKEY when LANEMODE/LANEONLY differ (so
+# lanequeue() reuses it without a second read), and saves pick.up and (in a "" plan) pick.upretried (the retried issues
+# ranked without non-retried waiters).
+# shellcheck disable=SC2034 # UPKEPT, UPKEY, UPALL, UPALLKEY, UPLANE, UPLANEKEY are pickrun()'s locals, read by upnext()
+upplanread() { # <open issues json> <retried or "">
+  local ua='' ur='' ul='' lo=${LANEONLY:-} lm=${LANEMODE:-} out r o=${ONLY:-}
+  [ -z "$o" ] || ua=1
+  [ "${PICKPASS:-}" != plan ] || [ -n "$2" ] || ur=1
+  [ -z "${LANEMODE+x}" ] || { [ "$lo" = "$o" ] && [ "$lm" = "$2" ]; } || ul=1
+  out=$(UPREAD_ALL=$ua UPREAD_RET=$ur UPREAD_LN=$ul UPREAD_LONLY=${lo:-null} UPREAD_LMODE=$lm upread "$1" "$2") || return 1
+  { IFS= read -r UPKEPT
+    [ -z "$ua" ] || IFS= read -r UPALL
+    [ -z "$ur" ] || IFS= read -r r
+    [ -z "$ul" ] || IFS= read -r UPLANE
+  } <<<"$out"
+  upkey UPKEY "$1" "$2"
+  [ -z "$ua" ] || upkey UPALLKEY "$1" "$2" all
+  [ -z "$ul" ] || { ONLY=$lo; upkey UPLANEKEY "$1" "$lm"; ONLY=$o; }
+  planput up "$UPKEPT" && { [ -z "$ur" ] || planput upretried "$r"; }
+}
 # The queue (upnext(), lib/pick.sh) and the pick of a card with no GitHub issue (testpick(), lib/testaction.sh): in the
 # pick's commit, the plan's (planget() up, of the same issues, less the issues the turn took on it: plantook();
-# tcplanned()), never read again. Asked in the retried mode, only its retried issues (again), as upnext() gives them in
-# that mode: a turn's plan made for "" serves its `pick retried` too (pick(): `run <n>` at its last card).
+# tcplanned()), never read again. Asked in the retried mode on a turn's plan made for "", ordered by the plan's
+# retried ranking (upretried, ranked without non-retried waiters) so a non-retried issue waiting on one does not boost
+# it ahead of an older retried issue.
 pickq() { # <upnext()'s arguments>
-  local u
+  local u r=null
   if [ "${PICKPASS:-}" != commit ]; then upnext "$@"; return; fi
   u=$(planget up) || return 1
-  jq -c --arg t "$(cat "$(plantookf)" 2>/dev/null)" --arg m "${2:-}" '($t | split("\n")) as $t | map(select(.number | tostring | IN($t[]) | not) | select($m != "retried" or .again))' <<<"$u"
+  if [ "${2:-}" = retried ] && [ -e "$GHPLAN/mode" ] && [ -z "$(cat "$GHPLAN/mode" 2>/dev/null)" ]; then
+    r=$(planget upretried) || return 1
+  fi
+  jq -c --arg t "$(cat "$(plantookf)" 2>/dev/null)" --arg m "${2:-}" --argjson r "$r" '($t | split("\n")) as $t
+    | if $r != null then (INDEX(.number | tostring)) as $by | [$r[] | tostring | select(IN($t[]) | not) | $by[.] // empty]
+      else map(select(.number | tostring | IN($t[]) | not) | select($m != "retried" or .again)) end' <<<"$u"
 }
 # The lanes' reading (lanequeue(), lib/cardlanes.sh) of a `pick retried` commit with no LANEMODE: the plan's
-# "<issue> <kind>" lines (upkinds) of its retried issues alone (the queue's again, as pickq() takes them), which are
-# also all the kinds that mode queues: no main-red fix card, no card with no GitHub issue. So a turn's plan made for ""
-# serves it too (pick()). Bug: the commit read the plan's kinds, refused for the other mode, and `run <n>` with the
-# lanes on planned again at its last card. The queue goes to jq on stdin, never as an argument: it keeps the issues'
-# bodies, and one argument over the system's limit stopped the pick (bug).
+# "<issue> <kind>" lines (upkinds) of its retried issues alone, in the retried ranking (upretried when committing on a
+# plan made for ""; upkinds as-is on a plan made for retried). Keeps pick.up off argv so large queues do not hit ARG_MAX.
 planupretried() {
-  local u l a
-  u=$(planget up) && l=$(planget upkinds) || return 1
-  a=$(jq -c 'map(select(.again) | .number | tostring)' <<<"$u") || return 1
-  jq -Rr --argjson a "$a" 'select(split(" ")[0] | IN($a[]))' <<<"$l"
+  local r l
+  l=$(planget upkinds) || return 1
+  if [ ! -e "$GHPLAN/mode" ] || [ -n "$(cat "$GHPLAN/mode" 2>/dev/null)" ]; then [ -z "$l" ] || printf '%s\n' "$l"; return 0; fi
+  r=$(planget upretried) || return 1
+  jq -Rrn --argjson r "$r" '([inputs | select(. != "") | split(" ") | {(.[0]): .[1]}] | add // {}) as $k
+    | $r[] | tostring | select($k[.] != null) | "\(.) \($k[.])"' <<<"$l"
 }
 tcq() { if [ "${PICKPASS:-}" = commit ]; then tcplanned "$@"; else testpick "$@"; fi; } # <testpick()'s arguments>
 # A run limited by --only (ONLY) that picks nothing hears `wait` (pickrun()) when an issue of its list is held, waits or
@@ -282,8 +308,15 @@ tcplanned() { # <the open issues json> [the first ready issue]
   [ -n "$prec" ] && rows=$(tcready "$rows" "$prec" "$ord" "${2:-}") || return 0
   # With TCPROBE, one the turn took, or one the commit's check refuses (plancard(): held or shut since the plan), is no
   # longer queued. Bug: a card held since the plan still counted, so the turn ended none, not empty (pickempty()).
+  # With TCPROBE=raw (pickempty() after a rule change), prints each untaken planned card's kind without plancard().
   [ -z "${TCPROBE:-}" ] || { rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'; c=$(ctl 2>/dev/null) || c=null
-    while read -r i k; do [ -z "$i" ] || ! plancard "$prec" "$i" "$rec" "$c" > /dev/null || echo "$k"; done <<<"$rows"; return 0; }
+    while read -r i k; do
+      [ -n "$i" ] || continue
+      if [ "$TCPROBE" = raw ]; then
+        j=$(jq -r --argjson i "$i" '.[$i].id | strings' <<<"$prec")
+        [ -z "$j" ] || ! plantaken "c:$j" || continue; echo "$k"
+      elif plancard "$prec" "$i" "$rec" "$c" > /dev/null; then echo "$k"; fi
+    done <<<"$rows"; return 0; }
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards wait" >&2; return 1; }
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'; c=$(ctl 2>/dev/null) || c=null
   while read -r i k; do
@@ -338,11 +371,18 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [the plan's record: testpi
 # of retried, no card with no GitHub issue is either, whatever lane would take it (testpick() looking only, TCPROBE,
 # or in the commit the plan's reading of them, tcq()):
 # Tests page cards that no free lane takes are no empty queue. False when that look fails, and in the commit when a
-# rule changed since the plan (planctl(), read under the lock): the commit's check refused each candidate for it, so
-# none of them is known not ready. Bug: a turn with a card still ready after `control rules` ended empty, not none.
+# rule changed since the plan (planctl(), read under the lock) and the plan had an untaken ready issue or card to
+# reject: a plan that had no ready candidate at all is still empty.
 pickempty() { # <the queue's lines> <the open issues json> [retried or ""]
   local k c
   [ -z "${1//[[:space:]]/}" ] || return 1
-  [ "${PICKPASS:-}" != commit ] || { c=$(ctl 2>/dev/null) || c=null; [ -z "$(RELONLY='' planctl "$c" 0)" ] || return 1; }
+  if [ "${PICKPASS:-}" = commit ]; then
+    c=$(ctl 2>/dev/null) || c=null
+    if [ -n "$(RELONLY='' planctl "$c" 0)" ]; then
+      [ "$(pickq "$2" "${3:-}" 2>/dev/null)" = '[]' ] || return 1
+      [ -n "${3:-}" ] || [ ! -s "${TACARDS:-}" ] || { k=$(TCPROBE=raw tcq "$2") && [ -z "$k" ]; }
+      return
+    fi
+  fi
   [ -n "${3:-}" ] || [ ! -s "${TACARDS:-}" ] || { k=$(TCPROBE=1 tcq "$2") && [ -z "$k" ]; }
 }

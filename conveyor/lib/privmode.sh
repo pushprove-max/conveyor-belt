@@ -2,8 +2,9 @@
 # Whether the privacy check runs: the repository's visibility on GitHub (privmode()), the one reader of it. The pack's
 # privacy.mode is not read: a pack that still has it is no error. Sourced by lib/issues.sh.
 . "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghslug(), which privrepo() reads the remote's URL with
-PRIVVIS_MAX=3600 # seconds a kept visibility is used before GitHub is asked again
-PRIVVIS_WAIT=30 # seconds privmode() waits for another caller's ask (its lock) before it asks GitHub itself
+PRIVVIS_MAX=3600    # seconds a kept visibility is used before GitHub is asked again
+PRIVVIS_TIMEOUT=30  # total seconds privmode() may spend (lock wait plus its own gh ask), leaving gh_write's 60 s inside the Board's 90 s GH_LIMIT
+PRIVVIS_WAIT=5      # seconds privmode() waits for another caller's ask (its lock) before it asks GitHub itself
 
 # The repository of the pack's remote: GitHub's <owner>/<name> when its URL names one there, else the URL as git gives
 # it, else the remote's name. The remote is REMOTE (names()), read from the pack when a command has not set it (doctor).
@@ -64,16 +65,19 @@ privhere() { # <repo> <command> <gh arguments>
 # The read, the ask and the write hold the lock <PRIVVIS>.lock, so a second caller (gh-write in another process) waits
 # and reads the row the first one wrote, with no second gh call; a lock that cannot be taken is no error. Bug: both
 # callers read an old row before either wrote, and both asked GitHub. A caller waits at most PRIVVIS_WAIT seconds for
-# the lock, then reads and asks with no lock. Bug: callers waited in a line, each for the one before's failed ask, so
-# the last of three waited for two gh timeouts before its own.
+# the lock, then spends at most the remainder of PRIVVIS_TIMEOUT seconds on its own gh ask (none if none is left), so
+# privmode() and gh_write()'s 60 s gh call stay within the Board's 90 s GH_LIMIT. Bug: callers waited in a line, and
+# then a 30 s lock wait plus a 30 s gh timeout pushed a slow GitHub write past GH_LIMIT.
 privmode() { # [fresh]
-  local lock=''
-  { exec {lock}>>"$PRIVVIS.lock"; } 2>/dev/null && flock -w "$PRIVVIS_WAIT" "$lock" 2>/dev/null || :
-  privmodeheld "$@"
+  local lock='' start=$SECONDS wait=$PRIVVIS_WAIT rem
+  [ "$wait" -le "$PRIVVIS_TIMEOUT" ] || wait=$PRIVVIS_TIMEOUT
+  { exec {lock}>>"$PRIVVIS.lock"; } 2>/dev/null && flock -w "$wait" "$lock" 2>/dev/null || :
+  rem=$((PRIVVIS_TIMEOUT - (SECONDS - start)))
+  privmodeheld "$rem" "$@"
   [ -z "$lock" ] || exec {lock}>&-
 }
-privmodeheld() { # [fresh]: privmode(), under its lock
-  local r k v
+privmodeheld() { # <remaining seconds> [fresh]: privmode(), under its lock
+  local rem=$1 r k v; shift
   r=$(privrepo)
   if [ "${1:-}" = fresh ]; then k=fresh-only; else k=$(jq -rs --arg r "$r" --argjson m "$PRIVVIS_MAX" '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $n
     | if length == 1 and (.[0] | type == "object" and (keys == ["at", "repo", "visibility"]) and (.repo | type == "string")
@@ -83,7 +87,7 @@ privmodeheld() { # [fresh]: privmode(), under its lock
       else "bad" end' "$PRIVVIS" 2>/dev/null) || k=bad
   [ -e "$PRIVVIS" ] || k=none; fi
   [ "${k%% *}" != fresh ] || { printf '%s\n' "${k#* }"; return 0; }
-  v=''; [ -z "$r" ] || v=$(timeout 30 gh repo view "$r" --json visibility 2>/dev/null < /dev/null | jq -r '.visibility | strings' 2>/dev/null)
+  v=''; [ -z "$r" ] || [ "$rem" -le 0 ] || v=$(timeout "$rem" gh repo view "$r" --json visibility 2>/dev/null < /dev/null | jq -r '.visibility | strings' 2>/dev/null)
   case $v in PUBLIC) v=public ;; PRIVATE | INTERNAL) v=private ;; *) v='' ;; esac
   if [ -n "$v" ]; then
     jq -cn --arg r "$r" --arg v "$v" '{repo: $r, visibility: $v, at: ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | floor | todate)}' \

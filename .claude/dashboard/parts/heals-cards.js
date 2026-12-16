@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// How many cards a batch of the self-heals list files, for the batch sheet's button (parts/heals-page.js, which asks
-// for it by name: DASH_APP.use). The page does not count them: it asks the build machine, `conveyor.sh heals batch
+// How many cards a batch of the self-heals list or a docs sweep files, for the batch sheet's button (parts/heals-page.js, which asks
+// for it by name: DASH_APP.use). The page does not count them: it asks the build machine, `conveyor.sh heals batch|docs
 // <area | -> --count <id>...` (healsbatch(), lib/heals.sh), which prints the number from the batch's own packing and
 // waits, and files nothing. A count of a large batch takes the build machine many seconds, under the list's lock that a
 // filing takes too, so the sheet asks it once for each set of ids kept: the answer is kept in the sheet (sh.count) by
@@ -21,7 +21,7 @@
     if (c.key === key) return c.n;
     if (c.flying || filing) return null;
     Object.assign(c, { key, n: null, flying: true });
-    post('control', { action: 'heals', args: ['batch', sh.area || '-', '--count', ...ids], repo: sh.repo })
+    post('control', { action: 'heals', args: [sh.list === 'docs' ? 'docs' : 'batch', sh.area || '-', '--count', ...ids], repo: sh.repo })
       .then((res) => res.text().then((t) => (res.ok && /^[0-9]+$/.test(String(t).trim()) ? Number(String(t).trim()) : null)))
       .catch(() => null)
       .then((n) => { c.flying = false; c.n = n; redraw(); });
@@ -63,5 +63,36 @@
     const unit = !d ? null : whole ? 'day' : 'hour', ends = !d ? null : whole ? [b1, b2] : [Math.round(b1 * 24), Math.round(b2 * 24)];
     return { parts, unread, stay, unit, ends };
   }
-  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST: most(), overBy, ageParts }));
+  // Active Self-heals entry count of declined part data d: when the full heals list is loaded, counts live entries not
+  // locally removed (gone, a Set of "repo:id" keys); otherwise reads the compact healsSummary via summaryCount (0 when
+  // absent). Reads d.heals at most once so a getter sees one read per cache miss.
+  function activeCount(d, gone, summaryCount) {
+    if (!d || typeof d !== 'object') return 0;
+    const hs = d.heals;
+    if (Array.isArray(hs)) {
+      let n = 0;
+      for (const x of hs) {
+        if (!x || typeof x !== 'object' || !Array.isArray(x.entries)) continue;
+        for (const e of x.entries) if (e && (!gone || !gone.has(`${e.repo}:${e.id}`))) n += 1;
+      }
+      return n;
+    }
+    const s = typeof summaryCount === 'function' ? summaryCount(d) : null;
+    return typeof s === 'number' ? s : 0;
+  }
+  const DROPPED_PAGE = 50;  // dropped entries drawn per page in the Self-heals Dropped entries list
+  // The newest page of dropped entries to render: sorted newest drop first (entries with no dropped.time last, tied
+  // timestamps ordered by repo then id), sliced to limit (defaulting to step, DROPPED_PAGE). Returns { items, total,
+  // shown, remaining, next }: total is the full count for the toggle button; next is what the next Show more reveals.
+  function droppedPage(gone, limit = DROPPED_PAGE, step = DROPPED_PAGE) {
+    const all = Array.isArray(gone) ? gone.filter((e) => e && e.dropped) : [];
+    const size = Number.isInteger(step) && step > 0 ? step : DROPPED_PAGE;
+    const cap = Number.isInteger(limit) && limit > 0 ? limit : size;
+    const sorted = all.sort((a, b) => String(b.dropped.time || '').localeCompare(String(a.dropped.time || ''))
+      || String(a.repo || '').localeCompare(String(b.repo || ''))
+      || String(a.id || '').localeCompare(String(b.id || '')));
+    const items = sorted.slice(0, cap), total = sorted.length, shown = items.length, remaining = total - shown;
+    return { items, total, shown, remaining, next: Math.min(size, remaining) };
+  }
+  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST: most(), overBy, ageParts, activeCount, DROPPED_PAGE, droppedPage }));
 })();

@@ -105,7 +105,9 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    ([Where the suite runs](#where-the-suite-runs)); the Rules tab shows this machine's slots, not the box's. The
    next parallel run reads the setting. The run's record keeps the number it used as `atOnce`, beside `mode`, and
    `conveyor.sh release-run atonce` prints it. The output shows each file's
-   lines together, with its `-- ok` or `-- FAIL` line, when the file ends. In parallel, the suite starts the longest
+   lines together, with its `-- ok` or `-- FAIL` line, when the file ends. When a parallel run stops at its time
+   limit, the suite waits for each running file to exit. It prints the output of those files before it removes the temp
+   folders. In parallel, the suite starts the longest
    files first. Conveyor reads `suiteruns.jsonl` in the state folder. It counts only whole runs from the Board or
    a release that did not pause for cards. For each file, it takes the median of the last five times the file
    passed. With three or four times, it uses their median. With one or two, it uses the newest time.
@@ -421,7 +423,7 @@ itself, one time. The kind of new run comes from the kind of failed run:
 The record of the run says `full: true` for a full `release-run`. A record with no `full` gets `release-run prep`. With Land as `pr` and the rule Merge PR set to `button` or
 `idle`, step 4 tests `main` on GitHub, so this waits until the pull request is merged. While a `conveyor.sh
 machine-restart` waits, this waits too, and starts after the restart. The record of the new run says `by: "fixes landed"`. The run uses the passes of the earlier suite, as step 4 does. A
-fix card that was closed with no landed card stops this. Then run the same kind of run again yourself: the watcher's
+fix card that was closed with no landed card stops this, and the Foreman's wake names its issue or card id. Then run the same kind of run again yourself: the watcher's
 line names it, `release-run <version>` or `release-run prep <version>`.
 
 A landed fix card's commit can be missing from the commit that step 4 tests for a short time: the push to GitHub has
@@ -523,11 +525,11 @@ does, and runs `release` with no suite. All the other checks of step 5 apply, an
 pause. It writes the notes into the release commit as step 6 does, tags `v<version>` and makes the GitHub release. With Land as `pr` and the rule Merge PR set to `release`, it
 also merges the landing pull request, as step 5 does. The Board's Release panel then shows the suite as not run.
 
-The command waits for the release for a short time, less than the time limit of a Foreman `ask`. When the release ends
-in that time, the command shows its output: the release line, or the refusal and its reason. When the release is still
-running, the command shows a line that says so and names the folder of the release's output (`release/skip.<id>` in
-the cards folder). The release continues, also when the shell that ran the command ends first, for example an ssh
-session. Read the result in `foreman status` or on the Board. To stop the release, use `release-run stop <version>`.
+The command waits for the release to finish and shows its output: the release line, or the refusal and its reason.
+When started from the Board or `/pulse`, it waits for a short time and, if the release is still running, shows a line
+that says so and names the folder of the release's output (`release/skip.<id>` in the cards folder). The release
+continues even if the shell that ran the command ends first, for example an ssh session. Read the result in
+`foreman status` or on the Board. To stop the release, use `release-run stop <version>`.
 
 It posts no `conveyor/release-suite` status, and the pack's `release.after` command does not run. The GitHub release
 has the notes only. The record of the release (`release/run.json` in the cards folder) keeps `skipped`, with `<who>`

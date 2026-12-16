@@ -127,3 +127,44 @@ run_session "$here/waiter.sh" --held 7>>waiter.lock <<<'{"session_id":"s1"}'
 [ ! -e early ] && [ ! -e missed ] && [ "$(<notify.batch)" = b.wake ] || exit 1
 [ "$(grep -A1 '^Conveyor$' calls | grep -vE '^(Conveyor|--)$')" = $'Foreman needs attention: 1 wake waiting\nForeman needs attention: 1 wake waiting' ]
 echo 'ok no early, repeated or private alert, even when the next batch has the same count'
+
+# Bug caught (self-heals h8f729fe2e3a4): each stop reset the 23-hour Renew timer, so an active Foreman with daily stops
+# never received a weekly pitfalls wake when its saved item was overdue or missing for 7+ days.
+unset CONVEYOR_INTERACTIVE_CLI
+rm -f delivery.json wait-consumer.json notify.batch waiter.pid watchers.pid watchers.down last-wake.txt sent-stop pitfalls.at
+rm -rf pending && mkdir pending
+echo s1 > session
+cat > state.md <<'MD'
+- 2020-01-01 pitfalls: run conveyor.sh pitfalls again (foreman.sh procedures, Findings that repeat)
+MD
+export WATCH='sleep 60' # sleep: stand-in quiet watcher while waiter checks pitfalls
+sleep 60 & psess=$! # sleep: stand-in session for the overdue pitfalls wake check
+trap 'kill "$psess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$psess CONVEYOR_FOREMAN_RENEW=82800 CONVEYOR_FOREMAN_LOOK=1 \
+  bash "$here/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> pitfalls.err
+rc=$?
+set -e
+[ "$rc" = 2 ] && grep -q '^Pitfalls: ' pitfalls.err && [ -s pitfalls.at ] || { echo "overdue pitfalls did not wake (rc $rc): $(cat pitfalls.err)" >&2; exit 1; }
+# A second stop within the cooldown must not re-wake (waiter stops once its watcher ends the session).
+export WATCH='kill "$CONVEYOR_FOREMAN_SESSION_PID"'
+CONVEYOR_FOREMAN_SESSION_PID=$psess CONVEYOR_FOREMAN_RENEW=82800 CONVEYOR_FOREMAN_LOOK=1 \
+  bash "$here/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> pitfalls2.err
+[ ! -s pitfalls2.err ] || { echo "pitfalls woke again within cooldown: $(cat pitfalls2.err)" >&2; exit 1; }
+wait "$psess" || :
+# Missing pitfalls item with pitfalls.at older than 7 days must also wake without waiting for Renew.
+rm -f state.md last-wake.txt sent-stop
+echo $(( $(date +%s) - 8 * 86400 )) > pitfalls.at
+export WATCH='sleep 60' # sleep: stand-in quiet watcher while waiter checks pitfalls
+sleep 60 & psess=$! # sleep: stand-in session for the missing pitfalls item check
+trap 'kill "$psess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$psess CONVEYOR_FOREMAN_RENEW=82800 CONVEYOR_FOREMAN_LOOK=1 \
+  bash "$here/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> pitfalls3.err
+rc=$?
+set -e
+kill "$psess" 2>/dev/null || :
+wait "$psess" || :
+trap 'rm -rf "$tmp"' EXIT
+[ "$rc" = 2 ] && grep -q '^Pitfalls: ' pitfalls3.err || { echo "missing pitfalls item did not wake after 7 days (rc $rc): $(cat pitfalls3.err)" >&2; exit 1; }
+echo 'ok active Foreman gets weekly pitfalls wake without waiting for Renew'

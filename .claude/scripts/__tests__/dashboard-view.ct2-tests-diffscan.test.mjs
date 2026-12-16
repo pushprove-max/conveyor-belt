@@ -248,6 +248,69 @@ test('Diff Scan: a snapshot read between this page\'s Dismiss and Keep does not 
   assert.deepEqual(ids(w), ['raw-realpath'], 'the page kept its mark past the record of its own Keep');
 });
 
+// Bug it catches (self-heals entry h351b0aaf5965): Dismiss at rev 1, then Keep before rev 2 arrives whose HTTP 200
+// body is lost. Redrawing against rev 1 dropped the Keep mark, so rev 2 moved the warning back to the dismissed list.
+test('Diff Scan: Keep with a lost HTTP 200 body still holds across rev 1 and Dismiss rev 2', async () => {
+  const w = page(atRev(1, [SLEEP, REAL]));
+  act(rows(w)[0], 'release-scan-dismiss-open').click();
+  const f = rows(w)[0].querySelector('input.release-scan-why');
+  f.value = 'on purpose'; f.dispatchEvent(new w.Event('input'));
+  w.reply = answer(2);
+  assert.equal((await sent(w, () => act(rows(w)[0], 'release-scan-dismiss').click())).length, 1);
+  w.reply = { ok: true, status: 200, text: () => Promise.reject(new Error('stream cut')) };
+  assert.equal((await sent(w, () => act(fold(w), 'release-scan-keep').click())).length, 1);
+  assert.deepEqual(ids(w).sort(), ['raw-realpath', 'test-sleep'], 'Keep did not show the warning');
+  next(w, atRev(2, [REAL], [{ ...SLEEP, why: 'on purpose' }]));
+  await settle();
+  assert.deepEqual(ids(w).sort(), ['raw-realpath', 'test-sleep'], 'Dismiss rev 2 hid the kept warning after Keep lost its reply body');
+  next(w, atRev(3, [REAL, SLEEP]));
+  await settle();
+  next(w, atRev(4, [REAL], [{ ...SLEEP, why: 'again' }]));
+  await settle();
+  assert.deepEqual(ids(w), ['raw-realpath'], 'the Keep mark outlived rev 3');
+});
+
+// Bug it catches (self-heals entry h18c4f8c270fd): a duplicate Dismiss refused after Keep was clicked while Dismiss
+// was pending ran mark()'s undo and deleted Keep's mark (and reopened the reason field), so a stale snapshot hid it.
+test('Diff Scan: a refused Dismiss does not erase a newer Keep mark', async () => {
+  const w = page(atRev(1, [SLEEP, REAL]));
+  act(rows(w)[0], 'release-scan-dismiss-open').click();
+  const f = rows(w)[0].querySelector('input.release-scan-why');
+  f.value = 'on purpose'; f.dispatchEvent(new w.Event('input'));
+  let endDismiss, endKeep;
+  w.reply = new Promise((r) => { endDismiss = r; });
+  act(rows(w)[0], 'release-scan-dismiss').click();
+  await settle();
+  w.reply = new Promise((r) => { endKeep = r; });
+  act(fold(w), 'release-scan-keep').click();
+  await settle();
+  endDismiss({ ok: false, status: 400, text: () => Promise.resolve('already dismissed') });
+  await settle(); await settle();
+  endKeep(answer(3));
+  await settle(); await settle();
+  next(w, atRev(2, [REAL], [{ ...SLEEP, why: 'other tab' }]));
+  await settle();
+  assert.deepEqual(ids(w).sort(), ['raw-realpath', 'test-sleep'], 'refused Dismiss erased Keep mark and let stale rev 2 hide the warning');
+  assert.equal(view(w).querySelector('input.release-scan-why'), null, 'refused Dismiss reopened the reason field after Keep superseded it');
+  // When Keep is also refused after Dismiss was refused, undo skips the undone Dismiss mark instead of restoring it.
+  const w2 = page(atRev(1, [SLEEP, REAL]));
+  act(rows(w2)[0], 'release-scan-dismiss-open').click();
+  const f2 = rows(w2)[0].querySelector('input.release-scan-why');
+  f2.value = 'on purpose'; f2.dispatchEvent(new w2.Event('input'));
+  let endD2, endK2;
+  w2.reply = new Promise((r) => { endD2 = r; });
+  act(rows(w2)[0], 'release-scan-dismiss').click();
+  await settle();
+  w2.reply = new Promise((r) => { endK2 = r; });
+  act(fold(w2), 'release-scan-keep').click();
+  await settle();
+  endD2({ ok: false, status: 400, text: () => Promise.resolve('already dismissed') });
+  await settle(); await settle();
+  endK2({ ok: false, status: 400, text: () => Promise.resolve('not dismissed') });
+  await settle(); await settle();
+  assert.deepEqual(ids(w2).sort(), ['raw-realpath', 'test-sleep'], 'refused Keep restored the already-refused Dismiss mark');
+});
+
 // Bug it catches (review E7): the connection dropped while the answer's words came, so the mark waited for an answer
 // for good, and a later record (another tab's Keep) never showed the warning back in this tab until a reload.
 test('Diff Scan: a Dismiss whose answer\'s words are lost does not hold the page\'s mark for good', async () => {

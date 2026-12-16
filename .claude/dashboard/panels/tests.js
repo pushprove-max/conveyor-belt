@@ -146,6 +146,7 @@
   const FAILS = 2;         // a file fails often when this many test steps or more failed in it, not counting those a card's own change made fail (failsOf())
   const NEVER = 20;        // a file with this many runs on record or more and no catch shows "Never caught anything"
   const ROWS = 100;        // the table's rows drawn at first, and added by each Show more (#2628; ctx.more in parts/tests-rows.js table)
+  const SEARCH_DEBOUNCE_MS = 150;  // Explorer search input redraw debounce window (ms)
   const PACK = 'Pack file: this project';
   const CONTROL = 'Control record: this project';  // `conveyor.sh control tests`
   // The status chips, in the order of the filters: key, words, tone, whether a row with it needs a look.
@@ -160,6 +161,10 @@
     sort: null,          // the column the table is sorted by, {key, dir: asc | desc}; null: rows that need a look first, then the highest CPU s
     edits: 'weakened',   // the filter of Test edits by cards: weakened (any count above zero) or all
     query: '',           // the text of the search box (its node is kept from one draw to the next: parts/tests-rows.js PLACE)
+    searchTimer: null,   // pending debounced Explorer redraw timer id (cancelSearch/scheduleSearch)
+    searchSeq: 0,        // monotonic counter guarding debounced callbacks against stale timers
+    searchDirty: false,  // true while S.query has an unflushed search edit awaiting a table redraw
+    marksCache: null,    // per-draw Map<fileObj, mark[]> cache set by drawTests() and cleared after the pass
     held: false, late: false,  // the pointer is pressed in the panel; a snapshot came meanwhile, to draw on its release
     drafts: new Map(),   // the values typed and not yet saved, by dk(key)
     pending: new Map(),  // the values saved here, by dk(key): {key, v, was, at, read}, until a snapshot names them
@@ -221,16 +226,20 @@
 
   // ---- a file's status ----
   function marks(f) {
+    if (S.marksCache && S.marksCache.has(f)) return S.marksCache.get(f);
     const share = num(obj(settings().slower) && settings().slower.share) === null ? 0.25 : settings().slower.share;
-    const last = obj(f.lastRun) || {}, runner = f.wholeOnly === true;
-    return MARKS.filter(([k]) => ({
+    const last = obj(f.lastRun) || {}, runner = isRunner(f);
+    const flags = {
       slower: f.slower === true, faster: num(f.change) !== null && f.change <= -share,
       waits: !runner && num(last.clockPerCpu) !== null && last.clockPerCpu > WAITS, flaky: (num(f.flaky) || 0) > 0,
       fails: notCard(f).length >= FAILS, hollow: hollowOf(f).length > 0, proxy: proxyOf(f).length > 0, issue: f.issue !== null && f.issue !== undefined, purpose: !!f.slowOnPurpose,
       // Never run: no run on record at all. A file whose runs are all before the history start has none since it, but
       // it ran (everRun).
       runner, whole: runner, never: !list(f.runs).length && f.everRun !== true, wall: wallOnly(f), spine: inSpine(tests() && tests().spine, f.file),
-    })[k]);
+    };
+    const out = MARKS.filter(([k]) => flags[k]);
+    if (S.marksCache) S.marksCache.set(f, out);
+    return out;
   }
   const look = (f) => marks(f).some((m) => m[3]);
   // A file is timed when a run of it on record has a CPU time or a clock time; one that is not shows "Not timed yet"
@@ -453,8 +462,8 @@
         : 'Conveyor cannot tell whether a wrapper can give it.';
     return `${no} No action: ${why}`;
   }
-  // What ran a run, in words (#130): parts/tests-runs.js.
-  const { runBy, putBack } = window.DASH_TESTS_RULES;
+  // What ran a run, in words (#130), flaky Put back and the runner rule: parts/tests-runs.js.
+  const { runBy, putBack, runner: isRunner } = window.DASH_TESTS_RULES;
   const asking = (kind, file) => S.ask && S.ask.repo === S.d.repo && S.ask.kind === kind && (file === undefined || S.ask.file === file);
   function field(act, label, value, set, o = {}) {
     const x = S.ctx.h(o.area ? 'textarea' : 'input', `field rules-field tests-field${o.area ? ' tests-body' : ''}`);
@@ -520,7 +529,7 @@
   }
   // The items of an opened row's More menu: act, words, why it is disabled (null: it is not), and what it does.
   function moreItems(f) {
-    const file = f.file, runner = f.wholeOnly === true;
+    const file = f.file, runner = isRunner(f);
     const edit = (what, act) => () => {
       S.edit.add(`${dk(file)}|${what}`);
       if (what === 'mark' && !S.drafts.has(dk(`mark:${file}`))) S.drafts.set(dk(`mark:${file}`), shown(`mark:${file}`));
@@ -600,7 +609,7 @@
   // check (speedproof.sh optproof()) times the file alone, and a card's Test step never runs a runner alone, so Make it run alone
   // comes first; a runner is not split.
   function nextStep(f) {
-    if (f.wholeOnly === true) return 'run';
+    if (isRunner(f)) return 'run';
     const v = verdictOf(f.file);
     if (v && v.verdict === 'indirect') return 'rewrite-direct';
     if (v && v.verdict === 'split') return 'split';
@@ -611,24 +620,24 @@
   // card's change caused), Fix hollow cases (Hollow), Fix the waiting (Waits), Make it run and Delete it (Never run),
   // Rewrite as a direct check (the verdict indirect), Split it (the verdict split), Run and More; the next step suggested is the primary one.
   function stepButtons(f) {
-    const h = S.ctx.h, file = f.file, now = h('div', 'tests-act-row tests-steps'), noSeat = !tmodel(), next = nextStep(f);
+    const h = S.ctx.h, file = f.file, now = h('div', 'tests-act-row tests-steps'), noSeat = !tmodel(), next = nextStep(f), runner = isRunner(f);
     const btn = (key, text, act, label, fn) => button(text, `${key === next ? 'btn-primary' : 'btn-quiet'} tests-act`, act, label, fn);
     const judge = btn('judge', 'Judge', 'judge', `${ACTS.judge}: ${file}`, () => start('judge', file));
     if (noSeat) judge.title = NO_SEAT;
     // A runner (wholeOnly): its time is its files' time, so no issue asks to optimize it.
     const again = optsOf(f).some((o) => o.state === 'landed');
     const opt = btn('optimize', again ? 'Optimize again' : 'Optimize', 'optimize', `Optimize: ${asks()} ${file}`, () => {
-      if (f.wholeOnly === true) { S.notes.set(dk(file), { what: 'Optimize', state: 'refused', text: RUNNER_WHY }); draw(); return; }
+      if (runner) { S.notes.set(dk(file), { what: 'Optimize', state: 'refused', text: RUNNER_WHY }); draw(); return; }
       askIssue(draftIssue, f);
     });
-    if (f.wholeOnly === true) opt.title = RUNNER_WHY;
+    if (runner) opt.title = RUNNER_WHY;
     // Fix failures (#188), on a file with failures no card's change caused: the same preview as Optimize, of a Fix
     // failures issue (draftFix()).
     const fix = fixable(f).length ? btn('fix', 'Fix failures', 'fix-failures', `Fix failures: ${asks()} ${file}`, () => askIssue(draftFix, f)) : null;
     // The other fix issues (#189), each on a file with its status: the same preview, of its own draft.
     const has = (k) => marks(f).some((m) => m[0] === k);
     const fixes = [[has('hollow'), 'Fix hollow cases', 'fix-hollow', draftHollow], [has('waits'), 'Fix the waiting', 'fix-waits', draftWaits],
-      [has('never'), 'Make it run', 'make-run', draftRun], [has('never'), 'Delete it', 'delete-file', draftDelete], [f.wholeOnly === true, 'Make it run alone', 'make-alone', draftAlone],
+      [has('never'), 'Make it run', 'make-run', draftRun], [has('never'), 'Delete it', 'delete-file', draftDelete], [runner, 'Make it run alone', 'make-alone', draftAlone],
       [next === 'rewrite-direct', 'Rewrite as a direct check', 'rewrite-direct', draftDirect], [next === 'split', 'Split it', 'split', draftSplit]]
       .filter(([on]) => on).map(([, text, act, draft]) => btn(act, text, act, `${text}: ${asks()} ${file}`, () => askIssue(draft, f)));
     // Record CPU time (#190), on a Wall only file whose test command the engine can wrap: the change, shown first.
@@ -723,12 +732,39 @@
     S.ctxs[which] = ctx; if (which === 'set') S.setEl = el; else S.el = el;
     const same = S.raw === d && S.read === read && S.repo === view.repo;
     if (!same) take(d, view, read, ctx);
-    if (which === 'tests') fromAddress();  // Health's ask in the address (?filter=, ?fixfails=), with its project drawn
-    if (S.held) { S.late = true; return; }
+    const note = which === 'tests' ? fromAddress() : null;  // Health's ask in the address (?filter=, ?fixfails=), with its project drawn
+    if (S.held) { S.late = true; if (note) say(note, 'tests'); return; }
     draw(same ? which : undefined);
+    if (note) say(note, 'tests');
   };
+  function cancelSearch() {
+    S.searchSeq += 1;
+    if (S.searchTimer !== null) { window.clearTimeout(S.searchTimer); S.searchTimer = null; }
+    S.searchDirty = false;
+  }
+  function flushSearch() {
+    const pending = S.searchTimer !== null || S.searchDirty;
+    cancelSearch();
+    if (!pending) return;
+    if (S.held) { S.late = true; return; }
+    draw('tests');
+  }
+  function scheduleSearch() {
+    S.searchSeq += 1;
+    if (S.searchTimer !== null) window.clearTimeout(S.searchTimer);
+    const seq = S.searchSeq;
+    S.searchDirty = true;
+    S.searchTimer = window.setTimeout(() => {
+      if (S.searchSeq !== seq) return;
+      S.searchTimer = null;
+      S.searchDirty = false;
+      if (S.held) { S.late = true; return; }
+      draw('tests');
+    }, SEARCH_DEBOUNCE_MS);
+  }
   function take(d, view, read, ctx) {
     if (S.repo !== undefined && view.repo !== S.repo) {
+      cancelSearch();
       S.open.clear(); S.filter = 'all'; S.query = ''; S.refused = null; S.ask = null;
       S.sel.clear(); S.answers = null; S.menu = null; S.edit.clear(); S.mapSent = null; S.mapRefused = null;
       // Run scan's state (S.psSent, parts/tests-patterns.js) is kept: each project's shows on that one alone.
@@ -777,7 +813,7 @@
     FILES_MAX, RUNNER_WHY, ENDED, MODEL, OTHER, ID, BODY_MAX, TITLE_MAX, NO_SEAT, WAIT, SENDING, ta, ctlTests,
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,
     causeSaid, failsOf, caughtOf, partsOf, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
-    runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, near, draw };
+    runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, near, draw, cancelSearch, flushSearch, scheduleSearch };
   ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-patterns', 'tests-reset', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, draftIssue,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
@@ -797,7 +833,7 @@
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
       // Health's ask in the address (fromAddress()) is read on the same part too: back to an unchanged Tests tab.
-      if ((S.pending.size && read !== S.read) || ctx.param('filter') !== null || ctx.param('fixfails') !== null) render('tests')(el, d, ctx);
+      if ((S.pending.size && read !== S.read) || ctx.param('filter') !== null || ctx.param('fixfails') !== null || S.searchTimer !== null || S.searchDirty) render('tests')(el, d, ctx);
     },
   });
   // Test settings (#1088): the Tests tab's settings, a panel of their own after the Tests panel, from the same part.

@@ -62,10 +62,10 @@
   // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
   // group of what it sets.
   const RULES = [
-    ['cap', 'Cards at once', 'The most cards on the belt at one time. A card that lands or pushes does not count.', 'belt', { step: [1, 100], from: 6, off: 'Off' }], ['lanes', 'Lanes', 'What each card on the belt may run.', 'belt', 'lanes'],
+    ['cap', null, null, 'belt', { step: [1, 100], from: 6, off: 'Off' }], ['lanes', 'Lanes', 'What each card on the belt may run.', 'belt', 'lanes'],
     ['laneLend', 'A lane with nothing of its kinds queued', 'A lane with kinds stays free until a card of its kinds is queued, or lends itself to any card.', 'belt', [[false, 'Stays free for them'], [true, 'Lends itself to any card']]],
     ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'spend', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
-    ['suiteAtOnce', 'Test files at once', 'In a parallel release suite.', 'testing', { step: [1, 999], from: 2 }], ['suiteMode', null, null, 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
+    ['suiteAtOnce', 'Test files at once', 'Test files a parallel release suite runs together, and the slot limit for Run full test suite and Push landed.', 'testing', { step: [1, 999], from: 2 }], ['suiteMode', null, null, 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
     ['suiteMachine', 'Release suite runs on', "The machine a release's full suite runs on.", 'testing', 'machine'], ['mutwhen', 'Mutation checks', "Each choice adds mutation runs of a card's changed test files to those steps.", 'testing', []],
     ['mutmin', 'Mutation checks: minimum score', 'Each changed test file must score at least the minimum. Used only when Mutation checks is not Off.', 'testing', []], ['teststep', null, null, 'testing', [['solo', 'On', 'Off with 1 card'], ['on', 'Off', 'On']]],
     ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'testing', ON], ['teststeponly', null, null, 'testing', ON],
@@ -77,14 +77,14 @@
     ['blockrun', 'Blocked cards in a row', 'How many cards in a row can end blocked before the loop starts no new card. 0 turns the pause off.', 'queue', { step: [0, 100], from: 3 }],
     ['start', null, null, 'queue', [['queue', 'Queue'], ['held', 'Held']]], ['startCollaborator', "Collaborators' issues start in", 'An issue that a collaborator or a member of the organization opens.', 'queue', [['queue', 'Queue'], ['held', 'Held']]],
     ['flakyheld', 'Flaky-test issues start held', 'A flaky-test issue that Conveyor files or opens again is held until you release it.', 'queue', ON], ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
-    ['split', 'Split large issues', 'On: a large issue becomes 2 or 3 slices. Shadow: the verdict is recorded, and the issue is built whole.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
+    ['split', null, null, 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]], ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', []],
     ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, does not expire.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
-    ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
+    ['docsweeps', 'Auto-file docs sweeps', 'The loop files docs sweep cards for each area of the Docs list with an open entry and no open sweep card, at most one sweep a day for each area.', 'automation', ON],
     // The choices of Batch card size are the Rules tab's own (BATCH_SIZES, panels/rules.js), filled when rules.js asks for the part.
     ['batchsize', null, null, 'automation', []], ['harmbatch', null, null, 'automation', ON], ['healbatch', null, null, 'automation', ON],
-    ['push', 'Auto-push landed cards', 'The loop pushes each landing, or the landings together after their combined test run when Batch pushes after combined tests is On.', 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
+    ['push', null, null, 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
     ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]], ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
     ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
     ['pushbatchtests', 'Combined run tests', 'The linked test files, or all of them.', 'landing', [['linked', 'Linked'], ['all', 'All']]], ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
@@ -100,7 +100,7 @@
   ];
   const RULE = new Map(RULES.map((x) => [x[0], x]));
   // The Rules panel's rows (their data-rule) and the preset rules each shows: {row: [key]}, made from the Rules tab's
-  // ROWKEYS when rules.js asks for the part.
+  // ROWKEYS and ROWKEYS_EXTRA (rules-moves.js) when rules.js asks for the part.
   let ROWS = {};
   // The preset rule k in the editor's groups (SETS): its row (rowOf); its group (groupOf), the one whose parts hold that
   // row, or for a rule no row shows (the Tests and fix seats, Blocked cards in a row) its own in RULES, where it takes
@@ -827,10 +827,9 @@
   window.DASH_APP.part('rules-presets', function (shared) {
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
       LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf } = shared); SH = shared;
-    // A row's keys from the Rules tab's own map (ROWKEYS, rules-moves.js), as preset keys. The rows whose keys a record
-    // holds only once set name none there: Lanes (its two preset rules) and the review rules (REVIEW_ROWS, rules-setup.js).
-    ROWS = Object.fromEntries(Object.entries(shared.ROWKEYS).map(([r, ks]) => [r, ks.map((k) => k.replace(/^rules\./, '')).filter((k) => RULE.has(k))]));
-    Object.assign(ROWS, { lanes: ['lanes', 'laneLend'], reviewsmax: ['reviewsmax'], reviewsmin: ['reviewsmin'], minorstop: ['minorstop'] });
+    // A row's keys from the Rules tab's own map (ROWKEYS and ROWKEYS_EXTRA, rules-moves.js), as preset keys.
+    ROWS = Object.fromEntries(Object.entries(Object.assign({}, shared.ROWKEYS, shared.ROWKEYS_EXTRA))
+      .map(([r, ks]) => [r, ks.map((k) => k.replace(/^rules\./, '')).filter((k) => RULE.has(k))]));
     // A rule whose Rules row is in ROWCOPY (panels/rules.js) has that row's name and what it does.
     Object.keys(shared.ROWCOPY).forEach((r) => { const k = (ROWS[r] || [])[0]; if (RULE.has(k)) [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[r]; });
     window.DASH_APP.control.hear(heard);

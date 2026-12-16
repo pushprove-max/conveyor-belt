@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The /units pane's Actions tab (hooks/units.tsx draws it): CONTROLS, PUSH AND TESTS and NEEDS YOU, each line with the
+// The /pulse pane's Actions tab (hooks/units.tsx draws it): CONTROLS, PUSH AND TESTS and NEEDS YOU, each line with the
 // buttons the Board gives the same thing. A press runs `units-fetch.sh act [--from <ssh target> <main>] <repo> <action>
 // [<arg>...]` (--from: a live feed's card or held pipeline change, Act from), which sends the
 // command the Board's server sends for that action (.claude/scripts/control_cli.py). Which actions take a second press,
@@ -11,9 +11,12 @@ import type { Need, Pipeline, Snap, Suite } from './sources'
 // The Board's one source of when Release without tests is offered and for which version (skipOf()), and of a version
 // not above a release tag (notAbove()): it sets DASH_RELEASE_SKIP.
 import '../.claude/dashboard/parts/release-skip.js'
+// The shared first-sentence rule used by the Board's parts/app-track.js (firstSentence()): it sets DASH_SENTENCE.
+import '../.claude/dashboard/parts/app-sentence.js'
 const { skipOf, notAbove, VERSION } = (globalThis as unknown as { DASH_RELEASE_SKIP: {
   skipOf: (run: Suite | null, typed: string, tag: string) => { version: string; why: string } | null
   notAbove: (version: string, tag: string) => boolean; VERSION: RegExp } }).DASH_RELEASE_SKIP
+const { firstSentence } = (globalThis as unknown as { DASH_SENTENCE: { firstSentence: (s: string) => string } }).DASH_SENTENCE
 
 export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
 // One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it
@@ -33,7 +36,7 @@ export const CARD_KEYS: Readonly<Record<string, string>> = { approve: 'a', decli
 export const sentenceOf = (text: string): string => {
   const t = text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|__|`/g, '')
     .replace(/(^|\s)(?:#{1,6}|[*>])(?=\s)/g, '$1').replace(/\s+/g, ' ').trim()
-  return t.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? t
+  return firstSentence(t)
 }
 export type Section = { title: string; rows: Row[] }
 

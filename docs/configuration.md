@@ -11,7 +11,10 @@ mode and the engine the project runs (`plugin`, [Setup](setup.md#following-relea
 `conveyor/schema/pack.schema.json` describes every field. Every card reads the plugin's rules in
 `conveyor/rules/card-core.md`, with the self-check a session does before it ends
 ([Build](cards.md#build)). When `.conveyor/card-rules.md` is present, every card also reads the project's own rules
-from it, after the plugin's rules.
+from it, after the plugin's rules. When the pack defines `areas` (mapping path globs to area rule files), a card also
+gets each area rule file whose glob matches a path named in the issue's title or body, either as written or by its
+trailing path segments (when the path's first folder is not at the repository root and the full path exists in the
+checkout), in the pack's order and each file once.
 
 If an upgrade or another card adds a field to both the pack and its schema, a card already running ignores
 that field. It still checks the fields it knows and rejects names that neither schema lists.
@@ -215,8 +218,9 @@ conventions: `__tests__/`, `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.py`, `*_
 
 Some parts of Conveyor use a smaller list of test files: the Tests page, the flaky-test record, the search for the file
 that holds a failed case, and the record of the test files that a card changed. They use the files named `*.test.*`
-and the files that your `tests.patterns` match. When you do not set `tests.patterns`, they use only the files named
-`*.test.*`, not the default above.
+and the files that your `tests.patterns` match. When you do not set `tests.patterns`, they use only `*.test.*` files
+and Python `test_*.py` files. That list leaves out test runners and `test_*.py` files under fixture, helper, mock,
+stub, support, or testdata folders.
 
 The record of the test files that a card changed counts the test cases that the card deleted. The hollow-case check
 uses the same forms to find the cases. Conveyor reads these forms of case:
@@ -460,7 +464,7 @@ If the change adds or changes no test file, the card runs 5 of the test files li
   example, a change to `src/cart/total.js` runs the test file of `total` in `src/cart/`, not one in another folder.
 
 With or without a test file in the change, the card also runs each test file that `.conveyor/test-links.json` links
-to a changed file. It runs each such file whole, also when the changed file is a test file of which the change
+to a changed file. A link with no `#<case>` runs that file whole, also when the changed file is a test file of which the change
 touches only one case: that change can make another test file run in full. A link can also name one case of a test file, as
 `"<test file>#<case>"`, with a case name of letters, digits, `_` and `-`. The card then runs only that case of the
 file, together with the cases of the file that the card changes. If another link names the same file without a case,
@@ -928,12 +932,12 @@ when Conveyor first checks the list, so it stays for the whole number of days. C
 ## Batch card size
 
 The rule `batchsize` (`rules.batchsize` in the control record) sets the most entries one batch card of the Self-heals
-list holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
+list or one docs sweep card holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
 that does not read, gives 10. `conveyor.sh control rules batchsize=<1-20>` sets it and refuses any other value. The
 row **Batch card size** on the Rules tab sets 1, 3, 5 or 10 entries, and also shows the number in force when it is
-another. The rule applies to each batch card filed after you set it: by **File a batch card** on the Board, by
-`conveyor.sh heals batch`, and by the rules **Auto-file harm batches** and **Auto-file self-heals batches**. A card
-filed before keeps its entries. A docs sweep stays one card for its area.
+another. The rule applies to each batch card and docs sweep card filed after you set it: by **File a batch card** and **File docs sweep card** on the Board, by
+`conveyor.sh heals batch` and `conveyor.sh heals docs`, and by the rules **Auto-file docs sweeps**, **Auto-file harm batches** and **Auto-file self-heals batches**. A card
+filed before keeps its entries.
 
 ## Self-heals fix
 
@@ -980,15 +984,16 @@ issue has no issue limit.
 At a limit, Conveyor does not start the session. It blocks the card and keeps its work as a patch. The issue limit is
 checked first. The reason names the limit and what was spent, for example `stopped at the dollar limit of the card: it
 spent $12 of $10`. Conveyor does not end a step that runs, so a card can pass a limit by one step. A Claude Code
-build, fix or rebase session is the exception when its `claude` takes `--max-budget-usd`: Conveyor gives it the
-smaller of the dollars the card has left under `cardusd` and the dollars its issue has left under `issueusd` (or under
-the raised limit of its issue), and Claude Code stops the session at that amount. With less than $1 left under either
-limit, Conveyor does not start the session and blocks the card, as at the limit. The reason says what is left, for
+build, fix or rebase session is the exception when its `claude` takes `--max-budget-usd` and at least one limit is on
+(not `off`): Conveyor gives it the smaller of the dollars the card has left under `cardusd` and the dollars its issue
+has left under `issueusd` (or under the raised limit of its issue), counting only the limits that are not `off`, and
+Claude Code stops the session at that amount. With less than $1 left under any active limit, Conveyor does not start the
+session and blocks the card, as at the limit. The reason says what is left, for
 example `stopped at the dollar limit of the card: it has $0.20 of $10 left, less than the $1 a session needs`. When
 the model API refuses a try and Conveyor tries again, the next try gets that amount less what the refused tries spent,
 never more. A build that ends with no reply and no change is resumed one time only, with that same amount. If the
 resumed build also ends with no reply and no change, the card is blocked. A main-red fix card is the exception: its
-cases run again on main, and when they all pass, the card closes as not needed. When the earlier tries left
+cases run again on main, and when they all pass and main did not move while they ran, the card closes as not needed. When the earlier tries left
 less than one cent of that amount, Conveyor does not try again: the card is blocked, and the reason says
 `its tries spent all that its dollar limit left`. To let the card go on,
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
@@ -1756,9 +1761,9 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
   it, as does `conveyor.sh control rules flakyheld=on|off`,
 - `rules.docsweeps`: whether the loop files docs sweep cards. It is off at first, and a control record with no
-  `rules.docsweeps` reads as off. When it is on, the loop files one docs sweep card for each area of the docs list that
-  has entries and no open docs sweep card, at most one card for each area in 24 hours. When it is off, only
-  `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files one.
+  `rules.docsweeps` reads as off. When it is on, the loop files docs sweep cards of at most `rules.batchsize` entries each for each area of the docs list that
+  has entries and no open docs sweep card, at most one sweep for each area in 24 hours. When it is off, only
+  `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files them.
   `conveyor.sh control rules docsweeps=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
 - `rules.nightly`: whether the loop runs the nightly whole-suite test, the pack's `test.main` on main. It is opt-in:

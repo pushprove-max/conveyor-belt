@@ -70,7 +70,7 @@ def sofar(c):
     lv = alt(c.get("live"), {})
     u = alt(g(lv, "usage"), None)
     lu = g(c, "live", "usd")
-    reading = any(s.get("step") != "test" for s in each(c.get("steps"))) or jcmp(alt(add(list(alt(u, {}).values())), 0), 0) > 0
+    reading = any(s.get("step") != "test" for s in each(alt(c.get("runSteps"), c.get("steps")))) or jcmp(alt(add(list(alt(u, {}).values())), 0), 0) > 0
     tk = g(c, "x", "tokens")
     if u is not None:
         tk = dict(alt(tk, {}))
@@ -114,6 +114,9 @@ def reasonof(c):
 
 def secof(s, e):
     return 0 if e is None else max(fromdate(e) - fromdate(s), 0)
+
+
+_UNSET = object()
 
 
 class Snap:
@@ -170,17 +173,21 @@ class Snap:
         # by design, and a failed issue line (dwkept(): GitHub refused the comment) is no failed close.
         return "issuefail" if il.get("result") != "ok" and unmet(c) is None else None
 
-    def track(self, c, perr, rv=None):
-        """Card c's track; rv: its reviews() when the caller has them. The track reads c's wait as the belt row does:
-        a stale wait (waitof()) dropped. Bug: the track said "waiting on a card that changes the same files" on a card
-        whose row waits on none."""
-        # Imported here, not at the top: snapbelt imports this module.
-        from .snapbelt import waitof
-
+    def track(self, c, perr, rv=None, wait=_UNSET):
+        """Card c's track; rv: its reviews() when the caller has them; wait: its waitof() when the caller already read
+        it (beltrow()). The track reads c's wait as the belt row does: a stale wait (waitof()) dropped. Bug: the track
+        said "waiting on a card that changes the same files" on a card whose row waits on none."""
         k = (id(c), perr)
         if k not in self.tracks:
             lv = c.get("live")
-            tc = {**c, "live": {**lv, "waits": None}} if truth(g(lv, "waits", "on")) and not truth(waitof(self, c)) else c
+            if truth(g(lv, "waits", "on")):
+                if wait is _UNSET:
+                    # Imported here, not at the top: snapbelt imports this module.
+                    from .snapbelt import waitof
+                    wait = waitof(self, c)
+                tc = {**c, "live": {**lv, "waits": None}} if not truth(wait) else c
+            else:
+                tc = c
             self.tracks[k] = (c, track(tc, self.mx, perr, rv))
         return self.tracks[k][1]
 

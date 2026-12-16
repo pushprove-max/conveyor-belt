@@ -33,6 +33,18 @@ share_casetime() {
   awk -F'\t' -v n="${1##*/}" 'NF == 3 && $1 == n && $2 ~ /^[0-9]+\.[0-9]$/ && $3 ~ /^[0-9]+\.[0-9]$/ { print $2 "\t" $3; exit }' "$2" 2>/dev/null
 }
 
+# share_pyunit <file>: whether <file> is a Python unit module under conveyor/pylib/tests/ or
+# conveyor/pylib/foreman/tests/, run by both runners via `python3 -S -m unittest` from conveyor/.
+share_pyunit() { [[ $1 =~ ^conveyor/pylib/(tests|foreman/tests)/([A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py$ ]]; }
+
+# share_pyunit_cmd <file> [<unittest-arg>...]: sets SHARE_PYUNIT_CMD to the unittest command for <file>, run from
+# conveyor/ with PYTHONPATH=$PWD (matching conveyor/unit/unit.sh).
+share_pyunit_cmd() {
+  local m=${1#conveyor/}; shift; m=${m%.py}
+  # shellcheck disable=SC2034 # read by .conveyor/test-file.sh and .conveyor/test-full.sh
+  SHARE_PYUNIT_CMD=(bash -c 'cd conveyor && PYTHONPATH=$PWD exec python3 -S -m unittest "$@"' _ "$@" "${m//\//.}")
+}
+
 # share_init <folder>: SHARE (the share in MB), LIMKB (in KB), SHARE_WAIT (the host file's testTmpWaitSec, 300 when
 # unset: share_take), SPACE (the mount point of the space <folder> is in) and SHARE_DIR (below); when the host file's
 # testTmpMB is not a whole number of MB from 1, or its testTmpWaitSec not a whole number of seconds, it prints why and
@@ -125,9 +137,10 @@ share_noroom() {
 # (share_others) that this shell holds an flock on through SHARE_FD, named in SHARE_RES; what the file starts inherits
 # the descriptor, so the share is held until the last of them ends. The room, beside the shares the other files hold
 # there, of this run or of another, is checked and the share taken under the folder's lock, so two runs never both
-# take the last room. While there is no room and a file holds a share there, it waits for one to end (up to half the
-# time left under a file's own time limit, share_room); with none, it waits for room (share_roomwait) up to SHARE_WAIT
-# seconds, or not at all once a file of the same run did not start
+# take the last room. While there is no room and a file holds a share there whose release would leave enough room, it
+# waits for one to end (up to half the time left under a file's own time limit, share_room); with none, or when freeing
+# those shares would still not leave enough room, it waits for room (share_roomwait) up to SHARE_WAIT seconds, or not
+# at all once a file of the same run did not start
 # for want of room (a <folder>.noroom beside <temp folder>: share_run), as the room did not come back for that one. It
 # fails when there is still none, and SHARE_WHY says why. With no shares folder it only checks the room, and waits for
 # it the same way. A wait is logged (share_waitlog).
@@ -188,7 +201,7 @@ share_room() {
       exec {l}>&-; return 0
     fi
     exec {l}>&-
-    if [ "$o" = 0 ]; then share_roomwait "$1" "$end" "$note" || return 1
+    if [ "$o" = 0 ] || share_noroom "$1" 0 0 > /dev/null; then share_roomwait "$1" "$end" "$note" || return 1
     elif [ -n "$fend" ] && [ "$SECONDS" -ge "$fend" ]; then
       SHARE_NOROOM=1; [ -n "$note" ] || share_waitlog; [ -z "$note" ] || SHARE_WHY+=$(share_quotanote "$1"); return 1
     else share_waitlog; share_waitbegin; sleep 0.5; fi

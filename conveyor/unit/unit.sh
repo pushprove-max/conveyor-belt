@@ -11,7 +11,7 @@
 # (PYTHONPATH=conveyor python3 -S -m unittest), one process a file, in conveyor/: -m puts the folder it runs in first
 # on the path, so a pylib/ or unittest.py in the caller's folder is never loaded.
 # Usage: unit.sh [<changed file>...]: with no file, every unit file; else the unit files that name a changed file (a
-# Python one: its module) and each changed unit file, and every unit file when this runner changed. A changed file no
+# Python one: its module or any path in its `# unit:` lines) and each changed unit file, and every unit file when this runner changed. A changed file no
 # unit file names selects none. Each shell case runs in a subshell of its own. Prints `FAIL <unit file> <case>: <why>`
 # for each failed case and one summary line when a case ran; exit 1 when a case failed. The project's checks
 # (.conveyor/checks.sh) run it first, on the change's files.
@@ -20,26 +20,61 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 SRC=${HERE%/unit}
 ROOT=${SRC%/*}
 REL=${HERE#"$ROOT"/}
-files=()
+SRCREL=${SRC#"$ROOT"/}
+PYT=$(cd "$HERE/../pylib/tests" 2>/dev/null && pwd -P)
+all=0
+if [ $# = 0 ]; then
+  all=1
+else
+  for f; do
+    if [ "$f" = "$REL/unit.sh" ]; then all=1; break; fi
+  done
+fi
+sh_cand=()
 for u in "$HERE"/*.unit.sh; do
-  [ -f "$u" ] || continue
-  if [ $# = 0 ]; then files+=("$u"); continue; fi
-  of=$(sed -n 's/^# unit: \([^ ]*\)$/\1/p' "$u")
-  for f; do
-    case $f in "$REL/${u##*/}"|"$of"|"$REL/unit.sh") files+=("$u"); break ;; esac
-  done
+  [ -f "$u" ] && sh_cand+=("$u")
 done
-py=() PYT=$(cd "$HERE/../pylib/tests" 2>/dev/null && pwd -P)
-for u in "$PYT"/test_*.py "$PYT"/foreman/test_*.py; do
-  [ -f "$u" ] || continue
-  if [ $# = 0 ]; then py+=("$u"); continue; fi
-  of=$(sed -n 's/^# unit: \([^ ]*\)$/\1/p' "$u")
-  d=${u#"$PYT"/} d=${d%"${u##*/}"} # the package folder of its module: foreman/ for pylib/tests/foreman/
-  for f; do
-    case $f in "${u#"$ROOT"/}"|"${SRC#"$ROOT"/}/pylib/$d${u##*/test_}"|"$REL/unit.sh") py+=("$u"); break ;; esac
-    [ -n "$of" ] && grep -qxF -- "$f" <<<"$of" && { py+=("$u"); break; }
+py_cand=()
+if [ -n "$PYT" ]; then
+  for u in "$PYT"/test_*.py "$PYT"/foreman/test_*.py; do
+    [ -f "$u" ] && py_cand+=("$u")
   done
-done
+fi
+files=() py=()
+if [ "$all" = 1 ]; then
+  files=("${sh_cand[@]}")
+  py=("${py_cand[@]}")
+elif [ $((${#sh_cand[@]} + ${#py_cand[@]})) -gt 0 ]; then
+  scan=() idx=() kind=() sh_hit=() py_hit=()
+  for i in "${!sh_cand[@]}"; do
+    u=${sh_cand[i]} p1="$REL/${u##*/}" hit=0
+    for f; do if [ "$f" = "$p1" ]; then hit=1; break; fi; done
+    if [ "$hit" = 1 ]; then sh_hit[i]=1; else scan+=("$u"); idx+=("$i"); kind+=(sh); fi
+  done
+  for i in "${!py_cand[@]}"; do
+    u=${py_cand[i]} d=${u#"$PYT"/} d=${d%"${u##*/}"} # the package folder of its module: foreman/ for pylib/tests/foreman/
+    p1=${u#"$ROOT"/} p2="$SRCREL/pylib/$d${u##*/test_}" hit=0
+    for f; do if [ "$f" = "$p1" ] || [ "$f" = "$p2" ]; then hit=1; break; fi; done
+    if [ "$hit" = 1 ]; then py_hit[i]=1; else scan+=("$u"); idx+=("$i"); kind+=(py); fi
+  done
+  if [ ${#scan[@]} -gt 0 ]; then
+    printf -v args '%s\n' "$@"
+    matched=$(awk 'NR == FNR { if ($0 != "") want[$0] = 1; next }
+      /^# unit: [^ ]+$/ && (substr($0, 9) in want) { print FILENAME; nextfile }' - "${scan[@]}" <<<"$args") || exit 1
+    if [ -n "$matched" ]; then
+      j=0
+      while IFS= read -r hit; do
+        [ -n "$hit" ] || continue
+        while [ "$j" -lt "${#scan[@]}" ] && [ "${scan[j]}" != "$hit" ]; do j=$((j + 1)); done
+        [ "$j" -lt "${#scan[@]}" ] || break
+        if [ "${kind[j]}" = sh ]; then sh_hit[${idx[j]}]=1; else py_hit[${idx[j]}]=1; fi
+        j=$((j + 1))
+      done <<<"$matched"
+    fi
+  fi
+  for i in "${!sh_cand[@]}"; do [ -n "${sh_hit[i]-}" ] && files+=("${sh_cand[i]}"); done
+  for i in "${!py_cand[@]}"; do [ -n "${py_hit[i]-}" ] && py+=("${py_cand[i]}"); done
+fi
 [ ${#files[@]} -gt 0 ] || [ ${#py[@]} -gt 0 ] || exit 0
 start=${EPOCHREALTIME/[.,]/}
 n=0; bad=0
@@ -59,7 +94,11 @@ for u in "${py[@]}"; do
   done
 done
 for u in "${files[@]}"; do
-  for c in $(sed -n 's/^\(u_[A-Za-z0-9_]*\)() {.*/\1/p' "$u"); do
+  cs=()
+  while IFS= read -r l || [ -n "$l" ]; do
+    [[ $l =~ ^(u_[A-Za-z0-9_]*)\(\)\ \{ ]] && cs+=("${BASH_REMATCH[1]}")
+  done < "$u"
+  for c in "${cs[@]}"; do
     n=$((n + 1))
     out=$( (
       fail() { echo "$*"; exit 1; }

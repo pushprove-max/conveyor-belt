@@ -38,6 +38,14 @@ from .cardruns import Memo, epoch
 from .jsontype import ABSENT
 
 SPEND = ("seats", "build", "review", "fix", "rebase", "whole")
+SPEND_UNREAD = ("grown", "fit")
+SPEND_USAGE = ("warm", *SPEND_UNREAD)
+SPEND_JUDGE = "judge"
+
+
+def daysteps():
+    """The step names steps() (dayspent()) counts toward the daily limits."""
+    return frozenset((*SPEND, *SPEND_USAGE, *SPEND_UNREAD, SPEND_JUDGE))
 # A JSON number, as jq's tonumber reads the clock it is given.
 NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?")
 LITERAL = re.compile(r"(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([-+]?[0-9]+))?")
@@ -201,7 +209,7 @@ def steps(lines):
             x, judge = line, got(rec.judge)
             if rec.step == "review" and j is not None:
                 t = j
-        elif (rec.step in ("warm", "grown", "fit") and isinstance(got(rec.usage), dict)) or (rec.step in ("grown", "fit") and isinstance(got(rec.unread), str)):
+        elif (rec.step in SPEND_USAGE and isinstance(got(rec.usage), dict)) or (rec.step in SPEND_UNREAD and isinstance(got(rec.unread), str)):
             x, judge = line, None
         elif rec.step == "blocked" and isinstance(rec.spent, dict):
             x = {"time": t, **rec.spent}
@@ -210,7 +218,7 @@ def steps(lines):
             continue
         out.append(x)
         if isinstance(judge, dict) and "sec" in judge:
-            out.append({"step": "judge", "model": judge.get("model"), "usage": judge.get("usage"), "tokens": judge.get("tokens"), "time": t})
+            out.append({"step": SPEND_JUDGE, "model": judge.get("model"), "usage": judge.get("usage"), "tokens": judge.get("tokens"), "time": t})
     return out
 
 

@@ -29,7 +29,7 @@ record's own:
     two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too at the same step when it reads,
     with health's reason; when it does not read, only one no new live output can clear (recheck(); for a record read before the last, and then the last, again, and woken at once: restuck())
   a card that has waited on other cards, the one it waits on now alive, for more than the pack's tunables.waitLimitMin minutes in all (health's
-    longWait): "<card> has waited N minutes on <cards>", the kind waiting, its key waiting:<card>, once a card
+    longWait): "<card> has waited N minutes on <cards>", the kind waiting, its key longwait:<card>, once a card (kept while open on the belt; rechecked in a group by restuck())
   a card that has waited for main to change, or on another card, for the pack's foreman.waitWake minutes (default 10), a card waited on only once it has had no new action for those minutes, is blocked or is off the belt: it names the card, what it waits on and that card's step and last action (for main, each main-red fix card
     open or blocked); once per wait, and "still waiting" after each further waitWake minutes of it
   the record unreachable: no snapshot on three polls in a row and for 2 minutes, and none from one more read with a
@@ -307,17 +307,17 @@ class Poll:
         with any wake: a live waiter can relay this wake and stop the watcher before the poll ends, and their key would
         then stay unreported with no new problem left to send them with. For the same stop, each record failed so far
         is timed now (downend()). late (a wake put once the last record was read: records()' wake of the last record,
-        restuck()'s, each of which takes the place of run()'s own wake when no other row is new): the lines of
-        reminders() go in it too, kept in lates, so a later wake of the poll leaves them out. reidle()'s idle wake is
-        not late: idle_fresh.py takes an idle line out of a wake whose project is busy again, and a reminder left with
-        it would wake under a heading with no project."""
+        restuck()'s and reidle()'s, each of which takes the place of run()'s own wake when no other row is new): the
+        lines of reminders() go in it too, kept in lates, so a later wake of the poll leaves them out, unless the wake
+        holds idle rows alone (idle_fresh.py takes an idle line out of a wake whose project is busy again, and a
+        reminder left with an idle-only wake would wake under a heading with no project)."""
         if ended():
             return 2
         self.downend()
         s = common_wake.lines_of(R.SEEN)
         held = [_landed(x) for x in self.cur if f(x, 2) == "held landing" and f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
         rows = [x for x in rows + heldtext(held) if x != ""]
-        lt = self.reminders(rows) if late else []
+        lt = self.reminders(rows) if late and any(not idle.iskey(f(x, 1)) for x in rows) else []
         with defer_stop():
             if not common.pending_put(wake(rows) + "".join(x + "\n" for x in lt)):
                 return 1
@@ -345,7 +345,7 @@ class Poll:
         sent at the poll's end, after the other records were read again, was stale. Not idle when read again, or not
         read, the row leaves cur; so does a row whose text the snapshot read again does not give (idle.idleline()): a
         pause, a resume or a new count of released cards that wait on the pause since, or a new set of released-but-held
-        parts (relheld.names()). Read and not idle, its idle marker
+        parts (relheld.names_snap(), using its fresh snapshot when one was built). Read and not idle, its idle marker
         (conveyor-idle-<repo>.txt, R.idlefile()) goes too, so a wake needs two idle polls in a row again (bug: the next
         poll that read it idle woke at once); else the marker stays. Returns as putnow()."""
         for repo, main in R.RECS:
@@ -354,8 +354,11 @@ class Poll:
             if not row:
                 continue
             rc, snap = R.ask(repo, main, "snapshot")
-            if rc == 0 and idle.idleline(snap, relheld.names(repo) if idle.hasrow(snap) else ()) == f(row[0], 4):
-                r = self.putnow(row)
+            rel, newer = relheld.names_snap(repo) if rc == 0 and idle.hasrow(snap) else ((), None)
+            if newer is not None:
+                snap = newer
+            if rc == 0 and idle.idleline(snap, rel) == f(row[0], 4):
+                r = self.putnow(row, late=True)
                 if r:
                     return r
             else:
@@ -466,10 +469,14 @@ class Poll:
         if new and ended():
             return 2
         late = self.reminders(new) if new else []
+        # Keep reported newheld: keys of projects temporarily removed from the group so rejoining does not re-wake them.
+        repos = {r for r, _ in R.RECS}
+        kept = [x for x in R.seen_list() if "/" in x and x.split("/", 1)[0] not in repos and x.split("/", 1)[1].startswith("newheld:")]
+        seen_out = list(dict.fromkeys([f"{f(x, 0)}/{f(x, 1)}" for x in self.cur if f(x, 1) != ""] + kept))
         with defer_stop():
             if new and not common.pending_put(wake(new) + "".join(x + "\n" for x in late)):
                 return 1
-            if not write(R.SEEN, "".join(f"{f(x, 0)}/{f(x, 1)}\n" for x in self.cur if f(x, 1) != "")):
+            if not write(R.SEEN, "".join(x + "\n" for x in seen_out)):
                 return 1
         if not (write(R.HELDF, "".join(x + "\n" for x in self.hnew)) if self.hnew else (rm(R.HELDF) or True)):
             return 1
@@ -581,19 +588,28 @@ def status_snap(repo, main, errf):
     return rec, 0, now
 
 
+def status_relheld(repo):
+    """One line "<repo> released but held: <part>, ..." of the parts the Stop hook refuses a reply for
+    (relheld.lines(): a card id, or #<n> for a part filed as GitHub issue n; none with no such part)."""
+    rel = [c or f"#{n}" for _, _, c, n in relheld.lines([repo])]
+    if rel:
+        print(f"{repo} released but held: {', '.join(rel)}")
+
+
 def status_one(repo, main, errf):
     """One record's lines of the status (status() says what they are), each age from the clock of its snapshot's read."""
     rec, kept, now = status_snap(repo, main, errf)
-    if rec is None:
-        return
     sys.stdout.flush()
+    if rec is None:
+        status_relheld(repo)
+        return
 
     # Each note its health read said, printed as said: a status the ask's limit stops mid-read (over ssh) has printed
     # it already, and no later read says it.
     def say(line):
         if common_wake.HEARD in line:
             print(f"{repo}: {line}", flush=True)
-    rec = common_wake.recheck(repo, main, rec, say)
+    rec = common_wake.recheck(repo, main, rec, say, nowblocked=True)
     eng, rec = engine(repo, rec)
     status_belt(repo, rec, now, kept)
     if eng:
@@ -633,9 +649,7 @@ def status_lanes(repo, rec, now):
     for v in vs:
         for x in live.lanebusy(repo, v):
             print(x)
-    rel = [c or f"#{n}" for _, _, c, n in relheld.lines([repo])]
-    if rel:
-        print(f"{repo} released but held: {', '.join(rel)}")
+    status_relheld(repo)
     for v in vs:
         for x in live.heldcards(repo, v, now):
             print(x)
@@ -659,8 +673,9 @@ def status_needs(repo, rec, now):
 
 
 def status(want):
-    """--status [<project>] (`conveyor.sh foreman status`): each record's state now as short plain text, read from one
-    snapshot, with no wake put and nothing marked reported: the belt (its count, "as of <snapshotAt>, the belt has
+    """--status [<project>] (`conveyor.sh foreman status`): each record's state now as short plain text, read from its
+    snapshot (with `health` when `recheck()` needs it, and `relheld.lines()` reading state files plus `health` and
+    `snapshot --fresh` when a released-but-held candidate is found), with no wake put and nothing marked reported: the belt (its count, "as of <snapshotAt>, the belt has
     changed since" when the card records changed after the snapshot was made, or, while the loop runs then, the count
     now (loop.json's cards and the landed cards not yet pushed, recordsNow), with "the snapshot, as of <snapshotAt>, is
     behind the card records" only once the snapshot is older than old_after() (status_belt()), and while the loop runs
@@ -695,8 +710,8 @@ def status(want):
     then "<repo> released but held: <card id>, #<n>, ..." while a split part is held after its issue's release
     (relheld.lines()), then the held cards with no GitHub issue, a line a card, "<repo> held cards: <card> (<kind>, held <n> d[, its file
     changed on main <date>])" (live.heldcards()), then each card unreported() names, "not yet reported: blocked #N (card <id>)" (or a card's name and id,
-    who). A record that gives no snapshot is one line, "<repo>: no snapshot (<why>)", the why never empty and one line
-    (the last the engine said: of a stack trace, its error); when one read before (keepsnap), "<repo>: the last
+    who). A record that gives no snapshot is "<repo>: no snapshot (<why>)", the why never empty and one line
+    (the last the engine said: of a stack trace, its error), followed by its released-but-held line when it has one; when one read before (keepsnap), "<repo>: the last
     snapshot, made <age> ago (a new one failed: <why>):" in its place, and that snapshot's lines as above. <project>
     names one record of mine; with none, every one of them. Next comes "delivery: <JSON>" with monitoring,
     delivery, pendingCount and pendingSummary. Then the watcher's last poll, from the poll log:

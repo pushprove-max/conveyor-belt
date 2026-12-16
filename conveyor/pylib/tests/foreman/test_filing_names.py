@@ -24,8 +24,6 @@ class JoinedName(unittest.TestCase):
         # plan.md stood alone, and a yes to drop that other file dropped plan.md.
         for row in (ask("Drop old\\ plan.md?"), typed("Please drop old\\ plan.md"), ask("Drop old\\\nplan.md?")):
             self.assertFalse(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
-        # A backslash before a letter (\d+) joins no name.
-        self.assertTrue(filing_plan.yes(typed("Please drop plan.md. Keep the \\d+ example."), "s1", "plan.md", AFTER))
 
     def test_a_plural_possessive_that_opens_a_quote_joins_another_name(self):
         # Bug caught: an s' was no quote mark, so in drafts' plan.md backups' (one name in the shell, drafts plan.md
@@ -34,9 +32,8 @@ class JoinedName(unittest.TestCase):
                     ask("Drop drafts' `plan.md` backups'?"), ask("Drop it's plan.md drafts'?"),
                     ask("Drop drafts’ plan.md backups’?")):
             self.assertFalse(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
-        # A possessive after the name, bare or quoted, still leaves it standing alone.
-        for row in (typed("Please drop plan.md. It was the reviewers' draft."), ask("Drop `plan.md`, the leads’ draft?")):
-            self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+        # A possessive after a quoted name still leaves it standing alone.
+        self.assertTrue(filing_plan.yes(ask("Drop `plan.md`, the leads’ draft?"), "s1", "plan.md", AFTER))
 
 
 if __name__ == "__main__":

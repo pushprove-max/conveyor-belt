@@ -109,8 +109,10 @@
     if (!d || typeof d !== 'object') return d;
     const o = {};
     Object.keys(d).forEach((k) => { o[k] = k === 'byRepo' ? d[k] : byProject(d[k], repo, sort); });
-    const own = repo && d.byRepo && typeof d.byRepo === 'object' && Object.prototype.hasOwnProperty.call(d.byRepo, repo) ? d.byRepo[repo] : null;
-    return own && typeof own === 'object' ? Object.assign(o, own) : o;
+    const hs = repo ? healsSummary(d) : null;
+    if (hs) o.healsSummary = { active: healsSummaryCount(d, repo), byRepo: hs.byRepo };
+    const forRepo = repo && d.byRepo && typeof d.byRepo === 'object' && Object.prototype.hasOwnProperty.call(d.byRepo, repo) ? d.byRepo[repo] : null;
+    return forRepo && typeof forRepo === 'object' ? Object.assign(o, forRepo) : o;
   }
   // ---- the history: the older entries of the lists the snapshot cuts to its newest (conveyor/README.md, The snapshot) ----
   // A panel with older(live, history) is drawn from its live part with the older entries laid in from the history:
@@ -267,7 +269,7 @@
   // ---- what the live feed's snapshot leaves out: another project's parts and the Self-heals list (GET part) ----
   // The snapshot holds the parts of one project alone, the one the feed asked for (feedRepo(), below; the
   // project the Board steers when it asked for none, or for one the server does not hold): the Board's, the Rules', the Tests' and the
-  // Benchmarks' others are empty, and the declined part has no heals. Data.js holds them all (app.last.cut is false).
+  // Benchmarks' others are empty, and the declined part omits heals in favor of healsSummary. Data.js holds them all (app.last.cut is false).
   // Each tab, with the server's name of it and the parts it asks for. Rules asks for every project's (Presets and Set
   // up a project list each one); Self-heals for its list, which holds every project's entries. Plan (parts/plan-page.js)
   // asks for the Rules part of the steered project alone, and waits for it.
@@ -278,6 +280,25 @@
   // part, parts/rules-spine.js): their asks go out with t's own, and their answer draws those panels again (redrawParts).
   const readTabs = (t) => Object.keys(PART_TABS).filter((k) => k !== t && idsOf(t).some((id) => app.readsOf(id).includes(PART_TABS[k][1][0])));
   const own = (o, k) => Boolean(o) && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+  const nonNegInt = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+  // Compact active Self-heals counts attached to a cut declined snapshot (dashboard_server_base.py heals_summary):
+  // {active, byRepo: {repo: count}}. Null when absent or of another shape (an older server's cut snapshot).
+  function healsSummary(d) {
+    const s = isObj(d) ? d.healsSummary : null;
+    if (!isObj(s) || !nonNegInt(s.active) || !isObj(s.byRepo)) return null;
+    for (const v of Object.values(s.byRepo)) if (!nonNegInt(v)) return null;
+    return s;
+  }
+  // Active count from d's healsSummary for one project (repo) or the whole host (falsy repo); null with no valid summary.
+  function healsSummaryCount(d, repo) {
+    const s = healsSummary(d);
+    if (!s) return null;
+    if (!repo) return s.active;
+    return own(s.byRepo, repo) ? s.byRepo[repo] : 0;
+  }
+  // Whether a cut declined snapshot with no heals list still needs a background heals fetch to paint the tab badge:
+  // true only for an older server whose cut snapshot carries no valid healsSummary.
+  const healsBadgeNeedsFetch = (d) => isObj(d) && !own(d, 'heals') && !healsSummary(d);
   const partData = (id) => { const p = app.last && app.last.panels[id]; return p && !p.error && p.data && typeof p.data === 'object' ? p.data : null; };
   // Whether part data d holds project r: its own, one of its others, or no project of its list (nothing to ask for).
   const holds = (d, r) => !d || d.repo === r || !Array.isArray(d.repos) || !d.repos.includes(r) || own(d.others, r);
@@ -297,11 +318,13 @@
   // data it was asked for and does not hold it yet; then the panels are drawn again.
   function askParts() {
     if (!/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return;
-    // Every page counts every tab from the same data (the Board on each tab, and a page with the head alone): Self-heals
-    // counts its list, which the snapshot leaves out, so each page asks for it whatever tab is in view. The other tabs
-    // count the project in view, which the snapshot holds. A page that shows a panel on every tab (index.html's Action Dock)
-    // names its tab in app.alsoAsks: its parts are asked for whatever tab is in view.
-    Array.from(new Set([app.tab, ...readTabs(app.tab), ...(Array.isArray(app.alsoAsks) ? app.alsoAsks : []), 'selfheals'])).flatMap(partsNeeded).forEach(([tab, repo]) => askOne(tab, repo));
+    // Every page counts every tab from the same data (the Board on each tab, and a page with the head alone): a cut
+    // snapshot carries declined.healsSummary so non-Self-heals tabs paint the badge without fetching heals; older
+    // servers without healsSummary still fall back to fetching selfheals in the background. A page that shows a panel
+    // on every tab (index.html's Action Dock) names its tab in app.alsoAsks: its parts are asked for whatever tab is in view.
+    const tabs = [app.tab, ...readTabs(app.tab), ...(Array.isArray(app.alsoAsks) ? app.alsoAsks : [])];
+    if (healsBadgeNeedsFetch(partData('declined'))) tabs.push('selfheals');
+    Array.from(new Set(tabs)).flatMap(partsNeeded).forEach(([tab, repo]) => askOne(tab, repo));
     projectWanted.forEach((repo) => askProject(repo));
   }
   // One ask: the server's tab's parts of project repo, once for each snapshot.
@@ -624,9 +647,10 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
+    window.DASH_APP.healsSummaryCount = healsSummaryCount;
     return { params, setParams, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, patched, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
-      restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
+      restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, byProject, healsSummary, healsSummaryCount, healsBadgeNeedsFetch, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
       setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, lacks, feedAsk, refollow,
       askRules(repo, retry) {
         const why = partFailed.get(`rules ${repo}`);

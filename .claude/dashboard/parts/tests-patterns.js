@@ -621,6 +621,6 @@
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psShut: new Set(), psFold: new Set() });
-    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, noneText, toFile };
+    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf };
   });
 })();

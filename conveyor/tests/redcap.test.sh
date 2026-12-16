@@ -350,3 +350,88 @@ t_readingfreshwait() {
   [ "$(cat "$STUB/waitsec" 2>/dev/null)" = 100 ] \
     || fail "at load factor 3 reading fresh gave the limit lock a wait limit of $(tr '\n' ' ' < "$STUB/waitsec" 2>/dev/null) s, not 100 s"
 }
+
+# Bug it catches (E1): TAREDTITLE used `| strings`, which yielded empty instead of false for a null file (or null
+# title), so testcardact's mark dropped pre-upgrade held cards with no file (such as review follow-ups) from cards.json
+# on `control hold` or `control release`.
+t_redholdnullfile() {
+  setup '[]'
+  local id1=c20260101T000001-main-0 id2=c20260101T000002-main-0 id3=c20260101T000003-main-0
+  mkdir -p "$ST/testactions"
+  jq -cn --arg a "$id1" --arg b "$id2" --arg c "$id3" '{cards: [
+    {id: $a, file: null, title: "Fix the long line", held: true, card: null},
+    {id: $b, file: null, title: "Fix a.test on main", held: true, card: null},
+    {id: $c, file: "a.test", title: null, held: true, card: null}
+  ]}' > "$ST/testactions/cards.json" || fail "fixture cards.json write failed"
+  loop control hold "$id1" > /dev/null || fail "control hold $id1 failed"
+  jq -e --arg a "$id1" '.cards | any(.id == $a and .foreman == false and .held == true)' "$ST/testactions/cards.json" > /dev/null \
+    || fail "control hold dropped or mis-marked pre-upgrade held card with null file: $(cat "$ST/testactions/cards.json")"
+  loop control release "$id1" "$id2" "$id3" > /dev/null || fail "control release failed"
+  jq -e --arg a "$id1" --arg b "$id2" --arg c "$id3" '
+    (.cards | length) == 3
+    and (.cards | all(.foreman == false and (has("held") | not)))
+    and (.cards | map(.id) == [$a, $b, $c])
+  ' "$ST/testactions/cards.json" > /dev/null \
+    || fail "control release dropped or mis-marked pre-upgrade held cards with null file/title: $(cat "$ST/testactions/cards.json")"
+}
+
+# Bug it catches (review E1): capred() checked only MAINRED's .reds[].card, so a Foreman Tests page card filed to
+# repair main (redtacard(), picked beyond the cap by redtests() while cards in mainWait fill the cap) waited for room
+# under the cap in caphold() and capask(), deadlocking against the mainWait cards. Here main is red on two entries
+# (a.test whose fix card landed, and b.test whose fix card is open) and c9 holds the one cap slot: a non-repair Tests
+# page card for b.test is still held, while a Foreman repair card for b.test skips both caphold() and capask() and lands.
+t_redcapta() {
+  ckpt ready_to_land
+  # shellcheck disable=SC2016 # expanded by the stub check, which runs with the case's STUB
+  printf '%s\n' 'echo check >> "$STUB/ran"' > "$STUB/check" && chmod +x "$STUB/check" || fail "the stub check could not be written"
+  tune --arg k "$STUB/check" '.checks = [$k]'
+  echo other > "$R/o.txt" && git -C "$R" add o.txt && git -C "$R" commit -qm "main moves on another file" || fail "main could not move"
+  local now; now=$(date -u +%FT%TZ)
+  jq -cn --arg t "$now" --arg r "${R##*/}" '{card: "c_done", issue: 0, step: "landed", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: $r}' >> "$ST/cards.jsonl"
+  jq -cn --arg t "$now" --arg r "${R##*/}" '{card: "c_open", issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: $r}' >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 3; me=$BASHPID
+    jq -c ".pid = $me" "$FXWT.claim" > "$FXWT.claim.new" && mv -f "$FXWT.claim.new" "$FXWT.claim" && tested "$FXWT" || exit 3
+    s=$(git rev-parse HEAD); mkdir -p "${TACARDS%/*}"
+    jq -cn --arg s "$s" "{reds:[{sha:\$s,cases:[{case:\"a.test: t1\"}],card:\"c_done\"},{sha:\$s,cases:[{case:\"b.test: t2\"}],card:\"c_open\"}]}" > "$MAINRED"
+    LOOPCARD=1 LIVE=0.1 TURNCHECKSEC=1 br="" m=$(jq -r .msg "$FXWT.ready") ats="$me c7"$'"'"'\n'"'"'"$me c9"
+    holdseen=""; wakeloop() { capfree "$ats" 1; [ -z "${ch_chk:-}" ] || [ ! -e "$FXWT.capheld" ] || { holdseen=yes; rm -f "$FXWT.capheld"; }; }
+    # Non-repair Tests page card (Speed up): still held by caphold() and capask() while c9 holds the cap.
+    jq -cn "{cards:[{file:\"b.test\",title:\"Speed up b.test\",card:\"c7\",foreman:true}]}" > "$TACARDS"
+    ch_chk=1; caphold c7 0 "$FXWT" land; ch_chk=""; echo "opt-hold: ${holdseen:-no}"
+    printf "land\n" > "$FXWT.nocap"; landturn "$me" c7 0 "$FXWT" "$m" "{}"; echo "opt-turn: $? ran=$(cat "$STUB/ran" 2> /dev/null) t=$t"
+    # Foreman Tests page repair card for b.test: skips both caphold() and capask(), runs check and lands.
+    jq -cn "{cards:[{file:\"b.test\",title:\"Fix b.test on main\",card:\"c7\",foreman:true}]}" > "$TACARDS"
+    holdseen=""; ch_chk=1; caphold c7 0 "$FXWT" land; ch_chk=""; echo "rep-hold: ${holdseen:-no} capheld=$([ -e "$FXWT.capheld" ] && echo yes || echo no)"
+    echo more > p.txt && git add p.txt && git commit -qm "main moves again" || exit 3
+    printf "land\n" > "$FXWT.nocap"; landturn "$me" c7 0 "$FXWT" "$m" "{}"; echo "rep-turn: $? ran=$(cat "$STUB/ran" 2> /dev/null)"'
+  grep -qx 'opt-hold: yes' "$T/$CASE/run.out" \
+    && grep -qx 'opt-turn: 1 ran= t=main moved since its checks and tests ran; nothing was landed' "$T/$CASE/run.out" \
+    || fail "non-repair Tests page card c7 skipped the cap wait while c9 held the slot: $(cat "$T/$CASE/run.out")"
+  grep -qx 'rep-hold: no capheld=no' "$T/$CASE/run.out" \
+    || fail "Foreman Tests page repair card c7 was held by caphold() while c9 held the slot: $(cat "$T/$CASE/run.out")"
+  grep -qx 'rep-turn: 0 ran=check' "$T/$CASE/run.out" \
+    || fail "Foreman Tests page repair card c7 did not skip capask() and land: $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h030d77a10099. Bug it catches: when an active card waits for a queued dependency (urgent) and a
+# main-red or push fix card is also queued, turnpick() tried ONLY=$urgent first and pick() skips redpick() when ONLY is
+# set, so #9 started ahead of the push fix card both at the cap and below it.
+t_redbeforeurgent() {
+  setup "[$(issue 9 2026-01-01)]"
+  local sha=3333333333333333333333333333333333333333 sha2=4444444444444444444444444444444444444444
+  # #9 is a retried dependency that an active card waits on (urgent), so ONLY=$urgent pick retried qualifies for #9.
+  jq -cn '{card: "c20260101T000000-r-9", issue: 9, step: "blocked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "r"}' > "$ST/retried.jsonl"
+  jq -cn --arg s "$sha" --arg s2 "$sha2" '{reds: [{sha: $s, push: {check: "checks.sh", last: "failed"}, cases: [], card: null},
+    {sha: $s2, push: {check: "checks.sh", last: "failed"}, cases: [], card: null}]}' > "$ST/mainred.json"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: $1 $2"; }
+    declare -A mine=() took=() ranon=()
+    asking=1 urgent="[9]" red="'"$sha"'" redtc="" building=1 cap=1 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    turnpick; wait
+    asking=1 urgent="[9]" red="'"$sha2"'" redtc="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    turnpick; wait'
+  [ "$(st 'select(.step == "picked") | {issue, mainRed, beyond}' | jq -cs .)" \
+    = "[{\"issue\":0,\"mainRed\":\"$sha\",\"beyond\":\"main is red\"},{\"issue\":0,\"mainRed\":\"$sha2\",\"beyond\":null}]" ] \
+    || fail "with urgent=[9] and push fix cards queued, turnpick() did not pick the push fix card first at cap and below cap: $(st 'select(.step == "picked")' | jq -cs .) $(cat "$T/$CASE/run.out")"
+}

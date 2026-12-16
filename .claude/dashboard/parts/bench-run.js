@@ -85,8 +85,10 @@
       K.stat(String(notRun), 'Not run', notRun ? K.add(h('span', 'fact-row'), [...(causes.length ? causes : [K.NOT_KEPT]).map((c) => K.chip(c, 'warn')), h('span', 'bench-muted', 'tried again next run')]) : ''));
   }
   const CELL = { yes: ['bench-g-ok', ''], no: ['bench-g-bad', ''], nr: ['bench-g-nr', 'not run'] };
-  function cellOf(c, r) {
-    const k = K.said(c), d = h('div', 'bench-gc');
+  const keyed = (el, key) => { el.dataset.key = key; return el; };
+  function cellOf(c, r, taskId, arm) {
+    const k = K.said(c), d = h('div', 'bench-gc'), rid = r && typeof r.id === 'string' ? r.id : '';
+    d.dataset.task = taskId; d.dataset.arm = arm; d.dataset.key = `cell:${rid}|${taskId}|${arm}`;
     if (CELL[k]) { d.classList.add(CELL[k][0]); d.textContent = CELL[k][1]; d.title = k === 'nr' ? String(c.result) : k === 'yes' ? 'Resolved' : 'Unresolved'; return d; }
     if (c && c.state === 'active') {
       const a = K.obj(r.active), s = a && Date.parse(a.start), m = Number.isFinite(s) ? Math.round((K.B.ctx.now() - s) / 60000) : null;
@@ -96,12 +98,13 @@
     return d;
   }
   function cellGrid(data, cols) {
-    const g = h('div', 'bench-cellgrid'), r = data.run;
+    const g = h('div', 'bench-cellgrid'), r = data.run, rid = r && typeof r.id === 'string' ? r.id : '';
+    g.dataset.key = `cellgrid:${rid}`;
     g.style.gridTemplateColumns = `minmax(10rem, 16rem) repeat(${cols.length}, minmax(4rem, 1fr))`;
-    g.append(h('div', 'bench-gh'), ...cols.map((c) => K.add(h('div', 'bench-gh'), [K.dot(c.s), K.colName(c)])));
+    g.append(keyed(h('div', 'bench-gh'), `gh:${rid}|`), ...cols.map((c) => keyed(K.add(h('div', 'bench-gh'), [K.dot(c.s), K.colName(c)]), `gh:${rid}|${c.arm}`)));
     K.list(data.tasks).filter(K.obj).forEach((t) => {
-      g.append(h('div', 'bench-gt mono', t.id));
-      cols.forEach((c) => { const x = cellOf(K.list(t.cells).find((y) => K.obj(y) && y.arm === c.arm), r); x.dataset.task = t.id; x.dataset.arm = c.arm; g.append(x); });
+      g.append(keyed(h('div', 'bench-gt mono', t.id), `gt:${rid}|${t.id}`));
+      cols.forEach((c) => g.append(cellOf(K.list(t.cells).find((y) => K.obj(y) && y.arm === c.arm), r, t.id, c.arm)));
     });
     return g;
   }
@@ -399,28 +402,49 @@
     items.forEach(([c, l]) => d.append(K.add(h('span'), [h('i', `bench-sq ${c}`.trim()), l])));
     return d;
   }
+  // The run ID(s) that produced a task map square's reading, for its stable DOM key (run, task, arm).
+  const armRunId = (a, id) => { const r = a && ((a.from && a.from.get(id)) || a.run); return r && typeof r.id === 'string' ? r.id : ''; };
+  function squareRun(id, arms, one, by, ran) {
+    if (!ran) return '';
+    if (by !== 'all') return armRunId(one, id);
+    return Array.from(new Set(arms.map((a) => armRunId(a, id)).filter(Boolean))).sort().join(',');
+  }
   // A task's square: by how many of the arms that graded it resolve it, or by one arm's result; not run yet when none graded it.
+  // Clicks and keyboard actions are delegated on the Task map card (bindMap) rather than attached to each square.
   function square(id, st, by) {
     const arms = st.arms.filter((a) => K.graded(a.cells.get(id))), k = arms.filter((a) => K.said(a.cells.get(id)) === 'yes').length, one = st.arms.find((a) => a.arm === by);
     const ran = by === 'all' ? arms.length > 0 : one && K.graded(one.cells.get(id));
-    if (!ran) { const s = h('span', 'bench-sq'); s.title = `${id}: not run yet`; s.dataset.t = id; return s; }
+    const key = `sq:${squareRun(id, arms, one, by, ran)}|${id}|${by}`;
+    if (!ran) { const s = keyed(h('span', 'bench-sq'), key); s.title = `${id}: not run yet`; s.dataset.t = id; return s; }
     const ok = by === 'all' ? k === arms.length : K.said(one.cells.get(id)) === 'yes', none = by === 'all' ? k === 0 : !ok;
-    const b = h('button', `bench-sq ${ok ? 'bench-sq-all' : none ? 'bench-sq-none' : 'bench-sq-some'}`);
+    const b = keyed(h('button', `bench-sq ${ok ? 'bench-sq-all' : none ? 'bench-sq-none' : 'bench-sq-some'}`), key);
     if (!ok && !none) b.style.background = `color-mix(in srgb, var(--ok) ${Math.round(k / arms.length * 100)}%, var(--warn))`;
     b.type = 'button'; b.dataset.t = id; b.dataset.act = `sq-${id}`;
     b.title = `${id}${st.titles.get(id) ? `: ${st.titles.get(id)}` : ''}. ${k} of ${arms.length} arms resolve it. Click to open.`;
     b.setAttribute('aria-label', b.title);
-    b.addEventListener('click', () => K.openTask(id));
     return b;
+  }
+  function bindMap(card) {
+    const hit = (e) => {
+      const b = e.target && typeof e.target.closest === 'function' ? e.target.closest('button.bench-sq[data-t]') : null;
+      return b && !b.disabled && e.currentTarget.contains(b) ? b : null;
+    };
+    card.addEventListener('click', (e) => { const b = hit(e); if (b) K.openTask(b.dataset.t); });
+    card.addEventListener('keydown', (e) => {
+      const b = hit(e);
+      if (!b || e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); K.openTask(b.dataset.t); }
+    });
+    return card;
   }
   function groups(ids, st, by) {
     const by2 = new Map();
     ids.forEach((id) => { const r = repoOf(id); if (!by2.has(r)) by2.set(r, []); by2.get(r).push(id); });
     return Array.from(by2.entries()).sort((a, b) => b[1].length - a[1].length).map(([r, ts]) => {
-      const g = h('div', 'bench-repo'), head = h('div', 'bench-small'), ran = ts.filter((id) => st.arms.some((a) => K.graded(a.cells.get(id)))).length;
+      const g = keyed(h('div', 'bench-repo'), `repo:${r}`), head = h('div', 'bench-small'), ran = ts.filter((id) => st.arms.some((a) => K.graded(a.cells.get(id)))).length;
       g.dataset.repo = r;
       head.append(h('b', null, r), ' ', K.add(h('span', 'fact-row bench-repo-n'), [K.B.ctx.text.count(ts.length, ts.length === 1 ? 'task' : 'tasks'), K.B.ctx.text.count(ran, 'run')]));
-      g.append(head, K.add(h('div', 'bench-tmap'), ts.map((id) => square(id, st, by))));
+      g.append(head, keyed(K.add(h('div', 'bench-tmap'), ts.map((id) => square(id, st, by))), `tmap:${r}`));
       return g;
     });
   }
@@ -443,7 +467,7 @@
     // With no pinned order (its task list is not on the build machine) the map has the tasks of the runs alone.
     const said = order.length ? `All ${size} tasks of SWE-bench Verified, by repository` : `The ${ids.length} tasks of the runs, by repository`;
     const head = K.add(h('div', 'bench-row bench-space'), [h('h3', 'bench-h', said),K.add(h('span', 'bench-row bench-small'), [h('span', 'bench-muted', 'Colour by'), sel])]);
-    const card = K.add(h('section', 'bench-box'), [head, mapLegend(K.B.by), ...groups(ids, st, K.B.by)]);
+    const card = bindMap(keyed(K.add(h('section', 'bench-box'), [head, mapLegend(K.B.by), ...groups(ids, st, K.B.by)]), 'box:task-map'));
     return [top, K.verdict('warn', 'Coverage', `${ran.length} of ${size} tasks have results. ${none.length} of them no arm resolves.`, w), card];
   }
   window.DASH_APP.part('bench-run', function (shared) {

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: the first half of the
 # page server's request handler, which Handler (dashboard_server_handler.py) takes from Pages.
+import stat
 
 
 def notes_lock(path):
@@ -34,14 +35,26 @@ READS = {}  # a read's key, and its last good reply: (its monotonic time, its ta
 READ_HOLDS = {}  # a read's key, and [the lock its one run at a time holds, the asks and runs that use it now]; and a
 # plugin note's ('note', its file, its line), held by its File or Dismiss (plugin_note())
 READ_GEN = [0]  # drop_reads() counts it up: a run that started before a drop keeps nothing
+READ_KEY_GEN = {}  # drop_reads(key) counts key up: invalidates only in-flight runs of that key
 READS_LOCK = globals()['threading'].Lock()
 
 
-def drop_reads():
-    """Drops each kept reply (kept_read()): a POST /control or /machine action may have changed what they read."""
+def read_gen(key):
+    """The generation of key under READS_LOCK: changes on any drop_reads() or drop_reads(key)."""
+    return (READ_GEN[0], READ_KEY_GEN.get(key, 0))
+
+
+def drop_reads(key=None):
+    """Drops each kept reply (kept_read()), or only key's when key is given: a POST /control or /machine action
+    drops all; Check again drops only its own tuning target so unrelated reads stay cached."""
     with READS_LOCK:
-        READS.clear()
-        READ_GEN[0] += 1
+        if key is None:
+            READS.clear()
+            READ_KEY_GEN.clear()
+            READ_GEN[0] += 1
+        else:
+            READS.pop(key, None)
+            READ_KEY_GEN[key] = READ_KEY_GEN.get(key, 0) + 1
 
 
 def keep_read(key, tag, gen, got, keep, keeps=None):
@@ -52,7 +65,7 @@ def keep_read(key, tag, gen, got, keep, keeps=None):
     with READS_LOCK:
         for k in [k for k, v in READS.items() if v[3] <= now]:
             del READS[k]
-        if got[0] == 200 and READ_GEN[0] == gen and (keeps is None or keeps(got[1])):
+        if got[0] == 200 and read_gen(key) == gen and (keeps is None or keeps(got[1])):
             READS[key] = (now, tag, got, now + max(keep))
     return got
 
@@ -82,7 +95,7 @@ def kept_read(key, tag, keep, fetch, keeps=None):
     clock, threading = globals()['time'].monotonic, globals()['threading']
     fresh, stale = keep
     with READS_LOCK:
-        kept, gen = READS.get(key), READ_GEN[0]
+        kept, gen = READS.get(key), read_gen(key)
     age = clock() - kept[0] if kept and kept[1] == tag else None
     if age is not None and age < fresh:
         return kept[2]
@@ -102,7 +115,7 @@ def kept_read(key, tag, keep, fetch, keeps=None):
             return kept[2]
         with hold[0]:
             with READS_LOCK:
-                kept, gen = READS.get(key), READ_GEN[0]
+                kept, gen = READS.get(key), read_gen(key)
             if kept and kept[1] == tag and clock() - kept[0] < fresh:
                 return kept[2]
             return keep_read(key, tag, gen, fetch(), keep, keeps)
@@ -112,10 +125,13 @@ def kept_read(key, tag, keep, fetch, keeps=None):
 
 def bench_tag():
     """The state of the live feed's bench part (data.js's: the run in progress, its guard and the runs file's key,
-    runsKey), which GET /bench's kept copy is of: its text as the feed last read it (Feed.wait()'s read); None when the
-    feed has read none, and then no copy is kept or given."""
+    runsKey), which GET /bench's kept copy is of: its text as the feed reads it now (Feed.look(), Feed.wait()'s read);
+    None when the feed has read none, and then no copy is kept or given."""
     feed = globals()['FEED'][0]
-    read = feed.wait(None, 0)[4] if feed is not None else None
+    if feed is None:
+        return None
+    feed.look()
+    read = feed.wait(None, 0)[4]
     return read.get('bench') if isinstance(read, dict) else None
 
 
@@ -171,8 +187,19 @@ class Pages:
     def log_message(self, *args):  # request lines would flood dashboard.log
         pass
 
+    def send_response(self, code, message=None):
+        self._cache_control = False
+        super().send_response(code, message)
+
+    def send_header(self, keyword, value):
+        if keyword.lower() == 'cache-control':
+            self._cache_control = True
+        super().send_header(keyword, value)
+
     def end_headers(self):
-        self.send_header('Cache-Control', 'no-cache')
+        if not getattr(self, '_cache_control', False):
+            self.send_header('Cache-Control', 'no-cache')
+        self._cache_control = False
         self.send_header('Vary', 'Accept-Encoding')
         # A POST or PUT can be answered before its body is read (a refused write, /restart's body that is never read): the
         # rest of the body must not be read as the next request, so the connection ends with the reply.
@@ -183,50 +210,107 @@ class Pages:
             self.send_header('ETag', tag)
         super().end_headers()
 
-    def file_head(self):
+    def resolve_dir(self, path):
+        """A directory request: 301 to add a trailing slash, its index file as (path, st), or (None, directory listing)."""
+        g = globals()  # os and urllib: the server's, run in this namespace
+        os_, parse = g['os'], g['urllib'].parse
+        parts = parse.urlsplit(self.path)
+        if not parts.path.endswith(('/', '%2f', '%2F')):
+            self.send_response(301)
+            self.send_header('Location', parse.urlunsplit((parts[0], parts[1], parts[2] + '/', parts[3], parts[4])))
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return None, None
+        # The folder's index page, as SimpleHTTPRequestHandler picks it (`/` is the Board's index.html): its tag.
+        for index in getattr(self, 'index_pages', ('index.html', 'index.htm')):
+            cand = os_.path.join(path, index)
+            try:
+                cand_st = os_.stat(cand)
+            except OSError:
+                continue
+            if stat.S_ISREG(cand_st.st_mode):
+                return cand, cand_st
+        return None, self.list_directory(path)
+
+    def not_modified(self, st):
+        """Sends 304 and returns True when If-None-Match or If-Modified-Since matches the file's tag or mtime."""
+        g = globals()  # etag_matches, email and datetime: the server's, run in this namespace
+        if g['etag_matches'](self.headers.get('If-None-Match'), self.tag):
+            self.send_response(304)
+            self.end_headers()
+            return True
+        since = self.headers.get('If-Modified-Since')
+        if not since or 'If-None-Match' in self.headers:
+            return False
+        try:
+            at = g['email'].utils.parsedate_to_datetime(since)
+            if int(st.st_mtime) <= (at if at.tzinfo else at.replace(tzinfo=g['datetime'].timezone.utc)).timestamp():
+                self.send_response(304)
+                self.end_headers()
+                return True
+        except (TypeError, ValueError, IndexError, OverflowError):
+            pass  # a date that does not parse: the whole file, as SimpleHTTPRequestHandler does
+        return False
+
+    def send_static(self, path, st, zipped):
+        """Sends 200 and returns the body stream for a regular file, gzipped or plain, or 404 on open/read failure."""
+        g = globals()  # io, os, etag and gzipped: the server's, run in this namespace
+        if zipped:
+            try:
+                body = g['gzipped'](path, (st.st_mtime_ns, st.st_size, st.st_ino))  # the base part's
+            except OSError:
+                self.tag = None
+                self.send_error(404, 'File not found')
+                return None
+            self.send_response(200)
+            self.send_header('Content-Type', self.guess_type(path))
+            self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Last-Modified', self.date_time_string(st.st_mtime))
+            self.end_headers()
+            return g['io'].BytesIO(body)
+        try:
+            f = g['io'].BufferedReader(g['io'].FileIO(path, 'rb'))
+        except OSError:
+            self.tag = None
+            self.send_error(404, 'File not found')
+            return None
+        try:
+            fs = g['os'].fstat(f.fileno())
+            self.tag = g['etag'](fs, False)
+            self.send_response(200)
+            self.send_header('Content-Type', self.guess_type(path))
+            self.send_header('Content-Length', str(fs.st_size))
+            self.send_header('Last-Modified', self.date_time_string(fs.st_mtime))
+            self.end_headers()
+            return f
+        except BaseException:
+            f.close()
+            raise
+
+    def file_head(self, path=None, st=None):
         """A file of the served folder, as SimpleHTTPRequestHandler serves it, with its ETag; a request whose
         If-None-Match names it is a 304. A script, the stylesheet or a page goes gzip-compressed to a browser that
         accepts it (gzipped: its compressed copy, made when the file changed)."""
-        path = self.translate_path(self.path)
-        if os.path.isdir(path) and urllib.parse.urlsplit(self.path).path.endswith('/'):
-            # The folder's index page, as SimpleHTTPRequestHandler picks it (`/` is the Board's index.html): its tag.
-            path = next((p for p in (os.path.join(path, i) for i in ('index.html', 'index.htm')) if os.path.isfile(p)), path)
-        zipped = path.endswith(GZIP_TYPES) and accepts_gzip(self.headers.get('Accept-Encoding'))
-        try:
-            st = os.stat(path)
-        except OSError:
-            return super().send_head()  # gone, or unreadable: its 404 or 403
-        if not os.path.isfile(path):
-            return super().send_head()
-        self.tag = etag(st, zipped)
-        if etag_matches(self.headers.get('If-None-Match'), self.tag):
-            self.send_response(304)
-            self.end_headers()
+        g = globals()  # os and the base part's helpers, run in this namespace
+        if path is None:
+            path = self.translate_path(self.path)
+        if st is None:
+            try:
+                st = g['os'].stat(path)
+            except OSError:
+                self.send_error(404, 'File not found')
+                return None
+        if stat.S_ISDIR(st.st_mode):
+            path, st = self.resolve_dir(path)
+            if path is None:
+                return st
+        if path.endswith('/') or not stat.S_ISREG(st.st_mode):
+            self.send_error(404, 'File not found')
             return None
-        if not zipped:
-            return super().send_head()
-        try:
-            since = self.headers.get('If-Modified-Since')
-            if since and 'If-None-Match' not in self.headers:
-                try:
-                    at = email.utils.parsedate_to_datetime(since)
-                    if int(st.st_mtime) <= (at if at.tzinfo else at.replace(tzinfo=datetime.timezone.utc)).timestamp():
-                        self.send_response(304)
-                        self.end_headers()
-                        return None
-                except (TypeError, ValueError, IndexError, OverflowError):
-                    pass  # a date that does not parse: the whole file, as SimpleHTTPRequestHandler does
-            body = globals()['gzipped'](path, (st.st_mtime_ns, st.st_size, st.st_ino))  # the base part's
-        except OSError:
-            self.tag = None
-            return super().send_head()  # gone, or unreadable: its 404 or 403
-        self.send_response(200)
-        self.send_header('Content-Type', self.guess_type(path))
-        self.send_header('Content-Encoding', 'gzip')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Last-Modified', self.date_time_string(st.st_mtime))
-        self.end_headers()
-        return io.BytesIO(body)
+        zipped = path.endswith(g['GZIP_TYPES']) and g['accepts_gzip'](self.headers.get('Accept-Encoding'))
+        self.tag = g['etag'](st, zipped)
+        return None if self.not_modified(st) else self.send_static(path, st, zipped)
 
     def public(self):
         return (self.command, urllib.parse.urlsplit(self.path).path) in PUBLIC
@@ -314,10 +398,17 @@ class Pages:
             return None
         if path in ('/pulse', '/pulse/'):
             self.path = asked._replace(path='/pulse.html').geturl()
-        if path == '/open.json' and not globals()['os'].path.isfile(self.translate_path(self.path)):
-            # No Open at start set yet (set_open_at_start writes the file): the default, On, as board_open reads a
-            # missing file, so the page's read of it on each load is not a 404.
-            return self.own_text('/open.json', 'application/json', globals()['json'].dumps({'openAtStart': True}).encode())
+        if path == '/open.json':
+            target = self.translate_path(self.path)
+            try:
+                st = globals()['os'].stat(target)
+            except OSError:
+                st = None
+            if st is None or not stat.S_ISREG(st.st_mode):
+                # No Open at start set yet (set_open_at_start writes the file): the default, On, as board_open reads a
+                # missing file, so the page's read of it on each load is not a 404.
+                return self.own_text('/open.json', 'application/json', globals()['json'].dumps({'openAtStart': True}).encode())
+            return self.file_head(target, st)
         return self.send_error(404) if globals()['retired_page'](self) else self.file_head()  # the auth part's
 
     def own_text(self, name, ctype, body):

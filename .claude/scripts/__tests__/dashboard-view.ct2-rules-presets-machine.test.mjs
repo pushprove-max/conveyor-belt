@@ -58,3 +58,49 @@ test('Find a preset: a key typed clips the Presets panel alone', () => {
   find.dispatchEvent(new w.Event('input'));
   assert.deepEqual([...clipped], ['panel-rules-presets-body']);
 });
+
+// Self-heals entry h71d21e472ce6. Bug it catches: apSpend() (panels/machine.js) passed d.todayUsd instead of
+// d.todayExact to meterOver(), so with $450 exact and $1 estimated ($451 total), saving a new limit of $501 (pause
+// mark $450.90) kept the warning colour on .allp-meter though the engine counts the exact $450 alone.
+test('All projects daily limit: after Save, the bar colour uses todayExact rather than todayUsd', async () => {
+  const d = full();
+  d.panels.machine.data = { ...d.panels.machine.data, state: 'paused by all-projects daily limit',
+    dayUsd: 500, todayUsd: 451, todayEstimate: 1, todayExact: 450 };
+  const w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  const meter = () => panel(w, 'machine-all').querySelector('.allp-meter');
+  assert.equal(meter().classList.contains('over'), true, 'paused snapshot before Save must show warning colour');
+  const field = act(panel(w, 'machine-all'), 'allp-usd');
+  field.value = '501';
+  field.dispatchEvent(new w.Event('input'));
+  act(panel(w, 'machine-all'), 'allp-save').click();
+  await settle(); await settle(); await settle();
+  assert.equal(meter().classList.contains('over'), false, 'after Save to $501 (pause at $450.90), $450 exact must drop .over even with $1 estimated');
+});
+
+// Self-heals entries h0b7f07ff7ebe/haee81b155d0a, hc668b268dcf1.
+// Bug it catches: Presets kept a separate row-to-key map for Lanes and review rows (drift marks break if they drift
+// from rules-setup.js), and kept separate descriptions for cap, push and split instead of reading ROWCOPY.
+test('Presets shares ROWKEYS_EXTRA for drift marks and ROWCOPY for cap, push and split descriptions', async () => {
+  const d = full(), r = d.panels.rules.data;
+  r.control.lanes = [['issue'], ['test']];
+  r.control.laneLend = false;
+  r.control.rules = { ...r.control.rules, reviewsmax: 5, reviewsmin: 2, minorstop: false };
+  r.control.preset = { id: 'solo', version: 1, set: { lanes: [['issue']], laneLend: true, rules: { reviewsmax: 3, reviewsmin: 1, minorstop: true } }, at: '2026-11-09T16:00:00Z' };
+  r.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [] };
+  const w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  // Shared ROWKEYS_EXTRA: drift marks appear on Lanes and the three review rows in the Rules panel.
+  for (const rowKey of ['lanes', 'reviewsmax', 'reviewsmin', 'minorstop']) {
+    const rr = panel(w, 'rules').querySelector(`.rules-row[data-rule="${rowKey}"]`);
+    assert.equal(rr && rr.dataset.drift, 'true', `${rowKey} row lost its preset drift mark`);
+  }
+  // Shared ROWCOPY: editor descriptions for cap, push and split match the Rules rows.
+  act(panel(w, 'rules-presets'), 'preset-new').click();
+  await settle();
+  for (const k of ['cap', 'push', 'split']) {
+    const rWhat = panel(w, 'rules').querySelector(`.rules-row[data-rule="${k}"] .rules-what`).textContent;
+    const eWhat = panel(w, 'rules-presets').querySelector(`.pre-detail .rules-row[data-rule="${k}"] .rules-what`).textContent;
+    assert.equal(eWhat, rWhat, `${k} description in Presets editor diverged from Rules ROWCOPY`);
+  }
+});

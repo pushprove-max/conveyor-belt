@@ -31,3 +31,23 @@ t_privwait() {
   [ "$ev $bev" = "a done" ] && [ "$(cat "$D/b.out")" = public ] && [ "$asked" = 1 ] \
     || fail "B behind A's held ask: A's ask '$ev', B's end '$bev' (done while A waits is right), B gave '$(cat "$D/b.out")', the stub had $asked ask(s) by then, not B's one"
 }
+
+# Self-heals entry hcb4a91dec9e8. Bug it catches: PRIVVIS_WAIT was 30 s, equal to the hardcoded 30 s gh repo view
+# timeout, so a caller waiting on a hung lock could spend 30 s on the lock plus 30 s on gh repo view plus >30 s on
+# gh issue create, exceeding the Board's 90 s GH_LIMIT. With a single 30 s total budget, lock wait + gh timeout <= 30 s.
+t_privwaitbudget() {
+  local D=$T/$CASE/w out w g
+  setup '[]'
+  mkdir -p "$D" || fail "the fixture folder"
+  # Simulate a lock wait that consumes the full PRIVVIS_WAIT (incrementing SECONDS without sleeping) and record the
+  # timeout passed to gh repo view: default PRIVVIS_WAIT must leave room for gh, and waited + gh_timeout <= 30.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'flock() { [ "$1" = -w ] || return 0; SECONDS=$((SECONDS + $2)); echo "wait=$2" >> "'"$D/log"'"; return 1; }
+    timeout() { echo "gh=$1" >> "'"$D/log"'"; shift; "$@"; }
+    privmode >/dev/null'
+  out=$(paste -sd' ' "$D/log" 2>/dev/null)
+  w=$(sed -n 's/.*wait=\([0-9]*\).*/\1/p' <<<"$out")
+  g=$(sed -n 's/.*gh=\([0-9]*\).*/\1/p' <<<"$out")
+  [ "$RC" = 0 ] && [ -n "$w" ] && [ -n "$g" ] && [ "$w" -lt 30 ] && [ "$((w + g))" -le 30 ] \
+    || fail "privmode() lock wait + gh timeout exceeded 30 s total budget (exit $RC): $out"
+}

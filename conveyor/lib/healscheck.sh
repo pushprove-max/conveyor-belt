@@ -20,8 +20,9 @@
 # the docs list keeps what it wrote to the self-heals list just before, and its counts say so.
 # Its record, HEALSCHECK: {id, repo, sha (main's commit), started, ended, state: running | done | stopped | failed, pid
 # and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: first | second | files, done, of}], usd, counts: {fixedDropped,
-# fixedUnchanged, open, unsure (the totals of the two lists), docs: {the same four, of the docs list}; all 0 until the end}, models: {first: {model, effort, entries, usd, open}, second: {model, effort, entries, usd, open}}} (model
-# and effort, the ones healsmodel() gave the reader as the run started; open, the entries each reader marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
+# fixedUnchanged, open, unsure (the totals of the two lists), docs: {the same four, of the docs list}; all 0 until
+# healscheckmark() writes each list's part, first the self-heals counts before the docs lock, then the totals with docs}, models: {first: {model, effort, entries, usd, open}, second: {model, effort, entries, usd, open}}} (model
+# and effort, the ones healsmodel() gave the reader as the run started; open, the entries each reader marked open, written with counts), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
 # call's ask, out and err; a later failed check writes over it, a check that passes leaves it; none when they could
 # not be copied, and the reason says so), written at the start,
 # after each group and at the end; a new check replaces it. Each call's usage, read by its CLI's own reader, is priced
@@ -86,8 +87,7 @@ healscheck() { # [stop [<run id>] | keep <id>...]
 # The ids given that are open entries of <list> (the self-heals list or the docs list) marked fixed-unchanged by a
 # check, a JSON list. Fails when the list cannot be read. The caller holds the list's lock.
 healscheckmarked() { # <list> <id>...
-  { cat "$1" 2>/dev/null || :; } | jq -cn '[inputs | objects | select(.batched == null and .check.verdict == "fixed-unchanged") | .id] as $have
-    | $ARGS.positional | unique | map(select(IN($have[])))' --args "${@:2}"
+  healsopenjq "$1" '.check.verdict == "fixed-unchanged"' -cn '$ARGS.positional | unique | map(select(IN($have[])))' "${@:2}"
 }
 # The marked ids of each list (healscheckmarked()) in HCSELF and HCDOCS; the ids given that neither list so marks in
 # HCMISS, one line, empty when each is. Fails when a list cannot be read. The caller holds the two lists' locks.
@@ -105,7 +105,7 @@ healschecksaid() { # <self ids json> <docs ids json>
 # record as fixed (healsgone(), lib/heals.sh), with its check. When an id is not an open entry so marked, nothing is
 # dropped (exit 2). Under the docs list's lock, then the self-heals list's (the dropped record), as healsbatchgone() takes them.
 healscheckfixed() { # <id>...
-  [ $# -ge 1 ] && ! printf '%s\n' "$@" | grep -vE '^[hd][0-9A-Za-z-]{1,40}$' > /dev/null || { echo "usage: conveyor.sh heals fixed <id>..." >&2; return 2; }
+  [ $# -ge 1 ] && healsidsok hd "$@" || { echo "usage: conveyor.sh heals fixed <id>..." >&2; return 2; }
   ( flock 9 && flock 7 || exit 1
     healscheckmarks "$@" || { echo "conveyor: the self-heals list or the docs list could not be read; nothing dropped" >&2; exit 1; }
     [ -z "$HCMISS" ] || { echo "conveyor: the self-heals list and the docs list have no open entry marked fixed-unchanged $HCMISS; nothing dropped" >&2; exit 2; }
@@ -125,7 +125,7 @@ healscheckunmark() { # <list> <ids json>
 # fixed-unchanged and keeps them open: each mark, on its own list, becomes verdict kept, the rest of its check as it
 # was. When an id is not an open entry so marked, nothing changes (exit 2). Under the two lists' locks, as heals fixed.
 healscheckkeep() { # <id>...
-  [ $# -ge 1 ] && ! printf '%s\n' "$@" | grep -vE '^[hd][0-9A-Za-z-]{1,40}$' > /dev/null || { echo "usage: conveyor.sh heals check keep <id>..." >&2; return 2; }
+  [ $# -ge 1 ] && healsidsok hd "$@" || { echo "usage: conveyor.sh heals check keep <id>..." >&2; return 2; }
   ( flock 9 && flock 7 || exit 1
     healscheckmarks "$@" || { echo "conveyor: the self-heals list or the docs list could not be read; nothing kept" >&2; exit 1; }
     [ -z "$HCMISS" ] || { echo "conveyor: the self-heals list and the docs list have no open entry marked fixed-unchanged $HCMISS; nothing kept" >&2; exit 2; }

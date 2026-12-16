@@ -10,6 +10,7 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -129,6 +130,33 @@ class ReleaseClosing(unittest.TestCase):
             fcntl.flock(held, fcntl.LOCK_EX)
             self.assertIs(release.release(f).get("closing"), True, "an ended run whose process still holds the release lock reads as closed")
         self.assertNotIn("closing", release.release(f), "a run that let the lock go still reads as closing")
+
+    def test_ended_run_with_pid_only_skips_flock_when_dead(self):
+        """Self-heals entry hbceb99239604. Bug caught: an ended pre-upgrade record with pid but no started fell through
+        to heldlock(), briefly taking the free release lock with flock so a concurrent release-run exited 2. When that
+        pid is already gone, release() must never call flock; when alive and holding the lock it reads closing; when
+        alive with a free lock (reused pid) it does not stick as closing."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        rd = os.path.join(d, "cards", "release")
+        os.makedirs(rd)
+        f = type("F", (), {"main": d, "cards": os.path.join(d, "cards"), "o": {"branch": "main"}, "get": lambda _, k: None})()
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+
+        def write(pid):
+            with open(os.path.join(rd, "run.json"), "w", encoding="utf-8") as out:
+                json.dump({"kind": "release", "step": "release-prep", "version": "1.2.0", "state": "refused",
+                           "sha": "a" * 40, "ended": "2026-12-01T10:00:00Z", "pid": pid}, out)
+
+        write(gone.pid)
+        with mock.patch.object(release.fcntl, "flock", side_effect=AssertionError("the snapshot took the release lock")):
+            self.assertNotIn("closing", release.release(f), "a dead pid-only record still probed the release lock")
+        write(os.getpid())
+        with open(os.path.join(rd, "lock"), "a", encoding="utf-8") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertIs(release.release(f).get("closing"), True, "a live pid-only record holding the lock must read closing")
+        self.assertNotIn("closing", release.release(f), "a reused live pid with a free lock must not read closing")
 
 
 if __name__ == "__main__":

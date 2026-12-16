@@ -569,7 +569,7 @@ needsnotify() {
 # askheldgone: each Needs-you item of a follow-up filed held (id filedheld-<card>-<key>, askfiled() in lib/decision.sh,
 # its question names the follow-up as "the follow-up <#issue or card id> ") but one the engine closed (ASKHELDGONE, not
 # marked the owner's). Held: an issue the control record's held has, a card whose entry on the Tests page's record is
-# held. Released since: an issue with any drop of its hold in HOLDLOG (read as splitmine(), lib/grow.sh, reads it), so
+# held. Released since: an issue with any drop of its hold in HOLDLOG (read by holddrops(), lib/control.sh), so
 # the hold the item asks about is gone though a later `control hold` holds it again; a card whose entry is reheld (held
 # again by `control hold`, testcardact()): a card's release leaves no HOLDLOG line. A card's hold is the one the item
 # asks about only when its entry is filedheld (tcput() marks an entry filed held, a release takes the mark away). A held
@@ -598,12 +598,11 @@ askheldmark() {
   exec {lock}>&-; return $rc
 }
 askheldgone() {
-  local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} rows c id asked f kind ans q h e drops='[]'
+  local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} rows c id asked f kind ans q h e drops
   [ -e "$led" ] || return 0
   rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) && rows=$(askedby "$led" "$rows") && c=$(ctl) \
     || { echo "conveyor: the decision ledger $led or the control record could not be read; no held follow-up's Needs-you item is read" >&2; return 1; }
-  [ ! -e "$HOLDLOG" ] || drops=$(jq -cn '[inputs | if type == "object" and (.issue | type) == "number" and (.at | type) == "string"
-    then {issue, at} else error("a line is not {at, issue}") end]' "$HOLDLOG" 2>/dev/null) || drops=''
+  drops=$(holddrops) || drops=''
   while IFS=$'\x1f' read -r id asked f kind ans q; do
     if [[ $f == \#* ]]; then
       [ -n "$drops" ] || { echo "conveyor: $HOLDLOG could not be read; decision $id waits" >&2; continue; }

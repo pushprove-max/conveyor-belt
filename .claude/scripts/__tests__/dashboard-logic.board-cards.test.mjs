@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Board cards part's "Waiting on" chip (parts/board-cards.js waitingChip), run with plain-data stand-ins for the
 // page's parts: each part it draws is an object that says which part made it, so no page is needed. Its pick state
-// (pickState) on plain data. Its reason chips (chipsOf) and the Held groups of parts/board-filters.js (groupOf). And the Undo of a
+// (pickState) and Start now line (nowSaid) on plain data. Its reason chips (chipsOf) and the Held groups of parts/board-filters.js (groupOf). And the Undo of a
 // queue move (parts/board-rows.js pinsBack), with the send it makes caught.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -89,6 +89,30 @@ test("pickState: a Run the host took shows the engine's state for mode run, not 
   const ctl = { mode: 'run', guard: null, rules: { dayusd: 10 } };
   assert.equal(picking(d, ctl).pickState().st, 'running');
   assert.equal(picking({ ...d, runState: 'paused by guard' }, ctl).pickState().st, 'paused by guard', 'a hold the engine gives shows');
+});
+
+// Bug it catches: a Run with a daily limit or guard that Rules saved after the snapshot showed Running ($95 spent, the
+// limit raised from $50 to $100: the picker still holds at $90), or the snapshot's old pause. The snapshot's runState
+// is of its own record's limits, so with others the state is resuming until the next snapshot.
+test('pickState: a Run with limits the snapshot did not judge is resuming, not running or paused', () => {
+  const d = { repo: 'r', control: { mode: 'pause', guard: 50, rules: { dayusd: 50 } }, state: 'paused', runState: 'paused by daily limit', todayUsd: 95 };
+  const day = picking(d, { mode: 'run', guard: 50, rules: { dayusd: 100 } }).pickState();
+  assert.equal(day.st, 'resuming', 'a raised daily limit');
+  assert.match(day.why, /checks the weekly-limit guard and the daily limit at the next pick/);
+  assert.equal(picking({ ...d, runState: 'paused by guard' }, { mode: 'run', guard: 60, rules: { dayusd: 50 } }).pickState().st, 'resuming', 'a moved guard');
+  assert.equal(picking({ ...d, runState: 'running' }, { mode: 'run', guard: 50, rules: { dayusd: 10 } }).pickState().st, 'resuming', 'a lowered limit');
+  assert.equal(picking(d, { mode: 'run', guard: 50, rules: { dayusd: 50 } }).pickState().st, 'paused by daily limit', 'the same limits keep the engine state');
+});
+
+// Bug it catches: with nowMax Start now cards beyond the cap, Start now said the issue waits for a free slot under the
+// cap, while nowroom() (lib/control.sh) starts it at the next pick under a cap Rules raised since the snapshot (five
+// cards, the cap raised from two to six). The line says that a free slot now starts it at the next pick, and the
+// other way it starts.
+test('nowSaid: with nowMax Start now cards beyond the cap, the line never says the issue waits', () => {
+  const now = { beyond: 'control now' }, d = { repo: 'r', loop: true, state: 'running', control: { mode: 'run' }, nowMax: 3, guard: null };
+  const full = picking({ ...d, building: [{}, {}, now, now], review: [now] }, null).nowSaid('7');
+  assert.match(full, /When a slot under the cap is free now, as after you raise Cards at once, that is the next pick\./);
+  assert.match(full, /Else it starts beyond the cap at the first pick after one of those cards ends\.$/);
 });
 
 // Bug it catches: Start now promised "the next pick" when nowroom() (lib/control.sh) could still hold the issue: a

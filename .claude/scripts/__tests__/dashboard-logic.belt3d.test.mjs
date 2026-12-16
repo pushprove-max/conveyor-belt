@@ -22,3 +22,15 @@ test('isEmpty: a split umbrella alone leaves the floor empty, a landed card does
   assert.equal(isEmpty(floor([umbrella])), true);
   assert.equal(isEmpty(floor([umbrella, { repo: 'r', card: 'c2', issue: 6, step: 'pushed', split: null }])), false);
 });
+
+// Bug it catches: splitNotBuilt ignored the collector's sliced boolean on Board rows, or broke /units raw snapshot
+// rows that do not carry sliced.
+test('splitNotBuilt: uses collector sliced when present and falls back to split.filed / split.cards for raw snapshots', () => {
+  const { splitNotBuilt } = sandbox.DASH_SPLIT;
+  assert.equal(splitNotBuilt({ step: 'closed', split: { result: 'split' }, sliced: true }), true);
+  assert.equal(splitNotBuilt({ step: 'closed', split: { result: 'split', filed: [9] }, sliced: false }), false);
+  assert.equal(splitNotBuilt({ step: 'landed', split: { result: 'split', filed: [9] }, sliced: true }), false);
+  assert.equal(splitNotBuilt({ step: 'closed', split: { result: 'split', filed: [9] } }), true);
+  assert.equal(splitNotBuilt({ step: 'closed', split: { result: 'split', cards: ['c2'] } }), true);
+  assert.equal(splitNotBuilt({ step: 'closed', split: { result: 'split', filed: [], cards: [] } }), false);
+});

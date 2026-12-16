@@ -67,6 +67,25 @@ class FlakyCards(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual([(x["issue"], x["cardKind"]) for x in json.loads(out)["queue"]["order"]], [(11, "test")], out[:800])
 
+    def test_cards_zero_for_file_marked_removed_on_tests_page(self):
+        """Self-heals entry h7955103d75b3. Bug caught: Health still offered Fix failures for a test file the Tests page
+        marks removed after a cleanup card deleted it, so clicking Fix failures only said the file is not there."""
+        cards = [*asm.CARDS, asm.line(asm.LANDED, 4, "bugproof", "02:50:00",
+                                      speed={"file": "t/del.test.sh", "before": 4, "after": 1, "fix": "deleted", "into": []})]
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in cards))
+        asm.write(os.path.join(self.st, "testactions", "filed.jsonl"),
+                  json.dumps({"event": "filed", "file": "t/del.test.sh", "issue": 4, "time": "2026-11-10T01:00:00Z"}) + "\n")
+        asm.write(os.path.join(self.st, "flaky.json"), json.dumps({"entries": [
+            entry("t/del.test.sh: gone", asm.OPEN, "05:00:00"),
+            entry("t/live.test.sh: kept", asm.OPEN, "06:00:00")], "filed": []}) + "\n")
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        snap = json.loads(out)
+        rem = {x["file"]: x["removed"] for x in snap["tests"]["files"]}
+        self.assertIs(rem.get("t/del.test.sh"), True, rem)
+        got = {x["case"]: (x["count"], x["cards"]) for x in snap["flaky"]}
+        self.assertEqual(got, {"t/del.test.sh: gone": (1, 0), "t/live.test.sh: kept": (1, 1)}, out[:800])
+
 
 if __name__ == "__main__":
     unittest.main()

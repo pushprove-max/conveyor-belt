@@ -27,6 +27,20 @@ t_h20relfence() {
     || fail "followups() on an issue that quotes 'Release fix: 1.2.0' in a fence did not put its pipeline-file finding on the self-heals list (exit $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$STUB/filed" 2>&1)"
 }
 
+# Self-heals entry h6ab7f127388c. Bug it catches: unfencedkind() blanked a refused `<!--` line with awk, so a multiline
+# HTML comment containing `~~~` opened a fence that the example's opening `~~~` closed, leaving `Release fix: 1.2.0`
+# unfenced so followups() filed a held follow-up instead of a self-heals entry.
+t_h20relcommentfence() {
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "<!--\n~~~\n-->\n~~~\nRelease fix: 1.2.0\n~~~"')]"
+  tune '.pipelineFiles = ["b.txt"]'
+  printf '%s\n' '[P1] b.txt:1 the loop reads the wrong file. Proof: b.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" && echo "pipeheal=$PIPEHEAL"'
+  local w; w=$(sed -n 's/^pipeheal=//p' "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$w" ] && grep -qF "$w" "$ST/selfheals.jsonl" 2> /dev/null && [ ! -s "$STUB/filed" ] \
+    || fail "followups() on an issue with a multiline HTML comment containing ~~~ before a fenced Release fix did not list the pipeline finding on selfheals (exit $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$STUB/filed" 2>&1)"
+}
+
 # Self-heals list. Bug it would catch: with rules.followupissues off, the follow-up of #7 is a card with no GitHub issue
 # (fufile(), lib/fufile.sh), and no case read its labels, so a filing that dropped the parent's area label (filearea(),
 # lib/areas.sh) passed: the card then sorted under no area. t_leftover (review.test.sh) reads only a GitHub issue's.

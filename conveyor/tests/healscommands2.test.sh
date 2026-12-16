@@ -201,16 +201,22 @@ t_hc2ctlnull() {
   [ "$s" = "[[\"$c\",7],\"run\"]" ] || fail "the kept snapshot of control null after control now $c 7: control's now and mode are $s"
 }
 
+# Self-heals entry ha5860fd35a5e. Two POSIX timezones on different local calendar dates, each at least one full hour
+# away from its next midnight so crossing the UTC top of hour during the case never puts them on the same date:
+# for UTC 00..10, a is UTC+0 (00:xx..10:xx today, >=13 h to midnight) and b is UTC-12 (12:xx..22:xx yesterday, >=1 h);
+# for UTC 11..23, a is local 12:xx today (>=11 h to midnight) and b is UTC+14 (01:xx..13:xx tomorrow, >=10 h).
+hc2zones() {
+  local u=$((10#$(date -u +%H)))
+  if [ "$u" -lt 11 ]; then a="<AAA>0" b="<BBB>12"
+  else a="<AAA>$((u - 12))" b="<BBB>-14"; fi
+}
+
 # Self-heals entry h0220c1c95788. Bug it catches: the day files' sum (snapdaysum()) was of their bytes alone, so after
 # local midnight, with the same day files, snapsame() kept an idle snapshot whose health still counted yesterday's
-# spend against the all-projects daily limit. Zone a is at local noon now, so its midnight is 11 hours or more away
-# (a fixed zone of the build and the first read could else fall on two sides of it); zone b is 13 hours from it, the
-# next or the day before.
+# spend against the all-projects daily limit.
 t_hc2daysum() {
-  local o=$T/$CASE/other sd=$T/$CASE/otherstate h a b
-  h=$((12 - 10#$(date -u +%H)))
-  if [ "$h" -le 1 ]; then b=$((h + 13)); else b=$((h - 13)); fi
-  a="<AAA>$((-h))" b="<BBB>$((-b))"
+  local o=$T/$CASE/other sd=$T/$CASE/otherstate a b
+  hc2zones
   setup '[]'
   mkdir -p "$XDG_CONFIG_HOME/conveyor" "$o/conveyor/state" "$sd" && echo '{"usd":0.9}' > "$sd/cards.jsonl.day" \
     && jq -n --arg m "$R" --arg o "$o" --arg sd "$sd" \
@@ -225,10 +231,8 @@ t_hc2daysum() {
 # no local date, so after midnight snapsame() kept an idle snapshot whose health still paused the loop on yesterday's
 # spend against the project's own daily limit (control rules dayusd). Zones as in t_hc2daysum.
 t_hc2dayproj() {
-  local h a b
-  h=$((12 - 10#$(date -u +%H)))
-  if [ "$h" -le 1 ]; then b=$((h + 13)); else b=$((h - 13)); fi
-  a="<AAA>$((-h))" b="<BBB>$((-b))"
+  local a b
+  hc2zones
   setup '[]'
   loop control rules dayusd=1 > /dev/null || fail "dayusd=1 was refused"
   TZ=$a loop snapshot --fresh > /dev/null || fail "no snapshot"

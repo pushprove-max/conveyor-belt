@@ -645,6 +645,13 @@ export const countTiles = (el) => Array.from(el.querySelectorAll('.fact-count'),
 // The measures in an element, each as [label, value]: [['Cost', 'about $112'], ['Conveyor', '3 of 5']].
 export const measures = (el) => Array.from(el.querySelectorAll('.fact-measure'), (m) => [m.querySelector('.fact-label').textContent, m.querySelector('.fact-value').textContent.trim()]);
 export const settle = () => new Promise((r) => setImmediate(r));
+// Runs fn while recording each HTMLElement.prototype.focus call in w as [el, JSON.stringify(args)], then restores focus.
+export function recordFocus(w, fn) {
+  const calls = [], own = w.HTMLElement.prototype.focus;
+  w.HTMLElement.prototype.focus = function (...a) { calls.push([this, JSON.stringify(a)]); return own.apply(this, a); };
+  try { fn(); } finally { w.HTMLElement.prototype.focus = own; }
+  return calls;
+}
 export const pending = (w, name) => w.document.head.querySelector(`script[src^="${name}"]`);
 // The page reads data.js by adding a script tag; the test answers it, as the browser would once the file ran.
 export function deliver(w, data) {

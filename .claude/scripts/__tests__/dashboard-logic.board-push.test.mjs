@@ -177,17 +177,39 @@ test('tilesOf: a hold or a release on the Board moves its issue between the coun
 });
 
 // Bug it catches: Push anyway showed beside a red run on a commit already on origin while the only landing that waited
-// landed after that run ended, which `full-test anyway` (fullowed, conveyor/lib/fulltest.sh) refuses. Bug it catches
-// too (E6): matching the run's commit to a landing's hid Push anyway beside a red run on a merge made on top of a
-// waiting landing, which fullowed accepts, as the landing is in the merge's history.
-test('runHolds: a red run can hold a waiting landing unless each one landed after the run ended', () => {
+// landed after that run started (or ended), which `full-test anyway` (fullowed, conveyor/lib/fulltest.sh) refuses
+// (self-heals entry h938c6fed2b5e). Bug it catches too (E6): matching the run's commit to a landing's hid Push anyway
+// beside a red run on a merge made on top of a waiting landing, which fullowed accepts, as the landing is in the merge's history.
+test('runHolds: a red run can hold a waiting landing unless each one landed after the run started', () => {
   const { runHolds } = parts['board-push']({ S: { ctx: { parse } }, num, issues: list });
-  const red = { kind: 'run', state: 'failed', sha: 'merge', started: at(9), time: at(10) };
-  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(11) }]), false, 'a landing after the run ended is not in its commit');
+  const red = { kind: 'run', state: 'failed', sha: 'merge', started: at(9), time: at(11) };
+  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(10) }]), false, 'a landing while the suite ran is not in its commit');
+  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(12) }]), false, 'a landing after the run ended is not in its commit');
   assert.equal(runHolds(red, [{ sha: 'land', since: at(8) }]), true, 'a landing under the merge the run tested');
-  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(11) }, { sha: 'merge', since: at(12) }]), true, 'the run\'s own commit is one');
-  assert.equal(runHolds({ ...red, time: undefined }, [{ sha: 'bbb', since: at(11) }]), true, 'a run with no end time: the engine judges');
+  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(12) }, { sha: 'merge', since: at(13) }]), true, 'the run\'s own commit is one');
+  assert.equal(runHolds({ ...red, started: null }, [{ sha: 'bbb', since: at(12) }]), false, 'without started, falls back to end time');
+  assert.equal(runHolds({ ...red, started: null }, [{ sha: 'bbb', since: at(10) }]), true, 'without started, a landing before end time may be in it');
+  assert.equal(runHolds({ ...red, started: undefined, time: undefined }, [{ sha: 'bbb', since: at(12) }]), true, 'a run with no start or end time: the engine judges');
   assert.equal(runHolds(red, []), false, 'nothing waits');
+});
+
+// Bug it catches (#3062 follow-up F10): Push anyway eligibility lived only inside anywayButton() and was checked only
+// through a jsdom render. A failed action run with a 12-hex id is eligible when waiting landings can be in its commit,
+// a full test command is configured and no run is under way; nothing landed, unknown unpushed, a running suite, no
+// command, a bad id or another run state/kind refuses it.
+test('canAnyway: Push anyway eligibility on plain data', () => {
+  const { canAnyway } = parts['board-push']({ S: { ctx: { parse } }, num, issues: list });
+  const last = act({ id: '0123456789ab' }), land = [{ sha: 'aaa', since: at(8) }];
+  const base = { command: true, running: null };
+  assert.equal(canAnyway(last, base, land), true, 'eligible failed action run with waiting landings');
+  assert.equal(canAnyway(last, base, []), false, 'no Push anyway with nothing landed to push');
+  assert.equal(canAnyway(last, base, null), false, 'no Push anyway when unpushed is unknown');
+  assert.equal(canAnyway(last, { ...base, running: { sha: 'bbb' } }, land), false, 'no Push anyway while a run is under way');
+  assert.equal(canAnyway(last, { ...base, command: false }, land), false, 'no Push anyway with no full test command');
+  assert.equal(canAnyway({ ...last, id: 'short' }, base, land), false, 'run id must be 12 hex digits');
+  assert.equal(canAnyway({ ...last, state: 'passed' }, base, land), false, 'only a failed run offers Push anyway');
+  assert.equal(canAnyway({ ...last, kind: 'skip' }, base, land), false, 'only an action run offers Push anyway');
+  assert.equal(canAnyway(null, base, land), false, 'no action run');
 });
 
 // Bug it catches: Push & Checks drew a box for a project whose release was still drafting its notes (state running,

@@ -4,9 +4,11 @@
 // preview's Last runs) and parts/tests-rows.js (Last run took on hover) read them; parts/tests-suite.js reads
 // releaseLine (the Release Tier's line at the page's head) and spineOff (the Card Spine's warning), which
 // parts/rules-spine.js reads too; parts/tests-rows.js reads mapOwn (the test map's state line and controls), and it and parts/tests-actions.js
-// read optKey (an Optimize filing's row key); parts/tests-actions.js reads runner (a file Optimize leaves out); parts/tests-rows.js
-// reads sortFiles (the table's sort); panels/tests.js reads putBack (Put back's texts). Tested with no page in dashboard-logic.ct2-tests.test.mjs
-// (optKey in dashboard-logic.tests-optkey.test.mjs, sortFiles in dashboard-logic.tests-sort.test.mjs).
+// read optKey (an Optimize filing's row key); parts/tests-actions.js, panels/tests.js and parts/tests-mutation.js read
+// runner (a file Optimize leaves out); parts/tests-actions.js reads autoRuleFields (what a rule's measure means);
+// parts/tests-rows.js reads sortFiles (the table's sort); panels/tests.js reads putBack (Put back's texts). Tested with
+// no page in dashboard-logic.ct2-tests.test.mjs (optKey in dashboard-logic.tests-optkey.test.mjs, sortFiles in
+// dashboard-logic.tests-sort.test.mjs).
 (() => {
   'use strict';
   // The kind of a run: "whole suite", "run by hand" (a line of suiteruns.jsonl with how "hand": a run of chosen files),
@@ -49,8 +51,21 @@
   // snapshot from before id, its card once picked; the time alone with neither.
   const optKey = (o) => o.issue ?? o.id ?? o.card ?? o.time;
   // Whether a test file of the snapshot is a runner (wholeOnly): its time is its files' time, so Optimize leaves it out,
-  // at the open of its preview and at File (parts/tests-actions.js).
+  // in the row action (panels/tests.js), Optimize with this verdict (parts/tests-mutation.js), and Bulk Optimize at the
+  // open of its preview and at File (parts/tests-actions.js).
   const runner = (f) => !!f && typeof f === 'object' && f.wholeOnly === true;
+  // What a saved auto-file rule's measure means for its row (parts/tests-actions.js autoRule()): ignored when budget
+  // (testrules.sh skips it), else whether it is a count rule (flaky, failed: matches at its limit, uses Days, does not
+  // use Runs in a row) and whether it has Least clock s (clock).
+  function autoRuleFields(measure) {
+    if (measure === 'budget') return { ignored: true, count: false, minClock: false,
+      note: 'Ignored: no test file has a CPU budget, so this rule files no issue. Remove it, or set another measure, with conveyor.sh testrules on the build machine.',
+      limitHelp: null, runsHelp: null };
+    const count = measure === 'flaky' || measure === 'failed';
+    return { ignored: false, count, minClock: measure === 'clock', note: null,
+      limitHelp: count ? 'A file matches when its count in those days is 1 or more and is this limit or more.' : 'A file matches when its measure is over this limit.',
+      runsHelp: count ? 'This rule does not use this setting.' : 'A file matches only when its last runs, this many, are all over the limit.' };
+  }
   // The Tests table's files sorted by column key (parts/tests-rows.js shownOf()): up 1 for ascending, -1 for descending;
   // timed(f) whether a run timed file f, value(f) its value in the column. A file not timed has no value but its name and
   // its Mutants caught, which no run gives: a file with no value goes last either way. Equal values keep their order.
@@ -75,5 +90,5 @@
     const more = `, with the other cases of #${c.issue}: ${also.join(', ')}`;
     return { text: `Put back the ${also.length + 1} flaky cases of #${c.issue}: ${[name, ...also].join(', ')}`, label: `Put back the flaky case ${c.case}${more}`, more };
   }
-  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, sortFiles, putBack };
+  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, autoRuleFields, sortFiles, putBack };
 })();

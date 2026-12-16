@@ -70,8 +70,9 @@ SESSION_TTL, DEVICE_TTL = 43200, 31536000  # the cookies' max-age,enforced here 
 DEVICE_USED_EVERY = 600  # a device's last use is written to the store at most this often, not on every request
 LOCK_AFTER, LOCK_WINDOW = 5, 900  # failed logins, and the seconds they count over and the lockout lasts
 MAX_LOGIN_BODY = 4096
-# One lock holds the lockout check, the scrypt compare and the failure record together, so parallel attempts cannot
-# pass the count. Sessions: sha256(cookie) -> {exp, epoch, device}; memory only, so a restart logs them out.
+# One lock holds the lockout check, the scrypt compare, the failure record and session start/end together, so parallel
+# attempts cannot pass the count or race SESSIONS mutations. Sessions: sha256(cookie) -> {exp, epoch, device}; memory
+# only, so a restart logs them out.
 LOGIN = threading.Lock()
 SESSIONS = {}
 FAILS = []
@@ -397,6 +398,7 @@ CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, '
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
                    'shut': 60, 'stop-card': 60, 'start-over': 120,  # shut ends the card's processes; Start over then retries it
                    'comment-retry': 120,  # gh-write and retry can each take 60 s
+                   'merge-pr': 1050,  # prmerge(): landingprs (20 s), gh_write pr merge (60 s), then prmain()/prfetch() under default PUSH_TIMEOUT (900 s + 30 s kill-after) and issue closes
                    'card': 360}  # Pick for me (card <issue> pick) waits up to conveyor.sh's PICK_TIMEOUT, 300 s, for the judge
 # A control waits first for the card records lock, and the loop's idle merge holds that lock while its merge runs,
 # up to gh_write()'s `timeout 60 gh` (conveyor/lib/issues.sh). Each action gets that wait on top of its own time: without
@@ -425,8 +427,8 @@ MAX_FOLLOWERS = 20
 SEND_GAP = 1.0
 # The parts that hold every project of the host ({repo, ..., repos, others: {repo: the same part}}, dashboard_panels.sh):
 # the snapshot event holds only the shown project's (others empty; rules adds every project's model names,
-# modelNames), and declined no Self-heals list (heals). GET /part
-# gives the rest, one project's parts of one tab at a time (PART_TABS: the tab, then the parts it gives).
+# modelNames), and declined omits the full Self-heals list (heals) in favor of its compact active summary (healsSummary).
+# GET /part gives the rest, one project's parts of one tab at a time (PART_TABS: the tab, then the parts it gives).
 PROJECT_PARTS = ('board', 'rules', 'tests', 'bench')
 PART_TABS = {'overview': ('board', 'rules'), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
 # The fields such a part has at its top for the whole host, beside the steered project's own: its project list, and
@@ -450,16 +452,35 @@ def one_project(d, repo):
     return dict(o[repo], **{k: d[k] for k in HOST_FIELDS if k in d}, others={})
 
 
+def heals_summary(heals):
+    """Compact active-entry counts of the declined part's heals list ({active, byRepo: {repo: count}}): counts each
+    project's live Self-heals entries (not docs or dropped), so cut snapshots paint the badge without fetching heals."""
+    active, by_repo = 0, {}
+    for x in heals:
+        if not isinstance(x, dict):
+            continue
+        entries = x.get('entries')
+        n = sum(1 for e in entries if isinstance(e, dict)) if isinstance(entries, list) else 0
+        active += n
+        r = x.get('repo')
+        if isinstance(r, str) and r:
+            by_repo[r] = by_repo.get(r, 0) + n
+    return {'active': active, 'byRepo': by_repo}
+
+
 def shown_only(panels, repo=None):
     """data.js's panels as the snapshot event sends them to a page that shows project repo (None: the part itself, the
     project the Board steers): each part of PROJECT_PARTS with that project's data alone (one_project; the part itself
     when it holds no such project), with every project's model names on rules (model_names), and declined with no
-    heals. Every other part, and a part not read, as it is."""
+    heals plus its compact healsSummary when heals is a list. Every other part, and a part not read, as it is."""
     out = dict(panels)
     for k in PROJECT_PARTS + ('declined',):
         d = part_data(out.get(k))
         if d is not None and k == 'declined':
-            out[k] = dict(out[k], data={x: v for x, v in d.items() if x != 'heals'})
+            cut = {x: v for x, v in d.items() if x not in ('heals', 'healsSummary')}
+            if isinstance(d.get('heals'), list):
+                cut['healsSummary'] = heals_summary(d['heals'])
+            out[k] = dict(out[k], data=cut)
         elif d is not None and 'others' in d:
             out[k] = dict(out[k], data=(repo and one_project(d, repo)) or dict(d, others={}))
             if k == 'rules':
@@ -526,12 +547,14 @@ class Events:
 
 
 class Feed:
-    """data.js as the page's live feed: one thread looks at the file every 0.2 s and, when it changed, reads it whole;
-    every /events client waits on the one condition for a newer version. Each panel's text (sorted keys), which a
-    client compares to find the panels that changed, is worked out here once a version, not once a client; so is each
-    event a client sends (Events). Each panel id has a rev, 1 at its first load and raised by 1 at each load where its
-    text differs from the last load's (or the last load had no such panel): ranks holds the last rev of every id seen,
-    so a panel that comes back never gets a rev a page has seen."""
+    """data.js as the page's live feed: one thread looks at the file every 0.2 s while at least one /events follower
+    is connected (sleeping when none are, so an idle server skips parsing and panel serialization) and, when it
+    changed, reads it whole; on-demand callers (GET /part, GET /bench, and each new /events follower) refresh
+    synchronously via look(), and every /events client waits on the one condition for a newer version. Each panel's
+    text (sorted keys), which a client compares to find the panels that changed, is worked out here once a version,
+    not once a client; so is each event a client sends (Events). Each panel id has a rev, 1 at its first load and
+    raised by 1 at each load where its text differs from the last load's (or the last load had no such panel): ranks
+    holds the last rev of every id seen, so a panel that comes back never gets a rev a page has seen."""
 
     def __init__(self, directory):
         self.path = os.path.join(directory, 'data.js')
@@ -545,12 +568,37 @@ class Feed:
         # before it is sent again; run() sets it to SEND_GAP, and a caller that only looks sends every change at once.
         self.read, self.sent, self.gap = None, {}, 0.0
         self.followers = 0
+        self.stopped = False
         # threading is the server's, run in this namespace: globals() names it where a linter reads this file alone.
         self.loading = globals()['threading'].Lock()
 
+    def follow(self):
+        """Registers one SSE follower (up to MAX_FOLLOWERS) and wakes run() when the first attaches; False at cap."""
+        with self.cond:
+            if self.followers >= MAX_FOLLOWERS:
+                return False
+            self.followers += 1
+            if self.followers == 1:
+                self.cond.notify_all()
+            return True
+
+    def unfollow(self):
+        """Removes one SSE follower and wakes run() when the last leaves so it sleeps while idle."""
+        with self.cond:
+            self.followers -= 1
+            if self.followers == 0:
+                self.cond.notify_all()
+
+    def stop(self):
+        """Stops the background loop (run()), waking it if idle or sleeping between ticks."""
+        with self.cond:
+            self.stopped = True
+            self.cond.notify_all()
+
     def look(self):
-        # The feed's thread and each new /events page look: under one lock, a second look at a new data.js waits for
-        # the first and finds it read, so the file is parsed and its version counted once, not once a caller.
+        # The feed's thread, GET /part, bench_tag() and each new /events page look: under one lock, a second look at a
+        # new data.js waits for the first and finds it read, so the file is parsed and its version counted once, not
+        # once a caller.
         with self.loading:
             self.load()
 
@@ -618,9 +666,15 @@ class Feed:
     def run(self):
         self.gap = SEND_GAP
         while True:
+            with self.cond:
+                self.cond.wait_for(lambda: self.followers > 0 or self.stopped)
+                if self.stopped:
+                    return
             self.look()
             due = self.release()
-            time.sleep(0.2 if due is None else min(0.2, due))
+            delay = 0.2 if due is None else min(0.2, due)
+            with self.cond:
+                self.cond.wait_for(lambda: self.stopped or self.followers == 0, delay)
 
     def wait(self, version, timeout):
         """(version, data, texts, events, read): the newest, once it is newer than `version` or `timeout` seconds have
@@ -644,6 +698,10 @@ GZIP_LOCK = threading.Lock()
 HISTORY_LOCKS = {}
 HISTORY_DROPS = {}
 HISTORY_LOCK = threading.Lock()
+# ledger_key(): cached live-feed ledger key per served folder, keyed by stream.json's stat identity
+# (st_mtime_ns, st_size, st_ino): folder -> (sig, key).
+LEDGER_KEYS = {}
+LEDGER_LOCK = globals()['threading'].Lock()
 
 
 def accepts_gzip(header):
@@ -712,22 +770,60 @@ def drop_history_key(directory):
             pass
 
 
+def _parse_ledger_key(f):
+    """Extract the ledger key from an open stream.json file, or None when invalid."""
+    feed = json.load(f)
+    if not isinstance(feed.get('stream'), dict):
+        return None
+    key = [{'repo': r.get('repo'), 'h': (r.get('snap') or {}).get('historySum'), 'day': (r.get('snap') or {}).get('day')}
+           for r in feed['records']]
+    return key if all(isinstance(r['h'], str) for r in key) else None
+
+
 def ledger_key(directory):
     """dashboard.sh's ledger_key of the live feed (stream.json in the served folder), as a list: each record's repo,
-    snapshot historySum and day. None when the feed is not fresh (its stream_conv: the newer of stream.json and stream-alive.json is past STREAM_FRESH) or a record has no historySum."""
+    snapshot historySum and day. None when the feed is not fresh (its stream_conv: the newer of stream.json and stream-alive.json is past STREAM_FRESH) or a record has no historySum.
+    The extracted key is cached per served folder by stream.json's stat identity (mtime_ns, size, inode)."""
+    d = os.path.realpath(directory)
     path = os.path.join(directory, 'stream.json')
     try:
-        if time.time() - max([os.stat(p).st_mtime for p in (path, os.path.join(directory, 'stream-alive.json')) if os.path.exists(p)] or [0]) > STREAM_FRESH:
-            return None
-        with open(path, 'rb') as f:
-            feed = json.load(f)
-        if not isinstance(feed.get('stream'), dict):
-            return None
-        key = [{'repo': r.get('repo'), 'h': (r.get('snap') or {}).get('historySum'), 'day': (r.get('snap') or {}).get('day')}
-               for r in feed['records']]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        st = os.stat(path)
+    except OSError:
+        with LEDGER_LOCK:
+            LEDGER_KEYS.pop(d, None)
         return None
-    return key if all(isinstance(r['h'], str) for r in key) else None
+    alive = 0
+    try:
+        alive = os.stat(os.path.join(directory, 'stream-alive.json')).st_mtime
+    except OSError:
+        pass
+    if time.time() - max(st.st_mtime, alive) > STREAM_FRESH:
+        return None
+    sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+    with LEDGER_LOCK:
+        kept = LEDGER_KEYS.get(d)
+    if kept is not None and kept[0] == sig:
+        return [dict(r) for r in kept[1]]
+    try:
+        with open(path, 'rb') as f:
+            fst = os.fstat(f.fileno())
+            fsig = (fst.st_mtime_ns, fst.st_size, fst.st_ino)
+            if fsig != sig and time.time() - max(fst.st_mtime, alive) > STREAM_FRESH:
+                return None
+            with LEDGER_LOCK:
+                kept = LEDGER_KEYS.get(d)
+            if kept is not None and kept[0] == fsig:
+                return [dict(r) for r in kept[1]]
+            key = _parse_ledger_key(f)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        key = None
+    if key is None:
+        with LEDGER_LOCK:
+            LEDGER_KEYS.pop(d, None)
+        return None
+    with LEDGER_LOCK:
+        LEDGER_KEYS[d] = (fsig, key)
+    return [dict(r) for r in key]
 
 
 def kept_history(directory, inm=None, zipped=False):

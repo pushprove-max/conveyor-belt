@@ -180,6 +180,47 @@ class AskPlanMockup(unittest.TestCase):
         self.assertIn(f"the mockup {gone} is not a file that can be read: nothing filed", err)
 
 
+class AskReleaseSkip(unittest.TestCase):
+    """foreman.sh ask <project> release-run skip ... (self-heals he52cc4a0b527): release-run skip waits until the
+    detached release finishes, so ask_cmd must run it with no ask time limit rather than the 45-second default."""
+
+    def test_release_skip_has_no_ask_limit(self):
+        # Bug it catches (E1): ask_cmd routed `release-run skip` through common_filing.ask with default ASK_LIMIT 45,
+        # stopping a slow release at 45 s (exit 124) instead of waiting for the tag address or refusal.
+        seen = []
+
+        def fake_limited(argv, limit=None, merge=False, env=None, err=None, infile=None, inherit=False):
+            seen.append((argv, limit, err, inherit))
+            return 0, ""
+
+        with mock.patch.object(common, "mine", return_value=[("alpha", "/main")]), \
+                mock.patch.object(common, "host_ssh", return_value=""), \
+                mock.patch.object(common, "_limited", side_effect=fake_limited), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ASK_LIMIT", None)
+            os.environ.pop("CONVEYOR_FOREMAN_ASK", None)
+            rc = main.ask_cmd(["alpha", "release-run", "skip", "1.2.3", "--by", "owner"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen), 1)
+            argv, limit, err, inherit = seen[0]
+            self.assertIsNone(limit, f"release-run skip got ask limit {limit!r}")
+            self.assertIs(err, common.INHERIT)
+            self.assertTrue(inherit)
+            self.assertIn("release-run skip 1.2.3 --by owner", argv[-1])
+
+            # An ASK_LIMIT in the environment still does not cut off release-run skip.
+            seen.clear()
+            os.environ["ASK_LIMIT"] = "45"
+            rc = main.ask_cmd(["alpha", "release-run", "skip", "1.2.3", "--by", "owner"])
+            self.assertEqual((rc, seen[0][1]), (0, None))
+
+            # Another non-filing ask still keeps the default 45-second limit.
+            seen.clear()
+            os.environ.pop("ASK_LIMIT", None)
+            rc = main.ask_cmd(["alpha", "health"])
+            self.assertEqual((rc, seen[0][1]), (0, 45))
+
+
 class Launch(unittest.TestCase):
     def test_antigravity_sign_in_without_nonexistent_agy_login(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "FD", tmp):

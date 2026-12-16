@@ -83,10 +83,11 @@ rsfile() { # <pattern id>:<file>:<line>...
       [ -n "$num" ] || { ghunfiled "the diff scan's fix card" "$rc" "$out"; exit 1; }
       if [ -n "$held" ]; then hold+=("$num"); else queue+=("$num"); fi
     fi
-    # An older entry of a filed warning's key, line and commit (of a card that has ended, or none) gives way to its new one.
+    # An older entry of a filed warning's key, line and blob/commit (of a card that has ended, or none) gives way to its new one.
     new=$(jq -c --argjson es "$es" --argjson ks "$ks" --arg c "$num" --arg now "$(clock)" '($c | tonumber? // $c) as $c
-      | [$ks[] | . as $k | select(any($es[]; .i == $k.i)) | {id, file, text, line, at, card: $c, time: $now}] as $add
-      | map(. as $e | select(any($add[]; [.id, .file, .text, .line, .at] == [$e.id, $e.file, $e.text, $e.line, $e.at]) | not)) + $add' <<<"$s") || new=''
+      | [$ks[] | . as $k | select(any($es[]; .i == $k.i)) | {id, file, text, line, at, blob, card: $c, time: $now}] as $add
+      | map(. as $e | select(any($add[]; [.id, .file, .text, .line] == [$e.id, $e.file, $e.text, $e.line]
+          and ((.blob != null and .blob == $e.blob) or (.at != null and .at == $e.at))) | not)) + $add' <<<"$s") || new=''
     # Past RELSCANKEEP entries, those of cards that have ended go: an entry of a card that has not ended stays, so that
     # its warnings go in no second card.
     if [ -n "$new" ] && [ "$(jq length <<<"$new")" -gt "$RELSCANKEEP" ]; then

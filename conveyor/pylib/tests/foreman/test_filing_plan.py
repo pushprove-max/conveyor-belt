@@ -283,10 +283,11 @@ class MockupLeft(unittest.TestCase):
         self.assertNotIn("gone.html", why)
 
     def test_search_error_on_another_file_still_counts_the_mockup(self):
-        # Bug caught: an exit 2 whose error lines named no HTML path was read as a bad pattern that opened no file, so
-        # `grep -n 'Done when' big.html missing.txt` (grep read big.html, then failed on missing.txt) let a plan that
-        # omits the mockup file without --mockup. Same for an error on a file rg found under a folder it searched.
-        with open(self.big, "a") as fh:  # the mockup quotes a grep error, which the `grep -F 'grep:'` cases print
+        # Bugs caught by the first group: an exit 2 whose error lines named no HTML path was read as a bad pattern that
+        # opened no file, so `grep -n 'Done when' big.html missing.txt` (grep read big.html, then failed on missing.txt)
+        # let a plan that omits the mockup file without --mockup. Same for an error on a file rg found under a folder it
+        # searched. Here the mockup quotes `grep: Unmatched [`, which the `grep -F 'grep:'` cases below print.
+        with open(self.big, "a") as fh:
             fh.write("\ngrep: Unmatched [\n")
         for cmd, out in (("grep -n 'Done when' big.html missing.txt",
                           "Exit code 2\ngrep: missing.txt: No such file or directory"),
@@ -304,7 +305,7 @@ class MockupLeft(unittest.TestCase):
                           f"Exit code 2\ngrep: {self.d}/missing.txt: No such file or directory"),
                          # Bug this would catch: the bad-pattern error of a second grep in the call read as the first
                          # one's, so the first counted as stopped and big.html, which it searched, as not read.
-                         ("grep -n x big.html; grep '[' notes.txt", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -n 'Done when' big.html; grep '[' notes.txt", "Exit code 2\ngrep: Unmatched ["),
                          # Bugs caught by the next three: a line that looks like a search error but is text printed
                          # from the mockup made the search that printed it count as stopped: one that is not the
                          # call's last command (the exit 2 is rg's), and one whose own errors are hidden (-s, 2>).
@@ -331,17 +332,28 @@ class MockupLeft(unittest.TestCase):
                          ("grep -h -F 'grep:' big.html missing.txt 2>/dev/null 2 >&1", "Exit code 2\ngrep: Unmatched ["),
                          # Bug this would catch: a backslash and line break, which Bash takes out, kept `2` apart from
                          # `>`, so `2\<newline>>/dev/null` read as a stdout redirect and showed the errors again.
-                         ("grep -h -F 'grep:' big.html missing.txt 2\\\n>/dev/null","Exit code 2\ngrep: Unmatched ["),
+                         ("grep -h -F 'grep:' big.html missing.txt 2\\\n>/dev/null", "Exit code 2\ngrep: Unmatched ["),
                          # Bug this would catch: a line break after a backslash inside an operator split `&\<newline>>`
                          # into `&` and `>`, so the `&>` that hides both of grep's streams went unread and the printed
                          # line counted as grep's error.
                          ("printf '%s\\n' 'grep: Unmatched ['; grep -F 'grep:' big.html missing.txt &\\\n>/dev/null",
                           "Exit code 2\ngrep: Unmatched ["),
+                         # Bug this would catch: a grep run by its path had the printed mockup line, not its own error
+                         # (`/usr/bin/grep: ...`), read as its stop.
+                         ("/usr/bin/grep -h -F 'grep:' big.html missing.txt",
+                          "Exit code 2\ngrep: Unmatched [\n/usr/bin/grep: missing.txt: No such file or directory"),
                          # Bugs caught by the next two: an error on writing the output (stdout to /dev/full, or closed)
                          # was read as a stop before any operand, though the search read big.html to write it.
                          ("grep -c . big.html >/dev/full", "Exit code 2\ngrep: write error: No space left on device"),
-                         ("grep -n x big.html >&-", "Exit code 2\ngrep: write error: Bad file descriptor"),
-                         # Bugs caught by the rest: a line printed from the mockup that names it as not found was
+                         ("grep -n x big.html >&-", "Exit code 2\ngrep: write error: Bad file descriptor")):
+            self.transcript(("Bash", {"command": cmd}, (True, out)))
+            self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
+        # Here each mockup holds the exact line its command prints so every fixture matches real command output.
+        pad = "<html>" + "x" * filing_plan.MOCKUP_MIN
+        with open(self.big, "w") as fh:
+            fh.write(pad + "\ngrep: big.html: No such file or directory\n")
+        for cmd, out in (
+                         # Bugs caught by the next six: a line printed from the mockup that names it as not found was
                          # taken as the error of its read, so big.html counted as not read: with stderr closed (no
                          # real error line shows), beside the real error on another file, in a call of two commands,
                          # by a grep run by its path (its real errors start with the path), by an awk that exits 1
@@ -358,42 +370,55 @@ class MockupLeft(unittest.TestCase):
                          ("awk '/^grep:/; END {exit 1}' big.html", "Exit code 1\ngrep: big.html: No such file or directory"),
                          ("grep -s -h -F 'grep:' big.html missing.txt",
                           "Exit code 2\ngrep: big.html: No such file or directory"),
-                         # Bugs this would catch: the same printed line trusted from a cat that printed more than
-                         # error lines, from a head before a search that exits 1 with no match, from an rg
-                         # --passthru (it prints every line and exits 1), and from a sed whose q sets the exit.
-                         ("cat big.html gone.html", ("Exit code 1\ncat: big.html: No such file or directory\n<html>x\n"
-                                                     "cat: gone.html: No such file or directory")),
+                         # Bug this would catch: the same printed line trusted from a head before a search that exits 1
+                         # with no match.
                          ("head -n 5 big.html && grep -q zzz notes.txt",
-                          "Exit code 1\ngrep: big.html: No such file or directory"),
-                         ("rg --passthru zzz big.html", "Exit code 1\nrg: big.html: No such file or directory"),
-                         ("sed -n '/^sed:/p;$q1' big.html", "Exit code 1\nsed: can't read big.html: No such file"),
-                         # Bugs this would catch: a pwd with words, which can fail (exit 2, its error no FAIL_LINE), was
-                         # dropped as a command that always exits 0; and a sed whose q comes from a script file (-f).
-                         ("head -n 1 big.html; pwd --bad",
-                          ("Exit code 2\nhead: big.html: No such file or directory\n"
-                           "bash: line 1: pwd: --: invalid option\npwd: usage: pwd [-LP]")),
-                         ("sed -n -f rules.sed big.html", "Exit code 1\nsed: can't read big.html: No such file or directory"),
-                         # Bugs this would catch: a grep run by its path had the printed mockup line, not its own error
-                         # (`/usr/bin/grep: ...`), read as its stop; and a line naming `missing big.html` named big.html.
-                         ("/usr/bin/grep -h -F 'grep:' big.html missing.txt",
-                          "Exit code 2\ngrep: Unmatched [\n/usr/bin/grep: missing.txt: No such file or directory"),
-                         ("grep -F needle big.html 'missing big.html'",
-                          "Exit code 2\ngrep: missing big.html: No such file or directory"),
+                          f"Exit code 1\n{pad}\ngrep: big.html: No such file or directory"),
                          # Bug this would catch: `--no-mess`, which GNU grep takes as --no-messages, did not count as
                          # hiding grep's errors, so the printed line was trusted as one.
                          ("grep --no-mess -h -F 'grep:' big.html missing.txt",
-                          "Exit code 2\ngrep: big.html: No such file or directory"),
+                          "Exit code 2\ngrep: big.html: No such file or directory")):
+            self.transcript(("Bash", {"command": cmd}, (True, out)))
+            self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
+        # Bugs this would catch: a printed missing-file line trusted from a cat that printed more than error lines,
+        # from an rg --passthru (it prints every line and exits 1), from a sed whose q sets the exit or comes from a
+        # script file (-f), from a head followed by a pwd with words (which can fail, exit 2, its error no FAIL_LINE),
+        # and from a grep --group-separator printed with no file name before it.
+        for content, cmd, out in (
+            (pad + "\ncat: big.html: No such file or directory\n", "cat big.html gone.html",
+             f"Exit code 1\n{pad}\ncat: big.html: No such file or directory\ncat: gone.html: No such file or directory"),
+            (pad + "\nrg: big.html: No such file or directory\n", "rg --passthru zzz big.html",
+             f"Exit code 1\n{pad}\nrg: big.html: No such file or directory"),
+            (pad + "\nsed: can't read big.html: No such file or directory\n", "sed -n '/^sed:/p;$q1' big.html",
+             "Exit code 1\nsed: can't read big.html: No such file or directory"),
+            (pad + "\nsed: can't read big.html: No such file or directory\n", "sed -n -f rules.sed big.html",
+             "Exit code 1\nsed: can't read big.html: No such file or directory"),
+            ("head: cannot open 'big.html' for reading: No such file or directory\n" + pad + "\n",
+             "head -n 1 big.html; pwd --bad",
+             ("Exit code 2\nhead: cannot open 'big.html' for reading: No such file or directory\n"
+              "bash: line 1: pwd: --: invalid option\npwd: usage: pwd [-LP]")),
+            ("needle\nx\n" + pad + "\nx\nneedle\n",
+             "grep -C 1 --group-separator='grep: big.html: No such file or directory' -F needle big.html missing.txt",
+             ("Exit code 2\nbig.html:needle\nbig.html-x\ngrep: big.html: No such file or directory\n"
+              "big.html-x\nbig.html:needle\ngrep: missing.txt: No such file or directory")),
+        ):
+            with open(self.big, "w") as fh:
+                fh.write(content)
+            self.transcript(("Bash", {"command": cmd}, (True, out)))
+            self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
+        # Here the mockup holds neither `needle` nor ` big.html: No`, so each search below prints only the errors (or
+        # the match from the file named `grep`) shown.
+        with open(self.big, "w") as fh:
+            fh.write(pad + "\n")
+        for cmd, out in (
+                         # Bug this would catch: a line naming `missing big.html` named big.html.
+                         ("grep -F needle big.html 'missing big.html'",
+                          "Exit code 2\ngrep: missing big.html: No such file or directory"),
                          # Bug this would catch: two grep error lines trusted when an operand's own name (`grep`) can
                          # start a printed line like one: `grep:` and then the line of the file named grep.
                          ("grep -F ' big.html: No' grep big.html missing.txt",
                           ("Exit code 2\ngrep: big.html: No such file or directory\n"
                            "grep: missing.txt: No such file or directory")),
-                         # Bug this would catch: a --group-separator, printed with no file name before it, was
-                         # trusted as grep's error when the call showed two error lines.
-                         (("grep -C 1 --group-separator='grep: big.html: No such file or directory' -F needle big.html "
-                           "missing.txt"), ("Exit code 2\nbig.html:needle\nbig.html-x\n"
-                                          "grep: big.html: No such file or directory\nbig.html-x\nbig.html:needle\n"
-                                          "grep: missing.txt: No such file or directory")),
                          # Bug this would catch: a line about the operand `'big.html'` (its quotes part of its name,
                          # which grep writes bare) was also read as naming big.html.
                          ("grep -F needle big.html \"'big.html'\"",
@@ -412,7 +437,7 @@ class MockupLeft(unittest.TestCase):
                           "Exit code 2\ngrep: 'big.html': No such file or directory"),
                          # Bug this would catch: any assignment before a grep passed as one that keeps its errors in
                          # English, so a translated error on another file read as a stop before big.html.
-                         ("LANG=de_DE.UTF-8 grep -n x big.html missing.txt",
+                         ("LANG=de_DE.UTF-8 grep -F needle big.html missing.txt",
                           "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden"),
                          # Bugs caught by the next four: a C setting that does not fix the language of error lines
                          # passed as one that does: LC_TIME sets no messages, an exported LC_ALL overrides LANG and
@@ -559,11 +584,11 @@ class MockupLeft(unittest.TestCase):
     def test_comment_and_quoted_here_document_open_no_file(self):
         # Bug caught: a comment and the body of a quoted here-document, which Bash never runs, were read as commands,
         # so `pwd # head < big.html` and a here-document holding the line `head < big.html` asked for --mockup.
-        # Bug caught by the two with an unquoted `<<B` (`cat <<'A' <<B` and `cat <<B`): one here-document whose
-        # delimiter had no quote made every body of the command, and its own plain text, read as commands, though Bash
-        # runs only a command substitution in such a body.
         for cmd in ("pwd # head < big.html", "pwd;# cat big.html", "cat > notes.txt <<'EOF'\nhead < big.html\nEOF",
                     "cat > n.txt <<-\"EOF\"\n\t(head < big.html)\n\tEOF\npwd", "cat <<'A' <<\\B # x\ncat big.html\nA\n< big.html\nB",
+                    # Bug caught by these two: one here-document whose delimiter had no quote made every body of the
+                    # command, and its own plain text, read as commands, though Bash runs only a command substitution
+                    # in such a body.
                     "cat <<'A' <<B\nhead < big.html\nA\nplain\nB", "cat <<B\nhead < big.html\nB",
                     # Bug caught by these two (review F1): the text from a `$(` or backquote to the body's end was read
                     # as commands, so a literal line after `$(pwd)` or `` `pwd` `` asked for --mockup.

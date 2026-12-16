@@ -641,7 +641,7 @@ health() {
       (.engine |= if . then tree else . end) | .cards |= map_values(if .of == "card" then tree else . end | if .own then .own |= tree else . end)' <<<"$stopped") \
     || { rm -rf "$hd"; return 1; }
   fi
-  # The loop's forks with no child that spun (loopspins()); with none, no jq starts.
+  # The loop's childless forks over SPINCPU processor seconds (loopspins()); with none, no jq starts.
   sf=''; [ "$loop" != true ] || sf=$(loopspins)
   if [ -z "$sf" ]; then sf='[]'
   else sf=$(jq -Rcs 'split("\n") | map(select(. != "") | split("\t") | map(tonumber) | {pid: .[0], ageSec: .[1], cpuSec: .[2]})' <<<"$sf") || { rm -rf "$hd"; return 1; }; fi

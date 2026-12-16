@@ -160,9 +160,10 @@ testissue() { # <test file> <title> <body>
 # stderr how to release it.
 TACARDS=$TESTACTS/cards.json
 # Foreman reserves "Fix ... on main" for repairs. Keep the Tests page title for released and retried cards.
-TAREDFIX='def redtest($files):
-  .foreman == true and (.file | strings | length > 0 and IN($files[]))
-  and (.title == ("Tests page: " + .file) or (.title | strings | test("^Fix .+ on main\\b")));'
+# TAREDTITLE is shared with testcardact.sh so releasing a pre-upgrade held card marks only repair titles as foreman.
+# Both type guards return a boolean (never empty via `strings`), so `.foreman = (... and redtitle)` keeps entries with null file or title.
+TAREDTITLE='def redtitle: (.file | type == "string" and length > 0) and (.title | type == "string") and (.title == ("Tests page: " + .file) or (.title | test("^Fix .+ on main\\b")));'
+TAREDFIX="$TAREDTITLE"' def redtest($files): .foreman == true and redtitle and (.file | IN($files[]));'
 testcard() { # <test file> <title> <body> [held [<why it is held>] | foreman]
   local id
   id=$(tcadd "$1" "$2" "$3" "${4:-}") || return 1
@@ -820,6 +821,27 @@ tastop() { # <id>
   done
   echo "conveyor: the test action $1 did not end within 40 s of its stop" >&2; return 1
 }
+# The objects of the test actions' records in $TESTACTS (each .json file, in the order of their names), as a JSON
+# array (piped through <jq filter> when given); [] when the folder or a file does not read. With <skip> (a file's name,
+# as pssnap() leaves out the store), that file and any dangling link are left out.
+tarecords() { # [<skip>] [<jq filter>]
+  local p fs=()
+  if [ -n "${1:-}" ]; then
+    [ ! -d "$TESTACTS" ] || for p in "$TESTACTS"/*.json; do [ ! -e "$p" ] || [ "$p" = "$TESTACTS/$1" ] || fs+=("$p"); done
+    [ "${#fs[@]}" != 0 ] || { echo '[]'; return; }
+  else
+    [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
+    [ -e "${fs[0]:-}" ] || { echo '[]'; return; }
+  fi
+  jq -cs "map(objects)${2:+ | $2}" "${fs[@]}" 2>/dev/null || echo '[]'
+}
+# The dead runner pids of the test actions' records <json> (state running whose process is gone), a JSON array of numbers.
+tadead() { # <records json>
+  local p dead=()
+  [ -n "${1:-}" ] && [ "$1" != '[]' ] || { echo '[]'; return; }
+  for p in $(jq -r '.[] | select(.state == "running") | .pid | numbers' <<<"$1" 2>/dev/null); do kill -0 "$p" 2>/dev/null || dead+=("$p"); done
+  [ "${#dead[@]}" != 0 ] && jq -cn '$ARGS.positional | map(tonumber)' --args "${dead[@]}" || echo '[]'
+}
 # The actions' records, newest first, as a JSON array (the snapshot's). One whose record says running and whose
 # runner is gone (the machine restarted) is failed, saying so. It lists the newest TATEXT_SHOWN, and of the older ones
 # each file's newest judge with a verdict (the Board's issue preview gives it) and each debugger of a round it lists or
@@ -829,15 +851,14 @@ tastop() { # <id>
 # the Board shows the text as it comes, and has it for View and Copy after the end and after a reload.
 TATEXT_SHOWN=20 TATEXT_MAX=16000 TADEBUGKEPT=5
 testacts() {
-  local a p id t dead=() fs=() tx=()
-  [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
-  [ -e "${fs[0]:-}" ] || { echo '[]'; return; }
-  a=$(jq -cs 'map(objects) | sort_by(.start) | reverse' "${fs[@]}" 2>/dev/null) || { echo '[]'; return; }
-  for p in $(jq -r '.[] | select(.state == "running") | .pid | numbers' <<<"$a"); do kill -0 "$p" 2>/dev/null || dead+=("$p"); done
-  a=$(jq -c --argjson n "$TATEXT_SHOWN" '($ARGS.positional | map(tonumber)) as $d | map(if .state == "running" and (.pid | IN($d[])) then .state = "failed" | .reason = "its session ended with no record of how: the engine running it was ended" else . end)
+  local a d id t tx=()
+  a=$(tarecords '' 'sort_by(.start) | reverse')
+  [ "$a" != '[]' ] || { echo '[]'; return; }
+  d=$(tadead "$a")
+  a=$(jq -c --argjson n "$TATEXT_SHOWN" --argjson k "$TADEBUGKEPT" --argjson d "$d" 'map(if .state == "running" and (.pid | IN($d[])) then .state = "failed" | .reason = "its session ended with no record of how: the engine running it was ended" else . end)
     | ([.[:$n][] | select(.action == "debug") | .round | strings] + (.[$n:] | map(select(.action == "debug" and (.round | type) == "string")) | group_by(.file) | map(reduce .[].round as $r ([]; if any(.[]; . == $r) then . else . + [$r] end) | .[:$k]) | add // [])) as $rs
     | .[:$n] + (.[$n:] | map(select(.action == "judge" and .state == "done" and (.verdict | strings) != "no verdict")) | group_by(.file) | map(first)) + (.[$n:] | map(select(.action == "debug" and (.round | strings | IN($rs[])))))
-      + (.[$n:] | map(select((.state == "queued" or .state == "running") and (.action != "debug" or (((.round | strings | IN($rs[]))) // false | not))))) | sort_by(.start) | reverse' --argjson k "$TADEBUGKEPT" --args "${dead[@]}" <<<"$a") || { echo '[]'; return; }
+      + (.[$n:] | map(select((.state == "queued" or .state == "running") and (.action != "debug" or (((.round | strings | IN($rs[]))) // false | not))))) | sort_by(.start) | reverse' <<<"$a") || { echo '[]'; return; }
   for id in $(jq -r '.[] | .id | strings | select(test("^[0-9a-f]{12}$"))' <<<"$a"); do
     [ ! -r "$TESTACTS/$id.txt" ] || tx+=(--rawfile "t$id" "$TESTACTS/$id.txt")
   done

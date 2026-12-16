@@ -12,6 +12,7 @@ from pylib.foreman import (
     actions,
     common,
     common_claim,
+    context,
     history,
     picker,
     run,
@@ -297,6 +298,23 @@ class Procedures(Base):
         self.assertFalse(list(Path(common.PENDING).glob("*.wake")))
         self.assertEqual(state.read_text().count("pitfalls:"), 1)
         self.assertTrue(state.read_text().endswith("Findings that repeat)\n"))
+
+    def test_pitfalls_due_et_over_seven_days(self):
+        # Bug caught (E1): context.pitfalls_due() fired when an open pitfalls item was 7 days old in America/New_York
+        # instead of older than 7 days, disagreeing with state_old() and procedures.md.
+        Path(common.FD, "state.md").write_text(
+            "- 2026-12-08 pitfalls: run conveyor.sh pitfalls again (foreman.sh procedures, Findings that repeat)\n",
+            encoding="utf-8",
+        )
+        # 2026-12-15T00:00:00Z = 2026-12-14 19:00 ET (6 days old); 2026-12-15T05:00:00Z = 2026-12-15 00:00 ET (7 days).
+        for ts in (1797292800, 1797310800):
+            with mock.patch("pylib.foreman.context.time.time", return_value=ts):
+                self.assertFalse(context.pitfalls_due(context.state_file()))
+                self.assertNotIn('procedures "Findings that repeat"', context.context_head())
+        # 2026-12-16T05:00:00Z = 2026-12-16 00:00 ET (8 days old, older than 7 days).
+        with mock.patch("pylib.foreman.context.time.time", return_value=1797397200):
+            self.assertTrue(context.pitfalls_due(context.state_file()))
+            self.assertIn('procedures "Findings that repeat"', context.context_head())
 
 
 if __name__ == "__main__":

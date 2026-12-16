@@ -342,20 +342,13 @@ rlpick() {
   if [ "$(jq --arg f "$1" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$2" 2>/dev/null)" = false ]; then echo rl; else echo hold; fi
 }
 # cardkind() (lib/cardlanes.sh) of <issue json>, its body read as the one fence reader keeps it (unfenced(),
-# lib/issueform.sh). A line the reader refuses (`line <n>: ...`: an HTML comment or block, a fence in a quote) is
-# read as an empty line and the body read again, so the rest of the body keeps its fences: a refused line only ever
-# shows more text, which at worst reads a release fix (a held follow-up, the safe side). Read by followups() for its
-# release fix card. Bug: a `Release fix:` line in a fenced example of an ordinary issue, also one with an HTML comment
-# the reader refuses, made its findings on a pipeline file held follow-ups.
+# lib/issueform.sh, with code 1, falling back to its loose read, code 2, on a refusal such as an HTML comment or block,
+# so a fence inside a multiline HTML comment never opens a fence outside it). Read by followups() for its release fix
+# card. Bug: a `Release fix:` line in a fenced example of an ordinary issue, also one after an HTML comment containing a
+# fence, made its findings on a pipeline file held follow-ups.
 unfencedkind() { # <issue json>
-  local b r n i=0 max; b=$(jq -r '.body // "" | strings' <<<"$1") || return 1
-  max=$(wc -l <<<"$b")
-  while :; do
-    if r=$(unfenced 0 "" "$b"); then break; elif [ $? != 2 ]; then return 1; fi
-    n=${r#line }; n=${n%%:*}
-    [[ $n =~ ^[1-9][0-9]*$ ]] && [ $((i += 1)) -le "$max" ] || { echo "the fence reader's refusal names no line: $r" >&2; return 1; }
-    b=$(awk -v n="$n" 'NR == n { $0 = "" } 1' <<<"$b") || return 1
-  done
+  local b r; b=$(jq -r '.body // "" | strings' <<<"$1") || return 1
+  if r=$(unfenced 0 "" "$b" 0 1); then :; elif [ $? = 2 ]; then r=$(unfenced 0 "" "$b" 0 2) || return 1; else return 1; fi
   jq -r --arg fu "${FOLLOWUP:-}" --arg b "$r" "$CARDKIND"'.body = $b | cardkind($fu)' <<<"$1"
 }
 # The parent's name in the label "Review follow-up of <parent>" of a follow-up card with no GitHub issue, for card
@@ -467,7 +460,7 @@ Kind: $ek$cost${why:+$'\n'"Why: the judge of that card's review found it real, b
     read -ra kept <<<"${gi[$g]}"
     for ((k = 0; k < ${#kept[@]}; k += FUMAX)); do fufile "$1" "$2" "$3" "$g" "$from" "${kept[@]:k:FUMAX}" || return 1; done
   done; furelease "$3" "${tcrel[@]}" || return 1
-  fulist "${#nums[@]}" "${nums[@]}" "${cids[@]}"
+  if [ -n "$nocard" ]; then jq -cn '$ARGS.positional' --args "${cids[@]}"; else jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}"; fi
 }
 
 # A finding whose Proof says it was seen in real logs or records (jq test(), case aside): harm whatever its judge
@@ -493,17 +486,17 @@ healways() { jq -ce '[.properties.decisions.items.anyOf[].properties.heal.enum /
 # one not of healways(), or with another effect, is dropped and the entry written without it. A sighting with a kind sets the heal it gives, or takes it off, on an entry no batch card holds (HEALSSAME again).
 # Callers: judged() (lib/review.sh, from: review, by healsput()), followups() (a finding left at a first card's last review) and healssort() (lib/heals.sh, from: sort).
 healsadd() { # <card> <issue> <area | ""> <why> <finding> <review | sort> [<kind> [<heal>]]
-  local l id e=${7:-self-heals} h=${8:-} f
+  local l id e=${7:-self-heals} h=${8:-} f b
   [[ $# -le 8 && $2 =~ ^[0-9]+$ && $1 == *[![:space:]]* && $4 == *[![:space:]]* && $5 == *[![:space:]]* && $6 =~ ^(review|sort)$ ]] \
     && jq -e --arg e "$e" 'index($e) != null or $e == "harm"' <<<"$LISTKINDS" >/dev/null || return 2
   [ -z "$h" ] || { [ "$e" = self-heals ] && healways | jq -e --arg h "$h" 'index($h) != null' >/dev/null; } || h=''; f=$(healsfile "$e")
   l=$(jq -cn --arg c "$1" --argjson n "$2" --arg a "$(areapick "$5" "$3")" --arg why "$4" --arg f "$5" --arg from "$6" --arg repo "$REPO" --arg e "$e" --arg h "$h" \
     "$HEALSONE"'
     {card: $c, issue: $n, repo: $repo, area: (if $a == "" then null else $a end), finding: ($f | one), why: ($why | one), effect: $e, from: $from} + (if $h == "" then {} else {heal: $h} end)') \
-    && id=$([ "$f" = "$DOCSDRIFT" ] && echo d || echo h)$(jq -j '.card, "\n", .finding' <<<"$l" | git hash-object --stdin | cut -c1-12) && [ ${#id} = 13 ] || return 1
+    && id=$([ "$f" = "$DOCSDRIFT" ] && echo d || echo h)$(jq -j '.card, "\n", .finding' <<<"$l" | git hash-object --stdin | cut -c1-12) && [ ${#id} = 13 ] && b=$(healsids "$1" "$2") || return 1
   ( flock 9 || exit 1
     t=$(clock) || exit 1
-    rid=$(healsagain "$f" "$id" "$l" "$t" 1); case $? in
+    rid=$(healsagain "$f" "$id" "$l" "$t" 1 "$b"); case $? in
       0) ;;
       3) rid=$id; jq -c --arg id "$id" --arg t "$t" '{id: $id, time: $t} + .' <<<"$l" >> "$f" || exit 1 ;;
       *) exit 1 ;;
@@ -520,16 +513,16 @@ healsids() { # <card> <issue>
 }
 # The entries of the self-heals list and the docs list that the batch card or docs sweep card <card> of <issue> holds
 # (healsids()), given back to their list: shut() calls it when it closes that card before it lands, so the next card
-# of their area holds them. Each keeps the cards it was given back by (freed), which healstake() reads, and counts its days
-# to expire (healsexpire(), lib/heals.sh) from now (seen). Fails when a
-# list cannot be written.
+# of their area holds them. Each keeps the cards it was given back by (freed), which healstake() reads, and on the
+# self-heals list counts its days to expire (healsexpire(), lib/heals.sh) from now (seen). Fails when a list cannot be written.
 healsfree() { # <card> <issue>
   local ids f
   for f in "$SELFHEALS" "$DOCSDRIFT"; do
     grep -qF '"batched":' "$f" 2>/dev/null || continue
     ids=$(healsids "$1" "$2") || return 1
     ( flock 9 || exit 1
-      jq -c --argjson ids "$ids" --arg t "$(clock)" 'if type == "object" and .batched != null and (.batched | IN($ids[])) then .freed = ((.freed // []) + [.batched] | unique) | del(.batched) | .seen = $t else . end' \
+      t=''; [ "$f" != "$SELFHEALS" ] || t=$(clock) || exit 1
+      jq -c --argjson ids "$ids" --arg t "$t" 'if type == "object" and .batched != null and (.batched | IN($ids[])) then .freed = ((.freed // []) + [.batched] | unique) | del(.batched) | if $t == "" then . else .seen = $t end else . end' \
         "$f" > "$f.new" && mv -f "$f.new" "$f" || { rm -f "$f.new"; exit 1; } ) 9>>"$f.lock" || return 1
   done
 }
@@ -947,7 +940,7 @@ mainholds() { # <card> <issue> <worktree> <issue json> <commit>
   # case. Main's copy of each must hold every line the patch adds to it, so a case of the card that main's copy lacks
   # is not taken as run.
   if d=$(mktemp -d) && { GIT_INDEX_FILE=$d/index git -C "$wt" read-tree "$5" && GIT_INDEX_FILE=$d/index git -C "$wt" apply --cached "$wt.patch"; } 2>/dev/null; then
-    mapfile -t fs < <(GIT_INDEX_FILE=$d/index git -C "$wt" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM "$5" -- 2>/dev/null | testonly | nothelpers "$wt")
+    mapfile -t fs < <(owntests "$wt" "$5" "$d/index")
     tr=$(GIT_INDEX_FILE=$d/index git -C "$wt" write-tree 2>/dev/null) || tr=''
     for f in "${fs[@]}"; do
       if [ ! -f "$wt/$f" ]; then why+=" its test file $f is not on main;"

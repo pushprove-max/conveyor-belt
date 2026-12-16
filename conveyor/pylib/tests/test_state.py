@@ -113,6 +113,7 @@ GOOD = [
     line("warm", pingedAt=T),
     line("rebase", port=True),
     line("land", "refused", reason="stale", sec=3),
+    line("land", "refused", reason="redgone", sec=1),
     line("fit", fitKind="threeway", sec=1),
     line("loopend", stop="new-p2", rounds=0, **{"pass": 1}),
 ]
@@ -428,10 +429,10 @@ class Check(Folder):
         older = {k: v for k, v in schema.FIELDS.items() if k != "fitKind"}
         older["kind"] = schema.Annotated[schema.Literal["check", "transport"], schema.ALT]
         texts = [json.dumps(x) for x in GOOD if x["step"] in ("land", "fit")]
-        self.assertEqual(len(texts), 2, "GOOD has no land or no fit line")
+        self.assertGreaterEqual(len(texts), 2, "GOOD has no land or no fit line")
         with mock.patch.object(schema, "STEPS", tuple(s for s in schema.STEPS if s not in ("land", "fit"))), \
                 mock.patch.object(schema, "FIELDS", older):
-            self.assertEqual([schema.kind(json.loads(t)) for t in texts], ["unknown", "unknown"], f"an older engine's kind of {texts}")
+            self.assertEqual([schema.kind(json.loads(t)) for t in texts], ["unknown"] * len(texts), f"an older engine's kind of {texts}")
 
     def test_checks_stdin_with_no_database_and_odd_lines(self):
         """check - reads its card lines from stdin alone (reccheck(), lib/records.sh: the copies the engine checks are no
@@ -446,6 +447,26 @@ class Check(Folder):
                          (0, "2\t(not JSON)\tbad\n3\t(not JSON)\tbad\n4\tsec\tbad\n6\tsec\tbad\n", ""), f"state.py check - of {data!r}")
         self.assertEqual(self.call("check", "-", data=(good + "\n").encode()), (0, "", ""), "state.py check - of one good line")
         self.assertEqual(os.listdir(self.folder), [], "state.py check - made a file in the state folder")
+
+    def test_requires_booleans_for_resume_flags(self):
+        """Bug: generated() checks null, false, and a dict across schema fields, not True or scalar lookalikes.
+        resumedFix, resumeLost, and resumedEmpty must accept True and reject "yes" and 1 as bad (not unknown) across
+        state.py check -, schema.refused(), and schema.load()."""
+        for step, field in (("fix", "resumedFix"), ("fix", "resumeLost"), ("build", "resumedEmpty")):
+            good = line(step, **{field: True})
+            self.assertEqual(self.call("check", "-", data=(json.dumps(good) + "\n").encode()), (0, "", ""), f"check - {field}=True")
+            self.assertIs(getattr(schema.load(good), field), True, f"schema.load {field}=True")
+            self.assertIsNone(schema.refused(good), f"schema.refused {field}=True")
+            for bad_val in ("yes", 1):
+                bad = line(step, **{field: bad_val})
+                self.assertEqual(self.call("check", "-", data=(json.dumps(bad) + "\n").encode()),
+                                 (0, f"1\t{field}\tbad\n", ""), f"check - {field}={bad_val!r}")
+                msg = schema.refused(bad)
+                self.assertIsNotNone(msg, f"schema.refused {field}={bad_val!r}")
+                self.assertIn(field, msg, f"schema.refused {field}={bad_val!r}")
+                with self.assertRaises(schema.SchemaError, msg=f"schema.load {field}={bad_val!r}") as err:
+                    schema.load(bad)
+                self.assertEqual(err.exception.field, field, f"schema.load {field}={bad_val!r}")
 
 
 class Declined(Folder):

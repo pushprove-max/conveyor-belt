@@ -98,3 +98,23 @@ t_h28onlyrel() {
   [ "$(cat "$T/$CASE/run.out")" = $'only: 2 []\nall: 0 [1]' ] \
     || fail "the release of #8 during the check: under --only 6,7 the picks did not go on, or without it they were not stopped (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry he5a7360f73ae. Bug it catches: on a paused belt while a machine hold stands, turnask() skips the pick
+# so pickrun() never reaches relpaused(), leaving a dead release run marked running until the hold clears. turnopen()
+# now reaps a dead release run on every turn beside fullreap().
+t_h28mholdgone() {
+  setup "[$(issue 7 2026-01-01)]"
+  local dead run=$T/$CASE/cards/release/run.json
+  true & dead=$!; wait "$dead"
+  mkdir -p "${run%/*}" && jq -n --argjson p "$dead" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z",
+    ended: null, state: "running", restarted: null, sha: "abc", pid: $p, reasons: []}' > "$run" || fail "the fixture could not be made"
+  loop control pause > /dev/null || fail "control pause was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8
+    machineheld() { echo "the machine hold stands"; }; pushturn() { :; }; askjob() { :; }
+    serve="" nopack="" pusher="" htold="" told="" lim="" base=5 cap=5 ttook=0 rtried=0 atried=0
+    turnopen; echo "now=$now mhold=$mhold"'
+  [ "$RC" = 0 ] && grep -qx 'now=paused mhold=the machine hold stands' "$T/$CASE/run.out" \
+    && jq -e '.state == "stopped" and (.ended | type) == "string" and (.reasons | index("its process ended before it wrote its end: the run was lost, and must start again") != null)' "$run" > /dev/null \
+    || fail "turnopen() on a paused belt with a machine hold left the dead release run (pid $dead) marked running (exit $RC): $(cat "$run") $(cat "$T/$CASE/run.out")"
+}

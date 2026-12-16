@@ -516,7 +516,7 @@ t_judgedfixtree() {
 # the review session and the judge's call stubbed. The arguments are the findings each review reads, the judge's answers
 # to the first two, and the change each of the first two fix rounds makes (told(), with fixtree and refix set as
 # cardfix() sets them). The third review's judge has no answer: its message is kept, $T/$CASE/judged. card() keeps in
-# ftree the tree of the first review whose judge ruled a finding.
+# ftree each ruled citation's first-ruling tree.
 judgedthree() { # <review 1> <review 2> <review 3> <judge 1> <judge 2> <fix 1> <fix 2>
   fwt
   RV1=$1 RV2=$2 RV3=$3 JA1=$4 JA2=$5 FX1=$6 FX2=$7 fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
@@ -552,6 +552,15 @@ t_judgedrulingafter() {
     'printf "%s\n" f1 g2 f3 > f.txt; echo x >> b.txt' 'echo y >> b.txt'
   grep -qxF '+g2' "$T/$CASE/judged" && ! grep -qE '^  Lines at f.txt:2 \(the code ' "$T/$CASE/judged" \
     || fail "the judge's message holds the lines as they were before a change that came before the ruling, so it would rule from the code on a repeat that keeps its ruling: $(cat "$T/$CASE/judged")"
+}
+# Bug it catches (hc04dbc8aa9ff): an unrelated ruling in review 1 set one card-wide ftree before fix round 1 rewrote
+# f.txt:2, so review 3 got pre-fix-1 lines under `the code at the first ruling` though f.txt:2 was first ruled in review 2.
+t_judgedrulingother() {
+  judgedthree $'[P2] b.txt:1 an unrelated note\n[P2] b.txt:1 a real defect' $'[P2] f.txt:2 the note is cut at 24 columns\n[P2] b.txt:1 a second real defect' '[P2] f.txt:2 the note is cut at 32 columns' \
+    $'F1 DECLINE: other: unrelated\nF2 ACCEPT: harm: it is real. Cost to every card: none' $'F1 DECLINE: not this change: the code before the change cuts it too\nF2 ACCEPT: harm: it is real. Cost to every card: none' \
+    'printf "%s\n" f1 g2 f3 > f.txt; echo x >> b.txt' 'echo y >> b.txt'
+  grep -qxF '+g2' "$T/$CASE/judged" && ! grep -qE '^  Lines at f.txt:2 \(the code ' "$T/$CASE/judged" \
+    || fail "review 3 showed pre-fix-1 lines for f.txt:2 though it was first ruled in review 2 and unchanged after it: $(cat "$T/$CASE/judged")"
 }
 # Bug it catches (#1734): the judge was given the tree before the card's first fix round in place of the one before the
 # last, so a line that round 1 added and round 2 deleted (z4) was not in its message. Review 1's judge rules f.txt:2

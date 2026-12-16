@@ -6,7 +6,7 @@
 # reason (never a 0 or an empty list that reads as measured), a host that did not answer is said to be unreachable,
 # and a sum with an unpriced step in it is unknown, never the sum of the priced part.
 # This file has the data contract and the host's one-off reads (contract, history, historyserver, work, older,
-# donewhen, shot, excerpts, bench, update), and the host's price notes in a Foreman's folder (pricenotes); dashboard-cards.test.sh and dashboard-local.test.sh have the others.
+# donewhen, shot, excerpts, bench, update, digest), and the host's price notes in a Foreman's folder (pricenotes); dashboard-cards.test.sh and dashboard-local.test.sh have the others.
 set -euo pipefail
 # CONVEYOR_SHELL_TEST_CASE=<part>[,<part>] runs only those parts (each part's `) & started <part>` line below), as the
 # coverage map selects them (.conveyor/test-changed.sh, issue 527); an unknown name exits 2. Unset, every part runs.
@@ -814,6 +814,183 @@ urun
 rec '.error == "main has 1 commit(s) that origin/main does not; it is left as it is" and .ahead == 1' \
   "a Board in its own checkout no longer reports that checkout's unpushed commits"
 ) & started update
+
+# --- decision.sh digest (#3552): --no-picks omits the picker section and skips reading $RULINGS while preserving
+# identical ledger output; default and --picks modes preserve picker output, ET date rollover, missing-ledger and
+# error reporting. Bug caught: --no-picks still parsed $RULINGS into a temp file and discarded the result ---
+( fresh digest
+RL=$T/rulings.jsonl
+cat > "$PPL" <<'EOF'
+{"id":"open-1","askedAt":"2026-01-01T15:00:00Z","question":"Ship v2?","proposedDefault":"yes","source":"test","answeredAt":null,"answer":null}
+{"id":"roll-1","askedAt":"2026-01-02T03:00:00Z","question":"Keep cache?","proposedDefault":"yes","source":"test","answeredAt":"2026-01-02T03:30:00Z","answer":"yes"}
+{"id":"corr-1","askedAt":"2026-01-01T13:00:00Z","question":"Use dark theme?","proposedDefault":"no","source":"test","answeredAt":"2026-01-01T14:00:00Z","answer":"yes","history":[{"who":"owner","at":"2026-01-01T16:00:00Z","answer":"no"}]}
+{"id":"next-1","askedAt":"2026-01-02T05:10:00Z","question":"Next day ask?","proposedDefault":"no","source":"test","answeredAt":"2026-01-02T05:30:00Z","answer":"no"}
+EOF
+cat > "$RL" <<'EOF'
+{"id":"r-pick-1","source":"ask","utc":"2026-01-02T03:45:00Z","question":"Pick cache size?","answer":"Large"}
+{"id":"r-dup","source":"ask","utc":"2026-01-01T18:00:00Z","question":"ship v2","answer":"yes"}
+{"id":"r-void","source":"ask","void":true,"utc":"2026-01-01T18:30:00Z","question":"Void pick?","answer":"no"}
+{"id":"r-stand","source":"standing","utc":"2026-01-01T19:00:00Z","question":"Standing rule?","answer":"yes"}
+{"id":"r-next","source":"ask","utc":"2026-01-02T05:45:00Z","question":"Next day pick?","answer":"Small"}
+EOF
+dec() {
+  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" CONVEYOR_MAIN="$MAIN" CONVEYOR_LEDGER="$PPL" CONVEYOR_RULING_LOG="$RL" \
+    timeout "$(loadlimit 10)" bash "$DECIDE" "$@"
+}
+full=$(dec digest 2026-01-01) || fail "decision.sh digest 2026-01-01 exited non-zero"
+nopicks=$(dec digest 2026-01-01 --no-picks) || fail "decision.sh digest 2026-01-01 --no-picks exited non-zero"
+picks_only=$(dec digest 2026-01-01 --picks "$PPL") || fail "decision.sh digest 2026-01-01 --picks exited non-zero"
+[ "$full" = "$nopicks"$'\n'"$picks_only" ] \
+  || fail "digest --no-picks plus --picks did not match full digest output (full: $full)"
+want_ledger=$'# The owner\'s decisions, 2026-01-01 (ET)\n## Open (1)\n- open-1, asked 2026-01-01 10:00 ET: Ship v2? (default: yes)\n## Answered 2026-01-01 (2)\n- 11:00 corr-1: Use dark theme? -> yes (corrected; earlier: no)\n- 22:30 roll-1: Keep cache? -> yes'
+want_picks=$'## Other picker answers 2026-01-01 (1)\n- 22:45 r-pick-1: Pick cache size? -> Large'
+[ "$nopicks" = "$want_ledger" ] || fail "digest --no-picks output mismatch: $nopicks"
+[ "$picks_only" = "$want_picks" ] || fail "digest --picks output mismatch: $picks_only"
+# Bug caught (#3552): --no-picks read $RULINGS even though the picker section is omitted; a FIFO with no writer blocks
+# open(O_RDONLY) until timeout if $RULINGS is opened or read.
+mkfifo "$T/rulings.fifo"
+nopicks_fifo=$(RL="$T/rulings.fifo" dec digest 2026-01-01 --no-picks) \
+  || fail "digest --no-picks attempted to read \$RULINGS (blocked on FIFO or exited non-zero)"
+[ "$nopicks_fifo" = "$nopicks" ] || fail "digest --no-picks with FIFO \$RULINGS differed from normal --no-picks: $nopicks_fifo"
+# ET date rollover: 2026-01-02T05:30Z/05:45Z fall on 2026-01-02 ET; 03:30Z/03:45Z stayed on 2026-01-01 ET.
+day2=$(dec digest 2026-01-02) || fail "decision.sh digest 2026-01-02 exited non-zero"
+day2_np=$(dec digest 2026-01-02 --no-picks) || fail "decision.sh digest 2026-01-02 --no-picks exited non-zero"
+want_day2_ledger=$'# The owner\'s decisions, 2026-01-02 (ET)\n## Open (1)\n- open-1, asked 2026-01-01 10:00 ET: Ship v2? (default: yes)\n## Answered 2026-01-02 (1)\n- 00:30 next-1: Next day ask? -> no'
+want_day2_picks=$'## Other picker answers 2026-01-02 (1)\n- 00:45 r-next: Next day pick? -> Small'
+[ "$day2_np" = "$want_day2_ledger" ] || fail "digest 2026-01-02 --no-picks rollover mismatch: $day2_np"
+[ "$day2" = "$want_day2_ledger"$'\n'"$want_day2_picks" ] || fail "digest 2026-01-02 rollover mismatch: $day2"
+# Missing ruling log without --no-picks reports NOT READ; --no-picks still succeeds with ledger output only.
+missing_rl=$T/no-such-rulings.jsonl
+unreadable=$(RL="$missing_rl" dec digest 2026-01-01) || fail "digest with missing \$RULINGS exited non-zero"
+[ "$unreadable" = "$want_ledger"$'\n'"## Other picker answers 2026-01-01 (not read)"$'\n'"- NOT READ: $missing_rl" ] \
+  || fail "digest with missing \$RULINGS did not report NOT READ: $unreadable"
+nopicks_missing=$(RL="$missing_rl" dec digest 2026-01-01 --no-picks) || fail "digest --no-picks with missing \$RULINGS exited non-zero"
+[ "$nopicks_missing" = "$want_ledger" ] || fail "digest --no-picks with missing \$RULINGS mismatch: $nopicks_missing"
+# Missing ledger, invalid date, bad usage and malformed ledger still report errors.
+rc=0; err=$(PPL="$T/missing.jsonl" dec digest 2026-01-01 2>&1 >/dev/null) || rc=$?
+[ "$rc" -eq 1 ] && grep -qF "no ledger at $T/missing.jsonl" <<<"$err" || fail "missing ledger (default) gave rc=$rc err=$err"
+rc=0; err=$(PPL="$T/missing.jsonl" dec digest 2026-01-01 --no-picks 2>&1 >/dev/null) || rc=$?
+[ "$rc" -eq 1 ] && grep -qF "no ledger at $T/missing.jsonl" <<<"$err" || fail "missing ledger (--no-picks) gave rc=$rc err=$err"
+rc=0; err=$(dec digest 2026-02-30 2>&1 >/dev/null) || rc=$?
+[ "$rc" -eq 2 ] && grep -qF "is not a date" <<<"$err" || fail "bad date (default) gave rc=$rc err=$err"
+rc=0; err=$(dec digest 2026-01-01 --no-picks extra 2>&1 >/dev/null) || rc=$?
+[ "$rc" -eq 2 ] && grep -qF "usage:" <<<"$err" || fail "extra arg after --no-picks gave rc=$rc err=$err"
+printf '%s\nnot-json\n' "$(head -n 1 "$PPL")" > "$T/bad.jsonl"
+rc=0; err=$(PPL="$T/bad.jsonl" dec digest 2026-01-01 2>&1 >/dev/null) || rc=$?
+[ "$rc" -eq 1 ] && grep -qF "malformed ledger (line 2)" <<<"$err" || fail "malformed ledger (default) gave rc=$rc err=$err"
+rc=0; err=$(PPL="$T/bad.jsonl" dec digest 2026-01-01 --no-picks 2>&1 >/dev/null) || rc=$?
+[ "$rc" -eq 1 ] && grep -qF "malformed ledger (line 2)" <<<"$err" || fail "malformed ledger (--no-picks) gave rc=$rc err=$err"
+) & started digest
+
+# --- #3553: deferred workspace discovery, backward chunked latest_cwd() with fallback, bounded flock publish_lock(),
+# and subprocess-trimmed alive() ---
+( fresh collector
+stub git "printf '%s\n' \"\$*\" >> '$T/git-calls'; exec $(printf %q "$(type -P git)") \"\$@\""
+dcall() { local script=$1 body=$2; shift 2; timeout "$(loadlimit 20)" bash -c 'source <(sed "/^case \"\${1:-}\" in/,\$d" "$0"); '"$body" "$script" "$@"; }
+drun() { env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_WORKSPACES -u CONVEYOR_SCRATCH -u CODEX_HOME HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 60)" bash "$DASH" "$@"; }
+mkstream() { jq -cn --arg h "$1" --argjson s "$(snap)" --arg at "$NOWISO" '{host: $h, reachable: true, error: null, records: [{repo: "sample", snap: $s, steered: true, repoUrl: null, lastPushAt: null}], stream: {live: true, heardAt: $at, since: null, error: null}}'; }
+# Bug caught (#3553): eager startup ran `git worktree list` and `state-dir` even for --work, --publish and --check,
+# and broke hostfile precedence or explicit overrides.
+jq -cn '{groups: [], other: []}' > "$T/ssh-out"
+: > "$T/git-calls"
+drun --work >/dev/null || fail "--work failed without CONVEYOR_WORKSPACES"
+mkstream devbox > "$OUT/stream.json"
+drun --publish || fail "--publish failed without CONVEYOR_WORKSPACES"
+# --check with XDG hostfile overriding $MAIN/conveyor/host.json and no CONVEYOR_DASHBOARD_DIR skips state-dir & worktree scan.
+mkdir -p "$T/xdg/conveyor"
+jq -cn '{host: "xdgbox", ssh: "user@xdgbox", main: "/srv/main", records: [{repo: "sample", main: "/srv/main"}]}' > "$T/xdg/conveyor/host.json"
+printf '%s\n%s\n%s\n@@end\n' "$(snap)" "$P_URL" 0 > "$T/ssh-out"
+chk=$(OUT='' XDG_CONFIG_HOME="$T/xdg" drun --check) || fail "--check with XDG hostfile failed"
+[[ $chk == *"xdgbox"*"user@xdgbox"* ]] || fail "--check did not preserve XDG hostfile precedence: $chk"
+! grep -qF "worktree list" "$T/git-calls" || fail "non-limit commands ran git worktree list eagerly: $(cat "$T/git-calls")"
+
+# Deferred limit() discovery: discovers Fast-lane parent when unset, honors CONVEYOR_WORKSPACES/CONVEYOR_SCRATCH overrides when set.
+g worktree add -q --detach "$T/wt-base/Fast-lane"
+stub python3 'if [ "${1-}" = "'"$SOURCE"'/.claude/scripts/dashboard_limit.py" ] && [ "${2-}" = build ]; then
+  printf "%s\t%s\n" "${PP_SCRATCH:-}" "${10-}" > "'"$T"'/limit-args"; echo "{}"; exit 0
+fi
+case "${1-}" in */dashboard_limit.py) exit 1 ;; esac; exec '"$(printf %q "$REALPY")"' "$@"'
+quiet
+: > "$T/git-calls"
+drun || fail "collect without overrides failed"
+grep -qF "worktree list" "$T/git-calls" || fail "collect with unset CONVEYOR_WORKSPACES did not resolve worktrees in limit()"
+[ "$(cat "$T/limit-args")" = "${TMPDIR:-/tmp}/conveyor/scratch/${MAIN//[^A-Za-z0-9]/-}"$'\t'"$T/wt-base" ] \
+  || fail "deferred workspace/scratch discovery gave wrong paths: $(cat "$T/limit-args")"
+: > "$T/git-calls"
+run CONVEYOR_WORKSPACES="$T/ov-ws" CONVEYOR_SCRATCH="$T/ov-scr"
+! grep -qF "worktree list" "$T/git-calls" || fail "collect with explicit CONVEYOR_WORKSPACES still ran git worktree list"
+[ "$(cat "$T/limit-args")" = "$T/ov-scr"$'\t'"$T/ov-ws" ] || fail "explicit overrides lost: $(cat "$T/limit-args")"
+
+# Worktree layout vs installed-plugin layout: worktree copy uses primary checkout's BOARD/VIEW_SRC; non-git install keeps its own.
+mkdir -p "$MAIN/.claude/dashboard" "$T/wt-base/Fast-lane/.claude/scripts" "$T/inst/.claude/scripts" "$T/inst/conveyor/lib" "$T/wt-base/Fast-lane/conveyor/lib"
+for d in "$T/wt-base/Fast-lane" "$T/inst"; do
+  cp "$SOURCE/.claude/scripts/dashboard.sh" "$SOURCE/.claude/scripts/dashboard_panels.sh" "$SOURCE/.claude/scripts/dashboard_service.sh" "$d/.claude/scripts/"
+  cp "$SOURCE/conveyor/lib/ghremote.sh" "$d/conveyor/lib/"
+done
+wt_res=$(unset CONVEYOR_MAIN; CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$T/wt-base/Fast-lane/.claude/scripts/dashboard.sh" 'ensure_board; printf "%s\t%s\t%s\n" "$PP_MAIN" "$BOARD" "$VIEW_SRC"')
+[ "$wt_res" = "$MAIN"$'\t'"$MAIN/.claude"$'\t'"$MAIN/.claude/dashboard" ] || fail "worktree board resolution mismatch: $wt_res"
+inst_res=$(CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$T/inst/.claude/scripts/dashboard.sh" 'ensure_board; printf "%s\t%s\n" "$BOARD" "$VIEW_SRC"')
+[ "$inst_res" = "$T/inst/.claude"$'\t'"$T/inst/.claude/dashboard" ] || fail "installed-plugin layout took checkout BOARD: $inst_res"
+
+# Bug caught (#3553): latest_cwd() scanned whole transcripts from byte 0; naive tail slicing can miss boundary-straddling or distant cwds.
+"$REALPY" - "$T" <<'PY'
+import json, os, sys
+t, pad = sys.argv[1], '{"type":"progress","msg":"' + ('x' * 980) + '"}\n'
+straddle = json.dumps({"cwd": "/straddle", "pad": "y" * 3000}) + '\n'
+for name, body in [
+    ('tail.jsonl', '{"cwd":"/early"}\n' + pad * 80 + '{"cwd":"/tail-dir"}\n{"cwd":123}\n{"cwd":"bad\\nline"}\n{"text":"\\"cwd\\":\\"/fake\\""}\n'),
+    ('straddle.jsonl', '{"cwd":"/older"}\n' + pad * 20 + straddle + pad * 64),
+    ('distant.jsonl', '{"cwd":"/distant"}\n' + pad * 1150 + '{"cwd":"bad\\nline"}\n'),
+    ('empty.jsonl', ''),
+]:
+    open(os.path.join(t, name), 'w').write(body)
+PY
+stub grep "printf '%s\n' \"\$*\" >> '$T/grep-calls'; exec $(printf %q "$(type -P grep)") \"\$@\""
+: > "$T/grep-calls"
+cwd_out=$(PATH="$BIN:$PATH" CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" \
+  'printf "%s\t%s\t%s\t%s\t%s\n" "$(latest_cwd "$1/tail.jsonl")" "$(latest_cwd "$1/straddle.jsonl")" "$(latest_cwd "$1/distant.jsonl")" "$(latest_cwd "$1/empty.jsonl")" "$(latest_cwd "$1/missing.jsonl")"' "$T")
+rm -f "$BIN/grep"
+[ "$cwd_out" = $'/tail-dir\t/straddle\t/distant\t\t' ] || fail "latest_cwd tail/straddle/distant/empty mismatch: $cwd_out"
+! grep -qF "tail.jsonl" "$T/grep-calls" || fail "latest_cwd scanned tail.jsonl whole instead of reading tail chunks"
+grep -qF "distant.jsonl" "$T/grep-calls" || fail "latest_cwd did not fall back to full-file scan for distant.jsonl"
+
+# Bug caught (#3553): publish_lock() spun with mkdir+sleep 0.1 and stale rmdir; bounded flock must fail without
+# writing data.js when held past timeout, wait for a holder to update stream.json and unlock, and release in publish_unlock().
+mkfifo "$T/lck.ready" "$T/lck.go" "$T/lck.enter"
+( exec {hfd}>>"$OUT/cache/.publish.lock"; flock -x "$hfd"; echo ok > "$T/lck.ready"; read -r _ < "$T/lck.go"; exec {hfd}>&- ) &
+HPID=$!
+trap 'kill "${HPID:-}" "${PPID_PUB:-}" 2>/dev/null || true' EXIT
+read -r _ < "$T/lck.ready"
+rm -f "$OUT/data.js"
+rc=0
+lerr=$(CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'PUBLISH_LOCK_WAIT=1; ensure_board; republish' 2>&1) || rc=$?
+[ "$rc" -eq 1 ] && [ ! -e "$OUT/data.js" ] && [[ $lerr == *".publish.lock"* ]] || fail "contended republish did not fail bounded without writing data.js: rc=$rc err=$lerr"
+stub flock "rf=$(printf %q "$(type -P flock)"); if \"\$rf\" -n \"\${@: -1}\" 2>/dev/null; then exit 98; fi; echo in > '$T/lck.enter'; exec \"\$rf\" \"\$@\""
+drun --publish &
+PPID_PUB=$!
+exec {efd}<>"$T/lck.enter"; read -t 15 -r _ <&"$efd" || fail "--publish did not enter publish_lock"; exec {efd}>&-
+mkstream after-unlock > "$OUT/stream.json.new" && mv -f "$OUT/stream.json.new" "$OUT/stream.json"
+echo go > "$T/lck.go"
+wait "$HPID" || fail "lock holder failed"
+wait "$PPID_PUB" || fail "--publish failed after lock release"
+rm -f "$BIN/flock"
+grep -qF '"host":"after-unlock"' "$OUT/data.js" || fail "--publish read stream.json before lock release"
+CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'publish_lock && ! flock -n "$CACHE/.publish.lock" true && publish_unlock && flock -n "$CACHE/.publish.lock" true' || fail "publish_lock/publish_unlock did not hold and release $CACHE/.publish.lock"
+
+# Bug caught (#3553): alive() forked cat/date/subshells every 15 s; verify valid DASH_ALIVE JSON with failing cat and date stubs.
+stub cat 'exit 99'
+stub date 'exit 99'
+printf '12345\n' > "$OUT/.view"
+printf '"cycleStartedAt":"2026-01-01T00:00:00Z","lastCycleSec":4' > "$OUT/.cycle"
+printf '{"heardAt":"2026-01-01T00:00:00Z","host":"devbox"}\n' > "$OUT/stream-alive.json"
+printf '{"idle":true,"since":"2026-01-01T00:00:00Z"}\n' > "$OUT/idle.json"
+PATH="$BIN:$PATH" CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'alive' || fail "alive() forked cat or date or failed"
+rm -f "$BIN/cat" "$BIN/date"
+sed -e '1s/^window\.DASH_ALIVE = //' -e '$s/;$//' "$OUT/alive.js" | jq -e '
+  (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")) and .view == "12345" and (.snapshotAgeSec | type == "number")
+  and .stream == {heardAt: "2026-01-01T00:00:00Z", host: "devbox"} and .idleSec == 600 and .lastCycleSec == 4' >/dev/null \
+  || fail "alive.js shape wrong: $(cat "$OUT/alive.js" 2>&1)"
+) & started collector
 
 # Every part ended and passed; a part that failed stopped at its FAIL line, above.
 bad=()

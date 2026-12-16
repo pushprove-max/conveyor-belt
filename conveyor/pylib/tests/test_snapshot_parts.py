@@ -5,9 +5,6 @@ read the same fields, in the same order, when the snapshot takes them from Pytho
 module named below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_parts.py."""
 # unit: conveyor/pylib/snapshot/__init__.py
 # unit: conveyor/pylib/snapshot/cards.py
-# unit: conveyor/pylib/snapshot/health.py
-# unit: conveyor/pylib/snapshot/stuck.py
-import calendar
 import importlib
 import os
 import shutil
@@ -22,8 +19,6 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 snap = importlib.import_module("pylib.snapshot")
 cards = importlib.import_module("pylib.snapshot.cards")
-health = importlib.import_module("pylib.snapshot.health")
-stuck = importlib.import_module("pylib.snapshot.stuck")
 views = importlib.import_module("pylib.views")
 control = importlib.import_module("pylib.control")
 snapfix = importlib.import_module("pylib.tests.snapfix")
@@ -31,8 +26,6 @@ metrics = importlib.import_module("pylib.snapshot.metrics")
 snapmain = importlib.import_module("pylib.snapshot.snapmain")
 enc = views.enc
 
-NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
-DAY0 = "2026-11-10T"
 YES, LINTYES = "needs yes:", "lint yes:"
 
 
@@ -63,47 +56,6 @@ PARTS = [({"card": "p2"}, "Split part of #50"), ({"card": "p2old"}, "Split part 
 INROWS = [{"card": "a", "issue": 1, "result": "", "x": {"at": "build", "accounts": {"account": None, "reviewAccount": "r"}}},
           {"card": "b", "issue": 2, "result": "", "x": {"at": "review", "accounts": None}},
           {"card": "c", "issue": 3, "result": "landed", "x": {"at": "push", "accounts": {"account": "w", "reviewAccount": None}}}]
-
-
-def ln(card, issue, step, at, **kw):
-    """A line as health reads it (HEALTHLINE)."""
-    return {"card": card, "issue": issue, "step": step, "of": None, "time": f"{DAY0}{at}Z", "result": "ok", "followups": None, **kw}
-
-
-# Card records: cA landed and not pushed, its lint skipped, and two failed pushes after it, the last a failed check whose
-# fix is cE; cB blocked for a yes; cC blocked by its review, given back by review-retry (in OLD); cD blocked, then landed;
-# cH blocked, then a pushed line (no block: rows.jq's closing line);
-# cE a main-red fix building; cF a Tests page card; tests refused and run untimed; two cards the split rule checked; pushes
-# into pull requests.
-REC = [ln("cA", 1, "picked", "01:00:00"), ln("cA", 1, "lint", "01:30:00", skipped=True), ln("cA", 1, "landed", "02:00:00", sha="s1"),
-       ln("cA", 1, "push", "02:10:00", result="fail", sha="s1", reason="r1", kind=None, check=None, log=None),
-       ln("cA", 1, "push", "02:20:00", result="fail", sha="s1", reason="r2", kind="check", check="lint", log="/l"),
-       ln("cB", 2, "blocked", "03:00:00", reason="needs yes: a visible change"),
-       ln("cC", 3, "blocked", "04:00:00", reason="the fix for [P1] x did not hold after 3 rounds"),
-       ln("cD", 4, "blocked", "05:00:00", reason="x"), ln("cD", 4, "landed", "06:00:00", sha="s0"),
-       ln("cE", 0, "picked", "07:00:00", mainRed="abcdef0123456789"), ln("cE", 0, "start", "07:01:00", of="build"),
-       ln("cF", 0, "picked", "07:10:00", testFile="t/x.test.sh"),
-       ln("cG", 5, "test", "08:00:00", refused="too big"), {**ln("cG", 5, "test", "x", refused="old"), "time": "2026-11-08T08:00:00Z"},
-       ln("cG", 5, "test", "08:30:00", result="pass", times=None), ln("cG", 5, "test", "08:40:00", result="fail", selected={"files": 2}),
-       ln("cG", 5, "test", "08:50:00", result="pass", selected={"files": 0}),
-       ln("cS", 9, "split", "09:00:00", result="kept"), ln("cS", 9, "worktree", "09:01:00"),
-       ln("cS", 9, "review", "09:30:00", result="NO-GO", accepted=0), ln("cS", 9, "fix", "09:40:00"),
-       ln("cT", 10, "split", "09:50:00", result="split"),
-       ln("cA", 1, "pushed", "10:00:00", pr=40, flaky={"files": ["a.test.sh"], "issues": [7, 8]}),
-       ln("cD", 4, "pushed", "10:10:00", pr=41), ln("cX", 6, "pushed", "10:20:00", pr=39),
-       ln("cH", 7, "blocked", "11:00:00", reason="z"), ln("cH", 7, "pushed", "11:05:00")]
-OLD = [ln("cC0", 3, "blocked", "00:30:00", reason="y", retriedAt="2026-11-10T03:30:00Z", retriedBy="review-retry"),
-       ln("cF0", 0, "picked", "00:10:00", noIssue="Card: tidy")]
-AHEAD = {"s1"}
-CTL = {"held": [8], "rules": {"push": True}}
-RED = [{"check": "lint", "card": "cE"}, {"check": "other", "card": None}]
-# The fix of the failed check not picked yet, while the loop is paused: the owner must act.
-RED2 = [{"check": "lint", "card": None}]
-CTX = {"loop": True, "state": "running", "ctl": CTL}
-LP = {"number": 41, "url": "u", "merge": "m", "carried": ["cZ", "cD"]}
-LM = {"number": 40, "merged": "2026-11-10T10:30:00Z", "carried": ["cD"]}
-STOPTEXT = "100\t\t1793000000\n100\tcA\t1793000000\n200\tcA\t1793000100\n300\tcB\t1793000200\n"
-TREES = {"100": [100, 101], "200": [200, 201], "300": [300]}
 
 SHUTS = ["the issue was closed by hand while the card was blocked", "shut by the owner", "shut by the engine"]
 PRIO = ["P0", "P1", "P2", "P3"]
@@ -208,27 +160,6 @@ EXPECT = {
     "built": '[{"issue":1,"title":"a","since":null},{"issue":3,"title":"b","since":"2026-11-02T00:00:00Z"}]',
     "part": '[{"part":{"n":2,"of":4}},{"part":{"n":2,"of":4}},{"part":{"n":4,"of":4,"grown":true}},{},{},{},{}]',
     "inflight": '[{"card":"a","issue":1,"step":"build","account":null,"reviewAccount":"r"}]',
-    "lineparts": ('{"blocked":[{"card":"cC","issue":3,"reason":"the fix for [P1] x did not hold after 3 rounds","since":"2026-1'
-        '1-10T04:00:00Z","reviewRetried":true}],"waiting":[{"card":"cB","issue":2,"reason":"needs yes: a visible chan'
-        'ge","since":"2026-11-10T03:00:00Z"}],"unpushed":[{"card":"cA","issue":1,"sha":"s1","since":"2026-11-10T02:00'
-        ':00Z"}],"pushFailingSince":"2026-11-10T02:10:00Z","pushFails":2,"pushFlaky":{"time":"2026-11-10T10:00:00Z","'
-        'card":"cA","issue":1,"files":["a.test.sh"],"issues":[7,8],"held":[8]},"refused":[{"card":"cG","issue":5,"rea'
-        'son":"too big","since":"2026-11-10T08:00:00Z"}],"untimed":2,"split":{"kept":{"cards":1,"reviewed":1,"go":1,"'
-        'fixes":1},"wouldSplit":{"cards":0,"reviewed":0,"go":0,"fixes":0},"split":1},"unchecked":1}'),
-    "lineparts0": ('{"blocked":[],"waiting":[],"unpushed":[],"pushFailingSince":null,"pushFails":0,"pushFlaky":null,"refused":[]'
-        ',"untimed":0,"split":null,"unchecked":0}'),
-    "pusherror": ('{"time":"2026-11-10T02:20:00Z","sha":"s1","reason":"r2","kind":"check","check":"lint","card":"cA","issue":1,'
-        '"log":"/l","fix":{"card":"cE","issue":0,"state":"build","needsYou":false}}'),
-    "pusherror2": ('{"time":"2026-11-10T02:20:00Z","sha":"s1","reason":"r2","kind":"check","check":"lint","card":"cA","issue":1,'
-        '"log":"/l","fix":{"card":null,"state":"queued","needsYou":true}}'),
-    "landing": ('[{"number":41,"url":"u","merge":"m","carried":["cZ","cD"],"cards":2},{"number":40,"merged":"2026-11-10T10:30'
-        ':00Z","issues":[1,4,6],"cards":["cA","cD","cX"]}]'),
-    "names": '[{"card":"cE","x":[{"card":"cF0","name":"Card: tidy"}],"name":"Main is red (abcdef012345)"},{"card":"cA"}]',
-    "stopped": ('{"engine":{"pid":100,"since":"2026-10-26T07:33:20Z","pids":[100,101]},"cards":{"cA":{"pid":100,"of":"engine"'
-        ',"since":"2026-10-26T07:33:20Z","own":{"pid":200,"since":"2026-10-26T07:35:00Z","pids":[200,201]}},"cB":{"pi'
-        'd":300,"of":"card","since":"2026-10-26T07:36:40Z","pids":[300]}}}'),
-    "cores": ('[{"reserved":[2,3],"slots":6,"unavailable":null},{"reserved":[],"slots":null,"unavailable":"taskset (util-li'
-        'nux) is not installed"},{"used":1,"of":4},null]'),
     "queuecards": ('[{"card":"c20261102T000001-sample-0","title":"Held one","kind":"Foreman order","cardKind":"issue","priority"'
         ':"P3","created":"2026-11-02T00:00:01Z","held":true,"file":null,"pins":["c20261102T000001-sample-0"],"waitsFo'
         'r":[],"rule":null,"release":"2.0"},{"card":"c20261102T000002-sample-0","title":"Waits on a card","kind":"Rev'
@@ -460,6 +391,32 @@ class Cards(unittest.TestCase):
         self.assertEqual(deps(85, {}), [], "a chain that ends in a build")
         self.assertEqual(deps(83, {"held": [83]}), [(81, 80)], "a chain that ends in a held issue")
 
+    def test_shut_dep_parent_part_waits_on_card_id(self):
+        """Self-heals entry hcad1a81f56fd. Bug caught: a released part waiting on a running card by ID (Depends on:
+        <card>) had that card ID in waitsFor while waitson() puts only issue numbers in waitsOn; moving() dropped the
+        part so shutDeps still reported a false dependency-cannot-land line for #81. A blocked card ID does not move."""
+        cid = "c20261110T050000-ex-84"
+        runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you"),
+                snapfix.card(cid, 84, "build", "2026-11-10T05:00:00Z", None),
+                snapfix.card("c20261110T050500-ex-87", 87, "blocked", "2026-11-10T05:05:00Z", "2026-11-10T05:10:00Z", reason="failed")]
+        i = snapfix.inputs(*metrics.cardruns(runs, snapfix.NOW, [], 60, YES))
+        i["iss"] += [{"number": 80, "title": "eighty", "labels": [], "body": "", "parts": [{"number": 82, "open": True}]},
+                     {"number": 81, "title": "eighty-one", "labels": [], "body": "Depends on: #80"}]
+
+        def direct(dep):
+            i["q"]["waiting"] = [{"issue": 81, "title": "81", "waitsFor": [80]}, {"issue": 82, "title": "82", "waitsFor": [dep]}]
+            i["ua"] = []
+            return [(x["issue"], x["dependency"]) for x in snapmain.out(i)["needsYou"]["shutDeps"]]
+
+        self.assertEqual(direct(cid), [], "a released part waiting directly on a running card ID")
+        self.assertEqual(direct("c20261110T050500-ex-87"), [(81, 80)], "a part waiting on a blocked card ID")
+        # Also a chain through #86 waiting on a running card ID (depstate is "waiting for <card-id>", not "#...").
+        i["q"]["waiting"] = [{"issue": 81, "title": "81", "waitsFor": [80]}, {"issue": 82, "title": "82", "waitsFor": [86]},
+                             {"issue": 86, "title": "86", "waitsFor": [cid]}]
+        i["ua"] = [{"number": 86, "waits": [cid]}]
+        self.assertEqual([(x["issue"], x["dependency"]) for x in snapmain.out(i)["needsYou"]["shutDeps"]], [],
+                         "a chain ending in a running card ID")
+
     def test_seats(self):
         """A card row's seats name each seat the rule set and who set it: card for the owner's builder, judge otherwise.
         None with no pick, asked or chosen builder; a row the jq stops on stops the builder (bug: the port
@@ -498,76 +455,6 @@ class Cards(unittest.TestCase):
             with open(host, "w", encoding="utf-8") as f:
                 f.write(text)
             self.assertEqual(cards.accounts(host), want, text)
-
-
-class Health(unittest.TestCase):
-    def test_withdrawal_is_not_a_split_check(self):
-        """With the rule Off, a withdrawn plan alone showed a Split check row with zero checks."""
-        rec = [ln("c7", 7, "split", "09:00:00", result="ended"), ln("c7", 7, "review", "09:01:00", result="GO")]
-        self.assertIsNone(health.lineparts(rec, [], set(), NOW, CTL, YES, LINTYES)["split"])
-
-    def test_lineparts(self):
-        """The parts of health made of the card lines: a block for a yes apart from the others, review-retry's give-back
-        read from the retried lines, a block a landing followed left out, the unpushed landing and the failed pushes
-        after it, the refusals and flaky pushes of the 24 hours alone, untimed, split and unchecked."""
-        self.assertEqual(enc(health.lineparts(REC, OLD, AHEAD, NOW, CTL, YES, LINTYES)), EXPECT["lineparts"])
-
-    def test_push_after_failed_filing_stays_blocked(self):
-        """Bug caught: a card that landed, then failed to file its follow-ups (a blocked line with filing: landfile(),
-        lib/cardland.sh), then pushed was read as landed, so the Foreman's blocked list dropped it. A blocked line with
-        no filing before a push (a loop restart blocked a card that had landed) still does not count. Bug caught too: a
-        filing failure recorded before blocked lines had filing (cH: no filing, the filing failure's reason) was dropped."""
-        why = {5: "r5", 6: "r6", 7: "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: x"}
-        rec = [ln(c, n, s, at, **kw) for c, n in (("cF", 5), ("cG", 6), ("cH", 7)) for s, at, kw in
-               (("landed", "01:00:00", {"sha": "s", "filing": True}), ("blocked", "01:01:00", {"reason": why[n], "filing": True if n == 5 else None}),
-                ("pushed", "01:02:00", {}))]
-        self.assertEqual([[b["card"], b["reason"]] for b in health.blocks(health.cards(rec), rec, [])], [["cF", "r5"], ["cH", why[7]]])
-
-    def test_holder_state_skips_fit_and_land(self):
-        """Bug caught: holder() took a card's state from its raw last line, so a main-red fix card given a
-        fit line (or a refused land line) showed as "fit" or "land" in pushError.fix and in a stuck card's waitsOn until
-        its next line. Those lines leave the card at its stage (rowsview.NOTL), as the rows readers read it: the state
-        is that stage. A card of NOTL lines alone keeps its last line's step."""
-        rec = [ln("cR", 9, "picked", "01:00:00"), ln("cR", 9, "start", "01:01:00", of="build"),
-               ln("cR", 9, "fit", "01:02:00", fitKind="clean"), ln("cR", 9, "land", "01:03:00", result="refused"),
-               ln("cS", 8, "build", "01:00:00"), ln("cS", 8, "loopend", "01:01:00"),
-               ln("cT", 7, "fit", "01:00:00", fitKind="clean")]
-        for name, cs in (("health.cards", health.cards(rec)), ("stuck.opencards", stuck.opencards(rec, {}, {}, {}))):
-            with self.subTest(name):
-                self.assertEqual([health.holder(c, cs, [])["state"] for c in ("cR", "cS", "cT")], ["build", "build", "fit"])
-
-    def test_lineparts_empty(self):
-        """No card lines: every list empty, split null (bug: a builder that reads the first line of none)."""
-        self.assertEqual(enc(health.lineparts([], [], set(), NOW, None, YES, LINTYES)), EXPECT["lineparts0"])
-
-    def test_pusherror(self):
-        """pushError names the last failed push and, for a failed check, the main-red card that fixes it (building: the
-        loop acts) or that it is queued while the loop is paused (the owner must act); none while every landing is pushed."""
-        self.assertEqual(enc(health.pusherror(REC, OLD, AHEAD, RED, CTX)), EXPECT["pusherror"])
-        self.assertEqual(enc(health.pusherror(REC, OLD, AHEAD, RED2, {**CTX, "state": "paused"})), EXPECT["pusherror2"])
-        self.assertIsNone(health.pusherror(REC, OLD, set(), RED, CTX))
-
-    def test_landing(self):
-        """landingPr counts its cards once each, its pushes and those it carries; landingMerged closes the issues of the
-        pushes up to it and of the cards it carried, and names those cards (a fix card with no issue has only its ID)."""
-        self.assertEqual(enc([health.landingpr(REC, LP), health.landingmerged(REC, LM)]), EXPECT["landing"])
-        self.assertEqual([health.landingpr(REC, None), health.landingmerged(REC, None)], [None, None])
-
-    def test_names(self):
-        """A card with no issue is named from its picked line, the retried lines' too, on every object that names it."""
-        nm = health.names(REC, OLD)
-        self.assertEqual(enc(health.withnames([{"card": "cE", "x": [{"card": "cF0", "name": "old"}]}, {"card": "cA"}], nm)), EXPECT["names"])
-
-    def test_stopped(self):
-        """The stopped engine, a card under it with its own process stopped too, and a card stopped alone, each with the
-        stopped processes under it; none stopped is the empty record."""
-        self.assertEqual(enc(health.stopped(STOPTEXT, "100", TREES)), EXPECT["stopped"])
-        self.assertEqual(enc(health.stopped("", "", {})), '{"engine":null,"cards":{}}')
-
-    def test_cores_and_slots(self):
-        """cores and testSlots, read or not."""
-        self.assertEqual(enc([health.cores(["2", "3", ""], 6, ""), health.cores([], None, "taskset (util-linux) is not installed"),
-                              health.testslots(1, 4), health.testslots(None, None)]), EXPECT["cores"])
 
 
 class Loaders(unittest.TestCase):
@@ -625,11 +512,7 @@ class Loaders(unittest.TestCase):
                                               cards.places(ROWS, EVERY, TID)),
                      lambda: cards.built(ISSUES, "built", SINCE), lambda: [cards.partof(r, label, {}) for r, label in PARTS],
                      lambda: cards.inflight(INROWS), lambda: [cards.seatsof(r) for r in SEATROWS],
-                     lambda: cards.accounts(os.path.join(self.dir, "host.json")),
-                     lambda: health.lineparts(REC, OLD, AHEAD, NOW, CTL, YES, LINTYES), lambda: health.pusherror(REC, OLD, AHEAD, RED, CTX),
-                     lambda: health.landingpr(REC, LP), lambda: health.landingmerged(REC, LM),
-                     lambda: health.withnames([{"card": "cE"}], health.names(REC, OLD)), lambda: health.stopped(STOPTEXT, "100", TREES),
-                     lambda: health.cores(["2"], 6, ""), lambda: health.testslots(1, 4)]
+                     lambda: cards.accounts(os.path.join(self.dir, "host.json"))]
             got = [f() for f in calls]
         self.assertTrue(all(x is not None for x in got), got)
         self.assertEqual([[x["step"] for x in t] for t in got[0]], [["picked"], ["blocked"]])

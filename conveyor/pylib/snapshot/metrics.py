@@ -77,7 +77,7 @@ def splitroot(c):
 
 def landed(c):
     """A card that landed or ended closed as done: not one blocked or shut (blockedAt), a split's root, nor a split
-    part the owner dropped as moved out (movedOut, rowsio.withlive()): its work never ran."""
+    part the owner dropped as moved out (movedOut, rowsio.withlive()): it did not land."""
     return c.get("step") in ("landed", "closed") and g(c, "x", "blockedAt") is None and not splitroot(c) and c.get("movedOut") is not True
 
 

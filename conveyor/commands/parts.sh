@@ -283,9 +283,9 @@ mockuplabels() { # <mockup file> <ranges> <body>
 # With `--check` after the plan file and optional flags it makes each check above and each of heldissues (heldcheck()), files nothing and
 # writes nothing to GitHub, and prints one line when all pass (`conveyor.sh plan preflight`, commands/plan-file.sh).
 # With `--filed <n>[,<n>...]` there, fewer numbers than issues: the first issues were filed before as those numbers (a
-# filing that stopped, `conveyor.sh plan file`): each check is made of all but the Chain check (heldcheck()) and the
-# Data check of those filed, and only
-# the issues after them are filed (heldissues' HELDDONE).
+# filing that stopped, `conveyor.sh plan file`): each check is made of all but the Chain check and the Data check
+# (skipped for every body in heldcheck(), and in gh_write via ISSUEFROZEN), and only the issues after them are filed
+# (heldissues' HELDDONE).
 planissues() { # <plan file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...
   local f=$1 use='conveyor.sh planissues <plan-file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...] | --check] <title 1> <body 1> [<title 2> <body 2>]...' plan m bodies='' i j b s nm rp
   local kind ln t miss=0 shown=0 nf=() items=() lines=() mk='' nb='' raw=() chk='' labs=() fl=''

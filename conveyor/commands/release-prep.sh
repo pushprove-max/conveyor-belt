@@ -810,9 +810,10 @@ release() { # <version>
 # The Board's Release: release-prep, then on its pass release, in the background (above). Without prep, when the
 # record (the newest run) is a passed release-prep of <version> on main's head, main not moved since, and with
 # --machine local of no box, run or reused: release alone, told that commit. With anyway (Release anyway): release --anyway --by <who> alone,
-# and this shell waits for its end as relskipgo() waits for skip's, CONVEYOR_RELSKIP_WAIT seconds at most (30 when not
-# set), through the FIFO end in a folder of its own under $CARDS/release (relwaitfifo(), relwaitend(), lib/relskip.sh),
-# which the run writes its exit to and removes: ended, run.log is printed (on stderr when it failed) and this shell ends as the run did; still running, one line says so.
+# and this shell waits for its end, CONVEYOR_RELSKIP_WAIT seconds at most (30 when not set; relskipgo() leaves it unset
+# to wait until skip ends), through the FIFO end in a folder of its own under $CARDS/release (relwaitfifo(),
+# relwaitend(), lib/relskip.sh), which the run writes its exit to and removes: ended, run.log is printed (on stderr when
+# it failed) and this shell ends as the run did; still running, one line says so.
 releasego() { # <version> [prep: release-prep alone | anyway <who>]
   local ok='' lk d=''
   # The release lock, taken here, before run.log is opened, and kept by the run's process (CONVEYOR_RELEASE_LOCK, its
@@ -822,7 +823,7 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
   flock -n "$lk" || { exec {lk}>&-; echo "conveyor: release-run: release-prep or release is already running; this one is not started" >&2; return 2; }; relother release-run "$1" || { exec {lk}>&-; return 1; } # here, not only in run.log; and before the lock (above), as a lock taken for a moment refuses the release-run relfixes() starts a waiting run with
   [ -n "${2:-}" ] || { ok=$(jq -er --arg v "$1" 'select(.step == "release-prep" and (.endState // .state) == "passed" and .version == $v and .moved == false and (env.CONVEYOR_RELEASE_MACHINE != "local" or ((.machine.kind // "local") == "local" and ((.reused.kept // 0) == 0 or (.reused.machine // "local") == "local")))) | .sha | strings' "$RELRUN" 2>/dev/null) \
     && [ "$ok" = "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" ] || ok=''; }
-  if [ "${2:-}" = anyway ]; then relwaitfifo anyway || { exec {lk}>&-; return 1; }; d=$RELWAITDIR; fi
+  if [ "${2:-}" = anyway ]; then relwaitfifo anyway 30 || { exec {lk}>&-; return 1; }; d=$RELWAITDIR; fi
   # 1<>: the FIFO opened read-write, so a run that ends after this shell stopped waiting does not block on it.
   ( trap '' HUP; [ -z "$d" ] || { exec {RELWAITFD}<&-; trap 'echo $? 1<> "$d/end"; rm -rf "$d"' EXIT; }; exec {LOGFD}>&- && exec {LOGFD}>&2
     export CONVEYOR_RELEASE_PID=$BASHPID CONVEYOR_RELEASE_LOCK=$lk

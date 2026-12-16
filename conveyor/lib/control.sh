@@ -83,6 +83,9 @@ CTL_K=()
 CTL0=$(jq -c . "$CODE/lib/control-defaults.json" 2>/dev/null) || CTL0=
 MODELDEFAULTS=$(jq -c '.defaults' <<<"$CTL0")
 CTL0=$(jq -c 'del(.defaults)' <<<"$CTL0")
+SUITESIZE='' SUITEIDLE='' SUITEDIR=''
+# Suite-machine defaults from control-defaults.json (defaults.suiteMachine), shared with the Board via the snapshot.
+{ IFS= read -r SUITESIZE; IFS= read -r SUITEIDLE; IFS= read -r SUITEDIR; } < <(jq -r '.suiteMachine | (.size // ""), (.idleStop // ""), (.dir // "")' <<<"$MODELDEFAULTS" 2>/dev/null) || :
 ctl() { local CTL_V; ctlread || return 1; printf '%s\n' "$CTL_V"; }
 ctlread() { # sets CTL_V to the control record, as ctl prints it
   local t a=''
@@ -1100,11 +1103,25 @@ subroles() { routesnow | jq -r '(.subscription.roles // ["builder", "reviewer"])
 # key (NOKEY): with none, Claude Code sends the machine's own login, which a proxy that needs no key does not take,
 # and which on the fallback is the one that failed. The API (kind api, not the fallback) with no key is given none.
 NOKEY=no-key
-proxyenv() {
-  local p b t v r ts=''; proxypack; r=$(proxyroute)
-  [ "$r" != subscription ] || { unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; return 0; }
-  [ "$r" = proxy ] || return 0
-  p=$(claudeproxy); b=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$p"); ! t=$(proxytoolsearch "$p") || ts=1
+# Optional <route json> (cltools()'s .route: "", "subscription", or a claudeProxy object) applies that route snapshot
+# directly instead of re-reading $HOST/$PACK, so builder() and warmping() run on the exact route cltools() checked.
+proxyenv() { # [<route json>]
+  local p b t v r ts='' kind
+  if [ $# -gt 0 ]; then
+    kind=$(jq -r 'if . == "" then "none" elif . == "subscription" then . elif type == "object" then "proxy" else "bad" end' <<<"$1" 2>/dev/null) || return 1
+    case $kind in
+      none) return 0 ;;
+      subscription) unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; return 0 ;;
+      proxy) r=proxy p=$1 ;;
+      *) return 1 ;;
+    esac
+  else
+    proxypack; r=$(proxyroute)
+    [ "$r" != subscription ] || { unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; return 0; }
+    [ "$r" = proxy ] || return 0
+    p=$(claudeproxy)
+  fi
+  b=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$p"); ! t=$(proxytoolsearch "$p") || ts=1
   routekey "$p"; v=$KEY_V
   [ -n "$v" ] || { [ -z "${PROXY_NOW:-}" ] && [ "$(jq -r .kind <<<"$p")" = api ]; } || v=$NOKEY
   unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY
@@ -1682,8 +1699,8 @@ pickcall() { # <issue json> <control record> [<seats' models>]
 # The tag of this project's devbox suite machine, which `control suite-machine devbox` leases it under and a preset's
 # apply writes (lib/preset.sh): a box leased for one project is never another's.
 suitetag() { printf 'conveyor-suite-%s\n' "${REPO//[^A-Za-z0-9._-]/-}"; }
-# How long a devbox suite machine idles before it stops itself, as `control suite-machine devbox` and `preset save` set it.
-SUITEIDLE=15m
+# How long a devbox suite machine idles before it stops itself (SUITEIDLE), its default size (SUITESIZE) and ssh folder
+# (SUITEDIR) are read above from control-defaults.json (defaults.suiteMachine).
 # suitekeep($o): the devbox suite machine given with the setupAt of the record's machine $o when it is the same box: the
 # same tag and box, and with no box named the same size (a named box has its own size; a new box, or a new size of a
 # tagged box, is a new box). `control suite-machine devbox` and a preset's apply (lib/preset.sh) keep it so.
@@ -1921,9 +1938,9 @@ control() { # [action [arguments]]
       [ $# = 1 ] && [[ $1 =~ ^(100|[1-9][0-9]?|off)$ ]] || { bad; return; }
       f='.guard = ($v[0] | if . == "off" then null else tonumber end)'
       [ "$a" != guard-5h ] || f=${f/guard/guard5h} ;;
-    # atonce: the most test files a parallel release suite runs at once (suiteAtOnce; relatonce() caps it at the test slots).
+    # atonce: the most test files a parallel release suite runs at once, and the slot limit for full-suite and Push landed runs (suiteAtOnce; relatonce() caps it at the test slots).
     atonce) [ $# = 1 ] || { bad; return; }
-      [[ $1 =~ ^[1-9][0-9]{0,2}$ ]] || { echo "conveyor: control atonce: \"$1\" is not a whole number from 1 to 999 (the most test files a parallel release suite runs at once); nothing changed" >&2; return 2; }
+      [[ $1 =~ ^[1-9][0-9]{0,2}$ ]] || { echo "conveyor: control atonce: \"$1\" is not a whole number from 1 to 999 (the most test files a parallel release suite runs at once, and the slot limit for full-suite and Push landed runs); nothing changed" >&2; return 2; }
       f='.suiteAtOnce = ($v[0] | tonumber)' ;;
     # suite-mode: how a release's suite runs its test files when the command names no mode (suiteMode, release-prep.sh).
     suite-mode) [ $# = 1 ] || { bad; return; }
@@ -1950,7 +1967,7 @@ control() { # [action [arguments]]
       elif [ "${1:-}" = devbox ]; then
         # --setup-at <time>: the Board's Undo puts back the setupAt of the box the record had before this machine was chosen, and
         # needs the --size beside it. --box <name>: a devbox the account already has, used as it is (no devbox is acquired).
-        x=4x8 es='' bx='' sz=''
+        x=$SUITESIZE es='' bx='' sz=''
         shift
         while [ $# -gt 0 ]; do
           [ $# -ge 2 ] || { bad; return; }
@@ -1969,7 +1986,7 @@ control() { # [action [arguments]]
         [[ $2 =~ ^[A-Za-z0-9._][A-Za-z0-9._@-]*$ ]] || { echo "conveyor: control suite-machine: \"$2\" is not an ssh target (user@host or a host); nothing changed" >&2; return 2; }
         [ $# = 2 ] || { [[ $4 =~ ^(~$|~/|/) ]] && [[ $4 != *$'\n'* ]]; } || { echo "conveyor: control suite-machine: \"$4\" is not ~, a folder under ~/ or a full path; nothing changed" >&2; return 2; }
         # jq reads a --dir among its arguments as its own option: the folder alone is given.
-        set -- ssh "$2" "${4:-}"; f='.suiteMachine = {kind: "ssh", target: $v[1], dir: (if $v[2] == "" then "~/conveyor-suite" else $v[2] end)}'
+        set -- ssh "$2" "${4:-$SUITEDIR}"; f='.suiteMachine = {kind: "ssh", target: $v[1], dir: $v[2]}'
       else bad; return; fi ;;
     # hold: each issue named held, and its released entry taken out, unless a split holds it as its umbrella
     # (CONVEYOR_HOLDBY=split: splitcheck(), lib/slices.sh, and revive(), lib/run.sh): the entry keeps the sum of the
@@ -2083,7 +2100,7 @@ control() { # [action [arguments]]
         [ ${#rl[@]} != 0 ] || { ctlsaid "$a" --plain; return 0; }; set -- "${rl[@]}"
         [[ ${CONVEYOR_NOW:-} =~ ^[0-9]+$ ]] && pw=$CONVEYOR_NOW || printf -v pw '%(%s)T' -1
         local -x CONVEYOR_NOW=$pw; x=''
-        [ -n "${CONVEYOR_RELEASEBY:-}" ] || x=$(jq -rn --argjson t "$pw" '$t | todate') || return 1
+        [ -n "${CONVEYOR_RELEASEBY:-}" ] || x=$(clock) || return 1
         said=$(ctlsaid "$a" --plain ${x:+--at "$x"} "$@"); }
       [ $# != 0 ] && nums "$@" || { bad; return; }
       # The owner's release (no CONVEYOR_RELEASEBY) of an umbrella a split holds is refused (splitrefuse()), whatever
@@ -2588,6 +2605,15 @@ holdlog() { # <issues json> <by>
   jq -cn --argjson d "$1" --arg by "$2" --arg t "$(clock)" '$d[] | {at: $t, issue: ., by: $by}' >> "$HOLDLOG" \
     || echo "conveyor: cannot write $HOLDLOG; the hold of $(jq -r 'map("#\(.)") | join(", ")' <<<"$1") was dropped by $2 with no line there" >&2
 }
+# Reads HOLDLOG (holdlog()) as a JSON array of {issue, at} objects ([] when HOLDLOG does not exist). With an optional
+# JSON list of issue numbers, keeps only entries for those issues while still checking every line. Fails when HOLDLOG
+# cannot be read or any line is not an object with numeric issue and string at.
+holddrops() { # [<issues json>]
+  [ -e "$HOLDLOG" ] || { echo '[]'; return 0; }
+  jq -cn --argjson k "${1:-null}" '[inputs | if type == "object" and (.issue | type) == "number" and (.at | type) == "string"
+    then if $k == null or (.issue | IN($k[])) then {issue, at} else empty end
+    else error("a line is not {at, issue}") end]' "$HOLDLOG" 2>/dev/null
+}
 # Under the lock: the notes of <issue> go from SPLITHELD (splitfence(), lib/grow.sh), so their holds are no longer a
 # withdrawal's, and a later card that keeps one leaves its hold (splitmine()). A note that cannot be read or written
 # is said on stderr.
@@ -2707,8 +2733,10 @@ adopt() { # <open issues json> [<seen: the control record read before the list w
 }
 # The record with adopt's holds added, saved nowhere: adopt saves it, and `pick --dry` reads it as the record. A
 # forced issue (`control force`) leaves forced, and a pinned one (`control order`) leaves order, once a card of it has
-# landed or it is no longer open. A pin numbered above every open issue stays: the issue may be newer than the list
-# (filed after it was read), not closed; it goes once a newer issue is open or its card has landed. A pin of an issue
+# landed or it is no longer open. With <seen>, a pin already in <seen>.order leaves order when it is not open (even
+# above every open issue or on an empty list), while a pin added after <seen> (not in <seen>.order) stays; with no
+# <seen>, a pin numbered above every open issue stays (the issue may be newer than the list) until a newer issue is open
+# or its card has landed. A pin of an issue
 # that an entry of TACARDS not picked yet follows up (its parent: a review follow-up) stays, landed or closed, as that
 # card takes its place in the order from it (testpick()); it goes once the card is picked (fuparents()). So does the pin
 # of an issue whose card still files its follow-ups (filingissues()): until they are filed, no entry names it. A card id stays
@@ -2744,7 +2772,7 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
     | if $s != null and [$s.held, $s.startSeen, $s.released] == [$c.held, $c.startSeen, $c.released]
       then (.held, .startSeen) |= map(select(IN($open[]) or . > $top)) else . end
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
-        | .order |= map(select(type == "string" or IN($fp[]) or ((IN($open[]) or . > $top) and (IN($landed[]) | not)))) else . end
+        | .order |= map(select(type == "string" or IN($fp[]) or ((IN($open[]) or (if $s != null then (IN(($s.order // [])[]) | not) else . > $top end)) and (IN($landed[]) | not)))) else . end
     | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or ($at[tostring] // 0) > $cut))
         | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end
     | if $tc == null then . else .now |= map(select(type != "string" or IN($tc[]))) end' <<<"$2"
@@ -2867,16 +2895,16 @@ nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's
 }
 # For a turn of the running loop that asks for no pick (turnask(), lib/run.sh: the NOWMAX now cards beyond the cap run,
 # nowroom()): while <the control record> the turn read lists an issue or a card id in now (nowof()), the open issues are read with
-# no far states (openissues() with NOFAR: adopted() reads none, and each is a gh issue view of up to 30 s), or, when
-# the minute's sample is due this turn (share), as a pick reads them (asked(), kept in ISSUES, so the sample reads the
-# list once), and adopted under the lock with that record as seen (adopted()), so an issue of its
+# no far states (openissues() with NOFAR: adopted() reads none, and each is a gh issue view of up to 30 s; the list is
+# kept in NOWISSUES so umbrellas() and the background sample() reuse it without a second open-issues read), and adopted under the lock with that record as seen (adopted()), so an issue of its
 # now list they do not list leaves now, unless `control now` asked for it since, as does a card id no entry of TACARDS names. Only a pick did that, so an issue closed while
 # the now slots were full kept its now priority if it was opened again. A read or adopt that fails changes nothing, and
 # stderr says so.
-nowclosed() { # <control record> [share]
+nowclosed() { # <control record>
   local i
   [ "$(nowof "$1")" != '[]' ] || return 0
-  { if [ "${2:-}" = share ]; then i=$(asked); else i=$(NOFAR=1 openissues "$FIELDS"); fi; } && lockedfor "the now list's adopt" adopt "$i" "$1" \
+  # shellcheck disable=SC2034 # NOWISSUES is read by turnask() (lib/run.sh) and updated by umbrellas() (lib/slices.sh)
+  i=$(NOFAR=1 openissues "$FIELDS") && { NOWISSUES=$i; lockedfor "the now list's adopt" adopt "$i" "$1"; } \
     || echo "conveyor: the open issues could not be read or adopted, so a closed issue of the control record's now list stays there until a later turn" >&2
 }
 # The now list of a control record (ctl() prints it whole on one line), a JSON array: [] for none, or for no record.

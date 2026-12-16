@@ -366,3 +366,41 @@ t_fixattemptmutfail() {
   [ "$(jq -r 'select(.kind == "fix") | .approach' "$ST/attempts/7.jsonl" 2>/dev/null)" = 'Moved the check to line 1.' ] \
     || fail "the fix round's attempts entry lost the fix's reply after its mutation resume failed: $(cat "$ST/attempts/7.jsonl" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Self-heals entry h41007b1b8f73. Bug it catches: session1() read cltools() before clbase() and builder() re-read
+# proxyenv from $HOST, so a claudeProxy.baseUrl change in that gap ran claude on route B while claudelast() recorded
+# route A.
+t_fixsessionretryroute() {
+  setup '[]'
+  jq -n '{claudeProxy: {kind: "proxy", baseUrl: "https://a.example.com", roles: {builder: "proxy"}}}' > "$T/$CASE/a.json" \
+    && jq -n '{claudeProxy: {kind: "proxy", baseUrl: "https://b.example.com", roles: {builder: "proxy"}}}' > "$T/$CASE/b.json" \
+    && jq -cn '{type: "system", subtype: "init", session_id: "s-rt"}' > "$T/$CASE/init" || fail "the case's files"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
+    mkdir -p "${HOST%/*}" && cp "'"$T/$CASE/a.json"'" "$HOST" || exit 4
+    printf "echo \"\$ANTHROPIC_BASE_URL\" > %q\ncat %q\n" "'"$T/$CASE/build.url"'" "'"$T/$CASE/init"'" > "$STUB/build"
+    eval "clbase0() $(declare -f clbase | tail -n +2)"
+    clbase() { cp "'"$T/$CASE/b.json"'" "$HOST"; clbase0 "$@"; }
+    session1 "$w" "the brief" build builder > "$T/$CASE/s1.out" || { cat "$T/$CASE/s1.out" "$w.err" >&2; exit 5; }
+    printf "%s %s\n" "$(jq -r ".route.baseUrl" "$w.claudelast")" "$(cat "'"$T/$CASE/build.url"'")"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'https://a.example.com https://a.example.com' ] \
+    || fail "builder() re-read a changed proxy route after cltools() (exit $RC; want a a): $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h41007b1b8f73. Bug it catches: warmping() checked the route with cltools() and then called proxyenv
+# which re-read $HOST, so a claudeProxy.baseUrl change in that gap sent the ping to route B after passing route A.
+t_fixsessionwarmpingroute() {
+  setup '[]'
+  jq -n '{claudeProxy: {kind: "proxy", baseUrl: "https://a.example.com", roles: {builder: "proxy"}}}' > "$T/$CASE/a.json" \
+    && jq -n '{claudeProxy: {kind: "proxy", baseUrl: "https://b.example.com", roles: {builder: "proxy"}}}' > "$T/$CASE/b.json" || fail "the case's files"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'mkdir -p "${HOST%/*}" && cp "'"$T/$CASE/a.json"'" "$HOST" || exit 4
+    '"${FSWARM//@SEAT@/builder}"'; CARDCTL=$(ctl | jq -c ".buildPrompt = \"lean\"") || exit 8
+    printf "echo \"\$ANTHROPIC_BASE_URL\" > %q\n" "'"$T/$CASE/ping.url"'" > "$STUB/build"
+    eval "cltools0() $(declare -f cltools | tail -n +2)"
+    cltools() { local o; o=$(cltools0 "$@") || return; cp "'"$T/$CASE/b.json"'" "$HOST"; printf "%s\n" "$o"; }
+    warmping "$w" || true
+    cat "'"$T/$CASE/ping.url"'"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'https://a.example.com' ] \
+    || fail "warmping() re-read a changed proxy route after its route check (exit $RC; want a): $(cat "$T/$CASE/run.out")"
+}

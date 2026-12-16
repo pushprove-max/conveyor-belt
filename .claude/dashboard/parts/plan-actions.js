@@ -3,14 +3,6 @@
 (() => {
   'use strict';
   const CT = () => window.CT_SHELL;
-  function reviewText({ round, bad, left }, saved) {
-    if (bad || left) return 'Unreadable';
-    if (!round) return 'No round';
-    const count = window.PLAN_REVIEW.blockers(round);
-    const status = round.state !== 'done' ? round.state[0].toUpperCase() + round.state.slice(1)
-      : window.PLAN_REVIEW.staleOf(round, false, saved) ? 'Stale' : '';
-    return status && !count ? status : `${status ? status + ' · ' : ''}${count} P0`;
-  }
   // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent and planusd (its cap):
   // "$1.25 / $5.00"; "not priced" when spent is not a number, "no plan open" with no plan in view.
   function spendOf(ctx, plan, sep = ' / ') {
@@ -137,7 +129,8 @@
       if (s.body.run) text.append(' ', [plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? ` (${plan.effort})` : '');
       row.append(spinner, text);
       const off = Boolean(dr.busy || r.failed || r.readOnly);
-      if (dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, dr.note?.refusedRetry)) {
+      const refused = dr.refusedRetry?.[plan.id];
+      if (dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, refused ? { id: plan.id, run: refused } : null)) {
         row.append(api.button(h, 'Retry last turn', 'btn', 'plan-rerun-' + plan.id, off,
           () => api.armOn('resume', plan, 'Run the last turn of plan ' + plan.id + ' again')));
       } else row.append(api.button(h, 'Stop', 'btn btn-sm', s.id, off, () => api.stop(plan, s)));
@@ -145,5 +138,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendOf, reviewText };
+  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendOf };
 })();

@@ -417,7 +417,7 @@ t_healsseenbatch() {
   hrun 'healsadd c7 7 area:engine w F-keep review self-heals'; [ "$RC" = 0 ] || fail "healsadd failed: $(cat "$T/$CASE/run.out")"
   landed 7 | jq -c '.card = "c7" | .step = "picked"' >> "$ST/cards.jsonl" # c7 is in flight
   out=$(loop heals batch area:engine 2>&1); rc=$?
-  [ "$rc" = 2 ] && [ ! -e "$STUB/filed" ] && grep -qF '(1 wait for theirs to land or close)' <<<"$out" \
+  [ "$rc" = 2 ] && [ ! -e "$STUB/filed" ] && grep -qF '(1 wait for theirs to end)' <<<"$out" \
     || fail "a batch card was filed for a finding that card c7, still in flight, saw again, or the ask did not exit 2 naming the entry that waits ($rc): $out $(cat "$ST/selfheals.jsonl")"
 }
 

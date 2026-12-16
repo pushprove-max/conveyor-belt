@@ -65,6 +65,11 @@ STUCKROW = r'''def cont: ([.pids | arrays | .[] | numbers] | if . == [] then nul
         + (if .process == "gone" then "; its process is gone" elif .process == "idle" then "; its process has used no CPU"
           + (if (.cpuAt | type) == "string" then " since \(.cpuAt)" else "" end) elif .process == "none" then "; it runs no session now" else "" end) end) + $alive] end;'''
 
+# The row PROBLEMS makes of a health longWait entry ([<key>, <kind>, <issues>, <text>]), shared with restuck()
+# (common_wake.py). Its own key prefix longwait: never collides with health.waiting's waiting: ("needs the owner's yes").
+LONGWAITROW = r'''def longwaitrow: select((.card | type) == "string" and (.waitedMin | type) == "number" and (.waitedOn | type) == "array")
+  | ["longwait:\(.card)", "waiting", ref, "\(who) has waited \(.waitedMin) minutes on \([.waitedOn[] | objects | ref] | join(", "))"];'''
+
 # A snapshot's problems, one per line: <key> TAB <kind> TAB <issue numbers, "#n" by spaces> TAB <text>. Fails for
 # anything but a snapshot holding a health record. idle is a candidate here: record() reports it on its second poll.
 # An awaited issue that landed names its commit (the snapshot's or the history's landed, pushedCards or metrics.cards
@@ -113,8 +118,7 @@ PROBLEMS_BODY = r'''
     (.stuck[] | stuckrow),
     # A card that has waited on other cards, the one it waits on now alive, for more than waitLimitMin minutes in all (health's longWait): a wait, worded
     # as one, never as a stuck card (issue 3152). An entry with no minutes or no cards is no such wait.
-    (.longWait | arrays | .[] | objects | select((.card | type) == "string" and (.waitedMin | type) == "number" and (.waitedOn | type) == "array")
-      | ["waiting:\(.card)", "waiting", ref, "\(who) has waited \(.waitedMin) minutes on \([.waitedOn[] | objects | ref] | join(", "))"]),
+    (.longWait | arrays | .[] | objects | longwaitrow),
     # An awaited landing while another awaited issue of this record is on the belt, not blocked, is "held landing": poll() sends
     # the held ones in one wake once none is left (holdlandings()). A held landing kept in conveyor-held.txt that this
     # snapshot and its history no longer list (kept, which record() gives unless the history was asked for and did not
@@ -322,7 +326,7 @@ OWED = r'''def owed($pushed): $ARGS.named.owed // [] | .[] | select(.[0] | IN($p
 
 def problems():
     """PROBLEMS, with the owed-check rows' def (OWED) in its place."""
-    return SUITE + PUSHED + REF + ONE + STUCKKEY + STUCKROW + OWED + PROBLEMS_BODY
+    return SUITE + PUSHED + REF + ONE + STUCKKEY + STUCKROW + LONGWAITROW + OWED + PROBLEMS_BODY
 
 
 # Whether the history must be asked for: an awaited issue, or an issue of an owed-check line, not pushed by the

@@ -8,7 +8,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline(), usdcard(), usdsession()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 
 # Bug it catches: dayspent() chose the day's lines and wrote its reading to the turn's file (DAYSPENT) after it priced
 # them, so pricing that ran past midnight gave yesterday's sum today's file time, and every other project's
@@ -17,6 +18,8 @@
 # real clock, a later day: the file must not keep that day's reading. A second call on the real clock, $2 spent today,
 # must still write its reading, which the other projects read (a fix that never writes passes the first check alone).
 # The real clock is read: the line of today is dated by it, so any day after 2026-11-01 gives the same result.
+# noCache: true (this file's test.files entry, .conveyor/project.json): dayspent() compares the file's real OS mtime
+# against today, so t_h25dayturn() reads the real clock and a kept pass must not hide a clock-dependent failure.
 # Bug it catches: the second call read today in UTC, so a run across UTC midnight left c0-b (dated at setup) out of
 # today and printed 0. It runs in the time zone where the line's time is noon, 11 hours or more from a midnight.
 t_h25dayturn() {
@@ -36,6 +39,10 @@ t_h25dayturn() {
     || fail "dayspent at 23:59:59 of 2026-11-01, written on a later day, did not print \$9.10 or left that day's reading in the turn's file, or the reading of today (\$2) was not written (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cacheoff(), lib/testcache.sh)
+# could reuse a kept pass without running t_h25dayturn() against the real clock.
+t_h25nocache() { nocachecheck conveyor/tests/healsengine25.test.sh; }
+
 # Bug it catches: usdleft() raised the cap of a retry to one cent when the tries before it had spent all of USDBASE,
 # so a build the API refused after it spent the $2 left ran again (four more tries) past the dollar limit; and it
 # rounded what was left, so $0.006 left gave a cap of one cent, over the limit. Here the one try spends $1.994 of
@@ -52,6 +59,31 @@ t_h25usdretry() {
     apitries "$FXWT" build "$FXWT.out" session1 "$FXWT"'
   [ "$RC" != 0 ] && [ "$(wc -l < "$T/$CASE/tries")" = 1 ] && grep -q 'dollar limit' "$T/$CASE/run.out" \
     || fail "a build refused after it spent \$1.994 of USDBASE 2 ran again, or its reason names no dollar limit (exit $RC, tries $(wc -l < "$T/$CASE/tries" 2>&1)): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (self-heals list): the pricer rounded step spend to 4 decimal places, so 99,502 output tokens of
+# claude-opus-5-5 ($1.99004 at $20/M) rounded to $1.99 and usdleft() gave a $0.01 retry cap when only $0.00996 was left
+# of USDBASE 2. Also checks that 99,500 tokens ($1.99 exact) still allows $0.01 and scientific-notation spend (1 token,
+# 2e-05) lowers USDLEFT below $2 rather than being zeroed.
+t_h25usdsubcent() {
+  setup '[]'; fx_wt : b.txt one
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'USDBASE=2; sleep() { :; }; apihold() { :; }; apimark() { :; }
+    session1() { echo try >> "$T/$CASE/tries"; : > "$FXWT.err"
+      echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"API Error: 529 overloaded\"}" > "$FXWT.out"
+      echo "{\"step\":\"build\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input\":0,\"write\":0,\"write1h\":0,\"read\":0,\"output\":99502}}" > "$FXWT.spent"
+      echo "session failed (exit 1)"; return 1; }
+    apitries "$FXWT" build "$FXWT.out" session1 "$FXWT"; echo "api_rc=$?"
+    d99500=$(jq -cn "[{step:\"build\",model:\"claude-opus-5-5\",usage:{input:0,write:0,write1h:0,read:0,output:99500}}]" | stepswork floor | jq -r ".usd // 0")
+    usdleft "$d99500"; echo "exact_rc=$? exact_left=$USDLEFT"
+    d1=$(jq -cn "[{step:\"build\",model:\"claude-opus-5-5\",usage:{input:0,write:0,write1h:0,read:0,output:1}}]" | stepswork floor | jq -r ".usd // 0")
+    usdleft "$d1"; echo "tiny_rc=$? tiny_left=$USDLEFT"'
+  [ "$(wc -l < "$T/$CASE/tries")" = 1 ] && grep -qx 'api_rc=1' "$T/$CASE/run.out" && grep -q 'dollar limit' "$T/$CASE/run.out" \
+    || fail "a build refused after spending \$1.99004 (99,502 output tokens) of USDBASE 2 ran a retry (tries $(wc -l < "$T/$CASE/tries" 2>&1)): $(cat "$T/$CASE/run.out")"
+  grep -qx 'exact_rc=0 exact_left=0.01' "$T/$CASE/run.out" \
+    || fail "99,500 output tokens (\$1.99 exact) of USDBASE 2 did not leave USDLEFT=0.01: $(cat "$T/$CASE/run.out")"
+  grep -qx 'tiny_rc=0 tiny_left=1.99' "$T/$CASE/run.out" \
+    || fail "1 output token (\$0.00002, scientific notation) of USDBASE 2 did not lower USDLEFT to 1.99: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: a build that ended with exit 0, no reply and no change after its tries spent all its dollar limit
@@ -107,4 +139,78 @@ t_h25outsideone() {
   [ "$RC" = 0 ] && grep -q 'finding of c0-a' "$T/$CASE/run.out" && ! grep -q 'finding of c0-b' "$T/$CASE/run.out" \
     && ! grep -qx 'ask issue retried 0' "$T/$CASE/asked" \
     || fail "outsideruled c0-a 0 did not give c0-a's ruling alone, or asked for every no-issue card's retried lines (exit $RC): $(cat "$T/$CASE/run.out") asked: $(cat "$T/$CASE/asked" 2>&1)"
+}
+
+# Self-heals entry h172e14e816a7. Bug it catches: spent() dropped judge charges from the issue total (pyview issue),
+# so a judge charge on an earlier card of an issue that put the issue over issueusd did not stop usdstop() from
+# starting the next card's session. Card c1 (retried, issue #5) spent $3 in build, $1 in review and $7 in its review's
+# judge ($11 total, $4 without the judge) under issueusd=10 and cardusd=off: card c2's session must be refused at the
+# issue limit.
+t_h25usdissue() {
+  setup '[]'
+  loop control rules issueusd=10 cardusd=off > /dev/null || fail "the issue dollar limit could not be set"
+  usdline c1 5 build 3 "$ST/retried.jsonl" || fail "c1's build line"
+  jq -cn --arg repo "${R##*/}" '{card:"c1",issue:5,step:"review",time:"2026-11-01T00:01:00Z",tokens:{claude:50000,codex:0},result:"NO-GO",sha:"",reason:"",repo:$repo,model:"claude-opus-5-5",usage:{input:0,write:0,write1h:0,read:0,output:50000},judge:{sec:2,model:"claude-opus-5-5",usage:{input:0,write:0,write1h:0,read:0,output:350000}}}' >> "$ST/retried.jsonl" \
+    || fail "c1's review line with judge charge"
+  usdcard 5 c2
+  usdsession 5 c2 build
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "step: 1" ] && [ ! -e "$STUB/sessions" ] \
+    && jq -es 'any(.[]; .card == "c2" and .step == "blocked" and (.reason | contains("stopped at the dollar limit of issue #5: its cards spent $11 of $10")))' "$ST/cards.jsonl" > /dev/null \
+    || fail "usdstop() did not count c1's judge charge toward issue #5's \$10 limit (sessions $(wc -l < "$STUB/sessions" 2>/dev/null || echo 0)): $(cat "$T/$CASE/run.out") $(tail -n 3 "$ST/cards.jsonl")"
+}
+
+# Self-heals entry h44a309dedd29. Checks records.sh machinedaywhy() and state() through their real callers after
+# sharing the all-projects daily limit calculation with pylib/snapshot/healthin.py: summing two projects' fresh day
+# files, reading this project fresh into DAYSPENT when its day file is empty (keeping dayspent()'s midnight guard so
+# pricing for an earlier day leaves DAYSPENT empty, and skipunknown() so checked unknown card lines in this project
+# are not priced), keeping another project's lines with a newer engine's field when read fresh via otherspent(),
+# noting an unreadable record under DAYNOTE, and refusing bad host records with the records-not-understood message.
+t_h25machineday() {
+  local o=$T/$CASE/other sd=$T/$CASE/otherstate now noon
+  setup '[]'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$o" "$sd" || fail "other project dirs"
+  now=$(date -u +%FT%TZ)
+  USDREPO=belt usdline c0-m 0 build 0.6 "$T/$CASE/today" && jq -c --arg t "$now" '.time = $t' "$T/$CASE/today" >> "$ST/cards.jsonl" \
+    && jq -c --arg t "$now" '.card = "c0-u" | .time = $t | .futureField = 1 | .tokens.claude = 250000 | .usage.output = 250000' "$T/$CASE/today" >> "$ST/cards.jsonl" \
+    && USDREPO=belt usdline c0-old 0 build 1.2 "$ST/cards.jsonl" \
+    && USDREPO=other usdline c0-o 0 build 0.2 "$T/$CASE/otoday" && jq -c --arg t "$now" '.time = $t' "$T/$CASE/otoday" >> "$sd/cards.jsonl" \
+    && jq -c --arg t "$now" '.card = "c0-ou" | .time = $t | .futureField = 1 | .tokens.claude = 250000 | .usage.output = 250000' "$T/$CASE/otoday" >> "$sd/cards.jsonl" \
+    || fail "priced lines"
+  # shellcheck disable=SC2034 # read by fx_in's commands
+  noon=XXX$((10#${now:11:2} - 12))
+  echo '{"usd":0.5}' > "$ST/cards.jsonl.day" && echo '{"usd":0.4}' > "$sd/cards.jsonl.day" \
+    && jq -n --arg m "$R" --arg o "$o" --arg sd "$sd" \
+      '{main: $o, stateDir: $sd, dayUsd: 1, records: [{repo: "belt", main: $m}, {repo: "other", main: $o}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "host file and day files"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'check >/dev/null 2>&1 || exit 1
+    export TZ=$noon
+    printf "state1: %s\n" "$(state "{}" 0 99999999)"
+    printf "why1: %s\n" "$(machinedaywhy)"
+    : > "$STATE.day"
+    DAYSPENT=$T/$CASE/fresh.day why2=$(machinedaywhy); printf "why2: %s\n" "$why2"
+    printf "day: %s\n" "$(jq -c .usd "$T/$CASE/fresh.day")"
+    : > "$T/$CASE/late.day"
+    why3=$(TZ=UTC CONVEYOR_NOW=1793577599 DAYSPENT=$T/$CASE/late.day machinedaywhy); printf "why3: %s\n" "$why3"
+    printf "late: %s\n" "$(cat "$T/$CASE/late.day")"
+    rm -f "'"$sd"'/cards.jsonl.day"
+    machinedaywhy >"$T/$CASE/other.out" 2>"$T/$CASE/other.err"; printf "otherrc: %s\n" "$?"
+    jq -n --arg m "$MAIN" "{dayUsd: 1, records: [{repo: \"belt\", main: \$m}, {repo: \"gone\", main: \"$T/$CASE/missing\"}]}" > "$HOST"
+    DAYNOTE=1 machinedaywhy >"$T/$CASE/miss.out" 2>"$T/$CASE/miss.err"; printf "missrc: %s\n" "$?"
+    echo "{\"dayUsd\":1,\"records\":\"bad\"}" > "$HOST"
+    machinedaywhy >"$T/$CASE/bad.out" 2>"$T/$CASE/bad.err"; printf "badrc: %s\n" "$?"'
+  [ "$RC" = 0 ] \
+    && grep -qx 'state1: paused by all-projects daily limit' "$T/$CASE/run.out" \
+    && grep -qx "why1: today's spend of every project, \$0.90, is 90% or more of the \$1 all-projects daily limit" "$T/$CASE/run.out" \
+    && grep -qx "why2: today's spend of every project, \$1, is 90% or more of the \$1 all-projects daily limit" "$T/$CASE/run.out" \
+    && grep -qx 'day: 0.6' "$T/$CASE/run.out" \
+    && grep -qx "why3: today's spend of every project, \$1.20, is 90% or more of the \$1 all-projects daily limit" "$T/$CASE/run.out" \
+    && grep -qx 'late: ' "$T/$CASE/run.out" \
+    && grep -qx 'otherrc: 0' "$T/$CASE/run.out" \
+    && grep -qx "today's spend of every project, \$5.80, is 90% or more of the \$1 all-projects daily limit" "$T/$CASE/other.out" \
+    && grep -qx 'missrc: 1' "$T/$CASE/run.out" \
+    && grep -q 'counts gone as \$0' "$T/$CASE/miss.err" \
+    && grep -qx 'badrc: 1' "$T/$CASE/run.out" \
+    && grep -q 'are not understood' "$T/$CASE/bad.err" \
+    || fail "machinedaywhy/state mismatch (exit $RC): out=$(cat "$T/$CASE/run.out") other=$(cat "$T/$CASE/other.out" "$T/$CASE/other.err" 2>&1) miss=$(cat "$T/$CASE/miss.err" 2>&1) bad=$(cat "$T/$CASE/bad.err" 2>&1)"
 }

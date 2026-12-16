@@ -127,6 +127,9 @@ class Assemble(unittest.TestCase):
         # The card commands come from the open card's lines through assemble's acts input: given {} it shows [].
         self.assertEqual((r["selfheals"]["entries"], r["belt"][0]["acts"], r["prices"]["overrides"], bool(r["prices"]["builtIn"])),
                          ([], ["shut"], {}, True))
+        # Suite-machine defaults flow from control-defaults.json through assemble -> snapmain for the Board.
+        with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
+            self.assertEqual(r["suiteDefaults"], json.load(f)["defaults"]["suiteMachine"])
 
     def test_guard_windows_do_not_split_jitter_or_charge_restart_gaps(self):
         os.environ.pop("CONVEYOR_STDB_MEM", None)
@@ -233,7 +236,7 @@ class Assemble(unittest.TestCase):
     def test_moved_out_part_not_landed(self):
         """Bug caught: a blocked split part the owner dropped with `shut <card id> --moved` ends with a closed line
         whose reason is MOVEDOUT; the row gave it no blockedAt (rows.jq reads the shut reasons alone), so landed()
-        (metrics.py) read it as landed: Landed today listed it and landedCount counted it, though its work never ran."""
+        (metrics.py) read it as landed: Landed today listed it and landedCount counted it, though it did not land."""
         path, part = os.path.join(self.st, "cards.jsonl"), "c20261110T060000-ex-0"
         with open(path, encoding="utf-8") as f:
             was = f.read()

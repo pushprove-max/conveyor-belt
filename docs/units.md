@@ -232,7 +232,8 @@ right-aligned and the title is what gives way.
   ID (`↳ 3 follow-ups: #13 #14 c20261208T171000-bookstore-0`). A list too wide for one line goes on lines of its own,
   so a card ID stays whole if it fits the pane. A cost with a gap that has no room on its line shows as
   `$4.10+`, with the dollars and the gap on a line under it. A text in place of the cost (such as
-  `Landed, waiting for Push landed`) that has no room beside the issue is left out, so the issue stays on its row.
+  `Landed, waiting for Push landed`) that has no room beside the issue is left out, so the issue stays on its row;
+  whenever a push or wait status takes the cost's place, the card's cost still shows on a line under its row.
 - **The measurements of a card**, in `/pulse` under each card that needs you, the same fields as the Board's per-card
   detail, less two that only the Board shows (what the card waited on in the queue, with the time under each cause,
   and the card whose landing broke main), in two lines: where its time went (`lead`, `cycle`, `queued`, `slot wait`, `build`, `review`, `fix`,
@@ -440,7 +441,8 @@ A word wider than the pane breaks between whole characters.
   have yet to land. Such a card landed nothing, so the counts of landed cards leave it out. A card with a step that has no price shows `$4.10 + 1 step not priced` as its cost where the row
   has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
   pane has no room for the cost beside the issue, the cost (or what shows in its place) goes
-  on the line under the row. For a card closed as already fixed, `already fixed  $0.40` goes on that line when it
+  on the line under the row; when a push or wait status takes the cost's place, the card's cost still shows on a line
+  under its row. For a card closed as already fixed, `already fixed  $0.40` goes on that line when it
   fits; if not, `already fixed` and the cost each take a line. A label too wide for that line (`split, not built` in a
   narrow pane) breaks at its spaces onto the next line, in the Board and Landed tabs alike, and is not cut.
 - The Fast and Research lanes, and the lines about what could not be read. A line about what could not be read wraps

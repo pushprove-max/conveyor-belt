@@ -206,17 +206,20 @@
   // Whether red run x's commit can hold a landing of un (unpushed: {sha, since}), which `full-test anyway` asks
   // (fullowed, conveyor/lib/fulltest.sh: a landing in the history of that commit). The Board cannot see that history, so
   // the engine judges, and the Board leaves out only what the engine surely refuses: each landing landed after the run
-  // ended (x.time), so none is in the commit the run read. A landing that is the run's commit, or that landed before the
-  // run ended (a merge on top of it can be the commit), can be in it; a time not known counts as can.
+  // started (x.started, falling back to x.time when absent), so none can be in the commit the run checked out. A landing
+  // that is the run's commit, or that landed before that cutoff, can be in it; a time not known counts as can.
   const runHolds = (x, un) => {
-    const end = S.ctx.parse(x.time);
-    return issues(un).some((u) => isObj(u) && ((typeof x.sha === 'string' && u.sha === x.sha) || end === null || !(S.ctx.parse(u.since) > end)));
+    const at = S.ctx.parse(x.started) ?? S.ctx.parse(x.time);
+    return issues(un).some((u) => isObj(u) && ((typeof x.sha === 'string' && u.sha === x.sha) || at === null || !(S.ctx.parse(u.since) > at)));
   };
-  // Push anyway, beside a red run x whose commit holds landed commits to push (runHolds) and no run under way; null when
-  // it is not offered.
+  // Whether red run x can be pushed over (Push anyway): a failed action run with a 12-hex id, landed commits in un
+  // that its commit can hold (runHolds), a configured full test command and no run under way.
+  const canAnyway = (x, f, un) => Boolean(isObj(x) && x.kind === 'run' && x.state === 'failed'
+    && /^[0-9a-f]{12}$/.test(String(x.id || '')) && Array.isArray(un) && runHolds(x, un) && isObj(f) && f.command === true && !f.running);
+  // Push anyway, beside a red run x whose commit holds landed commits to push (canAnyway); null when it is not offered.
   function anywayButton(x, cases) {
     const f = fullOf(), un = unpushed();
-    if (!(x.kind === 'run' && x.state === 'failed' && /^[0-9a-f]{12}$/.test(String(x.id || '')) && un && runHolds(x, un) && f && f.command === true && !f.running)) return null;
+    if (!canAnyway(x, f, un)) return null;
     // A push cannot be undone: a second click whose words say what it pushes over.
     const names = cases.map((c) => c.case).filter(Boolean);
     const ask = `Click again: push ${un.length} landed ${un.length === 1 ? 'card' : 'cards'} over a red suite, with no new run. ${names.length ? `These cases failed: ${names.join(', ')}.` : 'The run named no failed case.'}`;
@@ -889,6 +892,6 @@
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
     return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, split, countMap, counted, colShown, countLine, countPressed: pressed,
-      slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun, runHolds, pushBusy, earlierOf, countNow, tilesOf };
+      slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun, runHolds, canAnyway, pushBusy, earlierOf, countNow, tilesOf };
   });
 })();

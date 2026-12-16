@@ -23,15 +23,14 @@
 # warning is dismissed while an entry has its pattern id, its file and the text of its line where the diff has it
 # (relscanwline(): at the tag for a "del" pattern): the dismissal holds when the line moves and ends when the line changes. A cascade has no line, so
 # none is dismissed.
-# The store of filed warnings is $CARDS/$RELSCANFILED, a JSON list of {id, file, text, line, at, card (an issue
-# number, or the id of a card with no GitHub issue), time}, oldest first (an entry from before at has neither line nor
-# at); its one writer is `conveyor.sh release-scan file` (commands/release-scan.sh), which, past RELSCANKEEP entries,
-# drops those of cards that have ended. Its key is a dismissal's, with the text read where the diff has the line
-# (relscanwline()), and the line with the commit it is numbered in, at (relscankeys()). In a scan of that commit an
-# entry holds the warning at its line alone, so a filed warning claims no other line of the same text; in a scan of
-# another commit it holds each warning of its pattern id, file and text (relscanheld()), as which line it was cannot
-# be told once the file changed. Release-prep and release never wait on
-# its cards.
+# The store of filed warnings is $CARDS/$RELSCANFILED, a JSON list of {id, file, text, line, at, blob, card (an issue
+# number, or the id of a card with no GitHub issue), time}, oldest first (an entry from before at/blob lacks them);
+# its one writer is `conveyor.sh release-scan file` (commands/release-scan.sh), which, past RELSCANKEEP entries, drops
+# those of cards that have ended. Its key is a dismissal's, with the text read where the diff has the line
+# (relscanwline()), the commit it is numbered in (at), and that file's blob SHA (blob, relscankeys()). While the file
+# has the same blob (or commit at), an entry holds the warning at its line alone, so an unrelated commit never makes a
+# filed warning claim another line of the same text; once the file changes, it holds each warning of its pattern id,
+# file and text (relscanheld()), as which line it was cannot be told. Release-prep and release never wait on its cards.
 . "${BASH_SOURCE[0]%/*}/testdebug.sh" && . "${BASH_SOURCE[0]%/*}/relrun.sh" || return 1 # tadebugline(): a line of a file at a commit; relrunjq(): the release run's record written under its lock
 . "${BASH_SOURCE[0]%/*}/patternscan.sh" || return 1 # PSSTORE, the patterns file's name
 # shellcheck disable=SC2034 # RELSCANKEEP is read by commands/release-scan.sh
@@ -109,34 +108,40 @@ relscanwline() { # <commit> <base> <the warning's side> <file> <line>
   [ "$3" != del ] || at=$2
   relscanline "$at" "$4" "$5"
 }
-# The keys of the store of filed warnings, a JSON list of {i (the index in <warnings>), id, file, line, at, text}: one
-# for each warning of <warnings> with a pattern id and a line, whose pattern id and file an object of <list> has, and
-# whose line reads (relscanwline(), at the warning's side; a warning of a scan kept from before side was recorded has
-# none, and takes its pattern's side in the patterns file as it is now, relscansides()). at is the commit whose file
-# the line is numbered in (<base> for a "del" side, else <commit>; null when git cannot name it).
+# The blob SHA of <file> at commit <commit>, or empty when git cannot name it.
+relscanblob() { # <commit> <file>
+  [[ $1 =~ ^[0-9a-f]{7,64}$ && -n $2 ]] && git -C "$MAIN" rev-parse -q --verify "$1:$2" 2>/dev/null || :
+}
+# The keys of the store of filed warnings, a JSON list of {i (the index in <warnings>), id, file, line, at, blob, text}:
+# one for each warning of <warnings> with a pattern id and a line, whose pattern id and file an object of <list> has,
+# and whose line reads (relscanwline(), at the warning's side; a warning of a scan kept from before side was recorded
+# has none, and takes its pattern's side in the patterns file as it is now, relscansides()). at is the commit whose file
+# the line is numbered in (<base> for a "del" side, else <commit>; null when git cannot name it), and blob is that
+# file's git blob SHA at at (null when git cannot name it).
 relscankeys() { # <commit> <base> <warnings list> <list of {id, file}>
-  local i d f l sd t at ks='' sides ca cb=''
+  local i d f l sd t at b ks='' sides ca cb=''
   sides=$(relscansides) || sides='{}'
   ca=$(git -C "$MAIN" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || ca=''
   [ -z "$2" ] || cb=$(git -C "$MAIN" rev-parse -q --verify "$2^{commit}" 2>/dev/null) || cb=''
   while IFS=$'\t' read -r i d f l sd; do
     if [ "$sd" = del ]; then at=$cb; else at=$ca; fi
-    t=$(relscanwline "$1" "$2" "$sd" "$f" "$l") && ks+=$(jq -cn --argjson i "$i" --arg d "$d" --arg f "$f" --argjson l "$l" --arg a "$at" --arg t "$t" \
-      '{i: $i, id: $d, file: $f, line: $l, at: (if $a == "" then null else $a end), text: $t}')$'\n'
+    t=$(relscanwline "$1" "$2" "$sd" "$f" "$l") && b=$(relscanblob "$at" "$f") && ks+=$(jq -cn --argjson i "$i" --arg d "$d" --arg f "$f" --argjson l "$l" --arg a "$at" --arg b "$b" --arg t "$t" \
+      '{i: $i, id: $d, file: $f, line: $l, at: (if $a == "" then null else $a end), blob: (if $b == "" then null else $b end), text: $t}')$'\n'
   done < <(printf '%s\n%s\n' "$4" "$3" | jq -rs --argjson sides "$sides" '.[0] as $s | .[1] | to_entries[] | select(.value.id != null and (.value.line | type) == "number")
     | select(.value as $v | any($s[]; .id == $v.id and .file == $v.file))
     | [.key, .value.id, .value.file, .value.line, ((.value.side | strings) // $sides[.value.id | tostring] // "add")] | @tsv')
   printf '%s' "$ks" | jq -cs 'sort_by(.i)'
 }
 # For each key of <keys> (relscankeys()), the indexes of the entries of <store> (filed warnings) that hold it: a JSON
-# list of {i, e}, those whose at and line are the key's first, then the rest, each newest first. An entry whose at and
-# line are a key's holds that key alone: the same commit numbers the same line. An entry no key of the scan has that
-# way (filed at another commit, or before at was kept) holds every key of its pattern id, file and text: which of those
-# lines it was filed for cannot be told once the file changed, so none of them goes in a second card while its card
-# is open.
+# list of {i, e}, those whose blob (or commit at) and line are the key's first, then the rest, each newest first. An
+# entry whose file blob (or commit at) and line are a key's holds that key alone: the same file content numbers the
+# same line across unrelated commits. An entry no key of the scan has that way (the file changed, or the entry was
+# written before at/blob were kept) holds every key of its pattern id, file and text: which of those lines it was filed
+# for cannot be told once the file changed, so none of them goes in a second card while its card is open.
 relscanheld() { # <keys> <store>
   printf '%s\n%s\n' "$2" "$1" | jq -cs 'def same($e; $k): $e.id == $k.id and $e.file == $k.file and $e.text == $k.text;
-    def exact($e; $k): same($e; $k) and ($e.at | type) == "string" and $e.at == $k.at and $e.line == $k.line;
+    def exact($e; $k): same($e; $k) and $e.line == $k.line
+      and ((($e.blob | type) == "string" and $e.blob == $k.blob) or (($e.at | type) == "string" and $e.at == $k.at));
     .[0] as $s | .[1] as $ks
     | [$s | to_entries[] | .key as $e | select(any($ks[]; exact($s[$e]; .))) | $e] as $u
     | [$ks[] | . as $k | {i: $k.i, e: (([$s | to_entries[] | select(exact(.value; $k)) | .key] | reverse)
@@ -145,11 +150,21 @@ relscanheld() { # <keys> <store>
 # {"<index in <warnings>>": the card of the store of filed warnings that holds it}, for each warning with an entry
 # (relscanheld(), newest first) whose card has not ended (relscanopen(), asked once a card): the newest such card. A
 # store that is not there or does not read holds none (the command that writes it refuses to write over one that does
-# not read).
+# not read). Entries written before blob was stored get their blob resolved from at:file in memory so unrelated commits
+# do not widen them either.
 relscanfiled() { # <commit> <base> <warnings list>
-  local s ks h i c o='{}'; local -A op=() got=()
+  local s ks h i c o='{}' ea ef b bm='{}'; local -A op=() got=()
   s=$(jq -ce 'select(type == "array" and all(.[]; type == "object"))' "$CARDS/$RELSCANFILED" 2>/dev/null) || { echo '{}'; return 0; }
-  ks=$(relscankeys "$1" "$2" "$3" "$s") && h=$(relscanheld "$ks" "$s") || { echo '{}'; return 0; }
+  ks=$(relscankeys "$1" "$2" "$3" "$s") || { echo '{}'; return 0; }
+  while IFS=$'\t' read -r ea ef; do
+    [ -n "$ea" ] && [ -n "$ef" ] || continue
+    b=$(relscanblob "$ea" "$ef")
+    [ -z "$b" ] || bm=$(jq -c --arg k "$ea"$'\t'"$ef" --arg b "$b" '.[$k] = $b' <<<"$bm")
+  done < <(printf '%s\n%s\n' "$s" "$ks" | jq -rs '.[0] as $s | .[1] as $ks
+    | [$s[] | select((.at | type) == "string" and (.blob | type) != "string" and (.file | type) == "string"
+        and (. as $e | any($ks[]; .id == $e.id and .file == $e.file))) | [.at, .file]] | unique[] | @tsv')
+  [ "$bm" = '{}' ] || s=$(jq -c --argjson bm "$bm" 'map(if (.at | type) == "string" and (.blob | type) != "string" and (.file | type) == "string" then ($bm["\(.at)\t\(.file)"] // null) as $b | if $b != null then . + {blob: $b} else . end else . end)' <<<"$s") || { echo '{}'; return 0; }
+  h=$(relscanheld "$ks" "$s") || { echo '{}'; return 0; }
   while IFS=$'\t' read -r i c; do
     [ -z "${got[$i]:-}" ] || continue
     if [ -z "${op[$c]:-}" ]; then

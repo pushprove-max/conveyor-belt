@@ -110,8 +110,8 @@ def _install(path, text, bad):
     try:
         os.makedirs(d, exist_ok=True)
         fd, t = tempfile.mkstemp(prefix=base + ".", dir=d)
-    except OSError:
-        return bad
+    except OSError as e:
+        return f"{bad}: {e.strerror or e}"
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode())
@@ -125,12 +125,12 @@ def _install(path, text, bad):
         else:
             os.chmod(t, 0o755)
             os.replace(t, path)
-    except OSError:
+    except OSError as e:
         try:
             os.unlink(t)
         except OSError:
             pass
-        return bad
+        return f"{bad}: {e.strerror or e}"
     return ""
 
 

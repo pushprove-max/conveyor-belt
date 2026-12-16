@@ -74,7 +74,7 @@ shotsstub() { # <case folder> <program path>
 #!/usr/bin/env node
 const http = require('http'); const crypto = require('crypto'); const fs = require('fs');
 const log = (o) => fs.appendFileSync(process.env.STUB_LOG, JSON.stringify(o) + '\n');
-const refused = process.env.STUB_FAIL || ''; const fetchOn = new Map(); let n = 0;
+const refused = process.env.STUB_FAIL || ''; const fetchOn = new Map(); const widthOf = new Map(); let n = 0;
 // As the browser does, a request pauses only when a urlPattern of Fetch.enable matches it (* any text, ? one
 // character, \ escapes); no patterns pause every request.
 const glob = (p) => new RegExp(`^${p.replace(/\\(.)|([*?])|([^\\*?]+)/g, (_, e, w, t) => (w ? (w === '*' ? '.*' : '.') : (e ?? t).replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')))}$`);
@@ -95,9 +95,10 @@ srv.on('upgrade', (req, sock) => {
     if (m.method === 'Target.createTarget') { n += 1; return reply({ targetId: `t${n}` }); }
     if (m.method === 'Target.attachToTarget') return reply({ sessionId: `s${m.params.targetId}` });
     if (m.method === 'Fetch.enable') { fetchOn.set(s, m.params.patterns); return reply({}); }
+    if (m.method === 'Emulation.setDeviceMetricsOverride') { widthOf.set(s, m.params.width); return reply({}); }
     if (m.method === 'Page.getLayoutMetrics') return reply({ cssContentSize: { x: 0, y: 0, width: 100, height: 500 } });
     if (m.method === 'Runtime.evaluate') return reply({ result: { type: 'number', value: 500 } });
-    if (m.method === 'Page.captureScreenshot') return reply({ data: Buffer.from('png').toString('base64') });
+    if (m.method === 'Page.captureScreenshot') return reply({ data: Buffer.from(`png:${widthOf.get(s) ?? ''}`).toString('base64') });
     if (m.method !== 'Page.navigate') return reply({});
     const u = m.params.url;
     if (u.startsWith('http:')) {
@@ -129,8 +130,8 @@ EOF
   chmod +x "$2" || fail "the stub browser"
 }
 # Each tab of <cdp.log>, in the order it was asked to load a page: its address, the log positions of its script
-# switch (off), Fetch.enable (fetch) and Page.navigate (nav), its Runtime.evaluate count, and the paused requests it
-# let through (go) and failed (stop).
+# switch (off), Fetch.enable (fetch) and Page.navigate (nav), its viewport widths (widths), its Runtime.evaluate count,
+# and the paused requests it let through (go) and failed (stop).
 shotstabs() { # <cdp.log>
   jq -sc 'def pos($m; $s): [to_entries[] | select(.value.method == $m and .value.session == $s) | .key] | first;
     . as $a | [.[] | select(.method == "Page.navigate")] | map(.session as $s | {url: .params.url,
@@ -163,7 +164,7 @@ t_shotscmdmockupsafe() {
   rc=0; out=$(shotsstubrun "$d" '') || rc=$?
   [ "$rc" = 0 ] || fail "the browser step on the stub failed (exit $rc): $out"
   for w in 1280 660 390; do for f in mockup page; do
-    [ -s "$d/out/$f-$w.png" ] || fail "the browser step on the stub took no $f-$w.png: $(ls "$d/out") $out"
+    [ "$(cat "$d/out/$f-$w.png" 2>/dev/null)" = "png:$w" ] || fail "the browser step on the stub took no $w px $f-$w.png: $(ls "$d/out") $out"
   done; done
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
   jq -e 'length == 6 and (.[0:3] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/mockup\\.html$")))
@@ -172,6 +173,7 @@ t_shotscmdmockupsafe() {
       and .go == ["own"] and .stop == ["away"]))' <<<"$tabs" >/dev/null \
     || fail "a mockup tab was not opened over 127.0.0.1 with scripts off and other hosts blocked before it loaded: $tabs"
   jq -e '.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/index\\.html\\?tab=rules&dock=closed$"))
+    and map(.widths) == [[1280,1280],[660,660],[390,390]]
     and all(.off == null and .fetch == null and .evals == 1)' <<<"$tabs" >/dev/null \
     || fail "the Board's page tab did not run its scripts as before: $tabs"
   jq -se '[.[] | select(.method == "Runtime.evaluate") | .params.expression] | all(contains("while (true && window.DASH"))' "$d/cdp.log" >/dev/null \
@@ -200,10 +202,11 @@ t_shotscmdpageinert() {
   shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "the stub's browsers folder"
   if shotsnojsdom; then printf '<h1>Plan</h1>' > "$d/mock.html" || fail "static mockup"; fi
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/mock.html" 2>&1) || rc=$?
-  [ "$rc" = 0 ] && [ -s "$R.shots/page-1280.png" ] && [ -s "$R.shots/page-660.png" ] && [ -s "$R.shots/page-390.png" ] \
-    || fail "shots on a generated page given twice took no page pictures (exit $rc): $out"
+  [ "$rc" = 0 ] && [ "$(cat "$R.shots/page-1280.png" 2>/dev/null)" = "png:1280" ] && [ "$(cat "$R.shots/page-660.png" 2>/dev/null)" = "png:660" ] && [ "$(cat "$R.shots/page-390.png" 2>/dev/null)" = "png:390" ] \
+    || fail "shots on a generated page given twice took no page pictures at 1280, 660 and 390 px (exit $rc): $out"
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
   jq -e 'length == 6 and (.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/page\\.html$")))
+    and (.[0:3] | map(.widths) == [[1280,1280],[660,660],[390,390]])
     and (.[3:6] | map(.widths) == [[1280,1280],[660,660],[390,390]])
     and all(.off != null and .fetch != null and .off < .nav and .fetch < .nav and .evals == 0
       and .go == ["own"] and .stop == ["away"])' <<<"$tabs" >/dev/null \
@@ -222,6 +225,7 @@ t_shotscmdpageinert() {
   [ "$rc" = 0 ] || fail "shots on the installed Board outside the checkout took no pictures (exit $rc): $out"
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
   jq -e 'length == 6 and (.[3:6] | all(.url | startswith("file://") and endswith("/board/index.html?dock=closed"))
+    and map(.widths) == [[1280,1280],[660,660],[390,390]]
     and all(.off == null and .fetch == null and .evals == 1))' <<<"$tabs" >/dev/null \
     || fail "the installed Board outside the checkout was not shot with its scripts on: $tabs"
 }

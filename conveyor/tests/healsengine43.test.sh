@@ -70,16 +70,23 @@ t_h43judgeocids() {
   [ "$(cat "$T/$CASE/run.out")" = review-kept ] || fail "the sort judge kept <worktree>.ocids, or the review's judge did not: $(cat "$T/$CASE/run.out")"
 }
 
-# Self-heals entry h39b1600a90a2. lightok() read a finding's level with its own copy of counts()'s parser (lib/donewhen.sh);
-# it reads counts() now. The routing stays: a P2 or an unmarked (P1) finding lets the light judge take the review, a
-# P0 finding keeps the judge. Bug it catches: a reading of counts() that counted no P0 sent a P0 review to the light judge.
+# Self-heals entries h39b1600a90a2 and h189fcab43acc. lightok() read a finding's level with its own copy of counts()'s
+# parser (lib/donewhen.sh); it reads counts() now. The routing stays: a P2 or an unmarked (P1) finding lets the light
+# judge take the review, a P0 finding keeps the judge, and pipelineFiles is checked against the staged diff (never the
+# finding text): a finding naming a pipeline file still routes to the light judge when only built.txt is staged, and a
+# staged pipeline file keeps the full judge even when the finding names only built.txt.
 t_h43lightok() {
   setup '[]'
+  tune '.pipelineFiles = ["pipe.sh"]'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && echo built > "$w/built.txt" && git -C "$w" add built.txt || exit 1
     printf "%s\n" "[P2] a.sh:1 a small slip" "an unmarked finding" "NO-GO" > "$w.review"; lightok "$w" && echo light
-    printf "%s\n" "[P2] a.sh:1 a small slip" "[P0] b.sh:2 data lost" "NO-GO" > "$w.review"; lightok "$w" || echo stands'
-  [ "$(cat "$T/$CASE/run.out")" = "$(printf 'light\nstands')" ] || fail "lightok() did not let a P2 and P1 review go to the light judge and keep the judge on a P0: $(cat "$T/$CASE/run.out")"
+    printf "%s\n" "[P2] a.sh:1 a small slip" "[P0] b.sh:2 data lost" "NO-GO" > "$w.review"; lightok "$w" || echo stands
+    printf "%s\n" "[P2] pipe.sh:1 finding names pipeline file" "NO-GO" > "$w.review"; lightok "$w" && echo light-finding-pipe
+    echo p > "$w/pipe.sh" && git -C "$w" add pipe.sh || exit 1
+    printf "%s\n" "[P2] built.txt:1 finding names non-pipeline file" "NO-GO" > "$w.review"; lightok "$w" || echo stands-staged-pipe'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf 'light\nstands\nlight-finding-pipe\nstands-staged-pipe')" ] \
+    || fail "lightok() did not route by counts() and staged pipelineFiles rather than finding paths: $(cat "$T/$CASE/run.out")"
 }
 
 # Self-heals entry h95fb9eb61101. Bug it catches: no check read the install text a review gives when its seat is an

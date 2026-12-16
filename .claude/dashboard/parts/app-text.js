@@ -29,17 +29,24 @@
   }
   // Worked out again only for new data (a snapshot or a data.js read: app.last) or another Rules part (a Rules event
   // puts a new part in; no one changes a part in place): each panel's draw reads it, and it was turned into text once a draw.
-  // It holds the names of the snapshot's modelNames too, but only of a project modelName reads them for: one the page has
-  // no prices of. A Rules event's part has no modelNames, so a name the page holds the prices of must not change the key.
+  // Normalizes held prices (prices, others) and unheld modelNames into one sorted per-project list so moving a project
+  // from snapshot modelNames into a Rules event's others does not change the key without a rename.
   let namesFor = null;
   function namesKey() {
     const last = app.last, r = last && last.panels ? last.panels.rules : undefined;
     if (!namesFor || namesFor.last !== last || namesFor.r !== r) {
       const ok = (o) => o && typeof o === 'object', of = (p) => (ok(p) ? [p.overrides, p.names] : null), d = r && r.data;
-      const others = ok(d) && ok(d.others) ? d.others : {};
-      const held = (k) => k === d.repo || (Object.hasOwn(others, k) && others[k]);
-      const names = ok(d) && ok(d.modelNames) ? Object.entries(d.modelNames).filter(([k]) => !held(k)).map(([k, p]) => [k, of(p)]) : [];
-      namesFor = { last, r, key: JSON.stringify([allPrices().map(of), names]) };
+      const by = new Map(), held = new Set();
+      const add = (k, p) => { const v = of(p); if (v) by.set(k, v); };
+      if (ok(d)) {
+        const self = typeof d.repo === 'string' ? d.repo : '';
+        if (self) held.add(self);
+        add(self, d.prices);
+        if (ok(d.others)) Object.entries(d.others).forEach(([k, o]) => { if (o) { held.add(k); add(k, ok(o) ? o.prices : null); } });
+        if (ok(d.modelNames)) Object.entries(d.modelNames).forEach(([k, p]) => { if (!held.has(k)) add(k, p); });
+      }
+      const entries = Array.from(by.entries()).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      namesFor = { last, r, key: JSON.stringify(entries) };
     }
     return namesFor.key;
   }
@@ -808,18 +815,14 @@
   const keptGet = (kind, scope, name) => { const k = keptName(kind, scope, name); return Object.hasOwn(kept, k) ? kept[k] : undefined; };
   // What the browser stored last (the entry's items): each write is it with one item changed, so an item the browser
   // did not store is never written again with a later one. Bug: a too-large item stayed in each later write, and
-  // every later item (a Needs you draft) failed to store with it. It holds copies, not the values a caller holds: a
-  // caller that changes its value (the Mockup lab adds to its list) does not change what the browser stored. Bug: a
-  // list too large to store grew inside `stored`, so each later write sent it again and failed.
-  const snap = (v) => JSON.parse(JSON.stringify(v));
-  let stored = snap(kept);
+  // every later item (a Needs you draft) failed to store with it.
+  let stored = { ...kept };
   // keep(kind, scope, name, value): value '' or undefined forgets it. False when the browser did not store it (its
   // storage throws, or is full): the page keeps it for its own life only, and a reload loses it.
   function keep(kind, scope, name, value) {
     const k = keptName(kind, scope, name), items = { ...stored };
-    if (value === undefined || value === '') { delete kept[k]; delete items[k]; } else kept[k] = value;
+    if (value === undefined || value === '') { delete kept[k]; delete items[k]; } else { kept[k] = value; items[k] = value; }
     try {
-      if (Object.hasOwn(kept, k)) items[k] = snap(value);
       window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ login: keptLogin, items }));
     } catch { return false; }
     stored = items;

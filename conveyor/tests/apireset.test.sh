@@ -44,3 +44,18 @@ t_apiresetp2cold() {
   [ "$(wc -l < "$STUB/sessions")" = 1 ] && [ "$(wc -l < "$T/$CASE/waits")" = 1 ] && grep -qx p2cold "$T/$CASE/run.out" \
     || fail "a warm P2 round that went cold in the usage limit's wait did not end at its next try: $(cat "$STUB/sessions" "$T/$CASE/waits" "$T/$CASE/run.out" "$T/$CASE/fix" 2>&1)"
 }
+
+# Self-heals entry h1e36d4f2f959. Bug it catches: apimark() wrote APIRESET only when its own <reset> was nonzero, so an
+# ordinary 429 (apimark 0) preserved a #3108 card's reset in APIERR's second line without copying it to APIRESET; a
+# later pre-#3108 single-number write to APIERR then erased the only copy of the weekly reset.
+t_apiresetcopy() {
+  local r
+  setup '[]'; r=$(($(date +%s) + 2 * 86400))
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'printf "%s\n%s\n" "$(($(date +%s) - 1))" '"$r"' > "$APIERR" && rm -f "$APIRESET" || exit 3
+    apimark 0 || exit 4
+    printf "%s\n" "$(($(date +%s) - 1))" > "$APIERR.old" && mv -f "$APIERR.old" "$APIERR" || exit 5
+    apiuntil 1 || echo gone'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$r" ] \
+    || fail "an ordinary 429 did not copy APIERR's reset to APIRESET before an old single-number write overwrote APIERR (exit $RC): $(cat "$T/$CASE/run.out")"
+}

@@ -183,8 +183,9 @@
           elif $l.step == "fix" and ($l.reason | type == "string" and startswith("the Done-when check failed")) then add(.last) | if .last == 0 then .s[0].replyFix = "done" else . end
           elif $l.step == "fix" then add(2) | .s[2].state = "done" | .fix += 1 | .last = 2
           # Tests that failed are run again after their fix: the step is to come again, not failed. Tests that passed
-          # only when the cases that did not pass ran again (tests()) are drawn so (rerun), never as a plain pass; a line
-          # that reused a pass (card(): reused) keeps what the pass it reused was.
+          # only when the cases that did not pass ran again (tests()) are drawn so (rerun); a later reused pass
+          # (card(): reused) keeps that badge, while a later non-reused first-time pass clears it once it runs every
+          # file or case that had passed on re-run before review.
           # Its runs' seconds waiting for a test slot and running, added up (a line that does not give them adds none).
           # runs: the runs the lines record; a line with rerun (tests() ran the failed cases again at once) is two.
           # A pass before the first review (before: "review", pretest(), lib/cardland.sh) leaves the step to come: the Test step runs after the reviews.
@@ -215,9 +216,9 @@
           else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end)) as $u
       | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec or ($lw and $kind == null) then $u.cur // 0 elif $kind == null then 0 elif ($kind == "fix" and ($u.rc or $u.lg == "review")) or ($kind == "lint" and $u.pl) then $u.cur
          else {build: 0, proof: 0, rebase: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $six
-      # nx: the step whose round runs now, counted in its n: $six, but none for the wait for a lint fix, which draws the
-      # step the card had reached with no round of it begun.
-      | (if $lw and $kind == null then null else $six end) as $nx
+      # nx: the step whose round runs now, counted in its n: $six, but none for a lint run or the wait for a lint fix,
+      # which draw the step the card had reached with no new round of it begun.
+      | (if $lw or $kind == "lint" then null else $six end) as $nx
       # back: the card rebuilds or ports its change after a landing conflict (landconflict(), lib/cardland.sh: its start
       # line of the rebase): it is back in Build, drawn in the warning colour, with the reason its last start line of the
       # rebase gives (conflictwhy).

@@ -23,6 +23,7 @@ is counted as "none"):
 Sample lists are newest first, at most MAXSAMPLES."""
 import os
 import re
+import sys
 
 from .cardruns import epoch
 from .snapshot.declined import one
@@ -35,9 +36,10 @@ MAXCLUSTERS = 15
 MAXRADAR = 20
 MAXSAMPLES = 8
 ESCALATED = 2
-# The code line a finding's proof quotes, as healsfixed() reads it (HEALSFIXEDJQ fixquotes, lib/healsrejudge.sh): the
+# The code line a finding's proof quotes (the one pattern shared with HEALSFIXEDJQ fixquotes, lib/healsrejudge.sh): the
 # last `At <file>:<line>: `<text>``, its text up to the last backtick, white space made one space.
-QUOTE = re.compile(r'^.*At ([A-Za-z0-9_./-]+):[0-9]{1,9}: `(.+)`')
+QUOTE_RE = r'^.*At ([A-Za-z0-9_./-]+):[0-9]{1,9}: `(.+)`'
+QUOTE = re.compile(QUOTE_RE)
 # The defect families a cluster groups by, the first whose words the finding holds; an entry of none is of its way of
 # healing (heal-<way>), else other.
 FAMILIES = (
@@ -222,3 +224,10 @@ def selfheals(state, tree, blob, churn, tag, still):
             'stillRate': round(sum(bool(still.search(text(x, 'finding'))) for x in opn) / len(opn), 2) if opn else 0.0,
             'hotspots': hotspots(opn, churn), 'promoteHarm': promote(ids, harms, tag),
             'dropStale': stale(ids, tree, blob), 'escalationRadar': radar(harms, tag), 'clusters': clusters(ids)}
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] != ['--quote-re']:
+        print('usage: python3 -S -m pylib.healaudit --quote-re', file=sys.stderr)
+        sys.exit(2)
+    print(QUOTE_RE)

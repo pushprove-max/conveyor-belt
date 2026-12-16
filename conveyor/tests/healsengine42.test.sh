@@ -17,7 +17,7 @@
 t_heals42labelslock() {
   local c=c20261128T000100-r-0 e=c20261128T000000-r-0
   setup '[]'; tune '.labels.areaPrefix = "area:"'
-  echo '["area:engine"]' > "$STUB/issuelabels.5"
+  echo '[{"number": 5, "labels": [{"name": "area:engine"}]}]' > "$STUB/closed-issues.json"
   # shellcheck disable=SC2016 # expanded in the stub's shell
   printf '%s\n' 'if flock -n "$ST/cards.jsonl" true; then echo free; else echo held; fi >> "$STUB/labels-lock"' > "$STUB/labels-cmd"
   jq -cn --arg e "$e" '{card: "c5-5", issue: 5, step: "split", time: "2026-11-28T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",

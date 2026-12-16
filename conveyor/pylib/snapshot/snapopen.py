@@ -98,15 +98,15 @@ def slicecards(s, n):
     sp = s.splits.get(tostring(n))
     if sp is None:
         return None
-    shuts, soff, tid, mv = s.i["shuts"], s.i["soff"], s.tid, s.i.get("movedout") or None
+    shuts, soff, tid = s.i["shuts"], s.i["soff"], s.tid
     lst = g(lastcard(s, n, lambda c: isinstance(g(c, "x", "split", "cards"), list) and c["x"]["split"]["cards"] != []), "x", "split", "cards")
     out = []
     for d in sp:
         e = alt(tid.get(d) if isinstance(d, str) else None, {"card": d, "all": [d]})
         now = alt(e.get("card"), d)
-        # A slice the owner dropped as moved out (the fact movedout, `shut <card id> --moved`): ended, not landed, and
-        # not waited for (umbrellas(), lib/slices.sh). Bug: it was read as landed.
-        if mv is not None and any(c.get("card") == now and c.get("step") == "closed" and c.get("reason") == mv for c in s.c):
+        # A slice the owner dropped as moved out (movedOut, rowsio.withlive(): `shut <card id> --moved`): ended, not
+        # landed, and not waited for (umbrellas(), lib/slices.sh). Bug: it was read as landed.
+        if any(c.get("card") == now and c.get("movedOut") is True for c in s.c):
             st = "ended"
         elif any(jin(c.get("card"), each(e.get("all"))) and ((c.get("step") == "landed" and not jin(c.get("sha"), soff))
                                                            or (c.get("step") == "closed" and not jin(c.get("reason"), shuts))) for c in s.c):

@@ -420,7 +420,7 @@ t_kindsdocs() {
   fx_in 'healsadd c0-9 9 area:engine "the guide says less" "'"$moved"'" sort "docs drift"'
   e=$(tail -n 1 "$T/$CASE/run.out")
   fx_in 'healsbrief 9'
-  [[ $e == d* ]] && grep -qx '# Findings of this issue that are on the self-heals list or the docs list' "$T/$CASE/run.out" && grep -qF "$moved (list entry $e)" "$T/$CASE/run.out" \
+  [[ $e == d* ]] && grep -qx '# Findings of this issue that the sort moved to the self-heals list or the docs list' "$T/$CASE/run.out" && grep -qF "$moved (list entry $e)" "$T/$CASE/run.out" \
     || fail "healsbrief 9 does not put the finding moved to the docs list ($e) out of the card's scope: $(cat "$T/$CASE/run.out")"
 }
 

@@ -2,6 +2,7 @@
 """The snapshot's parts done of a parent (open.umbrellas done, notClosed and built of the record snapmain.out() gives,
 snapopen.partbuilt()): which landed parts still open on GitHub count as done. Run by conveyor/unit/unit.sh when a
 module below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_partsdone.py."""
+# unit: conveyor/pylib/snapshot/rowsio.py
 # unit: conveyor/pylib/snapshot/snapopen.py
 # unit: conveyor/pylib/snapshot/snapmain.py
 import importlib
@@ -15,6 +16,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 partsfx = importlib.import_module("pylib.tests.partsfx")
 row = partsfx.row
+rowsio = importlib.import_module("pylib.snapshot.rowsio")
 snapopen = importlib.import_module("pylib.snapshot.snapopen")
 
 
@@ -50,16 +52,18 @@ class PartsDone(unittest.TestCase):
         u = partsfx.parent([row(75), row(76), row(77, followups=[90]), row(0, card="c-t2")], closed=[], more=[90], fus=fus)
         self.assertEqual((u["done"], u["notClosed"]), (1, 1))
 
-    # Bug it catches (#3181): a split slice the owner dropped as moved out (`shut <card id> --moved`, its closed line
-    # with the reason movedout) was read as landed in sliceCards, so the Board said each slice landed. It is ended:
+    # Bug it catches (#3181): a split slice the owner dropped as moved out (`shut <card id> --moved`, marked movedOut
+    # by rowsio.withlive()) was read as landed in sliceCards, so the Board said each slice landed. It is ended:
     # not landed and not waited for; a slice shut plainly stays shut.
     def test_moved_out_slice_is_ended_not_landed(self):
         mv, own = "moved out of its issue by the owner: not built", "shut by the owner"
-        c = [{"issue": 5, "card": "c1-5", "step": "split", "x": {"split": {"cards": ["ca", "cb"]}}},
-             {"issue": 0, "card": "ca", "step": "closed", "reason": own}, {"issue": 0, "card": "ca", "step": "closed", "reason": mv},
-             {"issue": 0, "card": "cb", "step": "closed", "reason": own}]
+        c = rowsio.withlive([{"issue": 5, "card": "c1-5", "step": "split", "x": {"split": {"cards": ["ca", "cb"]}}},
+                             {"issue": 0, "card": "ca", "step": "closed", "reason": own},
+                             {"issue": 0, "card": "ca", "step": "closed", "reason": mv},
+                             {"issue": 0, "card": "cb", "step": "closed", "reason": own}],
+                            [], {}, {}, {}, {}, {}, {}, mv)
         s = types.SimpleNamespace(splits={"5": ["ca", "cb"]}, tid={}, c=c,
-                                  i={"shuts": ["shut", own, "shut by the engine"], "soff": [], "movedout": mv})
+                                  i={"shuts": ["shut", own, "shut by the engine"], "soff": []})
         self.assertEqual(snapopen.slicecards(s, 5), [{"card": "ca", "state": "ended"}, {"card": "cb", "state": "ended"}])
 
 

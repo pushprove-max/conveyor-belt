@@ -54,12 +54,11 @@ replaybrief() { # <case json>
 # (judge.back); none when no fix round of the card ran (a card built from nothing after `retry <issue> --fresh`,
 # say)}. The before lines are the ones the review's judge was given, as its line keeps them (judge.before, judged()):
 # a decline made or replaced while it waited for its CLI is newer than the list it read. A line written before judged()
-# kept them gives the declines older than the time its review read the declined list (judge.read, judged()), before the
-# wait for the judge's CLI: the judge's seconds leave that wait out, and the judge's own declines are written after its
-# call ends. A line with no judge.read either (one written before judged() kept it) takes its time less the judge's
-# seconds, which can let in a ruling made during that wait. A line declined again under another kind (declined(),
-# lib/followups.sh) gives the last of its rulings made before then: its earlier ones (was) and its latest (made at
-# ruled, else at time).
+# kept them (which also has no judge.read) gives the declines older than its time less the judge's seconds, which can
+# let in a ruling made during that wait. A line declined again under another kind (declined(), lib/followups.sh) gives
+# the last of its rulings made before then: its earlier ones (was) and its latest (made at ruled, else at time). The
+# outside lines use judge.read (when present, before the wait for the judge's CLI), else its time less the judge's
+# seconds.
 replaycases() { # <n>
   { stdb ask lines retried -- lines cards; } 2>/dev/null | jq -cs --argjson last "$1" --arg st "$ST" --arg repo "$REPO" \
     --slurpfile dl <(stdb ask lines declined 2>/dev/null | jq -c 'objects' 2>/dev/null) "$OUTSIDEDEF"'
@@ -68,11 +67,12 @@ replaycases() { # <n>
     | [$all[] | select(.step == "review" and (.judge | type) == "object" and .judge.failed == null
         and ([.judge.accepted, .judge.declined, .judge.outside, .judge.selfheals | arrays[]] | length) > 0)]
     | sort_by(.time) | .[-$last:][] | .card as $c | .issue as $n | (.judge.sec | numbers // 0) as $sec
-    | ((.judge.read | t) // (.time | t | if . == null then null else . - $sec end)) as $ran
+    | (.time | t | if . == null then null else . - $sec end) as $at
+    | ((.judge.read | t) // $at) as $ran
     | {card: $c, issue, time, main: (.main // ""), patch: (.patch // ""), tree: (.tree | strings // ""),
        back: [.judge.back | arrays[] | strings],
-       before: ((.judge.before | arrays | map(strings)) // ([$dl[] | select((.card == $c or (.issue == $n and $n != 0 and .repo == $repo)) and $ran != null)
-                 | .finding as $f | [(.was // [])[], {time: (.ruled // .time), why, kind}] | map(select(((.time | t) // $ran) < $ran)) | last // empty
+       before: ((.judge.before | arrays | map(strings)) // ([$dl[] | select((.card == $c or (.issue == $n and $n != 0 and .repo == $repo)) and $at != null)
+                 | .finding as $f | [(.was // [])[], {time: (.ruled // .time), why, kind}] | map(select(((.time | t) // $at) < $at)) | last // empty
                  | "- \($f) (declined: \(.why)) [kind: \(.kind // "none")]"] | reduce .[] as $l ([]; if index([$l]) then . else . + [$l] end) | .[-50:])),
        outside: ([$all[] | select(.step == "review" and (.card == $c or (.issue == $n and $n != 0 and .repo == $repo)) and $ran != null and ((.time | t) // $ran) < $ran) | outlines]
                  | reduce .[] as $l ([]; if index([$l]) then . else . + [$l] end) | .[-50:]), judge: (.judge | {model, effort, sec, tokens, usage} | del(.[] | nulls)),

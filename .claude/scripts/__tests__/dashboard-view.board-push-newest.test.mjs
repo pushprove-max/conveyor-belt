@@ -109,7 +109,7 @@ test('Push & Checks: a release suite newer than the failed action run keeps Push
   const b = anywayIn(ctl);
   assert.ok(b, `Push anyway under the release line: ${flat(ctl)}`);
   assert.equal(b.dataset.run, '0123456789ab', 'it pushes over the action run');
-  assert.equal(anywayIn(show({ last: actionLast(), runs })), null, 'no Push anyway with nothing landed to push');
+  // Push anyway eligibility (canAnyway): dashboard-logic.board-push.test.mjs.
 });
 
 // Bug (#3062 follow-up F3): the Release link kept the steered project (no ?repo=), so under another project's red
@@ -126,4 +126,21 @@ test('Push & Checks: another project section shows its own release suite under w
   const running = two({}, (o) => { o.releaseRun = { kind: 'release', version: '1.37.0', sha: RED, state: 'running', ended: null, suiteStarted: iso(T0 - 600000) }; });
   assert.ok(running.querySelector('section[data-repo="b"] [data-figure="release-running"]'), 'the running figure under b');
   assert.equal(running.querySelector('section[data-repo="sample"] [data-figure="release-running"]'), null, 'none under sample');
+});
+
+// Self-heals entry hd185d75f5674. Bug it catches: replacing DASH_APP.text.fill with plain text in either full-test error
+// heading (parts/board-push.js lastLine, recent .board-push-head or aged > 24 h .board-from) would leave backticks raw
+// instead of drawing <code> spans.
+test('Push & Checks: both recent and aged full-test error headings render backticked reason text as code spans', () => {
+  const reason = 'failed in `conveyor/lib/fulltest.sh`';
+  const recent = show({ last: actionLast({ time: iso(T0 - H), state: 'error', reason, cases: [], unconfirmed: [] }) });
+  const head = recent.querySelector('.board-push-head');
+  assert.ok(head, 'recent error heading is drawn');
+  assert.deepEqual(Array.from(head.querySelectorAll('code'), (c) => c.textContent), ['conveyor/lib/fulltest.sh'], 'recent error heading code span');
+  assert.doesNotMatch(head.textContent, /`/, 'recent error heading has no raw backticks');
+  const aged = show({ last: actionLast({ time: iso(T0 - 72 * H), state: 'error', reason, cases: [], unconfirmed: [] }) });
+  const muted = aged.querySelector('.board-from');
+  assert.ok(muted, 'aged error heading is drawn');
+  assert.deepEqual(Array.from(muted.querySelectorAll('code'), (c) => c.textContent), ['conveyor/lib/fulltest.sh'], 'aged error heading code span');
+  assert.doesNotMatch(muted.textContent, /`/, 'aged error heading has no raw backticks');
 });

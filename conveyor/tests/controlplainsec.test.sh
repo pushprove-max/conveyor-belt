@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 
 # Bug it catches: Order first released #5 in second T, and another tab held #5 and queued it again in that same
 # second: the record showed #5 released at T again, so the Undo's hold --released T held #5 again and undid that Queue.
@@ -35,11 +36,4 @@ t_controlplainsecond() {
 # so a card's run (cacheoff(), lib/testcache.sh) could keep off this file on a kept pass and skip the clock check. The
 # real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc (cachehits(),
 # as the cache gives one): it runs the file, saying why, and writes no line to keep it off.
-t_controlplainsecnocache() {
-  local f=conveyor/tests/controlplainsec.test.sh w=$T/$CASE/wt
-  setup '[]'
-  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; cachehits() { printf "%s\tabc\n" '"$f"'; }; TEST_FILES='"$f"' cacheoff '"$(printf %q "$w")"
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" ] \
-    && ! grep -q "$f" "$w.rerun" 2>/dev/null \
-    || fail "cacheoff with this repository's pack and a kept pass of $f did not run it as noCache (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$w.rerun" 2>/dev/null)"
-}
+t_controlplainsecnocache() { nocachecheck conveyor/tests/controlplainsec.test.sh; }

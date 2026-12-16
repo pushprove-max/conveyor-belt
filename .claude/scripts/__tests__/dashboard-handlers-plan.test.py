@@ -65,12 +65,12 @@ case $2 in
 esac
 '''
 START = {'repo': 'sample', 'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high', 'usd': 2.5, 'message': 'Plan the login page.'}
-POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}),
+POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'rev': 3, 'message': 'And the logout.'}),
          (f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 3}),
-         (f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}), (f'/api/plans/{ID}/preflight', {'repo': 'sample'}),
+         (f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}), (f'/api/plans/{ID}/preflight', {'repo': 'sample', 'rev': 3}),
          (f'/api/plans/{ID}/file', {'repo': 'sample', 'rev': 3}))
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
-REVIEW = {'repo': 'sample', 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
+REVIEW = {'repo': 'sample', 'rev': 3, 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
 DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.', 'round': 1}
 POSTS += ((f'/api/plans/{ID}/review', REVIEW), (f'/api/plans/{ID}/decide', DECLINE))
 LOG = f'/api/plans/{ID}/log?repo=sample&cursor=0'
@@ -227,6 +227,37 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} is filed'), f'file_rev: POST {path} with rev 9 answered {r!r}')
         self.assertIn(f'CONVEYOR_MAIN={HM} plan file {ID} --rev 9', calls().splitlines(), f'file_rev_sent: the host was asked {calls()!r}')
 
+    def test_step_review_and_preflight_require_and_forward_the_confirmed_rev(self):
+        # Self-heals entry h590143dbb905 (B4). Bug it catches: step, review (multi-seat and one-seat forms) and
+        # preflight carried no rev, so a plan changed by another session between Confirm and the POST got a paid turn,
+        # a paid review or a preflight on the newer revision with no refusal.
+        one_seat = {'repo': 'sample', 'reviewer': dict(SEAT, cli='codex', model='gpt-6.2-sol', effort='low'), 'judge': SEAT}
+        bases = (
+            (f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'Next.'}),
+            (f'/api/plans/{ID}/review', {'repo': 'sample', 'seats': [dict(SEAT, lens='security')]}),
+            (f'/api/plans/{ID}/review', one_seat),
+            (f'/api/plans/{ID}/preflight', {'repo': 'sample'}),
+        )
+        for path, base in bases:
+            for extra in ({}, {'rev': '5'}, {'rev': -1}, {'rev': True}, {'rev': 1.5}):
+                body = {**base, **extra}
+                r = dh.post(path, body, self.adm)
+                self.assertEqual(r.status, 400, f'rev_refused: POST {path} {body} answered {r!r}')
+        self.assert_nothing_ran('step_review_preflight_bad_rev_runs_nothing')
+        self.assertEqual(dh.post(f'/api/plans/{ID}/step', {'repo': 'sample', 'rev': 5, 'message': 'Next.'}, self.adm).status, 202)
+        self.assertEqual(dh.post(f'/api/plans/{ID}/review', {'repo': 'sample', 'rev': 6, 'seats': [dict(SEAT, lens='security')]}, self.adm).status, 202)
+        self.assertEqual(dh.post(f'/api/plans/{ID}/review', {**one_seat, 'rev': 7}, self.adm).status, 202)
+        self.assertEqual(dh.post(f'/api/plans/{ID}/preflight', {'repo': 'sample', 'rev': 8}, self.adm).status, 200)
+        self.end_runner()
+        got = calls()
+        for want in (
+            f'plan step {ID} --rev 5 -',
+            f'plan review {ID} --rev 6 --seat claude,claude-opus-5-5,high,security',
+            f'plan review {ID} --rev 7 --seat codex,gpt-6.2-sol,low,general --judge claude,claude-opus-5-5,high',
+            f'plan preflight {ID} --rev 8',
+        ):
+            self.assertIn(want, got, f'rev_sent: the host was not asked {want!r}; got {got!r}')
+
     def test_file_never_turns_a_partial_answer_into_an_unconditional_retry(self):
         path = f'/api/plans/{ID}/file'
         base = {'repo': 'sample', 'rev': 3, 'journalSha': 'a' * 64, 'at': 2}
@@ -263,14 +294,14 @@ class PlanRoutes(unittest.TestCase):
         # a refusal cut to its last line, the count, with the line that names the uncovered control dropped
         # (mockupfile(), commands/parts.sh, prints each control line before the count).
         path = f'/api/plans/{ID}/preflight'
-        r = dh.post(path, {'repo': 'sample'}, self.adm)
+        r = dh.post(path, {'repo': 'sample', 'rev': 3}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} passes each check of its filing; nothing filed'),
                          f'preflight_passes: POST {path} answered {r!r}')
         dh.write(os.path.join(F, 'preflight-refuse'), '')
-        r = dh.post(path, {'repo': 'sample'}, self.adm)
+        r = dh.post(path, {'repo': 'sample', 'rev': 3}, self.adm)
         self.assertEqual((r.status, r.text), (409, 'conveyor: mockup line 3: <button>Start</button>\nconveyor: planissues: 1 line(s) of the mockup ui draw a control'),
                          f'preflight_refused: POST {path} answered {r!r}')
-        self.assertIn(f'plan preflight {ID}', calls(), f'preflight_runs_plan_preflight: the host was asked {calls()!r}')
+        self.assertIn(f'plan preflight {ID} --rev 3', calls(), f'preflight_runs_plan_preflight: the host was asked {calls()!r}')
 
     def test_bad_and_traversing_ids_run_nothing(self):
         # Bug it catches: an id or cursor of another shape put into the host's command or path (../ out of the plans
@@ -365,15 +396,15 @@ class PlanRoutes(unittest.TestCase):
         os.kill(pid, 0)  # ProcessLookupError: the reply came only after the run had ended
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), START['message'], 'start_message_on_stdin')
         self.assertIn(f'CONVEYOR_MAIN={HM} plan start --cli claude --model claude-opus-5-5 --effort high --usd 2.5 -', calls(), 'start_command')
-        r = dh.post(f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}, self.adm)
+        r = dh.post(f'/api/plans/{ID}/step', {'repo': 'sample', 'rev': 3, 'message': 'And the logout.'}, self.adm)
         self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'step_202: POST step answered {r!r}')
         self.assert_under_handler_timeout(asked, 'launch_limit')
 
     def test_the_one_seat_review_runs_plan_review(self):
-        # Bug it catches: the one-seat review body ({repo, reviewer, judge}, which the server still takes beside Review
+        # Bug it catches: the one-seat review body ({repo, rev, reviewer, judge}, which the server still takes beside Review
         # plan's seats) refused, or run as a command of its own apart from Review plan's; or a reviewer with a lens or a
         # bad model put into the command.
-        rv = {'repo': 'sample', 'reviewer': dict(SEAT, cli='codex', model='gpt-6.2-sol', effort='low'), 'judge': SEAT}
+        rv = {'repo': 'sample', 'rev': 3, 'reviewer': dict(SEAT, cli='codex', model='gpt-6.2-sol', effort='low'), 'judge': SEAT}
         for body in (dict(rv, reviewer=dict(rv['reviewer'], lens='ux')), dict(rv, reviewer=dict(rv['reviewer'], model='a,b')),
                      {k: v for k, v in rv.items() if k != 'judge'}, dict(rv, seats=[dict(SEAT, lens='ux')])):
             r = dh.post(f'/api/plans/{ID}/review', body, self.adm)
@@ -381,19 +412,19 @@ class PlanRoutes(unittest.TestCase):
         self.assert_nothing_ran('bad_reviews_run_nothing')
         r = dh.post(f'/api/plans/{ID}/review', rv, self.adm)
         self.assertEqual((r.status, r.text), (202, f'conveyor: plan {ID}: review round 1 started'), f'review_202: POST review {rv} answered {r!r}')
-        self.assertIn(f'plan review {ID} --seat codex,gpt-6.2-sol,low,general --judge claude,claude-opus-5-5,high', calls(), 'review_command')
+        self.assertIn(f'plan review {ID} --rev 3 --seat codex,gpt-6.2-sol,low,general --judge claude,claude-opus-5-5,high', calls(), 'review_command')
 
     def test_a_step_with_a_seat_runs_plan_step_on_it(self):
         # Follow-up of 3237 (F2). Bug it catches: a step's seat (the Board's /model on an open plan) refused, or left
         # out of the host's command, so the turn ran on the plan's first seat; or a seat of another shape put into it.
-        step = {'repo': 'sample', 'message': 'Why B?'}
+        step = {'repo': 'sample', 'rev': 3, 'message': 'Why B?'}
         for seat in (dict(SEAT, model='a b'), {'cli': 'codex', 'model': 'gpt-6.2-sol'}, dict(SEAT, lens='ux'), 'codex'):
             r = dh.post(f'/api/plans/{ID}/step', dict(step, seat=seat), self.adm)
             self.assertEqual(r.status, 400, f'bad_seat_refused: POST step with seat {seat!r} answered {r!r}')
         self.assert_nothing_ran('bad_seats_run_nothing')
         r = dh.post(f'/api/plans/{ID}/step', dict(step, seat={'cli': 'codex', 'model': 'gpt-6.2-sol', 'effort': 'low'}), self.adm)
         self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'step_seat_202: POST step with a seat answered {r!r}')
-        self.assertIn(f'plan step {ID} --cli codex --model gpt-6.2-sol --effort low -', calls(), 'step_seat_command')
+        self.assertIn(f'plan step {ID} --cli codex --model gpt-6.2-sol --effort low --rev 3 -', calls(), 'step_seat_command')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'Why B?', 'step_seat_message_on_stdin')
 
     def test_stop_names_only_the_requested_run(self):
@@ -422,7 +453,7 @@ class PlanRoutes(unittest.TestCase):
         r = dh.post(f'/api/plans/{ID}/review', REVIEW, self.adm)
         self.assertEqual((r.status, r.text), (202, f'conveyor: plan {ID}: review round 1 started'), f'review_202: POST review {REVIEW} answered {r!r}')
         os.kill(int(dh.lines(os.path.join(F, 'runner-pid'))[-1]), 0)  # ProcessLookupError: the review ended with the request
-        self.assertIn(f'plan review {ID} --seat claude,claude-opus-5-5,high,security --seat claude,claude-sonnet-5-5,high,ux '
+        self.assertIn(f'plan review {ID} --rev 3 --seat claude,claude-opus-5-5,high,security --seat claude,claude-sonnet-5-5,high,ux '
                       '--judge claude,claude-opus-5-5,max', calls(), 'review_command')
         self.assert_under_handler_timeout(asked, 'review_limit')
 
@@ -524,7 +555,7 @@ class PlanRoutes(unittest.TestCase):
         # Issue 3237 (B12). Bug it catches: the body limit, 4 bytes (then 6) for each character of a message, answered
         # 413 to a message the message check takes: 20000 characters out of the BMP, which Python's default json.dumps
         # writes as a 😀 surrogate pair, 12 bytes each.
-        body = json.dumps({'repo': 'sample', 'message': '\U0001F600' * 20000})
+        body = json.dumps({'repo': 'sample', 'rev': 3, 'message': '\U0001F600' * 20000})
         r = dh.post(f'/api/plans/{ID}/step', body, self.adm)
         self.assertEqual(r.status, 202, f'step_of_20000_escaped_astral_characters_202: POST step answered {r!r}')
 

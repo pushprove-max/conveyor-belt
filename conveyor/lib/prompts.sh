@@ -185,8 +185,9 @@ runnerfiles() {
 # card that is not alive; a build, fix, rebase or review with no progress for this long is ended and runs once more
 # (watch()). SESSION_STUCK: a card whose session (build, fix, rebase) has had no output and no CPU use for this long
 # is listed too, when that is sooner. CASE_STUCK: so is a card whose test step has one case running for this long (the
-# ceiling of one case). WAIT_LIMIT, in minutes (waitLimitMin): `health` lists under longWait, not stuck, a card that
-# has waited on other cards for longer than this in total. SAMPLE: a sample is taken at most this often. LIVE: a running step's live record is brought up to date
+# ceiling of one case). WAIT_LIMIT, in minutes (waitLimitMin): `health` lists under longWait, not stuck, an open card
+# not in stuck that has waited on other cards for longer than this in total while the card it waits on now is alive (one
+# whose holder is gone stays in stuck). SAMPLE: a sample is taken at most this often. LIVE: a running step's live record is brought up to date
 # this often; `watch` streams it. CLOSE_WAIT: after a push, GitHub is given this long to show a landed card's
 # issue closed. PUSH_RETRY: a failed push is tried again at least this often. PUSH_TIMEOUT: the pre-push hook caps its
 # fast checks at 600 s. TEST_TIMEOUT: its clock starts once the run has its test slot (tests()), not while it waits for one, and stops while a runner of it waits for a whole-suite turn (testclock). LIMIT_TTL: the weekly
@@ -337,13 +338,18 @@ Read the change from three angles, in this one review:
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.<spine>
 Thirteen checks hold on every review:
-- every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none, or whose assertion cannot catch the bug it names, is a finding.
-- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behaviour can be run (a stylesheet rule in a test with no layout) is not.
+- every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
+  or whose assertion cannot catch the bug it names, is a finding.
+- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where
+  the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says
+  no behaviour can be run (a stylesheet rule in a test with no layout) is not.
 - An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.
 - '"$REUSECHECK"'
 - A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
-- unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that the issue does not ask for) is a P1 finding.
-- a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is never a reason to cut scope the issue needs.
+- unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that
+  the issue does not ask for) is a P1 finding.
+- a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is
+  never a reason to cut scope the issue needs.
 - An `Assumed:` line the issue does not support is a finding.
 - a change to some values of a fixed set (a status, an enum, a flag) where an unchanged value now gets a wrong result is a finding.
 - an id or handle the code held, used again after a call that can make it invalid, is a finding.
@@ -788,7 +794,7 @@ write its ROLLOUT line again. A GO drops each one you do not write again.'
 # so with push off the issues that wait on it are not held until the push (landed($cards)); a landed line with filing (cardland(): its follow-ups are filed after it)
 # clears it only once a filed line of its card follows, as no card line names those follow-ups before (a blocked line there: its filing failed, so it does not).
 # filingnow($cards; $at) is the issues that hold the issues that depend on them, open or not: the newest card's landed line with filing has no filed or blocked line after it (a push can close the issue while it files; a card whose process was gone there gets its blocked line, revivefiling(), lib/gonewt.sh), or its filed line is not older than $at,
-# the readAt of the list of open issues (when its read began, openissues(), lib/issues.sh; readat is the oldest of a list; of an empty list, the time of a full read that found none, the last one or an older one after the records' last write, ISSUESREAD, lib/paths.sh, never one that found an issue open, which the caller gives jq as $ENV.ISSUESREADAT), which can lack a follow-up filed after then; with no $at (no file, or one that does not read) a filed line holds while a follow-up it names (fu) has not landed. Bug: a pick in any of these gaps took a dependent issue before its prerequisite's follow-ups. Bug: with no open issue left, readat was null, so a card that depends on #7 waited for good on a follow-up of #7 closed without landing.
+# the readAt of the list of open issues (when its read began, openissues(), lib/issues.sh; readat is the oldest of a list; of an empty list, the time of a full read that found none, the last one or an older one that was after the records' last write when newer empty reads were skipped, ISSUESREAD, lib/paths.sh, never one that found an issue open, which the caller gives jq as $ENV.ISSUESREADAT), which can lack a follow-up filed after then; with no $at (no file, or one that does not read) a filed line holds while a follow-up it names (fu) has not landed. Bug: a pick in any of these gaps took a dependent issue before its prerequisite's follow-ups. Bug: with no open issue left, readat was null, so a card that depends on #7 waited for good on a follow-up of #7 closed without landing.
 # These read one list of open issues (number and body): needs is an issue's dependencies in this repository; ups($cards; $o) is the issues $o with the follow-ups
 # filed from them and theirs, the whole chain, however deep, and never cut at the rule Follow-up depth: a chain filed under a higher rule stays that deep (the card lines name them; a run limited by --only reads its
 # set the same way); waits($cards; $open) an issue's open dependencies and their open follow-ups not landed, then the open ones of another repository (as "owner/repo#N" or "repo #N"; nothing reaches past them, so no cycle goes through one); graph each open issue's

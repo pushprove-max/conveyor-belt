@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 
 # A retry with no next card held review entries forever, even after the issue closed on GitHub.
 t_healsbatchretryclosed() {
@@ -19,6 +20,66 @@ t_healsbatchretryclosed() {
   fx_in 'healsbatch area:engine ""'
   [ "$RC" = 0 ] && jq -se 'map(select(.batched) | .issue) == [1]' "$ST/selfheals.jsonl" >/dev/null \
     || fail "expected only closed retry #1 to batch and open retry #2 to wait: $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl")"
+}
+
+# Bug it catches (#3541): healsbatch(), healsitems() and HEALSENDEDJQ (healssweepopen()) checked only landed/closed,
+# leaving completed whole-<issue> review cards (step "whole" with result kept, none or failed) busy forever.
+t_healsbatchwhole() {
+  local is11 is15
+  is11=$(issue 11 2026-01-01 | jq -c '.title = "[P2] a.sh:1 fault 11. Proof: a.sh:1"')
+  is15=$(issue 15 2026-01-01 | jq -c '.title = "[P2] a.sh:2 fault 15. Proof: a.sh:2"')
+  setup "[$is11,$is15]"
+  jq -cn '{card: "whole-11", issue: 11, step: "whole", result: "kept", time: "2026-11-01T00:00:00Z"},
+    {card: "whole-12", issue: 12, step: "whole", result: "none", time: "2026-11-01T00:00:00Z"},
+    {card: "whole-13", issue: 13, step: "whole", result: "failed", time: "2026-11-01T00:00:00Z"},
+    {card: "whole-14", issue: 14, step: "start", result: "ok", time: "2026-11-01T00:00:00Z"},
+    {card: "whole-15", issue: 15, step: "whole", result: "unfiled", time: "2026-11-01T00:00:00Z"}' >> "$ST/cards.jsonl"
+  jq -cn '(11, 12, 13, 14, 15 | {id: "h-\(.)", card: "whole-\(.)", issue: ., repo: "r", area: "area:engine",
+      finding: "[P2] src/a.sh:\(.) fault \(.). Proof: p", why: "w", effect: "self-heals", from: "review", time: "2026-11-30T00:00:00Z"}),
+    {id: "h-sw11", card: "c0-1", issue: 1, repo: "r", area: "area:board", finding: "[P2] src/b.sh:1 f. Proof: p",
+      why: "w", effect: "self-heals", from: "review", time: "2026-11-30T00:00:00Z", batched: 11},
+    {id: "h-sw15", card: "c0-2", issue: 2, repo: "r", area: "area:docs", finding: "[P2] src/c.sh:1 f. Proof: p",
+      why: "w", effect: "self-heals", from: "review", time: "2026-11-30T00:00:00Z", batched: 15}' > "$ST/selfheals.jsonl"
+  fx_in 'healsbatch area:engine "" --count'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 1 ] \
+    || fail "completed whole-<issue> entries did not count as 1 batch card (rc $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'healsbatch area:engine ""'
+  [ "$RC" = 0 ] && [ "$(jq -cs 'map(select(.area == "area:engine" and .batched != null) | .id) | sort' "$ST/selfheals.jsonl")" = '["h-11","h-12","h-13"]' ] \
+    || fail "expected only completed whole-<issue> entries h-11..h-13 to batch and in-progress h-14,h-15 to wait (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl")"
+  fx_in "healsitems '[$is11,$is15]'"
+  [ "$RC" = 0 ] && [ "$(jq -cs 'map(.issue)' "$T/$CASE/run.out")" = '[11]' ] \
+    || fail "healsitems() did not treat completed whole-11 as ended and in-progress whole-15 as busy (rc $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'healssweepopen area:board "$SELFHEALS" self && echo "11 open" || echo "11 ended"
+    healssweepopen area:docs "$SELFHEALS" self && echo "15 open" || echo "15 ended"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'11 ended\n15 open' ] \
+    || fail "healssweepopen() via HEALSENDEDJQ did not treat completed whole-11 as ended and unfiled whole-15 as open (rc $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3541): healsbatch() omitted archive/ended.jsonl (endedrecs) from $ec, so retried no-issue TACARDS
+# cards whose replacement .card landed or closed and was archived stayed busy forever.
+t_healsbatcharchivedretry() {
+  setup '[]'
+  mkdir -p "$ST/archive" "$ST/testactions"
+  jq -cn '("c-old-land", "c-old-close", "c-old-open", "c-old-blk"
+    | {card: ., issue: 0, step: "blocked", result: "blocked", time: "2026-11-01T00:00:00Z", repo: "main"})' > "$ST/retried.jsonl"
+  jq -cn '{card: "c-new-land", issue: 0, step: "landed", result: "ok", sha: "abc", time: "2026-11-02T00:00:00Z", repo: "main"},
+    {card: "c-new-close", issue: 0, step: "closed", result: "ok", time: "2026-11-02T00:00:00Z", repo: "main"},
+    {card: "c-new-blk", issue: 0, step: "blocked", result: "blocked", time: "2026-11-02T00:00:00Z", repo: "main"}' > "$ST/archive/ended.jsonl"
+  jq -cn '{card: "c-new-open", issue: 0, step: "picked", result: "ok", time: "2026-11-02T00:00:00Z", repo: "main"}' >> "$ST/cards.jsonl"
+  jq -cn '{cards: [
+    {id: "ta-land", card: "c-new-land", was: ["c-old-land"], title: "t", body: "b", time: "2026-11-01T00:00:00Z"},
+    {id: "ta-close", card: "c-new-close", was: ["c-old-close"], title: "t", body: "b", time: "2026-11-01T00:00:00Z"},
+    {id: "ta-open", card: "c-new-open", was: ["c-old-open"], title: "t", body: "b", time: "2026-11-01T00:00:00Z"},
+    {id: "ta-blk", card: "c-new-blk", was: ["c-old-blk"], title: "t", body: "b", time: "2026-11-01T00:00:00Z"}
+  ]}' > "$ST/testactions/cards.json"
+  jq -cn '["land", "close", "open", "blk"][] | {id: "h-\(.)", card: "c-old-\(.)", issue: 0, repo: "r", area: "area:engine",
+    finding: "[P2] src/a.sh:1 fault \(.). Proof: p", why: "w", effect: "self-heals", from: "review", time: "2026-11-30T00:00:00Z"}' > "$ST/selfheals.jsonl"
+  fx_in 'healsbatch area:engine "" --count'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 1 ] \
+    || fail "archived retried TACARDS entries did not count as 1 batch card (rc $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'healsbatch area:engine ""'
+  [ "$RC" = 0 ] && [ "$(jq -cs 'map(select(.batched != null) | .id) | sort' "$ST/selfheals.jsonl")" = '["h-close","h-land"]' ] \
+    || fail "expected only archived landed/closed replacements h-close,h-land to batch while open/blocked wait (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl")"
 }
 
 # Bug it catches: the count took the list's lock, as a filing does, so it waited for each filing and each earlier count
@@ -71,11 +132,4 @@ t_healsbatchcountsnap() {
 # kept off this file on a pass the cache held from a faster run, and t_healsbatchcount's clock was never read again.
 # The real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc
 # (cachehits(), as the cache gives one): it runs the file, saying why, and writes no pass or off line to keep it off.
-t_healsbatchcountnocache() {
-  local f=conveyor/tests/healsbatchcount.test.sh w=$T/$CASE/wt
-  setup '[]'
-  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; cachehits() { printf "%s\tabc\n" '"$f"'; }; TEST_FILES='"$f"' cacheoff '"$(printf %q "$w")"
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" ] \
-    && ! grep -q "$f" "$w.rerun" 2>/dev/null \
-    || fail "cacheoff with this repository's pack and a kept pass of $f did not run it as noCache (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$w.rerun" 2>/dev/null)"
-}
+t_healsbatchcountnocache() { nocachecheck conveyor/tests/healsbatchcount.test.sh; }

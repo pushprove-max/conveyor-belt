@@ -7,13 +7,30 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { register, createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { deliver, next, full, tick, frames, settle, expand, iso, T0 } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const VIEW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../dashboard');
 const THREE_URL = pathToFileURL(path.join(VIEW, 'vendor/three/three.module.min.js')).href;
 const STUB = `data:text/javascript,${encodeURIComponent(`export * from ${JSON.stringify(THREE_URL)};
 export class WebGLRenderer { constructor() { this.domElement = document.createElement('canvas'); this.shadowMap = {}; this.capabilities = { getMaxAnisotropy: () => 1 }; }
   setPixelRatio() {} setSize(w, h) { globalThis.sized = [w, h]; } render() {} }
-export class PMREMGenerator { fromScene() { return { texture: null }; } dispose() {} }`)}`;
+export class PMREMGenerator {
+  fromScene(room) {
+    globalThis.pmrem = { room, disposed: false, resources: [] };
+    room.traverse((o) => {
+      for (const k of ['geometry', 'material']) {
+        const r = o[k];
+        if (!r || typeof r.dispose !== 'function') continue;
+        const rec = { kind: k, disposed: 0 }, orig = r.dispose.bind(r);
+        r.dispose = () => { rec.disposed += 1; return orig(); };
+        globalThis.pmrem.resources.push(rec);
+      }
+    });
+    return { texture: null };
+  }
+  dispose() { if (globalThis.pmrem) globalThis.pmrem.disposed = true; }
+}`)}`;
 // Every import of three.js, but the stand-in's own, gets the stand-in.
 register(`data:text/javascript,${encodeURIComponent(`export async function resolve(s, c, next) {
   const r = await next(s, c);
@@ -30,7 +47,7 @@ const { createScene } = await import(pathToFileURL(path.join(VIEW, 'belt3d-scene
 
 // A scene on a host of width x height (host.size, which a case changes), with a stand-in ResizeObserver: observed()
 // runs each observer's callback, as the browser does once the host's size changed.
-function open(width, height) {
+function open(width, height, opts = {}) {
   const seen = [], host = document.createElement('div'), labelsEl = document.createElement('div');
   host.size = { clientWidth: width, clientHeight: height };
   for (const k of ['clientWidth', 'clientHeight']) Object.defineProperty(host, k, { get: () => host.size[k] });
@@ -38,7 +55,7 @@ function open(width, height) {
   document.body.append(host);
   window.ResizeObserver = class { constructor(fn) { seen.push(fn); } observe() {} };
   try {
-    const s = createScene({ host, labelsEl, hover() {}, pick() {}, wake() {} });
+    const s = createScene({ host, labelsEl, hover: opts.hover || (() => {}), pick: opts.pick || (() => {}), wake: opts.wake || (() => {}) });
     return Object.assign(s, { host, observed: () => seen.forEach((fn) => fn([])) });
   } finally { delete window.ResizeObserver; }
 }
@@ -82,4 +99,255 @@ test('belt3d scene: a lane added after a window-height change that left the host
     s.observed();
     assert.deepEqual(globalThis.sized, [1200, 760], 'window height -120 with host 1200x700 kept, then a lane more (host 1200x760): the canvas is fitted');
   } finally { window.innerHeight = winH; }
+});
+
+// Bug it catches: createScene() baked the temporary studio room into the environment map without disposing its box and
+// light-panel geometries and materials, leaking GPU buffers on scene startup.
+test('belt3d scene: temporary room geometries and materials are disposed after baking the environment map', () => {
+  globalThis.pmrem = null;
+  open(1200, 700);
+  assert.ok(globalThis.pmrem && globalThis.pmrem.disposed, 'PMREMGenerator was disposed');
+  assert.equal(globalThis.pmrem.resources.length, 8, '4 temporary room meshes contribute 4 geometries and 4 materials');
+  assert.ok(globalThis.pmrem.resources.every((r) => r.disposed === 1), 'every temporary room geometry and material is disposed once');
+});
+
+// Bug it catches: every pointermove event ran raycasting and hover() synchronously without coalescing, and a queued
+// move could still fire after pointerleave; coalescing must keep the latest coordinates per frame and cancel on leave.
+test('belt3d scene: rapid pointermove events coalesce per animation frame and pointerleave cancels pending moves', () => {
+  const origRaf = window.requestAnimationFrame, origCancel = window.cancelAnimationFrame;
+  const queued = new Map();
+  let seq = 0;
+  window.requestAnimationFrame = (fn) => { seq += 1; queued.set(seq, fn); return seq; };
+  window.cancelAnimationFrame = (id) => { queued.delete(id); };
+  const flush = () => { const list = [...queued.values()]; queued.clear(); list.forEach((fn) => fn()); };
+  const calls = [];
+  const s = open(1200, 700, { hover: (k, x, y) => calls.push([k, x, y]) });
+  try {
+    s.frame(state([row('sample:c1-1')]), 0.016);
+    const canvas = s.host.querySelector('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 700 });
+    const move = (x, y) => { const ev = new window.Event('pointermove'); ev.clientX = x; ev.clientY = y; canvas.dispatchEvent(ev); };
+    move(600, 350);
+    move(602, 351);
+    move(604, 352);
+    assert.equal(calls.length, 0, 'pointermove updates are deferred until the animation frame');
+    assert.equal(queued.size, 1, 'multiple pointermove events schedule only one frame');
+    flush();
+    assert.equal(calls.length, 1, 'coalesced burst invokes hover once');
+    assert.deepEqual(calls[0].slice(1), [604, 352], 'coalesced hover receives the latest pointer coordinates');
+    move(608, 355);
+    flush();
+    assert.equal(calls.length, 2, 'a subsequent move on the next frame still repositions');
+    assert.deepEqual(calls[1].slice(1), [608, 355], 'next-frame hover receives the updated coordinates');
+    move(612, 358);
+    assert.equal(queued.size, 1, 'pending move queued before pointerleave');
+    canvas.dispatchEvent(new window.Event('pointerleave'));
+    assert.equal(queued.size, 0, 'pointerleave cancels the pending move frame');
+    assert.deepEqual(calls.at(-1), [null, 0, 0], 'pointerleave clears hover immediately');
+    assert.equal(canvas.style.cursor, '', 'pointerleave clears pointer cursor');
+    flush();
+    assert.equal(calls.length, 3, 'cancelled move never fires after pointerleave');
+  } finally {
+    window.requestAnimationFrame = origRaf;
+    window.cancelAnimationFrame = origCancel;
+  }
+});
+
+// Belt 3D panel with a stub scene that tracks frame()/resize() calls and exposes hover/pick callbacks.
+const PANEL_SCENE = `HTMLCanvasElement.prototype.getContext = function (k) { return /webgl/.test(k) ? {} : null; };
+  window.b3frames = []; window.b3resizes = 0;
+  window.DASH_BELT3D_SCENE = { createScene(o) {
+    window.b3hover = o.hover; window.b3pick = o.pick; window.b3wake = o.wake;
+    return {
+      frame(st, dt) { window.b3frames.push({ motion: st.motion, open: st.open, rows: st.rows.length, dt }); return true; },
+      resize() { window.b3resizes += 1; },
+    };
+  } };`;
+
+function clockSnap() {
+  const d = full(), b = d.panels.belt3d.data;
+  // Running card at 59 s: crosses 59 s -> 1 min on the next 1 s tick.
+  b.belt[0].stepAt = iso(T0 - 59000);
+  b.belt[0].track.since = iso(T0 - 59000);
+  // Running Test card with a live test file started 10 s ago.
+  b.belt[2].track.since = iso(T0 - 120000);
+  b.belt[2].track.files = { run: 1, of: 3, now: { file: 'conveyor/tests/core.test.sh', at: iso(T0 - 10000) } };
+  // Stuck card at 59 s: phone list minute label crosses 0 min -> 1 min.
+  b.needs[0].since = iso(T0 - 59000);
+  // Landed card at 59 s: bay tag crosses "Landed just now" -> "Landed 1 min ago".
+  b.landed[0].time = iso(T0 - 59000);
+  return d;
+}
+
+async function openPanel(opts = {}) {
+  const w = v2({ tab: 'belt3d', list: ['belt3d'], extra: PANEL_SCENE, ...opts });
+  expand(w, 'belt3d');
+  deliver(w, clockSnap());
+  const stage = $(w, '.b3-stage');
+  stage.getClientRects = () => [{ left: 0, top: 0, width: 1200, height: 700 }];
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 700 });
+  await settle();
+  frames(w);
+  return { w, stage };
+}
+
+// Bug it catches: periodic 1 s tick() called full draw() -> drawRows() -> room() and drawList(), forcing layout reads
+// and rebuilding the phone list every second even when snapshot data did not change.
+test('belt3d panel: periodic ticks refresh elapsed labels, minute transitions, and open details without drawRows/room/phone-list rebuilds', async () => {
+  const { w, stage } = await openPanel();
+  try {
+    // One tick after initial roomed render: ensure room() ran at least once on visible stage.
+    tick(w, 1000);
+    frames(w);
+    const runText = () => $(w, '.b3-nm[data-issue="63"]').nextElementSibling.querySelector('.b3-l1 > span').textContent;
+    const testText = () => $(w, '.b3-nm[data-issue="9"]').nextElementSibling.querySelector('.b3-l1 > span').textContent;
+    const phoneRow = (key) => $(w, `.b3-list > li[data-key="card:${key}"]`);
+    const landedSub = () => $(w, '.b3-bc[data-issue="7"] .b3-s').textContent;
+    const deckClock = () => $(w, '.b3-ro.bl').textContent;
+    assert.equal(runText(), 'Review 2 · 1 min', 'first tick crossed 59 s -> 1 min on lane label');
+    assert.equal(landedSub(), 'Landed 1 min ago', 'first tick crossed Landed just now -> Landed 1 min ago');
+    assert.equal(phoneRow('sample:c3-63').querySelector('.b3-row-min').textContent, '1 min', 'phone list minute transitioned for running card');
+    assert.equal(phoneRow('sample:c1-12').querySelector('.b3-row-min').textContent, '1 min', 'phone list minute transitioned for stuck card');
+
+    const origCS = w.getComputedStyle.bind(w), origRect = stage.getBoundingClientRect.bind(stage), origStr = w.JSON.stringify.bind(w.JSON);
+    const laneNode = $(w, '.b3-nm[data-issue="63"]');
+    const origAttr = laneNode.getAttribute.bind(laneNode);
+    let roomReads = 0, rectReads = 0, laneAttrReads = 0, listBuilds = 0;
+    w.getComputedStyle = (...a) => { roomReads += 1; return origCS(...a); };
+    stage.getBoundingClientRect = (...a) => { rectReads += 1; return origRect(...a); };
+    laneNode.getAttribute = (...a) => { if (a[0] === 'data-issue') laneAttrReads += 1; return origAttr(...a); };
+    w.JSON.stringify = (...a) => {
+      if (Array.isArray(a[0]) && a[0][0] && (a[0][0].key === 'none' || String(a[0][0].key || '').startsWith('card:'))) listBuilds += 1;
+      return origStr(...a);
+    };
+
+    // Re-deliver fresh 59 s snapshot so we measure steady-state ticks across the 59 s -> 1 min transition with spies.
+    const d2 = clockSnap();
+    d2.panels.belt3d.data.belt[0].stepAt = iso(w.clock - 59000);
+    d2.panels.belt3d.data.belt[0].track.since = iso(w.clock - 59000);
+    d2.panels.belt3d.data.belt[2].track.files.now.at = iso(w.clock - 10000);
+    d2.panels.belt3d.data.needs[0].since = iso(w.clock - 59000);
+    d2.panels.belt3d.data.landed[0].time = iso(w.clock - 59000);
+    next(w, d2);
+    frames(w);
+    assert.ok(roomReads > 0 && rectReads > 0 && laneAttrReads > 0 && listBuilds > 0, 'a snapshot draw exercises drawRows(), room(), and drawList() (spies are live)');
+
+    roomReads = 0; rectReads = 0; laneAttrReads = 0; listBuilds = 0;
+    const listNode = phoneRow('sample:c3-63');
+    const clockBefore = deckClock();
+    w.b3frames.length = 0;
+
+    tick(w, 1000);
+    frames(w);
+    assert.equal(roomReads, 0, 'periodic tick does not call room() / getComputedStyle');
+    assert.equal(rectReads, 0, 'periodic tick does not read stage getBoundingClientRect');
+    assert.equal(laneAttrReads, 0, 'periodic tick does not invoke drawRows()');
+    assert.equal(listBuilds, 0, 'periodic tick does not rebuild phone list signature');
+    assert.equal(w.b3frames.length, 0, 'settled scene does not redraw on a periodic 1 s tick');
+    assert.equal(phoneRow('sample:c3-63'), listNode, 'phone list item node is updated in place');
+    assert.equal($(w, '.b3-nm[data-issue="63"]'), laneNode, 'lane label node is kept in place');
+    assert.equal(runText(), 'Review 2 · 1 min', 'lane elapsed label crossed 59 s -> 1 min');
+    assert.match(testText(), /11 s/, 'live test file elapsed label advanced to 11 s');
+    assert.equal(phoneRow('sample:c3-63').querySelector('.b3-row-min').textContent, '1 min', 'phone list minute updated in place');
+    assert.match(phoneRow('sample:c7-9').querySelector('.b3-row-step').textContent, /11 s/, 'phone list live test step updated in place');
+    assert.equal(phoneRow('sample:c1-12').querySelector('.b3-row-min').textContent, '1 min', 'phone list stuck minute updated in place');
+    assert.equal(landedSub(), 'Landed 1 min ago', 'landed bay tag transitioned to 1 min ago');
+    assert.notEqual(deckClock(), clockBefore, 'deck HUD clock advanced on tick');
+
+    // Open details for a running card at 59 s and verify detail timestamps update on tick without room() or scene redraw.
+    const d3 = clockSnap();
+    d3.panels.belt3d.data.belt[0].stepAt = iso(w.clock - 59000);
+    d3.panels.belt3d.data.belt[0].track.since = iso(w.clock - 59000);
+    next(w, d3);
+    frames(w);
+    w.b3pick('sample:c3-63');
+    frames(w);
+    assert.match($(w, '.b3-detail').textContent, /59 s so far/, 'open details show 59 s so far before tick');
+    roomReads = 0; rectReads = 0; laneAttrReads = 0; listBuilds = 0; w.b3frames.length = 0;
+    tick(w, 1000);
+    frames(w);
+    assert.equal(roomReads, 0, 'tick with open details does not call room()');
+    assert.equal(rectReads, 0, 'tick with open details does not read stage rect');
+    assert.equal(laneAttrReads, 0, 'tick with open details does not invoke drawRows()');
+    assert.equal(listBuilds, 0, 'tick with open details does not rebuild phone list');
+    assert.equal(w.b3frames.length, 0, 'tick with open details does not trigger a full scene redraw');
+    assert.match($(w, '.b3-detail').textContent, /1 min so far/, 'open details timestamp refreshed in place on tick');
+  } finally { w.close(); }
+});
+
+// Bug it catches: skipping draw() in tick() could regress reduced-motion settling, tab reentry wakeup, window resize
+// room() recalculation, or fullscreen fallback toggling.
+test('belt3d panel: startup, tab reentry, resize, fullscreen toggle, and reduced motion remain intact', async () => {
+  const { w, stage } = await openPanel({ reducedMotion: true });
+  try {
+    assert.ok(w.b3frames.length >= 1, 'scene draws on startup');
+    assert.equal(w.b3frames.at(-1).motion, false, 'reduced-motion preference is passed to scene frames');
+    w.b3frames.length = 0;
+    // Normal 1 s tick keeps settled reduced-motion scene idle.
+    tick(w, 1000);
+    frames(w);
+    assert.equal(w.b3frames.length, 0, 'settled reduced-motion scene stays idle on periodic tick');
+    // Tab reentry (>1500 ms since last seen tick) wakes and draws the scene again.
+    tick(w, 2000);
+    frames(w);
+    assert.equal(w.b3frames.length, 1, 'tab reentry (>1500 ms gap) redraws the scene');
+
+    // Window resize (width change) schedules room() and a scene frame.
+    const origRect = stage.getBoundingClientRect.bind(stage);
+    let rectReads = 0;
+    stage.getBoundingClientRect = (...a) => { rectReads += 1; return origRect(...a); };
+    w.b3frames.length = 0;
+    Object.defineProperty(w, 'innerWidth', { configurable: true, value: 1400 });
+    w.dispatchEvent(new w.Event('resize'));
+    frames(w);
+    assert.equal(rectReads, 1, 'window resize measures room() on the next frame');
+    assert.equal(w.b3frames.length, 1, 'window resize schedules a scene frame');
+
+    // Fullscreen fallback toggle (jsdom has no Fullscreen API -> .b3-fill) enters and leaves cleanly.
+    const panel = stage.closest('.panel'), btn = panel.querySelector('button.tool.full');
+    const resizesBefore = w.b3resizes;
+    btn.click();
+    assert.equal(panel.classList.contains('b3-fill'), true, 'clicking fullscreen enters window-fill fallback');
+    assert.equal(panel.classList.contains('b3-headless'), true, 'fullscreen moves button into header strip');
+    assert.equal(w.b3resizes, resizesBefore + 1, 'entering fullscreen resizes the scene');
+    btn.click();
+    assert.equal(panel.classList.contains('b3-fill'), false, 'clicking again leaves window-fill');
+    assert.equal(w.b3resizes, resizesBefore + 2, 'leaving fullscreen resizes the scene again');
+  } finally { w.close(); }
+});
+
+// Bug it catches: skipping work when hovering the same key could freeze tooltip position or stale elapsed content,
+// while full redraws on hover would force room() reads and replace tooltip child nodes on every pointer move.
+test('belt3d panel: hovering the same key repositions tooltip and refreshes content in place without room() or scene redraw', async () => {
+  const { w } = await openPanel();
+  try {
+    const tip = $(w, '.b3-tip');
+    const origCS = w.getComputedStyle.bind(w);
+    let roomReads = 0;
+    w.getComputedStyle = (...a) => { roomReads += 1; return origCS(...a); };
+
+    w.b3hover('sample:c3-63', 120, 140);
+    frames(w);
+    const titleEl = tip.querySelector('b'), smallEl = tip.querySelector('small');
+    assert.equal(tip.hidden, false, 'hover shows tooltip');
+    assert.match(tip.textContent, /59 s/, 'tooltip shows initial elapsed time');
+    assert.equal(tip.style.transform, 'translate(134px, 158px)', 'tooltip positioned at initial pointer coordinates');
+    assert.equal(roomReads, 0, 'hovering a card does not trigger room()');
+
+    // Tick crosses 59 s -> 1 min while still hovering, then another hover on the same key moves the tooltip.
+    w.b3frames.length = 0;
+    tick(w, 1000);
+    frames(w);
+    assert.match(tip.textContent, /1 min/, 'visible tooltip updates elapsed time on tick');
+    w.b3hover('sample:c3-63', 200, 180);
+    frames(w);
+    assert.equal(tip.style.transform, 'translate(214px, 198px)', 'hovering the same key repositions tooltip');
+    assert.equal(tip.querySelector('b'), titleEl, 'tooltip title node is reused in place');
+    assert.equal(tip.querySelector('small'), smallEl, 'tooltip status node is reused in place');
+    assert.equal(roomReads, 0, 'same-key hover does not trigger room()');
+    assert.equal(w.b3frames.length, 0, 'same-key hover does not trigger a scene frame');
+
+    w.b3hover(null, 0, 0);
+    assert.equal(tip.hidden, true, 'leaving hover hides tooltip');
+  } finally { w.close(); }
 });

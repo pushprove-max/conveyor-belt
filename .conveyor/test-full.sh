@@ -48,7 +48,18 @@
 # files: those it changes. A change to any other file writes no list, and the whole suite runs.
 if [ -n "${CONVEYOR_TEST_LIST:-}" ]; then
   mapfile -t ch < <({ git diff --name-only --no-renames HEAD && git ls-files --others --exclude-standard; } | sort -u) || exit 1
-  for f in "${ch[@]}"; do case $f in *.test.sh | *.test.mjs | *.test.py) ;; *) exit 0 ;; esac; done
+  for f in "${ch[@]}"; do
+    case $f in
+      *.test.sh | *.test.mjs | *.test.py) ;;
+      *.py)
+        if ! declare -F share_pyunit >/dev/null; then
+          # shellcheck source=.conveyor/test-share.sh
+          . "${BASH_SOURCE[0]%/*}/test-share.sh" || { echo "test-full: ${BASH_SOURCE[0]%/*}/test-share.sh could not be read; nothing run" >&2; exit 2; }
+        fi
+        share_pyunit "$f" || exit 0 ;;
+      *) exit 0 ;;
+    esac
+  done
   printf '%s\n' "${ch[@]}" | grep . > "$CONVEYOR_TEST_LIST"
   exit 0
 fi
@@ -135,7 +146,11 @@ RUNLOG=$tmp/test-full.log
 runlog() { printf '%s\n' "$@" >> "$RUNLOG"; }
 ended() { [ ! -d "$LOG" ] || cp "$RUNLOG" "$LOG/test-full.log" || rc=1; exit $rc; }
 marks() { find "$LOG/cases/ok" "$LOG/cases/failed" -maxdepth 1 -type f "$@" 2>/dev/null | wc -l; }
-mapfile -t files < <(git ls-files '*.test.sh' '*.test.mjs' '*.test.py')
+mapfile -t files < <(
+  while IFS= read -r p; do
+    case $p in *.test.sh | *.test.mjs | *.test.py) printf '%s\n' "$p" ;; *) ! share_pyunit "$p" || printf '%s\n' "$p" ;; esac
+  done < <(git ls-files '*.test.sh' '*.test.mjs' '*.test.py' conveyor/pylib/tests conveyor/pylib/foreman/tests)
+)
 if [ -n "${CONVEYOR_SUITE_FILES:-}" ]; then
   mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -xFf <(grep . "$CONVEYOR_SUITE_FILES" 2>/dev/null || echo /))
 fi
@@ -143,8 +158,8 @@ unset CONVEYOR_SUITE_FILES # the list is this run's: a test file that runs a sui
 [ -z "$CACHED" ] || mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -vxFf "$CACHED")
 # The engine's run of one failed case alone (conveyor/lib/fulltest.sh fullalone()) names it in the CONVEYOR_TEST_RERUN
 # list as `fail<TAB><file>[<TAB><case>]`: it runs only the files of its `fail` lines, so a run alone is not the whole
-# suite again. Of the engine's runner (a case of it or of an engine case file, which the runner runs) only those cases,
-# and of a node test file those cases alone; a Python or other shell test file has no case filter and runs whole, and
+# suite again. Of the engine's runner (a case of it or of an engine case file, which the runner runs), of a node test
+# file and of a Python test file, only those cases alone; another shell test file has no case filter and runs whole, and
 # so does any file whose `fail` line names no case (a file that timed out has no failed case to name). A
 # list with no `fail` line (files kept off as passed before) is not read: the suite runs whole. Nor is a list with a
 # `fail` line that names no test file of the run (a run with no per-file logs names its failure by the command, as
@@ -160,6 +175,7 @@ if [ -s "$RERUN" ] && grep -q $'^fail\t' "$RERUN" \
     [ ${#again[@]} = 0 ] || echo conveyor/conveyor.test.sh; } | grep .))
   POOL='' # each failed file runs alone, with its case filter
 else
+  RERUN=''
   mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -vxF -e conveyor/conveyor.test.sh -e '') # '': no file
 fi
 engine=0 other=0 cf=()
@@ -175,6 +191,18 @@ nodecases() { # <node test file>
     [ "$k" = fail ] && [ "$f" = "$1" ] && [ -n "$c" ] || continue
     echo "--test-name-pattern=$(casepat "$c")"
   done < "$RERUN"
+}
+# The cases of a Python test file's `fail` lines (as .conveyor/test-file.sh passes them to unittest -k); none when a
+# `fail` line names the file with no case, so the file runs whole.
+pycases() { # <python test file>
+  local k f c cs=()
+  [ -s "$RERUN" ] || return 0
+  while IFS=$'\t' read -r k f c; do
+    [ "$k" = fail ] && [ "$f" = "$1" ] || continue
+    [ -n "$c" ] || return 0
+    cs+=("$c")
+  done < "$RERUN"
+  for c in "${cs[@]}"; do printf '%s\n' -k "*.${c//::/.}"; done
 }
 echo "TESTRUN cases=$((engine + other))"
 echo "TESTRUN files=${#files[@]}"
@@ -210,7 +238,14 @@ runone() { # <test file> <n>
       local NODE_OPTIONS=${NODE_OPTIONS:-} CONVEYOR_TEST_LOG=''
       nodereport
       mapfile -t c < <(nodecases "$t"); c=(node --max-old-space-size=4096 --test "${c[@]}" "$t") ;;
-    *.py) c=(python3 "$t") ;;
+    *.py)
+      mapfile -t c < <(pycases "$t")
+      if share_pyunit "$t"; then
+        share_pyunit_cmd "$t" "${c[@]}"
+        c=("${SHARE_PYUNIT_CMD[@]}")
+      else
+        c=(python3 "$t" "${c[@]}")
+      fi ;;
     conveyor/conveyor.test.sh) c=(bash "$t"); [ ${#again[@]} = 0 ] || c=(env "CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${again[*]}")" bash "$t") ;;
     *) c=(bash "$t") ;;
   esac

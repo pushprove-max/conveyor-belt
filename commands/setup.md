@@ -150,9 +150,10 @@ First install the requirements, then sign in, before step 1:
    what the project is, its layout, its languages, how and where its tests run (the pack's `test.command` and
    `test.full`), its conventions, and where its deeper docs live. Keep only what a session cannot learn from the code,
    give each rule its reason, use plain statements, and copy no other file's text: name the file instead.
-   `CLAUDE.md` is read by the builder, the fixer, the Foreman and the lanes; `AGENTS.md` is read by the Codex reviewer
-   and names `CLAUDE.md` for the project's content (read it first) rather than repeating it, adding only what a
-   reviewer needs beyond it. If you wrote no files, go to step 6. Otherwise, show each file you wrote and ask once
+   `CLAUDE.md` is read by the Foreman and the lanes (card sessions, the builder and the fixer, do not read it: they read
+   the card rules instead, Conveyor's core rules and `.conveyor/card-rules.md` when the project has one); `AGENTS.md` is
+   read by the Codex reviewer and names `CLAUDE.md` for the project's content (read it first) rather than repeating it,
+   adding only what a reviewer needs beyond it. If you wrote no files, go to step 6. Otherwise, show each file you wrote and ask once
    with AskUserQuestion ("Commit CLAUDE.md / AGENTS.md on <default branch> now?", yes / no). Name only the files
    you wrote in the question and in both path lists below. On no, stage and commit nothing.
    On yes, check that `git -C <that folder> branch --show-current` reports the pack's `defaultBranch`. If it does

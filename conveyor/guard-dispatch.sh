@@ -34,20 +34,18 @@ done
 [ ! -f "$here/tools/sh-accel/load.sh" ] || . "$here/tools/sh-accel/load.sh" --cached-only
 in=$(cat && printf x) || no "conveyor: the guard dispatcher cannot read the call: the call is refused"
 in=${in%x}
-# fast <hook command>: the hook is a stock one and this call is on its fast-path, so it need not run. Each test is the
-# hook's own first one or a wider one (a hook that would refuse the call is always run): the text with the quotes,
-# backslashes and line ends a shell would drop taken off, which only adds matches, then no word the hook looks for.
-# git-safety.sh: no git (.git included). machine-service-guard.sh: no systemctl, and not both a $ and a \ (a $'...'
-# escape). dependency-addition-guard.sh: a Bash call with
-# no npm, yarn, pip or uv (pnpm and pip3 included), or another call whose path names no package.json, requirements or
-# pyproject. ruling-cite-gate.sh: no path, or an absolute one with no .claude and no .. in it, where no folder or file
-# on the way is a symlink (it could land in .claude/rules), and its lib/edit-payload.sh there (missing, it refuses).
-# A per-edit file_path (MultiEdit) is a shape fast() does not read: every hook runs.
+# fast <hook command>: the hook is a stock one and this call is on its fast-path, so it need not run. Each check is
+# shared with the stock hook in guards/lib/fast-screen.sh so dispatcher and hook evaluate the one screen (missing,
+# fast() fails closed and every hook runs). A per-edit file_path (MultiEdit) is a shape fast() does not read: every
+# hook runs.
+fast_ok=0
+# shellcheck source=guards/lib/fast-screen.sh
+[ ! -f "$here/guards/lib/fast-screen.sh" ] || { . "$here/guards/lib/fast-screen.sh" && fast_ok=1; }
 root=${here%/*} stock='' call=()
 [[ $here != /* ]] || printf -v stock "'%s'/conveyor/guards/" "${root//\'/\'\\\'\'}"
 fast() {
-  local n=${1#"$stock"} t c f p
-  [ -n "$stock" ] && [ "$1" = "$stock$n" ] && [ -f "$root/conveyor/guards/$n" ] && [ -x "$root/conveyor/guards/$n" ] || return 1
+  local n=${1#"$stock"} t c f
+  [ "$fast_ok" = 1 ] && [ -n "$stock" ] && [ "$1" = "$stock$n" ] && [ -f "$root/conveyor/guards/$n" ] && [ -x "$root/conveyor/guards/$n" ] || return 1
   case $n in git-safety.sh | machine-service-guard.sh | dependency-addition-guard.sh | ruling-cite-gate.sh) ;;
     *) return 1 ;; esac
   [ ${#call[@]} -gt 0 ] || mapfile -d '' -t call < <(printf '%s' "$in" | jq -sj 'def str($k): (.tool_input | has($k) | not)
@@ -61,17 +59,10 @@ fast() {
   [ ${#call[@]} = 4 ] && [ "${call[3]}" = ok ] || { call=(bad); return 1; }
   t=${call[0]} c=${call[1]} f=${call[2]}
   case $n in
-    git-safety.sh) p=${c//[\'\"\\]/}; [[ $p != *git* ]] ;;
-    machine-service-guard.sh) p=${c//[\'\"\$\\$'\n']/}; [[ ($c != *'$'* || $c != *'\'*) && $p != *systemctl* ]] ;;
-    dependency-addition-guard.sh)
-      if [ "$t" = Bash ]; then p=${c//[\'\"\\\$\`$'\n']/}; [[ $p != *npm* && $p != *yarn* && $p != *pip* && $p != *uv* ]]
-      else [[ $f != *package.json* && $f != *requirements* && $f != *pyproject* ]]; fi ;;
-    ruling-cite-gate.sh)
-      [ -f "$root/conveyor/guards/lib/edit-payload.sh" ] || return 1
-      [ -n "$f" ] || return 0
-      [[ $f == /* && $f != *.claude* && /$f/ != */../* ]] || return 1
-      p=$f
-      while [ -n "$p" ]; do [ ! -L "$p" ] || return 1; p=${p%/*}; done ;;
+    git-safety.sh) fast_git "$c" ;;
+    machine-service-guard.sh) fast_machine_service "$c" ;;
+    dependency-addition-guard.sh) fast_dep "$t" "$c" "$f" ;;
+    ruling-cite-gate.sh) fast_ruling_cite "$root/conveyor/guards" "$f" ;;
   esac
 }
 # The mark between a hook's stderr, its exit and its stdout in one capture: a hook cannot know it, so cannot print it.

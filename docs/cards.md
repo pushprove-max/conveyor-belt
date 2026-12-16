@@ -406,8 +406,8 @@ issue names a path in `pipelineFiles`, and of a retried card. The size is that o
 `CONVEYOR_PLAN_REQUIRED=0`, so the guard is off: the build of a small card on its first try, every fix, test fix
 and rebase session, and the repair after a weak mutation score. The guard changes no tool of the session. Each new
 build session starts with no plan, and so does a try that starts again from nothing after an API refusal or a stall:
-Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses each Edit,
-Write and MultiEdit call until the session writes its plan to the file `plan` in the card's briefs folder. The plan
+Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses other Edit,
+Write and MultiEdit calls until a complete plan is in the file `plan` in the card's briefs folder. The plan
 must have a `## Cause` or `## Design` section, a `## Invariants` section and a `## Tests` section. A heading can
 also have a number before its name or a colon after it, such as `## 1. Design` or `## Cause:`. Each section must
 hold at least 20 characters of real text, with spaces not counted: a line that starts with a placeholder such as `TODO` or `TBD` does not
@@ -517,7 +517,8 @@ the Done-when check for the issue as it is now, or that earlier reply fails the 
 session left, or names a file that is no longer in the worktree.
 
 A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
-card going. When every case passes that run, the card ends as `closed` with no session.
+card going. When every case passes that run and main did not move while they ran, the card ends as `closed` with no
+session (if main moved meanwhile, the card does not close and blocks).
 If a case then fails on the same commit, Conveyor opens a new fix card. Other cases that fail on that commit
 join the open card.
 
@@ -1272,7 +1273,7 @@ issue. When that issue has no area label, the entry has no area, and the Board s
 
 The list is fixed in batches, by area. The Board's Self-heals tab shows each area with all of its
 entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
-cards of at most `rules.batchsize` entries each (10 at first). An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
+cards of at most `rules.batchsize` entries each (10 at first). An entry whose card has not ended (landed, closed or finished a whole-feature review) waits for the next batch card: the code it names is only in that
 card's change. After `conveyor.sh retry`, the issue's review entries wait until its next card lands or closes.
 Before Conveyor picks the issue again, the entries wait while the issue is open on GitHub or Conveyor cannot
 read the list of open issues. If the issue is closed on GitHub and has no open card, the entries are ready for a batch.
@@ -1338,13 +1339,13 @@ entry.
 Only a batch card that holds only `cleanup` entries has a `Cleanup:` line,
 so its review reports a change to what the code does.
 
-The docs list is fixed in the same way, one docs sweep card for each area, so that the docs match what users see. An
+The docs list is fixed in the same way, in docs sweep cards of at most `rules.batchsize` entries each (10 at first) grouped by file for each area, so that the docs match what users see. An
 entry of the docs list never expires. On the Board's Self-heals tab, the Docs list shows each area with its entries,
-and "File docs sweep card" opens the batch sheet, which files one card that has the area's entries as its scope.
+and "File docs sweep card" opens the batch sheet, which files docs sweep cards that have the area's entries as their scope.
 `conveyor.sh heals docs <area>` does the same from the command line. While the loop runs with the rule
-`rules.docsweeps` on (`conveyor.sh control rules docsweeps=on`), it also files one docs sweep card for an area that
-has entries and no open docs sweep card, at most one card for each area in 24 hours. When that card lands or closes
-and 24 hours have gone since it was filed, all the open entries of the area get a new card. The rule is off at first:
+`rules.docsweeps` on (`conveyor.sh control rules docsweeps=on`), it also files docs sweep cards for an area that
+has entries and no open docs sweep card, at most one sweep for each area in 24 hours. When all cards of that sweep land or close
+and 24 hours have gone since it was filed, the open entries of the area get a new sweep. The rule is off at first:
 then the loop files no docs sweep card, and you file them. The rule and this limit do not apply to "File docs sweep
 card" on the Board or to `conveyor.sh heals docs`. `conveyor.sh release-prep` files no docs sweep
 card: it only shows the number of open entries in each area. A docs sweep card has no bug
@@ -1366,7 +1367,7 @@ in the issue and leave the list. The sort reads each issue again just before it 
 finding whose text changed while the judge read it stays as it is. An issue that changes as it is closed is opened
 again, and its finding leaves the list. A card or issue that the judge cannot read stays, as `harm`. The sort does not
 read an issue that is held, that is not a finding (a feature, a Board change, a bug you reported), or that has a card
-that did not land or close, such as a card on the belt or a blocked card. It does not read a follow-up that has a
+that has not ended (landed, closed or finished a whole-feature review), such as a card on the belt or a blocked card. It does not read a follow-up that has a
 `Kind:` line: the judge already gave it its kind. An issue that is held while the judge reads stays as it is. The
 Board and the Foreman's status say when the sort ran.
 
@@ -1710,7 +1711,8 @@ list (or neither is in it). It does not go past a card that is earlier or later 
 
 Each time a landing is refused, the card's records get a `land` line with the result `refused`. Its `reason` is
 `stale` (main moved), `passed` (an ordered or ready card went past it), `release` (a release run is under way), `turn`
-(another card has the landing turn) or `contract` (the persisted-contract check refused the commit). Its `sec` is the
+(another card has the landing turn), `redgone` (the other open card that held a failing main-red case closed before
+landing) or `contract` (the persisted-contract check refused the commit). Its `sec` is the
 seconds from the start of the land step. A card that lands on its
 first try has no `refused` line.
 

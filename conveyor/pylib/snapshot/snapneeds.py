@@ -182,18 +182,59 @@ def fardeps(s):
 MOVES = ("building", cards.FILING, cards.FILEDREAD, cards.FILEDWAIT, "queued")
 
 
-def moving(q):
+def _strs(v):
+    return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
+def cardmoves(s):
+    """Card ids (Depends on: <card>) that finish on their own: cards currently building, cards landed and filing
+    follow-ups, earlier ids of their no-issue entry (tid), earlier retried cards of an issue with a newer active card,
+    and unheld queued no-issue cards."""
+    fn = s.i.get("fn") or {}
+    act = {c["card"] for c in s.c if isinstance(c.get("card"), str)
+           and (c.get("result") == "" or (c.get("step") == "landed" and fn.get(c.get("issue")) in MOVES))}
+    newest_active = {}
+    for c in s.c:
+        cid, n = c.get("card"), c.get("issue")
+        if isinstance(cid, str) and cid in act and isnum(n) and n > 0:
+            newest_active[n] = max(newest_active.get(n, ""), cid[1:16])
+    act.update(c["card"] for c in getattr(s, "all0", ())
+               if isinstance(c.get("card"), str) and isnum(c.get("issue")) and newest_active.get(c["issue"], "") > c["card"][1:16])
+    tt = s.i.get("tt") if isinstance(s.i.get("tt"), dict) else {}
+    for t in (tt.get("tid") or {}).values():
+        if isinstance(t, dict) and isinstance(t.get("card"), str) and t["card"] in act:
+            act.update(_strs(t.get("all")))
+    for x in tt.get("queued") or []:
+        if isinstance(x, dict) and not truth(x.get("held")) and x.get("card") is None:
+            act.update(_strs([x.get("id")]) + _strs(x.get("was")))
+    return act
+
+
+def moving(q, active=()):
     """The issues of q's waiting (waitson()) that will be picked with no step of the owner: each issue it waits on is
-    in MOVES, or is a waiting issue ("waiting for #N": not held or blocked) that moves itself, through any chain of them. One that waits on a number waitsOn
-    does not give, or on a chain that loops, does not move. Bug: a part that waited on #84, waiting for #85 that
-    builds, was said not to move."""
-    ws = [w for w in alt(q.get("waiting"), []) if w["waitsOn"] and len(w["waitsOn"]) == len(each(w.get("waitsFor")))]
+    in MOVES, or is a waiting issue ("waiting for ...": not held, blocked or waiting for a yes) that moves itself,
+    through any chain of them; and each card id it waits on (Depends on: <card>) is in active (cardmoves()). One that
+    waits on a number waitsOn does not give, an inactive card id, or a chain that loops, does not move."""
+    act = set(active)
+    ws = []
+    for w in alt(q.get("waiting"), []):
+        wf = each(w.get("waitsFor"))
+        if not wf:
+            continue
+        nums = [n for n in wf if isnum(n)]
+        cards_ = [d for d in wf if isinstance(d, str)]
+        if len(nums) + len(cards_) != len(wf) or len(alt(w.get("waitsOn"), [])) != len(nums):
+            continue
+        if any(d not in act for d in cards_):
+            continue
+        ws.append(w)
     out, grew = set(), True
     while grew:
         grew = False
         for w in ws:
-            if w.get("issue") not in out and all(o["state"] in MOVES or (o["state"].startswith("waiting for #") and o["issue"] in out)
-                                                 for o in w["waitsOn"]):
+            if w.get("issue") not in out and all(
+                    o["state"] in MOVES or (o["state"].startswith("waiting for ") and o["state"] != "waiting for a yes" and o["issue"] in out)
+                    for o in w["waitsOn"]):
                 out.add(w.get("issue"))
                 grew = True
     return out
@@ -201,13 +242,13 @@ def moving(q):
 
 def partsgo(s):
     """The open issues whose open parts (GitHub sub-issues in this repository) include one the pick would take now (in
-    the queue's order: released, or never held), one on the belt, or one released that waits only on issues that build,
-    file their follow-ups or are queued (MOVES), or that wait so themselves (moving()): the loop closes such a parent
-    once each of its parts lands, so a shut card of its own does not stop it. A part that waits on any other (it may
-    wait on a held sibling) or is held (a released entry kept with it included) does not count."""
+    the queue's order: released, or never held), one on the belt, or one released that waits only on issues or cards
+    that move (MOVES, cardmoves()), or that wait so themselves (moving()): the loop closes such a parent once each of
+    its parts lands, so a shut card of its own does not stop it. A part that waits on any other (it may wait on a held
+    sibling) or is held (a released entry kept with it included) does not count."""
     i = s.i
     q = alt(waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"], i["fn"]), {})
-    go = {tostring(n) for n in [*onbelt(s), *queued(s), *moving(q)]}
+    go = {tostring(n) for n in [*onbelt(s), *queued(s), *moving(q, cardmoves(s))]}
     return {x.get("number") for x in alt(s.i["iss"], []) if any(truth(p.get("open")) and isnum(p.get("number")) and tostring(p["number"]) in go
                                                                  for p in alt(x.get("parts"), []))}
 

@@ -34,3 +34,29 @@ t_relskipby() {
   cmp -s "$STUB/body" <(git -C "$T/$CASE/origin" show v1.1.0:docs/releases/1.1.0.md) \
     || fail "the GitHub release's body is not the released notes byte for byte: $(od -c "$STUB/body" | tail -n 3)"
 }
+
+# Self-heals entry he52cc4a0b527. Bug it catches: relskipgo() defaulted CONVEYOR_RELSKIP_WAIT to 30 s, so a release
+# taking longer than 30 s printed a running line and returned 0 instead of waiting for the tag address or refusal.
+# Shadowing `read` to fail any `-t` simulates a >30 s release without sleeping 30 s; unset CONVEYOR_RELSKIP_WAIT must
+# wait with no `-t` and print the release line, while an explicit wait limit still prints the running line on timeout.
+t_relwaitskipslow() {
+  local out rc
+  cutsetup true
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/relskip.sh" || exit 3
+    read() { case " $* " in *" -t "*) return 1 ;; esac; builtin read "$@"; }
+    unset CONVEYOR_RELSKIP_WAIT
+    mkdir -p "$CARDS/release" && relskipgo skip 1.1.0 --by owner'
+  out=$(cat "$T/$CASE/run.out"); rc=$RC
+  [ "$rc" = 0 ] && [[ $out == *"v1.1.0 is released at "* ]] && [[ $out != *"is running without the test suite"* ]] \
+    || fail "release-run skip with default wait did not wait for a slow release's result (exit $rc): $out"
+  # Explicit CONVEYOR_RELSKIP_WAIT (as the Board passes) still bounds the wait and prints the running line on timeout.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/relskip.sh" || exit 3
+    read() { case " $* " in *" -t "*) return 1 ;; esac; builtin read "$@"; }
+    CONVEYOR_RELSKIP_WAIT=1 relskipgo skip 1.2.0 --by owner
+    rc=$?; [ ! -p "${RELWAITDIR:-}/end" ] || builtin read -r -t 10 _ < "$RELWAITDIR/end" || :; exit "$rc"'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [[ $out == *"is running without the test suite"* ]] \
+    || fail "release-run skip with explicit CONVEYOR_RELSKIP_WAIT did not print the running line on timeout (exit $RC): $out"
+}

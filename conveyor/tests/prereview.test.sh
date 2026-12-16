@@ -119,17 +119,6 @@ t_prereviewgrowproof() {
     || fail "the proof check did not run again after the lint fix of the gate after a split's fix, before the review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
 
-# pretest() itself (PREREVIEW stubs it: P keeps the real one), its tests stubbed: each run appends `tests <n>` to the
-# order and fails the first time; cardfailed() fits the card onto a moved main (go again) and runs $FIT in the
-# worktree, as settle() does; main is red once $RED is set. After pretest(): `go=<go> pass=<pass>`.
-# shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-PRETEST='P=$(declare -f pretest); '"$PREREVIEW"'eval "$P"; tmain="" voids=0 tbefore="" tfix="" pretfix="" pretold="" fc="" RED="" TN=0
-  testskip() { return 1; }; owntests() { echo a.test.sh; }; treecheck() { :; }
-  began() { :; }; stepwait() { :; }; slowtests() { :; }; voidrun() { :; }; passrec() { echo "{}"; }; pretestseen() { :; }; testrulespass() { :; }
-  redmain() { [ -n "$RED" ]; }; tests() { TN=$((TN + 1)); echo "tests $TN" >> "$o"; [ "$TN" != 1 ]; }
-  cardfailed() { local d=$PWD; cd "$wt" && eval "$FIT"; cd "$d" || exit 3; go=again; return 0; } # in this shell: FIT sets parsecheck and RED
-'
-
 # Self-heals entry hf9d13139e0ee. Bug it catches: a failed test before the review fitted the card onto a moved main
 # that is red (pretest(): again), and the card went straight to its review: the merge settle() made (parsecheck) was
 # never parsed, so b.sh that does not parse reached the review. The parse fix must run first, a round with no review.
@@ -154,4 +143,27 @@ t_pretestfitcontract() {
     go=end; pretest; echo "go=$go pass=$pass" >> "$o"'
   allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "tests 1|session: # Persisted-contract check: fix it and nothing else|go=next pass=0" ] \
     || fail "pretest() ran the tests on a card fitted onto a moved main, and went on to review, with no persisted-contract check of the fitted tree: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Self-heals entry hd3f1d3c64677. Bug it catches: if began() stops adding `before: "review"` when tbefore=review, a
+# machine hold during pretest() (cardfailed() at lib/cardland.sh) writes an unmarked `start test` line and the Board
+# shows Review as skipped. Runs real pretest(), cardfailed() and began().
+t_pretestmachinehold() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=1 rounds=0
+    pretested="" tmain="" voids=0 tbefore="" tfix="" pretfix="" fc="" TN=0
+    issue=$(jq -c ".[0]" "$STUB/issues.json")
+    testskip() { return 1; }; owntests() { echo a.test.sh; }; treecheck() { :; }; stepwait() { :; }; slowtests() { :; }
+    voidrun() { return 1; }; passrec() { echo "{}"; }; pretestseen() { :; }; testrulespass() { :; }; depsmissing() { :; }
+    testfails() { echo "{}"; }; failline() { echo "{}"; }; redbrief() { :; }; giveway() { :; }; switchcode() { :; }; capmark() { :; }
+    tests() { TN=$((TN + 1)); [ "$TN" != 1 ]; }
+    verdicts() { echo "{\"verdicts\":[{\"case\":\"t1\",\"verdict\":\"machine\"}]}"; }
+    repairlane() { REPAIRED="not a repair"; return 1; }
+    holdwaited() { :; }; settle() { return 0; }
+    go=end; pretest'
+  local lines
+  lines=$(jq -sc '[.[] | select(.card == "c7" and ((.step == "start" and .of == "test") or .step == "test")) | [.step, .result, (.before // null)]]' "$ST/cards.jsonl")
+  [ "$RC" = 0 ] && [ "$lines" = '[["start","ok","review"],["test","held","review"],["start","ok","review"],["start","ok","review"],["test","pass","review"]]' ] \
+    || fail "machine hold in pretest() did not mark the held start test line with before review: rc=$RC lines=$lines out=$(cat "$T/$CASE/run.out" 2>&1)"
 }

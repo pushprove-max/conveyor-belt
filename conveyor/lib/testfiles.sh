@@ -584,7 +584,8 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
            slowOnPurpose: ($own.slowOnPurpose // null), usual: ($usual | r3),
            slower: ($wo | not) and $usual != null and all($c[-$rn:][]; . > $usual * (1 + $sh)), hollow: ($hv[$f] // null), proxy: ($px[$f] // null),
            mutation: ([$mu[] | select(.file == $f)] | max_by(.at) | if . == null then null
-             else {file, at, sha, seed, state, reason, of: (.mutants | length), tried, killed, survived, noresult, notMutated, end} end),
+             else {file, at, sha, seed, state, reason, of: (.mutants | length), tried, killed, survived, noresult, notMutated, end}
+               + (if .runs != null then {runs} else {} end) end),
            mutationPlace: ($place[$f] // null), cases: (if $f | test("\\.(sh|bash)$") then $cs[0][$f] // [] else $cs[0][$f] end),
            waits: ([$tj[] | select(.file == $f)] | max_by(.end // "") | if . == null or .waits == [] then null else .waits end)}
         | .optimize = (([$ta[] | select(.file == $f)] | unique_by(.issue)) + [$tc[] | select(.file == $f)] | sort_by(.time) | reverse | map(optimize($r)))

@@ -53,8 +53,8 @@
 # else those the logs name (null when none). timeout is null unless the run ran out of time (exit 124): then the
 # seconds it had (<worktree>.limit, the limit scaled by the run's load factor: testonce(); else TEST_TIMEOUT; when the file named was stopped by its own limit, that file's, read from the line `conveyor: <file> timed out: it ran past its time limit, <n> s`) and the last file begun and not ended (null when there is none), never one another log ended (with `-- ok` or `-- FAIL`), nor one still waiting for its temp space (a `TESTRUN wait<TAB><file>` line and no `TESTRUN start<TAB><file>` line after it: share_run, .conveyor/test-share.sh), as its tests never started. passed is the files the logs say
 # ended ok (tests() runs them no more on the same change), a file begun and not ended in one log too when another log
-# ended it (a machine stopped as the file's own runner, its pass logged, cleaned up: fileeach() logs the end line only
-# once that command ends), unless its own limit stopped it; okcases, of each other file, the cases a line `ok <case>`
+# ended it ok (a machine stopped as the file's own runner, its pass logged, cleaned up: fileeach() logs the end line only
+# once that command ends; one another log ended with `-- FAIL` is not passed), unless its own limit stopped it; okcases, of each other file, the cases a line `ok <case>`
 # (or node's `✔ <name> (<n>ms)`, or TAP's `ok <n> - <name>`) under it says passed (a runner killed part-way runs
 # them no more); passcases, the same of each file that passed (testlist.sh passlist()); stopped, with a timeout only, each file begun and not ended, but one another log ended or one still waiting for its temp space (its own limit stopped it, or
 # the run's did): timeout names only the last of them, and another file's cases may have passed; waiting, with a timeout only and when there is one, each file begun and not
@@ -277,8 +277,8 @@ testrec() { # <worktree> <exit> <seconds>
 # line of the card before it, and no list kept on the HEAD it runs on: a retried card's list on a main that moved
 # since is a first run too) or a merge in doubt (<worktree>.whole, written by card() and settle(), or rerunsince()'s
 # 2); the full test suite and the whole test on main (test.full, test.main) keep no list and run whole. Any other is
-# refused: its list goes (no pass of a list it cannot compare is kept, #2892) and the card's whole selection
-# runs, and TEST_REFUSED, "refused full run: <why>", goes on its test line as refused (testrec()), which health lists
+# refused: its kept rerun list goes (no pass of a list it cannot compare is kept, #2892) and the card's selection
+# runs (still excluding flaky cases via flakyoff() and valid test-cache hits via cacheoff()), and TEST_REFUSED, "refused full run: <why>", goes on its test line as refused (testrec()), which health lists
 # for the Foreman's watcher (views.sh).
 # The field test.fileCommand runs one test file: the run (filecmd()) gives it each file its list names `fail`, each
 # in a process of its own. A card never runs the suite command (test.command) to run tests (runfiles() runs it only to list the
@@ -397,7 +397,7 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     # A card's run that would run its whole selection, and is none of a first run, a merge in doubt or the full test
     # suite (the owner, 2026-11-14): refused, and says why on its line. Its list goes as any list rerunsince() could
     # not compare does (below, #2892): a pass it kept would not hold on code it cannot compare, so the card's
-    # selection (TEST_FILES) runs on the tree now.
+    # selection (TEST_FILES) runs on the tree now (still excluding flaky cases and valid test-cache hits).
     if [ $r = 1 ] && [ -n "$p" ] && [ -z "$mw" ] && { { [ -n "$ob" ] && [ "$ob" = "$b" ]; } || testedbefore "$1"; }; then
       TEST_REFUSED="refused full run: $RERUN_WHY"
     fi
@@ -661,7 +661,7 @@ filecmd() { # <the pack's test.fileCommand> [files [fast [the pack's test.poolCo
       '  [ "$k" = fail ] && [ -n "$f" ] || continue; [ ${#fs[@]} = 0 ] || ! grep -qxF -- "$f" <<<"$(printf "%s\n" "${fs[@]}")" || continue; fs+=("$f")' \
       'done < "${CONVEYOR_TEST_RERUN:-/dev/null}"'
   fi
-  printf '%s\n' "$(declare -f fileeach fe_finish fe_tracepath fe_begin fe_shown fe_end fe_waited fe_clock fe_grow fe_pool fe_kept loadfactor p_load p_darwin)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
+  printf '%s\n' "$(declare -f fileeach fe_finish fe_tracepath fe_begin fe_shown fe_end fe_waited fe_clock fe_grow fe_pool fe_kept loadfactor p_load p_darwin closefds)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
 }
 # The awk program that prints a test file's own time limit: the number of its `# timeout: <seconds>` line in the
 # comments the file starts with (as the engine's runner reads it for its cases), words after the number (a note) left

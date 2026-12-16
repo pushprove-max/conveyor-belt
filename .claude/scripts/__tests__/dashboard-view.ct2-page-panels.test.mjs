@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { VIEW, read, css, LIST, TAB, family, titleOf, state, deliver, full, cases, caseNames, moreText, act, key, next } from './dashboard-view.helpers.mjs';
+import { VIEW, read, css, LIST, TAB, family, titleOf, state, deliver, full, cases, caseNames, moreText, act, key, next, recordFocus } from './dashboard-view.helpers.mjs';
 import { v2, shown, $, panelState, PANEL_STATES, PANEL_DRAWN } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -117,9 +117,7 @@ test('v2 page: a panel whose list uses ctx.more: the step is its length, its foo
   assert.deepEqual(foot(), [false, '3 of 20', true], 'the foot counts the 20 items and has no Show all of its own');
   // Bug: Show more put the focus on the first new row with no scroll (focusQuiet), so a reader who pressed it was left
   // at the button and did not see where the new rows start. It is a move the user asked for: focusInto, with no option.
-  const own = w.HTMLElement.prototype.focus, calls = [];
-  w.HTMLElement.prototype.focus = function (...a) { calls.push([this, JSON.stringify(a)]); return own.apply(this, a); };
-  try { act(p, 'list-more').click(); } finally { w.HTMLElement.prototype.focus = own; }
+  const calls = recordFocus(w, () => act(p, 'list-more').click());
   const fourth = p.querySelectorAll('.rows > li')[3];
   assert.equal(w.document.activeElement, fourth, 'the focus is on the first new row');
   assert.deepEqual(calls.filter(([el]) => el === fourth).map(([, a]) => a), ['[]'], 'focused with no preventScroll');

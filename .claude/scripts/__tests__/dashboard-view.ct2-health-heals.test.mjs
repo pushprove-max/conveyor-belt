@@ -3,23 +3,11 @@
 // draw or one answer gave stays true until the data it came from changes.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { panel, deliver, full, cases, settle, tick, iso, pending, refresh, next, T0 } from './dashboard-view.helpers.mjs';
-import { telemetryPage, two, showAt, dd } from './dashboard-view.ct2-helpers.mjs';
+import { panel, full, cases, settle, tick, iso, next, T0 } from './dashboard-view.helpers.mjs';
+import { healthPage as page, aliveBeat as beat, two, showAt, dd } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const health = (d) => d.panels.health.data;
-// The page at Health Status with d's data drawn.
-function page(d, o = {}) {
-  const w = telemetryPage('health', o);
-  deliver(w, d);
-  return w;
-}
-// alive.js read again (the page's 15 s refresh) with the stream heard from at heardAt (null: the heartbeat file has none).
-function beat(w, heardAt) {
-  if (!pending(w, 'alive.js')) refresh(w);
-  w.DASH_ALIVE = { at: iso(w.clock), view: 'v1', stream: heardAt === null ? null : { heardAt } };
-  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
-}
 
 // Bug it catches: after Record test times answered Done, the redraw built the button enabled again while the plan
 // it applied was still the one drawn, so a second press sent it again and its refusal replaced Done.

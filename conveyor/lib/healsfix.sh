@@ -76,13 +76,10 @@ healsfixmodels() {
   HFFIXER=$(jq -r .model <<<"${HFSTEP[fixer]}") HFJUDGE=$(jq -r .model <<<"${HFSTEP[judge]}") HFSECOND=$(jq -r .model <<<"${HFSTEP[second]}")
   HFEFFORTS=$(jq -cn --argjson f "${HFSTEP[fixer]}" --argjson j "${HFSTEP[judge]}" --argjson s "${HFSTEP[second]}" '{fixer: $f.effort, judge: $j.effort, second: $s.effort}')
 }
-# The entries of a run against main's commit <sha>, a line each: {id, file, finding}.
+# The entries of a run against main's commit <sha>, a line each: {id, file, finding} (fixentries(), pylib/snapshot/heals.py).
 healsfixentries() { # <sha>
-  { cat "$SELFHEALS" 2>/dev/null || :; } | jq -c --argjson m "$(areamap)" --arg re "$HEALSFIXRE" \
-    --rawfile files <(git -C "$MAIN" ls-tree -r --name-only "$1") "$AREAJQ$HEALSONE"'($files | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $f
-    | select(type == "object" and .batched == null and (.id | type) == "string" and .effect == "cleanup" and (.finding | type) == "string")
-    | select(.finding | test($re; "i")) | (.finding | fileof($m; "")) as $p | select($p != null and $f[$p] == true)
-    | {id, file: $p, finding: (.finding | one)}'
+  local m; m=$(areamap) || return 1
+  PYTHONPATH=$CODE python3 -S -m pylib.snapshot.heals fixentries "$SELFHEALS" "$MAIN" "$1" "$m" "$HEALSFIXRE"
 }
 # Why a start is refused while the lock is held: the running fix (its record says running and its runner is alive), else a check.
 healsfixbusy() {

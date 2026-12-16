@@ -335,8 +335,13 @@
   }
   // A control of the machine head, pressed from the strip; Machine Pulse opens on what the host answered.
   const pressHead = (act) => () => { const el = headEl().querySelector(`[data-act="${act}"]`); if (el) el.click(); if (act === 'machine-resume') toggle('pill-pulse', true); };
-  // The feed restarted (the strip, Machine Pulse or Menu): what the host answers goes in the strip's note, which shows it.
-  function restartFeed() { app.restart(); drawAlerts(); }
+  // The feed restarted (the strip, Machine Pulse or Menu): what the host answers goes in the strip's note, which shows it
+  // and places the top row right away (and again when the reply arrives), so a phone dock moves below the KPI row at once.
+  function restartFeed() {
+    const sync = () => { drawAlerts(); if (TOP.place(app)) tileLinks(); };
+    app.restart().then(sync);
+    sync();
+  }
   function drawAlerts() {
     const box = byId('ct-alerts'), paused = app.machinePart() !== null && app.machineState() === 'paused', limit = limited();
     const why = headEl().querySelector('.machine-paused'), text = why ? why.textContent : '';

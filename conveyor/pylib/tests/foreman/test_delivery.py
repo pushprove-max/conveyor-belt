@@ -559,8 +559,27 @@ sleep() {
         self.assertEqual(wake, "idle wake\n")
         prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
         message = prompt["injectSteps"][0]["systemMessage"]["systemMessage"]
-        self.assertIn("idle wake", message)
+        # Bug caught (self-heals h3bf81afe9c94): after `foreman wait` printed the wake and exited, PreInvocation
+        # injected the same wake again instead of settling the delivered batch; a wake arriving after exit still goes,
+        # and a daemon killed before printing still drains from disk.
+        self.assertNotIn("idle wake", message)
         self.assertIn("foreman wait --session s1", message)
+        self.assertFalse(list(self.pending.glob("*.wake")))
+        # A new wake arriving after the daemon delivered still injects, without repeating the already-settled wake.
+        self.assertTrue(common.pending_put("after wake\n"))
+        prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
+        message = prompt["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("after wake", message)
+        self.assertNotIn("idle wake", message)
+        self.assertFalse(list(self.pending.glob("*.wake")))
+        # A daemon killed before delivering (no files in wait-consumer.json) still lets PreInvocation drain the wake.
+        lease = native.current("s1")
+        Path(common.FD, "wait-consumer.json").write_text(json.dumps({
+            "session": "s1", "generation": lease["generation"], "pid": 999999, "started": "dead", "heartbeat": int(time.time())}))
+        self.assertTrue(common.pending_put("killed wake\n"))
+        prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
+        message = prompt["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("killed wake", message)
         self.assertFalse(list(self.pending.glob("*.wake")))
 
     def test_native_lease(self):

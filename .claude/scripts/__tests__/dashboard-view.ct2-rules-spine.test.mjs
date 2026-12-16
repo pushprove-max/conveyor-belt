@@ -264,3 +264,21 @@ test('Card Spine row in the setup: a live Tests part alone with a new Spine draw
   w.frames.splice(0).forEach((f) => f());  // the head, and the setup with it, is drawn on the next frame (headSoon)
   assert.match(chip(), /2 files, 38 s$/, 'a Tests part alone with a Spine of 2 files (was 1) shows them in the setup');
 });
+
+// Bug it catches: onbKeepAsked() compared OB.spine on every step, so a Card Spine update in a Tests-only panel event
+// redrew Models & AI and replaced its open Builder CLI select menu even though that step does not show Card Spine.
+test('Card Spine update in setup: a step without Card Spine is not redrawn when Card Spine changes', async () => {
+  const d = data([[MERGE, 8.4]]);
+  d.panels.rules.data.control.onboarded = null;
+  const w = live({ query: '?tab=rules' }, d), ob = () => w.document.getElementById('onboard');
+  const step = () => ob().querySelector('[aria-current="step"]').textContent;
+  for (let i = 0; i < 9 && !step().includes('Models & AI'); i += 1) await sent(w, () => act(ob(), 'onboard-next').click());
+  assert.match(step(), /Models & AI/, 'setup reached Models & AI');
+  const menu = ob().querySelector('.rules-row[data-rule="builder"] select');
+  assert.ok(menu, 'Models & AI has the Builder select');
+  menu.focus();
+  w.sources[0].emit('panel', { id: 'tests', part: data([[MERGE, 8.4], [E2E, 30]]).panels.tests, updatedAt: full().updatedAt });
+  w.frames.splice(0).forEach((f) => f());
+  assert.equal(ob().querySelector('.rules-row[data-rule="builder"] select'), menu, 'Card Spine update replaced the select on Models & AI');
+  assert.equal(w.document.activeElement, menu, 'focus stayed on the Builder select');
+});

@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/packrunners.sh" # packcopy()
 
 # Only the suite runner sets the traced child's PATH. A miss in a host folder kept the pass out of the cache.
 # The file list stands in for the tracer library. The child can check its search path without recording reads.
@@ -28,9 +29,7 @@ FNFILES=(a.test.sh conveyor/tests/b.test.sh p/c.test.sh)
 fnfx() {
   local d=$T/$CASE p
   setup '[]'
-  for p in .conveyor/test-full.sh .conveyor/test-share.sh; do
-    mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied into main"
-  done
+  packcopy .conveyor/test-full.sh .conveyor/test-share.sh
   mkdir -p "$R/p" "$R/conveyor/tests" "$d/log" "$XDG_CONFIG_HOME/conveyor" \
     && printf '{"testTmpMB": 9999999, "testTmpWaitSec": 0}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     && for p in "${FNFILES[@]}"; do printf ':\n' > "$R/$p" || exit 1; done && git -C "$R" add -f "${FNFILES[@]}" \

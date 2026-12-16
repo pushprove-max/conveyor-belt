@@ -53,10 +53,10 @@ t_landpr() {
   # Card 1 has none: with card 2's two, a count fixed at any one value fails one of these checks.
   [ "$(awk '/^## / {p = ($0 == "## #1 T1")} p && /^- Fix rounds:/' <<<"$body")" = '- Fix rounds: 0' ] || fail "card 1's part of the body does not give its zero fix rounds: $body"
   [ "$(loop snapshot --fresh | jq -c '[[.belt[] | select(.issue == 1 or .issue == 2) | .issue], [.pushedCards[] | select(.issue == 1 or .issue == 2) | .pr]]')" = '[[],[7,7]]' ] || fail "a card pushed into the pull request is on the belt, waiting for its issue, or its pushedCards entry does not name pull request 7: $(loop snapshot --fresh | jq -c '{belt: (.belt | map({issue, state})), pushedCards}')"
-  # Review of issue 1965: with the pull request open past midnight, landed (today's) no longer lists card 1, so /units
-  # drew its Fix, skipped (no fix round), as done, with no title. Its pushedCards entry gives its landed entry instead.
-  out=$(CONVEYOR_NOW=$(($(date +%s) + 86400)) loop snapshot --fresh | jq -c '[([.landed[] | select(.issue == 1)] | length), (.pushedCards[] | select(.issue == 1) | .landed | [.card, .title, .step])]')
-  [ "$out" = '[0,["c1","T1","landed"]]' ] || fail "the next day, the pushedCards entry of card 1 in #7 does not give its landed entry (card, title, step): $out"
+  # Review of issue 1965 and self-heals entry h7fa01c6a37e0: with the pull request open past midnight, landed
+  # (today's) no longer lists card 1, while pushedCards keeps card 1 marked inPr: true (without building a landed row).
+  out=$(CONVEYOR_NOW=$(($(date +%s) + 86400)) loop snapshot --fresh | jq -c '[([.landed[] | select(.issue == 1)] | length), (.pushedCards[] | select(.issue == 1) | [.card, .pr, .inPr, has("landed")])]')
+  [ "$out" = '[0,["c1",7,true,false]]' ] || fail "the next day, the pushedCards entry of card 1 in #7 does not mark inPr without landed: $out"
   la_eng atorigin "$sha" || fail "the commit pushed to conveyor/landing does not count as pushed: the loop would push it again"
   la_land 3; la_eng push c3 3 || fail "the third push failed"
   [ "$(cat "$STUB"/pr.* | jq -s length)" = 1 ] || fail "a second pull request was opened while one was open"
@@ -202,10 +202,10 @@ t_prclosed() {
   [ "$(grep -o '^Closes #[0-9]*' <<<"$body" | paste -sd ' ')" = 'Closes #1 Closes #2 Closes #3' ] \
     || fail "the push of card 3 into #7, reopened, dropped card 2, pushed into #8 closed unmerged: $body"
   [ "$(loop health | jq -c '[.landingPr.number, .landingPr.cards]')" = '[7,3]' ] || fail "health does not count card 2 in #7: $(loop health | jq -c .landingPr)"
-  # Review of issue 1965: /units drew no row for card 2, carried into #7 (its pushed line names #8), as it read only the
-  # pushed lines that name #7. health names it in carried, and its pushedCards entry gives its landed entry.
-  body=$(loop snapshot --fresh | jq -c '[.health.landingPr.carried, [.pushedCards[] | select(.landed != null) | [.card, .pr, .landed.card]] | sort]')
-  [ "$body" = '[["c2"],[["c1",7,"c1"],["c2",8,"c2"],["c3",7,"c3"]]]' ] || fail "the snapshot does not give card 2, carried into #7 from #8, as a card of #7: $body"
+  # Review of issue 1965 and self-heals entry h7fa01c6a37e0: /units drew no row for card 2, carried into #7 (its pushed
+  # line names #8), as it read only the pushed lines that name #7. health names it in carried, and pushedCards marks it inPr.
+  body=$(loop snapshot --fresh | jq -c '[.health.landingPr.carried, [.pushedCards[] | select(.inPr == true) | [.card, .pr, has("landed")]] | sort]')
+  [ "$body" = '[["c2"],[["c1",7,false],["c2",8,false],["c3",7,false]]]' ] || fail "the snapshot does not give card 2, carried into #7 from #8, as a card of #7 with inPr and no landed: $body"
   echo OPEN > "$STUB/state.2"
   body=$(loop pr merge 2>&1) || fail "pr merge failed: $body"
   grep -qx 2 "$STUB/closed" 2>/dev/null || fail "the merge of #7 left issue 2, carried from #8, open: $(cat "$STUB/closed" 2>&1)"

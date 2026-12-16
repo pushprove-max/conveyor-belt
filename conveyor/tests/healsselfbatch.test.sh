@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh" # sbsetup()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # nicards: the record of the cards with no GitHub issue
 
@@ -21,12 +22,6 @@ sbentries() {
     jq -cn --arg i "h-$i" --arg a "$1" --arg e "$2" --arg f "[P2] src/f$i.sh:3 fault $i. Proof: p" \
       '{id: $i, card: "c0-1", issue: 1, repo: "r", area: $a, finding: $f, why: "w", effect: $e, from: "review", time: (now | todate)}'
   done >> "$ST/selfheals.jsonl"
-}
-# sbsetup <control rules...>: a fresh main with no issue, the rules set, and card c0-1 landed. The batch cards are
-# cards with no GitHub issue (followupissues off), so they are read from the Tests page's record.
-sbsetup() {
-  setup '[]'; landed 1 >> "$ST/cards.jsonl"
-  loop control rules followupissues=off "$@" >/dev/null || fail "control rules did not take followupissues=off $*"
 }
 # The Self-heals batch cards filed, as [title, held, the number of entries it holds].
 sbcards() {
@@ -185,6 +180,24 @@ t_healsgroupsbestfit() {
     HEALSBATCHN=10 healsgroups '"'$es'"' | jq -c "map(length) | sort"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[10,10,10]' ] \
     || fail "healsgroups of source clusters of 10, 8 and 9 and test clusters of 1 and 2 did not make three cards of 10 (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h38a03dc56b88. Bug it catches (healsgroups(), lib/heals.sh): choosing fullest-fit inside one mapped
+# group (parts of 8, 8, 10) over first-fit (9, 5, 6, 6) ignored how pack() later places three unmapped groups of 4:
+# first-fit packs all into 4 cards (9, 5+4, 6+4, 6+4), while fullest-fit needed 5 cards.
+t_healsgroupspackmin() {
+  local es
+  setup '[]'
+  es=$(jq -cn '[[["conveyor/lib/heals.sh", 1, 2, 0], ["conveyor/lib/heals.sh", 200, 5, 100],
+      ["conveyor/tests/healsact.test.sh", 1, 3, 200], ["conveyor/tests/healsact.test.sh", 200, 4, 300],
+      ["conveyor/tests/healsact.test.sh", 400, 6, 400], ["conveyor/tests/healsact.test.sh", 600, 6, 500],
+      ["conveyor/lib/u1.sh", 1, 4, 600], ["conveyor/lib/u2.sh", 1, 4, 700], ["conveyor/lib/u3.sh", 1, 4, 800]][]
+    | . as [$f, $l, $n, $t] | range(0; $n) | {id: "h-\($f)-\($l + .)", finding: "[P2] \($f):\($l + .) fault. Proof: p", time: (1764547200 + $t + . | todate)}]')
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'healsmap() { echo "{\"sources\": {\"conveyor/lib/heals.sh\": [\"conveyor/tests/healsact.test.sh\"]}, \"shared\": []}"; }
+    HEALSBATCHN=10 healsgroups '"'$es'"' | jq length'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '4' ] \
+    || fail "healsgroups packed clusters (2,5)+(3,4,6,6) and three unmapped groups of 4 into $(cat "$T/$CASE/run.out") cards, not 4 (exit $RC)"
 }
 
 # Bug it catches (healsbatchone(), lib/heals.sh): a parked [cleanup] FULOW entry written as self-heals before

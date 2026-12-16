@@ -64,10 +64,15 @@ def heldlock(path):
         return False
 
 
-def runs(pid, start):
-    """Whether the process pid (a record's number) runs, started at start (a record's text, p_started's form) and is no
-    zombie: a pid the host gave to another process since has another start."""
-    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and isinstance(start, str) and procs.alive(pid, start)
+def runs(pid, start=None):
+    """Whether the process pid (a record's number) runs, started at start when given (a record's text, p_started's
+    form) and is no zombie: a pid the host gave to another process since has another start."""
+    if not (isinstance(pid, int) and not isinstance(pid, bool) and pid > 0):
+        return False
+    if start is not None:
+        return isinstance(start, str) and procs.alive(pid, start)
+    s = procs.state(pid)
+    return s is not None and s != "Z"
 
 
 def _files(d):
@@ -155,10 +160,13 @@ def release(f):
     # and release-run refuses a new run until it ends. The Release panel holds its buttons meanwhile. The record keeps
     # its pid after the run ends, so the process must also have started when the record says: the host can give the
     # pid to another process. Of a record with its pid and started the lock is never probed: a probe takes a free lock
-    # for a moment, and a release-run that tries it then is refused. Only a record with no pid or no started (one that
-    # relstart() did not write, or an engine before started was written) is probed.
+    # for a moment, and a release-run that tries it then is refused. A pre-upgrade record with pid but no started skips
+    # the probe whenever that pid is already gone, and probes only if the pid is still live (closing, or reused). Only a
+    # record with no pid at all probes unconditionally.
     if r.get("ended") is not None and r.get("coverage") is None and (
-            runs(pid, start) if pid is not None and start is not None else heldlock(os.path.join(rd, "lock"))):
+            runs(pid, start) if pid is not None and start is not None
+            else (runs(pid) and heldlock(os.path.join(rd, "lock"))) if pid is not None
+            else heldlock(os.path.join(rd, "lock"))):
         r = {**r, "closing": True}
     return r
 

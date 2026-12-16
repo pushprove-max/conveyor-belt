@@ -128,7 +128,7 @@ the Cost panel's **Cost by card group and builder model** table.
 
 The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are Live Floor,
 Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. On this page, a tab is the destination of the same
-name, and the Overview tab's panels are on Live Floor, Queue and Telemetry. Live Floor is the live page: you see a
+name, and the live, queue and telemetry panels are on Live Floor, Queue and Telemetry. Live Floor is the live page: you see a
 thing and act on it there. Rules holds each thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
@@ -345,8 +345,11 @@ the note under **Pause all projects** say what the button does, at each width.
     findings under the row, as in the Card Inspector. Press it again to close the list. A review shows one list at a
     time. If the Board does not keep the findings of a review, the list says so. A review that ended a fix loop
     shows **Fix loop ended** and the reason on a line under its row. On the belt, the card's cost in the line above its
-    steps has the cost colour. In **Landed today**, when findings of a card became follow-ups, a chip under the rows
-    shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
+    steps has the cost colour. In **Landed today**, each row's meta line lists the follow-ups the card filed
+    (`follow-ups ...`), with any issues or no-issue follow-up card IDs filed by `FILE:` decision answers listed after
+    the review follow-ups. When a card landed on a final NO-GO and its findings became follow-ups, a chip under the rows
+    also shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
+    Outside findings filed after a GO appear in the meta line with no chip.
   - A GO counts P3 findings the reviewer listed as minor. If a GO lacks a required Done-when line,
     the block reason names the missing line.
   - Open a review row to see the findings of that review, each in its own block. The top
@@ -413,7 +416,8 @@ the note under **Pause all projects** say what the button does, at each width.
     - **Skip tests, fix** shows when that run has a failure: a test failed, a file went past its own time limit, or
       the run's first try failed before the run again. It stops the test run, and the card goes to a fix round with
       the failures that the run found (`conveyor.sh skip-tests <card id> fix`). A card that has had all its fix
-      rounds for failed tests, or whose failures repeat those of a run before an earlier fix round, is blocked with
+      rounds for failed tests, or whose failures repeat those of a run before an earlier fix round on the same base
+      commit, main commit and staged tree, is blocked with
       them instead.
     - **Stop, keep work** stops the card and keeps its work (`conveyor.sh shut <card id>`). The loop does not pick
       the card again until you retry it.
@@ -468,7 +472,9 @@ Keys on the page:
 - `t` switches between Dark and Light theme, and `d` switches between Comfortable and Compact density.
 - `?` shows the list of keys. `Esc` closes it, and the focus goes back to where it was.
 
-The keys do nothing while you type in a field, and with Ctrl, Alt or Meta.
+The single-key shortcuts do nothing while you type in a field, while a modal or a drawer is open, or with Ctrl, Alt or
+Meta. `⌘K` (or `Ctrl+K`) still opens the command palette from text fields and open overlays (unless a busy modal is
+running), and `Esc` closes an open modal, drawer or popover.
 
 The Queue column of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
 the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
@@ -594,7 +600,10 @@ When you come back to the Board's browser tab, the new data shows in the same wa
 
 **Restart the Board's feed** is in each place that tells you to press it:
 
-- A panel that could not read its data shows the button next to its error text.
+- A panel that could not read its data shows the button next to its error text. When a panel already showing data or
+  its empty state (such as an empty Self-heals list with its sort status) hits a read error, it keeps its last view on
+  screen under a read-error note ("The Board could not read <panel> just now, so it shows what it read last.") with
+  **Restart the Board's feed** instead of clearing the panel.
 - In Health, the button is in the **Age of the data on this page** row. When Health has no data age, the row is **Board's feed**. While a
   panel or a Health check has an error, this row stays out of **N checks fine**.
 - When the status mark says **Stale**, **No data** or **Feed stopped**, the button is next to the mark. On a phone,
@@ -637,15 +646,14 @@ cursor goes to the heading of that group. On the Self-heals page, the buttons ar
 stays on **Show 100 more**. When that press shows the last rows, the button goes, and the cursor goes to the
 "Showing all N" line. The page does not scroll.
 
-**Show**, in the machine bar, picks the project that every tab shows.
+**Show**, in the top strip, picks the project that every destination shows.
 
-Pause and stop, Held and queued issues, All open issues, Push and tests and Queue forecast on Overview, and the Rules,
-Tests and Benchmarks tabs, hold one project at a time. With **Show** at **All projects**, each of these panels shows
-no project's data. It says what the tab holds for one project: issues and controls on Overview, settings on Rules,
-test files on Tests and benchmark runs on Benchmarks. Each of these panels lists a button for each project. A button
-sets **Show** to that project, the
-same as picking it in the machine bar. **Projects and Foremen** on Telemetry lists every project's rows, so it stays as it
-is.
+**Pause and stop** and **Push and tests** on **Live Floor**, **Held and queued issues**, **All open issues** and
+**Queue forecast** on **Queue**, and the **Rules**, **Tests** and **Benchmarks** destinations hold one project at a
+time. With **Show** at **All projects** and two or more projects on the machine, the steering bar above the view picks
+which project those single-project panels steer (on **Live Floor**, **Push & Checks** also shows controls for each
+project that has something to push or check). Click **Filter whole Board to <project>** in the steering bar to set
+**Show** to that project. **Projects & Foremen** on **Telemetry** lists every project's rows, so it stays as it is.
 
 ## Control Tower v2
 
@@ -661,7 +669,7 @@ The top strip has nine destinations: **Live Floor**, **Queue**, **3D View**, **P
 destination counts what to look at there:
 
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
-- **Tests**: the test files that are flaky or slower than usual.
+- **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list.
 - **Telemetry**: the Health checks that show a fault or a warning. The badge is red. These checks do not go into
   **Needs you**.
@@ -676,9 +684,9 @@ names the projects on the machine and the machine. **Projects & Foremen** is a v
 panel. Telemetry's **Health Status**, **Performance** and **Machine Tuning** views show the three tabs of the Health
 panel, with no tab bar of the panel's own. Performance and Machine Tuning read their own data, also when Health has
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
-own part of the Tests panel: **File Explorer** shows the figures and the table of test files, **Commit Patterns** the
+own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Commit Patterns** the
 [Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
-view of the edits shows Test edits by cards, Removed by Optimize and Recent actions. **Suite Reset** shows the
+view of the edits shows Test edits by cards, Removed by Optimize, Deleted from main and Recent actions. **Suite Reset** shows the
 [Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
 [Diff Scan](#diff-scan) panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
@@ -741,9 +749,10 @@ destination's button in view. When you scroll the strip yourself, it stays where
 destination.
 
 One popover, modal or drawer shows at a time: the one you open closes the one before it. While a modal or a drawer
-is open, `Tab` stays in it, the page behind it does not take a click, and the keys of the page do nothing. A popover
-under a button of the strip does not do this. `Esc` closes what is open, and the focus goes back to the button that
-opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
+is open, `Tab` stays in it, the page behind it does not take a click, and the single-key shortcuts do nothing. `⌘K`
+(or `Ctrl+K`) still opens the command palette unless the open modal is busy. A popover
+under a button of the strip does not do this. `Esc` closes what is open (unless it is busy), and the focus goes back
+to the button that opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
 **Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
@@ -1228,8 +1237,10 @@ The Board records each successful action in the ruling log.
   a large view. In it, click **Curtain slider** to show the After image over the Before image, and move the slider to
   change how much of each shows. Click **Side by side** to go back, and **Done** to close the view. The view closes
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
-  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The images stay on the machines of the Board and Conveyor. Conveyor does not take
-  screenshots of the change, so a project without them shows none.
+  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The
+  images stay on the machines of the Board and Conveyor. When `review.screenshots` sets a `command`, Conveyor runs it to
+  take screenshots (and with `before: true`, runs it on the base commit for Before images); without a `command`,
+  Conveyor only keeps screenshots written by the project's own run, so a project without them shows none.
 - **Held Intake.** Each held card with no GitHub issue adds one to **Needs you**. Its row shows the title,
   where the card came from and why it waits. Click **Release** to queue it or **Shut** to drop it.
   For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
@@ -1862,7 +1873,7 @@ one control, and the value in force is the selected part.
      no GitHub issue, each On or Off.
    - **Self-heals & maintenance**: **Self-heals expiry** (the days an entry of the Self-heals list can go unfixed and
      unseen before it leaves the list. A **Real bug** does not expire), **Auto-file docs sweeps** (On or Off: `conveyor.sh control rules
-     docsweeps=on|off`), **Batch card size** (the most entries one batch card of the Self-heals list holds: 1, 3, 5 or
+     docsweeps=on|off`), **Batch card size** (the most entries one batch card or docs sweep card holds: 1, 3, 5 or
      10 entries, and the number in force when it is another; `conveyor.sh control rules batchsize=<1-20>`, 10 at first),
      **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
      files a harm batch card for each area of the Self-heals list with no open harm batch card. The card holds parked
@@ -1871,7 +1882,7 @@ one control, and the value in force is the selected part.
      Self-heals batch card. The card holds self-heals entries, at most the Batch card size). These two rows show the
      Batch card size in force.
 
-You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
+You set the order of the issues in **Held and queued issues** on **Queue** (**Held & Queued**): **Move up**, **Move down**, or a drag. Its
 Queue column also shows each pinned card ID at its place in the pinned order, with **Move up**, **Move down** and
 **Unpin**. It shows a pinned card ID only while that card is in the queue and the Board's filter keeps it: a card that
 started or landed does not show there. The Queue count includes the pinned card IDs, and shows "N of M" when the
@@ -1898,8 +1909,10 @@ outside the project opened, and your hold that came back when someone changed th
 stays even when it comes back while **Order first** is still queueing issues. The line
 after **Order first** says how many of the pinned issues are still held. **Undo** of that **Order first** holds again
 the issues that it queued, then puts back the pins. It does not hold an issue that you queued in another tab while
-**Order first** was still queueing issues. It also does not hold an issue that you held or queued again in another tab
-after **Order first** queued it: the line after **Undo** and **Last change here** name each issue that **Undo** did not hold again. An **Order first** that
+**Order first** was still queueing issues, or an issue that another tab held or queued again before **Order first**
+read that batch's record, and it leaves those issues unnamed. It also does not hold an issue that you held or queued
+again in another tab after **Order first** read that batch's record: the line after **Undo** and **Last change here**
+name each issue that **Undo** sent to hold again and the host skipped. An **Order first** that
 an older Board saved in **Last change here** has no **Undo**, as that **Undo** cannot do this check. The tag **Pinned, still held** on a row of **All open issues** and
 on a card of **Held and queued issues** shows an issue that has a pin and that you still hold. Conveyor does not build
 it until you queue it.
@@ -1939,7 +1952,9 @@ the input price. A price shows up to 4 decimal places.
   or of a model with only its provider, has no price too. So does an alias of a fast mode with no price of its own.
   A built-in fast mode price counts only while its model has no price of yours. A seat on that alias, or card sessions that used it, show
   the alias, not its model. When the alias is in your pack, its tile or line has **Not <model>** in place of these
-  buttons. It takes the alias off that model, and then the tile or line has **This is…** and **Add as new model**.
+  buttons. It takes the alias off that model. If the ID has a built-in priced mapping, removing your alias restores
+  that mapping and prices the ID, so its unpriced line goes away. If the ID still has no price, its tile or line then
+  shows **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
   has a tile or line of its own. A seat that is set to a fast mode, by its ID or by an alias, shows the fast mode's
   price in its tile, and **Change this price** changes that price. When card sessions used that model at its
@@ -1994,7 +2009,7 @@ from there collects them until you merge it. The tab then says "one pull request
 cards; merge it to close their issues" ([Land as](configuration.md#land-as)).
 
 **Merge pull request** is **Button**, **Release** or **Idle**. Until you set it, it shows the pack's `push.prMerge`. Button
-leaves the merge to you, with **Merge the pull request** in Push and tests on the Overview tab. Release merges the pull request when you make a release.
+leaves the merge to you, with **Merge the pull request** in **Push and tests** on **Live Floor** (**Push & Checks**). Release merges the pull request when you make a release.
 Idle merges it when no card is on the belt and no issue can be picked. When **Test before a push** or **Batch pushes
 after combined tests** is on, the test files
 linked to its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
@@ -2208,12 +2223,13 @@ the list says "No saved presets yet. The list shows the built-in presets."
 ## Queued cards with no GitHub issue
 
 Some cards wait to be picked and have no GitHub issue, for example review follow-ups and docs sweep cards
-([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). You find them in **Queue forecast** and **Held and queued issues**, on
-Overview. Each one shows its kind, for example "Review follow-up of #12", and its title.
+([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). You find them in **Queue forecast** and **Held and queued issues** on
+**Queue**. Each one shows its kind, for example "Review follow-up of #12", and its title.
 
 - **Queue forecast** counts them with the issues. A card that is ready counts in "ready to build".
-- The dollar forecast prices only the queued issues. When cards are ready, the line says how many issues it prices
-  and how many cards it does not price.
+- The dollar forecast prices only the queued issues. When a dollar forecast is known and cards with no GitHub issue are
+  ready, the line says how many issues it prices and how many cards it does not price. When no dollar forecast is known,
+  the line shows only "Forecast for the queue: not known." with no counts.
 - "skipped by a rule" counts the same issues that **All open issues** shows as Skipped by a rule, and the cards that
   a rule skips.
 - **Builds next, in this order** shows the cards that are ready, at their place in the pick order.
@@ -2279,7 +2295,7 @@ the change**) to close them. In **Select**, the two texts that you opened stay, 
 the new text, then
 use **Queue** to release the issue again.
 
-**All open issues** on the Overview tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
+**All open issues** on **Queue** (**All Open Issues**) has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
 issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
 
@@ -2307,7 +2323,7 @@ in **Split into parts**. **All open issues** shows the same state. If you held i
 slice has landed, it says "each slice landed; the loop closes it at its next turn", or "each slice landed or was shut"
 when you shut one.
 
-In Queue forecast, on the Overview tab, "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
+In **Queue forecast** on **Queue** (**Queue Forecast**), "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
 on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
 Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
 each card of the waiting list has **Queue anyway**, which asks once and then sends `control force`.
@@ -2417,7 +2433,7 @@ yet stays in the count "N landed, not pushed". When its GitHub issue is still op
 queued issues shows that issue as **Landed, not pushed**. With the rule On, a landed card stays
 on the belt as "pushing" until Conveyor pushes it.
 
-**Push landed** and **Run full test suite** are in Push and tests, on the Overview tab, which shows "N landed, not pushed".
+**Push landed** and **Run full test suite** are in **Push and tests** on **Live Floor** (**Push & Checks**), which shows "N landed, not pushed".
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
 red, a release's suite under way or red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
@@ -2838,7 +2854,7 @@ issue number, as a link, and the issue title.
 ## Tests page
 
 The Tests tab shows, from top to bottom: the Test map with the Suite speed box beside it, the Commit patterns box, the
-figures, the table of test files, Test edits by cards, Removed by Optimize, and Recent actions. The settings of the
+figures, the table of active tracked test files, Test edits by cards, Removed by Optimize, Deleted from main, and Recent actions. The settings of the
 tests are in the Test settings panel, after the Tests panel on the same tab. The Diff Scan panel comes after Test
 settings.
 
@@ -3034,7 +3050,7 @@ and an empty value counts every run again. A change is saved in the control reco
 (`conveyor.sh test-settings history-start`). Use it after a change of machine or of test command, when the old runs no
 longer say how fast the tests are.
 
-The figures count the timed files, the files slower than usual and the files that wait more than they work, and give
+The figures count the active tracked timed files, the active files slower than usual and the active files that wait more than they work, and give
 the slot wait and run time of the card Test steps of 7 days. No test file has a CPU budget. Click the figure of files
 slower than usual or that wait, and the table shows those files only, as their filter chip does. When the pack sets
 `test.main` and the rule `rules.nightly` is off, a warning chip at the top of each Tests view says "test.main is set, but the
@@ -3048,7 +3064,7 @@ is the last time that every file ran in one run: a card, a run by hand or the ni
 files since then, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
 
-The table shows every test file of the project: each file's CPU seconds, its median, its last runs, the clock time of
+The File Explorer table shows only the active tracked test files on `main`: each file's CPU seconds, its median, its last runs, the clock time of
 its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,
 Flaky and others). A file with an issue shows a link to it, "#NN". The runs are those of card Test steps, of
 whole-suite runs (Run full test suite, Push landed, and the suite of a release) and of runs of chosen files by hand,
@@ -3357,14 +3373,19 @@ the measures Fix and Landed, and the measure Its cases are now in, with the test
 deleted file,
 these are the test files that the review of its card named.
 
+A test file deleted from `main` outside Optimize is not in the File Explorer table. It does not count in the Explorer
+figures or the Tests tab badge, and it has no selection checkbox. It appears under **Deleted from main** in the view of
+the edits, separate from **Removed by Optimize**. Click its name to open its read-only history. You can inspect its
+runs, Timeline, test edits, past Judge reports and mutation records, with no action buttons that run or change the file.
+
 Recent actions is closed until you open it. Its heading shows how many actions run and how many are queued. It lists
 the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A test
 action that runs shows the measures CLI, Model and Effort, and the measure Runs: the time it used of its time limit,
 with a bar. Run this file now uses an engine command and no model, so it shows "engine command, no session" in place of
 CLI, Model and Effort. A card
 with no issue shows "No issue" in place of the issue link. Click a file name in it to open the row of that file. In a
-Tests view with no table of test files, the click opens **File Explorer** with that row open. The name of a file that Optimize removed is plain text, as that
-file has no row.
+Tests view with no table of test files, the click opens **File Explorer** with that row open. The name of a file that Optimize removed or that is no longer tracked on `main` is plain text, as that
+file has no active Explorer row.
 
 Each row has a checkbox. The checkbox in the heading selects every file that the search and the filter show. With one
 file or more selected, a bar at the bottom of the screen shows how many, with Judge, Optimize, Run, Mutation check and
@@ -3372,7 +3393,7 @@ Clear. Judge, Run and Mutation check ask for all the selected files at once. Aft
 "queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
 you can edit, and "File N issues" files them. Remove takes one issue out, and N goes down by one. If the newest
 figures show that a file in the preview now runs other test files, "File N issues" takes its issue out, files nothing
-and says why: click it again to file the others. Cancel files nothing. On the Control Tower v2 page, these issues show
+and says why: if other issues remain, click it again to file them. Cancel files nothing. On the Control Tower v2 page, these issues show
 in a **Bulk Optimize** window in the middle of the screen. Esc or Close closes it and files nothing. While the Board
 files the issues, the window shows a bar, and its buttons, Close and Esc do not work until the build machine replies. When you click an action, the bar shows a bar and
 "sent to the build machine" until the Board replies. Then it shows the reply for each file, and each file
@@ -3835,8 +3856,9 @@ With no entry, the tab says what the list is for.
   file change?** (for each fixed entry). When it is done, four tiles give the result: **Fixed on main, dropped**,
   **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
   left the list since or went to a batch card) and **Unsure**. Under
-  them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry. Haiku and Sonnet are the
-  default readers: the texts name the models that this check ran on, also when you set other models since. A check
+  them, the entries that the first and second readers read with their cost, and the cost for each entry. The engine's
+  default readers are set in `control-defaults.json` (falling back to another allowed Claude model when the pack omits
+  one): the texts name the models that this check ran on, also when you set other models since. A check
   that does not record its models names them "the first reader" and "the second reader".
 - **Fix comments with <fixer>** box: under the check's box, after a run started. It shows the state, main's commit
   ("main" and the commit) and the cost (so far, while it runs). While the run is on, or when it failed, four step
@@ -3868,7 +3890,11 @@ With no entry, the tab says what the list is for.
   than 100 rows match (the search, the chips, the tiles and the sort use all the entries), a line above the first row
   shows "Showing N of M" (the N rows on the page, of the M rows that match), **Show 100 more** and **Show all (M)**.
   **Show 100 more** adds the rows under the last row and the page does not scroll. When all rows show, the line reads
-  "Showing all M". Under the list, **Dropped entries (M)** opens the M entries that left the list, each with its
+  "Showing all M". Under the list, **Dropped entries (M)** shows the total count of dropped entries and opens them newest first.
+  When there are more than 50 dropped entries, it shows the newest 50 rows first. A line at the bottom shows "Showing N of M"
+  and **Show 50 more** (or the remaining count) to load the next page. Live refreshes keep your open rows and page size.
+  When you close **Dropped entries** or pick another project in **Show**, the list returns to the first 50 rows. The
+  **Moved up to harm, 30 days** tile still reads all M dropped entries. Each dropped row shows its
   file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
   with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
   and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason
@@ -3915,13 +3941,13 @@ With no entry, the tab says what the list is for.
   after the area with the most of them; the checked entries of other areas go in too. Rows checked in two projects
   turn the button off, as a docs sweep card is for one project. **Clear** unchecks every row. On a phone the sub-tabs
   and the bar wrap, and each check box and button is 44 px high or more. The Rules setting **Auto-file docs sweeps**, in
-  the group Automation & Foreman, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
-  Docs list with an open entry, at most one card in a day for each area. While a docs sweep card of an area is still
-  open, the loop files no other docs sweep card for that area. Off, the loop files none.
+  the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
+  Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
+  open, the loop files no other docs sweep for that area. Off, the loop files none.
 
 ### Batch sheet
 
-The batch sheet files the entries you keep in batch cards of at most `rules.batchsize` (10 at first) entries each. A docs sweep is one card. It opens from an area card's
+The batch sheet files the entries you keep in batch cards or docs sweep cards of at most `rules.batchsize` (10 at first) entries each. It opens from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
 the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
@@ -3935,11 +3961,11 @@ the bar says to check the entries of one project only.
 - **Bottom**: a bar at the bottom of the drawer that stays in view while you scroll the entries. It shows the measure **Project**, a count tile
   of the entries you keep, such as **2** entries kept, and once they are counted a count tile of the cards they make,
   such as **1** card estimated. It holds **Cancel**, **File held** and **File N batch cards and
-  queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
-  The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
+  queue** (**File N docs sweep cards and queue** for a docs sweep), where N is the number of cards that the kept entries make.
+  The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` or `conveyor.sh heals docs <area> --count` with the ids of the kept entries
   one time for each set of kept entries. New data from the Board asks again only when it changes that set, such as
   when a kept entry leaves the list. The sheet does not ask while a filing is on its way. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
-  answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
+  answer does not cancel a first click on **File held**, **File N batch cards and queue** or **File N docs sweep cards and queue**.
   One filing takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
   buttons are off, the bar says how many entries to leave out, and the sheet does not ask for N.
   **Cancel** and **Self-heals list** go back to the page. The focus goes back to the control that opened the sheet. When a reload or **Forward** opened it, the focus goes to the area's **Review batch**, or to its **File docs sweep card**.
@@ -3957,7 +3983,7 @@ the bar says to check the entries of one project only.
 **File and queue** files the card, or cards, with only the entries you keep, and the loop builds each in its turn,
 also when new issues start in Held. **File held**
 files them held: the loop does not build them until you release them. Click the button, then click it again. With
-`followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than `rules.batchsize` entries (10 at first) files cards
+`followupissues` off in Rules, the card has no GitHub issue. A self-heals batch or docs sweep of more than `rules.batchsize` entries (10 at first) files cards
 of at most that many entries. The `cleanup` entries go on cards of their own. Each card holds entries that touch the
 same code:
 
@@ -3974,12 +4000,12 @@ all of them. A clock time, such as 10:02, is not a file:line. A path in a card's
 path from the repository root. Each of these entries goes in the card and leaves the list. The note on the page counts
 the finding lines, not the entries.
 
-**File N batch cards and queue** shows the number of cards that the batch files by these rules, for the entries you
-keep. An entry whose card has not landed or closed is not in that number. The sheet asks the build machine for this
+**File N batch cards and queue** (**File N docs sweep cards and queue** for a docs sweep) shows the number of cards that the filing makes by these rules, for the entries you
+keep. An entry whose card has not ended (landed, closed or finished a whole-feature review) is not in that number. The sheet asks the build machine for this
 number one time for each set of entries you keep. A new read of the list asks again only when it changes that set, and
-the sheet does not ask while a filing is on its way. Until the number comes, the button reads **File batch cards and queue**. Each card gets the title with
+the sheet does not ask while a filing is on its way. Until the number comes, the button reads **File batch cards and queue** (or **File docs sweep cards and queue**). Each card gets the title with
 "(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
-entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
+entry whose card has not ended waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 
 When the filing gets no answer, the cards can still be filed. This is also true when the Board says that the build

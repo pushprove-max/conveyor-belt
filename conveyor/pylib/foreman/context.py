@@ -32,6 +32,10 @@ from .live import live
 FIT = "did not fit in this start (Claude Code cuts a start over 10,000 characters)"
 
 
+def _fit(terminal):
+    return "did not fit in this start" if terminal else FIT
+
+
 def filed_note():
     """The test of a plugin-problem note that names its issue, as hooks/units-fetch.sh's pluginbugs count reads it
     (foreman/filed-note.ere, a POSIX ERE): its one class [[:space:]] is Python's \\s."""
@@ -104,6 +108,28 @@ def state_old(path):
             if x[2:12] not in ds:
                 ds.append(x[2:12])
     return f"# Note: {k} open item(s) are older than 7 days: {b', '.join(ds).decode()}\n" if k else ""
+
+
+def pitfalls_due(path):
+    """Whether the saved state at path lacks an open pitfalls item from the last 7 days (procedures.md, Findings that
+    repeat): True when none is there or every open pitfalls item's date is older than 7 days (ET, as state_old() reads
+    item dates; an item 7 days old is not older than 7 days)."""
+    try:
+        cut = datetime.datetime.fromtimestamp(int(time.time()), zoneinfo.ZoneInfo("America/New_York")).date() - datetime.timedelta(days=7)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        cut = datetime.datetime.fromtimestamp(int(time.time()), datetime.UTC).date() - datetime.timedelta(days=7)
+    cut_b = cut.strftime("%Y-%m-%d").encode()
+    try:
+        with open(path, "rb") as f:
+            rows = run.records_of(f.read())
+    except OSError:
+        rows = []
+    for x in rows:
+        if re.fullmatch(rb"- .* - DONE[ \t]*", x, re.DOTALL):
+            continue
+        if re.match(rb"- [0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[ \t]+pitfalls:", x) and x[2:12] >= cut_b:
+            return False
+    return True
 
 
 def state():
@@ -231,6 +257,9 @@ def context_head(terminal=False):
         "-<n> ends a wait); not for a batch, which the idle wake (\"Conveyor is idle\") awaits.\n"
         f"# Your saved state is {state}: keep it current, its open lines under {run.CAP} bytes; begin the line of a finished "
         "item with \"- DONE\" to archive it at the next stop.\n")
+    if not terminal and pitfalls_due(s):
+        out += (f"# Pitfalls: your saved state has no pitfalls item or one older than 7 days: {procedure} "
+                "\"Findings that repeat\" and follow it.\n")
     if terminal:
         out += "# Use read for evidence. Use root D for notes and only the file name for edit.\n"
     # An empty state.md still runs archive: only archive reports a late write kept beside it.
@@ -241,7 +270,7 @@ def context_head(terminal=False):
     return out
 
 
-def context_notes(room):
+def context_notes(room, terminal=False):
     """In the plugin's own repository (plugin_home), each noted plugin problem that names no issue (no "filed as
     #<n>"), so an older one is not lost, with the line that marks it filed: in the form, its own text (between its card
     and its evidence) with the note's card and evidence fields after it, unless the text already ends with them; said,
@@ -263,7 +292,7 @@ def context_notes(room):
             "entry is marked filed.")
 
     def more(k):
-        return (f"# {k} more such notes {FIT}: Read {f} now. For each note in it with no \"filed as #<n>\", the line to "
+        return (f"# {k} more such notes {_fit(terminal)}: Read {f} now. For each note in it with no \"filed as #<n>\", the line to "
                 "say is \"Plugin problem (for the conveyor-belt repo): <its text>, card <its card>, evidence <its "
                 "evidence>, filed as #<n>\", with the note's text, card and evidence word for word (no card and evidence "
                 "a second time when its text already ends with them).\n")
@@ -413,10 +442,9 @@ def context(checks=None):
 
     def room_of(m):
         room = run.CTX_LIMIT - nb(f"{head}\n{m}{stl}\n{rdl}\n\n")
-        return room, room - nb(context_notes(0)) - 1 - lcut
+        return room, room - nb(context_notes(0, terminal)) - 1 - lcut
 
-    fit = "did not fit in this start" if terminal else FIT
-    mrd = (f"\n# {fd}/start-rest.md (auto's rules and the standing kinds of routine yes) {fit}: Read it now, before "
+    mrd = (f"\n# {fd}/start-rest.md (auto's rules and the standing kinds of routine yes) {_fit(terminal)}: Read it now, before "
            "you act.\n\n")
     room, cap = room_of(mid)
     if (cap < 0 or tier(cap + nb(mid) - nb(mrd)) < tier(cap)) and _rest(mid):
@@ -428,7 +456,7 @@ def context(checks=None):
     if terminal:
         print(lv, flush=True)
     mid += lv
-    notes = run.sub(context_notes(room - res - nb(lv + "\n") - 1))
+    notes = run.sub(context_notes(room - res - nb(lv + "\n") - 1, terminal))
     if notes:
         head += "\n" + notes
     if nb(f"{head}\n{mid}\n{st}\n") > run.CTX_LIMIT - own:

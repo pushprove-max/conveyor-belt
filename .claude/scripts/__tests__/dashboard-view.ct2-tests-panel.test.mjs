@@ -5,7 +5,7 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, cases, P, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, cases, P, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -118,8 +118,9 @@ test('Commit patterns: a second scan closed in the same view stays closed after 
   assert.equal(dr().open, false, 'the second scan, closed in the same view, opened again after a switch to File Explorer and back');
 });
 
-// Commit patterns with the store xs: the newest scan gives p1 and c1. The scan starts 25 hours before it ends, so
-// its start and end are on two days in every time zone: the counts are of the start, when the engine reads them.
+// Commit patterns with the store xs: the newest scan gives p1 and c1. The scan starts 24 hours, 1 minute and 40 seconds
+// (86,500,000 ms) before it ends, so its start and end are on two days in every time zone: the counts are of the start,
+// when the engine reads them.
 const closedScan = (xs) => {
   const d = snap(), pat = (id) => ({ id, tier: 'LINT', severity: 'P2', summary: `${id} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });
   d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 90000000).toISOString(), end: new Date(T0 - 3500000).toISOString(),
@@ -148,9 +149,9 @@ test('Commit patterns: a closed pattern is not in its tier, the Closed patterns 
   assert.equal(fold.querySelectorAll('input, button').length, 0, `${input}: a closed pattern's row has a checkbox or a button`);
 });
 
-// Bugs it catches: after a refresh put the proposed p1 in the store as landed and c1 as closed, the button still
-// filed p1's card checked before (File 1 selected card) though its checkbox was gone, and the drawer said the scan
-// found no pattern that comes back though it found two.
+// Bugs it catches: after a refresh put the proposed p1 in the store as landed and c1 as closed, openOf() still kept
+// landed p1 in its tier with its card checked (File 1 selected card) instead of hiding it, and once hidden the drawer
+// said the scan found no pattern that comes back though it found two.
 test('Commit patterns: a refresh that lands a pattern drops its checked card from File selected cards', async () => {
   const w = closedScan([{ id: 'p1', status: 'proposed' }, { id: 'c1', status: 'proposed' }]), d = snap();
   const pt = (n) => ({ id: n, tier: 'LINT', severity: 'P2', summary: `${n} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });
@@ -190,4 +191,243 @@ test('Commit patterns: the Earlier patterns fold lists a proposed pattern that t
   assert.equal(fold.querySelector('summary').textContent, 'Earlier patterns (1)', input);
   const row = fold.querySelector('[data-item="earlier:legacy-x"]');
   assert.match(row ? row.textContent : '', /legacy-x comes back.*Last given by a scan of .+\. The newest scan does not give it\./, `${input}: legacy-x's row`);
+});
+
+// Snapshot with active tracked files, a deleted historical file (tracked false, removed false) and an Optimize-removed
+// file (removed true), plus edits, a judge verdict and an Optimize filing on the deleted file.
+function splitSnap() {
+  const DELETED = 'conveyor/tests/deleted-old.test.sh', OPT_GONE = 'conveyor/tests/opt-merged.test.sh';
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const d = snap({ acts: [
+    TA.rec({ id: TA.ID1, action: 'judge', file: DELETED, state: 'done', start: at(5), end: at(4), verdict: 'speed up', text: 'Slow setup.\nVERDICT: speed up' }),
+    TA.rec({ id: TA.ID2, action: 'run', file: MERGE, state: 'done', start: at(2), end: at(1), result: 'ok', cpu: 12 }),
+  ] });
+  const t = d.panels.tests.data;
+  t.tests.files.forEach((f) => { f.tracked = true; f.removed = false; });
+  t.tests.files.push(
+    { file: DELETED, tracked: false, removed: false, cpu: 15, median: 7, change: 1.14, timedRuns: 5, runsOnRecord: 5,
+      runs: [{ cpu: 15, sec: 45, time: at(6), issue: 401, url: `${P}/401`, whole: false }],
+      lastRun: { sec: 45, cpu: 15, clockPerCpu: 3, time: at(6) }, failedSteps: 1, flaky: 2, slower: true,
+      failures: [{ time: at(6), issue: 401, url: `${P}/401`, verdict: 'flaky', cases: ['oldcase'] }],
+      optimize: [{ issue: 402, url: `${P}/402`, state: 'closed', time: at(7) }],
+      mutation: { state: 'done', at: at(8), sha: 'abc1234', killed: 3, of: 4, survived: [{ source: 'lib/old.sh', line: 12, kind: 'branch', before: 'if a', after: 'if b' }] } },
+    { file: OPT_GONE, tracked: false, removed: true, cpu: 8, median: 8, change: 0, timedRuns: 4, runsOnRecord: 4,
+      runs: [{ cpu: 8, sec: 9, time: at(9), issue: 403, url: `${P}/403`, whole: false }],
+      lastRun: { sec: 9, cpu: 8, clockPerCpu: 1.1, time: at(9) }, failedSteps: 0, flaky: 1, slower: true,
+      optimize: [{ issue: 404, url: `${P}/404`, state: 'landed', fix: 'merged', landed: at(8), time: at(9), into: [MERGE] }] },
+  );
+  // Snapshot totals include untracked non-removed rows (as tests.py builds them), so Explorer must count active files.
+  t.tests.totals = { files: 4, slower: 2, steps: { count: 39, waitSec: 120, runSec: 3600 } };
+  t.tests.edits = [
+    { file: DELETED, card: 'c-del-1', issue: 401, time: at(6), removedAsserts: 1, changedExpected: 0, skipsAdded: 0, timeoutsRaised: 0, casesDeleted: 0 },
+    { file: MERGE, card: 'c-act-1', issue: 451, time: at(3), removedAsserts: 0, changedExpected: 1, skipsAdded: 0, timeoutsRaised: 0, casesDeleted: 0 },
+  ];
+  t.flaky.push({ case: `${DELETED}: oldcase`, count: 2, issue: 499, files: [DELETED], off: true });
+  return { d, DELETED, OPT_GONE };
+}
+
+// Bug it catches: deleted historical files (tracked false, removed false) appeared in the active File Explorer table,
+// summary figures, filter counts, bulk selection, Tests destination badge, and ?fixfails= address actions, or
+// Timed files counted active clock-time-only files (timedRuns 0) instead of CPU-timed active files.
+test('File Explorer & Tests badge: exclude deleted historical files from active table, counts, selection, badge and fixfails', () => {
+  const { d, DELETED, OPT_GONE } = splitSnap();
+  const w = v2({ query: `?tab=tests&view=explorer&fixfails=${encodeURIComponent(DELETED)}` }); deliver(w, d);
+  const rows = Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
+  assert.equal(rows.includes(DELETED), false, 'deleted historical file must not appear in Explorer rows');
+  assert.equal(rows.includes(OPT_GONE), false, 'Optimize-removed file must not appear in Explorer rows');
+  assert.equal(rows.length, 3, 'Explorer shows only the 3 active tracked files');
+  assert.equal(tp(w).querySelector('[data-figure="files"] .rules-big').textContent, '3', 'Timed files counts active files only');
+  assert.equal(tp(w).querySelector('[data-figure="slower"] .rules-big').textContent, '1', 'Files slower than usual counts active files only');
+  assert.equal(tp(w).querySelector('[data-figure="waits"] .rules-big').textContent, '1', 'Files that wait counts active files only');
+  assert.equal(tp(w).querySelector('[data-filter="all"]').textContent, 'All 3', 'All filter counts active files only');
+  assert.equal(tp(w).querySelector('[data-filter="flaky"]').textContent, 'Flaky 1', 'Flaky filter counts active files only');
+  assert.equal(w.document.querySelector('#nav-tests .nav-badge').textContent, '1', 'Tests badge counts only active tracked flaky/slower files');
+  assert.equal(w.document.querySelector('#sub-explorer .sub-count').textContent, '3', 'File Explorer view figure counts active tracked files');
+  // ?fixfails= for a deleted historical file must not open an active issue preview, and names the visible view label.
+  assert.equal(tp(w).querySelector('.tests-preview'), null, 'fixfails on a deleted historical file must not open a preview');
+  assert.match(said(w), /no longer tracked on main.*Edits, Removed & Actions/, 'fixfails on a deleted historical file directs user to Edits, Removed & Actions');
+  // Selecting all in Explorer selects only the 3 active files.
+  tp(w).querySelector('[data-act="select-all"]').click();
+  assert.equal(tp(w).querySelector('.tests-selbar-count').textContent, '3 selected', 'select-all selects only active files');
+  // An active file with clock time only (timedRuns 0) appears in Explorer without incrementing Timed files.
+  const at = new Date(T0 - 3600000).toISOString();
+  d.panels.tests.data.tests.files.push({
+    file: 'conveyor/tests/wall-only.test.sh', tracked: true, removed: false, cpu: null, median: null, change: null,
+    timedRuns: 0, runsOnRecord: 1, runs: [{ sec: 4, cpu: null, time: at, whole: false }],
+    lastRun: { sec: 4, cpu: null, clockPerCpu: null, time: at }, failedSteps: 0, flaky: 0, slower: false,
+  });
+  next(w, d);
+  assert.equal(tp(w).querySelectorAll('.tests-row').length, 4, 'wall-only active file appears in Explorer rows');
+  assert.equal(tp(w).querySelector('[data-figure="files"] .rules-big').textContent, '3', 'Timed files excludes active files with timedRuns 0 (clock time only)');
+});
+
+// Bug it catches: deleted historical files were either mixed into Removed by Optimize or dropped from History, or
+// exposed selection checkboxes and active-file mutation buttons when inspected.
+test('History view: shows deleted historical files read-only separate from Removed by Optimize, preserves edits and Recent actions', () => {
+  const { d, DELETED, OPT_GONE } = splitSnap();
+  const w = v2({ query: '?tab=tests&view=history' }); deliver(w, d);
+  // Removed by Optimize preserves Optimize-removed files only.
+  const removedFiles = Array.from(tp(w).querySelectorAll('.tests-removed .tests-gone'), (el) => el.dataset.file);
+  assert.deepEqual(removedFiles, [OPT_GONE], 'Removed by Optimize keeps only Optimize-removed files');
+  // Test edits by cards preserves edits of deleted historical files.
+  const editFiles = Array.from(tp(w).querySelectorAll('.tests-edits .tests-edit'), (el) => el.dataset.file);
+  assert.equal(editFiles.includes(DELETED), true, 'Test edits by cards keeps edits of deleted historical files');
+  // Deleted from main shows tracked === false non-removed files with no checkboxes.
+  const hist = tp(w).querySelector('.tests-historical');
+  assert.ok(hist, 'History shows Deleted from main section');
+  const histRows = Array.from(hist.querySelectorAll('.tests-historical-row'), (r) => r.dataset.file);
+  assert.deepEqual(histRows, [DELETED], 'Deleted from main lists only untracked non-removed files');
+  assert.equal(hist.querySelectorAll('input[type="checkbox"]').length, 0, 'Deleted from main has no selection checkboxes');
+  // Opening the historical row renders read-only runs, edits, judge report and mutation data with no mutation controls.
+  hist.querySelector('[data-act="open"]').click();
+  const detail = hist.querySelector('.tests-historical-open');
+  assert.ok(detail, 'clicking a deleted historical file opens its read-only detail');
+  assert.match(detail.textContent, /Deleted from main: read-only history/, 'read-only notice is shown');
+  const forbidden = ['judge', 'optimize', 'fix-failures', 'run', 'more', 'debug-case', 'flaky-back', 'optimize-verdict', 'stop'];
+  forbidden.forEach((act) => assert.equal(detail.querySelector(`[data-act="${act}"]`), null, `read-only detail must not render ${act}`));
+  // Timeline tab shows its run and test edit.
+  detail.querySelector('[data-act="tab-timeline"]').click();
+  const tl = hist.querySelector('.tests-historical-open [data-pane="timeline"]');
+  assert.equal(tl.hidden, false, 'Timeline tab opens on historical row');
+  assert.ok(tl.querySelector('[data-kind="runs"]'), 'historical Timeline shows past runs');
+  assert.ok(tl.querySelector('[data-kind="edits"]'), 'historical Timeline shows past test edits');
+  // Judge tab shows the past verdict and Copy, without Optimize with this verdict.
+  hist.querySelector('.tests-historical-open [data-act="tab-judge"]').click();
+  const jp = hist.querySelector('.tests-historical-open [data-pane="judge"]');
+  assert.match(jp.textContent, /Verdict:.*speed up/, 'historical Judge tab shows past verdict');
+  assert.ok(jp.querySelector('[data-act="copy"]'), 'historical Judge tab keeps read-only Copy');
+  assert.equal(jp.querySelector('[data-act="optimize-verdict"]'), null, 'historical Judge tab omits Optimize with this verdict');
+  // Recent actions keeps the Optimize filing for the deleted file and renders its name as plain text, not an Explorer goto button.
+  const rec = tp(w).querySelector('.tests-results');
+  const gotoFiles = Array.from(rec.querySelectorAll('[data-act="goto"]'), (b) => b.textContent);
+  assert.equal(gotoFiles.includes(MERGE), true, 'active file in Recent actions keeps goto button');
+  assert.equal(gotoFiles.includes(DELETED), false, 'deleted historical file in Recent actions has no Explorer goto button');
+  assert.ok(rec.querySelector(`[data-item="optimize|402|${DELETED}"]`), 'Recent actions keeps Optimize filing of deleted historical file');
+});
+
+// Bug it catches: if a selected file becomes tracked false on a live refresh while the Bulk Optimize modal is open,
+// clicking File N issues still filed an Optimize issue for that deleted file.
+test('Bulk Optimize: File N issues drops a file that became untracked after the preview opened', async () => {
+  const { d } = splitSnap();
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  const posted = [];
+  w.replies = { control: (body) => { posted.push(body); return reply('ok'); } };
+  rowOf(w, MERGE).querySelector('[data-act="select"]').click();
+  rowOf(w, TA.X).querySelector('[data-act="select"]').click();
+  tp(w).querySelector('[data-act="bulk-optimize"]').click();
+  // Live refresh marks X as deleted outside Optimize (tracked false) while MERGE remains active.
+  d.panels.tests.data.tests.files.find((f) => f.file === TA.X).tracked = false;
+  next(w, d); await settle();
+  const modal = w.document.querySelector('.tests-optimize-modal');
+  assert.ok(modal && !modal.hidden, 'Bulk Optimize modal stays open while MERGE is still selected');
+  modal.querySelector('[data-act="bulk-file"]').click();
+  await settle();
+  assert.equal(posted.length, 0, 'nothing is filed when a previewed file became untracked');
+  assert.match(modal.textContent, /no longer an active tracked test file.*x\.test\.mjs/, 'modal explains which untracked file was removed');
+  assert.equal(modal.querySelector(`[data-file="${TA.X}"]`), null, 'untracked file is removed from the preview');
+});
+
+// Track marks() computations per file via slowOnPurpose (read only in marks(); non-enumerable so JSON checks skip it).
+function trackMarks(d) {
+  const files = d.panels.tests.data.tests.files, reads = new Map(), purpose = new Map();
+  files.forEach((f) => {
+    reads.set(f.file, 0); purpose.set(f.file, '');
+    Object.defineProperty(f, 'slowOnPurpose', {
+      configurable: true, enumerable: false,
+      get() { reads.set(f.file, reads.get(f.file) + 1); return purpose.get(f.file); },
+    });
+  });
+  return { files, reads, purpose, reset: () => files.forEach((f) => reads.set(f.file, 0)) };
+}
+
+// Bug it catches: a single Tests table draw recomputed marks() repeatedly per file across countsOf(), shownOf(),
+// Status sorting, fileChips(), notesOf() and opened row details, or kept stale cached marks across draws.
+test('File Explorer: caches marks() to one computation per test entry per draw and clears on next draw', () => {
+  const d = snap(), { files, reads, purpose, reset } = trackMarks(d);
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  // Initial draw computes marks() at most once per file despite countsOf, shownOf, sort and fileChips lookups.
+  files.forEach((f) => assert.equal(reads.get(f.file), 1, `initial draw computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  // Opening a row and sorting by Status call marks()/look() in several places; each draw still computes once per file.
+  reset();
+  rowOf(w, MERGE).querySelector('[data-act="open"]').click();
+  files.forEach((f) => assert.equal(reads.get(f.file), 1, `opened-row draw computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  reset();
+  tp(w).querySelector('[data-act="sort-status"]').click();
+  files.forEach((f) => assert.equal(reads.get(f.file), 1, `status-sort draw computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  // Changing a file's mark inputs and delivering a new draw clears the cache and reflects the updated mark.
+  reset();
+  purpose.set(MERGE, 'intentional long integration check');
+  files.find((f) => f.file === MERGE).slower = false;
+  next(w, d);
+  files.forEach((f) => assert.equal(reads.get(f.file), 1, `refresh draw computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  assert.match(rowOf(w, MERGE).querySelector('.tests-status').textContent, /Slow on purpose/, 'refresh after cache clear shows updated Slow on purpose mark');
+});
+
+// Bug it catches: Explorer search input triggered a full synchronous table redraw on every keystroke instead of
+// coalescing rapid typing, or failed to flush cleanly on clear, Enter submit or snapshot refresh while keeping focus and caret.
+test('File Explorer: debounces rapid search redraws while preserving focus, caret, and flushing on clear, Enter and refresh', () => {
+  const d = snap(), { reads, reset } = trackMarks(d);
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  const s = tp(w).querySelector('[data-act="search"]');
+  const visible = () => Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
+  const draws = () => reads.get(MERGE);
+
+  // Focus search box and type rapidly: input value updates immediately without synchronous table redraws.
+  reset();
+  s.focus();
+  for (const text of ['m', 'me', 'mer', 'merge']) {
+    s.value = text;
+    s.setSelectionRange(text.length, text.length);
+    s.dispatchEvent(new w.Event('input'));
+    advance(w, 40);
+  }
+  assert.equal(s.value, 'merge', 'input value reflects rapid keystrokes immediately');
+  assert.equal(draws(), 0, 'rapid typing coalesces and does not redraw before debounce elapses');
+  assert.equal(visible().length, 3, 'table has not redrawn before debounce window elapses');
+
+  // Move caret inside the value before debounce fires to verify caret and focus survive the coalesced redraw.
+  s.setSelectionRange(2, 2);
+  advance(w, 120);
+  assert.equal(draws(), 1, 'rapid keystrokes coalesce into a single table redraw');
+  assert.deepEqual(visible(), [MERGE], 'debounced redraw filters table to matching rows');
+  assert.equal(w.document.activeElement, s, 'debounced redraw preserves focus on search input');
+  assert.equal(s.selectionStart, 2, 'debounced redraw preserves caret start position');
+  assert.equal(s.selectionEnd, 2, 'debounced redraw preserves caret end position');
+
+  // Clearing the search input flushes immediately without waiting for debounce.
+  reset();
+  s.value = '';
+  s.setSelectionRange(0, 0);
+  s.dispatchEvent(new w.Event('input'));
+  assert.equal(draws(), 1, 'clearing search input flushes table redraw immediately');
+  assert.equal(visible().length, 3, 'clearing search restores all rows immediately');
+  assert.equal(w.document.activeElement, s, 'clear flush preserves focus on search input');
+
+  // Pressing Enter flushes a pending debounced search immediately and cancels the timer.
+  reset();
+  s.value = 'x.test';
+  s.setSelectionRange(6, 6);
+  s.dispatchEvent(new w.Event('input'));
+  assert.equal(draws(), 0, 'typing before Enter does not redraw synchronously');
+  s.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+  assert.equal(draws(), 1, 'Enter flushes pending search immediately');
+  assert.deepEqual(visible(), [TA.X], 'Enter flush filters to matching file');
+  assert.equal(w.document.activeElement, s, 'Enter flush preserves focus');
+  assert.equal(s.selectionStart, 6, 'Enter flush preserves caret position');
+  advance(w, 300);
+  assert.equal(draws(), 1, 'cancelled debounce timer does not redraw again after Enter flush');
+
+  // Snapshot refresh while a search edit is pending flushes the query cleanly without a duplicate timer redraw.
+  reset();
+  s.value = 'merge';
+  s.setSelectionRange(3, 3);
+  s.dispatchEvent(new w.Event('input'));
+  assert.equal(draws(), 0, 'typing before snapshot refresh does not redraw synchronously');
+  next(w, d);
+  assert.equal(draws(), 1, 'snapshot refresh flushes pending search in one draw');
+  assert.deepEqual(visible(), [MERGE], 'snapshot refresh applies pending search query');
+  assert.equal(w.document.activeElement, s, 'snapshot refresh preserves focus on search input');
+  assert.equal(s.selectionStart, 3, 'snapshot refresh preserves caret position');
+  advance(w, 300);
+  assert.equal(draws(), 1, 'cancelled debounce timer does not redraw again after snapshot refresh');
 });

@@ -34,8 +34,7 @@ t_filecpuside() {
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
-SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/packrunners.sh" # packcopy()
 
 # Main ($R) with this checkout's one-file runner as test.fileCommand, the host file <host json>, and card c7's worktree
 # with conveyor/tests/s.test.sh, an engine case file (share_casefile(): the runner's way of running the file that
@@ -43,12 +42,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # that list, as a card's test step runs it, with <path> leading PATH: its exit in RC, voidrun() of it in
 # $T/$CASE/void, and the run's logs (testlogs()) in $T/$CASE/log.
 hostrun() { # <host json> <path>
-  local p
   setup '[]'
   # The fixture's main ignores conveyor/ (its state folder): these are added with -f, as the engine's files are tracked.
-  for p in .conveyor/test-file.sh .conveyor/test-share.sh; do
-    mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied into main"
-  done
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
   tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
   mkdir -p "$R/conveyor/tests" "$XDG_CONFIG_HOME/conveyor" && printf '%s\n' "$1" > "$XDG_CONFIG_HOME/conveyor/host.json" \
     && printf "touch '%s'\n" "$T/$CASE/ran" > "$R/conveyor/tests/s.test.sh" && git -C "$R" add -f conveyor/tests/s.test.sh \
@@ -90,4 +86,46 @@ t_hostnostart() {
   # ($FXWT.test) said it twice.
   [ "$(grep -c 'could not be made' "$FXWT.test")" = 1 ] \
     || fail "the reason the file did not start is not printed once in the run's output: $(cat "$FXWT.test" 2>&1)"
+}
+
+# Bug it catches (hfa26d924ec6a): share_room() checked testTmpWaitSec only when o == 0, so with another file holding a
+# share and 7,800 MB free (< 8,192 MB needed before other shares), it ignored testTmpWaitSec 0 and kept sleeping even
+# though releasing that share could not make enough room. Also verifies it still waits when releasing the share WOULD
+# leave enough room (9,000 MB free).
+t_hostsharewait() {
+  local b=$T/$CASE/bin sd=$T/$CASE/shares hold=''
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh conveyor/lib/slots.sh conveyor/lib/portable.sh
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  mkdir -p "$b" "$sd" "$R/conveyor/tests" "$XDG_CONFIG_HOME/conveyor" \
+    && printf '%s\n' '{"testTmpMB": 4096, "testTmpWaitSec": 0}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && printf '#!/usr/bin/env bash\n# timeout: 4\ntouch %q\n' "$T/$CASE/ran" > "$R/conveyor/tests/s.test.sh" \
+    && git -C "$R" add -f conveyor/tests/s.test.sh \
+    && printf '%s\n' '#!/usr/bin/env bash' 'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\nstub 99999999 0 7987200 0%% /stub\n"' > "$b/df" \
+    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3" \
+    && mkfifo "$sd/ready" "$sd/done" || fail "fixture or fifos could not be made"
+  fx_wt :
+  ( exec 9>"$sd/r.other" && flock 9 && printf '4194304\t/stub\t/other/f\n' >&9 && echo ok > "$sd/ready" && read -r _ < "$sd/done" ) & hold=$!
+  read -r _ < "$sd/ready"
+  # 7,800 MB free < 8,192 MB needed before other shares; testTmpWaitSec 0 must fail at once with no wait logged.
+  printf 'fail\tconveyor/tests/s.test.sh\n' > "$FXWT.rerun"
+  fx_in "export PATH=\"$b:\$PATH\" CONVEYOR_TEST_SHARES=\"$sd\"; tests \"$FXWT\" test.fileCommand alone; r=\$?; echo \"\$r\" > \"$T/$CASE/rc\"; voidrun \"$FXWT\" \"\$r\" > \"$T/$CASE/void\"; cat \$(testlogs \"$FXWT\") > \"$T/$CASE/log\""
+  echo go > "$sd/done"; wait "$hold" 2>/dev/null || true
+  RC=$(cat "$T/$CASE/rc" 2>/dev/null)
+  [ "${RC:-0}" != 0 ] && [ ! -e "$T/$CASE/ran" ] && ! grep -q '^TESTRUN wait' "$T/$CASE/log" \
+    && grep -q 'a problem of the host, not of a test' "$T/$CASE/void" && ! grep -q 'it waited' "$T/$CASE/void" \
+    || fail "with 7,800 MB free (< 8,192 MB before other shares) and testTmpWaitSec 0, share_room waited on the other share: exit $RC, void=$(cat "$T/$CASE/void" 2>&1), log=$(cat "$T/$CASE/log" 2>&1)"
+  # Positive check: with 9,000 MB free (>= 8,192 MB once the other 4,096 MB share releases) and testTmpWaitSec 0,
+  # share_room still waits for the other share to release rather than failing at once.
+  rm -f "$sd/r.other" "$sd/ready" "$sd/done" && mkfifo "$sd/ready" "$sd/done" || fail "fifos 2 could not be made"
+  ( exec 9>"$sd/r.other" && flock 9 && printf '4194304\t/stub\t/other/f\n' >&9 && echo ok > "$sd/ready" && read -r _ < "$sd/done" ) & hold=$!
+  read -r _ < "$sd/ready"
+  printf '%s\n' '#!/usr/bin/env bash' \
+      "! grep -qs \$'^TESTRUN wait\\tconveyor/tests/s.test.sh\$' \"\$CONVEYOR_TEST_LOG/test-file.log\" || { [ -e '$sd/sent' ] || { : > '$sd/sent'; echo go > '$sd/done'; }; }" \
+      'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\nstub 99999999 0 9216000 0%% /stub\n"' > "$b/df" && chmod +x "$b/df"
+  printf 'fail\tconveyor/tests/s.test.sh\n' > "$FXWT.rerun"
+  fx_in "export PATH=\"$b:\$PATH\" CONVEYOR_TEST_SHARES=\"$sd\"; tests \"$FXWT\" test.fileCommand alone; r=\$?; echo \"\$r\" > \"$T/$CASE/rc\"; voidrun \"$FXWT\" \"\$r\" > \"$T/$CASE/void\""
+  [ -e "$sd/sent" ] || echo go > "$sd/done"
+  wait "$hold" 2>/dev/null || true
+  [ -e "$T/$CASE/ran" ] || fail "with 9,000 MB free (enough once the other share ends), testTmpWaitSec 0 did not wait for the other share: exit $(cat "$T/$CASE/rc" 2>/dev/null), void=$(cat "$T/$CASE/void" 2>&1)"
 }

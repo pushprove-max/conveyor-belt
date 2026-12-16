@@ -116,6 +116,72 @@ t_landturncc() {
   [ "$(turnruns)" = "lint fitted,check fitted,cc fitted," ] && [ "$(landfits c7)" = "fit ok clean," ] || fail "B's checks in the turn, or its records: $(turnruns) $(landfits c7)"
 }
 
+# Bug it catches: a product check (.checks) failing on the fitted tree in landturn() let B land, left the landing turn
+# held, or ran project checks after the failure; and on a tmain retry (cardtest() -> cardlanding()), a product-check
+# failure blocked the card instead of converting into a failed test result.
+t_landturncheck() {
+  local tail
+  # shellcheck disable=SC2016 # expanded by the check and in fx_in's shell
+  turnland 'exit 0' '[ ! -e b.txt ] || { echo "product check failed on main"; exit 1; }' '.' '' \
+    'echo "turnran $(tr "\n" , < "$STUB/ran")"
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; settle() { return 0; }
+    testrulespass() { :; }; mutsession() { printf "%s" "$7"; }; checked() { return 0; }
+    session() { echo "{}"; }; block() { echo "blocked: $4"; go=end; }
+    issue="{\"number\":7,\"title\":\"title 7\",\"body\":\"\",\"labels\":[]}" sprompt="Build the issue."
+    tmain=1 tfix="" fixed=0 voids=0 repaired="" docpass="" mk="" tbefore="" from="" lintfixed=""
+    go=end; cardlanding; echo "retry $go ready=$([ -e "$FXWT.ready" ] && echo yes || echo no)"'
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = "c7 again: a check failed on its change fitted onto main in its landing turn; nothing was landed" ] \
+    && ! grep -qx 'turn held' "$T/$CASE/run.out" || fail "B was not refused and its turn released on a failed product check: $(cat "$T/$CASE/run.out")"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = six ] && [ "$(git -C "$R" show main:b.txt)" = eight ] \
+    || fail "main was not preserved after the product check failed in the landing turn: $(git -C "$R" log --oneline)"
+  [ "$(landfits c7)" = "fit ok clean," ] || fail "B's records do not hold its fit alone with no land refused line: $(landfits c7)"
+  grep -qx 'turnran lint fitted,check fitted,' "$T/$CASE/run.out" \
+    || fail "turnchecks() did not stop at the failed product check before project checks: $(cat "$T/$CASE/run.out")"
+  [ "$(turnruns)" = "lint fitted,check fitted,check fitted," ] || fail "B's checks in the turn and tmain retry: $(turnruns)"
+  grep -qx 'retry next ready=no' "$T/$CASE/run.out" && ! grep -q '^blocked:' "$T/$CASE/run.out" \
+    || fail "tmain retry did not convert the product-check failure into a failed test result: $(cat "$T/$CASE/run.out")"
+  tail=$(st 'select(.card == "c7" and .step == "test") | .tail')
+  [ "$(st 'select(.card == "c7" and .step == "test") | "\(.result) \(.reason)"' | paste -sd,)" = "fail exit 1" ] \
+    && [[ $tail == *"a product check failed on the change of c7 on main as it is now:"* ]] \
+    && [[ $tail == *"product check failed on main"* ]] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "blocked")')" ] \
+    || fail "tmain retry did not record a failed test line with the product-check output: $(st 'select(.card == "c7")')"
+}
+
+# Bug it catches: when cardtest() returned trc=1 on a tmain=1 product-check failure before setting own, cardlanding()
+# entered cardfailed() with own unset under set -u (nounset), crashing with an unbound-variable error instead of setting
+# own='' and routing into fix handling.
+t_landturntmain() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_wt 'echo seven >> a.txt' a.txt $'one\ntwo'
+  printf '%s\n' 'echo "product check failed on tmain"; exit 1' > "$STUB/check" || fail "the stub check"
+  tune --arg k "$STUB/check" '.checks = [$k]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    set -u; unset own
+    c=c7 n=7 wt=$FXWT br="" issue="{\"number\":7,\"title\":\"title 7\",\"body\":\"\",\"labels\":[]}" sprompt="Build the issue."
+    tmain=1 tfix="" fixed=0 voids=0 repaired="" docpass="" mk="" tbefore="" from="" lintfixed="" parsecheck=""
+    echo "{\"pid\":$BASHPID,\"paths\":[\"a.txt\"],\"held\":true}" > "$FXWT.claim" && echo "{\"issue\":7,\"msg\":\"title 7 (#7)\",\"extra\":{}}" > "$FXWT.ready" || exit 3
+    settle() { return 0; }; redbrief() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }
+    carriedrec() { echo "carriedrec called" >&2; exit 7; }
+    testrulespass() { :; }; mutsession() { printf "%s" "$7"; }; checked() { return 0; }
+    session() { printf "%s %s\n" "$3" "$4" > "$STUB/fixcall"; printf "%s\n" "$2" > "$STUB/fixprompt"; echo "{}"; }
+    block() { echo "blocked: $4"; go=end; }
+    go=end; cardlanding; echo "after go=$go tmain=$tmain tfix=$tfix fixed=$fixed"'
+  [ "$RC" = 0 ] && ! grep -qi 'unbound variable' "$T/$CASE/run.out" \
+    || fail "tmain=1 retry crashed under set -u (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -qx 'after go=next tmain= tfix=1 fixed=1' "$T/$CASE/run.out" && ! grep -q '^blocked:' "$T/$CASE/run.out" \
+    || fail "tmain=1 retry did not route into fix handling: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/fixcall" 2>&1)" = "fix testFix" ] \
+    && grep -q 'a product check failed on the change of c7 on main as it is now:' "$STUB/fixprompt" \
+    && grep -q 'product check failed on tmain' "$STUB/fixprompt" \
+    || fail "fix session did not get the testFix seat and product-check failure output: $(cat "$STUB/fixcall" 2>&1)"
+  jq -e '.away == true and .fixing == true' "$FXWT.claim" > /dev/null 2>&1 \
+    && [ "$(st 'select(.card == "c7" and .step == "start" and .of == "fix") | .of' | paste -sd,)" = fix ] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "blocked")')" ] \
+    || fail "card did not give way and start its fix step: $(cat "$FXWT.claim" 2>&1); $(st 'select(.card == "c7")')"
+}
+
 # D3. Bug it catches: a change whose fit onto main gives another patch-id landed in the turn with no test run. A has
 # added B's line 7 to a.txt already, so B's change on main is only its c.txt. land() refuses it as a conflict (its
 # three-way merge does not leave the card's own change): no turn and no check in a turn. Its fit (landconflict(), as
@@ -205,6 +271,27 @@ t_landturndocsfit() {
   [ "$(turnruns)" = "tests," ] || fail "B's Test step kept the pass from before the rebuild and ran no test: $(turnruns)"
 }
 
+# Bug it catches (self-heals list): main and the card conflict in README.md and edit different paragraphs of
+# docs/cards.md (clean three-way merge). When the rebuild session resolves README.md and keeps the clean merge of
+# docs/cards.md, docsdoubt() still marked doubt because main changed docs/cards.md, rerunning tests whole.
+t_landturndocsclean() {
+  local TURNMAIN=(README.md $'top\nbottom' CARDS.md $'p1\n\np2\n\np3')
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  ACHANGE="printf '%s\n' top main bottom > README.md && printf '%s\n' p1-main '' p2 '' p3 > CARDS.md" \
+    BCHANGE="echo seven >> a.txt && printf '%s\n' top card bottom > README.md && printf '%s\n' p1 '' p2 '' p3-card > CARDS.md" \
+    turnland 'exit 0' 'exit 0' '.' '' \
+    'session() { (cd "$1" && echo seven >> a.txt && printf "%s\n" top main card bottom > README.md && printf "%s\n" p1-main "" p2 "" p3-card > CARDS.md && git add -A) && echo "{}"; }
+    checked() { :; }; rebased="" ported="" docpass=""; landconflict
+    echo "fit $go kept ${kept:-no} whole $([ -s "$FXWT.whole" ] && echo yes || echo no) docpass $([ -n "$docpass" ] && echo yes || echo no)"
+    [ -z "$docpass" ] || { [ "$docpass" != "$(cardpatch "$FXWT" ":(exclude)*.md")" ] || tested "$FXWT"; docpass=""; }
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }; locked() { :; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; stepwait() { :; }; mutstep() { return 0; }; slowtests() { :; }
+    tests() { echo tests >> "$STUB/ran"; }; tmain="" away="" apart="" back=""; go=end; cardtest; echo "test rc $rc"'
+  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = "fit next kept no whole no docpass yes test rc 0 " ] \
+    || fail "docsdoubt() marked doubt on a clean three-way merge of CARDS.md, or cardtest() failed: $(cat "$T/$CASE/run.out")"
+  [ ! -s "$STUB/ran" ] || fail "B's Test step reran tests even though the rebuild changed only the README.md conflict: $(turnruns)"
+}
+
 # Bug it catches: checks that ran on in the turn held it, and every other card's landing, for as long as they ran. With
 # the limit at 1 second and a product check that blocks (it opens a FIFO no one writes), B's check is stopped, it gives
 # the turn back and takes the path of a refusal as STALE once: land refused stale after its fit, nothing landed.
@@ -230,6 +317,65 @@ t_landturnnocap() {
   [ "$(cat "$STUB/capseen" 2>&1)" = none ] || fail "B's .nocap mark stood while its checks ran in its landing turn: $(cat "$STUB/capseen" 2>&1)"
   grep -qx 'nocap after: land' "$T/$CASE/run.out" || fail "B's .nocap mark was not put back after its checks passed: $(cat "$T/$CASE/run.out")"
   grep -qx land "$STUB/woke" || fail "restoring B's land mark after its checks freed a slot without waking the loop"
+}
+
+# Bug it catches: when main advances a second time during turnchecks(), landturn() could keep the landing turn held,
+# fail to retry the STALE refusal into a clean landing, drop a start/fit pair, leave main's checkout dirty, or rerun
+# B's tests even though the same tested patch-id still fits main.
+t_landturndouble() {
+  # shellcheck disable=SC2016 # expanded by the check stub and in fx_in's shell
+  BSTEP=cardlanding turnland 'exit 0' \
+    'if [ -e b.txt ] && [ ! -e "$STUB/c-moved" ]; then
+      : > "$STUB/c-moved"
+      echo "in-turn $(jq -r .card "$CONVEYOR_CARDS/land.turn" 2>/dev/null || echo none)" >> "$STUB/turns"
+      echo nine > "$CONVEYOR_MAIN/c.txt" && git -C "$CONVEYOR_MAIN" add c.txt && git -C "$CONVEYOR_MAIN" commit -qm "second move" || exit 1
+    fi
+    [ ! -e c.txt ] || : > "$STUB/checked-c"' \
+    untested \
+    'caphold() { echo "retry-turn $(turnon 2>/dev/null || echo free)" >> "$STUB/turns"; }
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }
+    stepwait() { :; }; mutstep() { return 0; }; slowtests() { :; }; tests() { echo "tests $([ -e "$1/b.txt" ] && echo fitted || echo old)" >> "$STUB/ran"; }
+    caught="" trc="" sec="" waitsec=0 behind="[]" ph="" vl="" docpass="" away="" apart="" queued="" tmain="" mk="" pfix="" kept=""' ''
+  [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = "c8 landed c7 landed:  " ] \
+    || fail "A did not land and then B retry the second main move to a clean landing: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/turns" 2>&1)" = $'in-turn c7\nretry-turn free' ] \
+    || fail "c7 did not hold the turn during turnchecks() and release it before retrying STALE: $(cat "$STUB/turns" 2>&1)"
+  [ -e "$STUB/checked-c" ] || fail "B's checks did not run on the second fitted tree (with c.txt) before landing"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = seven ] && [ "$(git -C "$R" show main:b.txt)" = eight ] && [ "$(git -C "$R" show main:c.txt)" = nine ] \
+    || fail "main does not hold A, the second move, and B: $(git -C "$R" log --oneline)"
+  [ -z "$(git -C "$R" status --porcelain)" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] \
+    || fail "main checkout is not clean at main after double-move landing: $(git -C "$R" status --porcelain)"
+  [ "$(landfits c7)" = "fit ok clean,land refused stale,fit ok clean," ] \
+    || fail "B's records do not hold turn fit, stale refusal, and retry fit: $(landfits c7)"
+  [ "$(st 'select(.card == "c7" and (.step == "fit" or .of == "fit")) | "\(.step) \(.of // .fitKind)"' | paste -sd,)" = 'start fit,fit clean,start fit,fit clean' ] \
+    || fail "B's fit records are not paired with start fit lines: $(st 'select(.card == "c7") | "\(.step) \(.of // .fitKind // .result)"' | paste -sd,)"
+  [ "$(st 'select(.card == "c7" and .step == "landed") | .result' | paste -sd,)" = ok ] \
+    || fail "B did not record one clean landed line: $(st 'select(.card == "c7" and .step == "landed")')"
+  [ "$(grep '^tests ' "$STUB/ran" | paste -sd,)" = 'tests old' ] \
+    && [ "$(st 'select(.card == "c7" and .step == "test") | "\(.result) \(.reused // false)"' | paste -sd,)" = 'pass false,pass true,pass true' ] \
+    || fail "B reran its tests even though the tested patch-id stayed valid: ran=$(turnruns) tests=$(st 'select(.card == "c7" and .step == "test") | "\(.result) \(.reused // false)"' | paste -sd,)"
+}
+
+# Bug it catches: when main's checkout has conflicting local edits to the card's file before apply, landone() could
+# clobber the user's staged index or worktree, write a false landed record, or leave the landing turn held.
+t_landturndirty() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  turnland 'exit 0' 'exit 0' '.' \
+    'echo owner-staged >> "$R/a.txt" && git -C "$R" add a.txt && echo owner-worktree >> "$R/a.txt" \
+      && echo keep-staged > "$R/user.txt" && git -C "$R" add user.txt || exit 3' ''
+  [ "$(sed -n '1,2p' "$T/$CASE/run.out" | tr '\n' ' ')" = "c8 landed c7 out: main checkout has changes of its own to the card's files " ] \
+    && ! grep -qx 'turn held' "$T/$CASE/run.out" \
+    || fail "B was not refused pre-apply with turn released when main checkout had local edits: $(cat "$T/$CASE/run.out")"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = six ] && [ "$(git -C "$R" show main:b.txt)" = eight ] \
+    || fail "main moved for B or lost A despite pre-apply checkout refusal: $(git -C "$R" log --oneline)"
+  [ "$(git -C "$R" show :a.txt)" = $'one\ntwo\nthree\nfour\nfive\nsix\nowner-staged' ] \
+    && [ "$(git -C "$R" show :user.txt)" = keep-staged ] \
+    || fail "the user's staged index was not preserved: a.txt=$(git -C "$R" show :a.txt) user.txt=$(git -C "$R" show :user.txt 2>&1)"
+  [ "$(cat "$R/a.txt")" = $'one\ntwo\nthree\nfour\nfive\nsix\nowner-staged\nowner-worktree' ] \
+    && [ "$(cat "$R/user.txt")" = keep-staged ] \
+    || fail "the user's worktree was not preserved: a.txt=$(cat "$R/a.txt") user.txt=$(cat "$R/user.txt" 2>&1)"
+  [ -z "$(st 'select(.card == "c7" and .step == "landed")')" ] && [ "$(landfits c7)" = "fit ok clean," ] \
+    || fail "B wrote a landed or refused record despite pre-apply checkout refusal: landed=$(st 'select(.card == "c7" and .step == "landed")') fits=$(landfits c7)"
 }
 
 # Bug it catches: releasewait() (lib/push.sh) noted no wait, as landwait() notes its turn, so the land step's start

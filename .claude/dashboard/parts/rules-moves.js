@@ -94,7 +94,7 @@
     lanes: (a) => (a[0] === 'lend' ? `a lane with nothing of its kinds queued ${a[1] === 'on' ? 'lends itself to any card' : 'stays free for them'}` : 'lanes changed'),
     guard: (a) => (a[0] === 'off' ? 'pause at: off' : `pause at ${a[0]}%`),
     'guard-5h': (a) => (a[0] === 'off' ? '5-hour guard off' : `5-hour guard at ${a[0]}%`),
-    atonce: (a) => `parallel suite: ${a[0]} test file${a[0] === '1' ? '' : 's'} at once`,
+    atonce: (a) => `test files at once: ${a[0]}`,
     'suite-mode': (a) => `release suite ${a[0] === 'parallel' ? 'in parallel' : 'one by one'}`,
     'fix-session': (a) => (a[0] === 'fresh' ? 'fixes start a new session' : 'fixes resume the build session'),
     'build-prompt': (a) => (a[0] === 'lean' ? 'builds start lean' : 'builds start with all card rules'),
@@ -134,13 +134,16 @@
     const a = list(args);
     return own(WORDS, action) ? WORDS[action](a, action) : action;
   }
+  // Issues that another save held or queued again after Order first, in words: shared by keptWhat() (Last change here)
+  // and orderBack() (the Undo line, parts/rules-produce.js).
+  const keptPhrase = (ns) => `${ns.map((n) => `#${n}`).join(', ')} ${ns.length === 1 ? 'was' : 'were'} held or queued again after Order first`;
   // The words of an Undo of Order first for Last change here once the host answered (run(), panels/rules.js): what,
   // those worked out before the answer; steps, the Undo's steps as sent to run(); kept, the issues the host did not
   // hold again (orderBack(), parts/rules-produce.js): each was held or queued again since, in another tab, and the
   // answer does not say which, so the words name both. An Undo that is one hold-back names only the issues held again.
   function keptWhat(what, steps, kept) {
     if (!kept.length) return what;
-    const stayed = `${kept.map((n) => `#${n}`).join(', ')} ${kept.length === 1 ? 'was' : 'were'} held or queued again after Order first`;
+    const stayed = keptPhrase(kept);
     if (steps.length !== 1 || steps[0][0] !== 'hold-back') return `${what}; ${stayed}`;
     const [t, ...ns] = list(steps[0][1]), back = ns.filter((n) => !kept.includes(n));
     return back.length ? `${words('hold-back', [t, ...back])}; ${stayed}` : `held no issue again: ${stayed}`;
@@ -171,10 +174,12 @@
     'build-prompt': (r, action, a) => { r.buildPrompt = a[0]; return [r, action]; },
     'suite-machine': (r, action, a) => {
       const was = r.suiteMachine && typeof r.suiteMachine === 'object' ? r.suiteMachine : {};
+      // Suite-machine defaults from control-defaults.json via the snapshot (S.d.suiteDefaults).
+      const sd = S.d && S.d.suiteDefaults && typeof S.d.suiteDefaults === 'object' ? S.d.suiteDefaults : {};
       // An Undo of a devbox change sends the set-up time it had (--setup-at): the row drawn before the answer keeps it.
       const at = (k) => (a.includes(k) ? a[a.indexOf(k) + 1] : undefined);
-      r.suiteMachine = a[0] === 'ssh' ? { kind: 'ssh', target: a[1], dir: a[3] || '~/conveyor-suite' }
-        : a[0] === 'devbox' ? { kind: 'devbox', size: a[2] || '4x8', tag: was.kind === 'devbox' ? was.tag : undefined, idleStop: '15m', box: at('--box'), setupAt: at('--setup-at') } : { kind: 'local' };
+      r.suiteMachine = a[0] === 'ssh' ? { kind: 'ssh', target: a[1], dir: at('--dir') || sd.dir }
+        : a[0] === 'devbox' ? { kind: 'devbox', size: at('--size') || sd.size, tag: was.kind === 'devbox' ? was.tag : undefined, idleStop: sd.idleStop, box: at('--box'), setupAt: at('--setup-at') } : { kind: 'local' };
       return [r, 'suite'];
     },
     judge: (r, action, a) => {
@@ -310,14 +315,18 @@
     box.append(...choices);
     return box;
   }
-  // The Judge row's "May decline as a rare case": one switch a level, pressed for each level of the record c's judgeRare,
-  // and "no level" said when it has none. A click sends the levels whole (control judge rare), or none when it leaves no level.
+  // The Judge row's "May decline as a rare case": the valid levels in order, those the record c holds, and the
+  // `control judge` argument list (`rare <levels>` or `rare none`). Shared with panels/rules.js's Undo.
+  const RARE_LEVELS = ['P0', 'P1', 'P2', 'P3'];
+  const rareLevels = (c) => RARE_LEVELS.filter((p) => list(c.judgeRare).includes(p));
+  const rareArgs = (levels) => ['rare'].concat(levels.length ? levels : ['none']);
+  // One switch a level, pressed for each level of the record c's judgeRare, and "no level" said when it has none.
+  // A click sends the levels whole (control judge rare), or none when it leaves no level.
   function judgeRare(c) {
-    const h = S.ctx.h, LV = ['P0', 'P1', 'P2', 'P3'], rare = LV.filter((p) => list(c.judgeRare).includes(p));
-    const to = (levels) => ['rare'].concat(levels.length ? levels : ['none']), box = h('span', 'rules-list');
+    const h = S.ctx.h, rare = rareLevels(c), box = h('span', 'rules-list');
     box.append(h('span', 'board-from', rare.length ? 'may decline as a rare case at' : 'may decline as a rare case at no level'),
-      seg('May decline as a rare case', ...LV.map((p) => choice(p, `judge-rare-${p}`, `May decline a ${p} finding as a rare case: ${rare.includes(p) ? 'on' : 'off'}`,
-        rare.includes(p), () => send('judge', to(LV.filter((x) => (x === p) !== rare.includes(x))), null, ['judge', to(rare)])))));
+      seg('May decline as a rare case', ...RARE_LEVELS.map((p) => choice(p, `judge-rare-${p}`, `May decline a ${p} finding as a rare case: ${rare.includes(p) ? 'on' : 'off'}`,
+        rare.includes(p), () => send('judge', rareArgs(RARE_LEVELS.filter((x) => (x === p) !== rare.includes(x))), null, ['judge', rareArgs(rare)])))));
     return box;
   }
   // The values a field offers to pick from (its list), or null when there is none to offer. Its id is <id>-<n>, new at
@@ -361,6 +370,11 @@
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
     releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'),
   };
+  // Rows whose record keys exist only once set (control-defaults.json has none, so ROWKEYS leaves them out for
+  // data-keys): Lanes, the three review rows (REVIEW_ROWS) and Build prompt. Shared by rules-presets.js and rules-setup.js.
+  const REVIEW_ROWS = ['reviewsmax', 'reviewsmin', 'minorstop'];
+  const ROWKEYS_EXTRA = Object.assign({ lanes: ['lanes', 'laneLend'], 'build-prompt': ['buildPrompt'] },
+    Object.fromEntries(REVIEW_ROWS.map((k) => [k, R(k)])));
   // The search words of a row (by its rule) that its name, help and choices do not say: row() puts them on the row it
   // draws, as its data-find, and Search rules reads them (index(), rules-rows.js).
   const ROWFIND = {
@@ -501,7 +515,7 @@
     wOn.disabled = wOff.disabled = !swKnown;
     const swLine = !swKnown ? S.ctx.h('span', 'board-from', 'needs a newer Conveyor')
       : swOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and File docs sweep card on the Self-heals tab still files one');
-    el.append(row('docsweeps', sw, 'the loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area',
+    el.append(row('docsweeps', sw, 'the loop files docs sweep cards for each area of the Docs list with an open entry and no open sweep card, at most one sweep a day for each area',
       seg(sw, wOn, wOff), swLine));
     const size = num(r.batchsize), sizeKnown = size !== null, upTo = batchSize(r);
     const sizes = BATCH_SIZES.concat(sizeKnown && !BATCH_SIZES.includes(size) ? [size] : []).sort((a, b) => a - b);
@@ -638,8 +652,8 @@
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS, healsOf, healsChoices, seatMenus, seatEfforts } = shared);
     // The change's words name each row by its one name (ROWCOPY, panels/rules.js).
     ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
-    return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptWhat, guessed, tabLine, post, send, undoSkips,
-      undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
+    return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,
+      undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, row, wouldSkip, skipWords, fieldLabel, areaWould,
       held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
   });
 })();

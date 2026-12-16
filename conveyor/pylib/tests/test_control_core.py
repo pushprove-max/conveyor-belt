@@ -446,9 +446,7 @@ class Parity(Base):
         got = []
         for x in p.stdout.splitlines():
             line, rc, out, ctl, holds = x.split("\t")
-            # Ordinary actions must leave waivers empty. Check the new bytes separately from the original jq hashes.
-            record = json.loads(ctl)
-            got.append((line, rc, sha(rc, json.loads(out), record, json.loads(holds))))
+            got.append((line, rc, sha(rc, json.loads(out), json.loads(ctl), json.loads(holds))))
         return got
 
     def test_each_core_action_is_byte_for_byte_the_jq(self):

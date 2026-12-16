@@ -87,6 +87,9 @@
       },
       "conveyor/tests/controlplainsec.test.sh": {
         "noCache": true
+      },
+      "conveyor/tests/healsengine25.test.sh": {
+        "noCache": true
       }
     },
     "cardFiles": 5,

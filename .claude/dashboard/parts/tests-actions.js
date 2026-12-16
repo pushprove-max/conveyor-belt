@@ -12,6 +12,7 @@
     anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control;
   // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
   const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
+  const UNTRACKED_WHY = 'It is no longer tracked on main.';
 
   // A model seat as three measures: CLI, Model and Effort (In force, a running action's line).
   const seatFacts = (cli, model, effort) => [['CLI', cli], ['Model', model], ['Effort', effort]].map(([k, x]) => S.ctx.text.measure(k, x));
@@ -165,18 +166,18 @@
     }));
   }
   function selBar(files) {
-    const h = S.ctx.h, el = h('section', 'tests-selbar'), n = files.filter((f) => S.sel.has(f.file)).length;
+    const h = S.ctx.h, el = h('section', 'tests-selbar'), picked = files.filter((f) => S.sel.has(f.file)), n = picked.length;
     el.setAttribute('aria-label', 'Selected test files');
     const status = h('div', 'tests-selbar-status');
     status.setAttribute('aria-live', 'polite');
     status.append(h('p', 'board-label tests-selbar-count', `${n} selected`));
     const btns = h('div', 'tests-act-row');
     // With no Tests model (or every file a runner, for Optimize) a click says why in the bar: each file left out.
-    const judge = actBtn('Judge', 'bulk-judge', `Judge the ${n} selected files`, () => startMany('judge', files));
+    const judge = actBtn('Judge', 'bulk-judge', `Judge the ${n} selected files`, () => startMany('judge', picked));
     if (!tmodel()) judge.title = NO_SEAT;
     // With the Rules tab's Skip GitHub issues for: Tests page actions On (noIssue()), it starts a card for each, with no GitHub issue, in place of the preview.
     const opt = actBtn('Optimize', 'bulk-optimize', `Optimize: ${noIssue() ? 'start a card with no GitHub issue' : 'preview an issue'} for each of the ${n} selected files`, () => {
-      const { files: fs, left } = chosen(files, 'optimize');
+      const { files: fs, left } = chosen(picked, 'optimize');
       S.answers = null;  // the preview names the files left out
       if (!fs.length) { S.answers = { what: 'Optimize', lines: [], left, note: 'No file to act on.' }; draw(); return; }
       if (fs.length > FILES_MAX) { S.answers = { what: 'Optimize', lines: [], left, note: `At most ${FILES_MAX} files at a time: ${fs.length} are selected. Select fewer.` }; draw(); return; }
@@ -185,11 +186,11 @@
       S.ask = { kind: 'many', repo: S.d.repo, items, left };
       S.keep = { act: 'many-title', file: fs[0].file }; draw();
     });
-    if (!chosen(files, 'optimize').files.length) opt.title = RUNNER_WHY;
+    if (!chosen(picked, 'optimize').files.length) opt.title = RUNNER_WHY;
     const mut = actBtn('Mutation check', 'bulk-mutate', `Mutation check of the ${n} selected files: at the front of the idle queue. ${MUT_WHY}`,
-      () => mutAsk(files.filter((f) => S.sel.has(f.file)), true));
+      () => mutAsk(picked, true));
     mut.title = MUT_WHY;
-    btns.append(judge, opt, actBtn('Run', 'bulk-run', `Run the ${n} selected files now`, () => startMany('run', files)), mut,
+    btns.append(judge, opt, actBtn('Run', 'bulk-run', `Run the ${n} selected files now`, () => startMany('run', picked)), mut,
       actBtn('Clear', 'bulk-clear', 'Clear the selection', () => {
         S.sel.clear(); S.answers = null; if (asking('many')) S.ask = null; draw(); say('Selection cleared.');
       }));
@@ -251,12 +252,46 @@
     modal.setAttribute('aria-busy', String(busy));
     modal.querySelectorAll('button, input, textarea').forEach((x) => { x.disabled = busy || (x.dataset.act === 'bulk-file' && !n); });
   }
+  // Remove items that became ineligible since the preview opened, redraw the preview in place, and report why.
+  function dropFromPreview(a, el, dropped, itemWhy, lead) {
+    a.items = a.items.filter((it) => !dropped.includes(it));
+    a.left = a.left.concat(dropped.map((it) => ({ file: it.file, why: itemWhy })));
+    const why = `${lead}: ${dropped.map((it) => it.file).join(', ')}. Nothing was filed.`;
+    const again = manyPreview();
+    el.replaceWith(again);
+    S.ctx.focusInto(again.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]'));
+    S.answers = { what: 'Optimize', lines: [], left: [], note: why, runner: true };
+    draw();
+    say(`${why} ${fileNext(a.items.length)}`);
+  }
+  // Validate the preview items against the newest snapshot and file them, or drop ineligible rows without filing.
+  function submitManyPreview(a, el) {
+    // A file that is no longer an active tracked test file, or that the newest snapshot marks a runner (wholeOnly),
+    // since the preview opened is taken out, and nothing is filed: the preview is drawn again, and the bar says why.
+    const allNow = list(tests() && tests().files);
+    const activeNow = new Set(allNow.filter(window.CT_SHELL.activeTestFile).map((f) => f.file));
+    const inactive = a.items.filter((it) => !activeNow.has(it.file));
+    if (inactive.length) {
+      dropFromPreview(a, el, inactive, UNTRACKED_WHY, 'Left out, as it is no longer an active tracked test file');
+      return;
+    }
+    const now = allNow.filter(window.DASH_TESTS_RULES.runner).map((f) => f.file);
+    const runners = a.items.filter((it) => now.includes(it.file));
+    if (runners.length) {
+      dropFromPreview(a, el, runners, RUNNER_WHY, 'Left out, as the newest figures run it only with the whole suite');
+      return;
+    }
+    const bad = a.items.find((it) => !it.title.trim() || /[\r\n]/.test(it.title.trim()) || !it.body.trim());
+    // The bar shows why, by the button clicked; the preview already names the files left out.
+    if (bad) { const why = `Type a title of one line and a text for the issue about ${bad.file} first.`; S.answers = { what: 'Optimize', lines: [], left: [], note: why, about: bad.file }; draw(); say(why); return; }
+    bulk('Optimize', 'test-issue', a.items.flatMap((it) => [it.file, it.title.trim(), it.body.trim()]), a.items.map((it) => it.file), a.left, () => { S.ask = null; });
+  }
   // Optimize's preview for the files selected: one issue a file, its title and body editable; "File N issues" sends
   // them all in one test-issue, and Cancel files nothing.
   function manyPreview() {
     const h = S.ctx.h, a = S.ask, el = h('div', 'tests-preview tests-selbar-preview'), n = a.items.length;
     el.dataset.armed = '';
-    el.append(h('p', 'board-head', `Preview of ${n} ${n === 1 ? 'issue' : 'issues'}, one a file. Edit them, then file them.`));
+    el.append(h('p', 'board-head', n ? `Preview of ${n} ${n === 1 ? 'issue' : 'issues'}, one a file. Edit them, then file them.` : 'No issue is left in the preview.'));
     a.items.forEach((it) => {
       const item = h('div', 'tests-preview');
       item.dataset.file = it.file;
@@ -277,25 +312,7 @@
       el.append(item);
     });
     a.left.forEach((l) => el.append(h('p', 'tests-why', `Left out: ${l.file}: ${l.why}`)));
-    const file = button(`File ${n} ${n === 1 ? 'issue' : 'issues'}`, 'btn-primary', 'bulk-file', `File ${n} ${n === 1 ? 'issue' : 'issues'}`, () => {
-      // A file that the newest snapshot marks a runner (wholeOnly) since the preview opened is taken out, as Optimize
-      // leaves one out at the open (chosen()), and nothing is filed: the preview is drawn again, and the bar says why.
-      const now = list(tests() && tests().files).filter(window.DASH_TESTS_RULES.runner).map((f) => f.file);
-      const runners = a.items.filter((it) => now.includes(it.file));
-      if (runners.length) {
-        a.items = a.items.filter((it) => !runners.includes(it));
-        a.left = a.left.concat(runners.map((it) => ({ file: it.file, why: RUNNER_WHY })));
-        const why = `Left out, as the newest figures run it only with the whole suite: ${runners.map((it) => it.file).join(', ')}. Nothing was filed.`;
-        const again = manyPreview();
-        el.replaceWith(again);
-        S.ctx.focusInto(again.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]'));
-        S.answers = { what: 'Optimize', lines: [], left: [], note: why, runner: true }; draw(); say(`${why} ${fileNext(a.items.length)}`); return;
-      }
-      const bad = a.items.find((it) => !it.title.trim() || /[\r\n]/.test(it.title.trim()) || !it.body.trim());
-      // The bar shows why, by the button clicked; the preview already names the files left out.
-      if (bad) { const why = `Type a title of one line and a text for the issue about ${bad.file} first.`; S.answers = { what: 'Optimize', lines: [], left: [], note: why, about: bad.file }; draw(); say(why); return; }
-      bulk('Optimize', 'test-issue', a.items.flatMap((it) => [it.file, it.title.trim(), it.body.trim()]), a.items.map((it) => it.file), a.left, () => { S.ask = null; });
-    });
+    const file = button(`File ${n} ${n === 1 ? 'issue' : 'issues'}`, 'btn-primary', 'bulk-file', `File ${n} ${n === 1 ? 'issue' : 'issues'}`, () => submitManyPreview(a, el));
     file.disabled = !n;  // each issue removed: nothing to file
     el.append(file, button('Cancel', 'btn-quiet', 'bulk-cancel', 'Cancel: file nothing', () => { S.ask = null; draw(); say('Cancelled. Nothing was filed.'); }));
     return el;
@@ -620,21 +637,18 @@
     const h = S.ctx.h, box2 = h('div', 'tests-rule'), name = x.name;
     box2.dataset.rule = name;
     box2.append(h('p', 'board-label', `Rule: ${name}`));
-    // The measure saved, before a snapshot names it too, as its field shows it (setting()).
-    const measure = shown(`rule:measure:${name}`);
-    // The engine skips a rule of the measure budget (testrules.sh), which the pack file may still hold.
-    if (measure === 'budget') { box2.append(h('p', 'board-from', 'Ignored: no test file has a CPU budget, so this rule files no issue. Remove it, or set another measure, with conveyor.sh testrules on the build machine.')); return box2; }
+    // What the saved measure means (before a snapshot names it too, as its field shows it): parts/tests-runs.js.
+    const rule = window.DASH_TESTS_RULES.autoRuleFields(shown(`rule:measure:${name}`));
+    if (rule.ignored) { box2.append(h('p', 'board-from', rule.note)); return box2; }
     const fld =(k, words, help, o) => box2.append(row(`rule-${k}`, words, help, null, ...setting(`rule:${k}:${name}`, Object.assign({ act: `rule-${k}`, label: `${words} of rule ${name}`,
       send: (v) => rulesCmd(['set', name, k, v]), said: (v) => `rule ${name}: ${k} now ${v}` }, o))));
     fld('on', 'On', 'On: this rule files issues. Off: it files none.', { choices: ONOFF, check: () => null });
     fld('measure', 'Measure', 'What the rule measures in the test runs of each file.', { choices: MEASURES, check: () => null });
-    // A count rule (flaky, failed) matches at its limit and does not use runs in a row (testrulesmatches()).
-    const count = measure === 'flaky' || measure === 'failed';
-    fld('limit', 'Limit (times, or a count)', count ? 'A file matches when its count in those days is 1 or more and is this limit or more.' : 'A file matches when its measure is over this limit.', { type: 'number', check: checkBy(LIMIT, 'The limit is a number of 0 or more, as 1 or 1.5.') });
-    fld('runs', 'Runs in a row', count ? 'This rule does not use this setting.' : 'A file matches only when its last runs, this many, are all over the limit.', { type: 'number', check: checkBy(WHOLE1, 'Runs in a row is a whole number of 1 or more.') });
+    fld('limit', 'Limit (times, or a count)', rule.limitHelp, { type: 'number', check: checkBy(LIMIT, 'The limit is a number of 0 or more, as 1 or 1.5.') });
+    fld('runs', 'Runs in a row', rule.runsHelp, { type: 'number', check: checkBy(WHOLE1, 'Runs in a row is a whole number of 1 or more.') });
     fld('minRuns', 'Least runs on record', 'The rule does not look at a file with fewer runs on record.', { type: 'number', check: checkBy(WHOLE0, 'Least runs on record is a whole number of 0 or more.') });
-    if (count) fld('days', 'Days', 'The rule counts the test steps of this many past days.', { type: 'number', check: checkBy(WHOLE1, 'Days is a whole number of 1 or more.') });
-    if (measure === 'clock') fld('minClock', 'Least clock s of a run', 'A file matches only when each of those runs took at least this many clock seconds.', { type: 'number', check: checkBy(LIMIT, 'Least clock s is a number of 0 or more.') });
+    if (rule.count) fld('days', 'Days', 'The rule counts the test steps of this many past days.', { type: 'number', check: checkBy(WHOLE1, 'Days is a whole number of 1 or more.') });
+    if (rule.minClock) fld('minClock', 'Least clock s of a run', 'A file matches only when each of those runs took at least this many clock seconds.', { type: 'number', check: checkBy(LIMIT, 'Least clock s is a number of 0 or more.') });
     return box2;
   }
   // What auto-file did (autofile), from the rules' record r.
@@ -664,21 +678,27 @@
   // no filter or file for is refused, named in the line.
   function fromAddress() {
     const p = S.ctx.param, filter = p('filter'), file = p('fixfails'), repo = p('repo');
-    if ((filter === null && file === null) || S.d.repo === null || !tests() || (repo !== null && repo !== S.d.repo)) return;
+    if ((filter === null && file === null) || S.d.repo === null || !tests() || (repo !== null && repo !== S.d.repo)) return null;
     S.ctx.params({ filter: null, fixfails: null });
+    let note = null;
     if (filter !== null) {
       if (filter === 'all' || MARKS.some(([k]) => k === filter)) S.filter = filter;
-      else say(`Not shown: the address asks for the filter "${filter}", which the Tests page does not have.`);
+      else note = `Not shown: the address asks for the filter "${filter}", which the Tests page does not have.`;
     }
-    if (file === null) return;
-    const f = list(tests().files).find((x) => obj(x) && x.file === file && x.removed !== true);
-    if (!f) { say(`Not opened: the Tests page has no test file ${file}.`); return; }
+    if (file === null) return note;
+    const found = list(tests().files).find((x) => obj(x) && x.file === file);
+    if (found && window.CT_SHELL.historicalTestFile(found)) {
+      return `Not opened for Fix failures: ${file} is no longer tracked on main. Inspect its history under Edits, Removed & Actions.`;
+    }
+    const f = found && window.CT_SHELL.activeTestFile(found) ? found : null;
+    if (!f) return `Not opened: the Tests page has no test file ${file}.`;
     reveal(file);
-    if (!fixable(f).length) say(`No Fix failures for ${file}: no failure of it counts that a card's change did not cause.`);
+    if (!fixable(f).length) return `No Fix failures for ${file}: no failure of it counts that a card's change did not cause.`;
     // With Skip GitHub issues for: Tests page actions On (noIssue()), askIssue() starts a card at once: an address never does that,
     // so the row opens and its own Fix failures button is the one press that starts it.
-    else if (noIssue()) say(`Opened: ${file}. Press Fix failures on its row to start a card with no GitHub issue.`);
-    else askIssue(draftFix, f, { act: 'issue-title', file, scroll: true });
+    if (noIssue()) return `Opened: ${file}. Press Fix failures on its row to start a card with no GitHub issue.`;
+    askIssue(draftFix, f, { act: 'issue-title', file, scroll: true });
+    return note;
   }
   // The switch, saved as the other settings are: it shows as saved until a snapshot names it.
   function sendRule(key, args, v, said) {

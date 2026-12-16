@@ -35,7 +35,7 @@ from ..views import Num, enc, integer, jqfloat, nonumber
 
 __all__ = ["JqError", "add", "alt", "capture", "cut", "day", "each", "enc", "endswith", "floor", "fromdate",
            "fromdate_or", "g", "group_by", "gsub", "isnum", "jadd", "jcmp", "jdiv", "jin", "jlen", "jmax", "jmin",
-           "jround", "jtype", "key", "local", "ltrimstr", "max_by", "min_by", "num", "opt", "r4", "rx", "sort_by",
+           "jround", "jtype", "key", "local", "localmidnight", "ltrimstr", "max_by", "min_by", "num", "opt", "r4", "rx", "sort_by",
            "startswith", "sub", "test", "todate", "tonumber", "tostring", "truth", "unique", "unique_by", "walk"]
 
 key = functools.cmp_to_key(jcmp)
@@ -92,6 +92,11 @@ def local(t, fmt):
 def day(v):
     """The snapshot's day: fromdate | strflocaltime("%Y-%m-%d")."""
     return local(fromdate(v), "%Y-%m-%d")
+
+
+def localmidnight(d):
+    """Epoch seconds of local midnight (00:00:00) on the date d."""
+    return int(time.mktime((d.year, d.month, d.day, 0, 0, 0, 0, 0, -1)))
 
 
 def fromdate_or(v, d=None):

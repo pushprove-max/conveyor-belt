@@ -300,7 +300,7 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
   assert.deepEqual(w.planPosts, [
     { url: `api/plans/${ID}/draft`, body: { repo: 'sample', rev: 3 } },
     { url: `api/plans/${ID}/update-issue`, body: { repo: 'sample', rev: 4 } },
-    { url: `api/plans/${ID}/preflight`, body: { repo: 'sample' } },
+    { url: `api/plans/${ID}/preflight`, body: { repo: 'sample', rev: 4 } },
     { url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 4 } },
   ]);
 });

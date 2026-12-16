@@ -182,7 +182,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.equal(w.planPosts.length, 0);
   fresh(1);
   const base = 'api/plans/' + PLAN.id;
-  assert.deepEqual(await click('Run Optional Review'), { url: base + '/review', body: { repo: 'sample', seats: [reviewer] } });
+  assert.deepEqual(await click('Run Optional Review'), { url: base + '/review', body: { repo: 'sample', rev: PLAN.planRev, seats: [reviewer] } });
   // A fast review can finish before the first list refresh and leave the start banner over its results.
   assert.equal($(w, '.plan-review-drawer[open] .finding')?.dataset.finding, 'F1');
   assert.doesNotMatch($(w, '#plan-bar').textContent, /review round 1 started/);

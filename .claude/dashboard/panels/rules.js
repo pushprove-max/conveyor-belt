@@ -95,16 +95,19 @@
   ];
   // The name and what it does of each rule the Rules tab and the Presets editor both show in full, by its row's data-rule: the one source of both.
   const ROWCOPY = { 'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from your allowed lists. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'A card gets at most this many reviews: a choice, or any whole number from 1 to 50 in Custom. Default 3.'], reviewsmin: ['Least reviews per card', 'A card with findings gets at least this many reviews: until then, minor findings do not end the reviews, and the card fixes them and is reviewed again. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On: once the card has had Least reviews per card, a review that finds only P2 or P3 problems ends the reviews. The card lands, and each finding becomes a follow-up card. Off: the card fixes them in the same card and is reviewed again, up to the most reviews.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."],
-    batchsize: ['Batch card size', 'The most entries one batch card of the Self-heals list holds.'],
+    batchsize: ['Batch card size', 'The most entries one batch card or docs sweep card holds.'],
     // What each batch rule does says the Batch card size in force, n (batchSize).
     harmbatch: ['Auto-file harm batches', (n) => `The loop files a harm batch card of up to ${n} parked harm entries for each area of the Self-heals list with no open harm batch card.`],
     healbatch: ['Auto-file self-heals batches', (n) => `The loop files a Self-heals batch card of up to ${n} self-heals entries for each area of the Self-heals list with no open Self-heals batch card.`],
-    'fix-session': ['Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt."] };
+    'fix-session': ['Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt."],
+    cap: ['Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count'],
+    push: ['Auto-push landed cards', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Batch pushes after combined tests is On'],
+    split: ['Split large issues', 'the Judge reads a large issue before its build and says whether to build it as 2 or 3 follow-ups'] };
   // Batch card size in force, of the record's rules r: rules.batchsize, a whole number from 1 to 20, else 10, as
   // healsbatchmax() (lib/heals.sh) reads it.
   const batchSize = (r) => { const n = r && typeof r === 'object' ? r.batchsize : null; return Number.isInteger(n) && n >= 1 && n <= 20 ? n : 10; };
   // The fixed choices of Batch card size, on the Rules tab and in the Presets editor, and the words of each.
-  const BATCH_SIZES = [1, 3, 5, 10], batchEntries = (n) => `${n} ${n === 1 ? 'entry' : 'entries'}`;
+  const BATCH_SIZES = [1, 3, 5, 10], batchEntries = (n) => plural(n, 'entry', 'entries');
   // The seven groups of the Rules panel, the setup's steps (rules-setup.js) and the Presets editor (rules-presets.js), in
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
@@ -255,7 +258,7 @@
     }
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];
     if (action === 'judge' && a[0] === 'always') return ['judge', ['always'].concat(list(c.judgeAlways).filter((k) => typeof k === 'string'))];
-    if (action === 'judge' && a[0] === 'rare') { const lv = ['P0', 'P1', 'P2', 'P3'].filter((p) => list(c.judgeRare).includes(p)); return ['judge', ['rare'].concat(lv.length ? lv : ['none'])]; }
+    if (action === 'judge' && a[0] === 'rare') return ['judge', rareArgs(rareLevels(c))];
     if (action === 'model' || action === 'reviewer' || action === 'judge') {
       const s = c[action] && typeof c[action] === 'object' ? c[action] : null;
       if (!s) return [action, ['default']];
@@ -335,7 +338,7 @@
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
   // built from the pins shown: while a change from the Board to the same project is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
   function run(steps, what, done, undo, to, again, told) {
-    const notes = [], kept = [], asked = steps;  // an Undo of Order first: which issues its holds left queued (orderBack), the line when all are done
+    const notes = [], kept = [], asked = steps;  // an Undo of Order first: which issues its holds skipped because another save held or queued them again (orderBack), the line when all are done
     if (!(steps = orderBack(steps, notes, kept))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     const repo = to || S.d.repo;
     if (S.out.has(repo) || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
@@ -654,7 +657,7 @@
     title.id = 'onboard-title'; title.tabIndex = -1;
     note.setAttribute('aria-live', 'polite');
     const foot = h('div', 'onboard-foot');
-    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows the value of the preset or project picked on Step 0. With none, or for a rule that it does not set, a rule shows its value now when no rule is set yet, else its default. Build prompt always shows its value now. Press the default to keep the default.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
+    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows the value of the preset or project picked on Step 0. With none, or for a rule that it does not set, a rule shows its value now when no rule is set yet (Build prompt shows its value now even when rules are set), else its default. Press the default to keep the default.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => onbBack()),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
     dlg.append(title, onbStudio(h('div', 'onboard-body'), note, foot));  // the rail on the left, the step on the right (rules-setup.js)
@@ -798,7 +801,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, guarded,
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, guarded, rareLevels, rareArgs,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,

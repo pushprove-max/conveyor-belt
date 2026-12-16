@@ -65,13 +65,19 @@ install() { # <commit> [<repository>]
         || { [ -e "$d" ] || exit 2; [ ! -e "$p" ] || { chmod -R u+w "$p" && rm -rf "$p"; } || exit 2; exit 3; }
     ) 9>>"$m.lock" 2>/dev/null; rc=$?
     # A new commit installed is an engine update: on the machine's yes to the lean settings, each lean key Conveyor
-    # never wrote is written (leansettings(), lib/lean.sh, loaded here from this file's folder: about 40 commands load
-    # this file and only an install needs it); a failed write there leaves the install as it is. Its lines go to
+    # never wrote is written (leansettings(), lib/lean.sh, run from the newly installed commit in a subshell when
+    # present so an upgrade applies that commit's lean settings on the first install, falling back to this file's
+    # folder for older commits without lib/lean.sh); a failed write there leaves the install as it is. Its lines go to
     # stderr, which take() shows when the install worked, as it drops the install's stdout. Auto-update for Conveyor's
     # marketplace is then written the same way, when never set (autoupdate(), lib/lean.sh).
     case $rc in
       0) echo "conveyor: $c is installed in $d, read-only"
-        { declare -F leansettings >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { leansettings >&2; autoupdate --quiet >&2; } || :; return 0 ;;
+        if [ -f "$d/conveyor/lib/lean.sh" ]; then
+          ( [ ! -f "$d/conveyor/lib/portable.sh" ] || . "$d/conveyor/lib/portable.sh"
+            . "$d/conveyor/lib/lean.sh" && { leansettings >&2; ! declare -F autoupdate >/dev/null || autoupdate --quiet >&2; } ) || :
+        else
+          { declare -F leansettings >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { leansettings >&2; autoupdate --quiet >&2; } || :
+        fi; return 0 ;;
       2) echo "conveyor: commit $c was checked out and verified in a $d.part.* folder, and could not be made read-only and moved to $d" >&2; return 1 ;;
       3) ;;
       *) echo "conveyor: commit $c could not be fetched from $src, checked out and verified" >&2; return 1 ;;

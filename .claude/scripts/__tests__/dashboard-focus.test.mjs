@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { ESLint } from 'eslint';
-import { cases, read, VIEW } from './dashboard-view.helpers.mjs';
+import { cases, read, recordFocus, VIEW } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const ROOT = path.join(VIEW, '..', '..');
@@ -36,9 +36,7 @@ test('the "N more" button of a list of names moves the focus to the first name i
   const links = ['a', 'b', 'c', 'd', 'e'].map((x) => { const a = w.document.createElement('a'); a.href = `#${x}`; a.textContent = x; return a; });
   const list = app.findingText.names(links, null, null, 'here');
   w.document.body.append(list);
-  const calls = [], own = w.HTMLElement.prototype.focus;
-  w.HTMLElement.prototype.focus = function (...a) { calls.push([this, JSON.stringify(a)]); return own.apply(this, a); };
-  try { list.querySelector('.fact-more').click(); } finally { w.HTMLElement.prototype.focus = own; }
+  const calls = recordFocus(w, () => list.querySelector('.fact-more').click());
   assert.equal(w.document.activeElement, links[3], 'the focus is on the first name the button opened');
   assert.deepEqual(calls.map(([el, a]) => [el.textContent, a]), [['d', '[]']], 'focused with no preventScroll');
 });

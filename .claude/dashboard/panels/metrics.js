@@ -17,8 +17,8 @@
   const pct = (v) => (num(v) ? `${Math.round(v * 1000) / 10}%` : NONE);
   // A rate (cards per running hour) with two decimals; shared with parts/metrics-rates.js through its kit.
   const rate = (v) => (num(v) ? v.toFixed(2) : NONE);
-  // A model and its effort as one label: '<model> · <effort>', or the model alone.
-  const modelSaid = (ctx, x) => `${ctx.modelName(x.model)}${x.effort ? ` · ${x.effort}` : ''}`;
+  // Recent cards and reviewer model labels (parts/metrics-rates.js, window.DASH_METRICS_RULES).
+  const { modelSaid, builderSaid, leadSaid, runsOf } = window.DASH_METRICS_RULES;
   const tokens = (v) => (!num(v) ? NONE : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(v));
   const open = new Set();  // the cards whose detail is open: a redraw keeps them open
   let picked = null;       // the Conveyor whose tab is open, by repo
@@ -39,9 +39,6 @@
     const other = all.filter(([k]) => k === 'other').concat(named.slice(cut)).reduce((a, [, n]) => a + n, 0);
     return other ? [...named.slice(0, cut), ['other', other]] : named;
   }
-  // A card's builder: the model (and effort) of its last build step in its timeline; null with none.
-  const builderOf = (m) => (Array.isArray(m.timeline) ? m.timeline : []).filter((st) => st && st.step === 'build' && typeof st.model === 'string' && st.model)
-    .map((st) => ({ model: st.model, effort: typeof st.effort === 'string' ? st.effort : null })).pop() || null;
   // The colour of a state word's chip, as the Board's facts draw a state: landed or passed ok, failed or blocked bad;
   // any other state the colour other.
   const stateTone = (word, other) => (/^(landed|ok|passed)$/.test(word) ? 'ok' : /^(fail|failed|blocked|error)$/.test(word) ? 'bad' : other);
@@ -356,7 +353,7 @@
           td.colSpan = COLS.length; tr.dataset.key = 'none'; tr.append(td); body.append(tr);
         }
         list.forEach((x) => {
-          const tr = h('tr'), name = h('th', null, modelSaid(ctx, x));
+          const tr = h('tr'), name = h('th', null, modelSaid(ctx.modelName, x));
           tr.dataset.key = `reviewer:${x.key}`;
           const kinds = Object.entries(x.byKind && typeof x.byKind === 'object' ? x.byKind : {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
           const cell = (v, i, cls) => { const c = h('td', [cls, v === NONE ? 'unknown' : null].filter(Boolean).join(' ') || null); c.append(v); c.dataset.label = COLS[i]; return c; };
@@ -479,9 +476,6 @@
           return t;
         })();
         const body = tbl.tBodies[0];
-        // A row's Builder (modelSaid, or "—" with no build step) and Lead / Run ("—" with neither).
-        const builderSaid = (b) => (b ? modelSaid(ctx, b) : NONE);
-        const leadSaid = (m) => { const s = `${sec(m.leadSec)} (${sec(m.runSec)} run)`; return s === `${NONE} (${NONE} run)` ? NONE : s; };
         // A row's figures as measures under their labels and its counts as count tiles.
         const figures = (m) => [dimM('Lead', sec(m.leadSec)), dimM('Cycle', sec(m.cycleSec)), dimM('Queued', sec(m.queueSec)), dimM('Waiting for room', sec(m.slotSec)),
           dimM('Building', sec(m.buildSec)), dimM('In review', sec(m.reviewSec)), dimM('Fixing', sec(m.fixSec)), dimM('In tests', sec(m.testSec)), dimM('Landing', sec(m.landSec)),
@@ -494,8 +488,8 @@
           dimN(m.rebuilds, 'rebuilds'), dimN(m.retries, 'retries'), dimM('Depth', int(m.depth)), dimN(m.followups, 'follow-ups')];
         // A step line's dollars, with how they were priced, or why it is not priced.
         const stepCost = (st) => (num(st.usd) ? `${ctx.money(st.usd, Boolean(st.estimate))}${st.override === true ? ' (priced from your override)' : ''}${st.estimate ? ` (an estimate: ${st.estimate})` : ''}` : `not priced: ${st.unpriced || 'no reason given'}`);
-        // A step line's session's own account: a reading it did not give is "—"; a review has no API seconds,
-        // refusals, cache hits or models of its own to give, so those are left out for it.
+        // A step line's session's own account: a reading it did not give is "—"; for a review, Metrics leaves out API
+        // seconds, refusals, cache hits (even though REVIEWREAD records cacheHit) and models.
         const stepStats = (st) => {
           if (!st.stats || typeof st.stats !== 'object') return [];
           const ss = st.stats, isReview = st.step === 'review', parts = [];
@@ -517,16 +511,16 @@
           sum.append(ctx.tag(c.repo), ctx.issueLink(c), h('span', 'title', c.title || 'untitled'));
           const cell = (i, ...v) => { const td = h('td'); td.dataset.label = COLS[i]; td.append(...v); if (td.textContent === NONE) td.classList.add('unknown'); return td; };
           const cells = [cell(1, ctx.chip(c.state || 'unknown', c.state === 'blocked' ? 'warn' : 'quiet')),
-            cell(2, builderSaid(builderOf(m))), cell(3, money(m.usd, m.estimate === true)),
-            cell(4, leadSaid(m)), cell(5, `${int(m.reviews)} / ${int(m.fixes)}`)];
+            cell(2, builderSaid(m, ctx.modelName, NONE)), cell(3, money(m.usd, m.estimate === true)),
+            cell(4, leadSaid(m, sec, NONE)), cell(5, `${int(m.reviews)} / ${int(m.fixes)}`)];
           const meta = h('p', 'row-meta');
           meta.append(...figures(m), ...waitAndBreak(m));
           // A restarted card's figures above are those of every run of its issue; its own are "this run".
-          if (num(m.runs) && m.runs > 1 && m.thisRun) {
-            const t = m.thisRun;
-            meta.append(N(m.runs, 'runs'), dimM('In all', sec(m.runSec)), facts(lead('this run'), dimM('Cost', money(t.usd, t.estimate === true)), dimM('Run', sec(t.runSec)),
-              dimM('Building', sec(t.buildSec)), dimM('In review', sec(t.reviewSec)), dimM('Fixing', sec(t.fixSec)), dimM('In tests', sec(t.testSec)), dimM('Tokens', tokens(t.tokens)),
-              dimN(t.reviews, 'reviews'), dimN(t.fixes, 'fixes'), dimN(t.testRuns, 'test runs')));
+          const rr = runsOf(m, { sec, money, tokens });
+          if (rr) {
+            meta.append(N(rr.runs, 'runs'), dimM('In all', rr.inAll), facts(lead('this run'), dimM('Cost', rr.cost), dimM('Run', rr.run),
+              dimM('Building', rr.build), dimM('In review', rr.review), dimM('Fixing', rr.fix), dimM('In tests', rr.test), dimM('Tokens', rr.tokens),
+              dimN(rr.reviews, 'reviews'), dimN(rr.fixes, 'fixes'), dimN(rr.testRuns, 'test runs')));
           }
           if (m.blockClass) meta.append(ctx.chip(`blocked: ${m.blockClass}`, 'warn'));
           if (num(m.unpriced) && m.unpriced > 0) meta.append(ctx.chip(`${m.unpriced} ${m.unpriced === 1 ? 'step' : 'steps'} not priced`, 'warn'));

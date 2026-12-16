@@ -22,3 +22,9 @@ jqlinger() { # <text> <condition>
   m="\$* == *$(printf %q "$1")*"
   eval "jq() { if [[ $m ]]; then command jq \"\$@\"; local r=\$?; exec >&-; wait_until $(printf %q "$2"); return \$r; fi; command jq \"\$@\"; }"
 }
+# sbsetup <control rules...>: a fresh main with no issue, the rules set, and card c0-1 landed. The batch cards are
+# cards with no GitHub issue (followupissues off), so they are read from the Tests page's record.
+sbsetup() {
+  setup '[]'; landed 1 >> "$ST/cards.jsonl"
+  loop control rules followupissues=off "$@" >/dev/null || fail "control rules did not take followupissues=off $*"
+}

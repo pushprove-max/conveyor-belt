@@ -129,16 +129,30 @@ linesoff() { # <worktree> <rows> <tree>
 }
 # <rows> less those of the test files <files> (one a line) names.
 rowsless() { O=$2 awk -F'\t' 'BEGIN { n = split(ENVIRON["O"], x, "\n"); for (i = 1; i <= n; i++) o[x[i]] = 1 } !($1 in o)' <<<"$1"; } # <rows> <files>
+# Trim each line's leading and trailing horizontal blanks (trailing alone for Python, whose indentation is syntax),
+# for lineshunks() when linesmove() compares two blobs.
+linestrim() { # <path>
+  case $1 in
+    *.py) LC_ALL=C awk '{ sub(/[ \t]+$/, ""); print }' ;;
+    *) LC_ALL=C awk '{ sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print }' ;;
+  esac
+}
 # ranlines.jq's $d (lineshit(); pylib.testsel's hunks, rerunsince(), linesmove()) of the `<source>\t<blob>` lines on
 # stdin: for each once, a line `K\t<source>\t<blob>`, then the hunks of the staged source (given <to tree>, the source
 # in that tree) against that blob, or `!` when the blob cannot be read or, given <tree>, is not the source in <tree>.
+# Given <to tree> (linesmove()), each side passes through linestrim() so indenting adjacent uncovered and covered lines
+# makes no hunk across them, while any other edit or reorder still makes a hunk that moved_lines() expands whole.
 lineshunks() { # <worktree> [<tree>] [<to tree>]
   local p b d=''
   while IFS=$'\t' read -r p b; do
     d+="K"$'\t'"$p"$'\t'"$b"$'\n'
     if [ -n "${2:-}" ] && [ "$(git -C "$1" rev-parse -q --verify "$2:$p" 2>/dev/null)" != "$b" ]; then d+='!'$'\n'
     elif git -C "$1" cat-file -e "$b" 2>/dev/null; then
-      d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null) <(git -C "$1" show "${3:-}:$p" 2>/dev/null) | grep '^@@ ' || :)$'\n'
+      if [ -n "${3:-}" ]; then
+        d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null | linestrim "$p") <(git -C "$1" show "$3:$p" 2>/dev/null | linestrim "$p") | grep '^@@ ' || :)$'\n'
+      else
+        d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null) <(git -C "$1" show ":$p" 2>/dev/null) | grep '^@@ ' || :)$'\n'
+      fi
     else d+='!'$'\n'; fi
   done < <(LC_ALL=C sort -u)
   printf '%s' "$d"

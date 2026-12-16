@@ -133,6 +133,34 @@ t_renew() {
   endsession; gone || fail "a waiter still runs after the session's process ended"
 }
 
+# Bug caught (E1): pitfalls_due() read the saved pitfalls date as midnight UTC and fired at >= 7 days, sending two
+# empty Pitfalls wakes (on day 6 at 00:00Z = 19:00 ET, and on day 7) before the item was older than 7 days in ET.
+t_pitfalls() {
+  export TZ=UTC
+  CONVEYOR_NOW=1797292800 fixture pitfalls
+  local ts rc
+  printf '%s\n' '- 2026-12-08 pitfalls: run conveyor.sh pitfalls again (foreman.sh procedures, Findings that repeat)' > "$FD/state.md"
+  rm -f "$FD/pitfalls.at"
+  # 2026-12-15T00:00:00Z (2026-12-14 19:00 ET, 6 days old) and 2026-12-15T05:00:00Z (2026-12-15 00:00 ET, 7 days old):
+  # neither is older than 7 days in ET, so pitfalls_due() must pass through to Renew (RENEW=0) without a Pitfalls wake.
+  for ts in 1797292800 1797310800; do
+    echo '{"session_id":"s1","stop_hook_active":false}' \
+      | CONVEYOR_NOW=$ts CONVEYOR_FOREMAN_RENEW=0 CONVEYOR_FOREMAN_WATCHERS=$W \
+        bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/early.$ts.err"
+    rc=$?
+    [ "$rc" = 2 ] && grep -q '^Renew: ' "$T/early.$ts.err" && ! grep -q '^Pitfalls: ' "$T/early.$ts.err" \
+      || fail "pitfalls woke early at $ts (exit $rc): $(cat "$T/early.$ts.err")"
+  done
+  # 2026-12-16T05:00:00Z (2026-12-16 00:00 ET, 8 days old): older than 7 days in ET, so the stop must emit Pitfalls.
+  echo '{"session_id":"s1","stop_hook_active":false}' \
+    | CONVEYOR_NOW=1797397200 CONVEYOR_FOREMAN_RENEW=82800 CONVEYOR_FOREMAN_WATCHERS=$W \
+      bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/due.err"
+  rc=$?
+  [ "$rc" = 2 ] && grep -q '^Pitfalls: ' "$T/due.err" && ! grep -q '^Renew: ' "$T/due.err" \
+    || fail "pitfalls did not wake at day 8 (exit $rc): $(cat "$T/due.err")"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
 # Bug caught (self-heals list): a wake relayed to the session's old process, which opened a turn there (a meta user
 # entry with the wake after the stop sent-stop names), was put back in pending at the first stop of the resumed
 # session (same session, a new process) and relayed again. The stop's renew wake (CONVEYOR_FOREMAN_RENEW=0) makes the
@@ -413,7 +441,7 @@ PS
   gone || fail "a waiter or watcher still runs"
 }
 
-cases=(update stderr stalekill downkeep renew resumed ack startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff)
+cases=(update stderr stalekill downkeep renew pitfalls resumed ack startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

@@ -229,9 +229,11 @@ class Readers(unittest.TestCase):
     def test_moved_lines_follow_the_hunks_and_cover_each_line_of_a_hunk_that_touches_them(self):
         # Bug caught: a row a hunk touched (a fix of whitespace alone keeps its pass) stayed of the old blob, and a
         # moved row that claimed fewer lines than the test ran would keep a pass that a later change near them breaks.
-        hs = rd.hunks("K\ts\tb\n@@ -1,0 +2 @@\n@@ -3 +4,2 @@\n@@ -6 +6,0 @@\nK\tu\tc\n!\n", "the hunks")
-        rows = [("v", "s", "b", "8-9", "-"), ("w", "s", "b", "2-3", "6"), ("x", "u", "c", "1", "1")]
-        self.assertEqual(rd.moved_lines(rows, hs), [("9-10", "-"), ("3-5", "7"), None])
+        # Bug also caught: mapping an equal-count hunk (-3,2 +4,2) 1-to-1 left out a code line that moved from old
+        # line 4 to new line 4 (when old line 3 was a comment removed and a blank added after), dropping coverage.
+        hs = rd.hunks("K\ts\tb\n@@ -1,0 +2 @@\n@@ -3 +4,2 @@\n@@ -6 +6,0 @@\nK\tu\tc\n!\nK\teq\tb\n@@ -1,0 +2 @@\n@@ -3,2 +4,2 @@\n", "the hunks")
+        rows = [("v", "s", "b", "8-9", "-"), ("w", "s", "b", "2-3", "6"), ("x", "u", "c", "1", "1"), ("y", "eq", "b", "4-6", "4-6")]
+        self.assertEqual(rd.moved_lines(rows, hs), [("9-10", "-"), ("3-5", "7"), None, ("4-7", "4-7")])
 
     def test_the_files_refuse_lines_they_do_not_know(self):
         # Catches a short or long line of the passes, the lines or the hunks read as another file's, unnamed.
@@ -600,6 +602,25 @@ class Cli(unittest.TestCase):
             "mode": "changed", "files": 0, "by": "map", "why": "no test file is linked to the files the change touches,"
             " so no test ran; the release's whole-suite run covers this change",
             "notTests": [{"file": RUNNER, "why": "the test runner, not a test"}]})
+
+    def test_select_keeps_a_glob_link_for_a_new_file_after_a_recorded_pass(self):
+        # Self-heals entry hefd432152512. Bug caught: select() feeds links_live() into links_to(); after t/a.test.sh
+        # has a recorded pass that did not read the new file, a glob key (src/x/**) must still select t/a.test.sh for
+        # a new file under src/x/, while an exact key (src/x.sh) whose pass did not read it is dropped.
+        self.put("glinks.json", json.dumps({"src/x/**": ["t/a.test.sh"], "src/x.sh": ["t/a.test.sh"]}))
+        self.put("gpasses.tsv", "h\tc\tt/a.test.sh\tsrc/other.sh\n")
+        base = {"links": f"{self.wt}/glinks.json", "passes": f"{self.wt}/gpasses.tsv",
+                "fs": ["t/b.test.sh", "t/a.test.sh"], "selected": ["t/b.test.sh"], "cardLinked": 1}
+        got = self.select(changes=[["A", "src/x/new.ts"]], **base)
+        self.assertEqual(got["reasons"].get("t/a.test.sh"), "link:src/x/**", got)
+        dropped = self.select(changes=[["M", "src/x.sh"]], **base)
+        self.assertNotIn("t/a.test.sh", dropped["reasons"], dropped)
+        # Also via _ownlist() (no fs): the glob link adds t/a.test.sh, while the ruled-out exact key does not.
+        own = {"own": ["t/own.test.sh"], "links": base["links"], "passes": base["passes"]}
+        self.assertEqual(self.select(changes=[["A", "t/own.test.sh"], ["A", "src/x/new.ts"]], **own)["reasons"],
+                         {"t/own.test.sh": "own", "t/a.test.sh": "link:src/x/**"})
+        self.assertEqual(self.select(changes=[["A", "t/own.test.sh"], ["M", "src/x.sh"]], **own)["reasons"],
+                         {"t/own.test.sh": "own"})
 
     def test_texts_refuse_a_line_they_do_not_know(self):
         # Catches a note text read from a line of other words, or a text no line sets, made up in silence.

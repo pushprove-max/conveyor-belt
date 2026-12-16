@@ -59,3 +59,50 @@ t_upkeeptermsweep() {
     || fail "a TERM to the loop's process alone, after the sweep filed #$n, left the docs entry open: $(cat "$ST/docsdrift.jsonl" "$STUB/run.out")"
   loopend
 }
+
+# Self-heals entry h07dc70021416. Bug it catches: upkeepend() locked SELFHEALS.lock while holding DOCSDRIFT.lock, so a
+# project stop (TERM) waited for an unrelated `heals batch` holding SELFHEALS.lock and blocked docs sweeps meanwhile,
+# even though turnupkeep() only files docs sweeps under DOCSDRIFT.lock.
+t_upkeeptermselflock() {
+  local p s a rc
+  setup '[]'; mkfifo "$T/$CASE/alive"
+  exec {s}>>"$ST/selfheals.jsonl.lock" && flock "$s" || fail "SELFHEALS.lock could not be held"
+  # loop: the TERM trap of a real run() and its upkeep job; no direct call has the loop's trap and its job to stop.
+  set -m # a group of its own, as the machine starts each loop, so the case can end all of it at its end
+  serveeng "$SRC" 'nojobs; echo "$BASHPID" > "$T/$CASE/loop.pid"; healsexpire() { ev_signal upkeep; exec 7> "$T/$CASE/alive"; ev_wait never 30; }; run 1' > "$STUB/run.out" 2>&1 & p=$!
+  set +m
+  ev_wait upkeep 20 || { exec {s}>&-; kill -TERM -- "-$p"; fail "the loop's upkeep job did not start: $(cat "$STUB/run.out")"; }
+  exec {a}< "$T/$CASE/alive"
+  kill -TERM "$(cat "$T/$CASE/loop.pid")"
+  # The pipe closes only when endall() kills the upkeep job; with the bug, upkeepend() blocks on SELFHEALS.lock first.
+  timeout "$(loadlimit 10 20)" cat <&"$a" > /dev/null; rc=$?; exec {a}<&- # under the step's own end at 30 s, which would close the pipe too
+  exec {s}>&-
+  kill -TERM -- "-$p" 2>/dev/null; wait "$p" 2>/dev/null
+  [ "$rc" = 0 ] || fail "TERM to the loop waited on unrelated SELFHEALS.lock (timeout $rc): $(cat "$STUB/run.out")"
+  loopend
+}
+
+# Self-heals entry h27e1525d161a. Bug it catches: run()'s TERM trap (lib/run.sh) stopped the upkeep job, not the turn's
+# idle timer (`sleep "$t" & timer=$!`), so a TERM to the serve shell left the timer running until it expired. The stub
+# sleep for the 30 s idle wait holds the only writer of a pipe; the pipe closes at once only when the TERM trap kills it.
+t_upkeeptermtimer() {
+  local p a rc sb
+  sb=$(type -P sleep) || fail "sleep not found"
+  setup '[]'; mkfifo "$T/$CASE/alive"
+  # loop: the TERM trap and idle timer of a real `serve` run(); no direct call starts the timer and installs the trap.
+  set -m # a group of its own so the case can end all of it on failure
+  # sleep: the timer stand-in holds the pipe open for 30 s unless the TERM trap kills it; turnupkeep is stubbed so no
+  # upkeep job ends during turnwait and wakes the turn early.
+  serveeng "$SRC" 'nojobs; turnupkeep() { :; }; IDLE=30; echo "$BASHPID" > "$T/$CASE/loop.pid"
+    sleep() { [ "$1" = 30 ] || { "'"$sb"'" "$@"; return; }; ev_signal timer; exec 7> "$T/$CASE/alive"; echo go >&7; exec "'"$sb"'" 30; }
+    run -1 serve' > "$STUB/run.out" 2>&1 & p=$!
+  set +m
+  ev_wait timer 20 || { kill -TERM -- "-$p"; fail "the serve loop did not start its idle timer: $(cat "$STUB/run.out")"; }
+  exec {a}< "$T/$CASE/alive"
+  read -r -t 10 _ <&"$a" || { exec {a}<&-; kill -TERM -- "-$p"; fail "the idle timer did not open its pipe: $(cat "$STUB/run.out")"; }
+  kill -TERM "$(cat "$T/$CASE/loop.pid")"
+  timeout "$(loadlimit 5 20)" cat <&"$a" > /dev/null; rc=$?; exec {a}<&- # under the timer's 30 s sleep, which would close the pipe too
+  kill -TERM -- "-$p" 2>/dev/null; wait "$p" 2>/dev/null
+  [ "$rc" = 0 ] || fail "a TERM to the serve shell left its idle timer running (timeout $rc): $(cat "$STUB/run.out")"
+  loopend
+}

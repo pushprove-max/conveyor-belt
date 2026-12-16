@@ -60,3 +60,18 @@ t_h35readfrom() {
     || fail "listcmd of a change to a.txt and b.txt did not give v.test.sh reader:b.txt and w.test.sh reader:a.txt, with r.test.sh off the list (exit $(cat "$T/$CASE/rc")): $(cat "$T/$CASE/reasons" "$T/$CASE/run.out" 2>&1)"
   [ ! -s "$T/$CASE/scans" ] || fail "listcmd scanned the pass cache again (cachereaders()) $(grep -c . "$T/$CASE/scans") times to name the readers' sources"
 }
+
+# Self-heals entry h2bee3f28b4ad. Bug it catches: ghissues() (lib/grow.sh) parsed each live openissues() page twice
+# with jq (`jq -e 'arrays'` then `jq length`). One `jq -e 'arrays | length'` call must both validate and count each
+# page, and still reject non-array or multi-value output.
+t_h35ghissuesonejq() {
+  setup "[$(issue 5 2026-01-01)]"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'jq() { echo x >> "$T/$CASE/jqcalls"; command jq "$@"; }
+    out=$(ghissues open number) || exit 1
+    echo "ok=$(command jq -c "map(.number)" <<<"$out") calls=$(wc -l < "$T/$CASE/jqcalls")"
+    gh() { printf "{}\n"; }; ghissues open number >/dev/null 2>&1 && echo "obj=ok" || echo "obj=fail"
+    gh() { printf "[]\n[]\n"; }; ghissues open number >/dev/null 2>&1 && echo "two=ok" || echo "two=fail"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'ok=[5] calls=1\nobj=fail\ntwo=fail' ] \
+    || fail "ghissues() did not validate and count a page in one jq call or accept only a single JSON array (exit $RC): $(cat "$T/$CASE/run.out")"
+}

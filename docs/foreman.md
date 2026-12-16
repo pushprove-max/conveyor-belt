@@ -320,7 +320,7 @@ The same second output starts with the rules on working with the owner. Every pr
 14. Each message to you starts with the outcome.
 15. The last message of a turn makes sense alone: it names the outcome, its effect and any decision it asks of you.
     A wake reply of "Idle" keeps its fixed form, for 14 and 15.
-16. A link to an issue, a pull request or a commit is copied from a command's output, never built by hand.
+16. The Foreman copies a link to an issue, a pull request or a commit from a command's output and never builds it by hand.
 
 In Claude Code, the Foreman uses the 1-hour prompt cache. `conveyor.sh foreman` starts its session with it. For a session in the main
 checkout, `/conveyor-belt:setup --foreman` sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to `1h` in the `env` of
@@ -549,7 +549,9 @@ seconds again:
   cannot read these words on the host ([Standing yes](#standing-yes)).
 - A stopped process: the engine, or the process of a card, is stopped (state T in `ps`). The wake names it. Run
   `kill -CONT` with each process ID of the tree, as the wake gives it, on the machine where the engine runs to resume it.
-  When health gives the card `busy`, the wake also gives the time at which a program under the card last used CPU.
+  When only a card is stopped and health gives it `busy`, the wake also gives the time at which a program under the card
+  last used CPU. When the engine is stopped, one wake names the engine, each card it holds and the resume command for
+  any card whose own process is stopped too. That engine wake omits the CPU time even when health gives a card `busy`.
 - A card that is still blocked 30 minutes after its first wake: the wake says "#N has been blocked for <time> (since
   <time>)" and gives the reason. A card with no issue shows its name and its card ID in place of "#N", for example
   "Review follow-up of #7 (card <id>)". While the card stays blocked, the next wake comes one hour later, and then each hour. If one of
@@ -574,7 +576,8 @@ seconds again:
   request that holds each fix is merged, the wake names it and says that release-prep starts again at the loop's next
   look at its fixes. When no loop runs, it also tells you to start the loop. When the fixes are in more than one
   landing pull request, the wake names the last one merged.
-- A fix card of a failed release suite was closed with no landed card: the wake names the issue. The release then
+- A fix card of a failed release suite was closed with no landed card: the wake names the issue (or card id when the fix
+  card has no GitHub issue). The release then
   waits for the Foreman, because release-prep does not start again by itself.
 - A card that waits for main to change, or waits on another card, for the minutes of the pack setting
   `foreman.waitWake` (in `.conveyor/project.json`): the wake names the card and what it waits on. A wait on another
@@ -673,8 +676,9 @@ either: see [Filing a plan](#filing-a-plan). Before it files, it can check the f
 file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
 `<!--`, `<details>`, or a tag alone on its line), or a code fence in a quote (a `>` line that opens a fence). The command and the filing hook refuse such a
-body and name the line. Put that text in backticks or take it out. But a fenced `## Done when` heading before the
-section counts as a second `Done when` heading. A code block in the `## Done when` section that changes its items is
+body and name the line. Put that text in backticks or take it out. A fenced `## Done when` heading before the
+section is refused as a second `Done when` heading when it changes the items read (if its items match the real
+section's, it passes). A code block in the `## Done when` section that changes its items is
 refused too, and the refusal names the line: a `#` or `##` line in it before a bullet, or a bullet in it at the indent of the section's own bullets. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
@@ -792,8 +796,11 @@ For each bullet with a `timer` or an `end of` trigger, a top-level bullet of the
 same data name and the word `again`. If a bullet has no trigger, the reason names the data. A range outside the
 `Mockup lines:` line, a trigger in another form, a label that is not in `## Controls`, or a missing Done-when bullet is
 refused too. An issue with no `Mockup lines:` line is not asked for a range or a trigger. When `conveyor.sh plan file`
-goes on after a stop, it does not make the Data check again. The plan's issues are frozen when its filing starts, and
-they passed the check then.
+goes on after a stop with at least one issue already filed, it does not make the Data check again. The plan's issues
+are frozen when its filing starts, and they passed the check then. When no issue is filed yet, for example after
+`plan file <id> --not-filed` when the first create stopped unfiled, `plan file` runs the Data check again. If the
+check refuses, `plan file` removes the filing folder and files nothing, so you can fix the batch and run `plan file`
+again.
 
 When a `## Data` bullet of any part says `- <data name>: written by part <k>`, the last part of the command needs one
 `## Chain` section. It has one bullet for each such data name, in this form:
@@ -802,9 +809,10 @@ Each bullet is a test in the last part that joins the part that writes the data 
 name has no Chain bullet, `parts <parent> --new` and `planissues` file nothing (`conveyor.sh plan preflight` and
 `conveyor.sh plan file` too). The reason is "no test joins <data name> from part <k> to part <j>". Add the bullet to the
 last part and run the command again. This check comes after the Data check of each body, so a filing that passes the
-Data check can still be refused here. A `plan file` that goes on after a stop does not make this check again. A
-`## Chain` heading in a fenced code block does not count. A command with no `written by part <k>` bullet needs no
-`## Chain` section.
+Data check can still be refused here. When `plan file` goes on after a stop with at least one issue already filed, it
+does not make this check again. When no issue is filed yet, it runs this check again, and a refusal removes the filing
+folder and files nothing. A `## Chain` heading in a fenced code block does not count. A command with no
+`written by part <k>` bullet needs no `## Chain` section.
 
 When the host file sets `ssh`, the checkout is on the build machine. Then `foreman.sh ask` checks the file and the
 function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and
@@ -866,7 +874,7 @@ can make the issue and still not answer. When the command printed `Card queued w
 it stopped, the card is in the record and has no issue: the command ends with success and tells the Foreman not to
 order the card again. When any other `foreman.sh ask` command is stopped at its time limit, it prints
 `foreman: <command> was stopped at its <n>-second limit` on stderr and ends with the exit of the stop. The time limit
-is the `ASK_LIMIT` environment value.
+is the `ASK_LIMIT` environment value; `release-run skip` runs with no time limit and waits for the release to finish.
 **Review follow-ups** and **Split parts** are
 for the cards that Conveyor files itself, so the Foreman does nothing for them; see
 [Cards with no GitHub issue](cards.md#cards-with-no-github-issue).
@@ -928,8 +936,10 @@ with its label and issue (at most 50), then how many there are. A part that you 
 `Mockup not built:`, with the same ranges. When the command files the issues, it shows each of these lines, so the
 Foreman tells you about them. A range past the mockup's last line, and a mockup over 5 MB or not an HTML document,
 stop the command before it files an issue. Without `--mockup`, the command refuses a plan that names a `.html` file,
-and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB, opened as a plan
-file is (see the list below). A file counts by the
+and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB. The check reads
+the whole session transcript and counts a `Read` tool call or a Bash command that opens the file with `cat`, `sed`,
+`head`, `tail`, `less`, `awk`, `grep`, `egrep`, `fgrep` or `rg`, as a source of `cp`, or on standard input (`<`).
+When the check cannot read the transcript, it refuses the run. A file counts by the
 larger of its size now and the part of it that the session saw, and a file removed since counts too. Each refusal names
 `--mockup <file>`. If the HTML file belongs to another plan, you can clear the session check after the Foreman
 opens this plan in the same session. Type `plan.md has no mockup` or answer Yes when the picker asks
@@ -1207,7 +1217,8 @@ asks the host about the record over ssh. Open decisions for that record come fro
   this decision again with no recommended step, when it cannot tell if an older engine acted on your answer. Auto
   does not decide that one: it stays under "Waiting for the owner". A card that stops for your yes to a lint
   policy change or a visible change: the recommended step is "Approve and retry", which approves the card as
-  **Approve** on the Board does (on its GitHub issue, when it has one) and gives it back. Auto leaves any of them under
+  **Approve** on the Board does (on its GitHub issue, when it has one) and gives it back (except a fast-lane landing
+  whose kept branch is lane-held: auto cannot give it back, and it stays held for the owner). Auto leaves any of them under
   "Waiting for the owner" when its text holds a word of `auto.reserved`, such as `delete`. A main-red fix card is not
   a decision, so auto does not touch it.
 - Auto goes on deciding on the build machine (the host that has the card record) while your machine is off or the

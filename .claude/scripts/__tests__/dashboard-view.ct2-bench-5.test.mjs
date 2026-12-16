@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Benchmarks workspace as its reads and actions answer: a delete keeps the Compare readings it
 // did not touch, a project change keeps each project's readings, a late read does not end the arm check's polling, a
-// read that answers while a control is pressed waits for the release, and a run's delete leaves no result counted as
-// staying because of it. Shared setup: dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
+// read that answers while a control is pressed waits for the release, a run's delete leaves no result counted as
+// staying because of it, Bench task cells reuse keyed nodes with keyboard/click parity, and completed-run redraws
+// coalesce without bypassing stale-response guards. Shared setup: dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { settle, act, cases, BH, next, tick, later, deliver } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, next, tick, later, deliver, key } from './dashboard-view.helpers.mjs';
 import { v2, two, showAt, flat as text } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -26,6 +27,22 @@ function holdReads(w) {
   const held = [], serve = w.benchBody;
   w.benchBody = (url) => (/&run=/.test(url) ? serve(url) : new Promise((res, rej) => { held.push({ res, rej }); }));
   return held;
+}
+// Each later GET bench&run= waits for the test: held[i].res(body) answers it, held[i].rej(e) fails it.
+function holdRunReads(w) {
+  const held = [], serve = w.benchBody;
+  w.benchBody = (url) => {
+    const m = /&run=([^&]+)$/.exec(url);
+    return m ? new Promise((res, rej) => { held.push({ id: decodeURIComponent(m[1]), url, res, rej }); }) : serve(url);
+  };
+  return held;
+}
+// Counts each panel-bench redraw (ctx.patch calls box.closest('#panel-metrics, #panel-cost') once per draw).
+function countDraws(w) {
+  const body = bp(w).querySelector('.panel-body'), own = body.closest.bind(body);
+  const spy = { n: 0, reset() { spy.n = 0; }, restore() { delete body.closest; } };
+  body.closest = (sel) => { if (sel === '#panel-metrics, #panel-cost') spy.n += 1; return own(sel); };
+  return spy;
 }
 // The run history's run id ticked, then Delete (one click, or two to send it).
 async function del(w, id, clicks) {
@@ -198,4 +215,190 @@ test('Live run, a partial cost so far: Spent so far and the verdict say the cost
   const w = await opened(set), spent = Array.from(page(w).querySelectorAll('.bench-stat')).find((s) => text(s.children[1]) === 'Spent so far');
   assert.equal(text(spent.children[2]), 'partial: not all work priced');
   assert.equal(text(page(w).querySelector('.bench-vw')), 'Spent at least $61.24, a partial cost: work that could not be priced is left out. The estimate is $293. The usage guard\'s week left: not kept.');
+});
+
+// Bug it catches: Live run task cells had no run/task/arm keys, so inserting a task shifted unkeyed cells onto the
+// wrong DOM nodes and starting a new run reused the old run's cells.
+test('Live run: task cells reuse DOM nodes by run, task, and arm across refreshes and isolate new runs', async () => {
+  const set = BH.live(), LT = BH.LIVE_TASKS, w = bench(), d = BH.open(w, set);
+  await settle(); await settle();
+  const cellAt = (t, a) => page(w).querySelector(`.bench-gc[data-task="${t}"][data-arm="${a}"]`);
+  const workBefore = cellAt(LT[10], 'codex-sol'), doneBefore = cellAt(LT[0], 'conveyor');
+  assert.equal(workBefore.dataset.key, `cell:${BH.LIVE}|${LT[10]}|codex-sol`);
+  assert.equal(doneBefore.dataset.key, `cell:${BH.LIVE}|${LT[0]}|conveyor`);
+  // Prepend a new task row to shift DOM indices, and finish the active cell in place.
+  const addedId = 'django__django-09999';
+  set.shows[BH.LIVE].tasks.unshift({ id: addedId, title: 'Prepended task', cells: set.shows[BH.LIVE].run.cols.map((c) => ({ arm: c.arm, result: null, state: 'waiting' })) });
+  const activeCell = set.shows[BH.LIVE].tasks.find((t) => t.id === LT[10]).cells.find((c) => c.arm === 'codex-sol');
+  Object.assign(activeCell, { state: 'finished', result: 'resolved', resolved: true });
+  const d2 = JSON.parse(JSON.stringify(d));
+  d2.panels.bench.data.bench.live.seq += 1;
+  next(w, d2);
+  await settle(); await settle();
+  assert.equal(cellAt(LT[10], 'codex-sol'), workBefore, 'active cell reuses its keyed node when it finishes after a row is prepended');
+  assert.equal(workBefore.className, 'bench-gc bench-g-ok');
+  assert.equal(workBefore.title, 'Resolved');
+  assert.equal(cellAt(LT[0], 'conveyor'), doneBefore, 'finished cell reuses its keyed node after a row is prepended');
+  // A new run on the same tasks carries keys scoped to the new run and does not reuse the previous run's nodes.
+  const nextRun = 'r20261110T010000-9';
+  const line2 = { ...set.shows[BH.LIVE].run, id: nextRun };
+  set.hist.runs.unshift(line2);
+  set.shows[nextRun] = { ...set.shows[BH.LIVE], run: line2 };
+  const d3 = JSON.parse(JSON.stringify(d2));
+  Object.assign(d3.panels.bench.data.bench.live, { id: nextRun, seq: 1 });
+  next(w, d3);
+  await settle(); await settle();
+  const freshCell = cellAt(LT[0], 'conveyor');
+  assert.equal(freshCell.dataset.key, `cell:${nextRun}|${LT[0]}|conveyor`);
+  assert.notEqual(freshCell, doneBefore, 'a new run does not reuse cells keyed to the previous run');
+});
+
+// Bug it catches: Task map squares had no run/task/arm keys and attached per-button click handlers without delegated
+// keyboard activation, so prepending a task shifted unkeyed squares and lost focus, and Enter/Space did not match click.
+test('Task map: keyed squares reuse nodes with focus preserved across refreshes and share keyboard/click parity', async () => {
+  const set = BH.study(), w = bench(), d = BH.open(w, set);
+  await settle(); await settle();
+  go(w, 'map');
+  await settle();
+  const target = TASKS[0], other = TASKS[30], unrunId = BH.ORDER[60];
+  const sq = (id) => page(w).querySelector(`.bench-sq[data-t="${id}"]`);
+  const before = sq(target), unrunBefore = sq(unrunId);
+  assert.equal(before.dataset.key, `sq:${BH.STUDY}|${target}|all`);
+  assert.equal(unrunBefore.dataset.key, `sq:|${unrunId}|all`);
+  before.focus();
+  assert.equal(w.document.activeElement, before);
+  // Prepend a new unrun django task to shift DOM positions, then refresh.
+  set.hist.order.unshift('django__django-09999');
+  d.panels.bench.data.bench.runsKey = 'moved';
+  next(w, d);
+  await settle(); await settle();
+  assert.equal(sq(target), before, 'keyed ran square reuses its DOM node when an earlier task is added');
+  assert.equal(sq(unrunId), unrunBefore, 'keyed unrun square reuses its DOM node when an earlier task is added');
+  assert.equal(w.document.activeElement, before, 'focus remains on the reused square across refresh');
+  // Keyboard Enter and Space open the same Task view as click via the delegated handler.
+  key(w, before, 'Enter');
+  await settle();
+  assert.equal(page(w).dataset.page, 'task');
+  assert.ok(text(page(w).querySelector('.bench-vk')).endsWith(` · ${target}`), 'Enter opens the focused task');
+  go(w, 'map');
+  await settle();
+  key(w, sq(other), ' ');
+  await settle();
+  assert.equal(page(w).dataset.page, 'task');
+  assert.ok(text(page(w).querySelector('.bench-vk')).endsWith(` · ${other}`), 'Space opens the focused task');
+  go(w, 'map');
+  await settle();
+  const by = act(bp(w), 'map-by');
+  by.value = 'solo';
+  by.dispatchEvent(new w.Event('change'));
+  await settle();
+  assert.equal(sq(target).dataset.key, `sq:${BH.STUDY}|${target}|solo`, 'arm filter scopes the square key');
+  sq(target).click();
+  await settle();
+  assert.equal(page(w).dataset.page, 'task');
+  assert.ok(text(page(w).querySelector('.bench-vk')).endsWith(` · ${target}`), 'click opens the same task as keyboard');
+});
+
+// Bug it catches: each completed-run read called draw() on its own promise resolution, triggering back-to-back redraws
+// when several runs settled in the same tick, and stale responses from another project could redraw if guards were skipped.
+test('Completed runs: responses settling in the same tick coalesce into one redraw and ignore switched-project responses', async () => {
+  const set = BH.study(), w = bench(), d = two();
+  w.benchBody = (url) => { const m = /&run=([^&]+)$/.exec(url); return m ? set.shows[decodeURIComponent(m[1])] || null : set.hist; };
+  const held = holdRunReads(w);
+  const part = d.panels.bench.data;
+  Object.assign(part.bench, { live: set.live, versions: set.versions });
+  part.drift = set.drift;
+  Object.assign(part, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...JSON.parse(JSON.stringify(part)), repo: 'widgetshop' } } });
+  deliver(w, d);
+  await settle(); await settle();
+  const draws = countDraws(w);
+  try {
+    showAt(w, 'sample');
+    await settle(); await settle();
+    assert.deepEqual(held.map((h) => h.id), [BH.STUDY], 'Scoreboard starts reading the study run first');
+    held.splice(0)[0].res(set.shows[BH.STUDY]);
+    await settle();
+    assert.equal(held.length, BH.OLDS.length, 'Scoreboard starts reading all 5 older completed runs together');
+    draws.reset();
+    for (const h of held.splice(0)) h.res(set.shows[h.id]);
+    await settle();
+    assert.equal(draws.n, 1, 'all 5 completed-run responses settling in one tick coalesce into a single redraw');
+    go(w, 'versions');
+    await settle();
+    assert.equal(page(w).querySelectorAll('table.bench-versions tbody tr').length, 6, 'all 6 versions are ready from the coalesced reads');
+    // Project-switch isolation: start completed-run reads on widgetshop, switch back to sample, then settle widgetshop's.
+    showAt(w, 'widgetshop');
+    await settle(); await settle();
+    held.splice(0)[0].res(set.shows[BH.STUDY]);
+    await settle();
+    const stale = held.splice(0);
+    assert.equal(stale.length, BH.OLDS.length, 'widgetshop has 5 older completed-run reads in flight');
+    showAt(w, 'sample');
+    await settle(); await settle();
+    held.splice(0)[0].res(set.shows[BH.STUDY]);
+    await settle();
+    for (const h of held.splice(0)) h.res(set.shows[h.id]);
+    await settle();
+    draws.reset();
+    for (const h of stale) h.res(set.shows[h.id]);
+    await settle();
+    assert.equal(draws.n, 0, 'stale completed-run responses from another project trigger no redraw');
+  } finally {
+    draws.restore();
+  }
+});
+
+// Bug it catches: a completed-run response that settled after that run was deleted could still trigger a redraw if the
+// coalesced redraw queue did not check at flush time that the entry still owns its slot in B.runs.
+test('Completed runs: a stale response for a deleted run triggers no redraw', async () => {
+  const set = BH.study(), oldId = BH.OLDS[4][1], w = bench();
+  BH.open(w, set);
+  const held = holdRunReads(w), draws = countDraws(w);
+  try {
+    await settle(); await settle();
+    held.splice(0)[0].res(set.shows[BH.STUDY]);
+    await settle();
+    const stale = held.find((h) => h.id === oldId);
+    assert.ok(stale, 'the older run read is in flight');
+    const after = { ...set.hist, runs: set.hist.runs.filter((r) => r.id !== oldId) }, serve = w.benchBody;
+    w.benchBody = (url) => (/&run=/.test(url) ? serve(url) : after);
+    await del(w, oldId, 2);
+    draws.reset();
+    stale.res(set.shows[oldId]);
+    await settle();
+    assert.equal(draws.n, 0, 'the stale response for the deleted run triggers no redraw');
+  } finally {
+    draws.restore();
+  }
+});
+
+// Bug it catches: fewBoard() keyed the compact Leaderboard by arm (byArm) but left the Code lines table keyed by its
+// versioned label text, so archiving the newer of two single-task Conveyor runs replaced the surviving Code lines row.
+test('Compact Scoreboard: archiving a newer Conveyor run reuses the arm row in both Leaderboard and Code lines', async () => {
+  const set = BH.few();
+  const base = set.hist.runs[1], newerId = 'r20261108T220000-1111111';
+  const newerCol = { ...base.cols[0], key: `conveyor-${'8'.repeat(40)}`, engine: '8'.repeat(40), version: 'v1.8.0' };
+  const newerRun = { ...base, id: newerId, started: '2026-11-08T22:00:00Z', ended: '2026-11-08T22:06:00Z', cols: [newerCol] };
+  set.shows[newerId] = { ...set.shows[base.id], run: newerRun };
+  // Load with the v1.7.0 run cached first, then add v1.8.0, then archive v1.8.0 so the redraw runs in place.
+  const w = bench(), d = BH.open(w, set);
+  await settle(); await settle();
+  set.hist = { ...set.hist, runs: [newerRun, ...set.hist.runs], keys: [{ key: newerCol.key, at: [0], live: [0], figures: { sameTwice: null } }, ...set.hist.keys] };
+  d.panels.bench.data.bench.runsKey = 'added-v18';
+  next(w, d);
+  await settle(); await settle();
+  const tables = () => Array.from(page(w).querySelectorAll('table:not(.bench-runs)'));
+  const leaderRow = () => tables()[0].querySelector('tbody tr[data-arm="conveyor"]');
+  const linesRow = () => Array.from(tables()[1].querySelectorAll('tbody tr')).find((tr) => /^Conveyor v/.test(tr.firstElementChild.textContent));
+  const beforeLeader = leaderRow(), beforeLines = linesRow();
+  assert.ok(beforeLeader && beforeLines, 'both compact Scoreboard tables show the Conveyor row');
+  assert.match(beforeLines.firstElementChild.textContent, /^Conveyor v1\.8\.0/, 'Code lines starts on the newer Conveyor version');
+  assert.equal(beforeLines.dataset.arm, 'conveyor', 'Code lines row is keyed by data-arm');
+  set.hist = { ...set.hist, runs: set.hist.runs.map((r) => (r.id === newerId ? { ...r, archived: '2026-11-09T00:00:00Z' } : r)) };
+  d.panels.bench.data.bench.runsKey = 'archived-v18';
+  next(w, d);
+  await settle(); await settle();
+  assert.equal(leaderRow(), beforeLeader, 'Leaderboard reuses the Conveyor row when its version changes');
+  assert.equal(linesRow(), beforeLines, 'Code lines reuses the Conveyor row when its version changes');
+  assert.match(beforeLines.firstElementChild.textContent, /^Conveyor v1\.7\.0/, 'Code lines updated to the surviving Conveyor version');
 });

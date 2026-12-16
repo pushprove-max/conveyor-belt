@@ -20,6 +20,22 @@ t_h30briefchars() {
     || fail "3,500 characters in 3,501 bytes were not printed whole (file kept: $([ -e "$f" ] && echo yes || echo no)): ${got:0:200}"
 }
 
+# Self-heals entry hd77b214d4b71. Bug it catches: outbrief.sh cut each long line with substr($0, 1, 300) under
+# LC_ALL=C, which counts bytes, not UTF-8 characters, so a 300-character line holding a multibyte character lost its
+# final `;` and a 301-character line could be cut inside a multibyte character.
+t_h30brieflinechars() {
+  local d=$T/$CASE f got l1 l2 a298 a299
+  mkdir -p "$d" && f=$d/out || fail "the fixture folder could not be made"
+  a298=$(printf 'a%.0s' {1..298}) a299=$(printf 'a%.0s' {1..299})
+  l1="é${a298};" l2="${a299}—Z"
+  { printf '%s\n%s\n' "$l1" "$l2"; for _ in {1..70}; do printf 'b%.0s' {1..50}; echo; done; } > "$f" || fail "the output file could not be written"
+  got=$(CONVEYOR_BRIEFS='' bash "$SRC/tools/outbrief.sh" "$f" 0) || fail "outbrief.sh failed: $got"
+  [ "$(sed -n '1p' <<<"$got")" = "$l1" ] \
+    || fail "a 300-character line with a two-byte character lost its end: $(sed -n '1p' <<<"$got")"
+  [ "$(sed -n '2p' <<<"$got")" = "${a299}—" ] \
+    || fail "a 301-character line ending in a three-byte character plus Z was not cut cleanly at 300 characters: $(sed -n '2p' <<<"$got")"
+}
+
 # Bug it catches: an added sighting of a case whose last filed issue (#9) is closed read #9's state and closing time
 # twice under the flaky-test record's lock: once in flakyclosed() and again in flakyfile(), each a GitHub call of up to
 # 20 seconds. Two earlier sources and this third one, all after #9 closed, file one issue, as before; #9 is read once.
@@ -28,7 +44,7 @@ t_h30flakyoneread() {
   local c='tests/a.test.sh: one' e a
   printf -v a '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 3600))"
   printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
-  # The gh stub logs each state read of an issue as a line of $STUB/state-viewed.
+  # The gh stub logs each individual `gh issue view --json state` read as a line of $STUB/state-viewed (batched reads go to $STUB/state-batch).
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [{case: $c, issue: 9}]}' > "$ST/flaky.json" && echo CLOSED > "$STUB/state.9" && echo "$a" > "$STUB/closedAt.9" \
     || fail "the fixture could not be written"

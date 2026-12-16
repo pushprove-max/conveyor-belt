@@ -85,7 +85,9 @@ t_spinforkline() {
   # (boardup()'s curl). The engine loads here with HOME and XDG_DATA_HOME a case folder, and a curl that logs its
   # call and answers as no Board.
   printf '#!/bin/sh\necho "$*" >> %q\nexit 7\n' "$STUB/curl.calls" > "$STUB/psbin/curl" && chmod +x "$STUB/psbin/curl" \
-    && mkdir -p "$T/$CASE/home" || fail "the curl stub or the case's HOME was not made"
+    && mkdir -p "$T/$CASE/home/Library/LaunchAgents" \
+    && printf '<string>%s/missing/conveyor.sh</string>\n' "$T/$CASE" > "$T/$CASE/home/Library/LaunchAgents/conveyor.test.plist" \
+    || fail "the curl stub or the case's HOME service was not made"
   exec {fd}>> "$ST/cards.jsonl.run" && flock -n "$fd" || fail "the run lock could not be taken"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   HOME=$T/$CASE/home XDG_DATA_HOME=$T/$CASE/home/.local/share fx_in '. "$HERE/lib/setup.sh" || exit 9; PATH=$STUB/psbin:$PATH
@@ -95,6 +97,9 @@ t_spinforkline() {
   grep -qF '/login' "$STUB/curl.calls" 2>/dev/null || fail "doctor's check of the Board did not go to the case's curl stub, so it asked the machine's own Board"
   grep -qF "the Board's virtualenv $T/$CASE/home/.local/share/conveyor/board-venv" "$T/$CASE/doctor.out" \
     || fail "doctor did not check the case's Board virtualenv, so it ran the machine's own: $(cat "$T/$CASE/doctor.out")"
+  # Self-heals entry h8a6b6e5f13de: verify services() reads the case's HOME LaunchAgents, not the host's.
+  grep -qF "the service $T/$CASE/home/Library/LaunchAgents/conveyor.test.plist starts" "$T/$CASE/doctor.out" \
+    || fail "doctor did not read the case's HOME LaunchAgents, so it scanned the host's services: $(cat "$T/$CASE/doctor.out")"
   want="warning: the loop's fork 900001 has no child process and has used 79 min 0 s of processor time since it started 147 min 40 s ago; fix: stop it with kill 900001 (SIGTERM)
 warning: the loop's fork 900008 has no child process and has used 10 min 0 s of processor time since it started 10 min 0 s ago; fix: stop it with kill 900008 (SIGTERM)
 [{\"pid\":900001,\"ageSec\":8860,\"cpuSec\":4740},{\"pid\":900008,\"ageSec\":600,\"cpuSec\":600}]"

@@ -316,7 +316,7 @@
     const thead = h('thead');
     thead.append(head);
     t.append(thead, body);
-    box.append(t, h('p', 'row-meta', 'CPU is the share of one core and disk I/O the MB read and written a second, over the last second. Context is the tokens of a card session\'s last request, with the share read from the cache.'));
+    box.append(t, h('p', 'row-meta', 'CPU is the share of one core over the last second, and disk I/O is the MB read and written a second between the two I/O scans. Context is the tokens of a card session\'s last request, with the share read from the cache.'));
     return box;
   }
   // The tab: the machine (when the host file names a build machine), its range and Pause, then the reading's tiles,

@@ -13,7 +13,8 @@
 # template's `${}`, is no template's end (#2891). A block comment that opens after code on a line is not followed: its next lines
 # count as code. With keep, a comment or blank line is printed as one \001 character, so each line keeps its number
 # (codehunks). With lit (codesame(), never with keep), each line is printed cut of the blanks that are not data, and a
-# line left empty is not printed: a line keeps its leading blanks when it starts inside a literal, or is Python code
+# line left empty is not printed unless it both starts and ends inside a literal (kl && kt, such as a blank line inside
+# a triple-quoted string, heredoc or template string): a line keeps its leading blanks when it starts inside a literal, or is Python code
 # (its indentation is syntax), and its trailing blanks when it ends inside a literal. With lit, a comment after code on
 # a line (`x=1 # note`, `f(); // note`: cmc, where the line's scan found it) is cut off too, and a JS block comment
 # that opens after code and closes on the line (CS, CE: where each begins and ends, ncs of them) is cut to one blank,

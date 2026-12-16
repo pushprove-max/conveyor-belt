@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Board's text rules of parts/app-text.js (judgeSorted with app-facts.js's named, sentences, loopEnd, modelName)
-// and app-format.js's findingCard, run with a plain-data h: each part it draws is an object with its tag, class and
-// text, so no page is needed.
+// The Board's text rules of parts/app-text.js (judgeSorted with app-facts.js's named, sentences, loopEnd, modelName,
+// namesKey, firstRaw, findingParts) and app-format.js's findingCard, run with a plain-data h: each part it draws is an
+// object with its tag, class and text, so no page is needed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -93,9 +93,67 @@ test('issueRef: "repo #N" links to that repository under the card\'s own owner',
 // Bug it catches: a Rules event's part (the full part, no modelNames) after a one-project snapshot changed namesKey
 // though every name stayed, so the Belt redrew whole and cleared an armed button before its second click.
 test('namesKey: a Rules event that drops modelNames of the shown project keeps the key', () => {
-  const a = { overrides: { m1: { name: 'Alpha' } }, names: null };
-  app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, modelNames: { a } } } } };
-  const before = app.namesKey();
-  app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, readAt: 'later' } } } };
-  assert.equal(app.namesKey(), before);
+  const was = app.last, a = { overrides: { m1: { name: 'Alpha' } }, names: null };
+  try {
+    app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, modelNames: { a } } } } };
+    const before = app.namesKey();
+    app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, readAt: 'later' } } } };
+    assert.equal(app.namesKey(), before);
+  } finally { app.last = was; }
+});
+
+// Bug it catches: on a two-project Board, the live snapshot holds project B in modelNames (others empty) while a
+// Rules panel event moves B into others with no modelNames, changing namesKey() and disarming armed Belt buttons.
+test('namesKey: a Rules event moving a second project from modelNames to others keeps the key', () => {
+  const was = app.last, a = { overrides: { m1: { name: 'Alpha' } }, names: null }, b = { overrides: { m2: { name: 'Beta' } }, names: null };
+  try {
+    app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, modelNames: { a, b } } } } };
+    const before = app.namesKey();
+    app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: { b: { prices: b }, c: { prices: null } }, readAt: 'later' } } } };
+    assert.equal(app.namesKey(), before, 'moving B from modelNames to others must not change namesKey');
+    app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: { b: { prices: { overrides: { m2: { name: 'Gamma' } }, names: null } } }, readAt: 'later' } } } };
+    assert.notEqual(app.namesKey(), before, 'renaming B\'s model must still change namesKey');
+  } finally { app.last = was; }
+});
+
+// Bug it catches: the live snapshot holds the shown project's prices alone (others empty), so a Belt card of another
+// project took the shown project's name; the snapshot's modelNames gives the card's own.
+test('modelName: a card of a project the snapshot left out takes its name from modelNames', () => {
+  const was = app.last, a = { overrides: { m1: { name: 'Alpha' } } };
+  try {
+    app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, modelNames: { a, b: { overrides: { m1: { name: 'Beta' } }, names: null } } } } } };
+    assert.deepEqual([app.modelName('m1', 'b'), app.modelName('m1', 'a'), app.modelName('m1', 'c')], ['Beta', 'Alpha', 'Alpha']);
+  } finally { app.last = was; }
+});
+
+// Bug it catches: namesKey (the feed's redraw key for a renamed model, parts/app-feed.js) keyed only on the prices and
+// others, so a snapshot that renamed project b's model in modelNames alone kept the key, and an unchanged Belt card of
+// b kept the old name.
+test('namesKey: a model renamed in modelNames alone changes the key', () => {
+  const was = app.last;
+  const snap = (name) => ({ panels: { rules: { data: { repo: 'a', prices: null, others: {}, modelNames: { b: { overrides: { m1: { name } }, names: null } } } } } });
+  try {
+    app.last = snap('Beta');
+    const before = app.namesKey();
+    app.last = snap('Beta');
+    assert.equal(app.namesKey(), before, 'a snapshot with the same names changed the key');
+    app.last = snap('Gamma');
+    assert.notEqual(app.namesKey(), before);
+  } finally { app.last = was; }
+});
+
+// Bug it catches: a finding card's claim ended at a stop mark (and its closing quotes) before a space even inside a
+// code span, so `echo done. ok` or `printf "%s." x` split the claim in the span, and each half drew a stray backtick.
+test('firstRaw: a stop mark inside a code span does not end the first sentence', () => {
+  const first = app.findingText.firstRaw;
+  assert.deepEqual([first('It runs `echo done. ok` twice. Then more.'), first('It runs `printf "%s." x` twice. Then more.')],
+    ['It runs `echo done. ok` twice. ', 'It runs `printf "%s." x` twice. ']);
+});
+
+// Bug it catches: a finding that names a file alone got a "Reviewed lines" toggle under Where, which always said the
+// review kept no lines: the review keeps its lines under file:line places only.
+test('findingParts: only a place with a line gets the Reviewed lines toggle', () => {
+  const asked = [], lines = (place) => { asked.push(place); return el('details', 'finding-lines'); };
+  for (const at of ['conveyor/lib/card.sh', 'lib/a.sh:12']) app.findingText.findingParts({ at, sentence: 'The claim.', proof: '', mark: {}, lines }, '', new Set());
+  assert.deepEqual(asked, ['lib/a.sh:12'], `places asked for their lines: ${JSON.stringify(asked)}`);
 });

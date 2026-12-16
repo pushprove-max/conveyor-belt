@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import './units-load.helpers.mjs'
 import { fetchedOf } from './units-fetch-lines.mjs'
 
-const { activityModel, boardOf, boardOfFeed, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, pickModel, queueModel, tableText } = await import('./sources.ts')
+const { activityModel, boardOf, boardOfFeed, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, parseStream, pickModel, queueModel, tableText } = await import('./sources.ts')
 const { cols, plain } = await import('./elements.ts')
 
 const NOW = Date.UTC(2026, 11, 8, 18, 0, 0)
@@ -264,4 +264,46 @@ test("the Actions full test suite line keeps the older failure when an older eng
   const rel = { version: '1.3.0', step: 'release-prep', state: 'stopped', sha: null, since: ago(60), ended: ago(1), reasons: ['stopped by the owner'],
     notes: { card: 'c20261211T120000-bookstore-9', then: 'prep', mode: null, machine: null } }
   assert.equal(await oldFullTail(rel), 'failed 168h 0m ago')
+})
+
+test('a landed card push or wait status does not hide its estimate or price gap in either /pulse view', () => {
+  // Bug (h3b2c764847cc): in landedModel() and landedTable(), a push or wait status took the cost's place and suppressed
+  // the cost line under the row, hiding the card's estimate (~) and price gap (+ 1 step not priced).
+  const steps = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) => ({ name, state: i < 4 ? 'done' : 'todo' }))
+  const landed = [
+    { card: 'c20261208T170000-bakery-5', issue: 5, title: 'Waiting with gap', step: 'landed', time: ago(5),
+      usd: null, usdKnown: 4.1, notPriced: 1, estimate: false, rounds: [{ round: 1, verdict: 'GO' }],
+      track: { steps, at: null, label: 'Landed, waiting for Push landed' } },
+    { card: 'c20261208T170001-bakery-6', issue: 6, title: 'Unpushed estimate', step: 'landed', time: ago(4),
+      usd: 2.5, usdKnown: 2.5, notPriced: 0, estimate: true, pushed: false, rounds: [{ round: 1, verdict: 'GO' }] },
+  ]
+  const s = state({ landed })
+  for (const [label, out] of [
+    ['landedModel wide', text(landedModel(s, s.snap, 100, false))],
+    ['landedTable wide', text(paneParts(s, 100, 0, true).landed)],
+    ['landedTable narrow', text(paneParts(s, 28, 0, true).landed)],
+  ]) {
+    assert.match(out, /\$4\.10 \+ 1 (?:step )?not priced/, `${label} hid price gap:\n${out}`)
+    assert.match(out, /~\$2\.50/, `${label} hid estimate:\n${out}`)
+    assert.match(out, /Landed, waiting for Push landed|waiting/, `${label} dropped wait status:\n${out}`)
+    assert.match(out, /not pushed/, `${label} dropped not pushed status:\n${out}`)
+  }
+})
+
+test('boardOfFeed reads the test map of a healthy record even when another project fails in the feed', () => {
+  // Bug (h9208cf3a21e2): when a second project's snapshot failed, stream.live became false and boardOfFeed() ignored
+  // the healthy project's live testMap even though its own stream kept updating.
+  const map = { state: 'made', sources: 12, tests: 4, age: 30 }
+  const snap = { time: ago(0), day: '2026-12-08', needsYou: { waiting: [], blocked: [] }, belt: [], queue: { next: [] }, landed: [],
+    health: {}, cost: { today: 0, week: 0, perLanded: null, landedAfter: {}, unpricedSteps: 0 }, testMap: map }
+  const feed = parseStream(JSON.stringify({
+    host: 'box', local: false, ssh: 'lab', stream: { live: false, heardAt: ago(0), error: 'box: oven failed', rebuilding: [] },
+    records: [
+      { repo: 'bakery', main: '/w/bakery', snap, readAt: ago(0), clocked: true, live: true },
+      { repo: 'oven', main: '/w/oven', snap: { ...snap, testMap: { state: 'off' } }, readAt: ago(1), clocked: true, live: false },
+    ],
+  }))
+  assert.ok(feed)
+  assert.deepEqual(boardOfFeed(feed, 'bakery', '/w/bakery', 'lab').testMap, map)
+  assert.equal(boardOfFeed(feed, 'oven', '/w/oven', 'lab').testMap, undefined, 'a failed record keeps no feed testMap')
 })

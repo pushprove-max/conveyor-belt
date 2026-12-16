@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # The open issues; with $STUB/list-filed, the follow-ups filed so far are among them, as on GitHub.
 issues() { jq -cs '.[0] + .[1:]' "$STUB/issues.json" $([ ! -e "$STUB/list-filed" ] || ls "$STUB/filed" 2>/dev/null); }
-# Issue <n>'s body as {body}: an open issue's, else $STUB/body.<n>, else "" (an issue not listed is closed).
-bodyof() { issues | jq -c --argjson n "$1" --rawfile b <(cat "$STUB/body.$1" 2>/dev/null) 'first((.[] | select(.number == $n) | {body}), {body: $b})'; }
+# Issue <n>'s body as {body}: an open issue's, else the closed issue of $STUB/closed-issues.json, else "".
+bodyof() {
+  local n=$1; [[ ! $n =~ ^[0-9]+$ ]] || n=$((10#$n))
+  issues | jq -c --argjson n "$n" --slurpfile c <(cat "$STUB/closed-issues.json" 2>/dev/null || echo '[]') \
+    'first(((. + ($c[0] // []))[] | select(.number == $n) | {body: (.body // "")}), {body: ""})'
+}
 # The issue numbers a GraphQL question names, each `issue(number: <n>`, one a line.
 qissues() { printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$'; }
 # The newest issue number GitHub lists: $STUB/newest-base (100100 when there is none) + the issues filed (gh api
@@ -70,16 +74,18 @@ case $2 in
     # closedAt: $STUB/closedAt.<n>, else "" (a closed issue whose closing time GitHub did not give). $STUB/view-cmd, when
     # there, is sourced first, so a case can pause the read. Each read is a line <n> of $STUB/state-viewed.
     *'--json state'*) echo "$3" >> "$STUB/state-viewed"; [ ! -f "$STUB/view-cmd" ] || . "$STUB/view-cmd"; echo "{\"state\":\"$(cat "$STUB/state.$3" 2>/dev/null || cat "$STUB/state" 2>/dev/null || echo CLOSED)\",\"closedAt\":\"$(cat "$STUB/closedAt.$3" 2>/dev/null)\"}" ;;
-    # An issue's body (gh issue view <n> --json body): an open issue's, else $STUB/body.<n>, else "" (an issue not
-    # listed is closed, as above); with $STUB/body-fail.<n>, it cannot be read. $STUB/body-cmd, when there, is sourced
-    # first, so a case can tell what holds a lock while the body is read.
+    # An issue's body (gh issue view <n> --json body): an open issue's, else the closed issue of
+    # $STUB/closed-issues.json, else ""; with $STUB/body-fail.<n>, it cannot be read. $STUB/body-cmd, when there, is
+    # sourced first, so a case can tell what holds a lock while the body is read.
     *'--json body') [ ! -f "$STUB/body-cmd" ] || . "$STUB/body-cmd"; [ ! -e "$STUB/body-fail.$3" ] || exit 1
       bodyof "$3" ;;
-    # An issue's labels (gh issue view <n> --json labels): an open issue's, else those $STUB/issuelabels.<n> names (a
-    # JSON array of names: a closed issue's), else none; with $STUB/issuelabels-fail.<n>, they cannot be read.
+    # An issue's labels (gh issue view <n> --json labels): an open issue's, else the closed issue of
+    # $STUB/closed-issues.json, else none; with $STUB/issuelabels-fail.<n>, they cannot be read.
     # $STUB/labels-cmd, when there, is sourced first, so a case can tell what holds a lock while the labels are read.
     *'--json labels') [ ! -f "$STUB/labels-cmd" ] || . "$STUB/labels-cmd"; [ ! -e "$STUB/issuelabels-fail.$3" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }
-      issues | jq -c --argjson n "$3" --argjson l "$(cat "$STUB/issuelabels.$3" 2>/dev/null || echo '[]')" 'first((.[] | select(.number == $n) | {labels}), {labels: ($l | map({name: .}))})' ;;
+      n=$3; [[ ! $n =~ ^[0-9]+$ ]] || n=$((10#$n))
+      issues | jq -c --argjson n "$n" --slurpfile c <(cat "$STUB/closed-issues.json" 2>/dev/null || echo '[]') \
+        'first(((. + ($c[0] // []))[] | select(.number == $n) | {labels: (.labels // [])}), {labels: []})' ;;
     # Any other view (ghissue(): --json number,title,body,labels,milestone): an open issue, else the closed issue of
     # $STUB/closed-issues.json (the one store of closed issues, as list reads it) with the fields --json names alone, as gh
     # prints it (<n> without leading zeros, as GitHub reads `05` as #5), else nothing; an

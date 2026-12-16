@@ -6,6 +6,8 @@ Run by conveyor/unit/unit.sh when a file below changes: PYTHONPATH=conveyor pyth
 # unit: conveyor/tools/detectors.py
 # unit: conveyor/pylib/detector.py
 # unit: conveyor/tools/commitaudit.py
+# unit: conveyor/pylib/healaudit.py
+import datetime
 import importlib.util
 import io
 import json
@@ -170,6 +172,33 @@ class Detectors(unittest.TestCase):
         # and an @ outside a set, are still refused.
         self.assertEqual(self.prove(DATE, 'src/[!@].sh', 'P1', 'P2'), (True, None))
         self.assertEqual([dt.limits(DATE, g) is None for g in ('src/[!@].sh', 'src/[a b].sh', 'src/@.sh')], [True, False, False])
+
+    def test_landed_with_heal_ids_runs_healtimes_through_commitaudit(self):
+        # Self-heals entry hd63f6f0eac44. Bug caught: commitaudit.py:699 only calls healtimes() when a landed entry
+        # carries healIds, so no check exercised healtimes()'s epoch() parsing through its real caller. Includes a valid
+        # entry before landedSha (h000000000001), a non-string id entry before it, an unparseable time (ignored as
+        # None), and a dropped entry after landedSha (h000000000003).
+        landed_t = int(ca.git(self.repo, 'log', '-1', '--format=%ct', self.sha['L']))
+        iso = lambda ts: datetime.datetime.fromtimestamp(ts, datetime.UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as d:
+            out, lf = os.path.join(d, 'out.json'), os.path.join(d, 'landed.json')
+            with open(os.path.join(d, 'selfheals.jsonl'), 'w', encoding='utf-8') as fh:
+                rows = ({'id': 'h000000000001', 'time': iso(landed_t - 86400), 'finding': '[P2] src/b.sh:1: x'},
+                        {'id': 'h000000000002', 'time': 'not-a-time', 'finding': '[P2] src/b.sh:2: y'},
+                        {'id': 9, 'time': iso(landed_t - 3600), 'finding': '[P2] src/b.sh:3: z'})
+                fh.writelines(json.dumps(row) + '\n' for row in rows)
+            with open(os.path.join(d, 'healsdropped.jsonl'), 'w', encoding='utf-8') as fh:
+                fh.write(json.dumps({'id': 'h000000000003', 'time': iso(landed_t + 86400), 'finding': '[P2] src/b.sh:4: w'}) + '\n')
+            with open(lf, 'w', encoding='utf-8') as fh:
+                json.dump([{'id': 'p5', 'landedSha': self.sha['L'], 'signature': 'gnu-only-call', 'area': None,
+                            'healIds': ['h000000000001']}], fh)
+            rc = ca.main(['--repo', self.repo, '--head', self.head, '--diffs', 'none', '--source', 'selfheals',
+                          '--state', d, '--landed', lf, '--tests', TESTRX, '--out', out])
+            with open(out, encoding='utf-8') as fh:
+                got = json.load(fh)
+        self.assertEqual(rc, 0)
+        self.assertEqual([(x['id'], x['baselineHealsPerWeek'], x['afterHealsPerWeek']) for x in got.get('landed', [])],
+                         [('p5', 2.0, 1.0)])
 
 
 if __name__ == '__main__':
