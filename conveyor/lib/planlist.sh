@@ -95,8 +95,8 @@ planlive() {
 }
 # List active plans by default. With --all, include plans in Trash.
 # Return one JSON array, newest first, each record with spent (planspent()), saved (plansaved()),
-# mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
-# review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (and batchMissingMockup
+# mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()) and seatsMax (PRVSEATS, the most reviewers a
+# review takes, both for the Board's Review plan), seatUsd (planseatusd()), batch (and batchMissingMockup
 # when an unfrozen refused batch names a missing mockup, planbatch()) and filing
 # (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()),
 # frozen (whether filing/batch.json exists), ground (the record's, pending when it has none) and live (planlive())

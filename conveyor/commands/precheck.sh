@@ -28,7 +28,7 @@ PCBAD=0
 packget test.checkCommand pccc || { echo "conveyor precheck: the project pack's test.checkCommand could not be read" >&2; exit 2; }
 if [ -n "$pccc" ]; then
   pccache=$(mktemp -d) || { echo "conveyor precheck: a temporary cache folder could not be made" >&2; exit 2; }
-  pcout=$(cd "$PCTOP" && TMPDIR="$pccache" TS_BUILD_INFO_FILE="$pccache/check.tsbuildinfo" VITE_CACHE_DIR="$pccache/vite" \
+  pcout=$(cd "$PCTOP" && TMPDIR="$pccache" \
     NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require \"$HERE/tools/precheck-cache.cjs\"" \
     bash -c "$pccc" 2>&1 < /dev/null 8>&-) || { PCBAD=1; printf 'The checks failed (test.checkCommand: %s):\n%s\n' "$pccc" "${pcout:0:20000}"; }
   rm -rf "$pccache" || exit 2

@@ -41,8 +41,8 @@ const REPO_COUNT = (d, repo, cs) => {
 // as a card with no GitHub issue is still kept, which the snapshot shows by giving its body, a string: `cardissue`
 // files from that record, and refuses a card whose record was dropped (an old record's body is not given either).
 const committed = (c) => c.step === 'landed' && typeof c.sha === 'string' && c.sha !== '';
-// What its meta line names as its follow-ups: the issues its review filed, then what the owner's FILE answers filed
-// (asked: an issue number, or the card id of a follow-up card, named as it is, with no #).
+// What its meta line names as its follow-ups: what its review filed (followups), then what the owner's FILE answers
+// filed (asked), each entry an issue number or the card id of a follow-up card (named as it is, with no #).
 const followNames = (c) => [...(Array.isArray(c.followups) ? c.followups : []), ...(Array.isArray(c.asked) ? c.asked : [])]
   .flatMap((n) => (Number.isInteger(n) && n > 0 ? [`#${n}`] : typeof n === 'string' && n !== '' ? [n] : []));
 window.DASH_LANDED_RULES = { committed, fileable: (c) => committed(c) && typeof c.body === 'string', followNames };

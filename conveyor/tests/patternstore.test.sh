@@ -128,6 +128,9 @@ print(r.status, json.dumps([x for x in ps.get("tests", {}).get("patternScan", {}
     || fail "GET /part?repo=p0&tab=tests after the scan does not give g1 closed with its closedReason: $out"
 }
 
+# One pattern card fixture for mx/a.sh, shared by t_patternstoregone and t_patternstorestale.
+psmxcard() { printf '%s\n' "PATTERN: $1 | LINT | P2 | mx/a.sh | none | 1 | $1 again" 'CARD: Lint it' "FOR: $1" "PROOF: $2, $3" 'Add a lint.' ${4:+"$4"} '## Done when' '- The lint fails it.' 'END CARD'; }
+
 # Bugs it catches (issue 3258): a scan's model could not say a known pattern no longer holds, so x-topic, for a gate
 # the owner turned off, stayed proposed for good; and a closed pattern that a later scan gave again stayed closed. The
 # scans end as a real one does (psend() with the state done). The first gives `GONE: x-topic | ...`: x-topic must be
@@ -147,8 +150,7 @@ t_patternstoregone() {
     {id: "y-topic", status: "proposed", target: "mx/b.sh"}, {id: "f1", status: "filed", target: "mx/c.sh"},
     {id: "u-topic", status: "proposed", target: "mx/u.sh"},
     {id: "v-topic", status: "proposed", target: "mx/v.sh"}, {id: "w-topic", status: "proposed", target: "mx/w.sh"}]}' > "$ta/patterns.json" || fail "the store could not be written"
-  pscard() { printf '%s\n' "PATTERN: $1 | LINT | P2 | mx/a.sh | none | 1 | $1 again" 'CARD: Lint it' "FOR: $1" "PROOF: $a, $b" 'Add a lint.' ${2:+"$2"} '## Done when' '- The lint fails it.' 'END CARD'; }
-  { pscard y-topic 'GONE: w-topic | an example in a card'
+  { psmxcard y-topic "$a" "$b" 'GONE: w-topic | an example in a card'
     # A literal backtick in a code span used to leave the closing ** in the reason.
     printf '%s\n' '**GONE: x-topic | the gate is turned off**' 'GONE: y-topic | gone too' 'GONE: f1 | filed and gone' 'GONE: v-topic | the project removed `mx/v.sh`' \
       '**GONE: u-topic | the parser no longer accepts `` ` ``**'; } > "$ta/0000000000c6.txt"
@@ -158,7 +160,7 @@ t_patternstoregone() {
   out=$(jq -c '[.patterns[] | [.id, .status, .closedReason, (.closedAt | type)]] | sort' "$ta/patterns.json")
   [ "$out" = '[["f1","filed",null,"null"],["u-topic","closed","the parser no longer accepts `` ` ``","string"],["v-topic","closed","the project removed `mx/v.sh`","string"],["w-topic","proposed",null,"null"],["x-topic","closed","the gate is turned off","string"],["y-topic","proposed",null,"null"]]' ] \
     || fail "the store did not close x-topic, v-topic and u-topic alone with the reasons of their GONE lines: $out"
-  pscard x-topic > "$ta/0000000000c6.txt"; unset -f pscard
+  psmxcard x-topic "$a" "$b" > "$ta/0000000000c6.txt"
   fx_in 'psend "$TESTACTS/0000000000c6.txt" "{\"id\": \"0000000000c6\", \"mode\": \"history\"}" done > /dev/null'
   out=$(jq -c '.patterns[] | select(.id == "x-topic") | [.status, .closedReason, .closedAt]' "$ta/patterns.json")
   [ "$RC" = 0 ] && [ "$out" = '["proposed",null,null]' ] || fail "the scan that gave x-topic again did not set it proposed with no reason (exit $RC): $out"
@@ -185,8 +187,7 @@ t_patternstorestale() {
   a=$(printf 'a%.0s' {1..40}) b=$(printf 'b%.0s' {1..40})
   mkdir -p "$ta" && echo '{}' > "$ta/0000000000c7.facts" && : > "$ta/0000000000c7.txt" && echo '{}' > "$ta/0000000000c8.facts" \
     && printf '%s\n' "$a" "$b" > "$ta/0000000000c8.shas" || fail "the scan could not be written"
-  printf '%s\n' 'PATTERN: s15 | LINT | P2 | mx/a.sh | none | 1 | s15 again' 'CARD: Lint it' 'FOR: s15' "PROOF: $a, $b" 'Add a lint.' \
-    '## Done when' '- The lint fails it.' 'END CARD' '<!-- a note -->' > "$ta/0000000000c8.txt" || fail "the scan's text could not be written"
+  { psmxcard s15 "$a" "$b"; printf '%s\n' '<!-- a note -->'; } > "$ta/0000000000c8.txt" || fail "the scan's text could not be written"
   jq -n --argjson n "$now" '($n - 15 * 86400 | todate) as $a | ($n - 13 * 86400 | todate) as $b
     | {watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "s15", status: "proposed", writtenAt: $a},
       {id: "s13", status: "proposed", writtenAt: $b}, {id: "o1", status: "proposed"}, {id: "f1", status: "filed", writtenAt: $a}]}' > "$ta/patterns.json" \

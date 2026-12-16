@@ -24,7 +24,7 @@ blockledger() {
 # change, YES, or to a lint policy change, LINTYES: health lists it as waiting) or the owner shut it (OWNSHUT, or
 # while `shut` holds its mark, <card>.shut: shutopen(), lib/run.sh, writes it before it kills the card, so a block the
 # loop writes for the killed card first does not count), or it is a split part that waits on a sibling shut without
-# landing (waitsOn: partshut(), lib/partwait.sh, which partfree() gives back once the sibling lands), or its process
+# landing (waitsOn: partshut(), lib/partwait.sh, which partfree() gives back once the sibling is done), or its process
 # was gone (GONE, lib/run.sh: revive() after a restart of the machine or the loop, and `retry` of a stuck card whose
 # process is gone, stuckwhy() and unstick(); bug #3039: three cards a restart stopped paused the picks). GONE is read only where it is set: unset or empty, it matches no line. So no block that
 # counts is written by a pick itself: pick() reads the count under the records' lock before it picks, and every other

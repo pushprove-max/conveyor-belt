@@ -82,8 +82,9 @@ cardready() {
   # Same-file cards (at settle()): it holds its files from its landing step through its tests and landing, unless
   # it waits here on a card that holds one of them or goes before it. Its patch still applying to main, it goes on
   # with no second review (unless an ordered card went past it and main moved: then it is reviewed again on main);
-  # a change a session had to bring onto main since is reviewed again, giving way meanwhile (giveway()), unless the
-  # session left its change outside documentation (*.md) as it was (settle(), and the rebuild below). A card that
+  # a change a session had to bring onto main since is reviewed again, giving way meanwhile (giveway()), unless
+  # settle() left its change outside documentation (*.md) as it was, or the rebuild below (landconflict()) also kept
+  # no doubt and no *.md difference from main or from the reviewed tree (docsdoubt()). A card that
   # gave way runs its checks and tests first, holding nothing, and claims only once they passed (ready): its change
   # applying to main then. Any card lands only on main as its worktree holds it: when main moved since its checks and
   # tests ran (while it was away, during its tests or before its landing), its change is fitted onto main as it is now,

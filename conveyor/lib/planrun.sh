@@ -409,15 +409,7 @@ plandecsave() {
     k=$((k + 1)) why=''
     if [ "$k" -gt "$PLANDECTURN" ]; then why="a turn saves $PLANDECTURN decision blocks at most"
     else
-      x=$(jq -c --argjson m "$PLANDECBYTES" "$PLANDECJQ"'(if . != null and utf8bytelength <= $m then try {v: fromjson} catch null
-          else null end) as $p
-        | if $p == null then decblock($m)
-          else $p.v | if type == "object" and (.options | type) == "array" then .options |= map(if type == "object" then with_entries(
-              if (.key == "pros" or .key == "cons") and (.value | type) == "array" and all(.value[]; type == "string") then .value |= join("; ") else . end)
-            else . end) else . end
-          | if type == "object" and (.comparison | type) == "array" then .comparison |= map(
-              if type == "object" and keys == ["cells", "label"] and (.label | type) == "string" and (.cells | type) == "array"
-                and all(.cells[]; type == "string") then [.label] + .cells else . end) else . end | decof end' <<<"$b") && why=$(jq -r '.why // empty' <<<"$x") || return 1
+      x=$(jq -c --argjson m "$PLANDECBYTES" "$PLANDECJQ"'decblock($m)' <<<"$b") && why=$(jq -r '.why // empty' <<<"$x") || return 1
     fi
     if [ -z "$why" ]; then
       if f=$(plandecfile "$d" "$(jq -r .dec.id <<<"$x")"); then
@@ -740,7 +732,8 @@ plandecisions() {
   printf '%s\n' "${out[@]}" | jq -cs --argjson n "${#names[@]}" --args '{decisions: ., names: $ARGS.positional[:$n], shas: $ARGS.positional[$n:]}' "${names[@]}" "${shas[@]}"
 }
 # <id>: the plan's latest review round as the Board's Review plan reads it (parts/plan-review.js roundOf), its
-# round.json whole (lib/planreview.sh) with decisionIds: each name its packet saved a decision as (plandecnames()), to
+# round.json whole (lib/planreview.sh) with previousP0 (on a round whose state is not done: the count of open P0s in
+# the last completed round, prvcompleted() | prvblockers), decisionIds: each name its packet saved a decision as (plandecnames()), to
 # the id that decision had then (a decision of no text id, or not JSON, left out), so a quote of decision/<name> links
 # the decision the round reviewed, not one saved under that name since; and manifest: its packet's manifest.json (the
 # sha256 of each artifact it reviewed, prvmanifest(), lib/planreview.sh), null when it has none or it is no JSON array,
@@ -763,8 +756,8 @@ planround() {
   # limit for one argument (128 KiB), and jq could not start.
   printf '%s\n%s\n' "$r" "$mf" | jq -cs --argjson m "$ids" '.[0] + {decisionIds: $m, manifest: .[1]}'
 }
-# The mean cost of one review seat on this host by its CLI, model and effort, as the Board's Review plan estimates the
-# next round's seats: a JSON array of {cli, model, effort, usd, n (the seats it is the mean of)}, from the ledger's
+# The mean cost of one review seat on this host by its CLI, model and effort: a JSON array of
+# {cli, model, effort, usd, n (the seats it is the mean of)}, from the ledger's
 # review seat lines (prvspend()) with a price above 0 (a seat whose output reached no model costs 0); [] with none.
 planseatusd() {
   [ -s "$PLANS/spend.jsonl" ] || { echo '[]'; return 0; }

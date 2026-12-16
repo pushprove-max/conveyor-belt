@@ -3,26 +3,6 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# Precheck used to leave the pack's incremental build and Vite caches in linked, read-only dependencies.
-t_precheckcache() {
-  local out deps=$T/$CASE/deps
-  setup '[]'
-  mkdir -m 555 "$deps" && ln -s "$deps" "$R/node_modules" || fail "cannot link read-only dependencies"
-  touch "$R/app.ts"
-  # shellcheck disable=SC2016 # the pack reads the environment of precheck
-  tune --arg c 'set -e
-    info=${TS_BUILD_INFO_FILE:-node_modules/.tmp/app.tsbuildinfo}
-    vite=${VITE_CACHE_DIR:-node_modules/.vite}
-    tsc --incremental --noEmit --skipLibCheck --tsBuildInfoFile "$info" app.ts
-    test -s "$info"
-    mkdir -p "$vite"
-    touch "$vite/metadata.json"
-    [[ $info == "$TMPDIR/"* && $vite == "$TMPDIR/"* ]]
-    echo "$TMPDIR" > "$STUB/cache"' '.test.checkCommand = $c'
-  out=$(cd "$R" && PATH="$SRC/../node_modules/.bin:$PATH" loop precheck 2>&1) || fail "precheck with read-only node_modules: $out"
-  [ -s "$STUB/cache" ] && [ ! -e "$(<"$STUB/cache")" ] || fail "precheck skipped the checks or left their cache"
-}
-
 # With mutation checks off, a card with only mutation targets closed its issue before build.
 t_dwmutblock() {
   setup '[]'
