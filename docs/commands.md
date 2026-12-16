@@ -1090,7 +1090,8 @@ Plans:
   not counted. Its `batch` gives the `at`, `title` and `body` of each issue of the batch, in order, as `plan file`
   files them, with `ui`, the visible change as the pick reads it (`seen`, `section`, `approved`) and `benefit`
   (`hold`, `missing` or `ok`): the batch that a filing froze, or else the decision `batch` when a filing can read it.
-  It is `"refused"` for a decision `batch` that a filing does not take, and `null` when there is neither. Its `filing`
+  It is `"refused"` for a decision `batch` that a filing does not take (with `batchMissingMockup` when a valid unfrozen
+  batch names a mockup the plan no longer has), and `null` when there is neither. Its `filing`
   gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), and the
   state of each issue: `null` before a filing.
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in

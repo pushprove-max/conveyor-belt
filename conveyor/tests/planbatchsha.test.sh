@@ -83,3 +83,17 @@ t_planbatchsha() {
   x=$(loop plan list | jq -c --arg s "$s" '.[0] | [.frozen, (.mockups | map(.name, .sha256 == $s)), ([.batch[] | .batchMockup, .batchMockupSha == $s] | unique)]')
   [ "$x" = '[true,["ui",false],[true,"ui"]]' ] || fail "expected a frozen batch with the original digest apart from the newly saved ui: $x"
 }
+
+# Self-heals entry h1a8e60964b20. Bug it catches (planlist(), lib/planlist.sh): when a draft batch names a mockup that
+# the plan no longer has, plan list gave only batch: "refused", so Stage 5's map could not name the missing mockup.
+t_planbatchmissingmockup() {
+  local d x
+  pf_setup
+  d=$ST/plans/$PFID
+  rm -f "$d/artifacts/mockup/ui"
+  x=$(loop plan list | jq -c '.[0] | [.batch, (.batchMissingMockup // null)]')
+  [ "$x" = '["refused","ui"]' ] || fail "expected batch refused with batchMissingMockup ui: $x"
+  printf 'not json\n' > "$d/artifacts/decision/batch"
+  x=$(loop plan list | jq -c '.[0] | [.batch, (.batchMissingMockup // null)]')
+  [ "$x" = '["refused",null]' ] || fail "expected invalid batch JSON to omit batchMissingMockup: $x"
+}

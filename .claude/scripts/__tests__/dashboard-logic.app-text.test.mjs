@@ -102,6 +102,20 @@ test('namesKey: a Rules event that drops modelNames of the shown project keeps t
   } finally { app.last = was; }
 });
 
+// Bug it catches: on a two-project Board, the live snapshot holds project B in modelNames (others empty) while a
+// Rules panel event moves B into others with no modelNames, changing namesKey() and disarming armed Belt buttons.
+test('namesKey: a Rules event moving a second project from modelNames to others keeps the key', () => {
+  const was = app.last, a = { overrides: { m1: { name: 'Alpha' } }, names: null }, b = { overrides: { m2: { name: 'Beta' } }, names: null };
+  try {
+    app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, modelNames: { a, b } } } } };
+    const before = app.namesKey();
+    app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: { b: { prices: b }, c: { prices: null } }, readAt: 'later' } } } };
+    assert.equal(app.namesKey(), before, 'moving B from modelNames to others must not change namesKey');
+    app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: { b: { prices: { overrides: { m2: { name: 'Gamma' } }, names: null } } }, readAt: 'later' } } } };
+    assert.notEqual(app.namesKey(), before, 'renaming B\'s model must still change namesKey');
+  } finally { app.last = was; }
+});
+
 // Bug it catches: the live snapshot holds the shown project's prices alone (others empty), so a Belt card of another
 // project took the shown project's name; the snapshot's modelNames gives the card's own.
 test('modelName: a card of a project the snapshot left out takes its name from modelNames', () => {

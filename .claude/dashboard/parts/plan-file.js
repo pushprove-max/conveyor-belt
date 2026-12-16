@@ -17,6 +17,7 @@
   const JOURNAL = ['filing', 'stopped', 'done'], ISSUE = ['pending', 'filed', 'ambiguous', 'unfiled'];
   const SEEN = ['none', 'nothing', 'change'], BENEFIT = ['hold', 'missing', 'ok'];
   const REFUSED = 'The stored batch is not one a filing takes. Run preflight to see the batch validator\'s refusal.';
+  const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, SHA = /^[0-9a-f]{64}$/;  // an artifact's name, as lib/planreview.sh takes it
   // A UI issue's mockupRanges as planbatch() gives it: [[a, b]...] of whole numbers, 1 <= a <= b, or the filing's
   // refusal of its line (a string).
   const rangesOk = (r) => typeof r === 'string' || (Array.isArray(r) && r.length > 0
@@ -36,16 +37,22 @@
   // with no batch.
   function batchOf(p) {
     const b = obj(p) ? p.batch : null;
-    if (b === null || b === undefined) return { list: [], error: '', refused: false };
-    if (b === 'refused') return { list: [], error: '', refused: true };
+    if (b === null || b === undefined) return { list: [], error: '', refused: false, missingMockup: null };
+    if (b === 'refused') {
+      const m = p.batchMissingMockup;
+      if (m !== undefined && m !== null && (typeof m !== 'string' || !NAME.test(m))) {
+        return { list: [], error: 'The plan list gave a batch missing mockup name of a shape the Board does not read, so none is shown.', refused: false, missingMockup: null };
+      }
+      return { list: [], error: '', refused: true, missingMockup: m || null };
+    }
     const ok = Array.isArray(b) && b.length >= 1 && b.length <= 40 && b.every((x, i) => obj(x) && x.at === i + 1 && typeof x.title === 'string' && typeof x.body === 'string'
       && typeof x.ui === 'boolean' && (x.ui ? typeof x.mockupLines === 'string' && rangesOk(x.mockupRanges) : x.mockupLines === null && x.mockupRanges === null)
       && mockOk(x, b[0]) && (!x.ui || x.batchMockup !== null)
       && SEEN.includes(x.seen) && (x.section === null || typeof x.section === 'string') && typeof x.approved === 'boolean'
       && BENEFIT.includes(x.benefit));
-    if (!ok) return { list: [], error: 'The plan list gave a batch that is not a list of 1 to 40 issues of the shape the Board reads, in order, so none is shown.', refused: false };
+    if (!ok) return { list: [], error: 'The plan list gave a batch that is not a list of 1 to 40 issues of the shape the Board reads, in order, so none is shown.', refused: false, missingMockup: null };
     const list = b.map((x) => ({ ...x, pos: `@${x.at}`, role: b.length === 1 ? 'Issue' : x.at === 1 ? 'Parent' : 'Child' }));
-    return { list, error: '', refused: false };
+    return { list, error: '', refused: false, missingMockup: null };
   }
   // The filing journal of plan record p for its batch of n issues: {state, reason, repo, digest, ended, issues by at}, null with none,
   // or error when it is of another shape. ended: its state is filing, but its command no longer runs.
@@ -466,7 +473,6 @@
     });
     return { rows, bad };
   }
-  const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, SHA = /^[0-9a-f]{64}$/;  // an artifact's name, as lib/planreview.sh takes it
   // The mockups of plan record p: list ({name, digest}, the record's order, the last the newest), those read whole (a
   // second one of a name is left out), and bad, the count left out.
   function versionsOf(p) {
@@ -514,6 +520,7 @@
   // which names no mockup the Board can read (planbatch() refuses one whose mockup the plan no longer has).
   // Bug: a refused batch was drawn on the newest mockup, with No issue chips, in place of the one it names.
   function mapOf(vs, b) {
+    if (b.missingMockup) return { why: `The batch names the mockup \`${b.missingMockup}\`, which the plan no longer has.` };
     if (b.refused) return { why: 'The stored batch is refused, so the map shows no mockup. Run preflight to see why, such as a mockup the batch names that the plan no longer has.' };
     return mockupOf(vs, b.list);
   }

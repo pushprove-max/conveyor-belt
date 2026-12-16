@@ -771,11 +771,12 @@ planseatusd() {
   jq -sc '[.[] | objects | select(.review != null and (.usd | type) == "number" and .usd > 0) | {cli, model, effort, usd}]
     | group_by([.cli, .model, .effort]) | map(.[0] + {usd: (map(.usd) | add / length), n: length})' "$PLANS/spend.jsonl"
 }
-# <id>: the plan's batch as the Board reads it (parts/plan-file.js batchOf), a JSON array of {at, title,
+# <id> [list]: the plan's batch as the Board reads it (parts/plan-file.js batchOf), a JSON array of {at, title,
 # body, ui, mockupLines, mockupRanges, batchMockup, batchMockupSha, seen, section, approved, benefit} in order: the batch its filing
 # froze (filing/batch.json, commands/plan-file.sh) once a filing has begun, else its decision batch while that is of
 # the form a filing takes (PFOK) and the plan and mockup it names are stored; "refused" for a stored decision batch
-# that is not, so the Board sends you to
+# that is not (or, with `list`, `{batch: "refused", batchMissingMockup: <name>}` when a valid unfrozen batch names a
+# mockup file the plan no longer has), so the Board sends you to
 # the preflight for the validator's refusal; null with neither. Each title and body is as `plan file` files it
 # (heldform() with the plan's line, then ghnamed(), lib/issues.sh: each `Depends on: @<k>` of an issue the journal has
 # filed as its number); ui is the journal's (a standalone issue or child with a `Mockup lines:` line outside fenced blocks, pfuiats(), of
@@ -799,7 +800,14 @@ planbatch() {
     # The filing's own reader (pfbatch, commands/plan-file.sh): a batch it refuses is refused here, not an error of the list.
     b=$(pfbatch "$d/artifacts/decision/batch") || b=''
     p=$(jq -r '.plan // empty' <<<"${b:-null}") && mn=$(jq -r '.mockup // empty' <<<"${b:-null}") && mf=$d/artifacts/mockup/$mn || return 1
-    [ -n "$b" ] && [ -f "$d/artifacts/decision/$p" ] && { [ -z "$mn" ] || [ -f "$mf" ]; } || { echo '"refused"'; return 0; }
+    if ! { [ -n "$b" ] && [ -f "$d/artifacts/decision/$p" ] && { [ -z "$mn" ] || [ -f "$mf" ]; }; }; then
+      if [ "${2-}" = list ] && [ -n "$b" ] && [ -n "$mn" ] && [ ! -f "$mf" ]; then
+        jq -cn --arg m "$mn" '{batch: "refused", batchMissingMockup: $m}'
+      else
+        echo '"refused"'
+      fi
+      return 0
+    fi
     line="Plan: $p $(p_sha256 < "$d/artifacts/decision/$p" | cut -c1-12)"
     [ -z "$mn" ] || ms=$(p_sha256 < "$mf") || return 1
   fi
@@ -832,8 +840,8 @@ planfiling() {
   if [ "${2-}" = list ]; then
     digest=$(p_sha256 < "$j") && repo=$(pfrepo "$j" known) || return 1
   fi
-  jq -c --argjson r "$r" --arg digest "$digest" --arg repo "$repo" '{state, reason, $repo, $digest, running: $r,
-    issues: [.issues[] | {at, title, state, url, number, ready, attached, ui, mockup: (.mockup != null)}]}' "$j"
+  jq -c --argjson r "$r" --arg digest "$digest" --arg repo "$repo" '(.state == "done") as $done | {state, reason, $repo, $digest, running: $r,
+    issues: [.issues[] | {at, title, state, url, number, ready: (if $done and (has("ready") | not) then true else .ready end), attached, ui, mockup: (.mockup != null)}]}' "$j"
 }
 # <id>: true when the plan's newest start event has sharedAccount (its run spends the cards' Claude account, plango()),
 # else false, as the Board's Plan page reads it after a reload. A line still being added is not JSON yet: it is

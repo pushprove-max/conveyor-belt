@@ -46,6 +46,19 @@ test('plan map mapOf: a refused batch draws no mockup and says why', () => {
   assert.match(r.why, /^The stored batch is refused, so the map shows no mockup\. Run preflight/);
 });
 
+// Bug it catches: when a draft batch names a mockup the version limit removed (v1), plan list refused the batch and
+// the map told the user to run preflight instead of naming the missing mockup directly.
+test('plan map batchOf and mapOf: a refused batch naming a missing mockup reports that mockup directly', () => {
+  const b = PF.batchOf({ batch: 'refused', batchMissingMockup: 'v1' });
+  assert.equal(b.refused, true);
+  assert.equal(b.error, '');
+  const r = PF.mapOf([{ name: 'v11', digest: C }], b);
+  assert.equal(r.v, undefined);
+  assert.equal(r.why, 'The batch names the mockup `v1`, which the plan no longer has.');
+  const bad = PF.batchOf({ batch: 'refused', batchMissingMockup: '../etc' });
+  assert.notEqual(bad.error, '', 'an invalid mockup name shape is refused');
+});
+
 // Bug it catches: a batch item whose digest is not a sha256, or differs from @1's, was read, so the map compared
 // the version with a digest the engine did not give.
 test('plan map batchOf: the batch mockup digest is a sha256, the same on each issue', () => {

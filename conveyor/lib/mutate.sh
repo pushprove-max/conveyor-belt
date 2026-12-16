@@ -298,7 +298,7 @@ mutate() { # <test file> | ask <test file>...
 # The check of <file>, under the lock: the newest one of it that has not ended (stopped, or running when the engine
 # running it was ended) resumes; else a new one, on main's <commit>. Prints its id and the state it is left in.
 mutrun() { # <file> <main's commit>
-  local f=$1 sha=$2 r id wt out src=() seed i m n why
+  local f=$1 sha=$2 r id wt out src=() seed i m n why pid=$BASHPID
   r=$(mutrecs | jq -c --arg f "$f" 'map(select(.file == $f and (.state == "stopped" or .state == "running"))) | max_by(.at) // empty')
   if [ -n "$r" ]; then
     id=$(jq -r .id <<<"$r"); sha=$(jq -r .sha <<<"$r")
@@ -309,7 +309,7 @@ mutrun() { # <file> <main's commit>
   fi
   wt=$CARDS/mutate/$id
   mutunask "$f"
-  r=$(jq -c --argjson p "$BASHPID" '.state = "running" | .pid = $p | del(.reason)' <<<"$r")
+  r=$(jq -c --argjson p "$pid" '.state = "running" | .pid = $p | .runs = ((.runs // 0) + 1) | del(.reason)' <<<"$r")
   taput "$MUTS/$id.json" "$r" || { echo "conveyor: the record of the mutation check could not be written; nothing checked" >&2; return 1; }
   if out=$({ tadrop "$wt"; rm -rf "$wt".*; mkdir -p "${wt%/*}" && git -C "$MAIN" worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null); then
     if [ "$(jq -r .seed <<<"$r")" = null ]; then

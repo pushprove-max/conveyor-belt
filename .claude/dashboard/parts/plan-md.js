@@ -155,6 +155,7 @@
     && !(late(m) && before.trim() && typeof it.text[it.text.length - 1] === 'string' && it.para);
   // to (el()'s) for a block that opens on line n of the answer: with no kind (no block saved) from line to.cut on.
   const upTo = (to, n) => (to && Number.isInteger(to.cut) && n >= to.cut ? { ...to, kind: null } : to);
+  const writing = (h) => h('p', 'board-from', 'writing a block');
   function itemLine(h, lines, j, it, to, seen) {
     if (ind(lines[j]) < it.col || !FENCE.test(lines[j].slice(it.col))) {
       it.text.push(lines[j].trim());
@@ -165,9 +166,8 @@
     let k = j;
     while (k < lines.length && (!lines[k].trim() || ind(lines[k]) >= it.col)) k++;
     const [b, n] = blockEl(h, lines.slice(j, k).map((x) => x.slice(it.col)), 0, upTo(to, j), seen);
-    if (!seen.closed && k === lines.length) seen.open = j;
     for (let x = j; x < j + n; x++) seen.fenced.add(x);
-    it.text.push(b);
+    it.text.push(seen.live && !seen.closed && k === lines.length ? writing(h) : b);
     return n;
   }
   // The item a line indented ind spaces under the last of items goes to: the last item of the list inside it, when that
@@ -199,9 +199,8 @@
     let k = j + 1;
     while (k < lines.length && (!lines[k].trim() || ind(lines[k]) >= it.col)) k++;
     const [pre, n, closed] = fence(h, lines.slice(j, k).map((x) => x.slice(it.col)), 0);
-    if (!closed && k === lines.length) seen.open = j;
     for (let x = j; x < j + n; x++) seen.fenced.add(x);
-    it.text = [pre];
+    it.text = [seen.live && !closed && k === lines.length ? writing(h) : pre];
     it.para = false;
     return n;
   }
@@ -318,20 +317,25 @@
     const s = String(text ?? '');
     if (s.length > MAX) return h('div', 'plan-md', s);
     const lines = s.replace(/\r\n?/g, '\n').split('\n');
-    let seen = { decisions: 0, fenced: new Set() }, box = draw(h, lines, to, seen);
+    let seen = { decisions: 0, fenced: new Set(), live: Boolean(live) }, box = draw(h, lines, to, seen);
     const cut = to && to.kind ? lines.findIndex((x, n) => !seen.fenced.has(n) && odd(lines, n)) : -1;
     if (cut >= 0) {
       to = { ...to, cut };
-      seen = { decisions: 0, fenced: new Set() };
+      seen = { decisions: 0, fenced: new Set(), live: Boolean(live) };
       box = draw(h, lines, to, seen);
     }
-    if (!live || seen.open === undefined) return box;
-    box = draw(h, lines.slice(0, seen.open), to, { decisions: 0, fenced: new Set() });
-    box.append(h('p', 'board-from', 'writing a block'));
     return box;
   }
-  // The lines of an answer drawn into one element (el()'s; seen: blockEl()'s, and open: the first line of a fenced
-  // block that no fence closes and that runs to the end of lines).
+  // A paragraph at lines[i]: runs to a blank line or a line that starts a block; a late() item goes on it while the
+  // engine's paragraph goes on (goesOn(), from none before line i). Bug: "2. Example" after "Intro" and "===" was text,
+  // so a fence under it showed as code.
+  function paragraph(h, lines, i, to) {
+    let j = i + 1, open = goesOn(false, lines[i]);
+    while (j < lines.length && lines[j].trim() && ((open && late(ITEM.exec(lines[j]))) || !starts(lines, j))) open = goesOn(open, lines[j++]);
+    return [paraEl(h, lines.slice(i, j).map((x) => x.trim()).join('\n'), to), j];
+  }
+  // The lines of an answer drawn into one element (el()'s; seen: blockEl()'s, and live: replace an unclosed fence at
+  // the end of lines in place with "writing a block").
   function draw(h, lines, to, seen) {
     const box = h('div', 'plan-md');
     let i = 0;
@@ -341,8 +345,8 @@
       if (!line.trim()) { i++; continue; }
       if (FENCE.test(line)) {
         got = blockEl(h, lines, i, upTo(to, i), seen);
-        if (!seen.closed) seen.open = i;
         for (let x = i; x < got[1]; x++) seen.fenced.add(x);
+        if (seen.live && !seen.closed) got[0] = writing(h);
       }
       else if (HEAD.test(line)) { const m = HEAD.exec(line); got = [inline(h, h(`h${m[1].length}`, 'plan-md-h'), m[2]), i + 1]; }
       else if (RULE.test(line)) got = [h('hr'), i + 1];
@@ -355,14 +359,7 @@
       }
       else if (isTable(lines, i)) got = table(h, lines, i);
       else if (ITEM.exec(line) && ITEM.exec(line)[1].length < 4) got = list(h, lines, i, to, seen);
-      else {
-        // A paragraph runs to a blank line or a line that starts a block; a late() item goes on it while the engine's
-        // paragraph goes on (goesOn(), from none before line i). Bug: "2. Example" after "Intro" and "===" was text,
-        // so a fence under it showed as code.
-        let j = i + 1, open = goesOn(false, line);
-        while (j < lines.length && lines[j].trim() && ((open && late(ITEM.exec(lines[j]))) || !starts(lines, j))) open = goesOn(open, lines[j++]);
-        got = [paraEl(h, lines.slice(i, j).map((x) => x.trim()).join('\n'), to), j];
-      }
+      else got = paragraph(h, lines, i, to);
       box.append(got[0]);
       i = got[1];
     }

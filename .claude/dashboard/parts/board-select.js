@@ -21,10 +21,11 @@
   // pinIds (parts/board-followups.js) and guarded (parts/board-push.js) are of other parts.
   let S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, elOf, PART, DEPENDS_MAX, later;
   const MAX = 50;
-  // on: Select is on; keys: the selected rows (keyOf); running: an action of the bar is out; dep: the bar's Depends
+  // on: Select is on; keys: the selected rows (keyOf); running: projects with a bar action out; dep: the bar's Depends
   // on… field is open, with its text; heard: the page's press listener is set (selDrawn). Close issue's armed state is
   // the Board's own (S.armed, set by guarded(): bar()).
-  const B = { on: false, keys: new Set(), running: false, dep: false, depText: '', heard: false };
+  const B = { on: false, keys: new Set(), running: new Set(), dep: false, depText: '', heard: false };
+  const running = () => (S.d ? B.running.has(S.d.repo) : B.running.size > 0);
   // How long the first press of Close issue waits for the second.
   const ARM_MS = 6000;
   // A row's key: the project and its issue number, or its card id for a card with no GitHub issue.
@@ -135,9 +136,9 @@
   // The action what for each selected row, one after the other, to the project on screen at the press. Only one change
   // is out at a time for a project (send()): the bar waits while another is out for the project on screen.
   function run(what, ns = []) {
-    if (S.busy || B.running) { say('Wait: the build machine did not answer the last change yet.'); return Promise.resolve(false); }
+    if (S.busy || running()) { say('Wait: the build machine did not answer the last change yet.'); return Promise.resolve(false); }
     const { m: all } = listed(), repo = S.d.repo, repoUrl = S.d.repoUrl, done = [], skipped = [], failed = [];
-    B.running = true;
+    B.running.add(repo);
     const one = (k) => {
       const r = all.get(k);
       // An issue while GitHub did not list the issues: nothing says what it is now.
@@ -153,12 +154,12 @@
       });
     };
     return Array.from(B.keys).reduce((p, k) => p.then(() => one(k)), Promise.resolve()).then(() => {
-      B.running = false;
-      if (what === 'depends' && done.length) { B.dep = false; B.depText = ''; }
+      B.running.delete(repo);
+      if (what === 'depends' && done.length && S.d && repo === S.d.repo) { B.dep = false; B.depText = ''; }
       say(result(what, done, skipped, failed, repo, repoUrl), null, undefined, repo);
       draw();
       return true;
-    });
+    }, (e) => { B.running.delete(repo); draw(); throw e; });
   }
   // Depends on…: the issue numbers typed, for each selected issue.
   function addDeps() {
@@ -186,7 +187,7 @@
   const issueKeys = () => Array.from(B.keys).filter((k) => /^#/.test(nameOfKey(k))).length;
   // The bar at the foot: the count, the actions and Clear; the Depends on… field when open; the limit at MAX.
   function bar() {
-    const h = S.ctx.h, n = B.keys.size, bar = h('div', 'board-selbar'), off = S.busy || B.running;
+    const h = S.ctx.h, n = B.keys.size, bar = h('div', 'board-selbar'), off = S.busy || running();
     bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Act on the selected issues');
     // Each button has a class of its own (its key): a part drawn again is found by its tag and class (ctx.renew).
     const act = (text, cls, key, fn) => { const b = button(text, `${cls} ${key}`, key, `${text} for the ${plural(n)} selected`, fn); b.disabled = off; return b; };

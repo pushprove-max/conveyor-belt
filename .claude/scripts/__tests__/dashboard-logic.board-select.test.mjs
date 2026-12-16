@@ -20,7 +20,7 @@ const list = (l) => (Array.isArray(l) ? l : []);
 // is out); on.refuse: the issue ids send() answers not done.
 function board(d, order) {
   const S = { d, ctx: { h: node, chip: (t) => node('span', 'chip', t), setText() {}, tag: (r) => node('span', 'tag', r) }, released: new Set() };
-  const on = { hide: false, sent: [], said: [], bar: [], switchTo: null, refuse: [], clicks: {} };
+  const on = { hide: false, sent: [], said: [], bar: [], switchTo: null, refuse: [], clicks: {}, wait: null };
   const parts = {};
   const shared = {
     S, num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null), issues: list, ctl: () => ({ order }),
@@ -34,6 +34,7 @@ function board(d, order) {
       if (on.switchTo) S.d = on.switchTo;
       const ok = !on.refuse.includes(ids[0]);
       if (!ok) S.said = on.kept || { text: 'Not done: refused', repo };  // on.kept: the line say() kept over the refusal
+      if (on.wait) { const p = on.wait(what, ids, repo); if (p) return p; }
       return Promise.resolve(ok);
     },
   };
@@ -54,7 +55,8 @@ function board(d, order) {
   const press = (key) => on.clicks.click({ target: { closest: (q) => (q === '[data-sel]' ? { dataset: { sel: key } } : null) }, preventDefault() {} });
   const barText = () => on.bar.map(textOf).join('');
   const act = (key) => on.bar[0].kids.find((k) => k.className && k.className.split(' ').includes(key)).fn;
-  return { on, press, barText, act, draw: shared.draw };
+  const btn = (key) => on.bar[0].kids.find((k) => k.className && k.className.split(' ').includes(key));
+  return { S, on, press, barText, act, btn, draw: shared.draw };
 }
 
 // Bug it catches: a pinned card that waits on an issue (so not among the cards to build next) left the selection when
@@ -95,4 +97,31 @@ test('run: a refusal whose line another project kept is not given that line as i
   t.on.kept = { text: 'Done. The Board shows it in about a minute.', repo: 'widgetshop' };
   await t.act('sel-hold')();
   assert.match(textOf(t.on.said.at(-1)), /Not done for #20: not done$/);
+});
+
+// Bug it catches: B.running was a single flag for the whole panel, so a batch sending in project A disabled the
+// selection bar and made run() refuse selection actions in project B while A's batch was still in flight.
+test('run and bar: a running batch in one project does not block selection actions in another project', async () => {
+  const a = { repo: 'sample', repoUrl: 'https://github.com/example/sample', queue: [{ issue: 20 }, { issue: 21 }] };
+  const b = { repo: 'widgetshop', repoUrl: 'https://github.com/example/widgetshop', queue: [{ issue: 5 }] };
+  const t = board(a, []);
+  t.press('sample:20');
+  let finishA;
+  t.on.wait = (what, ids, repo) => (repo === 'sample' ? new Promise((r) => { finishA = () => r(true); }) : null);
+  const runA = t.act('sel-hold')();
+  // Switch to project B while A's batch is still running.
+  t.S.d = b; t.draw();
+  t.press('widgetshop:5');
+  assert.equal(t.btn('sel-hold').disabled, false, 'Hold in project B must stay enabled while project A runs a batch');
+  const okB = await t.act('sel-hold')();
+  assert.equal(okB, true, 'project B must run its batch while project A is still in flight');
+  assert.deepEqual(JSON.parse(JSON.stringify(t.on.sent.filter(([, , r]) => r === 'widgetshop'))), [['hold', ['5'], 'widgetshop']]);
+  // Switch back to project A while A's batch is still running: A stays blocked.
+  t.S.d = a; t.draw();
+  t.press('sample:21');
+  assert.equal(t.btn('sel-hold').disabled, true, 'Hold in project A must stay disabled while A\'s batch runs');
+  assert.equal(await t.act('sel-hold')(), false, 'project A must refuse a second batch while its first runs');
+  finishA();
+  await runA;
+  assert.equal(t.btn('sel-hold').disabled, false, 'Hold in project A re-enables once its batch ends');
 });

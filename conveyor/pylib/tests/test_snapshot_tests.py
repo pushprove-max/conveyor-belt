@@ -501,6 +501,19 @@ class Reset(unittest.TestCase):
             t, runs = self.build(main, st, d, new)
             self.assertEqual((t.get("reset"), runs), (new, [st]), "a report over an hour old is built again, then read")
 
+    def test_mutation_runs_projected(self):
+        """Bug caught (h43a65c3d8451): snapshot tests.py dropped mutation.runs, so a check that resumed and paused
+        again with identical tried and reason looked unchanged to the Board and stayed Queued."""
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, False)
+            mut = {"id": "abcdef012345", "file": "t/a.test.sh", "at": "2026-11-09T02:00:00Z", "sha": "a" * 40,
+                   "seed": 1, "state": "stopped", "reason": "1 test run(s) on this machine ask for a test slot or hold one",
+                   "mutants": [{}, {}], "tried": 1, "killed": 1, "survived": [], "noresult": 0, "notMutated": [], "end": None, "runs": 2}
+            write(os.path.join(st, "testactions", "mutations", "abcdef012345.json"), json.dumps(mut))
+            t, _ = self.build(main, st, d, {"at": "2026-11-10T12:00:00Z", "whole": 1, "need": 1, "rows": [], "plan": None})
+            row = next(x for x in t["files"] if x["file"] == "t/a.test.sh")
+            self.assertEqual(row["mutation"].get("runs"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

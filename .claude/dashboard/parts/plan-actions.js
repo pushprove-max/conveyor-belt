@@ -129,7 +129,8 @@
       if (s.body.run) text.append(' ', [plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? ` (${plan.effort})` : '');
       row.append(spinner, text);
       const off = Boolean(dr.busy || r.failed || r.readOnly);
-      if (dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, dr.note?.refusedRetry)) {
+      const refused = dr.refusedRetry?.[plan.id];
+      if (dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, refused ? { id: plan.id, run: refused } : null)) {
         row.append(api.button(h, 'Retry last turn', 'btn', 'plan-rerun-' + plan.id, off,
           () => api.armOn('resume', plan, 'Run the last turn of plan ' + plan.id + ' again')));
       } else row.append(api.button(h, 'Stop', 'btn btn-sm', s.id, off, () => api.stop(plan, s)));

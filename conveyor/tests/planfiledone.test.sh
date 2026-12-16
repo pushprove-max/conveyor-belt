@@ -95,3 +95,19 @@ t_planfilebigbody() {
   BASH_ENV='' loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
     || fail "preflight refused a body at the byte limit: $(tail -c 1000 "$T/$CASE/out")"
 }
+
+# Self-heals entry h8c256b89d10a (B7). Bug it catches (planfiling(), lib/planrun.sh): a legacy done filing journal
+# written before ready was recorded emitted ready: null in plan list, so the Board's filingOf() rejected it as a shape
+# error; a non-done journal missing ready must keep ready: null.
+t_planfilinglegacyready() {
+  local j got
+  pf_setup
+  loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "initial filing failed: $(cat "$T/$CASE/out")"
+  j=$ST/plans/$PFID/filing/journal.json
+  jq -c '.issues |= map(del(.ready))' "$j" > "$j.new" && mv -f "$j.new" "$j" || fail "strip ready"
+  got=$(loop plan list | jq -c '.[0].filing | [.state, (.issues | map(.ready))]')
+  [ "$got" = '["done",[true,true,true]]' ] || fail "legacy done journal without ready did not project ready: true: $got"
+  jq -c '.state = "stopped"' "$j" > "$j.new" && mv -f "$j.new" "$j" || fail "mark stopped"
+  got=$(loop plan list | jq -c '.[0].filing | [.state, (.issues | map(.ready))]')
+  [ "$got" = '["stopped",[null,null,null]]' ] || fail "non-done journal without ready should keep ready: null: $got"
+}

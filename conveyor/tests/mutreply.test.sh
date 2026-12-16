@@ -76,3 +76,34 @@ t_mutreplyclear() {
   [ "$RC" = 0 ] || fail "the mutation resume or the card's end did not run (exit $RC): $(cat "$T/$CASE/run.out")"
   [ ! -e "$FXWT.mutreply" ] || fail "the card's end left the mutation resume's reply file $FXWT.mutreply"
 }
+
+# Self-heals entry h43a65c3d8451. Bug it catches (mutrun(), lib/mutate.sh; testspart(), lib/testfiles.sh): a stopped
+# mutation check that resumes and is held again by mutheld() before trying a mutant wrote the exact same JSON record
+# (same id, at, tried, reason, end: null), so the Board's mutSeen() kept it Queued instead of Paused.
+t_mutresumeheld() {
+  local sha id before after tp
+  setup "[]"
+  mkdir -p "$R/t"
+  printf '%s\n' '#!/usr/bin/env bash' 'true' > "$R/t/a.test.sh"
+  git -C "$R" add t/a.test.sh && git -C "$R" commit -qm "add test file" || fail "commit"
+  sha=$(git -C "$R" rev-parse HEAD)
+  mkdir -p "$ST/testactions/mutations"
+  id=abcdef012345
+  jq -cn --arg id "$id" --arg sha "$sha" '{id: $id, action: "mutate", file: "t/a.test.sh", project: "p", at: "2026-01-01T00:00:01Z", sha: $sha,
+    seed: 1, state: "stopped", reason: "1 test run(s) on this machine ask for a test slot or hold one", base: "pass", next: 1,
+    mutants: [{source: "a.sh", line: 1, kind: "sh", before: "a", after: "b"}, {source: "a.sh", line: 2, kind: "sh", before: "c", after: "d"}],
+    tried: 1, killed: 1, survived: [], noresult: 0, notMutated: [], blobs: {}, end: null, runs: 1}' > "$ST/testactions/mutations/$id.json"
+  before=$(jq -c . "$ST/testactions/mutations/$id.json")
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'mutheld() { echo "1 test run(s) on this machine ask for a test slot or hold one"; return 0; }
+    mutate t/a.test.sh > /dev/null'
+  [ "$RC" = 0 ] || fail "mutate resume failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  after=$(jq -c . "$ST/testactions/mutations/$id.json")
+  [ "$after" != "$before" ] || fail "resuming and pausing again before a mutant left the record identical: $after"
+  [ "$(jq -r .runs <<<"$after")" = 2 ] || fail "expected runs to increment to 2: $after"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'testspart "2026-01-01"'
+  [ "$RC" = 0 ] || fail "testspart failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  tp=$(jq -r '.files[] | select(.file == "t/a.test.sh") | .mutation.runs // empty' "$T/$CASE/run.out")
+  [ "$tp" = 2 ] || fail "testspart did not project mutation.runs=2: $(cat "$T/$CASE/run.out")"
+}

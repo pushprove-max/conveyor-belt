@@ -3526,7 +3526,7 @@ Each check keeps its record in `testactions/mutations/<id>.json` of the state fo
 failed), `reason` (why it stopped or failed), `base` (the run with no mutant: pass or fail; null before it), `next`
 (the next mutant to run), `mutants` (each `{source, line, kind, before, after}`), `tried`, `killed`, `survived` (each
 mutant that survived, as `{source, line, kind, before, after}`), `noresult`, `notMutated` (the sources of a kind the
-rules do not read), `blobs` (the test file's and its sources' blobs at `sha`), `pid` while it runs, and `end`. The
+rules do not read), `blobs` (the test file's and its sources' blobs at `sha`), `runs` (the count of starts and resumes), `pid` while it runs, and `end`. The
 snapshot's tests part, and so the Board's, carries each file's newest check as `mutation`, its place in the asked
 list (`testactions/mutations/asked`, 1 first) as `mutationPlace`, and, for each landed Optimize issue of the file, the
 newest check that ended done before it landed and after (`mutantsBefore`, `mutantsAfter`: `{at, killed, of}`).

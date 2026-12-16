@@ -33,6 +33,22 @@ test('PLAN_MD.el live: an open block is read as the drawing reads fences, and th
   assert.match(mdText(long), /^# Run\n```\nx/);
 });
 
+// Bug it catches: an open fence inside a list item while streaming placed "writing a block" after the whole list
+// instead of inside the item that holds the fence.
+test('PLAN_MD.el live: an open fence inside a list item keeps its placeholder inside that item', () => {
+  const item = live('- Run\n  ```sh\n  pwd');
+  assert.deepEqual(item.kids.map((k) => k.tag), ['ul'], 'the placeholder is not appended after the list');
+  const li = item.kids[0].kids[0];
+  assert.deepEqual(li.kids.map((k) => (typeof k === 'string' ? k : `${k.tag}.${k.cls}`)), ['Run', 'p.board-from']);
+  assert.equal(mdText(li), 'Runwriting a block');
+  const firstLine = live('- ```sh\n  pwd');
+  assert.deepEqual(firstLine.kids.map((k) => k.tag), ['ul'], 'a first-line bullet fence stays inside its list');
+  assert.equal(mdText(firstLine.kids[0].kids[0]), 'writing a block');
+  const nested = live('- Outer\n  - Inner\n    ```sh\n    pwd');
+  assert.deepEqual(nested.kids.map((k) => k.tag), ['ul']);
+  assert.equal(mdText(nested.kids[0].kids[0].kids[1].kids[0]), 'Innerwriting a block');
+});
+
 const saved = (s) => mdCtx.window.PLAN_MD.el(mdH, s, null, false);
 test('PLAN_MD.el: a declaration keeps Markdown literal through its closing line', () => {
   const declaration = '<!DOCTYPE html SYSTEM\n"**draft**">';
