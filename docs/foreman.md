@@ -549,7 +549,9 @@ seconds again:
   cannot read these words on the host ([Standing yes](#standing-yes)).
 - A stopped process: the engine, or the process of a card, is stopped (state T in `ps`). The wake names it. Run
   `kill -CONT` with each process ID of the tree, as the wake gives it, on the machine where the engine runs to resume it.
-  When health gives the card `busy`, the wake also gives the time at which a program under the card last used CPU.
+  When only a card is stopped and health gives it `busy`, the wake also gives the time at which a program under the card
+  last used CPU. When the engine is stopped, one wake names the engine, each card it holds and the resume command for
+  any card whose own process is stopped too. That engine wake omits the CPU time even when health gives a card `busy`.
 - A card that is still blocked 30 minutes after its first wake: the wake says "#N has been blocked for <time> (since
   <time>)" and gives the reason. A card with no issue shows its name and its card ID in place of "#N", for example
   "Review follow-up of #7 (card <id>)". While the card stays blocked, the next wake comes one hour later, and then each hour. If one of
@@ -932,8 +934,10 @@ with its label and issue (at most 50), then how many there are. A part that you 
 `Mockup not built:`, with the same ranges. When the command files the issues, it shows each of these lines, so the
 Foreman tells you about them. A range past the mockup's last line, and a mockup over 5 MB or not an HTML document,
 stop the command before it files an issue. Without `--mockup`, the command refuses a plan that names a `.html` file,
-and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB, opened as a plan
-file is (see the list below). A file counts by the
+and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB. The check reads
+the whole session transcript and counts a `Read` tool call or a Bash command that opens the file with `cat`, `sed`,
+`head`, `tail`, `less`, `awk`, `grep`, `egrep`, `fgrep` or `rg`, as a source of `cp`, or on standard input (`<`).
+When the check cannot read the transcript, it refuses the run. A file counts by the
 larger of its size now and the part of it that the session saw, and a file removed since counts too. Each refusal names
 `--mockup <file>`. If the HTML file belongs to another plan, you can clear the session check after the Foreman
 opens this plan in the same session. Type `plan.md has no mockup` or answer Yes when the picker asks

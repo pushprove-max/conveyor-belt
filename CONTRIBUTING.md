@@ -157,7 +157,7 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   processes of their cases. Each fork then copies fewer page table entries, so the tests use less system time. A
   `glibc.malloc.hugetlb` entry that `GLIBC_TUNABLES` has already stays as it is. To turn the setting off, set
   `CONVEYOR_TEST_HUGETLB=0` before the run. On macOS, and with the mode `never`, the tests set nothing.
-- `/units` (`hooks/units.tsx`): `claude plugin validate .` in the plugin's checkout. The project's checks run it when
+- `/pulse` (`hooks/units.tsx`): `claude plugin validate .` in the plugin's checkout. The project's checks run it when
   a change touches `hooks/`, `types/` or `.claude-plugin/`.
 - To run one card in the foreground, with no service, run `CONVEYOR_MAIN="$PWD" conveyor.sh run 1` in the project's
   checkout. `CONVEYOR_MAIN` names the project, as the engine's own checkout is the default.
