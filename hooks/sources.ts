@@ -1118,10 +1118,10 @@ export const fastText = (s: State): string => {
 }
 // The Foreman indicator for the session `sid`, from the fetch's foreman fields: <session the role mark names> <waiter
 // pid> <its commit, - from a checkout> <its session> <1: that waiter runs> <the commit the project runs now> <each
-// watcher name:up|down> <the waiter's state, lib.sh waiter_state: listening, starting again, or down: <why>> <since
+// watcher name:up|starting|down> <the waiter's state, lib.sh waiter_state: listening, starting again, or down: <why>> <since
 // when the watcher is down, or empty>.
 // Listening: this session holds the role, and its waiter runs from the install the project runs now with every
-// watcher up. With no waiter running, the state says whether one is starting again (it ended under a minute ago) or
+// watcher up or starting. With no waiter running, the state says whether one is starting again (it ended under a minute ago) or
 // is down and why, after "watcher: down since <time>" when the fetch knows the time. An install is old only when both commits are named and differ: a waiter from a
 // checkout, or a project that names no commit, never moves (waiter.sh moved).
 const COMMIT = /^[0-9a-f]{40}$/

@@ -128,7 +128,7 @@ the Cost panel's **Cost by card group and builder model** table.
 
 The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are Live Floor,
 Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. On this page, a tab is the destination of the same
-name, and the Overview tab's panels are on Live Floor, Queue and Telemetry. Live Floor is the live page: you see a
+name, and the live, queue and telemetry panels are on Live Floor, Queue and Telemetry. Live Floor is the live page: you see a
 thing and act on it there. Rules holds each thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
@@ -345,8 +345,11 @@ the note under **Pause all projects** say what the button does, at each width.
     findings under the row, as in the Card Inspector. Press it again to close the list. A review shows one list at a
     time. If the Board does not keep the findings of a review, the list says so. A review that ended a fix loop
     shows **Fix loop ended** and the reason on a line under its row. On the belt, the card's cost in the line above its
-    steps has the cost colour. In **Landed today**, when findings of a card became follow-ups, a chip under the rows
-    shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
+    steps has the cost colour. In **Landed today**, each row's meta line lists the follow-ups the card filed
+    (`follow-ups ...`), with any issues or no-issue follow-up card IDs filed by `FILE:` decision answers listed after
+    the review follow-ups. When a card landed on a final NO-GO and its findings became follow-ups, a chip under the rows
+    also shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
+    Outside findings filed after a GO appear in the meta line with no chip.
   - A GO counts P3 findings the reviewer listed as minor. If a GO lacks a required Done-when line,
     the block reason names the missing line.
   - Open a review row to see the findings of that review, each in its own block. The top
@@ -468,7 +471,9 @@ Keys on the page:
 - `t` switches between Dark and Light theme, and `d` switches between Comfortable and Compact density.
 - `?` shows the list of keys. `Esc` closes it, and the focus goes back to where it was.
 
-The keys do nothing while you type in a field, and with Ctrl, Alt or Meta.
+The single-key shortcuts do nothing while you type in a field, while a modal or a drawer is open, or with Ctrl, Alt or
+Meta. `⌘K` (or `Ctrl+K`) still opens the command palette from text fields and open overlays (unless a busy modal is
+running), and `Esc` closes an open modal, drawer or popover.
 
 The Queue column of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
 the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
@@ -594,7 +599,10 @@ When you come back to the Board's browser tab, the new data shows in the same wa
 
 **Restart the Board's feed** is in each place that tells you to press it:
 
-- A panel that could not read its data shows the button next to its error text.
+- A panel that could not read its data shows the button next to its error text. When a panel already showing data or
+  its empty state (such as an empty Self-heals list with its sort status) hits a read error, it keeps its last view on
+  screen under a read-error note ("The Board could not read <panel> just now, so it shows what it read last.") with
+  **Restart the Board's feed** instead of clearing the panel.
 - In Health, the button is in the **Age of the data on this page** row. When Health has no data age, the row is **Board's feed**. While a
   panel or a Health check has an error, this row stays out of **N checks fine**.
 - When the status mark says **Stale**, **No data** or **Feed stopped**, the button is next to the mark. On a phone,
@@ -637,15 +645,14 @@ cursor goes to the heading of that group. On the Self-heals page, the buttons ar
 stays on **Show 100 more**. When that press shows the last rows, the button goes, and the cursor goes to the
 "Showing all N" line. The page does not scroll.
 
-**Show**, in the machine bar, picks the project that every tab shows.
+**Show**, in the top strip, picks the project that every destination shows.
 
-Pause and stop, Held and queued issues, All open issues, Push and tests and Queue forecast on Overview, and the Rules,
-Tests and Benchmarks tabs, hold one project at a time. With **Show** at **All projects**, each of these panels shows
-no project's data. It says what the tab holds for one project: issues and controls on Overview, settings on Rules,
-test files on Tests and benchmark runs on Benchmarks. Each of these panels lists a button for each project. A button
-sets **Show** to that project, the
-same as picking it in the machine bar. **Projects and Foremen** on Telemetry lists every project's rows, so it stays as it
-is.
+**Pause and stop** and **Push and tests** on **Live Floor**, **Held and queued issues**, **All open issues** and
+**Queue forecast** on **Queue**, and the **Rules**, **Tests** and **Benchmarks** destinations hold one project at a
+time. With **Show** at **All projects** and two or more projects on the machine, the steering bar above the view picks
+which project those single-project panels steer (on **Live Floor**, **Push & Checks** also shows controls for each
+project that has something to push or check). Click **Filter whole Board to <project>** in the steering bar to set
+**Show** to that project. **Projects & Foremen** on **Telemetry** lists every project's rows, so it stays as it is.
 
 ## Control Tower v2
 
@@ -741,9 +748,10 @@ destination's button in view. When you scroll the strip yourself, it stays where
 destination.
 
 One popover, modal or drawer shows at a time: the one you open closes the one before it. While a modal or a drawer
-is open, `Tab` stays in it, the page behind it does not take a click, and the keys of the page do nothing. A popover
-under a button of the strip does not do this. `Esc` closes what is open, and the focus goes back to the button that
-opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
+is open, `Tab` stays in it, the page behind it does not take a click, and the single-key shortcuts do nothing. `⌘K`
+(or `Ctrl+K`) still opens the command palette unless the open modal is busy. A popover
+under a button of the strip does not do this. `Esc` closes what is open (unless it is busy), and the focus goes back
+to the button that opened it. On a tablet or a phone (1100 pixels wide or less), **Menu** holds the command palette, **Account and security**,
 **Preferences**, **Open Pulse**, the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
@@ -1871,7 +1879,7 @@ one control, and the value in force is the selected part.
      Self-heals batch card. The card holds self-heals entries, at most the Batch card size). These two rows show the
      Batch card size in force.
 
-You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
+You set the order of the issues in **Held and queued issues** on **Queue** (**Held & Queued**): **Move up**, **Move down**, or a drag. Its
 Queue column also shows each pinned card ID at its place in the pinned order, with **Move up**, **Move down** and
 **Unpin**. It shows a pinned card ID only while that card is in the queue and the Board's filter keeps it: a card that
 started or landed does not show there. The Queue count includes the pinned card IDs, and shows "N of M" when the
@@ -1898,8 +1906,10 @@ outside the project opened, and your hold that came back when someone changed th
 stays even when it comes back while **Order first** is still queueing issues. The line
 after **Order first** says how many of the pinned issues are still held. **Undo** of that **Order first** holds again
 the issues that it queued, then puts back the pins. It does not hold an issue that you queued in another tab while
-**Order first** was still queueing issues. It also does not hold an issue that you held or queued again in another tab
-after **Order first** queued it: the line after **Undo** and **Last change here** name each issue that **Undo** did not hold again. An **Order first** that
+**Order first** was still queueing issues, or an issue that another tab held or queued again before **Order first**
+read that batch's record, and it leaves those issues unnamed. It also does not hold an issue that you held or queued
+again in another tab after **Order first** read that batch's record: the line after **Undo** and **Last change here**
+name each issue that **Undo** sent to hold again and the host skipped. An **Order first** that
 an older Board saved in **Last change here** has no **Undo**, as that **Undo** cannot do this check. The tag **Pinned, still held** on a row of **All open issues** and
 on a card of **Held and queued issues** shows an issue that has a pin and that you still hold. Conveyor does not build
 it until you queue it.
@@ -1939,7 +1949,9 @@ the input price. A price shows up to 4 decimal places.
   or of a model with only its provider, has no price too. So does an alias of a fast mode with no price of its own.
   A built-in fast mode price counts only while its model has no price of yours. A seat on that alias, or card sessions that used it, show
   the alias, not its model. When the alias is in your pack, its tile or line has **Not <model>** in place of these
-  buttons. It takes the alias off that model, and then the tile or line has **This is…** and **Add as new model**.
+  buttons. It takes the alias off that model. If the ID has a built-in priced mapping, removing your alias restores
+  that mapping and prices the ID, so its unpriced line goes away. If the ID still has no price, its tile or line then
+  shows **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
   has a tile or line of its own. A seat that is set to a fast mode, by its ID or by an alias, shows the fast mode's
   price in its tile, and **Change this price** changes that price. When card sessions used that model at its
@@ -1994,7 +2006,7 @@ from there collects them until you merge it. The tab then says "one pull request
 cards; merge it to close their issues" ([Land as](configuration.md#land-as)).
 
 **Merge pull request** is **Button**, **Release** or **Idle**. Until you set it, it shows the pack's `push.prMerge`. Button
-leaves the merge to you, with **Merge the pull request** in Push and tests on the Overview tab. Release merges the pull request when you make a release.
+leaves the merge to you, with **Merge the pull request** in **Push and tests** on **Live Floor** (**Push & Checks**). Release merges the pull request when you make a release.
 Idle merges it when no card is on the belt and no issue can be picked. When **Test before a push** or **Batch pushes
 after combined tests** is on, the test files
 linked to its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
@@ -2208,12 +2220,13 @@ the list says "No saved presets yet. The list shows the built-in presets."
 ## Queued cards with no GitHub issue
 
 Some cards wait to be picked and have no GitHub issue, for example review follow-ups and docs sweep cards
-([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). You find them in **Queue forecast** and **Held and queued issues**, on
-Overview. Each one shows its kind, for example "Review follow-up of #12", and its title.
+([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). You find them in **Queue forecast** and **Held and queued issues** on
+**Queue**. Each one shows its kind, for example "Review follow-up of #12", and its title.
 
 - **Queue forecast** counts them with the issues. A card that is ready counts in "ready to build".
-- The dollar forecast prices only the queued issues. When cards are ready, the line says how many issues it prices
-  and how many cards it does not price.
+- The dollar forecast prices only the queued issues. When a dollar forecast is known and cards with no GitHub issue are
+  ready, the line says how many issues it prices and how many cards it does not price. When no dollar forecast is known,
+  the line shows only "Forecast for the queue: not known." with no counts.
 - "skipped by a rule" counts the same issues that **All open issues** shows as Skipped by a rule, and the cards that
   a rule skips.
 - **Builds next, in this order** shows the cards that are ready, at their place in the pick order.
@@ -2279,7 +2292,7 @@ the change**) to close them. In **Select**, the two texts that you opened stay, 
 the new text, then
 use **Queue** to release the issue again.
 
-**All open issues** on the Overview tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
+**All open issues** on **Queue** (**All Open Issues**) has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
 issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
 
@@ -2307,7 +2320,7 @@ in **Split into parts**. **All open issues** shows the same state. If you held i
 slice has landed, it says "each slice landed; the loop closes it at its next turn", or "each slice landed or was shut"
 when you shut one.
 
-In Queue forecast, on the Overview tab, "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
+In **Queue forecast** on **Queue** (**Queue Forecast**), "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
 on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
 Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
 each card of the waiting list has **Queue anyway**, which asks once and then sends `control force`.
@@ -2417,7 +2430,7 @@ yet stays in the count "N landed, not pushed". When its GitHub issue is still op
 queued issues shows that issue as **Landed, not pushed**. With the rule On, a landed card stays
 on the belt as "pushing" until Conveyor pushes it.
 
-**Push landed** and **Run full test suite** are in Push and tests, on the Overview tab, which shows "N landed, not pushed".
+**Push landed** and **Run full test suite** are in **Push and tests** on **Live Floor** (**Push & Checks**), which shows "N landed, not pushed".
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
 red, a release's suite under way or red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that

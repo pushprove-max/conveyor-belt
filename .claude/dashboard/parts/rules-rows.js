@@ -241,7 +241,7 @@
     ['split', ['split-donewhen', 'split-files', 'split-areas', 'split-chars'], (c, r) => r.split === 'off', 'Split large issues is Off: these limits apply once it is Shadow or On.'],
     ['judge', ['judge-always'], (c) => c.judgeOn !== true, 'The Judge is Off: these kinds apply once it is On.'],
     ['land-as', ['pr-merge'], (c) => landNow(c) !== 'pr', 'Send landed cards to is Main: there is no pull request to merge.'],
-    ['suite-mode', ['atonce'], (c) => c.suiteMode === 'serial', 'Release suite mode is One by one: a release runs one test file at a time. A Full suite run from the Tests page still uses this.'],
+    ['suite-mode', ['atonce'], (c) => c.suiteMode === 'serial', 'Release suite mode is One by one: a release runs one test file at a time unless you pick In parallel for it. Run full test suite and Push landed in Push and tests still use this.'],
     ['testskip', ['teststep'], (c, r) => r.testskip === true, 'Run the Test step is Off: there is no Test step to skip.'],
   ];
   // Each such row sits under its rule's row (data-parent), dimmed while that rule is off (data-dim), with the note; its
@@ -337,7 +337,7 @@
     const far = suiteSlots(c);
     const note = far ? (far.n === null ? null : `Capped at the suite machine's slots: ${far.n} on the ${far.kind === 'devbox' ? 'devbox' : 'box'}.`)
       : at !== null && slots !== null && at > slots ? `Runs at ${slots}: the machine has ${slots} test slot${slots === 1 ? '' : 's'}.` : null;
-    el.append(row('atonce', 'Test files at once', 'test files a parallel release suite runs together',
+    el.append(row('atonce', 'Test files at once', 'test files a parallel release suite runs together, and the slot limit for Run full test suite and Push landed',
       at === null ? newer(false) : stepper('test files at once', String(at), to(at - 1), to(at + 1), at > 1, at < 999),
       note ? h('span', 'board-from', note) : null));
   }

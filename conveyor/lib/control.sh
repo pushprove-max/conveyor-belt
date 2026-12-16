@@ -1921,9 +1921,9 @@ control() { # [action [arguments]]
       [ $# = 1 ] && [[ $1 =~ ^(100|[1-9][0-9]?|off)$ ]] || { bad; return; }
       f='.guard = ($v[0] | if . == "off" then null else tonumber end)'
       [ "$a" != guard-5h ] || f=${f/guard/guard5h} ;;
-    # atonce: the most test files a parallel release suite runs at once (suiteAtOnce; relatonce() caps it at the test slots).
+    # atonce: the most test files a parallel release suite runs at once, and the slot limit for full-suite and Push landed runs (suiteAtOnce; relatonce() caps it at the test slots).
     atonce) [ $# = 1 ] || { bad; return; }
-      [[ $1 =~ ^[1-9][0-9]{0,2}$ ]] || { echo "conveyor: control atonce: \"$1\" is not a whole number from 1 to 999 (the most test files a parallel release suite runs at once); nothing changed" >&2; return 2; }
+      [[ $1 =~ ^[1-9][0-9]{0,2}$ ]] || { echo "conveyor: control atonce: \"$1\" is not a whole number from 1 to 999 (the most test files a parallel release suite runs at once, and the slot limit for full-suite and Push landed runs); nothing changed" >&2; return 2; }
       f='.suiteAtOnce = ($v[0] | tonumber)' ;;
     # suite-mode: how a release's suite runs its test files when the command names no mode (suiteMode, release-prep.sh).
     suite-mode) [ $# = 1 ] || { bad; return; }

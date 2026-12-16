@@ -94,7 +94,7 @@
     lanes: (a) => (a[0] === 'lend' ? `a lane with nothing of its kinds queued ${a[1] === 'on' ? 'lends itself to any card' : 'stays free for them'}` : 'lanes changed'),
     guard: (a) => (a[0] === 'off' ? 'pause at: off' : `pause at ${a[0]}%`),
     'guard-5h': (a) => (a[0] === 'off' ? '5-hour guard off' : `5-hour guard at ${a[0]}%`),
-    atonce: (a) => `parallel suite: ${a[0]} test file${a[0] === '1' ? '' : 's'} at once`,
+    atonce: (a) => `test files at once: ${a[0]}`,
     'suite-mode': (a) => `release suite ${a[0] === 'parallel' ? 'in parallel' : 'one by one'}`,
     'fix-session': (a) => (a[0] === 'fresh' ? 'fixes start a new session' : 'fixes resume the build session'),
     'build-prompt': (a) => (a[0] === 'lean' ? 'builds start lean' : 'builds start with all card rules'),
