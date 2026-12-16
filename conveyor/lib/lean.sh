@@ -41,8 +41,8 @@ LEANPRIMARY='def primary($c; $old; $f): if ($c[$old] // []) != [] then $old elif
 # A record leanput writes has v 2 and names each file with its links followed; only that shape is taken, and a second
 # record only in the shape LEANPROFOK takes. A record an older engine wrote (no v 2) is refused while its added names a key of that file,
 # the record and the name in the error: it named a link's own name, or no Serena file, and an older engine's update may
-# have saved it again with the file a link led to only after the user pointed the link elsewhere (install() loads the
-# running engine's lean.sh), so even a name with no link in it now (a link the user since replaced with a file) may be
+# have saved it again with the file a link led to only after the user pointed the link elsewhere (an older engine's
+# install() loads its own lean.sh), so even a name with no link in it now (a link the user since replaced with a file) may be
 # a file Conveyor never wrote. Each name the record has for that file is taken only while it still leads to itself:
 # when the user has put a link at it (or in a folder of its path), the file Conveyor wrote is gone from that name and
 # following the link would change the user's other file.

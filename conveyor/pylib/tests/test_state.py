@@ -113,6 +113,7 @@ GOOD = [
     line("warm", pingedAt=T),
     line("rebase", port=True),
     line("land", "refused", reason="stale", sec=3),
+    line("land", "refused", reason="redgone", sec=1),
     line("fit", fitKind="threeway", sec=1),
     line("loopend", stop="new-p2", rounds=0, **{"pass": 1}),
 ]
@@ -428,10 +429,10 @@ class Check(Folder):
         older = {k: v for k, v in schema.FIELDS.items() if k != "fitKind"}
         older["kind"] = schema.Annotated[schema.Literal["check", "transport"], schema.ALT]
         texts = [json.dumps(x) for x in GOOD if x["step"] in ("land", "fit")]
-        self.assertEqual(len(texts), 2, "GOOD has no land or no fit line")
+        self.assertGreaterEqual(len(texts), 2, "GOOD has no land or no fit line")
         with mock.patch.object(schema, "STEPS", tuple(s for s in schema.STEPS if s not in ("land", "fit"))), \
                 mock.patch.object(schema, "FIELDS", older):
-            self.assertEqual([schema.kind(json.loads(t)) for t in texts], ["unknown", "unknown"], f"an older engine's kind of {texts}")
+            self.assertEqual([schema.kind(json.loads(t)) for t in texts], ["unknown"] * len(texts), f"an older engine's kind of {texts}")
 
     def test_checks_stdin_with_no_database_and_odd_lines(self):
         """check - reads its card lines from stdin alone (reccheck(), lib/records.sh: the copies the engine checks are no

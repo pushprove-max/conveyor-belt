@@ -86,3 +86,29 @@ t_redowner() {
   [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'owner: waits redelse 1' 'older: waits redelse 1' 'olderowner: waits redelse 1' 'optimize: waits redelse 1' 'speed: waits redelse 1' 'olderforeman: runs redelse 2' 'foreman: runs redelse 2' 'shut: runs redelse 2')" ] \
     || fail "expected owner and maintenance cards to wait (1), only Foreman repairs to run (2): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (self-heals h90b1243c91ad): releasing an Optimize card that was held with `control hold` before the
+# foreman-mark upgrade (held: true, no foreman key) set foreman: true in testcardact.sh. It must set foreman: false,
+# keep the card off the extra slot (redtests/testpick), and make it wait on red main (redhere/redelse).
+t_redowneroldhold() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8; LOOPFIX=1; . "$HERE/lib/testcardact.sh" || exit 8
+    echo one > a.test && git add a.test && git commit -qm "a test" || exit 8; s=$(git rev-parse "refs/heads/$BRANCH")
+    echo "{\"reds\": [{\"sha\": \"$s\", \"cases\": [{\"case\": \"a.test: one\"}], \"card\": \"cfix\"}]}" > "$MAINRED"
+    v="{\"mainRun\": {\"sha\": \"$s\"}, \"verdicts\": [{\"case\": \"a.test: one\", \"verdict\": \"main\"}]}"
+    CONVEYOR_FOREMAN="" CLAUDE_CODE_SESSION_ID="" testissue a.test "Optimize the test file a.test" body > /dev/null 2>&1 || exit 8
+    jq -c "del(.cards[0].foreman) | .cards[0].held = true" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8
+    id=$(jq -r ".cards[0].id" "$TACARDS")
+    testcardact release "$id" > /dev/null || exit 8
+    fm=$(jq -r ".cards[0].foreman" "$TACARDS")
+    live() { echo "{\"c7\":{\"mainWait\":{\"cases\":[\"a.test: one\"]}}}"; }
+    offer=$(redtests c7)
+    jq -c ".cards[0].card = \"c7\"" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8
+    if redhere c7 > /dev/null; then rh=waits; else rh=runs; fi
+    redelse c7 0 "" "$v" null > /dev/null; re=$?
+    echo "foreman=$fm offer=[$offer] redhere=$rh redelse=$re"'
+  [ "$(cat "$T/$CASE/run.out")" = "foreman=false offer=[] redhere=waits redelse=1" ] \
+    || fail "releasing a pre-upgrade held Optimize card marked it as a Foreman repair: $(cat "$T/$CASE/run.out")"
+}

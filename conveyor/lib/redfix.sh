@@ -167,6 +167,9 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
   [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] && err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
     || { ncblock "$c" "$n" "$wt" "$t. The engine could not run its $([ "$push" = null ] && echo cases || echo "push check") again on main: the worktree is not clean or could not be moved to main. ${err:0:400}" "$why"; return 0; }
   if [ "$push" != null ]; then
+    # Open a Test step start line before redpushrun() writes step: "test" live records (pushgatelive()), matching
+    # cardtest() (lib/cardland.sh), so the snapshot keeps both the slot-wait and hook-run live records visible.
+    began "$c" "$n" test
     redpushrun "$wt" "$(jq -r '.check // "the pre-push hook"' <<<"$push")" || { ncblock "$c" "$n" "$wt" "$t. $REDPUSHWHY" "$why"; return 0; }
     pr=${REDPUSHWHY%.}; res="Not needed: the session made no change, and ${pr,}."
   fi

@@ -1392,7 +1392,8 @@ the card lands. Its `landed` line has the reason `Tests: skipped by the owner`, 
 same. The card runs no more tests for the same change, also when main moves or when it waits for another card. With
 `fix`, the card's `test` line is a `fail` with `skipped: "owner"` and the failures found so far, and the card goes to
 a fix round with them, also when main moved. A card that has had all its fix rounds for failed tests, or whose
-failures repeat those of a run before an earlier fix round, is blocked with them instead, and the command's line says
+failures repeat those of a run before an earlier fix round on the same base commit, main commit and staged tree, is
+blocked with them instead, and the command's line says
 so. Nothing of that run runs on main.
 
 A card's test step runs each test file of its list alone through the pack's `test.fileCommand`, in its worktree. A run that ends with cases that did not pass (they

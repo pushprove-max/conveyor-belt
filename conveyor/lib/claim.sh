@@ -756,13 +756,14 @@ TURNHELD="another card has the landing turn, as it lands first; nothing was land
 # redt) is refused when, read again under the lock, no open card holds one of them any more (landone()).
 REDGONE="a card that held a case it fails on main is no longer open, so no card is left to fix that case; nothing was landed"
 # Each refusal of land() (cardland(), lib/cardland.sh) goes on the records of the card it refused, as one line, step
-# land and result refused: reason stale (STALE), passed (PASSED), release (RELHELD), turn (TURNHELD) or contract (a
+# land and result refused: reason stale (STALE), passed (PASSED), release (RELHELD), turn (TURNHELD), redgone
+# (REDGONE) or contract (a
 # persisted-contract refusal, CONTRACTNO), and sec, the seconds since its land step began. Any other answer (a
 # conflict, an error) is no refusal: no line. Outside the lock: record() takes it.
 landrefused() { # <land()'s answer> <SECONDS at the land step's start> <land()'s arguments: five a card>
   local r i a=("${@:3}")
   case $1 in
-    "$STALE") r=stale ;; "$PASSED") r=passed ;; "$RELHELD") r=release ;; "$TURNHELD") r=turn ;; 'contract: '*) r=contract ;; *) return 0 ;;
+    "$STALE") r=stale ;; "$PASSED") r=passed ;; "$RELHELD") r=release ;; "$TURNHELD") r=turn ;; "$REDGONE") r=redgone ;; 'contract: '*) r=contract ;; *) return 0 ;;
   esac
   for ((i = 0; i < ${#a[@]}; i += 5)); do
     case $r in

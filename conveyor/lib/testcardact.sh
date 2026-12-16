@@ -69,8 +69,9 @@ testcardact() { # <hold | release | shut> <card id>...
   fi
   again=$(jq -c --argjson ids "$ids" --argjson g "$given" '[$ids[] as $c | select(any(.[]; (.id == $c or .card == $c) and (.card | IN($g[])))) | $c]' <<<"$rec") || again='[]'
   # An entry an engine before the foreman mark (tcput()) wrote has no foreman key: it gets one here, before held goes,
-  # as that engine held a card with a file only when a Foreman session asked it (testissue()): so a Foreman's repair of
-  # main queued before an upgrade and released after it is still one (redfix.sh redtacard(), pick.sh redtests()).
+  # only when it is held and carries a repair title (TAREDTITLE, lib/testaction.sh), so an owner's Optimize card held
+  # before the upgrade is never marked as a Foreman repair, while a Foreman's repair of main queued before the upgrade
+  # and released after it still is (redfix.sh redtacard(), pick.sh redtests()).
   # An entry hold holds anew gets reheld, which a release takes away with held: askheldgone() (lib/needsask.sh) reads
   # it, so a Needs-you item's old Release it does not release a hold set after the card was filed held (a card's
   # release has no HOLDLOG line). It is a mark, not a time: a clock set back would date a new hold before the item.
@@ -79,8 +80,8 @@ testcardact() { # <hold | release | shut> <card id>...
   # owner's last hold of the card, which the Foreman's released-but-held check (pylib/foreman/relheld.py) takes as its
   # own hold, not its issue's, when it is at or after the issue's release; a release takes it away with held.
   x=''; [ "$act" != hold ] || x=$(clock) || { exec {lock}>&-; echo "conveyor: the clock could not be read; nothing changed" >&2; return 1; }
-  jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" --arg t "$x" 'def named: (.id | IN($ids[])) or (.card | IN($ids[]));
-    def mark: if has("foreman") then . else .foreman = (.held == true and (.file | type) == "string") end;
+  jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" --arg t "$x" "$TAREDTITLE"' def named: (.id | IN($ids[])) or (.card | IN($ids[]));
+    def mark: if has("foreman") then . else .foreman = (.held == true and redtitle) end;
     {cards: (if $a == "shut" then map(select((named and (.card == null or (.card | IN($g[])))) | not))
       else map(if named then mark | (if $a != "hold" then del(.held, .reheld, .filedheld, .heldat) elif .held == true then .heldat = $t
         else .held = true | .reheld = true | .heldat = $t end)

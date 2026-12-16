@@ -181,7 +181,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
   [ "${6:-}" != codex ] || cx=true; [ "${6:-}" != antigravity ] || ag=true; IFS=$'\t' read -r tp tt < <(stdb ask card "${wt##*/}" 2>/dev/null | jq -rs 'map(objects | select(.step == "worktree" and (.pid | type) == "number")) | last | select(.) | "\(.pid)\t\(.started // "")"' 2>/dev/null); p_alive "$tp" "$tt" || tp='' # tp: the card's own process, the pid and start of its last worktree line (as health and retry read it), while it runs; none for a live file that is not a card's (a run on main, a snapshot)
   # rm only when there is a file to remove (#532: most steps have none).
   [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }; [ ! -e "$f.wait" ] || rm -f "$f.wait" # <output file>.wait: one an earlier watch left (a stop between its wait and its read) is not this step's
-  while :; do # each look: first the action the step names itself (<live file>.act, one line, judgeact() in lib/judgerun.sh: a judge's, while its input is written and as its CLI starts), taken whole by a rename so a write after it is the next look's; it holds (pin) from the first record on, over the actions its output names later in the look, so a running judge keeps it
+  while :; do # each look: first the action the step names itself (<live file>.act, one line, judgeact() in lib/judgerun.sh: a judge's, while its input is written and as its CLI starts), taken whole by a rename so a write after it is the next look's; it holds (pin) from the first record on, over the actions its output names later in the look, so a running judge keeps it; also read again right after new rollout or event lines are seen so an event emitted during sleep LIVE never writes .last with the old pin
     [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; [ -z "$st" ] || { new=$(jq -c --arg a "$pin" '.action = $a' <<<"$st" 2>/dev/null) && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; }; }; [ -n "$st" ] || { st=$(jq -cn --arg s "$4" --argjson p "$pid" --arg m "${5:-}" --arg e "${7:-}" --arg sc "${8:-}" --arg w "$was" --arg a "$pin" --slurpfile tl <([ "$4" != test ] || cat "$wt.testlist" 2>/dev/null) --arg b "${TEST_BEFORE:-}" '{step: $s, at: (now | todate), last: null, turns: 0, pid: $p}
       + (if $s == "test" then {progress: (now | todate), files: {run: 0, of: null}, tests: null} + (if $tl[0] | type == "object" then {list: $tl[0]} else {} end)
           + (if $b == "" then {} else {before: ($b | tonumber)} end) else {} end)
@@ -230,15 +230,17 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
       [ -n "$roll" ] || roll=$(rollout "$f")
       if [ -n "$roll" ] && now=$(p_stat "$roll") && [ "${now% *}" != "$rsize" ]; then
         rsize=${now% *}; rn=$(grep -c '"token_count"' "$roll")
-        new=$(cxtry "$f" "$roll" "$(cxtotal "$roll")" | jq -c --argjson st "$st" --argjson t "${now#* }" '{input: ((.input_tokens // 0) - (.cached_input_tokens // 0)), read: (.cached_input_tokens // 0), output: (.output_tokens // 0)} as $u
+        [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; }
+        new=$(cxtry "$f" "$roll" "$(cxtotal "$roll")" | jq -c --argjson st "$st" --argjson t "${now#* }" --arg pin "$pin" '{input: ((.input_tokens // 0) - (.cached_input_tokens // 0)), read: (.cached_input_tokens // 0), output: (.output_tokens // 0)} as $u
             | $st + {usage: (if $st.step == "review" then $u else {input: $u.input, write: 0, write1h: 0, read: $u.read, output: $u.output} end),
-                     last: ([($t | todate), ($st.last // "")] | max)}' 2>/dev/null) \
+                     last: ([($t | todate), ($st.last // "")] | max)} | if $pin == "" then . else .action = $pin end' 2>/dev/null) \
           && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out" \
           && [ "$rn" -gt "$rhave" ] && rhave=$rn && seen=$EPOCHSECONDS && seen_awake=$awake
       fi
     fi
     if now=$(p_stat "$f") && [ "${now% *}" != "$size" ]; then
       size=${now% *}; n=$(wc -l < "$f"); [ "$n" -le "$lines" ] || { lines=$n; seen=$EPOCHSECONDS; seen_awake=$awake; } # the new whole lines, read by one awk that prints no line past n (it exits on reading line n + 1, never at a pipe's close): a `tail | head` failed each look that found more after them (a line written since, or one half written), as the loop runs with SIGPIPE ignored (systemd's IgnoreSIGPIPE, kept by machineloop()): tail got EPIPE, pipefail failed the look and its lines were never read
+      [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; }
       new=$(awk -v a="$have" -v b="$n" 'NR > b {exit} NR > a' "$f" | jq -cRn --argjson st "$st" --argjson t "${now#* }" --argjson cx "$cx" --argjson ag "$ag" --arg wt "$wt" --arg pin "$pin" '
         def use: (.cache_creation.ephemeral_1h_input_tokens // 0) as $h | {input: (.input_tokens // 0), write: ((.cache_creation_input_tokens // 0) - $h),
           write1h: $h, read: (.cache_read_input_tokens // 0), output: (.output_tokens // 0)};

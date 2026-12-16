@@ -6,7 +6,8 @@
 # skipped, skipped "owner" and the reason TESTSKIPOWNER, and the card lands (cardtest(), lib/cardland.sh): its landed
 # line's reason is OWNSKIPLANDED, and its pull request line says the same (landpr(), lib/push.sh). With fix, the card
 # goes to a fix round with the failures its run found so far, or blocks after its TESTFIXES fix rounds or when they
-# repeat a run's from before an earlier fix round (cardfailed(), lib/cardland.sh: testroute()). The run is the card's
+# repeat a run's from before an earlier fix round on the same base commit, main commit and staged tree (cardfailed(),
+# lib/cardland.sh: testroute()). The run is the card's
 # own at its turn (cardtest()). Sourced by lib/testrun.sh.
 # shellcheck disable=SC2034 # both read by lib/cardland.sh
 TESTSKIPOWNER='the owner ended the Test step with skip-tests land: no more test ran' OWNSKIPLANDED='Tests: skipped by the owner'
@@ -30,7 +31,7 @@ skiptests() { # <card id> <land|fix>
   # The fix rounds the card has had are its own process's (cardfailed(), lib/cardland.sh: testroute()), so this says
   # both ways. Bug: it said a fix round follows, and a card past its last one, or whose failures repeat a run's from
   # before an earlier fix round (testroute(): repeat), was blocked.
-  else echo "conveyor: card $1's test run is stopped: the card goes to a fix round with the failures its run found so far; it is blocked with them instead if it has had its $TESTFIXES fix rounds for failed tests, or if they repeat those of a run before an earlier fix round"; fi
+  else echo "conveyor: card $1's test run is stopped: the card goes to a fix round with the failures its run found so far; it is blocked with them instead if it has had its $TESTFIXES fix rounds for failed tests, or if they repeat those of a run before an earlier fix round on the same base commit, main commit and staged tree"; fi
 }
 # The pid of the test run of the card's Test step, the run skiptests() stops; fails when there is none (the checks
 # above skiptests()).

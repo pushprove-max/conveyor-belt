@@ -80,3 +80,21 @@ t_leanproflink() {
   [ "$rc" != 0 ] && [[ $out == *"the lean settings' record $d/data/conveyor/lean-profiles.json names the claude file $p2/settings.json, which is now a link"* ]] \
     || fail "leanset no with a link in profile two did not refuse naming lean-profiles.json (rc $rc): $out"
 }
+
+# Bug it catches (self-heals h62656d2fa1bd): install() ran leansettings() from the already-running engine's lean.sh
+# instead of the newly installed commit's lean.sh, so upgrading to a commit that adds/fixes lean settings missed them
+# on that first upgrade. Here the running copy has a pre-fix lean.sh that writes nothing to profile two, while commit
+# B carries the fixed lean.sh; running install B under CLAUDE_CONFIG_DIR=$p2 must run B's lean.sh and write all 3 keys.
+t_leaninstallnew() {
+  local p1 p2 r old=$T/$CASE/old
+  coderepo; export SERENA_HOME=$T/$CASE/serena; p1=$T/$CASE/p1 p2=$T/$CASE/p2; r=$XDG_DATA_HOME/conveyor/lean-settings.json
+  mkdir -p "$p1" "$p2" "${r%/*}" && p1=$(cd "$p1" && pwd -P) && p2=$(cd "$p2" && pwd -P) || fail "the profiles were not made"
+  echo '{"env":{"CLAUDE_CODE_ENABLE_AWAY_SUMMARY":"1","CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false"},"skillListingMaxDescChars":400}' > "$p1/settings.json"
+  jq -n --arg c "$p1/settings.json" --arg s "$SERENA_HOME/serena_config.yml" '{v: 2, answer: "yes", claude: $c, serena: $s, at: "2026-11-27T00:00:00Z",
+    added: ["env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "skillListingMaxDescChars"]}' > "$r" || fail "the record was not written"
+  cp -a "$D" "$old" || fail "the running copy was not made"
+  printf '%s\n' '#!/usr/bin/env bash' 'leansettings() { :; }' 'autoupdate() { :; }' > "$old/conveyor/lib/lean.sh" || fail "old lean.sh"
+  CLAUDE_CONFIG_DIR=$p2 bash "$old/conveyor/conveyor.sh" install "$B" > "$T/$CASE/out" 2>&1 || fail "install $B failed: $(cat "$T/$CASE/out")"
+  [ "$(jq -cS . "$p2/settings.json" 2>&1)" = '{"env":{"CLAUDE_CODE_ENABLE_AWAY_SUMMARY":"0","CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false"},"skillListingMaxDescChars":400}' ] \
+    || fail "install $B ran the running engine's old lean.sh instead of the newly installed commit's lean.sh: $(cat "$p2/settings.json" 2>&1); $(cat "$T/$CASE/out")"
+}

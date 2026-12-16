@@ -104,3 +104,34 @@ t_prfillfetch() {
   [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] && jq -se '[.[] | select(.step == "pushed" and .card == "c4")] | length == 1 and .[0].pr == 9' "$ST/cards.jsonl" > /dev/null \
     || fail "after the fetch worked, cards 2 and 3 do not name 8 and card 4 does not name 9: $(la_pushedof)"
 }
+
+# Bug it catches (self-heals hb4aa52a8b24b): when the serving loop's push failed at the pull request update (leaving
+# tried == owed within PUSH_RETRY) and pull request 8 was then merged on GitHub with stale origin/main, the next
+# pushturn() held the push behind pushRetry instead of fetching origin/main and writing the pushed lines.
+t_prfillretry() {
+  local out
+  lf_state
+  # shellcheck disable=SC2016 # run in the loop's shell with tried set as after the failed push turn
+  out=$(la_eng eval 'nopack="" new="" pusher="" PUSH_RETRY=600
+    tried=$(owed) && triedat=$SECONDS
+    pushturn; [ -z "$pusher" ] || { wait "$pusher"; pusher=""; }
+    jq -r .held "$PUSHWAIT"' 2>&1) || fail "pushturn failed: $out"
+  [ "$out" = null ] && [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] \
+    || fail "pushturn inside pushRetry did not fetch and fill pushed lines (held=$out): $(la_pushedof)"
+  jq -se '[.[] | select(.step == "push" and .result == "fail")] | length == 1' "$ST/cards.jsonl" > /dev/null \
+    || fail "pushturn started another failing push instead of filling the lines: $(jq -sc '[.[] | select(.step == "push")]' "$ST/cards.jsonl")"
+}
+
+# Bug it catches (self-heals hb4aa52a8b24b): with automatic pushes off (rules.push = false) and stale origin/main after
+# pull request 8 merged on GitHub, pushturn() ran pushfillnow() without fetching origin/main, so cards 2 and 3 stayed
+# without pushed lines.
+t_prfillpushoff() {
+  local out
+  lf_state
+  loop control rules push=off > /dev/null || fail "control rules push=off failed"
+  # shellcheck disable=SC2016 # run in the loop's shell
+  out=$(la_eng eval 'nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600
+    pushturn; [ -z "$pusher" ] || { wait "$pusher"; pusher=""; }' 2>&1) || fail "pushturn failed: $out"
+  [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] \
+    || fail "pushturn with rules.push=off did not fetch origin/main and write pushed lines for cards 2 and 3: $(la_pushedof)"
+}

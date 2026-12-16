@@ -350,3 +350,27 @@ t_readingfreshwait() {
   [ "$(cat "$STUB/waitsec" 2>/dev/null)" = 100 ] \
     || fail "at load factor 3 reading fresh gave the limit lock a wait limit of $(tr '\n' ' ' < "$STUB/waitsec" 2>/dev/null) s, not 100 s"
 }
+
+# Bug it catches (E1): TAREDTITLE used `| strings`, which yielded empty instead of false for a null file (or null
+# title), so testcardact's mark dropped pre-upgrade held cards with no file (such as review follow-ups) from cards.json
+# on `control hold` or `control release`.
+t_redholdnullfile() {
+  setup '[]'
+  local id1=c20260101T000001-main-0 id2=c20260101T000002-main-0 id3=c20260101T000003-main-0
+  mkdir -p "$ST/testactions"
+  jq -cn --arg a "$id1" --arg b "$id2" --arg c "$id3" '{cards: [
+    {id: $a, file: null, title: "Fix the long line", held: true, card: null},
+    {id: $b, file: null, title: "Fix a.test on main", held: true, card: null},
+    {id: $c, file: "a.test", title: null, held: true, card: null}
+  ]}' > "$ST/testactions/cards.json" || fail "fixture cards.json write failed"
+  loop control hold "$id1" > /dev/null || fail "control hold $id1 failed"
+  jq -e --arg a "$id1" '.cards | any(.id == $a and .foreman == false and .held == true)' "$ST/testactions/cards.json" > /dev/null \
+    || fail "control hold dropped or mis-marked pre-upgrade held card with null file: $(cat "$ST/testactions/cards.json")"
+  loop control release "$id1" "$id2" "$id3" > /dev/null || fail "control release failed"
+  jq -e --arg a "$id1" --arg b "$id2" --arg c "$id3" '
+    (.cards | length) == 3
+    and (.cards | all(.foreman == false and (has("held") | not)))
+    and (.cards | map(.id) == [$a, $b, $c])
+  ' "$ST/testactions/cards.json" > /dev/null \
+    || fail "control release dropped or mis-marked pre-upgrade held cards with null file/title: $(cat "$ST/testactions/cards.json")"
+}

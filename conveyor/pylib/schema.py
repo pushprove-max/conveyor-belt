@@ -474,7 +474,7 @@ Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build",
                "amend", "decision", "warm", "land", "fit", "loopend", "whole"]
 STEPS = get_args(Step)
 # A land refused line's reason (landrefused(), lib/claim.sh) and a fit line's fitKind (fitrec(), lib/claim.sh).
-REFUSALS = ("stale", "passed", "release", "turn", "contract")
+REFUSALS = ("stale", "passed", "release", "turn", "contract", "redgone")
 Fit = Literal["clean", "threeway", "union", "judge", "session"]
 FITS = get_args(Fit)
 # A picked line's origin, the card's source (the snapshot's cost by origin, pylib/snapshot/timerates.py, in this order).

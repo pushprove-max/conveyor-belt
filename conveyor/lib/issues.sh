@@ -39,6 +39,33 @@ retryends() { # <key> <jq args>...
         | if . == null then "open" elif .step == "closed" and (.reason | IN($shut, $own, $eng)) then "blocked" elif .step == "closed" and ((.reason // "") | startswith($swap)) then "swapped" elif .step == "closed" and .reason == $mv then "moved" else .step end end)
     | if length == 0 then "none" elif index("open") then "open" elif index("landed") or index("closed") then "landed" elif index("swapped") then "swapped" elif index("moved") then "moved" else "blocked" end'
 }
+# The refusal line for a card closed as replaced by a push block (SWAPPED: redswapped(), lib/redfix.sh): checks the
+# replacement card named by its main-red entry (live or archived via cardall()) so it does not report main stays red
+# once that card has already landed or closed, or when the entry is no longer in MAINRED.
+retryswapped() { # <what> <card lines>
+  local s rc lines state
+  s=$(jq -rs 'map(select(.step == "picked") | .mainRed | strings) | first // ""' <<<"$2" 2>/dev/null)
+  rc=$(jq -r --arg s "$s" '([.reds[]? | select($s != "" and .sha == $s)] | first) | if . == null then "missing" else (.card // "") end' "$MAINRED" 2>/dev/null) || rc=missing
+  if [ "$rc" = missing ]; then
+    echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card; nothing changed" >&2; return 1
+  elif [ -z "$rc" ]; then
+    echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card, and main stays red until that card lands; nothing changed" >&2; return 1
+  fi
+  lines=$(cardall "$rc" 2>/dev/null) || { echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc); nothing changed" >&2; return 1; }
+  state=$(retryends '.card == $c' --arg c "$rc" <<<"$lines" 2>/dev/null) || state=''
+  if [ "$state" = landed ]; then
+    if jq -se 'any(.step == "landed" or .step == "pushed")' <<<"$lines" >/dev/null 2>&1; then
+      echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc), which has already landed; nothing changed" >&2
+    else
+      echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc), which closed as already done; nothing changed" >&2
+    fi
+  elif [ -n "$state" ]; then
+    echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc), and main stays red until that card lands; nothing changed" >&2
+  else
+    echo "conveyor: $1 closed as replaced: a push block gave its main-red entry a new fix card ($rc); nothing changed" >&2
+  fi
+  return 1
+}
 retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the next card builds from nothing]
   local n=$1 ends l what k='.issue == $n' a p f c d='' g='' BACKID='' BACKKEPT='' # BACKID, BACKKEPT: the record entry and the kept folder branchback() made; d: the folder fresh drops kept work to; g: the card was given back already
   check || return 1
@@ -74,7 +101,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     open) local lv oc='($s | split("\n") | map(split("\t") | select(length == 2) | {key: .[0], value: .[1]}) | from_entries) as $a | [group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked", "pushed") | not)) | .[0].card | select($a[.]) | "\(.) \($a[.])"] | first // empty'; c=$(jq -rs --arg s "${STUCKALIVE:-}" "$oc" <<<"$l" 2>/dev/null) || c=''; lv=$(jq -rs --arg s "${SHUTLEAVES:-}" "$oc" <<<"$l" 2>/dev/null) || lv=''; { cardprocs <<<"$l"; if [ -n "$c" ]; then echo "conveyor: $what has a card that health lists as stuck, card ${c% *}, its own process ${c#* } alive; nothing changed. To end it, run \`conveyor.sh shut ${c% *}\`, then retry"; elif [ -n "$lv" ]; then echo "conveyor: $what has a card that is still open, card ${lv% *}, its process running in its ${lv#* } step, which shut leaves to finish; nothing changed: retry once it has ended"; else echo "conveyor: $what has a card that is still open, its process running; nothing changed. To stop it, run \`conveyor.sh shut $1\` first, then retry"; fi; } >&2; return 1 ;; # cardprocs(): its pid and the processes under it; the reason last, the line the Board shows
     landed) echo "conveyor: $what has a card that landed, or that closed it as already fixed; nothing changed" >&2; return 1 ;;
     moved) echo "conveyor: $what was dropped as moved out of its issue (\`conveyor.sh shut <card id> --moved\`): it did not land, and its work is now another card's; nothing changed" >&2; return 1 ;;
-    swapped) echo "conveyor: $what closed as replaced: a push block gave its main-red entry a new fix card, and main stays red until that card lands; nothing changed" >&2; return 1 ;; # redswapped(), lib/redfix.sh
+    swapped) retryswapped "$what" "$l"; return ;; # redswapped(), lib/redfix.sh
   esac; [ "$k" != '.issue == $n' ] || splitrefuse "{\"held\": [$n]}" "$n" || return # a split's umbrella: splitrefuse()
   # A blocked card's process can still be ending (stopped by TERM, say): it writes a second blocked line and keeps its
   # change as a patch from its worktree. Its lines moved out and its worktree taken before that, its change was lost

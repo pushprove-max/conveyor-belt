@@ -416,7 +416,8 @@ the note under **Pause all projects** say what the button does, at each width.
     - **Skip tests, fix** shows when that run has a failure: a test failed, a file went past its own time limit, or
       the run's first try failed before the run again. It stops the test run, and the card goes to a fix round with
       the failures that the run found (`conveyor.sh skip-tests <card id> fix`). A card that has had all its fix
-      rounds for failed tests, or whose failures repeat those of a run before an earlier fix round, is blocked with
+      rounds for failed tests, or whose failures repeat those of a run before an earlier fix round on the same base
+      commit, main commit and staged tree, is blocked with
       them instead.
     - **Stop, keep work** stops the card and keeps its work (`conveyor.sh shut <card id>`). The loop does not pick
       the card again until you retry it.

@@ -194,7 +194,8 @@
   card lands with no more tests, and its landed record and its pull request line say "Tests: skipped by the owner".
   The card runs no more tests for the same change, also when main moves or when it waits for another card.
   With `fix`, the card goes to a fix round with the test failures found so far, also when main moved. A card that
-  has had all its fix rounds for failed tests, or whose failures repeat those of a run before an earlier fix round,
+  has had all its fix rounds for failed tests, or whose failures repeat those of a run before an earlier fix round on
+  the same base commit, main commit and staged tree,
   is blocked with those failures instead, and the command says so. When the run
   is a batch's run, the batch stops and the other cards of the batch wait to be tested again. The command refuses
   `fix` while no test file of the run has failed or gone past its time limit. It refuses a card that is not in its Test step, or whose test run has not started

@@ -160,9 +160,10 @@ testissue() { # <test file> <title> <body>
 # stderr how to release it.
 TACARDS=$TESTACTS/cards.json
 # Foreman reserves "Fix ... on main" for repairs. Keep the Tests page title for released and retried cards.
-TAREDFIX='def redtest($files):
-  .foreman == true and (.file | strings | length > 0 and IN($files[]))
-  and (.title == ("Tests page: " + .file) or (.title | strings | test("^Fix .+ on main\\b")));'
+# TAREDTITLE is shared with testcardact.sh so releasing a pre-upgrade held card marks only repair titles as foreman.
+# Both type guards return a boolean (never empty via `strings`), so `.foreman = (... and redtitle)` keeps entries with null file or title.
+TAREDTITLE='def redtitle: (.file | type == "string" and length > 0) and (.title | type == "string") and (.title == ("Tests page: " + .file) or (.title | test("^Fix .+ on main\\b")));'
+TAREDFIX="$TAREDTITLE"' def redtest($files): .foreman == true and redtitle and (.file | IN($files[]));'
 testcard() { # <test file> <title> <body> [held [<why it is held>] | foreman]
   local id
   id=$(tcadd "$1" "$2" "$3" "${4:-}") || return 1

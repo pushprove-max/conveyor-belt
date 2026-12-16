@@ -1710,7 +1710,8 @@ list (or neither is in it). It does not go past a card that is earlier or later 
 
 Each time a landing is refused, the card's records get a `land` line with the result `refused`. Its `reason` is
 `stale` (main moved), `passed` (an ordered or ready card went past it), `release` (a release run is under way), `turn`
-(another card has the landing turn) or `contract` (the persisted-contract check refused the commit). Its `sec` is the
+(another card has the landing turn), `redgone` (the other open card that held a failing main-red case closed before
+landing) or `contract` (the persisted-contract check refused the commit). Its `sec` is the
 seconds from the start of the land step. A card that lands on its
 first try has no `refused` line.
 
