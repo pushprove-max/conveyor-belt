@@ -50,9 +50,9 @@
   const str = (v) => (typeof v === 'string' ? v : '');
 
   // One panel on the page: its elements and its scene live from one refresh to the next.
-  const view = { root: null, stage: null, labels: null, sum: null, list: null, listSig: '', counts: {}, steps: [], tip: null, detail: null, close: null, detailSig: '', note: null, heads: [], bayHeads: [],
-    rows: [], rowOf: new Map(), tags: new Map(), badges: new Map(), order: new Map(), seq: 0, cards: [], byKey: new Map(), byIssue: new Map(), unread: new Set(), multi: false, lanes: -1, hover: null, pin: null,
-    ctx: null, scene: null, loading: false, failed: false, raf: null, last: 0, still: false, seenAt: 0, resized: false, inView: true, filled: null, deck: null, ro: null };
+  const view = { root: null, stage: null, labels: null, sum: null, list: null, listSig: '', listRows: new Map(), counts: {}, steps: [], tip: null, tipParts: null, detail: null, close: null, detailSig: '', note: null, heads: [], bayHeads: [],
+    rows: [], rowOf: new Map(), laneCards: [], tags: new Map(), inBay: new Map(), landedShown: [], badges: new Map(), order: new Map(), seq: 0, cards: [], byKey: new Map(), byIssue: new Map(), unread: new Set(), multi: false, lanes: -1, hover: null, pin: null,
+    ctx: null, scene: null, loading: false, failed: false, raf: null, last: 0, still: false, seenAt: 0, resized: false, roomed: false, inView: true, filled: null, deck: null, ro: null };
 
   // ---- the cards: one flat list, each with its kind (run, blocked, queued, waiting, held, landed) ----
   // A card is known by its project and card id: two cards of one issue (a branch's cards are all issue 0, and an issue
@@ -257,8 +257,9 @@
     let under = n(window.getComputedStyle(view.root.parentElement).paddingBottom) + n(window.getComputedStyle(panel).borderBottomWidth);
     for (let e = view.root.parentElement.nextElementSibling; e; e = e.nextElementSibling) under += e.offsetHeight;
     const top = s.getBoundingClientRect().top + window.scrollY;
-    const v =`${Math.max(0, Math.floor(document.documentElement.clientHeight - top - under - n(cs.paddingBottom) - n(cs.columnGap) - n(cs.gridAutoRows)))}px`;
+    const v = `${Math.max(0, Math.floor(document.documentElement.clientHeight - top - under - n(cs.paddingBottom) - n(cs.columnGap) - n(cs.gridAutoRows)))}px`;
     if (s.style.getPropertyValue('--b3-room') !== v) s.style.setProperty('--b3-room', v);
+    view.roomed = true;
   }
   function drawRows(list) {
     const h = view.ctx.h, live = new Set(list.map((c) => c.key)), els = (r) => [r.name, r.now, ...r.marks, r.back];
@@ -304,16 +305,17 @@
   const phone = () => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 700px)').matches;
   // Whole minutes, so the list changes once a minute; an hour or more as hours and minutes.
   const minutes = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`);
+  // A card in its test run says how far it has got, as its lane on the floor does (progress(): the file that runs now).
+  const said = (c) => { const p = c.kind === 'run' ? progress(c) : null; return p ? `${stepName(c)} · ${p.text}` : stepName(c); };
   function drawList(list) {
     const h = view.ctx.h;
-    // A card in its test run says how far it has got, as its lane on the floor does (progress(): the file that runs now).
-    const said = (c) => { const p = c.kind === 'run' ? progress(c) : null; return p ? `${stepName(c)} · ${p.text}` : stepName(c); };
-    const rows = list.map((c) => ({ key: `card:${c.key}`, bad: c.kind === 'blocked', text: [named(c), c.title || 'untitled',
+    const rows = list.map((c) => ({ key: `card:${c.key}`, cardKey: c.key, bad: c.kind === 'blocked', text: [named(c), c.title || 'untitled',
       c.kind === 'blocked' ? (c.yes ? 'Waiting for your yes' : `Stuck at ${NAMES[c.at]}`) : said(c), Number.isNaN(c.since) ? '' : minutes(mins(c))] }));
     const shown = rows.length ? rows : [{ key: 'none', bad: false, text: null }];
     const sig = JSON.stringify(shown);
     if (view.listSig === sig) return;
     view.listSig = sig;
+    view.listRows.clear();
     // A card's row is kept by its card (ctx.list): a refresh changes its words in place, and adds or takes out only the
     // rows of the cards that came or left.
     view.ctx.list(view.list, shown, (r) => r.key, (r) => {
@@ -325,6 +327,7 @@
       if (!r.text) return;
       view.ctx.toggle(li, 'bad', r.bad);
       r.text.forEach((t, i) => txt(li.children[i], t));
+      view.listRows.set(r.cardKey, { step: li.children[2], min: li.children[3] });
     });
   }
   // ---- the round badge a crate carries ("2", "3", …) once its card is past its first round in a step ----
@@ -356,12 +359,19 @@
     const live = new Set(view.cards.map((c) => c.key));
     view.tags.forEach((t, k) => { if (!live.has(k)) { t.el.remove(); view.tags.delete(k); } });
     const inBay = new Map();
+    view.landedShown = [];
     BAYS.forEach(([kind], j) => {
       const list = of(kind), head = view.bayHeads[j];
       txt(head.count, tally(kind));
       txt(head.more, list.length > SHOWN ? `${SHOWN} shown` : '');
-      list.forEach((c, i) => { if (i < SHOWN) inBay.set(c.key, { bay: j, slot: i, line: bayLine(c, i) }); });
+      list.forEach((c, i) => {
+        if (i < SHOWN) {
+          inBay.set(c.key, { bay: j, slot: i, line: bayLine(c, i) });
+          if (kind === 'landed' && !Number.isNaN(c.since)) view.landedShown.push(c);
+        }
+      });
     });
+    view.inBay = inBay;
     view.cards.forEach((c) => {
       const t = bayTag(c), b = inBay.get(c.key), hot = c.key === view.hover || c.key === view.pin;
       cls(t.el, `b3-lb b3-bc${b ? '' : ' off'}${b && hot ? ' hot' : ''}`);
@@ -427,23 +437,42 @@
   }
 
   // ---- the tooltip and the details ----
+  function drawTip(c) {
+    const p = view.tipParts;
+    cls(p.dot, `b3-dot-${c.kind}`);
+    txt(p.no, named(c));
+    const ttl = c.title || 'untitled';
+    if (p.title.data !== ttl) p.title.data = ttl;
+    const line = `${say(c)}. Click for details.`;
+    if (p.say.data !== line) p.say.data = line;
+  }
+  function syncHot() {
+    view.laneCards.forEach((c, i) => {
+      const r = view.rows[i], hot = c.key === view.hover || c.key === view.pin;
+      if (r) cls(r.name, `b3-lb b3-nm${c.kind === 'blocked' ? ' bad' : ''}${hot ? ' hot' : ''}`);
+      if (view.state && view.state.rows[i]) view.state.rows[i].hot = hot;
+    });
+    view.cards.forEach((c) => {
+      const t = view.tags.get(c.key), b = view.inBay.get(c.key);
+      if (t && b) cls(t.el, `b3-lb b3-bc${c.key === view.hover || c.key === view.pin ? ' hot' : ''}`);
+    });
+  }
   function tip(key, x, y) {
-    const c = key ? view.byKey.get(key) : null, el = view.tip;
-    if (key !== view.hover) { view.hover = c ? key : null; draw(); run(); }
-    el.hidden = !c;
+    const c = key ? view.byKey.get(key) : null, next = c ? key : null, el = view.tip;
+    if (next !== view.hover) { view.hover = next; syncHot(); run(); }
+    if (el.hidden !== !c) el.hidden = !c;
     if (!c) return;
-    const h = view.ctx.h, top = h('div'), small = h('small'), dot = h('i');
-    dot.className = `b3-dot-${c.kind}`;
-    top.append(h('b', null, named(c)), c.title || 'untitled');
-    small.append(dot, `${say(c)}. Click for details.`);
-    el.replaceChildren(top, small);
+    drawTip(c);
     const r = view.stage.getBoundingClientRect();
     const left = Math.round(Math.min(x - r.left + 14, r.width - el.offsetWidth - 10)), top2 = Math.round(Math.min(y - r.top + 18, r.height - el.offsetHeight - 10));
-    el.style.transform = `translate(${Math.max(0, left)}px, ${Math.max(0, top2)}px)`;
+    const v = `translate(${Math.max(0, left)}px, ${Math.max(0, top2)}px)`;
+    if (el.style.transform !== v) el.style.transform = v;
   }
   function pick(key) {
     view.pin = key && view.byKey.has(key) ? key : null;
-    draw();
+    details();
+    syncHot();
+    if (view.state) view.state.open = view.pin !== null;
     run();
   }
   function details() {
@@ -456,7 +485,8 @@
       const d = find(c, n);
       return d && [d.url, d.title, chipWord(d) || status(d), shownKind(d)];
     });
-    const sig = JSON.stringify([c, view.multi, status(c), time(c), on]);
+    const runAll = c.steps[3] && c.steps[3].state === 'now' ? runs(c, c.steps[3]) : '';
+    const sig = JSON.stringify([c, view.multi, status(c), time(c), runAll, on]);
     box.classList.add('open');
     box.toggleAttribute('inert', false);
     if (sig === view.detailSig) return;
@@ -536,6 +566,7 @@
   function draw() {
     if (!view.ctx) return;
     const list = lanes();
+    view.laneCards = list;
     drawRows(list);
     drawList(list);
     const inBay = drawBays();
@@ -543,6 +574,7 @@
     drawSum();
     drawDeck();
     details();
+    if (view.hover && !view.tip.hidden) { const c = view.byKey.get(view.hover); if (c) drawTip(c); }
     const rowOf = new Map(list.map((c, i) => [c.key, i]));
     view.state = {
       open: view.pin !== null, heads: view.heads, bays: view.bayHeads.map((b) => b.el),
@@ -554,6 +586,37 @@
         return { key: c.key, from: c.from, kind: c.kind, row: r, at: c.at, bay: b ? b.bay : null, slot: b ? b.slot : null, tag: view.tags.get(c.key).el, badge: view.badges.get(c.key) };
       }),
     };
+  }
+
+  // Each second without a snapshot change: update only elapsed labels, minute transitions, the deck clock, and any
+  // open details or visible tooltip in place, with no drawRows(), room(), drawList() or drawBays() rebuild.
+  function tickClock() {
+    view.laneCards.forEach((c, i) => {
+      if (c.kind === 'run') {
+        const r = view.rows[i];
+        if (r) txt(r.text, status(c, true));
+      }
+      const lr = view.listRows.get(c.key);
+      if (!lr) return;
+      if (c.kind === 'run' && c.at === 3 && c.files && window.DASH_APP.currentFile(c.files)) {
+        const s = said(c);
+        if (lr.step.textContent !== s) { txt(lr.step, s); view.listSig = ''; }
+      }
+      if (!Number.isNaN(c.since)) {
+        const m = minutes(mins(c));
+        if (lr.min.textContent !== m) { txt(lr.min, m); view.listSig = ''; }
+      }
+    });
+    view.landedShown.forEach((c) => {
+      const t = view.tags.get(c.key);
+      if (t) txt(t.sub, status(c));
+    });
+    if (view.ro) txt(view.ro.clock, `ET ${ET(Date.now(), true)}`);
+    if (view.pin) details();
+    if (view.hover && !view.tip.hidden) {
+      const c = view.byKey.get(view.hover);
+      if (c) drawTip(c);
+    }
   }
 
   // ---- the frame loop: only while the panel is in view and the page is ----
@@ -607,7 +670,7 @@
       run();
     }).catch((e) => { view.loading = false; fail(`The Board could not draw the floor: ${String((e && e.message) || e)}`); });
   }
-  function wake() { load(); run(); }
+  function wake() { load(); if (visible() && !view.roomed && view.stage.getClientRects().length) view.resized = true; run(); }
 
   // ---- full screen: the whole panel, by the browser's Fullscreen API, its header set aside and this button moved ----
   // from the header to the header strip's right end (issue 421), and back on leaving.
@@ -642,7 +705,7 @@
     };
     // The panel's body changed (an error, "empty", or the floor back): the button follows the strip.
     if (typeof window.MutationObserver === 'function') new window.MutationObserver(show).observe(el, { childList: true });
-    const refit = () => { show(); if (view.scene) view.scene.resize(); wake(); };
+    const refit = () => { show(); room(); if (view.scene) view.scene.resize(); wake(); };
     // While it fills the window, the panel taken out of the page (another tab, or Back to one) or hidden puts it back,
     // or the page it leaves behind would be held still with no button to free it.
     const gone = typeof window.MutationObserver === 'function'
@@ -713,6 +776,12 @@
     view.labels.append(...view.heads, ...view.bayHeads.map((b) => b.el));
     view.tip = h('div', 'b3-tip b3-glass');
     view.tip.hidden = true;
+    const tipTop = h('div'), tipNo = h('b'), tipTitle = document.createTextNode('');
+    tipTop.append(tipNo, tipTitle);
+    const tipSmall = h('small'), tipDot = h('i'), tipSay = document.createTextNode('');
+    tipSmall.append(tipDot, tipSay);
+    view.tip.append(tipTop, tipSmall);
+    view.tipParts = { no: tipNo, title: tipTitle, dot: tipDot, say: tipSay };
     view.detail = h('aside', 'b3-detail b3-glass');
     view.detail.setAttribute('aria-live', 'polite');
     view.detail.toggleAttribute('inert', true);
@@ -757,10 +826,12 @@
     // into view loads or starts its scene. A settled scene seen at the last tick asks for no frame (#569); one out of
     // sight since (collapsed, or its tab not shown, when no tick comes at all) draws again.
     tick() {
-      if (view.ctx && view.root && view.root.isConnected) draw();
+      if (view.ctx && view.root && view.root.isConnected) tickClock();
       load();
+      const vis = visible();
+      if (vis && !view.roomed && view.stage.getClientRects().length) view.resized = true;
       if (!view.still || Date.now() - view.seenAt > 1500) run();
-      if (visible()) view.seenAt = Date.now();
+      if (vis) view.seenAt = Date.now();
     },
     render(el, d, ctx) {
       view.ctx = ctx;
