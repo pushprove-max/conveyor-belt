@@ -164,9 +164,11 @@ whole() {
     | tr "\"'\`" '   ' | sed 's/<<</ /g'
 }
 
+. "${BASH_SOURCE[0]%/*}/lib/fast-screen.sh" 2>/dev/null
 if [ "$TOOL" = "Bash" ]; then
   CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
   [ -z "$CMD" ] && exit 0
+  if type fast_dep >/dev/null 2>&1; then fast_dep Bash "$CMD" "" && exit 0; fi
   # ran reads the text as written (in a quoted here-document a line ending in
   # `\` is body, and joining it to the next line hid the end word and the
   # install after it), and joins backslash-newline continuations in what it
@@ -296,10 +298,11 @@ if [ "$TOOL" = "Bash" ]; then
 fi
 
 FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty')
-PY_MANIFEST=0
-case "${FILE_PATH##*/}" in
-  package.json) ;;
-  requirements*.txt|pyproject.toml) PY_MANIFEST=1 ;;
+type fast_dep >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/fast-screen.sh, so it cannot screen this write. Restore it (git checkout conveyor/guards/lib/fast-screen.sh) and retry." >&2; exit 2; }
+fast_dep "$TOOL" "" "$FILE_PATH"; RC=$?
+case "$RC" in
+  1) PY_MANIFEST=0 ;;
+  2) PY_MANIFEST=1 ;;
   *) exit 0 ;;
 esac
 

@@ -143,7 +143,6 @@ class Reader:
         self.inhtml = False  # loose: an HTML block is open (html())
         self.hend = None  # its end mark, None when a blank line ends it
         self.hide = False  # a browser hides its text: its later lines are left out
-        self.hw = 0  # the text column of the list item it is in: a line indented less ends it
         self.W = self.W1 = self.I1 = self.LI = 0
         self.M, self.S = [], []
         self.P = self.L = self.Q = False  # Q: P as Markdown reads it (para())
@@ -281,7 +280,7 @@ class Reader:
         self.P = self.Q = self.icode = False
         if self.keephtml:
             out.append(line)
-        self.inhtml, self.hend, self.hide, self.hw = True, None, False, self.W
+        self.inhtml, self.hend, self.hide = True, None, False
         for start, end, hide in HEND:
             if g := start.match(self.c):
                 self.inhtml, self.hend, self.hide = not end.search(self.c, g.end()), end, hide
@@ -350,18 +349,16 @@ class Reader:
 
     def record(self, no, rec, out):
         """Read the line rec (line no of the text) and put what is kept of it in out."""
-        # A line indented less than the list item of an open HTML block ends the item, and the block in it: it has no
-        # lazy line. Bug: such a block waited for a blank line, so it kept a note in the `~~~` fence after `- <details>`.
-        if self.inhtml and not blank(rec) and col(rec) < self.hw:
-            self.inhtml = False
+        # A line indented less than the list item of an open HTML block or fence ends the item, and its block with it:
+        # neither has a lazy line. Bug: an HTML block waited for a blank line, so it kept a note in the `~~~` fence
+        # after `- <details>`.
+        if (self.inhtml or self.open) and not blank(rec) and col(rec) < self.W:
+            self.inhtml, self.open = False, ""
         if self.inhtml:  # loose: a line of an open HTML block (html())
             self.inhtml = not (blank(rec) if self.hend is None else self.hend.search(rec))
             if not self.hide and self.keephtml:
                 out.append(rec)
             return
-        # A line indented less than the list item of an open fence ends the item, and its block with it.
-        if self.open and self.W > 0 and not blank(rec) and col(rec) < self.W:
-            self.open = ""
         line = rec
         while line is not None:
             line = self.inside(line, out) if self.open else self.outside(no, rec, line, out)

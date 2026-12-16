@@ -424,6 +424,19 @@ class Heals(unittest.TestCase):
                 # A snapshot not given the facts healsfixre and healsfixest (HEALSFIXRE, HEALSFIXEST: their one source,
                 # lib/control.sh) offers no entry and no price, in place of a copy of the shell's rule that can drift.
                 got.append(heals.fixable(F(d, main=d, o={"branch": "main"}, healsfixre=None, healsfixest=None), es, None))
+            # CLI mode used by healsfixentries() (lib/healsfix.sh) shares fixentries() and preserves file order.
+            sf = os.path.join(d, "selfheals.jsonl")
+            write(sf, "".join(json.dumps(x) + "\n" for x in es))
+            buf, err = io.StringIO(), io.StringIO()
+            with mock.patch("sys.stdout", buf), mock.patch("sys.stderr", err):
+                rc = heals.main(["fixentries", sf, d, "HEAD", "null", F.healsfixre])
+                bad_arg = heals.main(["fixentries", sf, d, "--bad", "null", F.healsfixre])
+                write(sf, "{bad\n")
+                bad_json = heals.main(["fixentries", sf, d, "HEAD", "null", F.healsfixre])
+            self.assertEqual((rc, bad_arg, bad_json), (0, 2, 1))
+            self.assertEqual([json.loads(ln) for ln in buf.getvalue().splitlines()],
+                             [{"id": "h-1", "file": "src/a.sh", "finding": "src/a.sh:3 the Comment says x"},
+                              {"id": "h-2", "file": "src/b.py", "finding": "src/b.py:9 the header says y"}])
         self.assertEqual(got, [{"ids": ["h-2", "h-1"], "estimate": 0.10}, {"ids": ["h-2", "h-1"], "estimate": 0.25},
                                {"ids": ["h-2", "h-1"], "estimate": None}, {"ids": None, "estimate": 0.10}, {"ids": [], "estimate": 0.10},
                                {"ids": None, "estimate": None}])

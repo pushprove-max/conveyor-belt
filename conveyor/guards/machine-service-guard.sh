@@ -11,13 +11,12 @@ set -uo pipefail
 INPUT=$(cat)
 . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
 CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null)
-# The quick check lets a command pass before it is read only when no shell, here or over ssh, can make either name
-# from it. A text with a $ and a \ can hold a $'...' escape at any depth (`\$'conveyor\x2dmachine.service'` sent by
-# ssh), so it is always read in full below. In any other text each quote, $, \ and line end is taken off, which joins
-# `system'ctl'`, `conveyor"-"machine` and a name cut by \ and a line end; taking off a character only adds matches.
-if [[ $CMD != *'$'* || $CMD != *'\'* ]]; then
-  PLAIN=${CMD//[\'\"\$\\$'\n']/}
-  [[ $PLAIN == *systemctl* && $PLAIN == *conveyor-machine* ]] || exit 0
+# The quick check (shared with guard-dispatch.sh in lib/fast-screen.sh) lets a command pass before it is read only when
+# no shell, here or over ssh, can make either name from it. Missing, fall through to the full check below.
+. "${BASH_SOURCE[0]%/*}/lib/fast-screen.sh" 2>/dev/null
+if type fast_machine_service >/dev/null 2>&1; then
+  fast_machine_service "$CMD" && exit 0
+  [ -z "$FAST_PLAIN" ] || [[ $FAST_PLAIN == *conveyor-machine* ]] || exit 0
 fi
 . "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" || exit 2
 . "${BASH_SOURCE[0]%/*}/lib/strip-quoted.sh" || exit 2

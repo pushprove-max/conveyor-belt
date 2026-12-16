@@ -498,6 +498,13 @@ class StatusTail(unittest.TestCase):
         self.assertEqual(self.status()[0], "watcher: last poll ended 2026-12-06T14:37:11Z, took 2 s (alpha ok)",
                          f"status of {self.t}")
 
+    def test_common_reexports_wake_helpers(self):
+        # Self-heals entry hbda6be722e35: common.py re-exports the wake helpers without a circular import.
+        for name in ("recheck", "restuck", "retryable", "rrheld", "renewnotes", "setasidekeep", "status_tail"):
+            self.assertIs(getattr(common, name), getattr(common_wake, name), name)
+        with self.assertRaises(AttributeError):
+            _ = common.no_such_wake_helper
+
 
 if __name__ == "__main__":
     unittest.main()

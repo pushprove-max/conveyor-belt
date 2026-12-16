@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 
+from .. import diffid as _diffid
 from .. import fastfit, locks
 from . import state as cs
 from .args import DIGITS, Refused, word
@@ -72,20 +73,11 @@ def gone(path):
 
 
 def cardpatch(wt):
-    """cardpatch() of lib/claim.sh, with git alone: the id of the change staged at wt, as diffid() (lib/portable.sh)
+    """cardpatch() of lib/claim.sh, with git alone: the id of the change staged at wt, as diffid() (pylib/diffid.py)
     makes it of its `git diff -U0`: the hash of its lines but the @@ and index ones, so the ids the engine keeps
     (testedhere()) are the same. "" when git fails or the change is empty."""
     d = git(wt, "diff", "--cached", "--binary", "--no-renames", "-U0", "HEAD", "--")
-    if d.returncode:
-        return ""
-    ls = d.stdout.split(b"\n")
-    if ls[-1] == b"":
-        ls.pop()
-    kept = b"".join(x + b"\n" for x in ls if not x.startswith((b"@@", b"index ")))
-    if not kept:
-        return ""
-    r = subprocess.run(["git", "-C", wt, "hash-object", "--stdin"], input=kept, capture_output=True, check=False)
-    return r.stdout.decode().strip() if r.returncode == 0 else ""
+    return _diffid.diffid(d.stdout, wt) if d.returncode == 0 else ""
 
 
 def untested(wt):

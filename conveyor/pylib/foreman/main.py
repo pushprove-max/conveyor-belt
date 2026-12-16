@@ -141,7 +141,6 @@ from . import (
     step,
     terminal,
 )
-from .common_wake import status_tail
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
          "[<argument>...] | note <card> [--ask] <what you do about it> | off [session id] | start | rules | state | words | live | "
@@ -604,7 +603,7 @@ def ask_cmd(args):
                 run.out(run.sub(out) + "\n")
             return rc
         run.out("".join(x + "\n" for x in run.sub(out).split("\n") if not re.match(r"(delivery|watcher|waiter): ", x)))
-        status_tail()
+        common.status_tail()
         return 0
     # `mockup <issue> <file>`: the file is on this machine, so it goes on stdin (ASK_IN) and the command reads `-`.
     if rest[0] == "mockup" and len(rest) == 3 and rest[2] != "-":

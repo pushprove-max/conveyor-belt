@@ -49,12 +49,14 @@ if [ "${1:-}" = --id ]; then
 fi
 source "${BASH_SOURCE[0]%/*}/lib/edit-payload.sh" 2>/dev/null
 hook_payload_loaded 2>/dev/null || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/edit-payload.sh, so it cannot screen this write." >&2; exit 2; }
+. "${BASH_SOURCE[0]%/*}/lib/fast-screen.sh" 2>/dev/null
 [ -n "$(hook_edit_triples "$INPUT")" ] || exit 0
 # Every path the call writes: the top-level one and any an edit names for itself (a per-edit path wins over the
 # top-level one, as in lib/edit-payload.sh). Each is screened with the text that is its own.
 ADDED=
 while IFS= read -rd '' RAW; do
   [ -n "$RAW" ] || continue
+  if type fast_ruling_cite >/dev/null 2>&1; then fast_ruling_cite "${BASH_SOURCE[0]%/*}" "$RAW" && continue; fi
   # The path as it names the file: relative to the project, with no ./ or ../ segment, so `.claude/./rules/x.md` is
   # in scope; and also where it lands (real_path of the path as given, before any `..` is collapsed), so a symlink into
   # memory or rules is in scope too. The text already there is read from where it lands.

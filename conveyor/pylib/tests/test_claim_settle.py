@@ -4,6 +4,7 @@ Run by conveyor/unit/unit.sh when a module named below changes (PYTHONPATH=conve
 the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_claim_settle.py."""
 # unit: conveyor/pylib/claim/settle.py
 # unit: conveyor/pylib/claim/__main__.py
+# unit: conveyor/pylib/diffid.py
 import contextlib
 import importlib
 import io

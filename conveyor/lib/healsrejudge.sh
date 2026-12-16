@@ -197,11 +197,12 @@ healsfixedrun() { # <w>
   if [ "$(jq '.ask | length' "$w/pick")" != 0 ]; then healsfixedask "$w" || return 1; fi
   jq -r --arg m "$mark" '(.last // $m), (.done[] | "\(.card) \(.id)")' "$w/pick" > "$w/mark" && mv -f "$w/mark" "$HEALSFIXEDMARK"
 }
-# jq, after HEALSONE (lib/paths.sh) and AREAJQ (lib/areas.sh): of a finding's text (made one line), the code line its
-# proof quotes, as proofline() (lib/excerpts.sh) reads it: the last `At <file>:<line>: `<text>``, its text up to the
-# last backtick, as [{file, text}] ([] for none), and the files it names: the file it names first (fileof(), as a
-# batch reads it, so `R1 [P2] `a.sh:1`:` names a.sh) and each file of an `At <file>:<line>:` part.
-HEALSFIXEDJQ='def fixquotes: [capture("^.*At (?<f>[A-Za-z0-9_./-]+):[0-9]{1,9}: `(?<t>.+)`") | {file: (.f | ltrimstr("./")), text: (.t | one)} | select(.text != "")];
+# jq, after HEALSONE (lib/paths.sh) and AREAJQ (lib/areas.sh), with $qre from pylib/healaudit.py (QUOTE_RE): of a
+# finding's text (made one line), the code line its proof quotes, as proofline() (lib/excerpts.sh) reads it: the last
+# `At <file>:<line>: `<text>``, its text up to the last backtick, as [{file, text}] ([] for none), and the files it
+# names: the file it names first (fileof(), as a batch reads it, so `R1 [P2] `a.sh:1`:` names a.sh) and each file of an
+# `At <file>:<line>:` part.
+HEALSFIXEDJQ='def fixquotes: [match($qre) | {file: (.captures[0].string | ltrimstr("./")), text: (.captures[1].string | one)} | select(.text != "")];
   def fixfiles: [fileof(null; ""), (scan("At ([A-Za-z0-9_./-]+):[0-9]{1,9}:") | .[0] | ltrimstr("./"))] | map(strings) | unique;'
 # The entries healsfixed() asks the judge about, in <w>/pick: {ask: [{id, finding, cards: [{card, subject, sha}]}], last:
 # the `<time> <card>...` of the last landed line of <w>/lands whose entries are all in ask (each card of that second the
@@ -219,9 +220,10 @@ HEALSFIXEDJQ='def fixquotes: [capture("^.*At (?<f>[A-Za-z0-9_./-]+):[0-9]{1,9}: 
 # again of that card alone (a line of another card, one whose record came later, asks it again with that card), and
 # the mark keeps its time, so the next pass asks the rest.
 healsfixedpick() { # <w> <mark>
-  local w=$1 m=$2 p
+  local w=$1 m=$2 p qre
   if [ -e "$SELFHEALS" ]; then
-    jq -c --slurpfile l "$w/lands" "$HEALSONE$AREAJQ$HEALSFIXEDJQ"'([$l[].files[]] | unique) as $all | select(type == "object" and .batched == null and .effect != "harm" and (.id | type) == "string")
+    qre=$(PYTHONPATH=$CODE python3 -S -m pylib.healaudit --quote-re) || return 1
+    jq -c --arg qre "$qre" --slurpfile l "$w/lands" "$HEALSONE$AREAJQ$HEALSFIXEDJQ"'([$l[].files[]] | unique) as $all | select(type == "object" and .batched == null and .effect != "harm" and (.id | type) == "string")
       | ((.finding | strings) // "") as $t | {id, finding: ($t | one), quotes: ($t | fixquotes), files: ($t | fixfiles)} | select(any(.files[]; IN($all[])))' "$SELFHEALS" > "$w/entries" || return 1
   else : > "$w/entries"; fi
   while IFS= read -r p; do

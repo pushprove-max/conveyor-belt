@@ -48,11 +48,14 @@ gs_scratch() { # <path>: a directory strictly inside ${TMPDIR:-/tmp}/conveyor/, 
 
 # The strip below walks the command's unquoted text a character at a time;
 # a command naming no git call, or none of the screened subcommands, cannot
-# match, so skip it. Quote and backslash characters are dropped first, so
-# `pu''sh` cannot slip past. Every subcommand a check below reads is admitted
-# here; one missing from this list is never screened at all.
-P=${COMMAND//[\'\"\\]/}
-case "$P" in *git*) ;; *) exit 0 ;; esac
+# match, so skip it. Quote and backslash characters are dropped first (shared
+# with guard-dispatch.sh in lib/fast-screen.sh), so `pu''sh` cannot slip past.
+# Every subcommand a check below reads is admitted here; one missing from this
+# list is never screened at all.
+. "${BASH_SOURCE[0]%/*}/lib/fast-screen.sh" 2>/dev/null
+type fast_git >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/fast-screen.sh, so it cannot screen this command. Restore it (git checkout conveyor/guards/lib/fast-screen.sh) and retry." >&2; exit 2; }
+fast_git "$COMMAND" && exit 0
+P=$FAST_PLAIN
 case "$P" in *add*|*stage*|*commit*|*push*|*reset*|*checkout*|*switch*|*restore*|*clean*|*stash*|*branch*|*worktree*|*reflog*|*gc*) ;; *) exit 0 ;; esac
 
 # Quoted text is not a command. A commit message or an echo that merely NAMES a

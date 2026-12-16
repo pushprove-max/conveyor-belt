@@ -10,8 +10,11 @@
 # This file must parse in macOS's bash 3.2, so that require_bash can say what is wrong.
 
 # True on macOS: the system's name (uname -s), asked once in each shell that sources this file and kept (P_OS) for
-# every later call, a subshell's included.
+# every later call, a subshell's included. P_DIR is this file's directory (bash 3.2-safe).
 P_OS=''
+P_DIR=${BASH_SOURCE[0]%/*}
+[ "$P_DIR" != "${BASH_SOURCE[0]}" ] || P_DIR=.
+case "$P_DIR" in /*) ;; *) P_DIR=$(cd "$P_DIR" && pwd) ;; esac
 p_darwin() { [ -n "$P_OS" ] || P_OS=$(uname -s); [ "$P_OS" = Darwin ]; }
 
 p_notify() { # <title> <message>
@@ -334,9 +337,9 @@ p_date() { date -d "$1" "$2"; } # <date> <+format>
 # The id of the `git diff -U0` text on stdin: a hash of it without its line-number headers (@@) and blob lines (index),
 # so the same change at other line numbers, or on another commit, has the same id, and a change of whitespace has
 # another (git patch-id ignores whitespace, which Python and YAML read). Prints nothing for an empty diff.
+# Delegates to pylib/diffid.py so bash and pylib/claim/settle.py share the one implementation.
 diffid() { # < diff
-  local f; f=$(mktemp) || return 1
-  LC_ALL=C grep -aEv '^(@@|index )' > "$f"; [ ! -s "$f" ] || git hash-object "$f"; rm -f "$f"
+  python3 -S "$P_DIR/../pylib/diffid.py"
 }
 
 # The sha256 of stdin, in hex: sha256sum on Linux, shasum on macOS.

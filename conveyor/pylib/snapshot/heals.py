@@ -7,12 +7,16 @@ a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding
 lib/areas.sh), the line of it, and the test files the test map gives that file (healsmap(): mapread(),
 lib/testmap.sh, read only while the list has a line). Each entry of both lists carries its way of healing (healof(),
 HEALOFJQ, lib/heals.sh). None when the shell's jq stops on a value it cannot read."""
+import json
 import os
 import re
+import subprocess
+import sys
 
 from ..rowsview import wholeend
 from . import procs
-from .acts import values
+from .acts import Bad, values
+from .declined import one as _one
 from .facts import PackError, lastline, readjson, readtext
 from .jqv import (
     JqError,
@@ -337,14 +341,33 @@ def stepmodels(f):
     return out
 
 
+def fixentries(es, m, fixre, files):
+    """The one eligibility rule of `heals fix` (healsfixentries(), lib/healsfix.sh) and the snapshot's fixable(): the
+    open cleanup entries of es whose finding holds one of fixre (case ignored) and names a file (fileof(m, "")) listed
+    by files() (called only when an entry could be taken; None when main's files could not be read). Returns
+    [{id, file, finding}] with whitespace folded (_one()), or None when files() returns None."""
+    pat = re.compile(fixre, re.IGNORECASE)
+    cands = [(x["id"], p, _one(x["finding"])) for x in es
+             if isinstance(x, dict) and x.get("batched") is None and isinstance(x.get("id"), str)
+             and x.get("effect") == "cleanup" and isinstance(x.get("finding"), str) and pat.search(x["finding"])
+             for p in [fileof(x["finding"], m, "")] if p is not None]
+    if not cands:
+        return []
+    ls = files()
+    if ls is None:
+        return None
+    on = set(ls.split("\n"))
+    return [{"id": i, "file": p, "finding": t} for i, p, t in cands if p in on]
+
+
 def fixable(f, es, m):
     """healssnap's fixable: what a start of `heals fix` takes now, for the Board's button: ids, the ids of the entries
-    of es that healsfixentries() (lib/healsfix.sh) gives against the head of main (open, effect cleanup, a finding
-    that holds one of the fact healsfixre, HEALSFIXRE, case ignored, and names a file, fileof($m; ""), that git lists
-    there); estimate, the pack's heals.fix.estimate (the fact healsfixest, HEALSFIXEST, when not set; None when it is
-    no number, which the engine refuses). git reads main's files only when an entry could be taken; ids is None when
-    it cannot read them, or the snapshot is not given healsfixre; estimate None when the pack sets none and the
-    snapshot is not given healsfixest."""
+    of es that fixentries() gives against the head of main (open, effect cleanup, a finding that holds one of the fact
+    healsfixre, HEALSFIXRE, case ignored, and names a file, fileof($m; ""), that git lists there); estimate, the pack's
+    heals.fix.estimate (the fact healsfixest, HEALSFIXEST, when not set; None when it is no number, which the engine
+    refuses). git reads main's files only when an entry could be taken; ids is None when it cannot read them, or the
+    snapshot is not given healsfixre; estimate None when the pack sets none and the snapshot is not given
+    healsfixest."""
     try:
         v = f.get("heals.fix.estimate")
     except PackError:
@@ -352,17 +375,8 @@ def fixable(f, es, m):
     est = f.healsfixest if v in (None, "") else v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
     if f.healsfixre is None:
         return {"ids": None, "estimate": est}
-    fixre = re.compile(f.healsfixre, re.IGNORECASE)
-    cands = [(x["id"], p) for x in _open(es) if isinstance(x.get("id"), str) and x.get("effect") == "cleanup"
-             and isinstance(x.get("finding"), str) and fixre.search(x["finding"])
-             for p in [fileof(x["finding"], m, "")] if p is not None]
-    if not cands:
-        return {"ids": [], "estimate": est}
-    ls = git(f, "ls-tree", "-r", "--name-only", f"refs/heads/{branch(f)}^{{commit}}")
-    if ls is None:
-        return {"ids": None, "estimate": est}
-    on = set(ls.split("\n"))
-    return {"ids": [i for i, p in cands if p in on], "estimate": est}
+    picked = fixentries(_open(es), m, f.healsfixre, lambda: git(f, "ls-tree", "-r", "--name-only", f"refs/heads/{branch(f)}^{{commit}}"))
+    return {"ids": None if picked is None else [x["id"] for x in picked], "estimate": est}
 
 
 def checkpart(f):
@@ -440,3 +454,40 @@ def fixpart(f):
     if "landing" in r:
         r = {**r, "landing": _fixland(f, i, r["landing"])}
     return {**r, "entries": es}
+
+
+def main(argv):
+    """CLI entry point for healsfixentries() (lib/healsfix.sh):
+    python3 -S -m pylib.snapshot.heals fixentries <selfheals> <main> <sha> <areamap-json> <fixre>"""
+    if len(argv) != 6 or argv[0] != "fixentries" or not argv[3] or argv[3].startswith("-"):
+        print("usage: python3 -S -m pylib.snapshot.heals fixentries <selfheals> <main> <sha> <areamap-json> <fixre>",
+              file=sys.stderr)
+        return 2
+    path, maindir, sha, amap, fixre = argv[1:]
+    try:
+        m = json.loads(amap) if amap else None
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape") as fh:
+                text = fh.read()
+        except FileNotFoundError:
+            text = ""
+        es = values(text, whole=True)
+
+        def ls():
+            r = subprocess.run(["git", "-C", maindir, "ls-tree", "-r", "--name-only", sha],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+            return r.stdout if r.returncode == 0 else None
+
+        picked = fixentries(es, m, fixre, ls)
+        if picked is None:
+            return 1
+        for x in picked:
+            print(enc(x))
+        return 0
+    except (OSError, ValueError, re.error, Bad) as e:
+        print(f"heals fixentries: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

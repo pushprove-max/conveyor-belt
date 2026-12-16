@@ -939,3 +939,14 @@ def keptblocked(live, repos, after=None):
             except JqError:
                 pass
     return out
+
+
+_WAKE_EXPORTS = frozenset({"recheck", "renewnotes", "restuck", "retryable", "rrheld", "setasidekeep", "status_tail"})
+
+
+def __getattr__(name):
+    """Re-export the wake helpers from common_wake.py without a circular import at module load time."""
+    if name in _WAKE_EXPORTS:
+        from . import common_wake
+        return getattr(common_wake, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
