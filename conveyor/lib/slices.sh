@@ -71,9 +71,11 @@ The slices inherit the approved mockup of the parent issue as <worktree>.mockup.
 For every UI slice, include an explicit visual parity item in doneWhen that checks the layout, cards and sections,
 spacing, hierarchy and formatting against <worktree>.mockup.html. Keep the visual requirements alongside the functional checks.'
 SPLITASKDONE='- Every slice doneWhen item must be verifiable during build and test. Use code behavior, tests, docs or checks.
-  Never add or copy external or post-build gates into doneWhen. These include live owner approval of protected-file
-  or lint-policy changes, review sign-off, merge or landing, release and deployment. Conveyor enforces approval,
-  policy and review separately after the build. Tests of approval behavior are fine.'
+  Never add or copy external, post-build, or full-suite certification gates into doneWhen. These include
+  live owner approval of protected-file or lint-policy changes, review sign-off, merge or landing, release and
+  deployment, and repo-wide full-suite commands (such as test.full or local-checks.sh --full). Conveyor runs its own
+  out-of-sandbox Test and Push-check stages and enforces approval, policy and review separately after the build.
+  Tests of approval behavior and targeted unit tests are fine.'
 SPLITASK='One coding session is about to build the issue below as one change. Large issues often go wrong when they are
 built as one change. Decide whether this issue is better built as 2 to 6 smaller issues (slices), each built,
 reviewed and landed on its own, one after the other.
@@ -82,7 +84,7 @@ The rules of a split:
   later slice lands.
 - Each slice has a title, Done-when items of its own, and the numbers of the Done-when items of the issue that it
   covers (D1, D2 and so on, as they are numbered below).
-- Each Done-when item of the issue is covered by exactly one slice.
+- Each Done-when item of the issue (except Conveyor-owned full-suite items) is covered by exactly one slice.
 '"$SPLITASKDONE"'
 - A slice that changes the same code as an earlier slice depends on it: give the numbers of the earlier slices it
   depends on (1 is the first slice).
@@ -101,9 +103,10 @@ Answer with exactly one JSON object and nothing else, one of:
 # The judge's answer (its input, raw) against the rules of a split, for an issue of $n Done-when items: {verdict, why}
 # with slices for a split; {verdict: "invalid", why, answer} for an answer that breaks them; nothing when no JSON
 # object can be read from it. Its first `{` to its last `}` is the object (a fence or a line around it is dropped).
-SPLITREAD='def nums: type == "array" and all(.[]; type == "number" and . == floor);
+SPLITREAD="$DWFULLSUITE"'def nums: type == "array" and all(.[]; type == "number" and . == floor);
   def ds($x): $x | map("D\(.)") | join(", ");
-  . as $raw | (index("{")) as $s | (rindex("}")) as $e | select($s != null and $e != null and $s < $e) | .[$s:$e + 1] | fromjson? | objects
+  ($ARGS.named.owned // []) as $owned | ($ARGS.named.fullcmds // []) as $fullcmds
+  | . as $raw | (index("{")) as $s | (rindex("}")) as $e | select($s != null and $e != null and $s < $e) | .[$s:$e + 1] | fromjson? | objects
   | (.why | if type == "string" then .[0:300] else "" end) as $why
   | (if .verdict == "keep" then null
      elif .verdict != "split" then "the verdict is neither keep nor split"
@@ -113,15 +116,18 @@ SPLITREAD='def nums: type == "array" and all(.[]; type == "number" and . == floo
      elif any(.slices[]; .doneWhen | type != "array" or length == 0 or any(.[]; type != "string" or (test("\\S") | not))) then "a slice has no Done-when items of its own"
      elif any(.slices[]; (.covers | nums | not) or (.covers | length) == 0) then "a slice covers none of the Done-when items of the issue"
      elif any(.slices | to_entries[]; .key as $k | .value.dependsOn // [] | (nums | not) or any(.[]; . < 1 or . > $k)) then "a slice depends on a slice that is not before it"
-     else [.slices[].covers[]] as $c | ([range(1; $n + 1)] - $c) as $miss | ($c - [range(1; $n + 1)]) as $out
+     elif ([.slices[].covers[]] - [range(1; $n + 1)]) != [] then "a slice covers \(ds([.slices[].covers[]] - [range(1; $n + 1)] | unique)), which the issue does not have"
+     elif any(.slices[]; (.doneWhen | map(gsub("\\s+"; " ") | select(fullsuiteitem($fullcmds) | not))) == []) then "a slice has no Done-when items of its own after dropping Conveyor-owned full-suite checks"
+     elif any(.slices[]; (.covers | unique | map(select(IN($owned[]) | not))) == []) then "a slice covers only Conveyor-owned full-suite items"
+     else [.slices[].covers[] | select(IN($owned[]) | not)] as $c | (([range(1; $n + 1)] - $owned) - $c) as $miss
        | ($c | group_by(.) | map(select(length > 1) | .[0])) as $twice
-       | if $out != [] then "a slice covers \(ds($out | unique)), which the issue does not have"
-         elif $miss != [] then "no slice covers \(ds($miss))"
+       | if $miss != [] then "no slice covers \(ds($miss))"
          elif $twice != [] then "more than one slice covers \(ds($twice))" else null end end) as $bad
   | if $bad != null then {verdict: "invalid", why: $bad, answer: $raw[0:2000]}
     elif .verdict == "keep" then {verdict: "keep", why: $why}
-    else {verdict: "split", why: $why, slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]), doneWhen: (.doneWhen | map(gsub("\\s+"; " "))),
-      covers: (.covers | unique), dependsOn: (.dependsOn // [] | unique)}]} end'
+    else {verdict: "split", why: $why, slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]),
+      doneWhen: (.doneWhen | map(gsub("\\s+"; " ") | select(fullsuiteitem($fullcmds) | not))),
+      covers: (.covers | unique | map(select(IN($owned[]) | not))), dependsOn: (.dependsOn // [] | unique)}]} end'
 # One call of the judge (the seat judgeseat() names; CONVEYOR_SPLIT_CMD in the cases), no tools, SPLIT_TIMEOUT at
 # most: sets the caller's ans to its answer, model to the judge's model (a Codex family name's model id: askmodel()'s
 # model file) and use to the call's usage (askuse(), lib/control.sh; "" from the stand-in); fails with why in ans.
@@ -144,13 +150,15 @@ splitcall() { # <the control record> <prompt>
 # it put its numbered steps in the reverse order. The decisions and the Done-when items go to jq as files of a process
 # substitution, never as arguments: the process list shows arguments to other local accounts, and a private issue's
 # decisions are not theirs to read.
-splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {reasons, dropped}>]
-  local f n=0 t p pf i d parent
+splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {reasons, dropped}> [<fullcmds json>]]
+  local f n=0 t p pf i d parent fc=${4:-}
   parent=$(jq -r .number <<<"$1") && i=$(saidbody "$parent" "$1" "${who:-}") && d=$(decidedpart "$1") || return 1
   packget split.partFiles pf || pf=split.partFiles
-  p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") '($s | fromjson) as $s
+  [ -n "$fc" ] || fc=$(fullsuitecmds) || return 1
+  p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") --argjson fullcmds "$fc" "$DWFULLSUITE"'($s | fromjson) as $s
+    | ($s.doneWhen | dwfullsuite) as $owned
     | "# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\($d)\n\n# Its Done-when items\n"
-    + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)") | join("\n") | if . == "" then "(none)" else . end)' <<<"$i")
+    + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)" + (if IN($owned[]; .key + 1) then " [Conveyor-owned: verified by Conveyor'\''s Test and Push-check stages; do not copy into any slice'\''s doneWhen or cover as a standalone slice]" else "" end)) | join("\n") | if . == "" then "(none)" else . end)' <<<"$i")
   p+=$(splitmockup "$parent" prompt)
   p+=$'\n\n# The files it names, as they are on main'
   while IFS= read -r f && [ "$n" -lt "$SPLIT_FILES" ]; do
@@ -199,8 +207,14 @@ splitforce() { # <issue> <hash> <issue json>
 splitpid() { local me=$BASHPID; RECSYNC=1 record "$1" "$2" start ok "$(jq -cn --argjson f "$(pidfields "$me")" '{of: "split"} + $f')"; }
 # The size json (size) holds the issue's Done-when item texts: splitcheck() gives it to jq as a file of a process
 # substitution, never as an argument, as splitprompt() does: the process list shows arguments to other local accounts.
+splitowned() { jq -c --argjson fullcmds "$1" "$DWFULLSUITE"'.doneWhen | dwfullsuite' <<<"$2"; } # <fullcmds json> <size json>
+splitcomment() { # <size json> <split json> <note> <owned json>
+  jq -r --rawfile s <(printf '%s' "$1") --arg w "$3" --argjson ow "$4" '($s | fromjson) as $s | "Conveyor split this issue under the rule Split large issues. Its follow-ups below \($w); then Conveyor closes it.\n\nEach Done-when item and the follow-up that covers it:\n"
+    + (([(.cards // (.filed | map("#\(.)"))) as $f | .slices | to_entries[] | .key as $k | .value.covers[] | {d: ., n: $f[$k]}] + [$ow[] | {d: ., n: "Conveyor-owned (verified by Conveyor'\''s Test and Push-check stages)"}]) | unique_by(.d) | sort_by(.d)
+       | map("- D\(.d) (\($s.doneWhen[.d - 1] | .[0:160])): \(.n)") | join("\n"))' <<<"$2"
+}
 splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
-  local c=${CARDCTL:-} rule issue h size who t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force=''
+  local c=${CARDCTL:-} rule issue h size who t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force='' fc='[]' ow='[]'
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
   # A grown filing that a card of the issue stopped in (growresume()), under each rule; one not finished blocks the card.
@@ -242,13 +256,14 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   [ -n "$res$gone$force" ] || [ "$({ recs; olds; } 2>/dev/null | grep -F "\"$h\"" | jq -Rn --argjson n "$2" --arg h "$h" \
     'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h)' 2>/dev/null)" != true ] || return 0
   [ -n "$res" ] || packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 || return 0
+  fc=$(fullsuitecmds) && ow=$(splitowned "$fc" "$size") || { [ -n "$res" ] || return 0; splitstop "$1" "$2" "the project pack could not be read for the planned split of #$2"; return 1; }
   if [ -n "$res" ]; then : # the plan's split
-  elif [ -z "$force" ] && jq -e --argjson t "[$t1,$t2,$t3,$t4]" '(.doneWhen | length) < $t[0] and (.files | length) < $t[1] and .areas < $t[2] and .chars < $t[3]' <<<"$size" >/dev/null; then
-    v=$(jq -c '{verdict: "under", why: "under the pack'"'"'s split thresholds: \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas, \(.chars) characters"}' <<<"$size")
+  elif [ -z "$force" ] && jq -e --argjson t "[$t1,$t2,$t3,$t4]" --argjson o "$ow" '((.doneWhen | length) - ($o | length)) < $t[0] and (.files | length) < $t[1] and .areas < $t[2] and .chars < $t[3]' <<<"$size" >/dev/null; then
+    v=$(jq -c --argjson o "$ow" '{verdict: "under", why: "under the pack'\''s split thresholds: \((.doneWhen | length) - ($o | length)) Done-when items, \(.files | length) files, \(.areas) areas, \(.chars) characters"}' <<<"$size")
   else
-    if ! p=$(splitprompt "$issue" "$size" "$force"); then v='{"verdict":"failed","why":"the owner'"'"'s decisions on the issue could not be read for the judge"}'
+    if ! p=$(splitprompt "$issue" "$size" "$force" "$fc"); then v='{"verdict":"failed","why":"the owner'"'"'s decisions on the issue could not be read for the judge"}'
     elif ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
-    else v=$(jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$size")" "$SPLITREAD" <<<"$ans" 2>/dev/null)
+    else v=$(jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$size")" --argjson owned "$ow" --argjson fullcmds "$fc" "$SPLITREAD" <<<"$ans" 2>/dev/null)
       [ -n "$v" ] || v=$(jq -cn --arg a "${ans:0:2000}" '{verdict: "invalid", why: "the answer held no JSON object", answer: $a}'); fi
   fi
   [ -n "$res" ] || split=$(jq -c --arg m "$rule" --arg h "$h" --rawfile s <(printf '%s' "$size") '($s | fromjson) as $s | {mode: $m, hash: $h, size: ($s | .doneWhen |= length | .files |= length)} + (if $f then {forced: true} else {} end) + .' --argjson f "$([ -n "$force" ] && echo true || echo false)" <<<"$v") || return 0
@@ -292,9 +307,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   elif x=$(attachparts "$2" $(jq -r '.filed[]' <<<"$split")); then x='are its sub-issues and build it, and this issue is not built itself. It stays open and held until each of them is closed or lands'
   else echo "conveyor: card $1: #$2 was split; its slices could not all be made its sub-issues: $x" >&2
     x='build it, and this issue is not built itself. It stays open and held until each of them lands or is already done on main'; fi
-  x=$(jq -r --rawfile s <(printf '%s' "$size") --arg w "$x" '($s | fromjson) as $s | "Conveyor split this issue under the rule Split large issues. Its follow-ups below \($w); then Conveyor closes it.\n\nEach Done-when item and the follow-up that covers it:\n"
-    + ([(.cards // (.filed | map("#\(.)"))) as $f | .slices | to_entries[] | .key as $k | .value.covers[] | {d: ., n: $f[$k]}] | sort_by(.d)
-       | map("- D\(.d) (\($s.doneWhen[.d - 1] | .[0:160])): \(.n)") | join("\n"))' <<<"$split")
+  x=$(splitcomment "$size" "$split" "$x" "$ow")
   printf '%s' "$x" | gh_write issue comment "$2" --body-file - >/dev/null 2>&1 || echo "conveyor: card $1: #$2 was split; no comment could be added to it" >&2
   record "$1" "$2" closed ok "$(jq -c '{followups: .filed, reason: "split into \((.cards // (.filed | map("#\(.)"))) | join(", ")) under the rule Split large issues: this issue is their umbrella, held, and Conveyor closes it when each of them lands or is already done on main\(if .cards then ", or has its current card shut by you (a slice cut from a grown slice must land)" else "" end)"}' <<<"$split")"
   return 1
@@ -590,10 +603,11 @@ Answer with exactly one JSON object and nothing else, one of:
 {"verdict": "keep", "why": "<one line>"}
 {"verdict": "split", "why": "<one line>", "core": ["<file>"], "slices": [{"title": "<title>", "doneWhen": ["<item>"], "files": ["<file>"], "dependsOn": [<number of an earlier slice>]}]}'
 # The judge's answer (its input, raw) against those rules, $files the change's files: as SPLITREAD reads one.
-GROWREAD='def nums: type == "array" and all(.[]; type == "number" and . == floor);
+GROWREAD="$DWFULLSUITE"'def nums: type == "array" and all(.[]; type == "number" and . == floor);
   def strs: type == "array" and length > 0 and all(.[]; type == "string" and test("\\S"));
   def twice: group_by(.) | map(select(length > 1) | .[0]);
-  . as $raw | (index("{")) as $s | (rindex("}")) as $e | select($s != null and $e != null and $s < $e) | .[$s:$e + 1] | fromjson? | objects
+  ($ARGS.named.fullcmds // []) as $fullcmds
+  | . as $raw | (index("{")) as $s | (rindex("}")) as $e | select($s != null and $e != null and $s < $e) | .[$s:$e + 1] | fromjson? | objects
   | (.why | if type == "string" then .[0:300] else "" end) as $why
   | (if .verdict == "keep" then null
      elif .verdict != "split" then "the verdict is neither keep nor split"
@@ -603,13 +617,15 @@ GROWREAD='def nums: type == "array" and all(.[]; type == "number" and . == floor
      elif any(.slices[]; .doneWhen | strs | not) then "a slice has no Done-when items of its own"
      elif any(.slices[]; .files | strs | not) then "a slice takes no files"
      elif any(.slices | to_entries[]; .key as $k | .value.dependsOn // [] | (nums | not) or any(.[]; . < 1 or . > $k)) then "a slice depends on a slice that is not before it"
+     elif any(.slices[]; (.doneWhen | map(gsub("\\s+"; " ") | select(fullsuiteitem($fullcmds) | not))) == []) then "a slice has no Done-when items of its own after dropping Conveyor-owned full-suite checks"
      else [.core[], .slices[].files[]] as $all
        | if ($all - $files) != [] then "it names \(($all - $files) | unique | join(", ")), which the change does not hold"
          elif ($files - $all) != [] then "no part holds \(($files - $all) | join(", "))"
          elif ($all | twice) != [] then "more than one part holds \($all | twice | join(", "))" else null end end) as $bad
   | if $bad != null then {verdict: "invalid", why: $bad, answer: $raw[0:2000]}
     elif .verdict == "keep" then {verdict: "keep", why: $why}
-    else {verdict: "split", why: $why, core: (.core | unique), slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]), doneWhen: (.doneWhen | map(gsub("\\s+"; " "))),
+    else {verdict: "split", why: $why, core: (.core | unique), slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]),
+      doneWhen: (.doneWhen | map(gsub("\\s+"; " ") | select(fullsuiteitem($fullcmds) | not))),
       files: (.files | unique), dependsOn: (.dependsOn // [] | unique)}]} end'
 GROWFIX='# The change was split for its size
 The change grew past the files the project allows one change. The judge kept its core on this card and moved the
@@ -623,7 +639,7 @@ issues build them. Change nothing else.'
 # The files of the staged change of <worktree>, documentation (*.md) left out, as a JSON list.
 growfiles() { git -C "$1" add -A && git -C "$1" diff --cached --no-renames --name-only HEAD -- . ':!*.md' | jq -Rsc 'split("\n") | map(select(. != ""))'; }
 growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0 when the card goes on as it was; 2 when it goes on split; 1 when it blocked
-  local c=${CARDCTL:-} rule lim files k p d ans model='' use='' v g nums f t after u o x w part='' ids sn
+  local c=${CARDCTL:-} rule lim files k p d ans model='' use='' v g nums f t after u o x w part='' ids sn fc
   [ "$2" != 0 ] || { part=$(growpart "$1") && [ -n "$part" ]; } || return 0
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
@@ -641,8 +657,9 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
   p+=$'\n\n# The files of the change (lines added, lines removed)\n'$(git -C "$3" diff --cached --no-renames --numstat HEAD -- . ':!*.md')
   d=$(git -C "$3" diff --cached --no-renames HEAD -- . ':!*.md')
   p+=$'\n\n# The change\n'"${d:0:$GROW_DIFF}"; [ "${#d}" -le "$GROW_DIFF" ] || p+=$'\n(the rest of the change is left out)'
-  if ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
-  else v=$(jq -Rsc --argjson files "$files" "$GROWREAD" <<<"$ans" 2>/dev/null)
+  if ! fc=$(fullsuitecmds); then v='{"verdict":"failed","why":"the project pack could not be read"}'
+  elif ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
+  else v=$(jq -Rsc --argjson files "$files" --argjson fullcmds "$fc" "$GROWREAD" <<<"$ans" 2>/dev/null)
     [ -n "$v" ] || v=$(jq -cn --arg a "${ans:0:2000}" '{verdict: "invalid", why: "the answer held no JSON object", answer: $a}'); fi
   g=$(jq -c --arg m "$rule" --argjson k "$k" --argjson l "$lim" '{mode: $m, files: $k, limit: $l} + .' <<<"$v") || { [ -n "$part" ] || growbeside "$1" "$2" "$3"; return; }
   if [ "$rule" = on ] && [ "$(jq -r .verdict <<<"$g")" = split ]; then

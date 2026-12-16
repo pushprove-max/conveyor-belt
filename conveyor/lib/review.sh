@@ -53,7 +53,7 @@ reusable() { # <card> <patch> <main> <seen> <tree>
 reviewactive() { # <issue json>
   local -a DWGONE
   dwgoneargs "$1" || return 1
-  jq -ce "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts | [range(1; length + 1)] - dwgone($b) - dwaccepted($b)' <<<"$1"
+  jq -ce "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts | [range(1; length + 1)] - dwgone($b) - dwaccepted($b) - dwfullsuite' <<<"$1"
 }
 reviewholds() { # <review file>
   sed -n 's/^DONE-WHEN: D\([1-9][0-9]*\) holds[[:space:]]*$/\1/p' "$1" | jq -sc 'unique'
