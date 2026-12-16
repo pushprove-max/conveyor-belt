@@ -13,7 +13,7 @@
       const next = CT().planSeatMove(role, seat, change);
       if (id) dr.reseat[id] = next;
       else dr.planner = next;
-      dr.armed = null; dr.note = null; paint();
+      dr.armed = null; dr.note = null; dr.startError = ''; paint();
     };
     const menu = (key, label, options, value) => {
       const opts = options.map((v) => [v, key === 'model' ? ctx.modelName(v, view.repo) : v]);
@@ -209,6 +209,8 @@
         dr.brief = key === 'issue' ? '' : dr.idea;
         dr.record = '';
         dr.source = key;
+        dr.briefTouched = false;
+        dr.startError = '';
         api.edited();
         if (key === 'issue' && !dr.issues?.rows) api.loadIssues();
         else api.paint();
@@ -220,8 +222,74 @@
     head.append(h('div', 'composer-title', '+ Start New Plan'), tabs);
     return head;
   }
+  // Validation state for the New Idea brief and inline Start Planning error, using CT().planStartGate's rule and text.
+  function briefValidation(dr, opts, gate) {
+    const d = dr && typeof dr === 'object' ? dr : {};
+    const startError = typeof d.startError === 'string' ? d.startError : '';
+    if (d.source === 'issue' || opts?.running) return { invalid: false, error: startError };
+    const g = gate || CT().planStartGate(d, opts);
+    const blank = Boolean(g?.disabled && g.title);
+    const touched = Boolean(d.briefTouched || (typeof d.brief === 'string' && d.brief.length > 0 && blank));
+    if (blank && touched) return { invalid: true, error: g.title };
+    return { invalid: false, error: startError };
+  }
+  function briefField(h, dr, issue) {
+    const brief = h('textarea', 'composer-textarea');
+    brief.id = issue ? 'gh-refine-note' : 'plan-brief';
+    brief.setAttribute('aria-label', issue ? 'Refinement notes' : 'Plan brief');
+    brief.placeholder = issue ? 'Optional: what do you want to clarify, change, or refine in this GitHub issue? (⌘V pastes screenshots too)'
+      : 'Write your plan brief in plain English, or press ⌘V anywhere here to paste a screenshot...';
+    brief.maxLength = CT().PLAN_MESSAGE_MAX;
+    brief.value = dr.brief;
+    return brief;
+  }
+  function applyBriefValidation(ctx, brief, startErr, issue, v) {
+    const invalid = !issue && v.invalid;
+    brief.classList.toggle('is-invalid', invalid);
+    if (invalid) {
+      brief.setAttribute('aria-invalid', 'true');
+      brief.setAttribute('aria-describedby', startErr.id);
+    } else {
+      brief.removeAttribute('aria-invalid');
+      brief.removeAttribute('aria-describedby');
+    }
+    startErr.replaceChildren();
+    if (v.error) {
+      ctx.text.fill(startErr, v.error, '', new Set(), 'why');
+      startErr.hidden = false;
+    } else startErr.hidden = true;
+  }
+  function bindBrief(brief, dr, issue, update, edited) {
+    brief.addEventListener('input', () => {
+      dr.brief = brief.value;
+      dr.startError = '';
+      if (!issue) dr.briefTouched = true;
+      update();
+      edited();
+    });
+    if (!issue) {
+      brief.addEventListener('blur', () => {
+        if (!dr.briefTouched) {
+          dr.briefTouched = true;
+          update();
+        }
+      });
+    }
+  }
+  function composerFoot(h, api, seat, dr, startErr, startBtn) {
+    const foot = h('div', 'composer-foot');
+    const summary = h('div', 'shot-hint');
+    const actions = h('div', 'plan-bar-row');
+    if (seat) summary.append(h('span', null, `Uses ${seat.cli} · ${seat.model} (${seat.effort})`));
+    const n = dr.shots.length;
+    if (n) summary.append(h('strong', 'shot-count', `· ${n} screenshot${n === 1 ? '' : 's'} attached`));
+    actions.append(api.discard, startErr, startBtn);
+    foot.append(summary, actions);
+    return foot;
+  }
   function el(h, ctx, api) {
-    const { dr, src, seat } = api, card = h('section', 'plan-stage plan-start composer-card');
+    const { dr, src, seat } = api;
+    const card = h('section', 'plan-stage plan-start composer-card');
     card.dataset.stage = '1';
     card.append(composerHead(h, api));
     const issue = src[0] === 'issue';
@@ -230,34 +298,30 @@
     const expect = h('p', 'composer-expect', `${action} reads the repo, proposes visual decisions, and drafts issues. Nothing writes to GitHub until you click File.`);
     expect.id = 'plan-composer-expect';
     card.append(expect);
-    const brief = h('textarea', 'composer-textarea');
-    brief.id = issue ? 'gh-refine-note' : 'plan-brief';
-    brief.setAttribute('aria-label', issue ? 'Refinement notes' : 'Plan brief');
-    brief.placeholder = issue ? 'Optional: what do you want to clarify, change, or refine in this GitHub issue? (⌘V pastes screenshots too)'
-      : 'Write your plan brief in plain English, or press ⌘V anywhere here to paste a screenshot...';
-    brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
+    const brief = briefField(h, dr, issue);
     const count = h('small', 'board-from');
-    const foot = h('div', 'composer-foot'), summary = h('div', 'shot-hint');
+    const startErr = h('span', 'composer-start-error');
+    startErr.id = 'plan-start-error';
+    startErr.setAttribute('role', 'alert');
+    startErr.hidden = true;
     const startBtn = api.button(h, `${action} →`, 'btn btn-primary', 'plan-start', false, api.start);
     const update = () => {
       const used = CT().planStartText(dr).length;
       count.hidden = !used || (issue && !dr.brief);
       count.textContent = `${used.toLocaleString('en-US')} / ${brief.maxLength.toLocaleString('en-US')} characters`;
-      const gate = CT().planStartGate(dr, { selected: Boolean(selected), blocked: api.blocked, running: api.running });
+      const gateOpts = { selected: Boolean(selected), blocked: api.blocked, running: api.running };
+      const gate = CT().planStartGate(dr, gateOpts);
       startBtn.disabled = gate.disabled;
       startBtn.title = gate.title;
+      applyBriefValidation(ctx, brief, startErr, issue, briefValidation(dr, gateOpts, gate));
       api.discard.disabled = Boolean(dr.busy || !CT().planDraftState(dr).hasDraft);
     };
     if (issue) card.append(issuePane(h, ctx, api, selected, brief, count));
     else card.append(brief, count);
     card.append(screenshots(h, card, api));
     update();
-    brief.addEventListener('input', () => { dr.brief = brief.value; update(); api.edited(); });
-    if (seat) summary.append(h('span', null, `Uses ${seat.cli} · ${seat.model} (${seat.effort})`));
-    const n = dr.shots.length;
-    if (n) summary.append(h('strong', 'shot-count', `· ${n} screenshot${n === 1 ? '' : 's'} attached`));
-    foot.append(summary, api.discard, startBtn);
-    card.append(foot);
+    bindBrief(brief, dr, issue, update, api.edited);
+    card.append(composerFoot(h, api, seat, dr, startErr, startBtn));
     return card;
   }
   // The price per 1M tokens of a seat's model, as its tile on Model prices gives it (parts/rules-prices.js seatPrice,
@@ -272,5 +336,5 @@
     const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
-  window.PLAN_START = { el, plannerEl, thumbnails, seatPriceText };
+  window.PLAN_START = { el, plannerEl, thumbnails, seatPriceText, briefValidation };
 })();

@@ -157,28 +157,56 @@
   function showMockupReason(plan) {
     return plan.run && plan.mockupRun === plan.run && CT().planResumable(plan) && plan.cli !== 'codex';
   }
+  function barTone(dr) {
+    if (!dr?.note) return null;
+    const t = dr.note.tone;
+    return t === 'ok' || t === 'bad' || t === 'warn' ? t : 'warn';
+  }
+  const barDismissible = (dr) => Boolean(dr?.note && !dr.busy);
+  function barOffScreen(rect, viewportHeight) {
+    if (!rect || !Number.isFinite(rect.top) || !Number.isFinite(rect.bottom)) return false;
+    if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return false;
+    return rect.top < 0 || rect.bottom > viewportHeight;
+  }
+  function barReason(h, ctx, plan) {
+    if (plan?.run && plan.draftRun === plan.run && CT().planResumable(plan)) {
+      return ctx.text.fill(h('strong', 'why-block'), `Draft · ${plan.reason || plan.state}`, '', new Set(), 'why');
+    }
+    if (plan?.reason && (plan.state === 'refused' || showMockupReason(plan))) {
+      return ctx.text.fill(h('strong', 'why-block'), plan.reason, '', new Set(), 'why');
+    }
+    return null;
+  }
+  function noteRow(h, ctx, dr, api) {
+    const row = h('div', 'plan-bar-row');
+    row.setAttribute('role', dr.note.tone === 'bad' ? 'alert' : 'status');
+    row.append(ctx.chip(dr.note.word, dr.note.tone), ctx.text.fill(h('span', 'plan-bar-what'), dr.note.text, '', new Set(), 'why'));
+    if (barDismissible(dr) && typeof api.dismissNote === 'function') {
+      const close = api.button(h, 'Close', 'btn btn-xs btn-quiet', 'plan-note-close', false, api.dismissNote);
+      close.setAttribute('aria-label', 'Close notice');
+      row.append(close);
+    }
+    return row;
+  }
   function bar(h, ctx, dr, plan, repo, api) {
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
+    const tone = barTone(dr);
+    if (tone) box.dataset.tone = tone;
     const { button, armOn } = api;
-    if (plan?.run && plan.draftRun === plan.run && CT().planResumable(plan)) {
-      box.append(ctx.text.fill(h('strong', 'why-block'), `Draft · ${plan.reason || plan.state}`, '', new Set(), 'why'));
-    } else if (plan?.reason && (plan.state === 'refused' || showMockupReason(plan))) {
-      box.append(ctx.text.fill(h('strong', 'why-block'), plan.reason, '', new Set(), 'why'));
-    }
+    const reason = barReason(h, ctx, plan);
+    if (reason) box.append(reason);
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
-    if (dr.busy && !(dr.wait && !plan)) box.append(ctx.chip('Working…', 'info'));
-    const retry = () => button(h, 'Retry last turn', 'btn', `plan-rerun-${plan.id}`, dr.busy,
-      () => armOn('resume', plan, `Run the last turn of plan ${plan.id} again`));
+    const preflightRunning = Boolean(plan && dr.file?.[plan.id]?.running);
+    if (dr.busy && !(dr.wait && !plan) && !preflightRunning) box.append(ctx.chip('Working…', 'info'));
     if (plan && CT().planAtCap(plan)) {
       box.append(h('strong', null, 'Run refused'), h('span', null, 'This plan reached its cap. Start a new plan with a new budget.'),
         button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list')));
-    } else if (CT().planResumable(plan)) box.append(retry());
-    if (dr.note) {
-      const row = h('div', 'plan-bar-row');
-      row.append(ctx.chip(dr.note.word, dr.note.tone), ctx.text.fill(h('span', 'plan-bar-what'), dr.note.text, '', new Set(), 'why'));
-      box.append(row);
+    } else if (CT().planResumable(plan)) {
+      box.append(button(h, 'Retry last turn', 'btn', `plan-rerun-${plan.id}`, dr.busy,
+        () => armOn('resume', plan, `Run the last turn of plan ${plan.id} again`)));
     }
+    if (dr.note) box.append(noteRow(h, ctx, dr, api));
     if (api.inFlight(plan)) window.PLAN_LIST.lockRun(box);
     box.hidden = !box.childElementCount;
     return box;
@@ -203,5 +231,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendAmount, spendOf, spendTip, briefPreview };
+  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, spendAmount, spendOf, spendTip, briefPreview };
 })();

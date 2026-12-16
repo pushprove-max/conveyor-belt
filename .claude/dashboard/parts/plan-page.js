@@ -147,14 +147,31 @@
   // The host checks both the revision and the exact run or round after the Board's last read.
   const armOn = (act, p, label, body = {}, more = {}) => armNewest(act, { ...body, rev: p.planRev }, label,
     act === 'resume' ? { ...more, retryRun: CT().planDeadRun(p) } : more);
+  function dismissNote() {
+    const dr = draftOf(view.repo);
+    if (!dr.note) return;
+    dr.note = null;
+    rebar();
+  }
+  function scrollBar(dr) {
+    const note = dr.note || null;
+    const fresh = note !== view.seenNote;
+    view.seenNote = note;
+    if (!fresh || note?.tone !== 'bad') return;
+    const box = view.el.querySelector('#plan-bar');
+    if (!box || box.hidden) return;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
+    if (window.PLAN_ACTIONS.barOffScreen(box.getBoundingClientRect(), vh)) box.scrollIntoView?.({ block: 'nearest' });
+  }
   function bar(h, ctx, dr) {
-    return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, seatWords, inFlight });
+    return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, dismissNote, seatWords, inFlight });
   }
   // The bar drawn again in place: an edit of the brief or a field keeps its caret.
   function rebar() {
     const old = document.getElementById('plan-bar'), { ctx, repo } = view, dr = draftOf(repo);
     if (!old || !view.el.contains(old)) return;
     old.replaceWith(bar(ctx.h, ctx, dr));
+    scrollBar(dr);
     if (view.renderParts) {
       view.renderParts.draft.armed = armedSnap(dr.armed);
       view.renderParts.draft.note = noteSnap(dr.note);
@@ -165,6 +182,7 @@
   function edited() {
     const dr = draftOf(view.repo);
     dr.discardConfirm = false;
+    dr.startError = '';
     if (!dr.armed && !dr.note) return;
     dr.armed = null; dr.note = null; rebar();
   }
@@ -526,7 +544,7 @@
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
     const st = window.PLAN_FILE.stateOf(dr, p.id), rev = p.planRev, before = window.PLAN_FILE.preKey(p);
-    dr.busy = true; dr.note = null;
+    dr.busy = true; dr.note = null; st.running = true;
     paint();
     return ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo, rev })
       .then((res) => res.text().then((t) => {
@@ -546,7 +564,7 @@
           dr.note = { word: res.ok ? 'not kept' : 'refused', tone: res.ok ? 'warn' : 'bad', text: `${why} Preflight said: ${text}` };
         });
       }), (e) => { st.pre = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not reach the server: ${(e && e.message) || e}` }; })
-      .finally(() => { dr.busy = false; redraw(repo); });
+      .finally(() => { st.running = false; dr.busy = false; redraw(repo); });
   }
   // Your yes to the visible change of issue at of the plan in view, kept on its wording now (text).
   function approveVisible(at, text) {
@@ -586,7 +604,15 @@
   // Start Planning runs the same revision check as confirmed actions.
   function start() {
     const { repo } = view, dr = draftOf(repo), got = CT().planStartBody(dr, roleOf()), list = readOf(repo).list;
-    if (got.error) { dr.armed = null; dr.note = { word: 'not started', tone: 'bad', text: got.error }; paint(); return; }
+    if (got.error) {
+      dr.armed = null;
+      dr.startError = got.error;
+      if (dr.source !== 'issue') dr.briefTouched = true;
+      dr.note = { word: 'not started', tone: 'bad', text: got.error };
+      paint();
+      return;
+    }
+    dr.startError = '';
     const b = got.body;
     if (dr.shots.length) b.shots = dr.shots.map(({ name, src }) => ({ name, data: src.split(',')[1] }));
     dr.armed = { act: 'start', id: null, rev: CT().planRevOf(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
@@ -594,7 +620,7 @@
   }
   function screen(name, id = null, stage) {
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null });
+    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
@@ -807,7 +833,7 @@
     const read = st.read ? [st.read.rev, st.read.frozen, Boolean(st.read.source), st.read.message || ''] : null;
     const ms = window.PLAN_FILE?.copyMarkdownState?.(plan, st.read, st.copy, now);
     const copy = ms ? [ms.disabled, ms.label, ms.title] : null;
-    return [pre, st.yes || null, read, copy];
+    return [pre, st.yes || null, read, copy, Boolean(st.running)];
   }
   function workSnap(dr, plan, mockup = null, now = Date.now()) {
     const id = plan?.id, stage = id ? (dr.sections?.[id] ?? 2) : null, dec = id ? dr.dec?.[id] : null;
@@ -871,7 +897,9 @@
     view.drawnRepos = JSON.stringify(view.repos);
     const selected = selectedOf(dr, r, plan), now = Date.now();
     if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
-      return patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r) });
+      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r) });
+      scrollBar(dr);
+      return;
     }
     const savedFocus = patch.captureFocus(el);
     const restoreIssues = window.PLAN_FILE.hold(el);
@@ -889,6 +917,7 @@
     restoreIssues();
     if (same) comparison.scrollLeft = left;
     patch.restoreFocus(ctx, el, savedFocus);
+    scrollBar(dr);
     const afterParts = partsOf(repo, dr, r, plan, selected, now);
     view.renderParts = afterParts;
     view.renderSig = JSON.stringify(afterParts);
@@ -905,8 +934,8 @@
     const same = sameView(el, repo, global, machine, d);
     if (view && !same) Object.assign(draftOf(view.repo), { armed: null, discardConfirm: false });
     const prevRepo = view ? view.repo : null;
-    const { drawnRepos, renderSig, renderParts, liveSig } = same ? view : { drawnRepos: null, renderSig: null, renderParts: null, liveSig: null };
-    view = { el, ctx, repo, d, global, repos, machine, drawnRepos, renderSig, renderParts, liveSig, choose: (name) => show(el, data, ctx, name) };
+    const { drawnRepos, renderSig, renderParts, liveSig, seenNote } = same ? view : { drawnRepos: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
+    view = { el, ctx, repo, d, global, repos, machine, drawnRepos, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
     if (prevRepo && prevRepo !== repo) window.DASH_APP.pruneStale?.();
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened

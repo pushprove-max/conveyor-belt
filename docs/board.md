@@ -925,10 +925,11 @@ The build machine sets the spending cap. Late costs can exceed it.
 Check the Planner and the screenshots. Click **Start Planning →** to send the plan brief and images and start a paid run.
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
-characters to cut. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
+characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start Planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
 Until the Board reads the new plan, the workspace shows **Starting plan…** with a ring and a preview of the brief.
 The Board opens **2. Decisions** when it reads the new plan. **1. Brief** returns to the list.
 At the cap, **New plan** opens the project's draft.
+Status notices above the workspace match their tone: green for success, amber for warnings and red for errors. Click **Close** to dismiss a notice when no action is running. When an error notice appears off-screen, the Board scrolls it into view.
 
 The running bar tells you what the run makes, when it started and how long it has run. The time
 updates each second. For a live process, the bar shows when it last wrote output and
@@ -1041,6 +1042,7 @@ A second **Draft source Markdown (differs from filed body)** disclosure appears 
 
 **Run preflight** sits beside the filing button at the top of the Plan document and stays in sync with the Issues section below.
 Conveyor runs preflight unless the current plan and review have already passed.
+While preflight runs, the button shows **Running preflight…**.
 When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.
 If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,
 click **Approve wording** for each change you agree with. Then click the filing button again.

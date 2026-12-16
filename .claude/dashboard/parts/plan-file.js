@@ -181,11 +181,15 @@
     return parts.join(' · ');
   }
   // Summarizes the current preflight result (already filtered by currentPreflight) for plan p and its batch b (from batchOf).
-  function preflightSummary(p, b, pre, yes) {
+  function preflightSummary(p, b, pre, yes, running = false) {
     if (p.filing) {
       const done = p.filing.state === 'done';
       return { state: 'filed', passed: false, label: 'Run preflight', pill: '', tone: null, summary: '',
         title: done ? 'This batch is already filed.' : 'Filing has already started.' };
+    }
+    if (running) {
+      return { state: 'running', passed: false, label: 'Running preflight…', pill: '', tone: null, summary: '',
+        title: 'Running preflight checks on this batch.' };
     }
     if (!pre) {
       return { state: 'idle', passed: false, label: 'Run preflight', pill: '', tone: null, summary: '',
@@ -783,6 +787,7 @@
   function preflightBtn(h, api, ps, id, disabled) {
     const btn = api.button(h, ps.label, ps.passed ? 'btn plan-preflight-btn is-passed' : 'btn plan-preflight-btn', id, disabled, api.preflight);
     btn.title = ps.title;
+    if (ps.state === 'running') btn.setAttribute('aria-busy', 'true');
     return btn;
   }
   function preflightLine(g, ps) {
@@ -933,7 +938,7 @@
   function el(h, ctx, api) {
     const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
     const box = h('section', 'plan-stage plan-file plan-file-preview'), head = h('div', 'plan-bar-row');
-    const g = gate(p, st), result = currentPreflight(p, st.pre), ps = preflightSummary(p, b, result, st.yes);
+    const g = gate(p, st), result = currentPreflight(p, st.pre), ps = preflightSummary(p, b, result, st.yes, Boolean(st.running));
     const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
     const read = list.length ? readSource(api, st, list.length) : null;

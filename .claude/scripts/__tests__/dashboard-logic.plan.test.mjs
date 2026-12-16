@@ -272,6 +272,7 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-actions.js',
 pfCtx.window.PLAN_ACTIONS = ctx.window.PLAN_ACTIONS;
 
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-state.js', import.meta.url), 'utf8'), ctx);
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-start.js', import.meta.url), 'utf8'), ctx);
 
 test('All Plans keeps the selected plan across reordering, skips unopened archived plans, and never targets trash', () => {
   const { selected } = ctx.window.PLAN_STATE;
@@ -874,4 +875,43 @@ test('plan file copyMarkdownState and markdownFilename: gate missing/stale Markd
   assert.equal(PF.markdownFilename({ id: '///' }), 'plan.md');
   assert.equal(PF.markdownFilename(null), 'plan.md');
   assert.equal(PF.markdownFilename({ id: p.id, name: `${'a'.repeat(63)} tail` }), `${'a'.repeat(63)}.md`, 'caps at 64 chars with no trailing hyphen');
+});
+
+// Bug it catches (#3599): #plan-bar used one amber tone for ok/bad/warn notices with no dismiss rule or viewport check,
+// empty-brief validation had no pure rule for inline highlight/error, and preflightSummary lacked a running state.
+test('plan notice helpers, briefValidation, and running preflightSummary return tone, dismiss, scroll, and inline feedback states', () => {
+  const { barTone, barDismissible, barOffScreen } = ctx.window.PLAN_ACTIONS;
+  const { briefValidation } = ctx.window.PLAN_START;
+  assert.equal(barTone({ note: null }), null);
+  assert.equal(barTone({ note: { tone: 'ok', word: 'started', text: 'Started' } }), 'ok');
+  assert.equal(barTone({ note: { tone: 'bad', word: 'refused', text: 'Bad' } }), 'bad');
+  assert.equal(barTone({ note: { tone: 'warn', word: 'not kept', text: 'Warn' } }), 'warn');
+  assert.equal(barTone({ note: { tone: 'other', word: 'note', text: 'Fallback' } }), 'warn');
+  assert.equal(barDismissible({ note: { tone: 'bad' }, busy: false }), true);
+  assert.equal(barDismissible({ note: { tone: 'ok' }, busy: false }), true);
+  assert.equal(barDismissible({ note: { tone: 'ok' }, busy: true }), false);
+  assert.equal(barDismissible({ note: null, busy: false }), false);
+  assert.equal(barOffScreen({ top: -40, bottom: -10 }, 800), true);
+  assert.equal(barOffScreen({ top: 760, bottom: 820 }, 800), true);
+  assert.equal(barOffScreen({ top: 20, bottom: 72 }, 800), false);
+  assert.equal(barOffScreen({ top: 0, bottom: 0 }, 800), false);
+  assert.equal(barOffScreen(null, 800), false);
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: '', briefTouched: false, startError: '' })),
+    { invalid: false, error: '' });
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: '   \n ', briefTouched: false, startError: '' })),
+    { invalid: true, error: 'Write a plan brief before starting.' });
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: '', briefTouched: true, startError: '' })),
+    { invalid: true, error: 'Write a plan brief before starting.' });
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: '', briefTouched: true, startError: '' }, { running: true })),
+    { invalid: false, error: '' });
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: 'Build it', briefTouched: true, startError: '' })),
+    { invalid: false, error: '' });
+  assert.deepEqual(plain(briefValidation({ source: 'issue', brief: '', briefTouched: true, startError: 'Pick an issue.' })),
+    { invalid: false, error: 'Pick an issue.' });
+  const single = { id: '0123456789ab', planRev: 3, batch: [{ at: 1, title: 'T1', body: 'B', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }], filing: null };
+  const running = plain(PF.preflightSummary(single, PF.batchOf(single), null, {}, true));
+  assert.equal(running.state, 'running');
+  assert.equal(running.passed, false);
+  assert.equal(running.label, 'Running preflight…');
 });

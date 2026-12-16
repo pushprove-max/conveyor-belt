@@ -405,6 +405,7 @@ button, input { font: inherit; color: inherit; }
   border: 1px solid var(--border); background: var(--bg); font-size: var(--fs-md); line-height: 1.55; resize: vertical;
 }
 .composer-textarea:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--info-bg); }
+.composer-textarea.is-invalid { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad-bg); }
 @media (max-width: 420px) { .composer-textarea { min-height: 126px; } }
 .issue-pill {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px;
@@ -472,6 +473,7 @@ button, input { font: inherit; color: inherit; }
   margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
 }
+.composer-start-error { font-size: var(--fs-xs); font-weight: 600; color: var(--bad); }
 .plan-thumb .shot-thumb { width: 100%; }
 .plan-seats { display: flex; flex-direction: column; gap: var(--sp-2); }
 .plan-seat, .plan-bar-row, .plan-revise { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
@@ -481,6 +483,9 @@ button, input { font: inherit; color: inherit; }
 .plan-start-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .plan-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1.5px solid var(--warn);
   border-radius: var(--radius-sm); background: var(--warn-bg); }
+.plan-bar[data-tone="ok"] { border-color: var(--ok-line); background: var(--ok-bg); }
+.plan-bar[data-tone="bad"] { border-color: var(--bad); background: var(--bad-bg); }
+.plan-bar[data-tone="warn"] { border-color: var(--warn); background: var(--warn-bg); }
 .plan-bar-what { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; }
 dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px; gap: 14px; overflow: auto; overflow-wrap: anywhere; }
 .plan-confirm h2 { margin: 0; font-size: var(--fs-lg); }

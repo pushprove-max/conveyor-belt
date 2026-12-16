@@ -856,3 +856,52 @@ test('Copy Markdown and Download .md work in read-only mode across redraws and r
   assert.deepEqual(events, ['create', 'click', 'revoke:blob:plan-md-1']);
   assert.equal(w.document.querySelector('a[download]'), null, 'temporary download anchor is removed');
 });
+
+// Bug it catches (#3599): clicking Run preflight gave no inline "Running preflight…" feedback on #plan-preflight
+// (or #plan-preflight-preview) while the request was in flight, and an off-screen preflight error was not scrolled into view.
+test('#plan-preflight shows Running preflight… inline while running and scrolls off-screen preflight errors into view', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  const fetch = w.fetch;
+  let finishPreflight = null;
+  let preflightMode = 'ok';
+  w.fetch = (url, opt) => {
+    if (opt && url.endsWith('/preflight')) {
+      return new Promise((resolve) => {
+        finishPreflight = () => resolve(preflightMode === 'ok'
+          ? { ok: true, status: 200, text: async () => 'OK' }
+          : { ok: false, status: 500, text: async () => 'Validator crashed' });
+      });
+    }
+    return fetch(url, opt);
+  };
+  let scrolls = 0;
+  const origRect = w.HTMLElement.prototype.getBoundingClientRect;
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.id === 'plan-bar' ? { top: -120, bottom: -70, left: 0, right: 600, width: 600, height: 50 } : origRect.call(this);
+  };
+  w.HTMLElement.prototype.scrollIntoView = function () {
+    if (this.id === 'plan-bar') scrolls += 1;
+  };
+  $(w, '#plan-preflight').click();
+  assert.equal($(w, '#plan-preflight').textContent, 'Running preflight…');
+  assert.equal($(w, '#plan-preflight').disabled, true);
+  assert.equal($(w, '#plan-preflight').getAttribute('aria-busy'), 'true');
+  assert.equal($(w, '#plan-preflight-preview').textContent, 'Running preflight…');
+  assert.equal($(w, '#plan-bar').hidden, true, 'no bare Working… bar while preflight shows inline label');
+  finishPreflight();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-preflight').textContent, '✓ Preflight passed');
+  assert.equal($(w, '#plan-preflight').getAttribute('aria-busy'), null);
+  assert.equal(scrolls, 0, 'passing preflight does not scroll #plan-bar');
+  // Re-running preflight when the server returns 500 restores the button label and scrolls the error notice into view.
+  preflightMode = 'error';
+  $(w, '#plan-preflight').click();
+  assert.equal($(w, '#plan-preflight').textContent, 'Running preflight…');
+  finishPreflight();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-preflight').textContent, 'Run preflight');
+  assert.equal($(w, '#plan-bar').dataset.tone, 'bad');
+  assert.match($(w, '#plan-bar').textContent, /Validator crashed/);
+  assert.ok($(w, '#plan-note-close'), 'preflight error notice has Close button');
+  assert.equal(scrolls, 1, 'off-screen preflight error scrolls #plan-bar into view');
+});

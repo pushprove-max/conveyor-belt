@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan navigation, new drafts and revision checks.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, $, LIST } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, $, LIST, read } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -879,4 +879,145 @@ test('Revise plan confirms with unsent-note warning and reseat when a decision h
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${p.id}/draft`,
     body: { repo: 'sample', rev: 4, message, seat: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } }]);
   assert.equal(input().value, '', 'confirmed revise clears the revise field');
+});
+
+// Bug it catches (#3599): #plan-bar used amber warning styling for ok/bad/warn notices, had no Close dismiss button
+// for non-busy notices, and did not scroll into view when an error notice appeared off-screen.
+test('#plan-bar styles notices by tone, adds Close dismiss when idle, and scrolls off-screen errors into view', async () => {
+  const w = await page('?tab=plan', { sample: [PLAN] });
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css');
+  w.document.head.append(st);
+  const fetch = w.fetch;
+  let postReply = null;
+  w.fetch = (url, opt) => {
+    if (opt && /^api\/plans(\/|$)/.test(url) && postReply) return postReply(url, opt);
+    return fetch(url, opt);
+  };
+  let scrolls = 0;
+  let barRect = { top: -80, bottom: -32, left: 0, right: 600, width: 600, height: 48 };
+  const origRect = w.HTMLElement.prototype.getBoundingClientRect;
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.id === 'plan-bar' ? barRect : origRect.call(this);
+  };
+  w.HTMLElement.prototype.scrollIntoView = function () {
+    if (this.id === 'plan-bar') scrolls += 1;
+  };
+  // Return to 1. Brief and trigger a failed start (off-screen bad notice).
+  $(w, '#plan-back').click();
+  postReply = () => Promise.resolve({ ok: false, status: 400, text: async () => 'Planner refused the request' });
+  type(w, '#plan-brief', 'Add notice tones');
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  const badBar = $(w, '#plan-bar');
+  assert.equal(badBar.dataset.tone, 'bad');
+  assert.equal(w.getComputedStyle(badBar).backgroundColor, 'rgb(253, 230, 228)');
+  assert.equal(w.getComputedStyle(badBar).borderColor, 'rgb(168, 32, 26)');
+  assert.equal(scrolls, 1, 'off-screen error notice scrolls #plan-bar into view once');
+  const closeBtn = $(w, '#plan-note-close');
+  assert.ok(closeBtn, 'non-busy error notice shows Close dismiss button');
+  assert.equal(closeBtn.textContent, 'Close');
+  // An idle poll redraw while the same error stays open must not scroll again.
+  advance(w, 30000);
+  await settle(); await settle();
+  assert.equal(scrolls, 1, 'unchanged error notice does not re-scroll on poll');
+  // Clicking Close dismisses the notice and hides #plan-bar.
+  $(w, '#plan-note-close').click();
+  assert.equal($(w, '#plan-bar').hidden, true);
+  // Trigger a warn notice (stale armed rev on confirm): styled warn, dismissible, does not scroll.
+  $(w, `.saved-card .btn-primary`).click();
+  $(w, '#plan-back').click();
+  w.plansReply = () => reply([{ ...PLAN, planRev: 2 }])();
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  const warnBar = $(w, '#plan-bar');
+  assert.equal(warnBar.dataset.tone, 'warn');
+  assert.equal(w.getComputedStyle(warnBar).backgroundColor, 'rgb(252, 239, 214)');
+  assert.equal(w.getComputedStyle(warnBar).borderColor, 'rgb(128, 68, 0)');
+  assert.equal(scrolls, 1, 'warn notice does not trigger error scroll');
+  assert.ok($(w, '#plan-note-close'), 'warn notice is dismissible');
+  $(w, '#plan-note-close').click();
+  // Trigger a success notice (ok tone): no Close while busy (reread pending), Close appears once idle, green style, no scroll.
+  postReply = null;
+  let releaseList = null;
+  w.plansReply = () => new Promise((res) => { releaseList = res; });
+  w.fetch = (url, opt) => (opt && url === 'api/plans'
+    ? Promise.resolve({ ok: true, status: 202, text: async () => '{"plan":"fedcba987654","run":1}' })
+    : fetch(url, opt));
+  // First reread in confirm() needs to resolve, then POST runs, then finally reread() holds busy=true.
+  let listCalls = 0;
+  w.plansReply = () => {
+    listCalls += 1;
+    if (listCalls === 1) return reply([{ ...PLAN, planRev: 2 }])();
+    return new Promise((res) => { releaseList = res; });
+  };
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-note-close'), null, 'busy notice must not render Close dismiss button');
+  releaseList(reply([{ ...PLAN, id: 'fedcba987654', planRev: 1, state: 'running', run: 1 }])());
+  await settle(); await settle();
+  const okBar = $(w, '#plan-bar');
+  assert.equal(okBar.dataset.tone, 'ok');
+  assert.equal(w.getComputedStyle(okBar).backgroundColor, 'rgb(224, 243, 232)');
+  assert.equal(w.getComputedStyle(okBar).borderColor, 'rgb(21, 128, 61)');
+  assert.equal(scrolls, 1, 'ok notice does not scroll #plan-bar');
+  assert.ok($(w, '#plan-note-close'), 'idle ok notice renders Close dismiss button');
+  $(w, '#plan-note-close').click();
+  assert.equal($(w, '#plan-bar').hidden, true);
+  // On-screen error notice must not call scrollIntoView.
+  barRect = { top: 40, bottom: 90, left: 0, right: 600, width: 600, height: 50 };
+  w.plansReply = () => reply([{ ...PLAN, id: 'fedcba987654', planRev: 1, state: 'done', run: 1 }])();
+  advance(w, 2000);
+  await settle(); await settle();
+  $(w, '#plan-back').click();
+  w.fetch = (url, opt) => (opt && url === 'api/plans'
+    ? Promise.resolve({ ok: false, status: 400, text: async () => 'On-screen failure' })
+    : fetch(url, opt));
+  type(w, '#plan-brief', 'Retry while visible');
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-bar').dataset.tone, 'bad');
+  assert.equal(scrolls, 1, 'on-screen error notice does not scroll');
+});
+
+// Bug it catches (#3599): empty-brief validation gave no highlight on #plan-brief and no inline error next to
+// Start Planning ->, leaving the reason hidden in a hover title or off-screen top bar.
+test('empty-brief validation highlights #plan-brief and shows an inline error next to Start Planning ->', async () => {
+  const w = await page('?tab=plan');
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css');
+  w.document.head.append(st);
+  const brief = () => $(w, '#plan-brief');
+  const err = () => $(w, '#plan-start-error');
+  const start = () => $(w, '#plan-start');
+  // Untouched fresh brief has no error highlight yet.
+  assert.equal(brief().classList.contains('is-invalid'), false);
+  assert.equal(err().hidden, true);
+  assert.equal(err().nextElementSibling, start(), 'inline error sits directly next to Start Planning ->');
+  // Typing whitespace highlights #plan-brief and shows the inline error while keeping Start Planning disabled.
+  type(w, '#plan-brief', '   \n ');
+  assert.equal(start().disabled, true);
+  assert.equal(brief().classList.contains('is-invalid'), true);
+  assert.equal(brief().getAttribute('aria-invalid'), 'true');
+  assert.equal(w.getComputedStyle(brief()).borderColor, 'rgb(168, 32, 26)');
+  assert.equal(err().hidden, false);
+  assert.match(err().textContent, /Write a plan brief before starting/);
+  // Typing a valid brief clears the highlight and inline error immediately.
+  type(w, '#plan-brief', 'Add inline feedback');
+  assert.equal(brief().classList.contains('is-invalid'), false);
+  assert.equal(brief().getAttribute('aria-invalid'), null);
+  assert.equal(err().hidden, true);
+  assert.equal(start().disabled, false);
+  // Clearing the brief back to empty highlights #plan-brief and shows the inline error again.
+  type(w, '#plan-brief', '');
+  assert.equal(brief().classList.contains('is-invalid'), true);
+  assert.equal(err().hidden, false);
+  assert.match(err().textContent, /Write a plan brief before starting/);
+  // Blurring an untouched empty brief after a clean switch also shows the inline error.
+  $(w, '#plan-src-issue').click();
+  $(w, '#plan-src-prompt').click();
+  assert.equal(brief().classList.contains('is-invalid'), false);
+  brief().dispatchEvent(new w.Event('blur'));
+  assert.equal(brief().classList.contains('is-invalid'), true);
+  assert.equal(err().hidden, false);
 });
