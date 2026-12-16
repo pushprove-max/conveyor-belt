@@ -150,6 +150,20 @@ class Move(Card):
         self.assertTrue(sh)
         self.assertEqual(set(ran), {"git"})
 
+    def test_a_clean_three_way_merge_with_a_root_file_named_head_exits_3(self):
+        # Self-heals entry h5ce2963b52f1. Bug it catches: with a root file named HEAD in the worktree, git diff without
+        # `--` refused `HEAD` as ambiguous, so cardpatch() returned "" and move() sent a clean merge to a fitting session.
+        self.put(self.wt, "HEAD", ["root head file"])
+        self.git(self.wt, "add", "HEAD")
+        self.git(self.wt, "commit", "-qm", "add HEAD file")
+        onto, base = self.moves(self.wt, {"a.txt": [*NINE[:5], "main6", *NINE[6:]]}, {"a.txt": [*NINE[:3], "seven", *NINE[4:]]})
+        sh = subprocess.run(["bash", "-c", '. "$0/lib/portable.sh" && . "$0/lib/claim.sh" && cardpatch "$1"', CONVEYOR, self.wt],
+                            capture_output=True, text=True, check=True).stdout.strip()
+        self.assertTrue(sh)
+        self.assertEqual(settle.cardpatch(self.wt), sh)
+        self.assertEqual(self.move(self.wt, onto, base), (3, ""))
+        self.assertEqual(self.staged(self.wt, "a.txt"), [*NINE[:3], "seven", "l5", "main6", *NINE[6:]])
+
     def test_two_cases_added_at_one_place_in_a_test_file_conflict_with_exit_5(self):
         # Bug it catches (issue 2994): the move merged a test file's conflict keeping both sides (a union merge of its
         # own, exit 4), so two cases added at one place both landed with no check, a duplicate or a broken file left.

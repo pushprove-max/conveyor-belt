@@ -216,9 +216,9 @@
           else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end)) as $u
       | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec or ($lw and $kind == null) then $u.cur // 0 elif $kind == null then 0 elif ($kind == "fix" and ($u.rc or $u.lg == "review")) or ($kind == "lint" and $u.pl) then $u.cur
          else {build: 0, proof: 0, rebase: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $six
-      # nx: the step whose round runs now, counted in its n: $six, but none for the wait for a lint fix, which draws the
-      # step the card had reached with no round of it begun.
-      | (if $lw and $kind == null then null else $six end) as $nx
+      # nx: the step whose round runs now, counted in its n: $six, but none for a lint run or the wait for a lint fix,
+      # which draw the step the card had reached with no new round of it begun.
+      | (if $lw or $kind == "lint" then null else $six end) as $nx
       # back: the card rebuilds or ports its change after a landing conflict (landconflict(), lib/cardland.sh: its start
       # line of the rebase): it is back in Build, drawn in the warning colour, with the reason its last start line of the
       # rebase gives (conflictwhy).

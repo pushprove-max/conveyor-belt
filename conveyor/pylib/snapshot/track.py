@@ -501,8 +501,8 @@ def track(c, of, perr, rv=None):
     s6 = states6(c, u, six, dec, after)
     lit = [k for k, s in enumerate(s6) if s["state"] != "todo"]
     top = max(alt(six, -1), max(lit) if lit else -1)
-    # The wait for a lint fix draws the step the card had reached, with no round of it begun.
-    steps = steps6(c, u, s6, six, kind, top, pre, of, log, None if lw and kind is None else six)
+    # Neither a lint run nor the wait for a lint fix begins a new Review, Fix or Test round.
+    steps = steps6(c, u, s6, six, kind, top, pre, of, log, None if lw or kind == "lint" else six)
     rv = (reviews(c) if rv is None else rv) if idle or (kind in READY and six == 4) else []
     lastrev = {"round": rv[-1]["round"], "verdict": alt(rv[-1]["verdict"], None)} if rv else None
     why = whyof(s6, log, after, perr)

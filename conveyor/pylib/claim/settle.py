@@ -75,7 +75,7 @@ def cardpatch(wt):
     """cardpatch() of lib/claim.sh, with git alone: the id of the change staged at wt, as diffid() (lib/portable.sh)
     makes it of its `git diff -U0`: the hash of its lines but the @@ and index ones, so the ids the engine keeps
     (testedhere()) are the same. "" when git fails or the change is empty."""
-    d = git(wt, "diff", "--cached", "--binary", "--no-renames", "-U0", "HEAD")
+    d = git(wt, "diff", "--cached", "--binary", "--no-renames", "-U0", "HEAD", "--")
     if d.returncode:
         return ""
     ls = d.stdout.split(b"\n")
@@ -145,7 +145,7 @@ def inside(marked, diff):
 def inconflicts(wt, tree, conflicts):
     """Whether the change staged at wt differs from tree (a merge with its conflict markers) only inside its conflicts,
     in the files of the list conflicts (inconflicts(), lib/claim.sh)."""
-    r = git(wt, "diff", "--cached", "--name-only", "--no-renames", "-z", tree)
+    r = git(wt, "diff", "--cached", "--name-only", "--no-renames", "-z", tree, "--")
     if r.returncode:
         return False
     for f in (os.fsdecode(n) for n in r.stdout.split(b"\0") if n):

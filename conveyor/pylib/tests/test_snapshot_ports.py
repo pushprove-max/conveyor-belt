@@ -208,6 +208,22 @@ class Track(unittest.TestCase):
         seen = {c["card"]: [t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"]), t["detailAt"]] for c, t in zip(cards, got)}
         self.assertEqual(seen, {"c-built": ["lint", 0, ">.....", 5], "c-linted": ["lint", 0, ">.....", 5], "c-fixed": ["lint", 0, ">.....", 7]})
 
+    def test_lint_after_pretest_fix_does_not_count_extra_fix_round(self):
+        """Self-heals entry h041438dfc35b. Bug caught: after a fix for a failed pre-review test, lintgate() writes a
+        lint start marked before: review and then records findings; the track stays on Fix (six == 2) with kind lint,
+        so nx stayed 2 and stepmore() counted Fix 2 before any second Fix round began (both track.py and track.jq)."""
+        head = [ln("picked", "01:00:00"), ln("worktree", "01:01:00"), ln("brief", "01:02:00"), ln("start", "01:02:01", of="build"),
+                ln("build", "01:10:00", took=400), ln("start", "01:10:01", of="test", before="review"),
+                ln("test", "01:12:00", took=100, result="fail", before="review"),
+                ln("start", "01:12:01", of="fix"), ln("fix", "01:20:00", took=300)]
+        pre = ln("start", "01:20:01", of="lint", before="review")
+        logs = {"running": head + [pre], "found": head + [pre, ln("lint", "01:20:05", result="findings", gate="review")]}
+        cards = [{"card": f"c-{k}", "issue": 7, "step": "fix", "result": "", "title": "t", "x": {"at": "fix", "log": v}} for k, v in logs.items()]
+        got = [track.track(c, 3, None) for c in cards]
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
+        seen = {c["card"]: [t["label"], t["at"], t["steps"][2]["n"]] for c, t in zip(cards, got)}
+        self.assertEqual(seen, {"c-running": ["lint", 2, 1], "c-found": ["Lint: fix starts", 2, 1]})
+
     def test_back_to_build_after_a_go(self):
         """Bug caught (#2958): a card whose change no longer fit main after a GO review rebuilds (or ports) it, and the
         track drew that on Land with "rebuilding after a conflict" and no word on why, and its timeline had no row for

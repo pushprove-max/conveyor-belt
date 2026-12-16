@@ -653,50 +653,87 @@ def dropended(kp, r):
                 pass
 
 
+# In-process cache of kept copies: {abspath(kp): (lineage, bytes, inode, lines)}, bounded so multi-project daemons stay
+# small. Avoids re-reading and decoding the whole kept copy from disk on initial and incremental builds.
+_COPIES: dict[str, tuple[str, int, int, list[str]]] = {}
+
+
+def readcopy(path):
+    """Read and decode all lines of the kept copy link at path."""
+    with open(path, "rb") as fh:
+        return fh.read().decode("utf-8", "replace").split("\n")[:-1]
+
+
+def _writecopy(kp, frm, new, e, m, g, b):
+    """Write kp, kp.counts and kp.at atomically for a full (frm == 0) or incremental (frm > 0) update."""
+    for x in (kp + ".at", kp + ".new"):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(x)
+    if frm == 0:
+        counts = ""
+        with open(kp + ".new", "wb"):
+            pass
+    else:
+        counts = readtext(kp + ".counts") or ""
+        shutil.copyfile(kp, kp + ".new")
+    with open(kp + ".new", "ab") as o:
+        o.write("".join(x + "\n" for x in new).encode("utf-8"))
+    os.replace(kp + ".new", kp)
+    with open(kp + ".counts.new", "w", encoding="utf-8") as o:
+        o.write(recount(counts, new))
+    os.replace(kp + ".counts.new", kp + ".counts")
+    with open(f"{kp}.at.{os.getpid()}", "w", encoding="utf-8") as o:
+        o.write(f"{e} {m} {g} {b}\n")
+    os.replace(f"{kp}.at.{os.getpid()}", kp + ".at")
+
+
+def _cachedlines(akp, r, kp, frm, n, g, old_b, old_ino, b, new):
+    """Return the kept copy's lines from the in-process cache when valid, otherwise read from r, and refresh _COPIES."""
+    r_st, kp_st = os.stat(r), os.stat(kp)
+    cached = _COPIES.get(akp)
+    if frm == 0 and r_st.st_size == b:
+        lines = list(new)
+    elif frm > 0 and r_st.st_size == b and cached is not None and cached[0] == g and cached[1] == old_b and cached[2] == old_ino:
+        lines = list(cached[3]) if n == 0 else cached[3] + list(new)
+    else:
+        lines = readcopy(r)
+    if len(_COPIES) >= 16 and akp not in _COPIES:
+        _COPIES.pop(next(iter(_COPIES)))
+    _COPIES[akp] = (g, b, kp_st.st_ino, list(lines))
+    return lines
+
+
 def keepcopy(f, since):
     """snapcopy()'s kept copy brought up to date with the database's `since` answer (its first line `<from> <end> <mark>
     <bytes>`, then the lines), under the records' checked lock (the caller's): written anew beside it and renamed into
     place, never added to in place, as a build still running reads it through its link. Then this build's link to it.
     The lines of the link and (lineage, bytes); ValueError when the answer does not read."""
     kp, r = f.state + ".copy", link(f)
+    akp = os.path.abspath(kp)
     _, _, g, b = keptat(kp)
+    old_b = b
     p = since[0].split() if since else []
     if len(p) != 4 or not p[0].isdigit() or not p[3].isdigit():
         raise ValueError(f"the state database's since answer does not read: {since[:1]}")
     frm, e, m, n = int(p[0]), p[1], p[2], int(p[3])
+    old_ino = None
+    if frm > 0:
+        with contextlib.suppress(OSError):
+            old_ino = os.stat(kp).st_ino
     dropended(kp, r)
+    new = since[1:] if frm == 0 or n != 0 else []
     if frm == 0:
         g, b = f"g{time.time_ns() // 1000}-{os.getpid()}", 0
     if frm == 0 or n != 0:
-        new = since[1:]
-        for x in (kp + ".at", kp + ".new"):
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(x)
-        if frm == 0:
-            counts = ""
-            with open(kp + ".new", "wb"):
-                pass
-        else:
-            counts = readtext(kp + ".counts") or ""
-            shutil.copyfile(kp, kp + ".new")
-        with open(kp + ".new", "ab") as o:
-            o.write("".join(x + "\n" for x in new).encode("utf-8"))
-        os.replace(kp + ".new", kp)
-        with open(kp + ".counts.new", "w", encoding="utf-8") as o:
-            o.write(recount(counts, new))
-        os.replace(kp + ".counts.new", kp + ".counts")
         b += n
-        with open(f"{kp}.at.{os.getpid()}", "w", encoding="utf-8") as o:
-            o.write(f"{e} {m} {g} {b}\n")
-        os.replace(f"{kp}.at.{os.getpid()}", kp + ".at")
+        _writecopy(kp, frm, new, e, m, g, b)
     with contextlib.suppress(FileNotFoundError):
         os.unlink(r)
     try:
         os.link(kp, r)
     except OSError:
         shutil.copyfile(kp, r)
-    with open(r, "rb") as fh:
-        lines = fh.read().decode("utf-8", "replace").split("\n")[:-1]
+    lines = _cachedlines(akp, r, kp, frm, n, g, old_b, old_ino, b, new)
     return lines, (g, b)
 
 

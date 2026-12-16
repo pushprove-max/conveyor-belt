@@ -5,6 +5,7 @@ and by which cards or lines it made again. Run by conveyor/unit/unit.sh when a m
 the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_kept.py."""
 # unit: conveyor/pylib/snapshot/runskept.py
 # unit: conveyor/pylib/snapshot/linesum.py
+# unit: conveyor/pylib/snapshot/records.py
 import hashlib
 import importlib
 import json
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if CONVEYOR not in sys.path:
@@ -21,6 +23,7 @@ views = importlib.import_module("pylib.views")
 metrics = importlib.import_module("pylib.snapshot.metrics")
 runskept = importlib.import_module("pylib.snapshot.runskept")
 linesum = importlib.import_module("pylib.snapshot.linesum")
+records = importlib.import_module("pylib.snapshot.records")
 enc = views.enc
 YES = "Needs your yes"
 
@@ -121,6 +124,128 @@ class Runs(unittest.TestCase):
         with open(self.kept, "ab") as fh:
             fh.write(b"x")
         self.assertEqual([c["metrics"] == "kept" for c in self.runs(1794913200)[0]], [False] * 4, "a summary with another body was used")
+
+    def test_incremental_append_skips_encoding_unchanged_cards(self):
+        """Self-heals entry h2a1ecd32a899. Bug caught: runskept.cardruns() wrote cards.jsonl.cardruns without a record
+        lineage and byte offset and called grouped() to JSON-encode every priced card on every build even when only a
+        few lines were appended to cards.jsonl."""
+        link = os.path.join(self.d.name, "cards.jsonl.copy.r1")
+        raw = [json.dumps({"card": c["card"], "issue": c["issue"], "step": "picked", "time": c["startedAt"]}, separators=(",", ":"))
+               for c in self.cs]
+        data = "".join(x + "\n" for x in raw).encode("utf-8")
+        with open(link, "wb") as fh:
+            fh.write(data)
+        lin = ("g1", len(data))
+        got1 = runskept.cardruns(self.f, self.cs, 1794913200, self.smp, 60, YES, lineage=lin, link=link, env="e1")
+        self.assertEqual(enc(list(got1)), enc(list(metrics.cardruns(self.cs, 1794913200, self.smp, 60, YES))))
+        with open(self.kept, "rb") as fh:
+            head = fh.readline().decode("utf-8").split()
+        self.assertIn("g1", head, f"cards.jsonl.cardruns header lacks lineage: {head}")
+        self.assertIn(str(len(data)), head, f"cards.jsonl.cardruns header lacks byte offset: {head}")
+        # Append 3 lines for a new card d (issue 4); unchanged closed issues 1 and 3 must not be JSON-encoded again.
+        d_card = card("d", 4, "30", "35")
+        appended = [json.dumps({"card": "d", "issue": 4, "step": s, "time": f"2026-11-17T10:3{i}:00Z"}, separators=(",", ":"))
+                    for i, s in enumerate(("picked", "build", "landed"))]
+        more = "".join(x + "\n" for x in appended).encode("utf-8")
+        with open(link, "ab") as fh:
+            fh.write(more)
+        self.cs.append(d_card)
+        lin2 = ("g1", len(data) + len(more))
+        encoded, real_enc = [], runskept.enc
+
+        def spy_enc(v):
+            if isinstance(v, dict) and "card" in v and "steps" in v:
+                encoded.append(v["card"])
+            return real_enc(v)
+
+        with mock.patch.object(runskept, "enc", spy_enc):
+            got2 = runskept.cardruns(self.f, self.cs, 1794916800, self.smp, 60, YES, lineage=lin2, link=link, env="e1")
+        self.assertEqual(enc(list(got2)), enc(list(metrics.cardruns(self.cs, 1794916800, self.smp, 60, YES))))
+        self.assertNotIn("a0", encoded, f"unchanged closed card a0 was encoded on incremental append: {encoded}")
+        self.assertNotIn("a", encoded, f"unchanged closed card a was encoded on incremental append: {encoded}")
+        self.assertNotIn("c", encoded, f"unchanged closed card c was encoded on incremental append: {encoded}")
+        self.assertIn("d", encoded, f"newly appended card d was not encoded: {encoded}")
+        self.assertIn("b", encoded, f"open/unretried-blocked card b was not encoded: {encoded}")
+
+
+class KeepCopy(unittest.TestCase):
+    def test_keepcopy_does_not_reread_kept_copy_on_incremental_builds(self):
+        """Self-heals entry hb09c7c44818b. Bug caught: keepcopy() read and decoded the whole kept copy from disk on
+        every incremental build even when `since cards` returned only the newly appended line (or none)."""
+        with tempfile.TemporaryDirectory() as d:
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"))
+            l1 = json.dumps({"card": "c1", "issue": 1, "step": "picked", "time": "2026-11-17T10:00:00Z"}, separators=(",", ":"))
+            l2 = json.dumps({"card": "c1", "issue": 1, "step": "build", "time": "2026-11-17T10:01:00Z"}, separators=(",", ":"))
+            l3 = json.dumps({"card": "c2", "issue": 2, "step": "picked", "time": "2026-11-17T10:02:00Z"}, separators=(",", ":"))
+            b12 = len((l1 + "\n" + l2 + "\n").encode("utf-8"))
+            b3 = len((l3 + "\n").encode("utf-8"))
+            reads = []
+            real_open = open
+
+            def spy_open(path, *a, **kw):
+                if isinstance(path, str) and path.startswith(f.state + ".copy.r"):
+                    reads.append(path)
+                return real_open(path, *a, **kw)
+
+            with mock.patch("builtins.open", spy_open):
+                got1, lin1 = records.keepcopy(f, [f"0 {b12} m1 {b12}", l1, l2])
+                got2, lin2 = records.keepcopy(f, [f"{b12} {b12 + b3} m2 {b3}", l3])
+                got3, lin3 = records.keepcopy(f, [f"{b12 + b3} {b12 + b3} m2 0"])
+            self.assertEqual(reads, [], f"keepcopy() read the whole copy from disk on initial/incremental builds: {reads}")
+            self.assertEqual((got1, lin1[1]), ([l1, l2], b12))
+            self.assertEqual((got2, lin2), ([l1, l2, l3], (lin1[0], b12 + b3)))
+            self.assertEqual((got3, lin3), ([l1, l2, l3], (lin1[0], b12 + b3)))
+            # Out-of-band replacement of the copy invalidates the cache (different inode) and falls back to reading disk.
+            alt = json.dumps({"card": "c9", "issue": 9, "step": "picked", "time": "2026-11-17T10:09:00Z"}, separators=(",", ":"))
+            with open(f.state + ".copy.tmp", "wb") as fh:
+                fh.write((l1 + "\n" + l2 + "\n" + alt + "\n").encode("utf-8"))
+            os.replace(f.state + ".copy.tmp", f.state + ".copy")
+            with mock.patch("builtins.open", spy_open):
+                got4, _ = records.keepcopy(f, [f"{b12 + b3} {b12 + b3} m2 0"])
+            self.assertEqual(len(reads), 1, "out-of-band replacement of the copy did not fall back to disk read")
+            self.assertEqual(got4, [l1, l2, alt])
+
+    def test_assemble_incremental_skips_copy_read_and_unchanged_cardruns(self):
+        """Self-heals entries hb09c7c44818b & h2a1ecd32a899 through assemble.run(): after appending 3 lines for a new
+        card to cards.jsonl, an incremental snapshot build neither calls records.readcopy() on the kept copy nor
+        JSON-encodes the unchanged landed card in runskept, while writing the record lineage and byte offset into
+        cards.jsonl.cardruns."""
+        asm = importlib.import_module("pylib.tests.asmfix")
+        asm.putback(self)
+        with tempfile.TemporaryDirectory() as d:
+            st, args = asm.fixture(d)
+            rc, _, err1 = asm.run_in(st, args)
+            self.assertEqual(rc, 0, err1)
+            with open(os.path.join(st, "cards.jsonl.copy.at"), encoding="utf-8") as fh:
+                lin_g = fh.read().split()[2]
+            c9 = "c20261110T033000-ex-9"
+            more = [asm.line(c9, 9, "picked", "03:30:00", title="nine"),
+                    asm.line(c9, 9, "build", "03:31:00"),
+                    asm.line(c9, 9, "landed", "03:32:00", sha="b" * 40, product=True)]
+            with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as fh:
+                fh.write("".join(x + "\n" for x in more))
+            copy_reads, encoded = [], []
+            real_read, real_enc = records.readcopy, runskept.enc
+
+            def spy_read(path):
+                copy_reads.append(path)
+                return real_read(path)
+
+            def spy_enc(v):
+                if isinstance(v, dict) and "card" in v and "steps" in v:
+                    encoded.append(v["card"])
+                return real_enc(v)
+
+            with mock.patch.object(records, "readcopy", spy_read), mock.patch.object(runskept, "enc", spy_enc):
+                rc, out2, err2 = asm.run_in(st, args)
+            self.assertEqual(rc, 0, err2)
+            self.assertEqual(copy_reads, [], f"assemble.run() re-read the whole kept copy: {copy_reads}")
+            self.assertNotIn(asm.LANDED, encoded, f"unchanged landed card was encoded in runskept: {encoded}")
+            self.assertIn(c9, encoded, f"newly appended card was not encoded in runskept: {encoded}")
+            with open(os.path.join(st, "cards.jsonl.cardruns"), "rb") as fh:
+                head = fh.readline().decode("utf-8").split()
+            self.assertEqual(head[2:4], [lin_g, str(os.path.getsize(os.path.join(st, "cards.jsonl")))], head)
+            self.assertIn(c9, [c["card"] for c in json.loads(out2)["metrics"]["cards"]])
 
 
 class Lines(unittest.TestCase):

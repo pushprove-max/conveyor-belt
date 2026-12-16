@@ -14,6 +14,8 @@ The files it reads and writes are the shell's, with the names and formats it giv
 records: records.py; the row summary: rowsio.keptrows()).
 It calls git and gh only where the shell does."""
 import contextlib
+import hashlib
+import json
 import os
 import re
 import signal
@@ -21,7 +23,7 @@ import sys
 import threading
 import time
 
-from .. import cardruns
+from .. import cardruns, rowsview, schema, views
 from . import (
     acts,
     bench,
@@ -31,6 +33,7 @@ from . import (
     healthrun,
     hostcli,
     issues,
+    jqv,
     livefiles,
     parts,
     procs,
@@ -336,6 +339,55 @@ def copied(f, err):
     return iss, k, c
 
 
+def writenotes(f, pnm):
+    """The foreman folder and its parsed notes; writes the formatted notes file when f.o['notes'] is set."""
+    folder = parts.foremandir(f)
+    pn, nf = parts.notes(folder, pnm)
+    if f.o.get("notes"):
+        with contextlib.suppress(OSError), open(f.o["notes"], "w", encoding="utf-8") as fh:
+            fh.write(nf + "\n")
+    return folder, pn
+
+
+def _inputcode(f, pricedok):
+    """SHA-256 of the rows/pricing code and built-in price tables that shape pc before runskept.cardruns();
+    None if a source file cannot be read (disables the incremental fast path)."""
+    h = hashlib.sha256()
+    paths = [views.__file__, schema.__file__, rowsview.__file__, cardruns.__file__,
+             rowsio.__file__, parts.__file__, livefiles.__file__, jqv.__file__]
+    dl = None
+    if pricedok:
+        try:
+            dl = healthin.dashboard(f)
+        except OSError:
+            return None
+        paths.extend([getattr(dl, "__file__", None), *getattr(dl, "PARTS", ())])
+    try:
+        for p in paths:
+            if isinstance(p, str):
+                with open(p, "rb") as fh:
+                    h.update(fh.read())
+                h.update(b"\0")
+    except OSError:
+        return None
+    if dl is not None:
+        builtins_ = {k: sorted(v) if isinstance(v, set) else v for k, v in getattr(dl, "_BUILTINS", {}).items()}
+        h.update(json.dumps([builtins_, getattr(dl, "PRICES_FROM", None)],
+                            sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return h.hexdigest()
+
+
+def keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day):
+    """The card runs and waits from runskept.cardruns(), with its cache environment digest and live-card ids."""
+    procs.snaphook(f, "cardruns")
+    codehash = _inputcode(f, pricedok)
+    env = None if codehash is None else hashlib.sha256(enc([
+        codehash, cst, k.retried, k.archat, models, redtitles, movedout, parts.pk(f, "prices", {}), pricedok, day,
+    ]).encode("utf-8", "surrogateescape")).hexdigest()
+    live_ids = sorted(set(lv["live"]) | set(lv["proof"]) | set(aways) | set(offcaps))
+    return runskept.cardruns(f, pc, ht, k.samples, every, yes, lineage=k.lineage, link=k.link, env=env, live_ids=live_ids)
+
+
 def inputs(f, err):
     """(snapmain.out()'s inputs (Snap's i), the copy, the prices part, the archive's review and picked lines, the Tests
     page's parts: tests.parts(), the suite's, Serena's and the benchmarks' parts: suite.parts() and bench.parts()),
@@ -362,8 +414,9 @@ def inputs(f, err):
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
     with procs.stage("archive"):
         allrows, apushes, ajudged = rowsio.archrows(k.archat, cst, k.cards, rows)
-    al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], livefiles.aways(f.cards), livefiles.offcaps(f.cards),
-                         livefiles.redtitles(f.path("MAINRED")), f.o.get("movedout") or "")
+    aways, offcaps, redtitles = livefiles.aways(f.cards), livefiles.offcaps(f.cards), livefiles.redtitles(f.path("MAINRED"))
+    movedout = f.o.get("movedout") or ""
+    al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
     with procs.stage("pricing"):
         pc, pr, pricedok = parts.priced(f, al)
     cf, cp = far(f)
@@ -377,18 +430,16 @@ def inputs(f, err):
     ks = testkeys.keys(f, k, c, since)
     defs, refs = parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
     np_, pnm = parts.noprice(f)
-    folder = parts.foremandir(f)
-    pn, nf = parts.notes(folder, pnm)
-    if f.o.get("notes"):
-        with contextlib.suppress(OSError), open(f.o["notes"], "w", encoding="utf-8") as fh:
-            fh.write(nf + "\n")
+    folder, pn = writenotes(f, pnm)
     ww = f.text("foreman.waitWake")
     every, wait = f.tun("sample"), f.tun("closeWait")
     if not isnum(every) or not isnum(wait):
         print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
         return None
-    procs.snaphook(f, "cardruns")
-    cs, waits = runskept.cardruns(f, pc, ht, k.samples, every, yes)
+    cs, waits = keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day)
+    with procs.stage("tests"):
+        tp = tests.parts(f, ks, c, since, defs, refs)
+    rem = {x["file"] for x in (tp[0].get("files") or []) if isinstance(x, dict) and x.get("removed") is True} if isinstance(tp[0], dict) else ()
     tt = tacards(f)
     lines = records.loads(k.cards + k.retried)  # the live and the retried card lines
     i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
@@ -396,7 +447,7 @@ def inputs(f, err):
             "foreman": {"delivery": wakes.status(folder, ht)},
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
-            "privshut": f.o.get("privshut") or "", "movedout": f.o.get("movedout") or "",
+            "privshut": f.o.get("privshut") or "", "movedout": movedout,
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
             # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), each with its state
             # (filingstates()), from the card lines health read (health_() read them above): the queue's cards with no
@@ -404,7 +455,7 @@ def inputs(f, err):
             "fn": cards.filingstates(healthrun.recs(f, k)[0], cards.readat(iss, f.path("ISSUESREAD"))),
             "rb": release.relbodies(f, c), "rq": release.redqueued(f, k.cards, k.ended, pushedto(f, c)), "rw": rw,
             "mt": parts.maintest(f, iss), "ft": parts.fulltest(f), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
-            "dr": release.driftof(f, k.cards, k.retried), "fl": parts.flaky(f, ht, iss, defs, refs, c), "eng": parts.engrefused(f), "wh": parts.wholefailed(f), "hd": parts.dropped(f),
+            "dr": release.driftof(f, k.cards, k.retried), "fl": parts.flaky(f, ht, iss, defs, refs, c, rem), "eng": parts.engrefused(f), "wh": parts.wholefailed(f), "hd": parts.dropped(f),
             "tr": parts.testrulesburst(f), "np": np_, "built": bl, "smp": k.samples, "pu": k.pushes + apushes, "every": every,
             "t0d": t0d, "t0w": t0w, "t0p": t0p, "priced": pricedok, "m": models, "ow": parts.pk(f, "owners", []),
             "wait": wait + 300, "nobenefit": f.nobenefit, "area": area, "settings": hostcli.modelsettings(host),
@@ -415,6 +466,4 @@ def inputs(f, err):
             "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
             "guardWindows": guardwindows(k.readings, k.samples, k.guardlog, lines, every),
             "shots": parts.yesshots(f, k.yes), "onm": onm})
-    with procs.stage("tests"):
-        tp = tests.parts(f, ks, c, since, defs, refs)
     return i, k, pr, ajudged, tp, {**suite.parts(f, k, c, pool), **bench.parts(f, host)}

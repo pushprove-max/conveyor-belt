@@ -460,6 +460,32 @@ class Cards(unittest.TestCase):
         self.assertEqual(deps(85, {}), [], "a chain that ends in a build")
         self.assertEqual(deps(83, {"held": [83]}), [(81, 80)], "a chain that ends in a held issue")
 
+    def test_shut_dep_parent_part_waits_on_card_id(self):
+        """Self-heals entry hcad1a81f56fd. Bug caught: a released part waiting on a running card by ID (Depends on:
+        <card>) had that card ID in waitsFor while waitson() puts only issue numbers in waitsOn; moving() dropped the
+        part so shutDeps still reported a false dependency-cannot-land line for #81. A blocked card ID does not move."""
+        cid = "c20261110T050000-ex-84"
+        runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you"),
+                snapfix.card(cid, 84, "build", "2026-11-10T05:00:00Z", None),
+                snapfix.card("c20261110T050500-ex-87", 87, "blocked", "2026-11-10T05:05:00Z", "2026-11-10T05:10:00Z", reason="failed")]
+        i = snapfix.inputs(*metrics.cardruns(runs, snapfix.NOW, [], 60, YES))
+        i["iss"] += [{"number": 80, "title": "eighty", "labels": [], "body": "", "parts": [{"number": 82, "open": True}]},
+                     {"number": 81, "title": "eighty-one", "labels": [], "body": "Depends on: #80"}]
+
+        def direct(dep):
+            i["q"]["waiting"] = [{"issue": 81, "title": "81", "waitsFor": [80]}, {"issue": 82, "title": "82", "waitsFor": [dep]}]
+            i["ua"] = []
+            return [(x["issue"], x["dependency"]) for x in snapmain.out(i)["needsYou"]["shutDeps"]]
+
+        self.assertEqual(direct(cid), [], "a released part waiting directly on a running card ID")
+        self.assertEqual(direct("c20261110T050500-ex-87"), [(81, 80)], "a part waiting on a blocked card ID")
+        # Also a chain through #86 waiting on a running card ID (depstate is "waiting for <card-id>", not "#...").
+        i["q"]["waiting"] = [{"issue": 81, "title": "81", "waitsFor": [80]}, {"issue": 82, "title": "82", "waitsFor": [86]},
+                             {"issue": 86, "title": "86", "waitsFor": [cid]}]
+        i["ua"] = [{"number": 86, "waits": [cid]}]
+        self.assertEqual([(x["issue"], x["dependency"]) for x in snapmain.out(i)["needsYou"]["shutDeps"]], [],
+                         "a chain ending in a running card ID")
+
     def test_seats(self):
         """A card row's seats name each seat the rule set and who set it: card for the owner's builder, judge otherwise.
         None with no pick, asked or chosen builder; a row the jq stops on stops the builder (bug: the port
