@@ -5,7 +5,7 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, cases, P, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, cases, P, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -324,4 +324,109 @@ test('Bulk Optimize: File N issues drops a file that became untracked after the 
   assert.equal(posted.length, 0, 'nothing is filed when a previewed file became untracked');
   assert.match(modal.textContent, /no longer an active tracked test file.*x\.test\.mjs/, 'modal explains which untracked file was removed');
   assert.equal(modal.querySelector(`[data-file="${TA.X}"]`), null, 'untracked file is removed from the preview');
+});
+
+// Track marks() computations per file via slowOnPurpose (read only in marks(); non-enumerable so JSON checks skip it).
+function trackMarks(d) {
+  const files = d.panels.tests.data.tests.files, reads = new Map(), purpose = new Map();
+  files.forEach((f) => {
+    reads.set(f.file, 0); purpose.set(f.file, '');
+    Object.defineProperty(f, 'slowOnPurpose', {
+      configurable: true, enumerable: false,
+      get() { reads.set(f.file, reads.get(f.file) + 1); return purpose.get(f.file); },
+    });
+  });
+  return { files, reads, purpose, reset: () => files.forEach((f) => reads.set(f.file, 0)) };
+}
+
+// Bug it catches: a single Tests table draw recomputed marks() repeatedly per file across countsOf(), shownOf(),
+// Status sorting, fileChips(), notesOf() and opened row details, or kept stale cached marks across draws.
+test('File Explorer: caches marks() to one computation per test entry per draw and clears on next draw', () => {
+  const d = snap(), { files, reads, purpose, reset } = trackMarks(d);
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  // Initial draw computes marks() at most once per file despite countsOf, shownOf, sort and fileChips lookups.
+  files.forEach((f) => assert.equal(reads.get(f.file), 1, `initial draw computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  // Opening a row and sorting by Status call marks()/look() in several places; each draw still computes once per file.
+  reset();
+  rowOf(w, MERGE).querySelector('[data-act="open"]').click();
+  files.forEach((f) => assert.equal(reads.get(f.file), 1, `opened-row draw computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  reset();
+  tp(w).querySelector('[data-act="sort-status"]').click();
+  files.forEach((f) => assert.equal(reads.get(f.file), 1, `status-sort draw computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  // Changing a file's mark inputs and delivering a new draw clears the cache and reflects the updated mark.
+  reset();
+  purpose.set(MERGE, 'intentional long integration check');
+  files.find((f) => f.file === MERGE).slower = false;
+  next(w, d);
+  files.forEach((f) => assert.equal(reads.get(f.file), 1, `refresh draw computed marks() ${reads.get(f.file)} times for ${f.file}`));
+  assert.match(rowOf(w, MERGE).querySelector('.tests-status').textContent, /Slow on purpose/, 'refresh after cache clear shows updated Slow on purpose mark');
+});
+
+// Bug it catches: Explorer search input triggered a full synchronous table redraw on every keystroke instead of
+// coalescing rapid typing, or failed to flush cleanly on clear, Enter submit or snapshot refresh while keeping focus and caret.
+test('File Explorer: debounces rapid search redraws while preserving focus, caret, and flushing on clear, Enter and refresh', () => {
+  const d = snap(), { reads, reset } = trackMarks(d);
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  const s = tp(w).querySelector('[data-act="search"]');
+  const visible = () => Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
+  const draws = () => reads.get(MERGE);
+
+  // Focus search box and type rapidly: input value updates immediately without synchronous table redraws.
+  reset();
+  s.focus();
+  for (const text of ['m', 'me', 'mer', 'merge']) {
+    s.value = text;
+    s.setSelectionRange(text.length, text.length);
+    s.dispatchEvent(new w.Event('input'));
+    advance(w, 40);
+  }
+  assert.equal(s.value, 'merge', 'input value reflects rapid keystrokes immediately');
+  assert.equal(draws(), 0, 'rapid typing coalesces and does not redraw before debounce elapses');
+  assert.equal(visible().length, 3, 'table has not redrawn before debounce window elapses');
+
+  // Move caret inside the value before debounce fires to verify caret and focus survive the coalesced redraw.
+  s.setSelectionRange(2, 2);
+  advance(w, 120);
+  assert.equal(draws(), 1, 'rapid keystrokes coalesce into a single table redraw');
+  assert.deepEqual(visible(), [MERGE], 'debounced redraw filters table to matching rows');
+  assert.equal(w.document.activeElement, s, 'debounced redraw preserves focus on search input');
+  assert.equal(s.selectionStart, 2, 'debounced redraw preserves caret start position');
+  assert.equal(s.selectionEnd, 2, 'debounced redraw preserves caret end position');
+
+  // Clearing the search input flushes immediately without waiting for debounce.
+  reset();
+  s.value = '';
+  s.setSelectionRange(0, 0);
+  s.dispatchEvent(new w.Event('input'));
+  assert.equal(draws(), 1, 'clearing search input flushes table redraw immediately');
+  assert.equal(visible().length, 3, 'clearing search restores all rows immediately');
+  assert.equal(w.document.activeElement, s, 'clear flush preserves focus on search input');
+
+  // Pressing Enter flushes a pending debounced search immediately and cancels the timer.
+  reset();
+  s.value = 'x.test';
+  s.setSelectionRange(6, 6);
+  s.dispatchEvent(new w.Event('input'));
+  assert.equal(draws(), 0, 'typing before Enter does not redraw synchronously');
+  s.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+  assert.equal(draws(), 1, 'Enter flushes pending search immediately');
+  assert.deepEqual(visible(), [TA.X], 'Enter flush filters to matching file');
+  assert.equal(w.document.activeElement, s, 'Enter flush preserves focus');
+  assert.equal(s.selectionStart, 6, 'Enter flush preserves caret position');
+  advance(w, 300);
+  assert.equal(draws(), 1, 'cancelled debounce timer does not redraw again after Enter flush');
+
+  // Snapshot refresh while a search edit is pending flushes the query cleanly without a duplicate timer redraw.
+  reset();
+  s.value = 'merge';
+  s.setSelectionRange(3, 3);
+  s.dispatchEvent(new w.Event('input'));
+  assert.equal(draws(), 0, 'typing before snapshot refresh does not redraw synchronously');
+  next(w, d);
+  assert.equal(draws(), 1, 'snapshot refresh flushes pending search in one draw');
+  assert.deepEqual(visible(), [MERGE], 'snapshot refresh applies pending search query');
+  assert.equal(w.document.activeElement, s, 'snapshot refresh preserves focus on search input');
+  assert.equal(s.selectionStart, 3, 'snapshot refresh preserves caret position');
+  advance(w, 300);
+  assert.equal(draws(), 1, 'cancelled debounce timer does not redraw again after snapshot refresh');
 });

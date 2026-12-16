@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, placed, viewHas, headChips;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, placed, viewHas, headChips;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -362,8 +362,12 @@
     }
     return out;
   }
-  // The files of each status, by its key.
-  const countsOf = (files) => Object.fromEntries(MARKS.map(([k]) => [k, files.filter((f) => marks(f).some((m) => m[0] === k)).length]));
+  // The files of each status, by its key, in one pass over files (each marks() result cached for the draw).
+  function countsOf(files) {
+    const counts = Object.fromEntries(MARKS.map(([k]) => [k, 0]));
+    files.forEach((f) => marks(f).forEach(([k]) => { counts[k] += 1; }));
+    return counts;
+  }
   // A file's issue as a link, "#NN": the snapshot gives its number, and the project's repository is its repoUrl, else
   // that of a run's card issue (each run is this project's): any, one such address, read once a draw. With neither,
   // "#NN" as text. Bug: a part whose runs were all whole-suite runs (no url) drew text, though it has the repoUrl.
@@ -403,11 +407,27 @@
     return bar;
   }
   // The search box: any part of the path or of a case name, in any case, with the filter chip picked. The draw in place
-  // (PLACE) keeps the box on the page from one draw to the next, so it keeps the caret: its handler reads only itself.
+  // (PLACE) keeps the box on the page from one draw to the next, so it keeps the caret: its handlers read only itself.
+  // Keystrokes update S.query immediately and debounce the table redraw; clear, Enter/search submit and refreshes flush.
   function searchBox() {
     const h = S.ctx.h, s = h('input', 'field tests-search');
     s.type = 'search'; s.placeholder = 'Search test files'; s.dataset.act = 'search'; s.setAttribute('aria-label', 'Search the test files by path or case name');
-    s.addEventListener('input', () => { S.query = s.value; draw(); });
+    s.addEventListener('input', () => {
+      if (s.value === S.query && S.searchTimer === null && !S.searchDirty) return;
+      S.query = s.value;
+      S.searchDirty = true;
+      if (!S.query) flushSearch();
+      else scheduleSearch();
+    });
+    s.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      if (s.value !== S.query) { S.query = s.value; S.searchDirty = true; }
+      flushSearch();
+    });
+    s.addEventListener('search', () => {
+      if (s.value !== S.query) { S.query = s.value; S.searchDirty = true; }
+      flushSearch();
+    });
     s.value = S.query;
     const find = h('div', 'tests-filters'); find.append(s);
     return find;
@@ -784,6 +804,7 @@
     return parts;
   }
   function drawTests() {
+    cancelSearch();
     const el = S.el;
     hook(el, 'tests');
     if (S.d.repo === null) {
@@ -808,7 +829,13 @@
     const read = new Map(Array.from(el.querySelectorAll('.tests-pane'), (p) => [paneKey(p), p.scrollTop]));
     const root = rootOf(el, 'tests');
     S.ctx.toggle(root, 'tests-has-selbar', S.sel.size > 0 && has('table'));
-    placed(root, () => testsParts(has, t, every, files, deleted, gone), still, S.ctx, PLACE);
+    const prevMarks = S.marksCache;
+    S.marksCache = new Map();
+    try {
+      placed(root, () => testsParts(has, t, every, files, deleted, gone), still, S.ctx, PLACE);
+    } finally {
+      S.marksCache = prevMarks;
+    }
     const wide = root.querySelector('.tests-scroll');
     if (wide && wide.scrollLeft !== left) wide.scrollLeft = left;
     root.querySelectorAll('.tests-pane').forEach((p) => { const top = read.get(paneKey(p)); if (top) p.scrollTop = top; });
@@ -821,7 +848,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
-      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, viewHas, headChips } = shared);
+      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, viewHas, headChips } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });

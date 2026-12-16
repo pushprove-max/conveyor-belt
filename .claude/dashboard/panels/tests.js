@@ -146,6 +146,7 @@
   const FAILS = 2;         // a file fails often when this many test steps or more failed in it, not counting those a card's own change made fail (failsOf())
   const NEVER = 20;        // a file with this many runs on record or more and no catch shows "Never caught anything"
   const ROWS = 100;        // the table's rows drawn at first, and added by each Show more (#2628; ctx.more in parts/tests-rows.js table)
+  const SEARCH_DEBOUNCE_MS = 150;  // Explorer search input redraw debounce window (ms)
   const PACK = 'Pack file: this project';
   const CONTROL = 'Control record: this project';  // `conveyor.sh control tests`
   // The status chips, in the order of the filters: key, words, tone, whether a row with it needs a look.
@@ -160,6 +161,10 @@
     sort: null,          // the column the table is sorted by, {key, dir: asc | desc}; null: rows that need a look first, then the highest CPU s
     edits: 'weakened',   // the filter of Test edits by cards: weakened (any count above zero) or all
     query: '',           // the text of the search box (its node is kept from one draw to the next: parts/tests-rows.js PLACE)
+    searchTimer: null,   // pending debounced Explorer redraw timer id (cancelSearch/scheduleSearch)
+    searchSeq: 0,        // monotonic counter guarding debounced callbacks against stale timers
+    searchDirty: false,  // true while S.query has an unflushed search edit awaiting a table redraw
+    marksCache: null,    // per-draw Map<fileObj, mark[]> cache set by drawTests() and cleared after the pass
     held: false, late: false,  // the pointer is pressed in the panel; a snapshot came meanwhile, to draw on its release
     drafts: new Map(),   // the values typed and not yet saved, by dk(key)
     pending: new Map(),  // the values saved here, by dk(key): {key, v, was, at, read}, until a snapshot names them
@@ -221,16 +226,20 @@
 
   // ---- a file's status ----
   function marks(f) {
+    if (S.marksCache && S.marksCache.has(f)) return S.marksCache.get(f);
     const share = num(obj(settings().slower) && settings().slower.share) === null ? 0.25 : settings().slower.share;
     const last = obj(f.lastRun) || {}, runner = isRunner(f);
-    return MARKS.filter(([k]) => ({
+    const flags = {
       slower: f.slower === true, faster: num(f.change) !== null && f.change <= -share,
       waits: !runner && num(last.clockPerCpu) !== null && last.clockPerCpu > WAITS, flaky: (num(f.flaky) || 0) > 0,
       fails: notCard(f).length >= FAILS, hollow: hollowOf(f).length > 0, proxy: proxyOf(f).length > 0, issue: f.issue !== null && f.issue !== undefined, purpose: !!f.slowOnPurpose,
       // Never run: no run on record at all. A file whose runs are all before the history start has none since it, but
       // it ran (everRun).
       runner, whole: runner, never: !list(f.runs).length && f.everRun !== true, wall: wallOnly(f), spine: inSpine(tests() && tests().spine, f.file),
-    })[k]);
+    };
+    const out = MARKS.filter(([k]) => flags[k]);
+    if (S.marksCache) S.marksCache.set(f, out);
+    return out;
   }
   const look = (f) => marks(f).some((m) => m[3]);
   // A file is timed when a run of it on record has a CPU time or a clock time; one that is not shows "Not timed yet"
@@ -728,8 +737,34 @@
     draw(same ? which : undefined);
     if (note) say(note, 'tests');
   };
+  function cancelSearch() {
+    S.searchSeq += 1;
+    if (S.searchTimer !== null) { window.clearTimeout(S.searchTimer); S.searchTimer = null; }
+    S.searchDirty = false;
+  }
+  function flushSearch() {
+    const pending = S.searchTimer !== null || S.searchDirty;
+    cancelSearch();
+    if (!pending) return;
+    if (S.held) { S.late = true; return; }
+    draw('tests');
+  }
+  function scheduleSearch() {
+    S.searchSeq += 1;
+    if (S.searchTimer !== null) window.clearTimeout(S.searchTimer);
+    const seq = S.searchSeq;
+    S.searchDirty = true;
+    S.searchTimer = window.setTimeout(() => {
+      if (S.searchSeq !== seq) return;
+      S.searchTimer = null;
+      S.searchDirty = false;
+      if (S.held) { S.late = true; return; }
+      draw('tests');
+    }, SEARCH_DEBOUNCE_MS);
+  }
   function take(d, view, read, ctx) {
     if (S.repo !== undefined && view.repo !== S.repo) {
+      cancelSearch();
       S.open.clear(); S.filter = 'all'; S.query = ''; S.refused = null; S.ask = null;
       S.sel.clear(); S.answers = null; S.menu = null; S.edit.clear(); S.mapSent = null; S.mapRefused = null;
       // Run scan's state (S.psSent, parts/tests-patterns.js) is kept: each project's shows on that one alone.
@@ -778,7 +813,7 @@
     FILES_MAX, RUNNER_WHY, ENDED, MODEL, OTHER, ID, BODY_MAX, TITLE_MAX, NO_SEAT, WAIT, SENDING, ta, ctlTests,
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,
     causeSaid, failsOf, caughtOf, partsOf, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
-    runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, near, draw };
+    runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, near, draw, cancelSearch, flushSearch, scheduleSearch };
   ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-patterns', 'tests-reset', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, draftIssue,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
@@ -798,7 +833,7 @@
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
       // Health's ask in the address (fromAddress()) is read on the same part too: back to an unchanged Tests tab.
-      if ((S.pending.size && read !== S.read) || ctx.param('filter') !== null || ctx.param('fixfails') !== null) render('tests')(el, d, ctx);
+      if ((S.pending.size && read !== S.read) || ctx.param('filter') !== null || ctx.param('fixfails') !== null || S.searchTimer !== null || S.searchDirty) render('tests')(el, d, ctx);
     },
   });
   // Test settings (#1088): the Tests tab's settings, a panel of their own after the Tests panel, from the same part.

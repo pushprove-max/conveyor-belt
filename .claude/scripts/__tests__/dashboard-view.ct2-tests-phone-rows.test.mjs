@@ -6,7 +6,7 @@
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, act, cases, cssAt, settle, recordFocus, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, act, cases, cssAt, settle, recordFocus, later, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -320,7 +320,7 @@ test('Tests on a phone: a file cell with a case match wraps, and its name may sh
   const d = snap(), long = 'a file an Optimize merged shows under Removed by Optimize with its issue and the file that took its cases';
   d.panels.tests.data.tests.files.find((x) => x.file === MERGE).cases = [long];
   const w = styled(show(d), 320), s = act(tp(w), 'search'), q = 'a file an Optimize merged';
-  s.value = q; s.dispatchEvent(new w.Event('input'));
+  s.value = q; s.dispatchEvent(new w.Event('input')); later(w);
   const cellOf = rowOf(w, MERGE).querySelector('.tests-file'), hit = cellOf.querySelector('.tests-matched');
   assert.equal(hit.textContent, `Case: ${long}`, `the search "${q}" finds ${MERGE} by its case`);
   assert.equal(style(cellOf).whiteSpace, 'normal', `the file cell of ${MERGE} at 320px, search "${q}"`);
