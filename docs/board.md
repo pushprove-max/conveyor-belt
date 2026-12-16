@@ -3885,7 +3885,11 @@ With no entry, the tab says what the list is for.
   than 100 rows match (the search, the chips, the tiles and the sort use all the entries), a line above the first row
   shows "Showing N of M" (the N rows on the page, of the M rows that match), **Show 100 more** and **Show all (M)**.
   **Show 100 more** adds the rows under the last row and the page does not scroll. When all rows show, the line reads
-  "Showing all M". Under the list, **Dropped entries (M)** opens the M entries that left the list, each with its
+  "Showing all M". Under the list, **Dropped entries (M)** shows the total count of dropped entries and opens them newest first.
+  When there are more than 50 dropped entries, it shows the newest 50 rows first. A line at the bottom shows "Showing N of M"
+  and **Show 50 more** (or the remaining count) to load the next page. Live refreshes keep your open rows and page size.
+  When you close **Dropped entries** or pick another project in **Show**, the list returns to the first 50 rows. The
+  **Moved up to harm, 30 days** tile still reads all M dropped entries. Each dropped row shows its
   file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
   with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
   and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason

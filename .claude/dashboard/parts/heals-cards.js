@@ -80,5 +80,19 @@
     const s = typeof summaryCount === 'function' ? summaryCount(d) : null;
     return typeof s === 'number' ? s : 0;
   }
-  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST: most(), overBy, ageParts, activeCount }));
+  const DROPPED_PAGE = 50;  // dropped entries drawn per page in the Self-heals Dropped entries list
+  // The newest page of dropped entries to render: sorted newest drop first (entries with no dropped.time last, tied
+  // timestamps ordered by repo then id), sliced to limit (defaulting to step, DROPPED_PAGE). Returns { items, total,
+  // shown, remaining, next }: total is the full count for the toggle button; next is what the next Show more reveals.
+  function droppedPage(gone, limit = DROPPED_PAGE, step = DROPPED_PAGE) {
+    const all = Array.isArray(gone) ? gone.filter((e) => e && e.dropped) : [];
+    const size = Number.isInteger(step) && step > 0 ? step : DROPPED_PAGE;
+    const cap = Number.isInteger(limit) && limit > 0 ? limit : size;
+    const sorted = all.sort((a, b) => String(b.dropped.time || '').localeCompare(String(a.dropped.time || ''))
+      || String(a.repo || '').localeCompare(String(b.repo || ''))
+      || String(a.id || '').localeCompare(String(b.id || '')));
+    const items = sorted.slice(0, cap), total = sorted.length, shown = items.length, remaining = total - shown;
+    return { items, total, shown, remaining, next: Math.min(size, remaining) };
+  }
+  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST: most(), overBy, ageParts, activeCount, DROPPED_PAGE, droppedPage }));
 })();
