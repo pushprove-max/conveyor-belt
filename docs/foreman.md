@@ -792,8 +792,11 @@ For each bullet with a `timer` or an `end of` trigger, a top-level bullet of the
 same data name and the word `again`. If a bullet has no trigger, the reason names the data. A range outside the
 `Mockup lines:` line, a trigger in another form, a label that is not in `## Controls`, or a missing Done-when bullet is
 refused too. An issue with no `Mockup lines:` line is not asked for a range or a trigger. When `conveyor.sh plan file`
-goes on after a stop, it does not make the Data check again. The plan's issues are frozen when its filing starts, and
-they passed the check then.
+goes on after a stop with at least one issue already filed, it does not make the Data check again. The plan's issues
+are frozen when its filing starts, and they passed the check then. When no issue is filed yet, for example after
+`plan file <id> --not-filed` when the first create stopped unfiled, `plan file` runs the Data check again. If the
+check refuses, `plan file` removes the filing folder and files nothing, so you can fix the batch and run `plan file`
+again.
 
 When a `## Data` bullet of any part says `- <data name>: written by part <k>`, the last part of the command needs one
 `## Chain` section. It has one bullet for each such data name, in this form:
@@ -802,9 +805,10 @@ Each bullet is a test in the last part that joins the part that writes the data 
 name has no Chain bullet, `parts <parent> --new` and `planissues` file nothing (`conveyor.sh plan preflight` and
 `conveyor.sh plan file` too). The reason is "no test joins <data name> from part <k> to part <j>". Add the bullet to the
 last part and run the command again. This check comes after the Data check of each body, so a filing that passes the
-Data check can still be refused here. A `plan file` that goes on after a stop does not make this check again. A
-`## Chain` heading in a fenced code block does not count. A command with no `written by part <k>` bullet needs no
-`## Chain` section.
+Data check can still be refused here. When `plan file` goes on after a stop with at least one issue already filed, it
+does not make this check again. When no issue is filed yet, it runs this check again, and a refusal removes the filing
+folder and files nothing. A `## Chain` heading in a fenced code block does not count. A command with no
+`written by part <k>` bullet needs no `## Chain` section.
 
 When the host file sets `ssh`, the checkout is on the build machine. Then `foreman.sh ask` checks the file and the
 function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and
