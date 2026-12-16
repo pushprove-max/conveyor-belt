@@ -25,15 +25,20 @@ hiddenlinked() { # <worktree> <path>
   return 1
 }
 # One run of <worktree>/<path> through the pack's test.fileCommand alone, as `tests run` runs a file (suiterun(),
-# lib/suiterecord.sh), each run's files (<worktree>.*) new. Sets hr_rc to its exit and hr_out to the file's output in
-# its log (the lines from `== <path>` to its end line); when it gave no result (voidrun(), lib/testrun.sh: no command
-# ran, a signal, logs that name no test), sets hr_why to why and fails.
+# lib/suiterecord.sh), each run's files (<worktree>.*) new. Sets hr_rc to its exit and hr_out to the lines between
+# `== <path>` and its end line, excluding `TESTRUN sec\t` timing lines. These stay in the log for timed().
+# When the run gave no result (voidrun(), lib/testrun.sh: no command ran, a signal, logs that name no test),
+# sets hr_why to why and fails.
 hiddenone() { # <worktree> <path>
   local o l=()
   hr_out=''; rm -rf "$1".*; printf 'fail\t%s\n' "$2" > "$1.rerun"
   TEST_RUN=''; tests "$1" test.fileCommand alone > /dev/null 2>&1; hr_rc=$?
   mapfile -t l < <(testlogs "$1")
-  [ ${#l[@]} = 0 ] || hr_out=$(awk -v p="$2" 'on && ($0 == "-- FAIL " p || $0 == "-- ok " p) { exit } on { print } $0 == "== " p { on = 1 }' "${l[@]}")
+  [ ${#l[@]} = 0 ] || hr_out=$(awk -v p="$2" '
+    on && ($0 == "-- FAIL " p || $0 == "-- ok " p) { exit }
+    on && index($0, "TESTRUN sec\t") != 1 { print }
+    $0 == "== " p { on = 1 }
+  ' "${l[@]}")
   if [ -z "$TEST_RUN" ]; then hr_why="it did not run: $(tail -n 3 "$1.test" 2>/dev/null | tr '\n' ' ')"; return 1; fi
   ! o=$(voidrun "$1" "$hr_rc") || { hr_why="its run gave no result: $o"; return 1; }
 }
