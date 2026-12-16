@@ -86,13 +86,23 @@ pf_batch_write() {
     {title: "Plan batch store", body: $b2}, {title: "Start button", body: $b3}]} | '"${3:-.}" > "$T/$CASE/batch.json" \
     || fail "the batch could not be written"
 }
-# <decision|mockup> <name> <file>: store an artifact of PFID through fx_in and the engine's real prvartifact().
+# [--id <id>] <decision|mockup> <name> <file>...: store one or more artifacts of <id> (PFID by default) through fx_in
+# and the engine's real prvartifact().
 pf_put() {
-  local cmd
   # shellcheck disable=SC2016 # expanded in fx_in
-  printf -v cmd '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && prvartifact %q %q %q %q' "$PFID" "$1" "$2" "$3"
+  local id=${PFID:-} cmd='. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh"' q
+  if [ "${1:-}" = --id ]; then
+    [ $# -ge 2 ] || fail "pf_put takes [--id <id>] <kind> <name> <file>..."
+    id=$2; shift 2
+  fi
+  [ -n "$id" ] && [ $# -ge 3 ] && [ $(( $# % 3 )) -eq 0 ] || fail "pf_put takes [--id <id>] <kind> <name> <file>..."
+  while [ $# -ge 3 ]; do
+    printf -v q ' && prvartifact %q %q %q %q' "$id" "$1" "$2" "$3"
+    cmd+=$q
+    shift 3
+  done
   fx_in "$cmd"
-  [ "$RC" = 0 ] || fail "the $1 $2 could not be stored (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] || fail "plan artifacts for $id could not be stored (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 # <body 2> <body 3> [<jq filter>]: write and store PFID's decision batch through the engine's real prvartifact()
 # without rewriting review round 1 (use when the case does not assert .saved.review; prvgate() checks only open P0s).
