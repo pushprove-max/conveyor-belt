@@ -38,8 +38,9 @@ as the commit's author. To sign off commits you made already, run `git rebase --
   file limit now, and the functions (`<path><TAB><name>`) that are over the function limit or that the linter cannot
   measure (`lint-funcs.sh --list` says `not measured`). A change that splits an exempt file or function so it is in
   the limit removes its line from the exempt file. The function-length entry's `files` name the exempt file and leave
-  out `.conveyor/lint-funcs.sh`, `.conveyor/lint-shell.sh` and `.conveyor/lint-js.sh`: a change that only removes lines from a file those
-  `files` match needs no owner's yes, which is right for the exempt file and wrong for a linter.
+  out `.conveyor/lint-funcs.sh`, `.conveyor/lint-shell.sh`, `.conveyor/lint-js.sh` and `.conveyor/lint-traps.sh`: a
+  change that only removes lines from a file those `files` match needs no owner's yes, which is right for the exempt
+  file and wrong for a linter.
 - ruff is the linter of the Python files: the pack's `lint` field runs `ruff check` on each changed `.py` file, read
   only (`--no-fix`). Its config, `ruff.toml`, keeps ruff's default rules and adds the complexity rules `C901` and
   `PLR0915`, with their limits. ruff is a tool of the build machine, not a dependency of the Board or the engine; with
