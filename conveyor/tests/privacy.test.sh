@@ -586,3 +586,15 @@ t_privformargs() {
   grep -qF 'line 6 of this issue' <<<"$out" && [ -s "$T/$CASE/args" ] && ! grep -qF tok-a1b2c3 "$T/$CASE/args" \
     || fail "gh-write's refusal of a fenced heading in the Done-when section did not name line 6, or gave jq the body as an argument: $out; $(grep -F tok-a1b2c3 "$T/$CASE/args" | cut -c1-200)"
 }
+# Bug (#3591): check.sh with no file args defaulted to - and hung on TTY stdin; piped/redirected stdin still works.
+t_privtty() {
+  local c=$SRC/privacy/check.sh d=$T/$CASE out a H=/home; mkdir -p "$d"; echo 'case:Zed' > "$d/terms"; printf 'ok\n' > "$d/ok"
+  out=$(python3 -c 'import os, pty, signal, subprocess, sys
+for a in (sys.argv[1:2], sys.argv[1:]):
+  m, s = pty.openpty(); p = subprocess.Popen(["bash"] + a, stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True, start_new_session=True); os.close(s)
+  try: o, e = p.communicate(timeout=5)
+  except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); os.close(m); p.communicate(timeout=5); sys.exit("timeout: " + str(a))
+  os.close(m); assert p.returncode == 2 and b"usage: check.sh" in e and not o, (a, p.returncode, o, e)' "$c" --terms "$d/terms" 2>&1) || fail "TTY check.sh: $out"
+  printf 'ok\n' | "$c" >/dev/null && printf 'ok\n' | "$c" - >/dev/null && "$c" < "$d/ok" >/dev/null || fail "piped/redirected ok failed"
+  for a in '' -; do out=$(printf '%s/alice/x\n' "$H" | "$c" ${a:+"$a"}); [ $? = 1 ] && [ "$out" = "-:1: home path" ] || fail "piped hit ($a): $out"; done
+}

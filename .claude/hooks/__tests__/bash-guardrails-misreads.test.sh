@@ -80,4 +80,54 @@ check 2 "$split" 'env -S must not bypass the enabled fence'
 check 0 'AWS_PROFILE=dev env -C /tmp aws sts get-caller-identity' 'a literal directory keeps the named profile'
 check 2 'AWS_PROFILE=dev env -u AWS_PROFILE aws sts get-caller-identity' 'env can remove the named profile'
 check 2 'AWS_PROFILE=dev env -C /tm* aws sts get-caller-identity' 'a glob in an env option value can drop the profile'
+# Bug (#3591): bare privacy/check.sh without file args or piped/redirected stdin stalled card sessions on open stdin.
+echo '{}' > "$pack"
+mkdir -p "$T/p/conveyor/privacy" "$T/p/conveyor/lib" "$T/p/scripts"
+: > "$T/p/conveyor/privacy/check.sh"; : > "$T/p/scripts/check.sh"
+ln -s "$T/p/conveyor/privacy/check.sh" "$T/privlink"
+check_priv() { # <expected exit> <command> <why it matters> (in a card session on the default empty pack)
+  local rc=0
+  jq -cn --arg c "$2" --arg d "$T/p" --arg sid "$sid" '{tool_input: {command: $c}, cwd: $d, session_id: $sid}' \
+    | (cd "$T/p" && env -u AWS_PROFILE CONVEYOR_CARD=c1 CONVEYOR_DEADLINE='' CONVEYOR_PROJECT_DIR=$T/p CLAUDE_CONFIG_DIR=$T bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
+  if [ "$rc" = "$1" ] && { [ "$1" = 0 ] || grep -qF 'privacy/check.sh' "$T/err"; }; then echo "ok   card $2"
+  else echo "FAIL card $2 (exit $rc, wanted $1): $3"; sed 's/^/     /' "$T/err"; FAIL=1; fi
+}
+check 2 'bash conveyor/privacy/check.sh' 'bare privacy/check.sh outside a card session also stalls on stdin'
+check_priv 2 'bash conveyor/privacy/check.sh' 'bare privacy/check.sh with no files or stdin pipe must be refused'
+check_priv 2 './conveyor/privacy/check.sh' 'direct invocation of privacy/check.sh with no files must be refused'
+check_priv 2 'bash conveyor/privacy/check.sh --terms /tmp/terms' '--terms without file args or stdin must be refused'
+check_priv 2 'bash conveyor/privacy/check.sh >/tmp/out 2>&1' 'output redirection alone supplies no stdin'
+check_priv 2 '2>/dev/null bash conveyor/privacy/check.sh' 'leading output redirection supplies no stdin'
+check_priv 2 'bash conveyor/privacy/check.sh 3</dev/null' 'non-stdin fd redirection supplies no stdin'
+check_priv 2 'bash "conveyor/privacy/check.sh"' 'double-quoted path must still be refused'
+check_priv 2 "bash conveyor/privacy/'check.sh' --terms '/tmp/terms'" 'single-quoted path and --terms must still be refused'
+check_priv 2 'bash conveyor/privacy/check.sh --terms "<file"' 'quoted < in --terms value is not a stdin redirect'
+check_priv 2 'echo ok; bash conveyor/privacy/check.sh' 'bare check.sh after ; must be refused'
+check_priv 2 'printf ok | cat && bash conveyor/privacy/check.sh' 'bare check.sh after && following an earlier pipe must be refused'
+check_priv 2 'bash conveyor/privacy/check.sh | head -n 5' 'writing to a pipe does not supply stdin'
+check_priv 2 'bash conveyor/lib/../privacy/check.sh' 'path with .. resolving to privacy/check.sh must be refused'
+check_priv 2 'cd conveyor/lib && bash ../privacy/check.sh' 'cd plus .. path resolving to privacy/check.sh must be refused'
+check_priv 2 'env -C conveyor/privacy bash ./check.sh' 'env -C into conveyor/privacy running ./check.sh must be refused'
+check_priv 2 "bash $T/privlink" 'symlink resolving to privacy/check.sh must be refused'
+check_priv 2 '( bash conveyor/privacy/check.sh )' 'subshell closing paren is not a file argument'
+check_priv 2 'bash conveyor/privacy/check.sh --terms /tmp/terms --mask reason' '--mask without stdin pipe/redirect stalls'
+check_priv 0 'bash conveyor/privacy/check.sh conveyor/conveyor.sh' 'explicit file path must be allowed'
+check_priv 0 'bash conveyor/privacy/check.sh --terms /tmp/terms conveyor/conveyor.sh' '--terms with file path must be allowed'
+check_priv 0 'bash conveyor/privacy/check.sh -' 'explicit - must be allowed'
+check_priv 0 'bash conveyor/privacy/check.sh --terms /tmp/terms -' '--terms with explicit - must be allowed'
+check_priv 0 "printf 'ok\\n' | bash conveyor/privacy/check.sh" 'piped stdin without - must be allowed'
+check_priv 0 "printf 'ok\\n' | bash conveyor/privacy/check.sh --terms /tmp/terms" 'piped stdin with --terms must be allowed'
+check_priv 0 "printf '{}' | bash conveyor/privacy/check.sh --terms /tmp/terms --mask reason" 'piped stdin with --mask must be allowed'
+check_priv 0 'bash conveyor/privacy/check.sh < conveyor/conveyor.sh' 'input redirection < must be allowed'
+check_priv 0 '< conveyor/conveyor.sh bash conveyor/privacy/check.sh' 'leading input redirection < must be allowed'
+check_priv 0 'bash conveyor/privacy/check.sh <<< "ok"' 'here-string <<< must be allowed'
+check_priv 0 'bash conveyor/privacy/check.sh --terms /tmp/t<<<"ok"' 'attached here-string after --terms must be allowed'
+check_priv 0 "bash conveyor/privacy/check.sh <<'EOF'
+ok
+EOF" 'heredoc << feeding privacy/check.sh must be allowed'
+check_priv 0 "cat <<'EOF'
+bash conveyor/privacy/check.sh
+EOF" 'heredoc note mentioning privacy/check.sh must be allowed'
+check_priv 0 'bash -n conveyor/privacy/check.sh' 'syntax check bash -n does not run check.sh'
+check_priv 0 'bash scripts/check.sh' 'unrelated check.sh outside privacy/ must be allowed'
 exit $FAIL
