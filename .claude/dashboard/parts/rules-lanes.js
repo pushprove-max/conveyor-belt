@@ -221,14 +221,14 @@
   // (building: a card that lands is not, as the loop's offcap(), though it keeps its lane in lanesHeld), as the pick
   // starts a card only below the cap; with no count in the snapshot, less the lanes held (busy).
   const slotsNow = (cap, busy) => Math.max(0, Math.max(cap, 1) - (Number.isInteger(S.d.building) ? S.d.building : busy.size));
-  // Lane i's line (now, a .lanes-now): the card it would start now (laneFlow's flow), else that it runs a card now
-  // (busy), else that the belt is full (no slots, though a card it would start is queued: laneFlow's wants), else that
-  // nothing it runs is queued.
+  // The idle line of lane i when flow starts no card on it: it runs a card now (busy), else the belt is full (no slots,
+  // though a card it would start is queued: laneFlow's wants), else nothing it runs is queued.
+  const laneIdle = (i, busy, slots, wants) => (busy.has(i) ? 'it runs a card now' : !slots && wants(i) ? 'the belt is full: it waits for a card on the belt to end' : 'nothing it runs is queued');
+  // Lane i's line (now, a .lanes-now): the card it would start now (laneFlow's flow), else laneIdle's reason.
   function laneNow(now, flow, i, busy, slots, wants) {
     const h = S.ctx.h, got = flow.find((f) => f.to === i);
     now.append(h('span', 'rules-what', 'would start now'));
-    const idle = busy.has(i) ? 'it runs a card now' : !slots && wants(i) ? 'the belt is full: it waits for a card on the belt to end' : 'nothing it runs is queued';
-    if (got) { const card = h('span', 'lanes-card'); card.append(dot(got.x.kind), cardName(got.x.x)); now.append(card); } else now.append(h('span', 'rules-what', idle));
+    if (got) { const card = h('span', 'lanes-card'); card.append(dot(got.x.kind), cardName(got.x.x)); now.append(card); } else now.append(h('span', 'rules-what', laneIdle(i, busy, slots, wants)));
     return now;
   }
   // The queue's three parts, in this order, each its own list: [key, heading, count chip's words and tone, the cards'
@@ -377,7 +377,7 @@
     ({ S, list, ctl, send, run, say, words, CAP0, button, choice, seg, plural, row, draw, on } = shared);
     SH = shared;  // its paintViews, set later by parts/rules-studio.js
     // lanesCtl and LANE_KINDS (the kinds' names): the Presets editor's Lanes row and its preview; lanesIndex: index();
-    // lanesBrief: dashboard-logic.ct2-rules.test.mjs.
-    return { rulesLanes, lanesIndex, capSend, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, lanesBrief, LANE_KINDS: KINDS };
+    // laneFlow, slotsNow, laneIdle: dashboard-logic.rules-lanes.test.mjs.
+    return { rulesLanes, lanesIndex, capSend, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, lanesBrief, laneFlow, slotsNow, laneIdle, LANE_KINDS: KINDS };
   });
 })();

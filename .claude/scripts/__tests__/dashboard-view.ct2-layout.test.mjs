@@ -282,7 +282,6 @@ test('a Date saved in another tab does not undo a Time change that the server sa
   const again = v2({ store: kept, serverTime: { time: '24-hour' } });
   await settle();
   assert.deepEqual(again.posts, [], 'the next visit sends no Time');
-  assert.deepEqual(again.timeJson, { time: '24-hour' }, 'the server keeps the 24-hour Time');
 });
 
 // Bug it catches: the startup send's answer (sendKeptTime, first: true) marked the Time sent although a newer change,

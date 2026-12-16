@@ -4,7 +4,7 @@
 // after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js,
 // ct-account.js, ct-top.js and ct-shell.js. jsdom here runs no canvas.
 import assert from 'node:assert/strict';
-import { read, html, boot, mediaMatches, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, iso, T0 } from './dashboard-view.helpers.mjs';
+import { read, html, boot, mediaMatches, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, pending, refresh, iso, T0 } from './dashboard-view.helpers.mjs';
 
 // The Board's page, index.html, as dashboard-view.helpers.mjs reads it.
 export const V2 = html;
@@ -44,6 +44,18 @@ export const telemetryPage = (id, o = {}) => v2({ list: [id], query: `?tab=overv
 // Health Status (panels/health.js): the labels of its failing rows, in order, and the line (dd) of the row labelled label.
 export const failingRows = (w) => Array.from(panel(w, 'health').querySelectorAll('.panel-body > dl.checks > dt'), (dt) => dt.dataset.check);
 export const dd = (w, label) => panel(w, 'health').querySelector(`dt[data-check="${label}"]`).nextElementSibling;
+// Health Status (panels/health.js) with d's data drawn; o: more of boot()'s options.
+export function healthPage(d, o = {}) {
+  const w = telemetryPage('health', o);
+  deliver(w, d);
+  return w;
+}
+// alive.js read again (the page's 15 s refresh) with the stream heard from at heardAt (null: the heartbeat file has none).
+export function aliveBeat(w, heardAt) {
+  if (!pending(w, 'alive.js')) refresh(w);
+  w.DASH_ALIVE = { at: iso(w.clock), view: 'v1', stream: heardAt === null ? null : { heardAt } };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+}
 // v2's page on Queue, at Held & Queued; q: more of the address.
 export const queue = (q = '') => v2({ query: `?tab=overview&view=board${q}` });
 // The page with its live feed open and data from it, so the feed's mark is Live (with none, it is Polling, which the

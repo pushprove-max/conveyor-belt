@@ -103,7 +103,7 @@ test('orderBack: the Undo of Order first says which issues it did not change', (
   assert.deepEqual(plain(notes), ['Done. #2 was held or queued again after Order first, so Undo did not change it.']);
   // A hold-back with no time it can read is refused whole: nothing is sent.
   assert.equal(orderBack([['hold-back', ['soon', '2']]], []), null);
-  // An older page's hold --released, its time from the record read after the release, is refused too.
+  // An older page's hold --released can have its time from the record read after the release (its shape does not say where it came from), so it is refused too.
   assert.equal(orderBack([['hold', ['--released', T1, '51']]], []), null);
 });
 

@@ -41,13 +41,16 @@ class UnitsSnap(unittest.TestCase):
         merged = {**lp, "merged": "2026-01-02T03:04:05Z"}
         self.assertEqual(ds.units_snap({"pushedCards": rows, "health": {"landingPr": merged}})["pushedCards"], [])
 
-    def test_full_test_keeps_runs(self):
+    def test_full_test_keeps_running_and_runs(self):
         # Bug it catches: fullTest was cut to command and running, so /units took every engine for one that writes no
         # suiteStarted (hooks/sources.ts suiteStarts), and Actions showed a release stopped before its tests started
-        # in place of the older full test result.
+        # in place of the older full test result; and nulling an active fullTest.running object would make /units
+        # offer Run full test suite while a run holds the lock.
         # Sending the failed files of every run bloated each update. Only an array signals support.
-        snap = {"fullTest": {"command": True, "running": None, "runs": [{"failed": ["a"]}], "other": 1}}
-        self.assertEqual(ds.units_snap(snap)["fullTest"], {"command": True, "running": None, "runs": []})
+        running = {"pid": 42, "sha": "abc1234", "since": "2026-01-02T03:04:05Z"}
+        snap = {"fullTest": {"command": True, "running": running, "runs": [{"failed": ["a"]}], "other": 1}}
+        self.assertEqual(ds.units_snap(snap)["fullTest"], {"command": True, "running": running, "runs": []})
+        self.assertEqual(ds.units_snap({"fullTest": {"command": True, "running": None}})["fullTest"], {"command": True, "running": None})
         self.assertNotIn("runs", ds.units_snap({"fullTest": {"runs": None}})["fullTest"])
 
 
@@ -78,6 +81,38 @@ class StreamDoc(unittest.TestCase):
             self.assertFalse(f.dirty.is_set() or f.urgent.is_set(), "a repeat refusal asked for a data.js build")
             f.down(f.recs[0], "ssh: no route to host", True)
             self.assertTrue(f.dirty.is_set() and os.path.exists(os.path.join(out, "stream.json")), "a new error is still written")
+
+    def test_an_identical_refusal_retries_a_failed_down_write(self):
+        # Bug it catches: if put() fails on the first refusal, stream.json keeps the previous live state; a repeat
+        # identical refusal has changed=False and must still retry writing stream.json through owed and wake publish.
+        with tempfile.TemporaryDirectory() as out:
+            f = ds.Feed(out, "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+            f.recs[0].update(up=True, snap={"health": {"loop": True}}, heardAt=time.time())
+            f.write(whole=True)
+            stream_path = os.path.join(out, "stream.json")
+            with open(stream_path) as fp:
+                self.assertTrue(json.load(fp)["stream"]["live"])
+            with mock.patch.object(ds, "put", return_value=False):
+                f.down(f.recs[0], "ssh: connection refused", True)
+            self.assertTrue(f.owed, "a failed down write did not mark owed")
+            with open(stream_path) as fp:
+                self.assertTrue(json.load(fp)["stream"]["live"], "failed put() must leave the still-live stream.json")
+            f.dirty.clear()
+            f.urgent.clear()
+            f.down(f.recs[0], "ssh: connection refused", True)
+            self.assertFalse(f.owed, "the retry on a repeat refusal left owed set")
+            self.assertTrue(f.dirty.is_set() and f.urgent.is_set(), "the owed retry did not wake the publisher")
+            with open(stream_path) as fp:
+                doc = json.load(fp)
+            self.assertFalse(doc["stream"]["live"], "the repeat refusal did not replace the still-live stream.json")
+            self.assertEqual(doc["stream"]["error"], "ssh: connection refused")
+            # Once written, a further identical refusal neither rewrites stream.json nor wakes the publisher.
+            f.dirty.clear()
+            f.urgent.clear()
+            os.remove(stream_path)
+            f.down(f.recs[0], "ssh: connection refused", True)
+            self.assertFalse(os.path.exists(stream_path), "a repeat refusal after retry rewrote stream.json")
+            self.assertFalse(f.dirty.is_set() or f.urgent.is_set())
 
     def test_a_loop_line_with_no_counts_clears_the_kept_counts(self):
         # Bug it catches: a loop that starts while the snapshot rebuilds writes loop.json with no counts (sayself);

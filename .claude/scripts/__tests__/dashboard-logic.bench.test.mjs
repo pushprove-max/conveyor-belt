@@ -69,6 +69,27 @@ test('hiddenSaid: only the arms whose results lack the harness report are counte
   assert.equal(hiddenSaid([row('Conveyor', [[]], { cls: ['resolved'] })]), '', 'no callout when every arm keeps the report');
 });
 
+// A Scoreboard row (bench-score.js rowOf) as hiddenSaid reads each task's class: cls is null when any task has none.
+const classRow = (label, classes, k) => ({ a: { label }, k, n: classes.length, cls: classes.every(Boolean) ? classes : null, f: { cs: classes.map((c) => ({ class: c })) } });
+
+// Bug it catches: an arm with an older task result that has no harness report and a newer one that has it (rowOf's cls
+// is null) was said to keep resolved yes or no alone, with its harness report removed.
+test('hiddenSaid: an arm that keeps the report for some tasks only is not said to have it removed', () => {
+  const said = hiddenSaid([classRow('Conveyor', [undefined, 'resolved'], 2), classRow('Solo', [undefined, undefined], 1)]);
+  assert.match(said, /^Solo did not pass the tasks' hidden tests: that is all its results keep\./, said);
+  assert.match(said, /Conveyor keeps the harness report for some tasks only/, said);
+  assert.doesNotMatch(said, /Conveyor (each|and|passed|did not)/, said);
+});
+
+// Bug it catches: a task with no patch keeps class "nopatch" (conveyor/bench/swe.sh) with no harness run, but the
+// callout counted any kept class as a kept report, so an arm with an older classless task and a nopatch task was said
+// to keep the report for some tasks, though neither task has one.
+test('hiddenSaid: a nopatch class is not a kept harness report', () => {
+  const said = hiddenSaid([classRow('Solo', [undefined, 'nopatch'], 0)]);
+  assert.doesNotMatch(said, /for some tasks only/, said);
+  assert.match(said, /^Solo did not pass the tasks' hidden tests: that is all its results keep\./, said);
+});
+
 // Bug it catches: an arm with one task not priced made the note say agent arms report no usage that can be priced,
 // though its other tasks were priced.
 test('pricedSaid: a cost left out says one task was not priced, not that no usage can be priced', () => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Needs you's Change Done-when check, data alone (parts/needs-amend.js whyNot()): the items it lets the page send are
-// the ones the server's part_ok() takes; and the note after a change (amendDone()). The part file is run in a bare context that gives it only DASH_APP.part, so
-// no page is built.
+// Needs you's Change Done-when check, data alone (parts/needs-amend.js whyNot(), amendable() and amendDone()): the
+// items whyNot() lets the page send are the ones the server's part_ok() takes. The part file is run in a bare context
+// that gives it only DASH_APP.part, so no page is built.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -31,6 +31,12 @@ test('whyNot: a line of only a byte order mark is refused by its line; a line of
 test('amendable: a part cut from a grown change has no Change Done-when; a split part has it', () => {
   assert.equal(api.amendable({ name: 'Split part of #1453', part: { n: 3, of: 3, grown: true } }), false);
   assert.equal(api.amendable({ name: 'Split part of #1453', part: { n: 2, of: 3 } }), true);
+});
+
+// Bug it catches: a part drawn from the records while the snapshot is behind (fromRecords) has no part, so a part cut
+// from a grown change could not be told apart and had the box, which partamendon() (conveyor/lib/partwait.sh) refuses.
+test('amendable: a part with no place from the snapshot has no Change Done-when', () => {
+  assert.equal(api.amendable({ name: 'Split part of #1453', issue: 0, fromRecords: true }), false);
 });
 
 // Bug it catches: the note after Change Done-when told the owner to use Retry fresh on a part that waits on a shut
