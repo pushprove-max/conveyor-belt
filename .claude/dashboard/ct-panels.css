@@ -277,14 +277,11 @@
 .tl-item > .tl-meta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-1); min-width: 0; }
 .tl-meta > .chip { max-width: 100%; }
 .tl-meta code { font: inherit; font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.chip.cli-claude, .cli-tag.cli-claude { background: var(--cli-claude-bg); color: var(--cli-claude); }
-.chip.cli-claude { border: 1px solid var(--cli-claude-line); }
-.chip.cli-codex, .cli-tag.cli-codex { background: var(--cli-codex-bg); color: var(--cli-codex); }
-.chip.cli-codex { border: 1px solid var(--cli-codex-line); }
-.chip.cli-gemini, .cli-tag.cli-gemini { background: var(--cli-gemini-bg); color: var(--cli-gemini); }
-.chip.cli-gemini { border: 1px solid var(--cli-gemini-line); }
-.chip.cli-antigravity, .cli-tag.cli-antigravity { background: var(--ok-bg); color: var(--ok); }
-.chip.cli-opencode, .cli-tag.cli-opencode { background: var(--quiet-bg); color: var(--quiet); }
+.chip.cli-claude { background: var(--cli-claude-bg); color: var(--cli-claude); border: 1px solid var(--cli-claude-line); }
+.chip.cli-codex { background: var(--cli-codex-bg); color: var(--cli-codex); border: 1px solid var(--cli-codex-line); }
+.chip.cli-gemini { background: var(--cli-gemini-bg); color: var(--cli-gemini); border: 1px solid var(--cli-gemini-line); }
+.chip.cli-antigravity { background: var(--ok-bg); color: var(--ok); }
+.chip.cli-opencode { background: var(--quiet-bg); color: var(--quiet); }
 .chip.cli-antigravity, .chip.cli-opencode { border: 1px solid currentColor; }
 .chip.eff-medium { background: var(--eff-med-bg); color: var(--eff-med); }
 .chip.tl-cost { background: none; color: var(--text); border: 1px solid var(--border); }

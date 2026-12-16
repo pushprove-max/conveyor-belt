@@ -28,12 +28,13 @@ const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opu
   decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }, { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] }],
   mockups: [{ name: 'v1', sha256: SHA }], seatsMax: 6, round: ROUND, batchFresh: true,
   seatUsd: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 }, { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 }] };
-async function page(plan, prices) {
+async function page(plan, prices, edit) {
   const d = full();
   const { reviewer } = d.panels.rules.data.modelSettings;
   reviewer.allowed.codex.push('gpt-6.3-astra');
   reviewer.allowed.claude.push('claude-opus-5-5');
   if (prices) d.panels.rules.data.prices = prices;
+  if (edit) edit(d);
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(Array.isArray(plan) ? plan : [plan]) });
   w.planPosts = [];
@@ -254,4 +255,50 @@ test('the review drawer shows the selected reviewer model price per 1M tokens an
   choose('cli', 'codex');
   choose('model', 'gpt-6.3-astra');
   assert.equal(price(), 'No price (not listed)');
+});
+
+// Bug it catches (E1 / #3608 D1): picking an Antigravity model with an embedded effort suffix in the Review drawer
+// left #r-effort enabled as a dead control whose changes planSeatMove silently undid, with no tooltip explaining why.
+test('the review drawer locks Effort with tooltip on embedded-effort Antigravity models and unlocks on suffix-free models', async () => {
+  const plan = { ...PLAN, round: null, saved: { ...PLAN.saved, review: false } };
+  const w = await page(plan, null, (d) => {
+    const rev = d.panels.rules.data.modelSettings.reviewer;
+    rev.clis.antigravity = { models: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'] };
+    rev.allowed.antigravity = [];
+    rev.modelEfforts = {
+      'gemini-4-neon-high': ['low', 'medium', 'high'],
+      'gemini-4-neon-medium': ['low', 'medium', 'high'],
+      'gemini-3.1-pro': ['low', 'medium', 'high'],
+    };
+  });
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const choose = (id, value) => {
+    const field = $(w, '#r-' + id);
+    field.value = value;
+    field.dispatchEvent(new w.Event('change'));
+  };
+  assert.equal($(w, '#r-effort').disabled, false, 'non-embedded model keeps Reviewer Effort enabled');
+  assert.equal($(w, '#r-effort').title, '');
+  choose('cli', 'antigravity');
+  assert.equal($(w, '#r-model').value, 'gemini-4-neon-high');
+  assert.equal($(w, '#r-effort').value, 'high');
+  assert.equal($(w, '#r-effort').disabled, true, 'embedded-effort model locks Reviewer Effort');
+  assert.match($(w, '#r-effort').title, /Effort \(high\) is set by the selected model/);
+  choose('model', 'gemini-4-neon-medium');
+  assert.equal($(w, '#r-effort').value, 'medium');
+  assert.equal($(w, '#r-effort').disabled, true);
+  assert.match($(w, '#r-effort').title, /Effort \(medium\) is set by the selected model/);
+  $(w, '#btn-run-rev').click();
+  await settle(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{
+    url: `api/plans/${PLAN.id}/review`,
+    body: { repo: 'sample', rev: PLAN.planRev, seats: [{ cli: 'antigravity', model: 'gemini-4-neon-medium', effort: 'medium', lens: 'general' }] },
+  }]);
+  choose('model', 'gemini-3.1-pro');
+  assert.equal($(w, '#r-effort').disabled, false, 'suffix-free Antigravity model unlocks Reviewer Effort');
+  assert.equal($(w, '#r-effort').title, '');
+  choose('effort', 'low');
+  assert.equal($(w, '#r-effort').value, 'low');
 });

@@ -323,7 +323,7 @@ button, input { font: inherit; color: inherit; }
 .inline-seat-bar { gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--muted); }
 .inline-seat-bar .plan-seat-name { min-width: 0; }
 .inline-seat-bar select.field { font-family: inherit; max-width: 100%; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); font-size: var(--fs-xs); font-weight: 600; }
-.inline-seat-bar .cli-tag { padding: 2px 7px; border-radius: 5px; font-size: .68rem; font-weight: 800; text-transform: uppercase; }
+.inline-seat-bar select.field:disabled { opacity: .55; cursor: not-allowed; }
 .plan-canvas > .run-banner:first-child { margin-top: calc(-1 * var(--sp-3)); }
 .run-banner { padding: 11px 16px; border-radius: 10px; background: var(--info-bg); border: 1px solid var(--accent); gap: 10px; font-size: var(--fs-sm); }
 .plan-spinner { width: 15px; height: 15px; border-radius: 50%; border: 2.5px solid var(--border); border-top-color: var(--accent); flex: none; }
@@ -709,6 +709,7 @@ dialog.plan-review-drawer { margin: 0 0 0 auto; padding: 0; max-width: 100%; max
 .drawer-selects { display: grid; grid-template-columns: 105px minmax(0, 1fr) 90px; gap: 8px; }
 .drawer-selects label { display: flex; flex-direction: column; gap: 4px; font-size: .68rem; font-weight: 700; color: var(--muted); text-transform: uppercase; }
 .drawer-selects select.field { width: 100%; min-width: 0; padding: 6px 7px; border-radius: 7px; font-size: var(--fs-xs); font-weight: 600; text-transform: none; }
+.drawer-selects select.field:disabled { opacity: .55; cursor: not-allowed; }
 #btn-run-rev { width: 100%; justify-content: center; }
 #drawer-results { font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .plan-review .review-empty { padding: 16px; border: 1px dashed var(--border); border-radius: 10px; }

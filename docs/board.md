@@ -913,7 +913,8 @@ Click **×** to remove it. **1. Brief** keeps the draft. **Discard draft** clear
 The **Planner** menus use the builder's lists from the **Models** page.
 For Claude and Codex, you must pick a listed model. If the saved model leaves the list, the seat shows
 **Pick a model**. Choose a listed model before you start. The seat keeps its effort if the new model takes it.
-The **Planner** seat runs the plan. On **1. Brief**, the seat shows the price of its model in dollars per 1M input and output
+If an Antigravity model ID ends with an effort suffix, such as `gemini-4-neon-high`, the seat uses that effort and locks the Effort menu.
+The **Planner** seat runs the plan. On **1. Brief** and inside open plans, the seat shows the price of its model in dollars per 1M input and output
 tokens, as **Model prices** on the Rules tab gives it, for example `$5 / $25 per 1M`. A model with no price shows
 "No price (not listed)". A Claude planner uses the default login, or an account in the host file's `accounts`,
 that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
@@ -1020,7 +1021,7 @@ to replace the issue body with the decisions and draft.
 the plan already has a review round. For a second opinion, click **Review with Another Model**. The review drawer
 slides over **3. Draft & Review**.
 Before the first review, a dashed box shows where the findings will appear.
-Choose a CLI, model and effort. The drawer shows the selected model's price in dollars per 1M input and output
+Choose a CLI, model and effort. If an Antigravity model ID ends with an effort suffix, the drawer uses that effort and locks the Effort menu. The drawer shows the selected model's price in dollars per 1M input and output
 tokens, or "No price (not listed)". Click **Run Optional Review**.
 The drawer stays open to show progress and findings. The start message clears when the Board sees that round
 or a later one for the same plan.

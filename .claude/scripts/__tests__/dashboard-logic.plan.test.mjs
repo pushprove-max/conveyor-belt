@@ -968,3 +968,65 @@ test('plan notice helpers, briefValidation, and running preflightSummary return 
   assert.equal(running.passed, false);
   assert.equal(running.label, 'Running preflight…');
 });
+
+// Bug it catches (#3608 D1): Antigravity models with embedded effort suffixes (gemini-4-neon-high, claude-opus-5-5-medium)
+// were not detected, letting planSeatMove/planSeatSent drift to a contradictory effort; or non-Antigravity models such as
+// OpenCode qwen/qwen-max were misclassified as encoding effort.
+test('modelEncodesEffort, planSeatMove and planSeatSent: sync embedded Antigravity effort and leave suffix-free models enabled', () => {
+  for (const [m, want] of [['gemini-4-neon-low', 'low'], ['claude-opus-5-5-medium', 'medium'],
+    ['gemini-4-neon-high', 'high'], ['gemini-4-neon-xhigh', 'xhigh'], ['claude-opus-5-5-max', 'max'],
+    [' gemini-4-neon-high ', 'high']]) {
+    assert.equal(CT.modelEncodesEffort('antigravity', m), want, m);
+  }
+  for (const [cli, m] of [['antigravity', 'gemini-3.1-pro'], ['antigravity', '-high'], ['antigravity', ''],
+    ['claude', 'claude-opus-5-5'], ['claude', 'claude-opus-5-5-medium'], ['codex', 'gpt-6.2-sol'],
+    ['opencode', 'qwen/qwen-max'], ['opencode', 'opencode:qwen/qwen-max'], [null, null]]) {
+    assert.equal(CT.modelEncodesEffort(cli, m), null, `${cli}:${m}`);
+  }
+  const role = {
+    clis: {
+      claude: { models: ['claude-opus-5-5'], efforts: ['low', 'high'] },
+      antigravity: { models: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'] },
+    },
+    modelEfforts: { 'gemini-4-neon-high': ['low', 'medium', 'high'], 'gemini-4-neon-medium': ['low', 'medium', 'high'], 'gemini-3.1-pro': ['low', 'medium', 'high'] },
+  };
+  const fromClaude = CT.planSeatMove(role, { cli: 'claude', model: 'claude-opus-5-5', effort: 'low' }, { cli: 'antigravity' });
+  assert.deepEqual(plain(fromClaude), { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'high', other: false });
+  assert.equal(CT.planSeatMove(role, fromClaude, { model: 'gemini-4-neon-medium' }).effort, 'medium');
+  assert.equal(CT.planSeatMove(role, fromClaude, { effort: 'low' }).effort, 'high', 'embedded suffix cannot drift on effort change');
+  const unsuffixed = CT.planSeatMove(role, fromClaude, { model: 'gemini-3.1-pro' });
+  assert.equal(CT.planSeatMove(role, unsuffixed, { effort: 'low' }).effort, 'low', 'suffix-free model keeps independent effort');
+  assert.deepEqual(plain(CT.planSeatSent({ cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'low' }, role, 'Planner', 'start').seat),
+    { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'high' }, 'stale mismatched effort normalizes to embedded suffix');
+  assert.deepEqual(plain(CT.planEffortLock({ cli: 'antigravity', model: 'gemini-4-neon-high' }, ['low', 'high'])),
+    { effort: 'high', title: 'Effort (high) is set by the selected model.' });
+  assert.equal(CT.planEffortLock({ cli: 'antigravity', model: 'gemini-4-neon-high' }, ['low']), null);
+  assert.equal(CT.planEffortLock({ cli: 'antigravity', model: 'gemini-3.1-pro' }, ['low', 'high']), null);
+});
+
+// Bug it catches (#3608 D1/D2): formatPricePerMillion crashed on null seat, ignored pack overrides or Antigravity
+// base-model prices, or failed to return "No price (not listed)" for unlisted models.
+test('PLAN_START.formatPricePerMillion: formats built-in, override, Antigravity, unlisted and missing-data pricing purely from data', () => {
+  let rpInit = null;
+  const startCtx = { window: { CT_SHELL: CT, DASH_APP: { part: (name, fn) => { if (name === 'rules-prices') rpInit = fn; } } } };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-prices.js', import.meta.url), 'utf8'), startCtx);
+  rpInit({ ROLES: ['builder', 'reviewer', 'judge'], S: { priceSaved: new Map(), d: null, read: null },
+    num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null), list: (v) => (Array.isArray(v) ? v : []), ctl: () => ({}) });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-start.js', import.meta.url), 'utf8'), startCtx);
+  const { formatPricePerMillion } = startCtx.window.PLAN_START;
+  const rate = (model, input, output) => ({ model, input, output, cacheRead: input / 10 });
+  const d = { repo: 'sample', prices: {
+    builtIn: [rate('claude-opus-5-5', 4, 20), rate('gemini-4-neon', 3, 15)],
+    aliases: {}, names: {}, seen: [], missing: [],
+    overrides: { 'claude-opus-5-5': { input: 5, output: 25, cacheRead: 0.5 }, 'opencode:prov/m-2': { input: 1, output: 2, cacheRead: 0.1 } },
+  } };
+  assert.equal(formatPricePerMillion(d, { cli: 'claude', model: 'claude-opus-5-5' }), '$5 / $25 per 1M', 'pack override wins');
+  assert.equal(formatPricePerMillion(d, { cli: 'antigravity', model: 'gemini-4-neon-high' }), '$3 / $15 per 1M', 'Antigravity slug prices via base model');
+  assert.equal(formatPricePerMillion(d, { cli: 'opencode', model: 'prov/m-2' }), '$1 / $2 per 1M', 'OpenCode bare model prices via opencode: ID');
+  assert.equal(formatPricePerMillion(d, { cli: 'claude', model: 'claude-sonnet-5-5' }), 'No price (not listed)');
+  assert.equal(formatPricePerMillion(d, { cli: 'opencode', model: 'prov/unpriced' }), 'No price (not listed)');
+  for (const [data, seat] of [[null, { cli: 'claude', model: 'claude-opus-5-5' }], [{}, { cli: 'claude', model: 'claude-opus-5-5' }],
+    [d, null], [d, { cli: 'claude', model: '  ' }]]) {
+    assert.equal(formatPricePerMillion(data, seat), null);
+  }
+});

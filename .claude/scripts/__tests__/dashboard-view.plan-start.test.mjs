@@ -1021,3 +1021,65 @@ test('empty-brief validation highlights #plan-brief and shows an inline error ne
   assert.equal(brief().classList.contains('is-invalid'), true);
   assert.equal(err().hidden, false);
 });
+
+// Bug it catches (#3608 D1): selecting an Antigravity model with an embedded effort suffix left #plan-planner-effort
+// enabled with a contradictory effort, or disabled Effort on models without a suffix, or posted a mismatched effort.
+test('Planner locks Effort with tooltip on embedded-effort models, sends valid payload, and unlocks on suffix-free models', async () => {
+  const d = full(), b = d.panels.rules.data.modelSettings.builder;
+  b.clis.antigravity = { models: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'] };
+  b.allowed.antigravity = [];
+  b.modelEfforts = {
+    'gemini-4-neon-high': ['low', 'medium', 'high'],
+    'gemini-4-neon-medium': ['low', 'medium', 'high'],
+    'gemini-3.1-pro': ['low', 'medium', 'high'],
+  };
+  const w = await page('?tab=plan', {}, d);
+  assert.equal($(w, '#plan-planner-effort').disabled, false, 'Claude model keeps Effort enabled');
+  assert.equal($(w, '#plan-planner-effort').title, '');
+  choose(w, '#plan-planner-effort', 'low');
+  choose(w, '#plan-planner-cli', 'antigravity');
+  assert.equal($(w, '#plan-planner-model').value, 'gemini-4-neon-high');
+  assert.equal($(w, '#plan-planner-effort').value, 'high', 'Effort syncs to embedded suffix instead of keeping low');
+  assert.equal($(w, '#plan-planner-effort').disabled, true, 'Effort locks when model embeds effort');
+  assert.match($(w, '#plan-planner-effort').title, /Effort \(high\) is set by the selected model/);
+  choose(w, '#plan-planner-model', 'gemini-4-neon-medium');
+  assert.equal($(w, '#plan-planner-effort').value, 'medium');
+  assert.equal($(w, '#plan-planner-effort').disabled, true);
+  assert.match($(w, '#plan-planner-effort').title, /Effort \(medium\) is set by the selected model/);
+  type(w, '#plan-brief', 'Use embedded effort model');
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => JSON.parse(JSON.stringify(p))), [{
+    url: 'api/plans',
+    body: { repo: 'sample', cli: 'antigravity', model: 'gemini-4-neon-medium', effort: 'medium', message: 'Use embedded effort model' },
+  }]);
+  // Switching to an Antigravity model without an embedded suffix unlocks Effort again.
+  $(w, '#plan-back').click();
+  choose(w, '#plan-planner-model', 'gemini-3.1-pro');
+  assert.equal($(w, '#plan-planner-effort').disabled, false, 'suffix-free model unlocks Effort');
+  assert.equal($(w, '#plan-planner-effort').title, '');
+  choose(w, '#plan-planner-effort', 'low');
+  assert.equal($(w, '#plan-planner-effort').value, 'low');
+});
+
+// Bug it catches (#3608 D2): the redundant .cli-tag pill rendered next to #plan-planner-cli, or .plan-seat-price
+// disappeared inside open plans or lacked the "Input / output price per 1M tokens" tooltip.
+test('Planner omits .cli-tag and keeps 1M pricing with tooltip visible on both All Plans and open plans', async () => {
+  const d = full(), rate = (model, input, output) => ({ model, input, output, cacheRead: input / 10 });
+  d.panels.rules.data.prices = { builtIn: [rate('claude-opus-5-5', 4, 20)], aliases: {}, names: {},
+    overrides: { 'claude-opus-5-5': { input: 5, output: 25, cacheRead: 0.5 } }, seen: [], missing: [] };
+  const w = await page('?tab=plan', { sample: [PLAN] }, d);
+  const price = () => $(w, '.inline-seat-bar .plan-seat-price');
+  // Open plan screen (dr.screen === 'work').
+  assert.equal($(w, '.inline-seat-bar .cli-tag'), null, 'no redundant .cli-tag in open plan');
+  assert.equal(price().textContent, '$5 / $25 per 1M', '1M pricing stays visible in open plan');
+  assert.equal(price().title, 'Input / output price per 1M tokens');
+  choose(w, '#plan-planner-model', 'claude-sonnet-5-5');
+  assert.equal(price().textContent, 'No price (not listed)', 'unlisted model shows No price in open plan');
+  assert.equal(price().title, 'Input / output price per 1M tokens');
+  // All Plans screen (dr.screen === 'list').
+  $(w, '#plan-back').click();
+  assert.equal($(w, '.inline-seat-bar .cli-tag'), null, 'no redundant .cli-tag on All Plans');
+  assert.equal(price().textContent, '$5 / $25 per 1M', '1M pricing stays visible on All Plans');
+  assert.equal(price().title, 'Input / output price per 1M tokens');
+});

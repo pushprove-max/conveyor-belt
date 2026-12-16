@@ -482,6 +482,21 @@
   const bareModel = (c, m) => (c === 'opencode' && typeof m === 'string' ? m.replace(/^opencode:/, '') : m);
   const roleModels = (s, c, o) => (!o ? [] : Array.from(new Set(strs(o.models).concat(strs(obj(s) && obj(s.allowed) ? s.allowed[c] : null)))));
   const ownEfforts = (s, cli, m) => (cli === 'antigravity' && obj(s) && obj(s.modelEfforts) && Array.isArray(s.modelEfforts[m]) ? s.modelEfforts[m] : null);
+  // Antigravity model IDs that embed their effort as a trailing suffix (e.g. gemini-4-neon-high,
+  // claude-opus-5-5-medium); returns the encoded effort or null for other CLIs and suffix-free models.
+  const MODEL_EFFORT_SUFFIX = /^[A-Za-z0-9].*-(low|medium|high|xhigh|max)$/;
+  function modelEncodesEffort(cli, model) {
+    if (cli !== 'antigravity' || typeof model !== 'string') return null;
+    const hit = MODEL_EFFORT_SUFFIX.exec(model.trim());
+    return hit ? hit[1] : null;
+  }
+  // When seat's model embeds an effort suffix accepted by efforts, returns { effort, title }; else null.
+  function planEffortLock(seat, efforts) {
+    const s = obj(seat) || {}, embedded = modelEncodesEffort(s.cli, bareModel(s.cli, s.model));
+    return embedded && Array.isArray(efforts) && efforts.includes(embedded)
+      ? { effort: embedded, title: `Effort (${embedded}) is set by the selected model.` }
+      : null;
+  }
   // A seat ({cli, model, effort, other}) from a role of the Rules part (modelSettings.<role>: agent, model, effort in
   // force; an OpenCode model bare, as its roster lists it). A role on the default names no CLI: its seat starts empty.
   function planSeatOf(role) {
@@ -506,13 +521,15 @@
     return { clis: Object.keys(clis).filter((c) => obj(clis[c])), models, efforts: own ? strs(own) : of ? strs(of.efforts) : [],
       typed, other: typed && Boolean(s.other), unlisted, cannot };
   }
-  // The seat after change ({cli}, {model, other} or {effort}). A new CLI starts on its first model. The effort is kept
-  // when the new seat takes it, else it is high, else the last one the seat takes ('' when it takes none).
+  // The seat after change ({cli}, {model, other} or {effort}). A new CLI starts on its first model. When the model
+  // embeds its effort suffix and the seat takes it, effort syncs to that suffix; else the effort is kept when the new
+  // seat takes it, else high, else the last one the seat takes ('' when it takes none).
   function planSeatMove(role, seat, change) {
     const s = Object.assign({ cli: '', model: '', effort: '', other: false }, obj(seat), obj(change));
     if (obj(change) && 'cli' in change) Object.assign(s, { model: planRoster(role, { cli: s.cli }).models[0] || '', other: false });
-    const es = planRoster(role, s).efforts;
-    s.effort = es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
+    const es = planRoster(role, s).efforts, locked = planEffortLock(s, es);
+    s.effort = locked ? locked.effort
+      : es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
     return s;
   }
   function planStartText(d) {
@@ -562,8 +579,10 @@
     if (ro.cannot) return { error: `The ${name} cannot start: ${ro.cannot}.` };
     if (!ro.models.includes(model)) return { error: `Pick a listed model for the ${name} before you ${doing}.` };
     if (!PLAN_MODEL.test(model)) return { error: 'A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.' };
-    if (!ro.efforts.includes(seat.effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
-    return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort: seat.effort } };
+    const locked = planEffortLock({ cli: seat.cli, model }, ro.efforts);
+    const effort = locked ? locked.effort : seat.effort;
+    if (!ro.efforts.includes(effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
+    return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort } };
   }
   // Model m of a seat of CLI c as a plan request sends it (planseat(), lib/planrun.sh): an OpenCode model as
   // opencode:<provider>/<model>, the opposite of bareModel(); any other as it is. Start plan's and Review plan's
@@ -650,5 +669,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
-    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, activeTestFile, historicalTestFile };
+    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();

@@ -22,14 +22,24 @@
       field.disabled = !options.length;
       field.addEventListener('change', () => move({ [key]: field.value }));
       box.append(field);
+      return field;
     };
-    if (seat?.cli) box.append(h('span', 'cli-tag cli-' + seat.cli, seat.cli));
+    const bare = CT().bareModel(seat?.cli, seat?.model);
+    const locked = CT().planEffortLock(seat, ro.efforts);
     menu('cli', 'CLI', ro.clis, seat?.cli);
-    menu('model', 'model', ro.models, CT().bareModel(seat?.cli, seat?.model));
-    menu('effort', 'effort', ro.efforts, seat?.effort);
+    menu('model', 'model', ro.models, bare);
+    const effortField = menu('effort', 'effort', ro.efforts, locked ? locked.effort : seat?.effort);
+    if (locked) {
+      effortField.disabled = true;
+      effortField.title = locked.title;
+    }
     if (!seat) return box;
-    const price = seatPriceText(view.d, seat);
-    if (price && dr.screen === 'list') box.append(h('span', 'board-from plan-seat-price', price));
+    const price = formatPricePerMillion(view.d, seat);
+    if (price) {
+      const tag = h('span', 'board-from plan-seat-price', price);
+      tag.title = 'Input / output price per 1M tokens';
+      box.append(tag);
+    }
     return box;
   }
   function pickIssue(api, record) {
@@ -328,13 +338,13 @@
   // from the project's prices d.prices): "$<in> / $<out> per 1M", or "No price (not listed)" when no row prices it;
   // null with no model picked or no prices read. The model is priced by the ID Start plan sends (trimmed, then
   // CT_SHELL.sentModel: an OpenCode model as opencode:<model>).
-  function seatPriceText(d, seat) {
+  function formatPricePerMillion(d, seat) {
     const RP = window.RULES_PRICES, p = d && d.prices && typeof d.prices === 'object' ? d.prices : null;
-    const model = typeof seat.model === 'string' ? seat.model.trim() : '';
+    const model = seat && typeof seat.model === 'string' ? seat.model.trim() : '';
     if (!RP || !p || !model) return null;
     const id = CT().sentModel(seat.cli, model);
     const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
-  window.PLAN_START = { el, plannerEl, thumbnails, seatPriceText, briefValidation };
+  window.PLAN_START = { el, plannerEl, thumbnails, formatPricePerMillion, briefValidation };
 })();
