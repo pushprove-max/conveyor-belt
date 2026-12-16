@@ -669,7 +669,7 @@ The top strip has nine destinations: **Live Floor**, **Queue**, **3D View**, **P
 destination counts what to look at there:
 
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
-- **Tests**: the test files that are flaky or slower than usual.
+- **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list.
 - **Telemetry**: the Health checks that show a fault or a warning. The badge is red. These checks do not go into
   **Needs you**.
@@ -684,9 +684,9 @@ names the projects on the machine and the machine. **Projects & Foremen** is a v
 panel. Telemetry's **Health Status**, **Performance** and **Machine Tuning** views show the three tabs of the Health
 panel, with no tab bar of the panel's own. Performance and Machine Tuning read their own data, also when Health has
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
-own part of the Tests panel: **File Explorer** shows the figures and the table of test files, **Commit Patterns** the
+own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Commit Patterns** the
 [Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
-view of the edits shows Test edits by cards, Removed by Optimize and Recent actions. **Suite Reset** shows the
+view of the edits shows Test edits by cards, Removed by Optimize, Deleted from main and Recent actions. **Suite Reset** shows the
 [Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
 [Diff Scan](#diff-scan) panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
@@ -2854,7 +2854,7 @@ issue number, as a link, and the issue title.
 ## Tests page
 
 The Tests tab shows, from top to bottom: the Test map with the Suite speed box beside it, the Commit patterns box, the
-figures, the table of test files, Test edits by cards, Removed by Optimize, and Recent actions. The settings of the
+figures, the table of active tracked test files, Test edits by cards, Removed by Optimize, Deleted from main, and Recent actions. The settings of the
 tests are in the Test settings panel, after the Tests panel on the same tab. The Diff Scan panel comes after Test
 settings.
 
@@ -3050,7 +3050,7 @@ and an empty value counts every run again. A change is saved in the control reco
 (`conveyor.sh test-settings history-start`). Use it after a change of machine or of test command, when the old runs no
 longer say how fast the tests are.
 
-The figures count the timed files, the files slower than usual and the files that wait more than they work, and give
+The figures count the active tracked timed files, the active files slower than usual and the active files that wait more than they work, and give
 the slot wait and run time of the card Test steps of 7 days. No test file has a CPU budget. Click the figure of files
 slower than usual or that wait, and the table shows those files only, as their filter chip does. When the pack sets
 `test.main` and the rule `rules.nightly` is off, a warning chip at the top of each Tests view says "test.main is set, but the
@@ -3064,7 +3064,7 @@ is the last time that every file ran in one run: a card, a run by hand or the ni
 files since then, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
 
-The table shows every test file of the project: each file's CPU seconds, its median, its last runs, the clock time of
+The File Explorer table shows only the active tracked test files on `main`: each file's CPU seconds, its median, its last runs, the clock time of
 its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,
 Flaky and others). A file with an issue shows a link to it, "#NN". The runs are those of card Test steps, of
 whole-suite runs (Run full test suite, Push landed, and the suite of a release) and of runs of chosen files by hand,
@@ -3373,14 +3373,19 @@ the measures Fix and Landed, and the measure Its cases are now in, with the test
 deleted file,
 these are the test files that the review of its card named.
 
+A test file deleted from `main` outside Optimize is not in the File Explorer table. It does not count in the Explorer
+figures or the Tests tab badge, and it has no selection checkbox. It appears under **Deleted from main** in the view of
+the edits, separate from **Removed by Optimize**. Click its name to open its read-only history. You can inspect its
+runs, Timeline, test edits, past Judge reports and mutation records, with no action buttons that run or change the file.
+
 Recent actions is closed until you open it. Its heading shows how many actions run and how many are queued. It lists
 the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A test
 action that runs shows the measures CLI, Model and Effort, and the measure Runs: the time it used of its time limit,
 with a bar. Run this file now uses an engine command and no model, so it shows "engine command, no session" in place of
 CLI, Model and Effort. A card
 with no issue shows "No issue" in place of the issue link. Click a file name in it to open the row of that file. In a
-Tests view with no table of test files, the click opens **File Explorer** with that row open. The name of a file that Optimize removed is plain text, as that
-file has no row.
+Tests view with no table of test files, the click opens **File Explorer** with that row open. The name of a file that Optimize removed or that is no longer tracked on `main` is plain text, as that
+file has no active Explorer row.
 
 Each row has a checkbox. The checkbox in the heading selects every file that the search and the filter show. With one
 file or more selected, a bar at the bottom of the screen shows how many, with Judge, Optimize, Run, Mutation check and

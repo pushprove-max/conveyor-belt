@@ -236,3 +236,31 @@ test('addressOf: another tab drops Rules\' ?rule= and ?group=; Rules keeps them'
   assert.equal(CT.addressOf(at, 'tests', 'explorer'), 'https://dash.test/index.html?tab=tests&view=explorer&project=sample');
   assert.equal(CT.addressOf(at, 'rules', 'settings'), at, 'Rules keeps its own asks');
 });
+
+// Bug it catches: badges() and subFigures() counted deleted historical files (tracked false) and Optimize-removed files
+// (removed true) toward the Tests flaky/slower badge and the File Explorer tab count.
+test('badges and subFigures: Tests badge and Explorer count include only active tracked test files', () => {
+  const files = [
+    { file: 'active-slow.test.sh', tracked: true, removed: false, slower: true, flaky: 0 },
+    { file: 'legacy-no-flag.test.sh', slower: false, flaky: 2 },
+    { file: 'deleted-flaky.test.sh', tracked: false, removed: false, slower: true, flaky: 3 },
+    { file: 'opt-removed.test.sh', tracked: false, removed: true, slower: true, flaky: 1 },
+    { file: 'active-ok.test.sh', tracked: true, removed: false, slower: false, flaky: 0 },
+  ];
+  assert.deepEqual(plain(CT.badges({ files }).tests), [2, 'warn'], 'only active tracked flaky/slower files count');
+  const onlyDeleted = [{ file: 'deleted-flaky.test.sh', tracked: false, removed: false, slower: true, flaky: 3 }];
+  assert.equal(CT.badges({ files: onlyDeleted }).tests, undefined, 'no Tests badge when only deleted files are flaky/slower');
+  const figs = CT.subFigures('tests', { read: (id) => (id === 'tests' ? { tests: { files, edits: [] } } : null) });
+  assert.equal(figs.explorer, '3', 'Explorer count excludes deleted historical and Optimize-removed files');
+  assert.equal(CT.activeTestFile(files[0]), true);
+  assert.equal(CT.activeTestFile(files[1]), true, 'older snapshot without tracked stays active');
+  assert.equal(CT.activeTestFile(files[2]), false);
+  assert.equal(CT.activeTestFile(files[3]), false);
+  assert.equal(CT.activeTestFile(null), false);
+  assert.equal(CT.historicalTestFile(files[2]), true);
+  assert.equal(CT.historicalTestFile({ file: 'gone2.test.sh', tracked: false }), true);
+  assert.equal(CT.historicalTestFile(files[3]), false, 'Optimize-removed stays in Removed by Optimize');
+  assert.equal(CT.historicalTestFile(files[0]), false);
+  assert.equal(CT.historicalTestFile(files[1]), false);
+  assert.equal(CT.historicalTestFile(null), false);
+});

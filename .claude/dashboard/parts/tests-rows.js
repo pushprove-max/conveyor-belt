@@ -31,9 +31,10 @@
     };
     const steps = num(st.count) || 0, took = (s) => (num(s) === null ? '—' : S.ctx.took(s));
     if (files.length) {
-      el.append(fig('files', String(num(t.files) === null ? files.length : t.files), 'Timed files'),
-        fig('slower', String(num(t.slower) || 0), 'Files slower than usual'),
-        fig('waits', String(files.filter((f) => marks(f).some((m) => m[0] === 'waits')).length), 'Files that wait more than they work'));
+      const timedFiles = files.filter((f) => (num(f.timedRuns) || 0) > 0).length;
+      el.append(fig('files', String(timedFiles), 'Timed files'),
+        fig('slower', String(counts.slower || 0), 'Files slower than usual'),
+        fig('waits', String(counts.waits || 0), 'Files that wait more than they work'));
     }
     el.append(fig('wait', took(st.waitSec), `Slot wait, ${steps} test ${steps === 1 ? 'step' : 'steps'} in 7 days`),
       fig('run', took(st.runSec), `Run time, the same ${steps === 1 ? 'step' : 'steps'}`));
@@ -79,8 +80,8 @@
     return trend ? `${s} ${trend}` : s;
   }
   // The diagnosis box (#130): the state, the judge's verdict with its reason in one line (its full report on the
-  // Judge tab), and the next steps, the suggested one primary.
-  function diagnosis(f) {
+  // Judge tab), and the next steps, the suggested one primary (omitted for read-only historical rows).
+  function diagnosis(f, readOnly = false) {
     const h = S.ctx.h, el = h('div', 'tests-diag'), v = verdictOf(f.file), line = h('p', 'tests-diag-verdict');
     line.append(h('span', 'board-label', 'Judge: '));
     if (v) {
@@ -89,7 +90,8 @@
       if (why) line.append(h('span', 'tests-diag-why', why));
       line.append(button('Full report', 'btn-quiet tests-act', 'judge-report', `The judge's full report on ${f.file}`, () => showTab(f.file, 'judge')));
     } else line.append(h('span', 'board-from', 'Not judged yet.'));
-    el.append(h('p', 'tests-diag-state', stateOf(f)), line, stepButtons(f));
+    el.append(h('p', 'tests-diag-state', stateOf(f)), line,
+      readOnly ? h('p', 'board-from tests-readonly', 'Deleted from main: read-only history.') : stepButtons(f));
     return el;
   }
   // A tile of the Overview: its label, its value and the lines under it.
@@ -222,13 +224,13 @@
   // The Judge tab: the judge behind Overview's verdict (verdictOf()), else the file's newest ended judge, its verdict
   // said once at the top, then its full report (box()); a note when a newer judge ended with no verdict; and its hollow
   // cases, each with its kind and reason.
-  function judgePane(f) {
+  function judgePane(f, readOnly = false) {
     const h = S.ctx.h, el = h('div', 'tests-acts tests-judge'), newest = actions().find((x) => x.file === f.file && judged(x)), now = rowAction(f.file);
     const a = verdictOf(f.file) || newest;
-    if (now && now.action === 'judge' && !judged(now)) el.append(h('p', 'board-from', 'A judge of this file is under way: it shows on Overview until it ends.'));
+    if (!readOnly && now && now.action === 'judge' && !judged(now)) el.append(h('p', 'board-from', 'A judge of this file is under way: it shows on Overview until it ends.'));
     if (newest && newest !== a) el.append(h('p', 'board-from tests-judge-newer', `A newer judge ended with no verdict (${ENDED[newest.state] || newest.state}). It shows on Timeline.`));
-    if (a) el.append(box(a, f));
-    else el.append(h('p', 'board-from', 'Not judged yet. Judge, on Overview, asks the Tests model whether this file is worth what it costs.'));
+    if (a) el.append(box(a, f, readOnly));
+    else el.append(h('p', 'board-from', readOnly ? 'Not judged.' : 'Not judged yet. Judge, on Overview, asks the Tests model whether this file is worth what it costs.'));
     const hollow = hollowOf(f);
     if (hollow.length) {
       const ul = h('ul', 'tests-runs tests-hollow');
@@ -249,7 +251,7 @@
   // Its failures (#188), on Overview: the card failures, apart, with their cards; then each failed test step,
   // newest first: when, its kind, its card and its failing cases, a line for each verdict its cases have (partsOf()).
   // null with none.
-  function failures(f) {
+  function failures(f, readOnly = false) {
     const h = S.ctx.h, xs = failsOf(f), caught = caughtOf(f);
     if (!xs.length) return null;
     const el = h('div', 'tests-failures');
@@ -267,30 +269,33 @@
       li.dataset.item = `${x.time}|${x.issue}|${li.dataset.verdict}`;  // its key (PLACE): a newer failure comes above it
       // partsOf() gives each verdict its own line, so the line's cases all have its verdict.
       li.append(h('span', 'board-from', S.ctx.when(x.time)), ' · ', h('span', 'board-label', kindSaid(x.verdict)), ' · card ', S.ctx.issueLink(x), ` · ${casesSaid(x)}`);
-      // Debug, on each case of the line: the "Debug a case" box opens under this list (parts/tests-debug.js).
-      const dbg = h('span', 'tests-debug-cases');
-      list(x.cases).filter((c) => typeof c === 'string').forEach((c) => dbg.append(' ', debugBtn(f.file, c, 'failures')));
-      li.append(dbg);
+      if (!readOnly) {
+        // Debug, on each case of the line: the "Debug a case" box opens under this list (parts/tests-debug.js).
+        const dbg = h('span', 'tests-debug-cases');
+        list(x.cases).filter((c) => typeof c === 'string').forEach((c) => dbg.append(' ', debugBtn(f.file, c, 'failures')));
+        li.append(dbg);
+      }
       ul.append(li);
     });
-    el.append(ul, ...[debugBox(f.file, 'failures')].filter(Boolean));
+    el.append(ul, ...(readOnly ? [] : [debugBox(f.file, 'failures')].filter(Boolean)));
     return el;
   }
-  function more(f) {
+  function more(f, readOnly = false) {
     if (tabOf(f.file) === 'timeline') readOlder(f);
     const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file), all = events(f), opt = optRuns(f), any = anyIssueUrl([f]);
     // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts all but the tiles in the row: noteEl; ct-shell.css),
     // less the Wall only reason when the diagnosis (stateOf) shows it (a wholeOnly file's state is the whole-suite
     // sentence, so its notes keep that reason), the rest of its actions, the editors picked, the tiles, its failures,
-    // its Debug run and the 3 latest events.
-    const ov = h('div', 'tests-overview'), acts = rowActions(f), fl = failures(f), notes = h('div', 'tests-notes-whole'), state = stateOf(f);
+    // its Debug run and the 3 latest events. Historical deleted files render read-only without actions, editors or debuggers.
+    const ov = h('div', 'tests-overview'), acts = readOnly ? null : rowActions(f), fl = failures(f, readOnly), notes = h('div', 'tests-notes-whole'), state = stateOf(f);
     notesOf(f).filter((n) => n[0] !== 'tests-wall-why' || !state.includes(n[1])).forEach((n) => notes.append(noteEl(n, true)));
-    ov.append(diagnosis(f));
+    ov.append(diagnosis(f, readOnly));
     if (notes.childNodes.length) ov.append(notes);
     if (acts) ov.append(acts);
-    ov.append(...editors(f), tiles(f));
+    if (!readOnly) ov.append(...editors(f));
+    ov.append(tiles(f));
     if (fl) ov.append(fl);
-    const dr = debugRun(f);  // its debug runs' reports, side by side (parts/tests-debug.js)
+    const dr = readOnly ? null : debugRun(f);  // its debug runs' reports, side by side (parts/tests-debug.js)
     if (dr) ov.append(dr);
     const latest = h('div', 'tests-latest'), ul = h('ul', 'tests-runs tests-tl');
     ul.setAttribute('aria-label', `The latest events of ${file}`);
@@ -298,9 +303,9 @@
     latest.append(h('p', 'board-head', 'Latest'), all.length ? ul : h('p', 'board-from', 'No event on record.'),
       button(`Timeline (${all.length})`, 'btn-quiet tests-act', 'timeline-all', `Every event of ${file}: Timeline (${all.length})`, () => showTab(file, 'timeline')));
     ov.append(latest);
-    const mut = mutationPane(f);
+    const mut = mutationPane(f, readOnly);
     // The tabs, each tied to its pane; only the open one's pane shows. Left and right arrows move between them.
-    const panes = { overview: ov, timeline: timeline(f, all, opt, any), judge: judgePane(f), mutation: mut };
+    const panes = { overview: ov, timeline: timeline(f, all, opt, any), judge: judgePane(f, readOnly), mutation: mut };
     if (!S.uid.has(dk(file))) S.uid.set(dk(file), `tests-row-${S.uid.size + 1}`);
     const bar = h('div', 'tests-tabs'), id = S.uid.get(dk(file));
     bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', `${file}: views`);
@@ -323,9 +328,9 @@
     return el;
   }
   // Mutation (more): its check's state, and each mutant its tests did not catch, with its line and change.
-  function mutationPane(f) {
+  function mutationPane(f, readOnly = false) {
     const h = S.ctx.h, file = f.file, mut = h('div', 'tests-mutation');
-    mut.append(h('p', 'tests-fact tests-mut-state', mutState(f)));
+    mut.append(h('p', 'tests-fact tests-mut-state', readOnly && !obj(f.mutation) ? 'No mutation check on record.' : mutState(f)));
     const surv = survivors(f);
     if (surv.length) {
       const ul = h('ul', 'tests-runs tests-survivors');
@@ -441,22 +446,25 @@
     return el;
   }
   // The row of file f in the table, and under it its open runs (more) when it is open. q: the search text; any: the
-  // project's issue address (issueOf).
-  function fileRow(f, q, any) {
-    const h = S.ctx.h, open = S.open.has(f.file), tr = h('tr', 'tests-row');
+  // project's issue address (issueOf); readOnly: a historical row deleted from main (no selection checkbox or active controls).
+  function fileRow(f, q, any, readOnly = false) {
+    const h = S.ctx.h, open = S.open.has(f.file), tr = h('tr', readOnly ? 'tests-historical-row' : 'tests-row');
     tr.dataset.file = f.file;
-    const name = button(f.file, 'btn-quiet tests-name', 'open', `${f.file}: ${open ? 'close' : 'open'} its runs`, () => { if (S.open.has(f.file)) S.open.delete(f.file); else S.open.add(f.file); S.keep = { act: 'open', file: f.file }; draw(); });
+    const name = button(f.file, 'btn-quiet tests-name', 'open', `${f.file}: ${open ? 'close' : 'open'} its ${readOnly ? 'history' : 'runs'}`, () => { if (S.open.has(f.file)) S.open.delete(f.file); else S.open.add(f.file); S.keep = { act: 'open', file: f.file }; draw(); });
     name.setAttribute('aria-expanded', String(open));
-    const check = h('input', 'tests-check');
-    check.type = 'checkbox'; check.dataset.act = 'select'; check.checked = S.sel.has(f.file);
-    check.setAttribute('aria-label', `Select ${f.file}`);
-    check.addEventListener('change', () => { if (check.checked) S.sel.add(f.file); else S.sel.delete(f.file); S.keep = { act: 'select', file: f.file }; draw(); });
-    const chips = fileChips(f, any);
-    const fileCell = cell(check, 'tests-file');
+    const fileCell = h('td', 'tests-file');
+    if (!readOnly) {
+      const check = h('input', 'tests-check');
+      check.type = 'checkbox'; check.dataset.act = 'select'; check.checked = S.sel.has(f.file);
+      check.setAttribute('aria-label', `Select ${f.file}`);
+      check.addEventListener('change', () => { if (check.checked) S.sel.add(f.file); else S.sel.delete(f.file); S.keep = { act: 'select', file: f.file }; draw(); });
+      fileCell.append(check);
+    }
     fileCell.append(name);
     // A row the search found by a case name, not by its path, names that case beside the file name.
-    const hit = caseHit(f, q);
+    const hit = !readOnly && caseHit(f, q);
     if (hit) fileCell.append(h('span', 'tests-quiet tests-matched', `Case: ${hit}`));
+    const chips = fileChips(f, any);
     if (!timed(f)) {
       // A file never timed: one cell in place of its timing figures, then its Mutants caught, which no run gives.
       const none = cell('Not timed yet', 'tests-untimed');
@@ -464,8 +472,28 @@
       tr.append(fileCell, none, mutTd(f), cell(chips, 'tests-status'));
     } else tr.append(fileCell, ...figureCells(f), cell(chips, 'tests-status'));
     if (!open) return [tr];
-    const more2 = h('tr', 'tests-open'), td = h('td'); td.colSpan = COLS.length; td.append(more(f)); more2.dataset.file = f.file; more2.dataset.detail = ''; more2.append(td);
+    const more2 = h('tr', readOnly ? 'tests-open tests-historical-open' : 'tests-open'), td = h('td');
+    td.colSpan = COLS.length; td.append(more(f, readOnly)); more2.dataset.file = f.file; more2.dataset.detail = ''; more2.append(td);
     return [tr, more2];
+  }
+  // Historical test files deleted from main outside Optimize (tracked false, removed false): shown in Edits, Removed & Actions
+  // separate from Removed by Optimize, paginated with ctx.more, with no checkboxes or active-file actions.
+  function historicalSection(deleted, every) {
+    const h = S.ctx.h, el = h('section', 'tests-historical'), any = anyIssueUrl(every);
+    el.append(h('h3', 'board-head', 'Deleted from main'),
+      h('p', 'board-from', 'Test files no longer tracked on main (deleted outside Optimize). Open a file to inspect its runs and test edits.'));
+    const ordered = deleted.map((f, i) => [f, i]).sort((a, b) => (timed(b[0]) - timed(a[0])) || (a[1] - b[1])).map(([f]) => f);
+    const t = h('table', 'tests-table tests-historical-table'), thead = h('thead'), head = h('tr'), body = h('tbody');
+    COLS.forEach(([key, words]) => { const th = h('th', key === 'status' ? 'tests-status' : undefined, words); th.scope = 'col'; head.append(th); });
+    thead.append(head);
+    let drawn = false;
+    const kept = S.el && S.el.querySelector('.tests-historical > .show-more');
+    const moreBtn = S.ctxs.tests.more('historical', ordered, (part) => { if (drawn) { draw(); return; } drawn = true;
+      part.concat(ordered.slice(part.length).filter((f) => S.open.has(f.file))).forEach((f) => body.append(...fileRow(f, '', any, true))); }, ROWS, kept);
+    t.append(thead, body);
+    const wrap = h('div', 'tests-scroll'); wrap.append(t);
+    el.append(wrap, moreBtn === kept ? moreBtn.cloneNode(true) : moreBtn);
+    return el;
   }
   // The status chips of file f (fileRow): chips; its issue as a link; Runs other test files and Whole suite only as
   // grey text; its long notes (notesOf, noteEl) each in its place among them, as on a desktop; ct-shell.css moves the notes
@@ -727,8 +755,36 @@
   // The table's empty state: no card with file times ran its tests on this project yet.
   const noTimes = () => S.ctx.state('empty', 'No file times for this project',
     'Conveyor records the times of each test file from the test runner\'s own report (the pack\'s test.report), or when the test command prints a "TESTRUN sec" line for it. The helper conveyor/tools/testtime.sh prints this line. The table starts when the first card with file times runs its tests.');
+  // A file selected or open in an active-file preview/menu that is no longer an active tracked file is cleared.
+  function pruneActiveState(files) {
+    const active = new Set(files.map((f) => f.file));
+    S.sel.forEach((x) => { if (!active.has(x)) S.sel.delete(x); });
+    if (!S.sel.size) { S.answers = null; if (asking('many')) S.ask = null; }
+    if (S.ask && S.ask.repo === S.d.repo && typeof S.ask.file === 'string' && !active.has(S.ask.file)) S.ask = null;
+    if (S.menu && !active.has(S.menu)) S.menu = null;
+    if (S.debugAsk && S.debugAsk.repo === S.d.repo && !active.has(S.debugAsk.file)) S.debugAsk = null;
+  }
+  // Build the Tests panel's child sections for the active view (called inside placed() so kept fields take fresh handlers).
+  function testsParts(has, t, every, files, deleted, gone) {
+    const parts = headChips();  // the nightly and Release-Tier notices head each view (parts/tests-suite.js)
+    // The Suite speed box, beside the Test map (ct-shell.css): parts/tests-suite.js
+    if (has('map')) parts.push(...(obj(S.d.testMap) ? [mapPart(S.d.testMap)] : []), suitePart());
+    parts.push(...(has('patterns') ? [patternsPart()] : []), ...(has('reset') && !has('table') ? [resetPart()] : []));  // Commit patterns: parts/tests-patterns.js; Suite reset (its own view alone): parts/tests-reset.js
+    if (!t) {
+      // index.html's Commit Patterns view draws its box alone: it reads no test figures.
+      if (has('table') || has('map') || has('history')) parts.push(S.ctx.h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
+      return parts;
+    }
+    const counts = countsOf(files);
+    if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
+    if (has('table')) parts.push(figures(files, counts), files.length ? table(files, counts) : noTimes());
+    if (has('history')) parts.push(editsSection(every), ...(gone.length ? [removed(gone)] : []), ...(deleted.length ? [historicalSection(deleted, every)] : []));
+    if (has('table') && S.sel.size) parts.push(selBar(files));
+    if (has('history')) parts.push(recent(files, deleted.concat(gone)));
+    return parts;
+  }
   function drawTests() {
-    const el = S.el, h = S.ctx.h;
+    const el = S.el;
     hook(el, 'tests');
     if (S.d.repo === null) {
       el.replaceChildren(S.ctx.state('empty', 'No tests to show', 'Conveyor did not run on this project on the build machine yet. Pick a project under Show, above the tabs.'));
@@ -736,34 +792,14 @@
       return;
     }
     const has = viewHas(), t = tests(), every = list(t && t.files).filter((f) => obj(f) && typeof f.file === 'string');
-    // A file a landed Optimize deleted or merged (removed) is not in the table: it shows under Removed by Optimize.
-    const files = every.filter((f) => f.removed !== true), gone = every.filter((f) => f.removed === true);
-    // A file selected that the snapshot no longer lists is no longer selected; with none selected, the bar's answers go.
-    S.sel.forEach((x) => { if (!files.some((f) => f.file === x)) S.sel.delete(x); });
-    if (!S.sel.size) { S.answers = null; if (asking('many')) S.ask = null; }
+    const { activeTestFile, historicalTestFile } = window.CT_SHELL;
+    // Active tracked files show in File Explorer; files deleted outside Optimize (tracked false, removed false) show
+    // read-only under Deleted from main in Edits, Removed & Actions; files a landed Optimize deleted or merged (removed) show under Removed by Optimize.
+    const files = every.filter(activeTestFile), deleted = every.filter(historicalTestFile), gone = every.filter((f) => f.removed === true);
+    pruneActiveState(files);
     manyModal();  // on index.html, Optimize's preview: opened, filled or closed (parts/tests-actions.js)
     const wasRecent = el.querySelector('.tests-results');
     if (wasRecent) S.recentOpen = wasRecent.open;
-    // Drawn inside placed() (a function, not the parts): a kept field takes the handlers the draw adds to its copy (carry, parts/app-parts.js): the
-    // search's input and a row's checkbox's change.
-    const make = () => {
-      const parts = headChips();  // the nightly and Release-Tier notices head each view (parts/tests-suite.js)
-      // The Suite speed box, beside the Test map (ct-shell.css): parts/tests-suite.js
-      if (has('map')) parts.push(...(obj(S.d.testMap) ? [mapPart(S.d.testMap)] : []), suitePart());
-      parts.push(...(has('patterns') ? [patternsPart()] : []), ...(has('reset') && !has('table') ? [resetPart()] : []));  // Commit patterns: parts/tests-patterns.js; Suite reset (its own view alone): parts/tests-reset.js
-      if (!t) {
-        // index.html's Commit Patterns view draws its box alone: it reads no test figures.
-        if (has('table') || has('map') || has('history')) parts.push(h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
-        return parts;
-      }
-      const counts = countsOf(files);
-      if (S.filter !== 'all' && !counts[S.filter]) S.filter = 'all';
-      if (has('table')) parts.push(figures(files, counts), files.length ? table(files, counts) : noTimes());
-      if (has('history')) parts.push(editsSection(files), ...(gone.length ? [removed(gone)] : []));
-      if (has('table') && S.sel.size) parts.push(selBar(files));
-      if (has('history')) parts.push(recent(files, gone));
-      return parts;
-    };
     // The table scrolls sideways when wider than the panel (ct-shell.css): a new snapshot keeps its place.
     const side = el.querySelector('.tests-scroll'), left = side ? side.scrollLeft : 0;
     // An opened row's tab pane scrolls inside (ct-shell.css): a new snapshot keeps the place read in it, by file and tab,
@@ -772,7 +808,7 @@
     const read = new Map(Array.from(el.querySelectorAll('.tests-pane'), (p) => [paneKey(p), p.scrollTop]));
     const root = rootOf(el, 'tests');
     S.ctx.toggle(root, 'tests-has-selbar', S.sel.size > 0 && has('table'));
-    placed(root, make, still, S.ctx, PLACE);
+    placed(root, () => testsParts(has, t, every, files, deleted, gone), still, S.ctx, PLACE);
     const wide = root.querySelector('.tests-scroll');
     if (wide && wide.scrollLeft !== left) wide.scrollLeft = left;
     root.querySelectorAll('.tests-pane').forEach((p) => { const top = read.get(paneKey(p)); if (top) p.scrollTop = top; });

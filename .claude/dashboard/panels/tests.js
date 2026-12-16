@@ -723,9 +723,10 @@
     S.ctxs[which] = ctx; if (which === 'set') S.setEl = el; else S.el = el;
     const same = S.raw === d && S.read === read && S.repo === view.repo;
     if (!same) take(d, view, read, ctx);
-    if (which === 'tests') fromAddress();  // Health's ask in the address (?filter=, ?fixfails=), with its project drawn
-    if (S.held) { S.late = true; return; }
+    const note = which === 'tests' ? fromAddress() : null;  // Health's ask in the address (?filter=, ?fixfails=), with its project drawn
+    if (S.held) { S.late = true; if (note) say(note, 'tests'); return; }
     draw(same ? which : undefined);
+    if (note) say(note, 'tests');
   };
   function take(d, view, read, ctx) {
     if (S.repo !== undefined && view.repo !== S.repo) {

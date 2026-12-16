@@ -98,8 +98,8 @@
   const healthTab = (dest, sub) => (dest === 'telemetry' && (sub === 'perf' || sub === 'tuning') ? sub : 'status');
   // The parts of the Tests panel that each of the Tests views showing it draws (parts/tests-rows.js reads the view
   // from the page's root): table (the figures, the table and the bar of the files selected), patterns (Commit
-  // patterns), map (the Test map and Suite speed), history (Test edits by cards, Removed by Optimize and Recent
-  // actions) and reset (Suite reset, parts/tests-reset.js: drawn on its own view alone, never where each part shows).
+  // patterns), map (the Test map and Suite speed), history (Test edits by cards, Removed by Optimize, Deleted from main
+  // and Recent actions) and reset (Suite reset, parts/tests-reset.js: drawn on its own view alone, never where each part shows).
   // null: each part (index.html, or a view that does not show the panel).
   const TESTS_PARTS = { explorer: ['table'], patterns: ['patterns'], map: ['map'], history: ['history'], reset: ['reset'] };
   const testsParts = (dest, sub) => (dest === 'tests' && Object.hasOwn(TESTS_PARTS, sub) ? TESTS_PARTS[sub] : null);
@@ -128,12 +128,16 @@
 
   // Each destination's badge, {key: [count, tone]} (no key: none), as the mockup counts them: Live Floor, the loops
   // paused (each project not running, and one for the machine paused by you or by the all-projects daily limit); Tests,
-  // the test files flaky or slower than usual; Self-heals, the entries on its list; Telemetry, Health's faults; Rules,
+  // the active tracked test files flaky or slower than usual; Self-heals, the entries on its list; Telemetry, Health's faults; Rules,
   // what its panels say needs you. f: {projects (the machine part's), paused, files (the Tests part's), heals, faults, rules}.
+  // Active tracked test file on main (not removed by Optimize and not deleted outside Optimize; an older snapshot row
+  // with no tracked field stays active) vs a deleted historical file (not removed by Optimize, tracked false).
+  const activeTestFile = (x) => Boolean(obj(x) && x.removed !== true && x.tracked !== false);
+  const historicalTestFile = (x) => Boolean(obj(x) && x.removed !== true && x.tracked === false);
   function badges(f) {
     const out = {}, put = (k, n, tone) => { if (num(n) && n > 0) out[k] = [n, tone]; };
     const projects = Array.isArray(f.projects) ? f.projects.filter((p) => obj(p)) : [];
-    const files = Array.isArray(f.files) ? f.files.filter((x) => obj(x) && ((num(x.flaky) && x.flaky > 0) || x.slower === true)) : [];
+    const files = Array.isArray(f.files) ? f.files.filter((x) => activeTestFile(x) && ((num(x.flaky) && x.flaky > 0) || x.slower === true)) : [];
     put('live', projects.filter((p) => p.state !== 'running').length + (f.paused ? 1 : 0), 'warn');
     put('tests', files.length, 'warn');
     put('selfheals', f.heals, 'info');
@@ -162,7 +166,7 @@
       issues: (x) => { const o = obj(obj(x.read('rules')) && x.read('rules').open); return o && num(o.count) ? o.count : null; },
     },
     tests: {
-      explorer: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.files) ? t.files.length : null; },
+      explorer: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.files) ? t.files.filter(activeTestFile).length : null; },
       history: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.edits) ? t.edits.length : null; },
     },
     benchmarks: { run: (x) => { const b = obj(x.read('bench')); if (!b) return null; const l = obj(obj(b.bench) && b.bench.live); return l && l.state === 'running' ? 'LIVE' : 'Idle'; } },
@@ -565,5 +569,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
-    planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
+    planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, activeTestFile, historicalTestFile };
 })();

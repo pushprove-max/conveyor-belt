@@ -146,7 +146,7 @@
   function redraft() {
     const a = S.ask;
     if (!a || a.kind !== 'issue' || !a.make || a.history === inForce('historyStart')) return;
-    const f = list(tests() && tests().files).find((x) => obj(x) && x.file === a.file);
+    const f = list(tests() && tests().files).find((x) => obj(x) && x.file === a.file && window.CT_SHELL.activeTestFile(x));
     const d = f && !(a.what === 'Fix failures' && !fixable(f).length) ? a.make(f) : null;
     S.ask = d && !d.refused ? Object.assign(d, { make: a.make, history: inForce('historyStart') }) : null;
     const was = `Test history starts at changed: the ${a.what || 'Optimize'} preview of ${a.file}`;
@@ -252,7 +252,7 @@
   // The box of one action: running, a bar and the time used against its limit, its text so far, Stop and Copy;
   // queued, how many wait before it, and Stop; ended, its result (a judge's verdict line first, with Optimize with this
   // verdict when Optimize acts on it), its text (formatted, but a run's output) and Copy.
-  function box(a, f) {
+  function box(a, f, readOnly = false) {
     const h = S.ctx.h, el = h('div', 'tests-box'), head = h('div', 'tests-box-head'), name = ACTS[a.action] || String(a.action);
     el.dataset.id = a.id;
     head.append(h('span', 'board-label', name));
@@ -260,24 +260,24 @@
     if (a.state === 'refused') head.append(h('span', 'tests-refused', `Not started: ${a.reason}`));
     if (a.state === 'sending' || a.state === 'refused') { el.append(head); return el; }
     const text = S.texts.get(a.id) || '', btns = h('div', 'tests-box-btns'), parts = [head];
-    if ((live(a) || asked(a)) && ID.test(a.id)) btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', `Stop: ${name}, ${a.file}`, () => stop(a)));
+    if (!readOnly && (live(a) || asked(a)) && ID.test(a.id)) btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', `Stop: ${name}, ${a.file}`, () => stop(a)));
     head.append(...actNow(a, false));
     if (queued(a) || asked(a)) {
       el.append(head, btns);
       return el;
     }
-    if (!running(a) && a.action === 'judge' && typeof a.verdict === 'string') parts.push(verdictLine(a, f));
+    if (!running(a) && a.action === 'judge' && typeof a.verdict === 'string') parts.push(verdictLine(a, f, readOnly));
     const out = boxText(a, text);
     btns.append(button('Copy', 'btn-quiet', 'copy', `Copy the text: ${name}, ${a.file}`, () => copy(text)));
     el.append(...parts, out, btns);
     if (a.textCut === true && !text) el.append(h('p', 'board-from', 'The text is long: the build machine sends its end only.'));
     return el;
   }
-  // A judge's verdict in its box (box), with Optimize with this verdict when it asks for a change of file f.
-  function verdictLine(a, f) {
+  // A judge's verdict in its box (box), with Optimize with this verdict when it asks for a change of active file f.
+  function verdictLine(a, f, readOnly = false) {
     const line = S.ctx.h('p', 'tests-verdict', 'Verdict: ');
     line.append(verdictChip(a.verdict));
-    if (ACTIONABLE.includes(a.verdict)) {
+    if (!readOnly && ACTIONABLE.includes(a.verdict)) {
       // The preview is on the Overview tab: it opens there, scrolled to, with the cursor in its body (#130).
       const fix = a.verdict === 'stabilise';
       const b = button('Optimize with this verdict', 'btn-quiet tests-act', 'optimize-verdict', `${fix ? 'Fix failures' : 'Optimize'} ${a.file}: preview an issue with this verdict`, () => {

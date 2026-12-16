@@ -191,3 +191,137 @@ test('Commit patterns: the Earlier patterns fold lists a proposed pattern that t
   const row = fold.querySelector('[data-item="earlier:legacy-x"]');
   assert.match(row ? row.textContent : '', /legacy-x comes back.*Last given by a scan of .+\. The newest scan does not give it\./, `${input}: legacy-x's row`);
 });
+
+// Snapshot with active tracked files, a deleted historical file (tracked false, removed false) and an Optimize-removed
+// file (removed true), plus edits, a judge verdict and an Optimize filing on the deleted file.
+function splitSnap() {
+  const DELETED = 'conveyor/tests/deleted-old.test.sh', OPT_GONE = 'conveyor/tests/opt-merged.test.sh';
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const d = snap({ acts: [
+    TA.rec({ id: TA.ID1, action: 'judge', file: DELETED, state: 'done', start: at(5), end: at(4), verdict: 'speed up', text: 'Slow setup.\nVERDICT: speed up' }),
+    TA.rec({ id: TA.ID2, action: 'run', file: MERGE, state: 'done', start: at(2), end: at(1), result: 'ok', cpu: 12 }),
+  ] });
+  const t = d.panels.tests.data;
+  t.tests.files.forEach((f) => { f.tracked = true; f.removed = false; });
+  t.tests.files.push(
+    { file: DELETED, tracked: false, removed: false, cpu: 15, median: 7, change: 1.14, timedRuns: 5, runsOnRecord: 5,
+      runs: [{ cpu: 15, sec: 45, time: at(6), issue: 401, url: `${P}/401`, whole: false }],
+      lastRun: { sec: 45, cpu: 15, clockPerCpu: 3, time: at(6) }, failedSteps: 1, flaky: 2, slower: true,
+      failures: [{ time: at(6), issue: 401, url: `${P}/401`, verdict: 'flaky', cases: ['oldcase'] }],
+      optimize: [{ issue: 402, url: `${P}/402`, state: 'closed', time: at(7) }],
+      mutation: { state: 'done', at: at(8), sha: 'abc1234', killed: 3, of: 4, survived: [{ source: 'lib/old.sh', line: 12, kind: 'branch', before: 'if a', after: 'if b' }] } },
+    { file: OPT_GONE, tracked: false, removed: true, cpu: 8, median: 8, change: 0, timedRuns: 4, runsOnRecord: 4,
+      runs: [{ cpu: 8, sec: 9, time: at(9), issue: 403, url: `${P}/403`, whole: false }],
+      lastRun: { sec: 9, cpu: 8, clockPerCpu: 1.1, time: at(9) }, failedSteps: 0, flaky: 1, slower: true,
+      optimize: [{ issue: 404, url: `${P}/404`, state: 'landed', fix: 'merged', landed: at(8), time: at(9), into: [MERGE] }] },
+  );
+  // Snapshot totals include untracked non-removed rows (as tests.py builds them), so Explorer must count active files.
+  t.tests.totals = { files: 4, slower: 2, steps: { count: 39, waitSec: 120, runSec: 3600 } };
+  t.tests.edits = [
+    { file: DELETED, card: 'c-del-1', issue: 401, time: at(6), removedAsserts: 1, changedExpected: 0, skipsAdded: 0, timeoutsRaised: 0, casesDeleted: 0 },
+    { file: MERGE, card: 'c-act-1', issue: 451, time: at(3), removedAsserts: 0, changedExpected: 1, skipsAdded: 0, timeoutsRaised: 0, casesDeleted: 0 },
+  ];
+  t.flaky.push({ case: `${DELETED}: oldcase`, count: 2, issue: 499, files: [DELETED], off: true });
+  return { d, DELETED, OPT_GONE };
+}
+
+// Bug it catches: deleted historical files (tracked false, removed false) appeared in the active File Explorer table,
+// summary figures, filter counts, bulk selection, Tests destination badge, and ?fixfails= address actions, or
+// Timed files counted active clock-time-only files (timedRuns 0) instead of CPU-timed active files.
+test('File Explorer & Tests badge: exclude deleted historical files from active table, counts, selection, badge and fixfails', () => {
+  const { d, DELETED, OPT_GONE } = splitSnap();
+  const w = v2({ query: `?tab=tests&view=explorer&fixfails=${encodeURIComponent(DELETED)}` }); deliver(w, d);
+  const rows = Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
+  assert.equal(rows.includes(DELETED), false, 'deleted historical file must not appear in Explorer rows');
+  assert.equal(rows.includes(OPT_GONE), false, 'Optimize-removed file must not appear in Explorer rows');
+  assert.equal(rows.length, 3, 'Explorer shows only the 3 active tracked files');
+  assert.equal(tp(w).querySelector('[data-figure="files"] .rules-big').textContent, '3', 'Timed files counts active files only');
+  assert.equal(tp(w).querySelector('[data-figure="slower"] .rules-big').textContent, '1', 'Files slower than usual counts active files only');
+  assert.equal(tp(w).querySelector('[data-figure="waits"] .rules-big').textContent, '1', 'Files that wait counts active files only');
+  assert.equal(tp(w).querySelector('[data-filter="all"]').textContent, 'All 3', 'All filter counts active files only');
+  assert.equal(tp(w).querySelector('[data-filter="flaky"]').textContent, 'Flaky 1', 'Flaky filter counts active files only');
+  assert.equal(w.document.querySelector('#nav-tests .nav-badge').textContent, '1', 'Tests badge counts only active tracked flaky/slower files');
+  assert.equal(w.document.querySelector('#sub-explorer .sub-count').textContent, '3', 'File Explorer view figure counts active tracked files');
+  // ?fixfails= for a deleted historical file must not open an active issue preview, and names the visible view label.
+  assert.equal(tp(w).querySelector('.tests-preview'), null, 'fixfails on a deleted historical file must not open a preview');
+  assert.match(said(w), /no longer tracked on main.*Edits, Removed & Actions/, 'fixfails on a deleted historical file directs user to Edits, Removed & Actions');
+  // Selecting all in Explorer selects only the 3 active files.
+  tp(w).querySelector('[data-act="select-all"]').click();
+  assert.equal(tp(w).querySelector('.tests-selbar-count').textContent, '3 selected', 'select-all selects only active files');
+  // An active file with clock time only (timedRuns 0) appears in Explorer without incrementing Timed files.
+  const at = new Date(T0 - 3600000).toISOString();
+  d.panels.tests.data.tests.files.push({
+    file: 'conveyor/tests/wall-only.test.sh', tracked: true, removed: false, cpu: null, median: null, change: null,
+    timedRuns: 0, runsOnRecord: 1, runs: [{ sec: 4, cpu: null, time: at, whole: false }],
+    lastRun: { sec: 4, cpu: null, clockPerCpu: null, time: at }, failedSteps: 0, flaky: 0, slower: false,
+  });
+  next(w, d);
+  assert.equal(tp(w).querySelectorAll('.tests-row').length, 4, 'wall-only active file appears in Explorer rows');
+  assert.equal(tp(w).querySelector('[data-figure="files"] .rules-big').textContent, '3', 'Timed files excludes active files with timedRuns 0 (clock time only)');
+});
+
+// Bug it catches: deleted historical files were either mixed into Removed by Optimize or dropped from History, or
+// exposed selection checkboxes and active-file mutation buttons when inspected.
+test('History view: shows deleted historical files read-only separate from Removed by Optimize, preserves edits and Recent actions', () => {
+  const { d, DELETED, OPT_GONE } = splitSnap();
+  const w = v2({ query: '?tab=tests&view=history' }); deliver(w, d);
+  // Removed by Optimize preserves Optimize-removed files only.
+  const removedFiles = Array.from(tp(w).querySelectorAll('.tests-removed .tests-gone'), (el) => el.dataset.file);
+  assert.deepEqual(removedFiles, [OPT_GONE], 'Removed by Optimize keeps only Optimize-removed files');
+  // Test edits by cards preserves edits of deleted historical files.
+  const editFiles = Array.from(tp(w).querySelectorAll('.tests-edits .tests-edit'), (el) => el.dataset.file);
+  assert.equal(editFiles.includes(DELETED), true, 'Test edits by cards keeps edits of deleted historical files');
+  // Deleted from main shows tracked === false non-removed files with no checkboxes.
+  const hist = tp(w).querySelector('.tests-historical');
+  assert.ok(hist, 'History shows Deleted from main section');
+  const histRows = Array.from(hist.querySelectorAll('.tests-historical-row'), (r) => r.dataset.file);
+  assert.deepEqual(histRows, [DELETED], 'Deleted from main lists only untracked non-removed files');
+  assert.equal(hist.querySelectorAll('input[type="checkbox"]').length, 0, 'Deleted from main has no selection checkboxes');
+  // Opening the historical row renders read-only runs, edits, judge report and mutation data with no mutation controls.
+  hist.querySelector('[data-act="open"]').click();
+  const detail = hist.querySelector('.tests-historical-open');
+  assert.ok(detail, 'clicking a deleted historical file opens its read-only detail');
+  assert.match(detail.textContent, /Deleted from main: read-only history/, 'read-only notice is shown');
+  const forbidden = ['judge', 'optimize', 'fix-failures', 'run', 'more', 'debug-case', 'flaky-back', 'optimize-verdict', 'stop'];
+  forbidden.forEach((act) => assert.equal(detail.querySelector(`[data-act="${act}"]`), null, `read-only detail must not render ${act}`));
+  // Timeline tab shows its run and test edit.
+  detail.querySelector('[data-act="tab-timeline"]').click();
+  const tl = hist.querySelector('.tests-historical-open [data-pane="timeline"]');
+  assert.equal(tl.hidden, false, 'Timeline tab opens on historical row');
+  assert.ok(tl.querySelector('[data-kind="runs"]'), 'historical Timeline shows past runs');
+  assert.ok(tl.querySelector('[data-kind="edits"]'), 'historical Timeline shows past test edits');
+  // Judge tab shows the past verdict and Copy, without Optimize with this verdict.
+  hist.querySelector('.tests-historical-open [data-act="tab-judge"]').click();
+  const jp = hist.querySelector('.tests-historical-open [data-pane="judge"]');
+  assert.match(jp.textContent, /Verdict:.*speed up/, 'historical Judge tab shows past verdict');
+  assert.ok(jp.querySelector('[data-act="copy"]'), 'historical Judge tab keeps read-only Copy');
+  assert.equal(jp.querySelector('[data-act="optimize-verdict"]'), null, 'historical Judge tab omits Optimize with this verdict');
+  // Recent actions keeps the Optimize filing for the deleted file and renders its name as plain text, not an Explorer goto button.
+  const rec = tp(w).querySelector('.tests-results');
+  const gotoFiles = Array.from(rec.querySelectorAll('[data-act="goto"]'), (b) => b.textContent);
+  assert.equal(gotoFiles.includes(MERGE), true, 'active file in Recent actions keeps goto button');
+  assert.equal(gotoFiles.includes(DELETED), false, 'deleted historical file in Recent actions has no Explorer goto button');
+  assert.ok(rec.querySelector(`[data-item="optimize|402|${DELETED}"]`), 'Recent actions keeps Optimize filing of deleted historical file');
+});
+
+// Bug it catches: if a selected file becomes tracked false on a live refresh while the Bulk Optimize modal is open,
+// clicking File N issues still filed an Optimize issue for that deleted file.
+test('Bulk Optimize: File N issues drops a file that became untracked after the preview opened', async () => {
+  const { d } = splitSnap();
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  const posted = [];
+  w.replies = { control: (body) => { posted.push(body); return reply('ok'); } };
+  rowOf(w, MERGE).querySelector('[data-act="select"]').click();
+  rowOf(w, TA.X).querySelector('[data-act="select"]').click();
+  tp(w).querySelector('[data-act="bulk-optimize"]').click();
+  // Live refresh marks X as deleted outside Optimize (tracked false) while MERGE remains active.
+  d.panels.tests.data.tests.files.find((f) => f.file === TA.X).tracked = false;
+  next(w, d); await settle();
+  const modal = w.document.querySelector('.tests-optimize-modal');
+  assert.ok(modal && !modal.hidden, 'Bulk Optimize modal stays open while MERGE is still selected');
+  modal.querySelector('[data-act="bulk-file"]').click();
+  await settle();
+  assert.equal(posted.length, 0, 'nothing is filed when a previewed file became untracked');
+  assert.match(modal.textContent, /no longer an active tracked test file.*x\.test\.mjs/, 'modal explains which untracked file was removed');
+  assert.equal(modal.querySelector(`[data-file="${TA.X}"]`), null, 'untracked file is removed from the preview');
+});
