@@ -20,12 +20,15 @@ test('Test settings: a setting\'s answer is said in Test settings after a click 
   type(sp(w).querySelector('[data-act="guard-perDay-field"]'), '4');
   sp(w).querySelector('[data-act="guard-perDay-save"]').click();
   assert.equal(setSaid(w), 'Sending…');
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
   tp(w).querySelector('[data-filter="slower"]').click();
   const before = said(w);
   answer(reply('saved'));
   await settle(); await settle(); await settle();
   assert.match(setSaid(w), /^Saved: /, 'Test settings does not say the setting was saved');
   assert.equal(said(w), before, 'the Tests panel\'s note took the answer of a setting saved in Test settings');
+  w.document.querySelector('#subribbon [data-sub="settings"]').click();
+  assert.match(setSaid(w), /^Saved: /, 'Test settings lost the saved answer when reopened');
 });
 
 // Bug it catches: the issue chip took the project's issue address only from a run's card issue, so a file whose runs
