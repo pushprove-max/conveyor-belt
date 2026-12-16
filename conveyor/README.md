@@ -2978,8 +2978,8 @@ commit. The file keeps its last 50 lines, and the snapshot's `fullTest.runs` hol
 A red run's failed cases each run again alone one time on the same commit, at once, with no wait for the machine's
 load and no run of the failed cases together (the command is told, in its
 `CONVEYOR_TEST_RERUN` list, that every other file passed and which case of the file to run: a command that ignores the
-list runs its whole selection. `.conveyor/test-full.sh` runs only the named case of an engine case file or a node test
-file; it runs a Python or other shell test file whole, and the whole suite when the red run timed out) and judged as the
+list runs its whole selection. `.conveyor/test-full.sh` runs only the named case of an engine case file, a node test
+file or a Python test file; it runs another shell test file whole, and the whole suite when the red run timed out) and judged as the
 nightly whole test judges them (below). Each rerun starts from the files of the commit:
 tracked files that the suite or an earlier run changed go back to the commit (for example, a quarantine list where the
 runner added a row for a file that ran past its budget: the rows of the commit stay), and the untracked files that

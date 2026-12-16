@@ -33,6 +33,18 @@ share_casetime() {
   awk -F'\t' -v n="${1##*/}" 'NF == 3 && $1 == n && $2 ~ /^[0-9]+\.[0-9]$/ && $3 ~ /^[0-9]+\.[0-9]$/ { print $2 "\t" $3; exit }' "$2" 2>/dev/null
 }
 
+# share_pyunit <file>: whether <file> is a Python unit module under conveyor/pylib/tests/ or
+# conveyor/pylib/foreman/tests/, run by both runners via `python3 -S -m unittest` from conveyor/.
+share_pyunit() { [[ $1 =~ ^conveyor/pylib/(tests|foreman/tests)/([A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py$ ]]; }
+
+# share_pyunit_cmd <file> [<unittest-arg>...]: sets SHARE_PYUNIT_CMD to the unittest command for <file>, run from
+# conveyor/ with PYTHONPATH=$PWD (matching conveyor/unit/unit.sh).
+share_pyunit_cmd() {
+  local m=${1#conveyor/}; shift; m=${m%.py}
+  # shellcheck disable=SC2034 # read by .conveyor/test-file.sh and .conveyor/test-full.sh
+  SHARE_PYUNIT_CMD=(bash -c 'cd conveyor && PYTHONPATH=$PWD exec python3 -S -m unittest "$@"' _ "$@" "${m//\//.}")
+}
+
 # share_init <folder>: SHARE (the share in MB), LIMKB (in KB), SHARE_WAIT (the host file's testTmpWaitSec, 300 when
 # unset: share_take), SPACE (the mount point of the space <folder> is in) and SHARE_DIR (below); when the host file's
 # testTmpMB is not a whole number of MB from 1, or its testTmpWaitSec not a whole number of seconds, it prints why and

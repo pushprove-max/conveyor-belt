@@ -218,8 +218,9 @@ conventions: `__tests__/`, `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.py`, `*_
 
 Some parts of Conveyor use a smaller list of test files: the Tests page, the flaky-test record, the search for the file
 that holds a failed case, and the record of the test files that a card changed. They use the files named `*.test.*`
-and the files that your `tests.patterns` match. When you do not set `tests.patterns`, they use only the files named
-`*.test.*`, not the default above.
+and the files that your `tests.patterns` match. When you do not set `tests.patterns`, they use only `*.test.*` files
+and Python `test_*.py` files. That list leaves out test runners and `test_*.py` files under fixture, helper, mock,
+stub, support, or testdata folders.
 
 The record of the test files that a card changed counts the test cases that the card deleted. The hollow-case check
 uses the same forms to find the cases. Conveyor reads these forms of case:

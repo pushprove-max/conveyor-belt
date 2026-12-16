@@ -433,10 +433,12 @@ patterntest() { haspatterns && [ "$(printf '%s\n' "$1" | testpaths 2> /dev/null)
 # <checkout> (main's, $MAIN, by default; with <commit>, those of that commit) named *.test.*, and those the pack's own
 # tests.patterns match (testpaths()) when it sets them (haspatterns(); #1048: a project's test-*.mjs files were not
 # found). With none set, not the schema's default patterns, whose tests/ and test/ take in fixtures and helpers: the
-# *.test.* files alone. Each path once, sorted, one a line; with -z, each ended by a NUL. Fails when <checkout> is no
-# git checkout or <commit> is not in it, with Git's error on stderr (the Done-when block reason shows it, dwchecked()).
+# *.test.* files and Python test_*.py modules outside fixture/helper folders and runner files (matching
+# pylib/snapshot/testfiles.py testtracked()). Each path once, sorted, one a line; with -z, each ended by a NUL. Fails
+# when <checkout> is no git checkout or <commit> is not in it, with Git's error on stderr (the Done-when block reason
+# shows it, dwchecked()).
 testtracked() { # [-z] [<checkout> [<commit>]]
-  local nul='' d ls=(ls-files -z) fs=() f l='' out=()
+  local nul='' d ls=(ls-files -z) fs=() f l='' out=() r
   [ "${1:-}" != -z ] || { nul=1; shift; }
   d=${1:-$MAIN}
   [ -z "${2:-}" ] || ls=(ls-tree -r -z --name-only "$2")
@@ -448,9 +450,18 @@ testtracked() { # [-z] [<checkout> [<commit>]]
       printf '%s\0' "${fs[@]}" | testpaths -z 2> /dev/null; } | LC_ALL=C sort -zu | if [ -n "$nul" ]; then cat; else tr '\0' '\n'; fi
     return 0
   fi
-  # The *.test.* files alone, by the shell (the snapshot reads this list twice): git lists the paths sorted as
-  # `LC_ALL=C sort` sorts them, a path of the index once a stage, so each path is kept once and in that order.
-  for f in "${fs[@]}"; do [[ $f == *.test.* && $f != "$l" ]] && out+=("$f") && l=$f; done
+  local -A rn=()
+  [ -z "${SUITERUNNERS:-}" ] || while IFS= read -r r; do [ -z "$r" ] || rn[$r]=1; done <<<"$SUITERUNNERS"
+  # *.test.* files and Python test_*.py modules (outside fixture/helper folders and runner files), by the shell: git
+  # lists the paths sorted as `LC_ALL=C sort` sorts them, a path of the index once a stage, so each path is kept once
+  # and in that order.
+  for f in "${fs[@]}"; do
+    [ "$f" != "$l" ] || continue
+    if [[ $f == *.test.* ]] || { [[ $f == *.py && $f =~ (^|/)test_[A-Za-z0-9_]+\.py$ ]] && [ -z "${rn[$f]:-}" ] \
+        && ! [[ ${f,,} =~ (^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?|stubs?)/ ]]; }; then
+      out+=("$f"); l=$f
+    fi
+  done
   [ ${#out[@]} = 0 ] || if [ -n "$nul" ]; then printf '%s\0' "${out[@]}"; else printf '%s\n' "${out[@]}"; fi
 }
 # The JavaScript files <file>... load, each ended by a NUL: each <file>, with the local modules it imports (also by a

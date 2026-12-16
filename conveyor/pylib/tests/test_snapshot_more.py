@@ -162,6 +162,59 @@ class Owners(unittest.TestCase):
                       "--slurpfile", "refs", os.path.join(d, "refs"))
         self.assertEqual(enc([testfiles.caseowners(defs, refs, s) for s in names]), want)
 
+    def test_testtracked_includes_python_unit_modules(self):
+        # Bug caught (#3559): without explicit tests.patterns, Python and shell testtracked() only matched `.test.`
+        # paths or disagreed, leaving tracked Python unit modules untracked or disagreeing with doctor's Release-Tier
+        # count, while fixture/helper folders and runners must stay excluded.
+        factsmod, testsmod = importlib.import_module("pylib.snapshot.facts"), importlib.import_module("pylib.snapshot.tests")
+        with tempfile.TemporaryDirectory() as d:
+            main, st = os.path.join(d, "main"), os.path.join(d, "st")
+            os.makedirs(st)
+            pack = json.loads(json.dumps(snapfix.PACK))
+            pack["test"]["wholeCommands"], pack["test"]["cardSpine"] = ["tests/test_runner.py"], ["t/a.test.sh"]
+            snapfix.write(os.path.join(main, ".conveyor", "project.json"), json.dumps(pack))
+            for rel, body in (
+                ("t/a.test.sh", "t_a() { :; }\n"), ("conveyor/pylib/tests/snapfix.py", "X = 1\n"),
+                ("conveyor/pylib/tests/test_.py", "X = 1\n"), ("tests/test_runner.py", "pass\n"),
+                ("tests/fixtures/test_sample.py", "pass\n"), ("helpers/test_util.py", "pass\n"), ("Mocks/test_api.py", "pass\n"),
+                ("conveyor/pylib/tests/test_codexstream.py", "import unittest\nclass C(unittest.TestCase):\n    def test_a(self): pass\n"),
+                ("conveyor/pylib/tests/test_snapshot_helpers.py", "import unittest\nclass H(unittest.TestCase):\n    def test_h(self): pass\n"),
+                ("conveyor/pylib/tests/foreman/test_archive.py", "import unittest\nclass F(unittest.TestCase):\n    def test_b(self): pass\n"),
+                ("conveyor/pylib/foreman/tests/test_fm.py", "import unittest\nclass M(unittest.TestCase):\n    def test_c(self): pass\n"),
+            ):
+                snapfix.write(os.path.join(main, rel), body)
+            snapfix.gitdo(main, "init", "-q")
+            snapfix.gitdo(main, "add", "-A")
+            snapfix.gitdo(main, "commit", "-qm", "init")
+            snapfix.write(os.path.join(st, "suiteruns.jsonl"), json.dumps({
+                "time": "2026-11-09T00:00:00Z", "wall": 10, "how": "full",
+                "files": {"conveyor/pylib/tests/test_codexstream.py": {"result": "ok", "sec": 0.2, "cpu": 0.1}},
+            }) + "\n")
+            sh = {"fd": 14, "tam": 3, "tdx": 2, "tdl": 60}
+            f = factsmod.Facts(st, factsmod.parse(snapfix.snapargs(main, d, sh)))
+            want = ["conveyor/pylib/foreman/tests/test_fm.py", "conveyor/pylib/tests/foreman/test_archive.py",
+                    "conveyor/pylib/tests/test_codexstream.py", "conveyor/pylib/tests/test_snapshot_helpers.py", "t/a.test.sh"]
+            self.assertEqual(testfiles.testtracked(f), want)
+            part = testsmod.testspart(f, [], {}, "2026-11-03", {}, {})
+            rows = {r["file"]: r for r in part["files"]}
+            for p in want:
+                self.assertTrue(rows[p]["tracked"], f"{p} should be tracked")
+            for p in ("conveyor/pylib/tests/snapfix.py", "tests/test_runner.py", "tests/fixtures/test_sample.py",
+                      "helpers/test_util.py", "Mocks/test_api.py"):
+                self.assertNotIn(p, rows)
+            env = {**os.environ, "CONVEYOR_MAIN": main, "CONVEYOR_CARDS": os.path.join(d, "cards"), "XDG_CONFIG_HOME": os.path.join(d, "cfg")}
+            shcmd = '. "$1/conveyor.sh" state-dir >/dev/null && for l in records prompts issues suiterecord testfiles spine; do . "$1/lib/$l.sh"; done && testtracked && echo --- && releasedoctor \'["t/a.test.sh"]\''
+            out = subprocess.run(["bash", "-c", shcmd, "_", CONVEYOR], env=env, capture_output=True, text=True, check=True).stdout
+            tracked_sh, doc_sh = out.split("---\n", 1)
+            self.assertEqual(tracked_sh.splitlines(), want)
+            self.assertIn(f"Release Tier: {part['releaseTier']['files']} files,", doc_sh)
+            # Explicit tests.patterns still controls matching in both Python and shell when configured.
+            snapfix.write(os.path.join(main, ".conveyor", "project.json"), json.dumps({**pack, "tests": {"patterns": ["*.test.sh"]}}))
+            f2 = factsmod.Facts(st, factsmod.parse(snapfix.snapargs(main, d, sh)))
+            self.assertEqual(testfiles.testtracked(f2), ["t/a.test.sh"])
+            out2 = subprocess.run(["bash", "-c", shcmd, "_", CONVEYOR], env=env, capture_output=True, text=True, check=True).stdout
+            self.assertEqual(out2.split("---\n", 1)[0].splitlines(), ["t/a.test.sh"])
+
 
 class Dollars(unittest.TestCase):
     def test_step_dollars(self):
