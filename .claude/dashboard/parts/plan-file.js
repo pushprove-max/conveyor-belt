@@ -845,15 +845,14 @@
   }
   function setCopyState(api, st, rev, status) {
     const entry = { rev, status, until: Date.now() + COPY_MS };
-    const onDoc = () => api.dr.screen === 'work' && api.dr.open === api.plan.id && api.dr.sections[api.plan.id] === 'document';
     st.copy = entry;
     if (st.copyTimer) window.clearTimeout(st.copyTimer);
     st.copyTimer = window.setTimeout(() => {
       if (st.copy !== entry) return;
       st.copyTimer = null;
-      if (onDoc()) api.paint();
+      api.paint();
     }, COPY_MS);
-    if (onDoc()) api.paint();
+    api.paint();
   }
   function copyMarkdown(api, st, rev, text) {
     const clip = window.navigator?.clipboard;

@@ -867,6 +867,46 @@ test('Copy Markdown and Download .md work in read-only mode across redraws and r
   assert.equal(w.document.querySelector('a[download]'), null, 'temporary download anchor is removed');
 });
 
+// Bug it catches (review F1 of #3611): setCopyState gated api.paint() on sections[id] === 'document', so clicking
+// Copy Markdown on step 4 (Preflight & File, stage 'file') never redrew to show '✓ Copied', 'Copy failed', or
+// 'Copy unavailable' or reset after 2 seconds.
+test('Copy Markdown repaints confirmation, error, and unavailable labels on step 4 (Preflight & File)', async () => {
+  const plan = { ...PLAN, batchFresh: true };
+  const w = v2({ query: '?tab=plan' });
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [plan] });
+  w.draftReply = () => ({ rev: plan.planRev, markdown: '# Saved\n',
+    issues: batch(WORDS).map(({ title, body }) => ({ title, body })), mockup: 'v1' });
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-file-step').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-file-step').getAttribute('aria-current'), 'step');
+  assert.equal($(w, '#plan-md-copy').disabled, false);
+
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: async (s) => copied.push(s) } });
+  $(w, '#plan-md-copy').click();
+  await settle();
+  assert.deepEqual(copied, ['# Saved\n']);
+  assert.equal($(w, '#plan-md-copy').textContent, '✓ Copied');
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } });
+  $(w, '#plan-md-copy').click();
+  await settle();
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy failed');
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+  $(w, '#plan-md-copy').click();
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy unavailable');
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+});
+
 // Bug it catches (#3599): clicking Run preflight gave no inline "Running preflight…" feedback on #plan-preflight
 // (or #plan-preflight-preview) while the request was in flight, and an off-screen preflight error was not scrolled into view.
 test('#plan-preflight shows Running preflight… inline while running and scrolls off-screen preflight errors into view', async () => {
