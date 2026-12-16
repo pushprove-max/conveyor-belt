@@ -448,6 +448,26 @@ class Check(Folder):
         self.assertEqual(self.call("check", "-", data=(good + "\n").encode()), (0, "", ""), "state.py check - of one good line")
         self.assertEqual(os.listdir(self.folder), [], "state.py check - made a file in the state folder")
 
+    def test_requires_booleans_for_resume_flags(self):
+        """Bug: generated() checks null, false, and a dict across schema fields, not True or scalar lookalikes.
+        resumedFix, resumeLost, and resumedEmpty must accept True and reject "yes" and 1 as bad (not unknown) across
+        state.py check -, schema.refused(), and schema.load()."""
+        for step, field in (("fix", "resumedFix"), ("fix", "resumeLost"), ("build", "resumedEmpty")):
+            good = line(step, **{field: True})
+            self.assertEqual(self.call("check", "-", data=(json.dumps(good) + "\n").encode()), (0, "", ""), f"check - {field}=True")
+            self.assertIs(getattr(schema.load(good), field), True, f"schema.load {field}=True")
+            self.assertIsNone(schema.refused(good), f"schema.refused {field}=True")
+            for bad_val in ("yes", 1):
+                bad = line(step, **{field: bad_val})
+                self.assertEqual(self.call("check", "-", data=(json.dumps(bad) + "\n").encode()),
+                                 (0, f"1\t{field}\tbad\n", ""), f"check - {field}={bad_val!r}")
+                msg = schema.refused(bad)
+                self.assertIsNotNone(msg, f"schema.refused {field}={bad_val!r}")
+                self.assertIn(field, msg, f"schema.refused {field}={bad_val!r}")
+                with self.assertRaises(schema.SchemaError, msg=f"schema.load {field}={bad_val!r}") as err:
+                    schema.load(bad)
+                self.assertEqual(err.exception.field, field, f"schema.load {field}={bad_val!r}")
+
 
 class Declined(Folder):
     def test_answers_a_cards_declines_alone_on_issue_0_and_refuses_a_bad_ask(self):
