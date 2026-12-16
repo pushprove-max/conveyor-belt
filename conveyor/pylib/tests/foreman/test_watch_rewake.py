@@ -106,5 +106,29 @@ class StuckHealthUnread(Watcher):
                       rows[0], "a case read from the snapshot named as running now")
 
 
+class NewHeldAcrossGroupChange(Watcher):
+    # Bug it catches (self-heals h502c384bf724): when project B left the Foreman's group without changing first
+    # project A, Poll.run() overwrote conveyor-reported.txt from A's rows alone and dropped B/newheld:7, so when B
+    # rejoined the group the same held issue woke a second time.
+    def test_newheld_key_survives_leaving_and_rejoining_group(self):
+        self.addCleanup(setattr, R, "RECS", R.RECS)
+        wakes = []
+        rows_by_repo = {"alpha": [], "beta": ["beta\tnewheld:7\tnew, not released\t#7\t#7 (title) by someone"]}
+        with mock.patch.object(R.Record, "rows", lambda r: list(rows_by_repo[r.repo])), \
+                mock.patch.object(common, "pending_put", lambda text: wakes.append(text) or True), \
+                mock.patch.object(W, "ended", return_value=False):
+            R.RECS = [("alpha", self.t), ("beta", self.t)]
+            self.assertEqual(W.Poll(NOW).run(), 0)
+            self.assertEqual(len(wakes), 1, "first wake for beta's new held issue")
+            # B leaves the group; A polls alone.
+            R.RECS = [("alpha", self.t)]
+            self.assertEqual(W.Poll(NOW + 60).run(), 1)
+            self.assertIn("beta/newheld:7", common_wake.lines_of(R.SEEN), "beta's newheld key was dropped from SEEN")
+            # B rejoins the group; the same held issue must not wake again.
+            R.RECS = [("alpha", self.t), ("beta", self.t)]
+            self.assertEqual(W.Poll(NOW + 120).run(), 1)
+            self.assertEqual(len(wakes), 1, "beta's held issue woke again after rejoining the group")
+
+
 if __name__ == "__main__":
     unittest.main()

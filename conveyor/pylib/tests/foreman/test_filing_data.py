@@ -172,6 +172,18 @@ class CheckIssue(unittest.TestCase):
                 self.assertEqual(check_issue.main([m + "/gone.md"]), 1, err.getvalue())
             self.assertIn("names `lib/no-writer.sh`, which is not a file of the main checkout", err.getvalue())
 
+    def test_two_mockup_lines_refusal_names_both_lines(self):
+        # Bug caught (self-heals h55aaa5093d58): a body with two `Mockup lines:` lines (both a `none` bullet and a
+        # ranged bullet) returned TWO_LINES without naming either offending line.
+        from pylib.foreman import filing_data
+        body = ('## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\n'
+                'Mockup lines: M3-5\nMockup lines: M7-9\n## Controls\n- "Plan": no action\n'
+                '## Data\n- none: this part draws no data\n## Done when\n- The panel shows the plan.\n')
+        why = filing_data.issue_no_data(body, None)
+        self.assertIsNotNone(why)
+        self.assertIn("Mockup lines: M3-5", why)
+        self.assertIn("Mockup lines: M7-9", why)
+
 
 if __name__ == "__main__":
     unittest.main()

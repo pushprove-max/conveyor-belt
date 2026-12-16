@@ -61,6 +61,13 @@ class OtherReason(unittest.TestCase):
         self.assertEqual(stop.undone_hit("The hook checks ['Yes, but want me to file it','x']. I haven't filed the issue."),
                          "haven't filed")
 
+    def test_an_offer_with_a_comma_in_the_last_list_item_ending_in_punctuation_is_quoted_text(self):
+        # Bug caught (review E1): removing _LE left a compact list whose last item holds ", " and ends in a
+        # non-letter/digit (such as ")") unstripped, so the stop refused a reply that only names it.
+        self.assertEqual(stop.undone_hit("The hook checks ['x','Yes, but want me to file it (later)']."), "")
+        self.assertEqual(stop.undone_hit("The hook checks ['x','Yes, but want me to file it (later)']. I haven't filed it."),
+                         "haven't filed")
+
     def test_a_reason_for_another_particle_or_a_thing_after_a_participle_does_not_excuse_the_task(self):
         # Bug caught, each: a particle after the object ("the report in") was read as a word of the work, so approval to
         # send the report out excused not sending it in; a participle with no article after it ("mentioning notices")

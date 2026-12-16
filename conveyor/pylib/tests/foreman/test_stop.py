@@ -62,11 +62,22 @@ class Undone(unittest.TestCase):
                 self.assertEqual(stop.undone_hit(r), "")
 
     def test_a_single_quote_with_a_comma_and_no_sentence_end_is_quoted_text(self):
-        # Bug caught (self-heals list): a single quote with ", " inside that closes with no sentence end before its mark
-        # stayed in, so the stop refused a reply that only names the phrase. One whose mark may be a possessive's
-        # (after "s") still stays in: it may close nothing, and the offer after it is the reply's own.
-        self.assertEqual(stop.undone_hit("The hook matches 'Yes, but want me to file it' in this reply."), "")
-        self.assertNotEqual(stop.undone_hit("I read 'the docs, want me to update the owners' notes?"), "")
+        # Bug caught (self-heals he8aed0539248, h93a2dc5cc149): a single quote with ", " inside that closes with no
+        # sentence end before its mark stayed in, including when its last word ends in s, x or z (standalone or last in
+        # a compact list), so the stop refused a reply that only names the phrase. One whose mark may be a possessive's
+        # before a noun ("owners' notes?", "owners' in-progress notes?") still stays in.
+        for r in ("The hook matches 'Yes, but want me to file it' in this reply.",
+                  "The hook matches 'Yes, but want me to file the changes' in this reply.",
+                  "The hook matches 'Yes, but want me to file the box' in this reply.",
+                  "The hook matches 'Yes, but want me to file the quiz'.",
+                  "The hook matches 'Yes, but want me to file the changes'",
+                  "The hook checks ['x','Yes, but want me to file the changes']."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "")
+        for r in ("I read 'the docs, want me to update the owners' notes?",
+                  "I read 'the docs, want me to update the owners' in-progress notes?"):
+            with self.subTest(reply=r):
+                self.assertNotEqual(stop.undone_hit(r), "")
 
     def test_a_reason_for_another_card_or_after_a_quote_is_still_refused(self):
         # Bug caught: a fix above that let any reason in the sentence, any "which" or any "since", or any "when" with a
@@ -589,6 +600,19 @@ class ReleasedHeld(unittest.TestCase):
         got = status()
         self.assertEqual([x for x in got if "released but held" in x], [], got)
         self.assertTrue(got[0].startswith(f"acme held cards: {PART} "), got)
+
+    def test_foreman_status_names_the_part_when_no_snapshot_reads(self):
+        # Bug it catches (self-heals hd5fb4f1ef15c): status_one() returned on "no snapshot" before relheld.lines(), so
+        # `foreman status` omitted the released-but-held line even though relheld reads state files without a snapshot.
+        watch_record = importlib.import_module("pylib.foreman.watch_record")
+        errf = self.t + "/status.err"
+        open(errf, "w", encoding="utf-8").close()
+        with mock.patch.object(watch_record, "ask", return_value=(124, "")), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as o:
+            watch_conveyor.status_one("acme", "/m", errf)
+        lines = o.getvalue().splitlines()
+        self.assertTrue(any(x.startswith("acme: no snapshot (") for x in lines), lines)
+        self.assertIn(f"acme released but held: {PART}", lines)
 
     def test_a_release_before_the_hold_or_none_is_not_released_held(self):
         # Bug it catches: a part filed held after its issue's release (held for another cause), or an issue never

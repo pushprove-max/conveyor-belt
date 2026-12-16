@@ -72,8 +72,8 @@ BAD_TRIGGER = ('Not run: the `## Data` bullet "<bullet>" has a `read again:` tha
                + ': write one of them. Then file it again.')
 BAD_LINES = ('Not run: the line "<line>" is not a comma-separated list of `M<a>-<b>` or `M<a>`, each line 1 or later '
              'and the first line first: write it so. Then file it again.')
-TWO_LINES = ('Not run: the issue has more than one `Mockup lines:` line: keep one, with each range of the mockup it '
-             'builds. Then file it again.')
+TWO_LINES = ('Not run: the issue has more than one `Mockup lines:` line (<lines>): keep one, with each range of the '
+             'mockup it builds. Then file it again.')
 OUTSIDE = ('Not run: the `## Data` bullet "<bullet>" names mockup lines that are not inside one range of the issue\'s '
            '`Mockup lines:` line: name the lines of the mockup that show the data. Then file it again.')
 NO_LABEL = ('Not run: the `## Data` bullet "<bullet>" names the click of "<label>", which is not a label of the '
@@ -225,8 +225,8 @@ def _ranges(text):
     line, or of one that is not a comma-separated list of M<a> or M<a>-<b> (`-` or `–`), a from 1 and b not below a:
     the forms mockupranges() (lib/issueform.sh) reads, so planissues --mockup reads the same ranges."""
     got = [ln for ln in text.split("\n") if ln.startswith("Mockup lines:")]
-    if len(got) != 1:
-        return None, TWO_LINES
+    if len(got) > 1:
+        return None, _why(TWO_LINES, lines=", ".join(f'"{ln.rstrip()}"' for ln in got))
     out = []
     for r in got[0][len("Mockup lines:"):].split(","):
         m = _LINES.fullmatch(r)

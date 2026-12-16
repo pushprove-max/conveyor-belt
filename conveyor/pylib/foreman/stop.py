@@ -294,8 +294,9 @@ def wake_hit(rest):
 # (";", ":", ",") before a space. But a single quote whose closing mark comes right after a sentence end can hold
 # clause ends ('Yes, but want me to file it?'), as no possessive ends in one; so can one whose mark comes right after
 # a letter or digit other than "s", "x" or "z" ('Yes, but want me to file it'), the letters a possessive's mark follows,
-# and any item of a list joined by "," (',' or ']', neither of which ends a possessive: ['Yes, changes','x'],
-# ['x','Yes, the changes']). Each straight-quote removal runs again until none is left, as a match takes the
+# one after "s", "x" or "z" when what follows cannot be a possessed noun phrase (punctuation, line end, or a closed-class
+# word: 'Yes, but want me to file the changes' in this reply., ['x','Yes, the changes']), and any item of a list joined
+# by "," (',' or ']', neither of which ends a possessive: ['Yes, changes','x'], ['x','Yes, file it (later)']). Each straight-quote removal runs again until none is left, as a match takes the
 # space after it that the next quote opens after ('not yet' 'I haven't filed it'). A closing backtick, "*" or "_" ends
 # a sentence too, so "I logged **`No action.`** I haven't filed it." is two.
 LQ, RQ, LS, RS, AP = "\u201c", "\u201d", "\u2018", "\u2019", "\x01"
@@ -306,17 +307,47 @@ _QUOTES = (
     (re.compile(r"`[^`]*([.!?])`"), r"\1"), (re.compile(r"`[^`]*`"), ""),
     (re.compile(f"{LQ}[^{LQ}{RQ}]*([.!?]){RQ}"), r"\1"), (re.compile(f"{LQ}[^{LQ}{RQ}]*{RQ}"), ""),
     (re.compile(f"{LS}{_SQ}*([.!?]){RS}"), r"\1"), (re.compile(f"{LS}{_SQ}*{RS}"), ""))
+# The deferred work named as plain words ("#7" or a comma ends it). ADD's words (conjunctions, the prepositions that
+# add a thing, subject pronouns) join a second thing or start a second clause, so a work with one is not one thing.
+# DESCRIBE's words (the other prepositions) and REL's (a relative "that", "which", ...) start words that describe the
+# head before them ("the notice for QA", "the report that mentions the notice"); both are closed sets. These sets are
+# also reused by _NONPOSS below to tell a closing single quote after s/x/z from a plural possessive ("owners' notes").
+OBJ = r"(?: [a-z][\w'-]*)+"
+ARTICLE = {"the", "a", "an"}
+DET = {"this", "that", "these", "those"}  # a determiner where a noun starts, else ("that" after a noun) REL
+REL = {"that", "which", "who", "whom", "whose", "where"}
+# Two words that add a thing only together: "the latest addition" or "an aside" adds nothing.
+JOINED = {("in", "addition"), ("apart", "from"), ("aside", "from")}
+ADD = {"and", "or", "nor", "plus", "but", "yet", "so", "then", "also", "too", "as", "than", "either", "neither", "both",
+       "versus", "vs", "along", "alongside", "beside", "besides", "including", "with", "together", "i", "we", "you",
+       "he", "she", "they", *(" ".join(p) for p in JOINED)}  # the two-word ones are JOINED by _words
+DESCRIBE = {"via", "per", "about", "above", "across", "after", "against", "amid", "among", "around", "at", "before",
+            "behind", "below", "beneath", "between", "beyond", "by", "despite", "during", "except", "excluding", "for",
+            "from", "in", "inside", "into", "like", "near", "of", "off", "on", "onto", "out", "outside", "over", "past",
+            "since", "through", "throughout", "till", "to", "toward", "towards", "under", "underneath", "unlike",
+            "until", "up", "upon", "within", "without"}
+# A particle right after the verb ("sent out the notice") belongs to the verb, not to the work.
+PARTICLE = {"out", "off", "up", "over", "back", "on", "in", "away", "down", "through"}
+AUX = {"is", "are", "was", "were", "be", "been", "has", "have", "had", "still"}  # "The follow-up is not filed yet"
 # _SC: a single quote's text of one clause; _ST: one that can hold clause ends, and a sentence end only at its end
 # (added after it); _DL and _SL: the quotes before the last of a list joined by "," (["a","b"]). Such a single quote can
 # hold clause ends with or without a sentence end after them (['Yes, but want me to file it','x']), as the "','" that
 # closes it ends no possessive. _SE: the last quote's text with no sentence end: one clause, or one that can hold clause
 # ends when its closing mark comes right after a letter or digit other than "s", "x" or "z" ('Yes, but want me to file
-# it'), as a possessive's mark (the maintainers' notes, the boss' file) comes after one of those three. _LE: the last
-# quote of such a list, whose "']" closes it after any letter (['x','Yes, but want me to file the changes']).
+# it'), or right after any letter or digit (including "s", "x" or "z") when what follows cannot be a possessed noun
+# phrase (_NONPOSS: punctuation, line end, or whitespace before a non-letter or closed-class word). A possessive before
+# a noun ("owners' notes?", "owners' in-progress notes?") still stays in. _LE: the last quote of a list joined by ",",
+# whose "']" closes it after any character (['x','Yes, but want me to file it (later)']).
+_NONPOSS_W = sorted(
+    {w for w in (ARTICLE | DET | REL | AUX | ADD | (DESCRIBE - {"past", "inside", "outside"})) if " " not in w}
+    | {"do", "does", "did", "will", "would", "can", "could", "may", "might", "shall", "should", "must",
+       "if", "when", "whenever", "while", "because", "not", "never", "always", "only", "just", "here", "there", "now", "it"},
+    key=lambda w: (-len(w), w))
+_NONPOSS = r"(?:[\]),.;:!?*_]|$|\s+(?:[^A-Za-z]|(?i:" + "|".join(_NONPOSS_W) + r")(?![A-Za-z0-9_-])))"
 _SC = r"(?:[^'.!?;:,]|[.!?;:,][^'\s])*[;:,]?"
 _ST = r"(?:[^'.!?]|[.!?][^'\s])*"
 _DL, _SL = r'(?:[^"]*",")*', "(?:" + _ST + "[.!?]?',')*"
-_SE = "(?:" + _ST + r"(?<=[^\W_sSxXzZ])|" + _SC + ")"
+_SE = "(?:" + _ST + r"(?:(?<=[^\W_sSxXzZ])|(?<=[^\W_])(?='" + _NONPOSS + "))|" + _SC + ")"
 _LE = "(?:" + _ST + "[.!?]?',')+" + _ST + r"'(?=\])"
 _STRAIGHT = (
     (re.compile(r'^((?:[^"]*[\s(\[])?[*_]*)"' + _DL + r'[^"]*([.!?])"' + _CQ),
@@ -370,27 +401,6 @@ OWNERWAIT = r"(?:needs|waits (?:on|for)) (?:your|the owner'?s)\b"
 REASON = re.compile(r"\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to"
                     r"|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? " + OWNERWAIT +
                     r"|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b", re.IGNORECASE)
-# The deferred work named as plain words ("#7" or a comma ends it). ADD's words (conjunctions, the prepositions that
-# add a thing, subject pronouns) join a second thing or start a second clause, so a work with one is not one thing.
-# DESCRIBE's words (the other prepositions) and REL's (a relative "that", "which", ...) start words that describe the
-# head before them ("the notice for QA", "the report that mentions the notice"); both are closed sets.
-OBJ = r"(?: [a-z][\w'-]*)+"
-ARTICLE = {"the", "a", "an"}
-DET = {"this", "that", "these", "those"}  # a determiner where a noun starts, else ("that" after a noun) REL
-REL = {"that", "which", "who", "whom", "whose", "where"}
-# Two words that add a thing only together: "the latest addition" or "an aside" adds nothing.
-JOINED = {("in", "addition"), ("apart", "from"), ("aside", "from")}
-ADD = {"and", "or", "nor", "plus", "but", "yet", "so", "then", "also", "too", "as", "than", "either", "neither", "both",
-       "versus", "vs", "along", "alongside", "beside", "besides", "including", "with", "together", "i", "we", "you",
-       "he", "she", "they", *(" ".join(p) for p in JOINED)}  # the two-word ones are JOINED by _words
-DESCRIBE = {"via", "per", "about", "above", "across", "after", "against", "amid", "among", "around", "at", "before",
-            "behind", "below", "beneath", "between", "beyond", "by", "despite", "during", "except", "excluding", "for",
-            "from", "in", "inside", "into", "like", "near", "of", "off", "on", "onto", "out", "outside", "over", "past",
-            "since", "through", "throughout", "till", "to", "toward", "towards", "under", "underneath", "unlike",
-            "until", "up", "upon", "within", "without"}
-# A particle right after the verb ("sent out the notice") belongs to the verb, not to the work.
-PARTICLE = {"out", "off", "up", "over", "back", "on", "in", "away", "down", "through"}
-AUX = {"is", "are", "was", "were", "be", "been", "has", "have", "had", "still"}  # "The follow-up is not filed yet"
 VERB = {"filed": "file", "filing": "file", "sent": "send", "sending": "send", "fixed": "fix", "fixing": "fix",
         "checking": "check", "retrying": "retry", "opening": "open", "running": "run", "holding": "hold",
         "releasing": "release", **{v: v for v in ("file", "send", "fix", "check", "retry", "open", "run", "hold",

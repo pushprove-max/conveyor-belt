@@ -16,7 +16,10 @@ an entry `control force` lets past it (forced), which reads
 the card records, the open issues and their `Depends on:` lines as the pick does; no copy of that reading is made here.
 A snapshot that is not built keeps no part out, and the part is named: the Foreman's step on it is safe, while a wait
 taken on trust can hide a release for hours."""
+from __future__ import annotations
+
 import shlex
+from contextvars import ContextVar
 
 from ..cardruns import epoch
 from ..snapshot.cards import PART
@@ -127,14 +130,10 @@ def hostread(main):
     return dict(zip(keys, vs)) if vs else None
 
 
-def freshwaits(repo, main):
-    """_waits()'s waits, {cards: {<card id>: waitsFor}, issues: {"<n>": waitsFor}}, of the queue (its cards and its
-    holding) of a snapshot of record repo built after this call (`snapshot --fresh`: one built before it can predate a
-    `control depends`, a landing or a shut); None when the snapshot times out or does not read."""
-    # Allow for a minute-long build already holding the lock, our own fresh build and the host round trip.
-    rc, out = common.ask(repo, main, "snapshot", "--fresh", limit=max(180, common.ask_limit()))
+def _parse_waits(out):
+    """_waits()'s waits from a snapshot JSON string, or None when it does not parse."""
     try:
-        q = loads(out).get("queue") if rc == 0 else None
+        q = loads(out).get("queue")
     except (ValueError, AttributeError):
         return None
     if not isinstance(q, dict):
@@ -149,6 +148,26 @@ def freshwaits(repo, main):
             if isinstance(cs, list) else {},
             "issues": {str(e["issue"]): w(e) for e in hs if isinstance(e, dict) and isinstance(e.get("issue"), int)}
             if isinstance(hs, list) else {}}
+
+
+_SNAP: ContextVar[list[str] | None] = ContextVar("relheld_snap", default=None)
+
+
+def freshwaits(repo, main):
+    """_waits()'s waits, {cards: {<card id>: waitsFor}, issues: {"<n>": waitsFor}}, of the queue (its cards and its
+    holding) of a snapshot of record repo built after this call (`snapshot --fresh`: one built before it can predate a
+    `control depends`, a landing or a shut); None when the snapshot times out or does not read."""
+    # Allow for a minute-long build already holding the lock, our own fresh build and the host round trip.
+    rc, out = common.ask(repo, main, "snapshot", "--fresh", limit=max(180, common.ask_limit()))
+    waits = _parse_waits(out) if rc == 0 else None
+    sink = _SNAP.get()
+    if waits is not None and sink is not None:
+        sink.append(out)
+    return waits
+
+
+# Kept for locked test_idle.py:562 (bugfix-test-lock) which restores the real freshwaits via relheld._FRESHWAITS.
+_FRESHWAITS = freshwaits
 
 
 def found(r):
@@ -177,6 +196,18 @@ def names(r):
     """The names (name()) of the released-but-held parts of project r (found()), in order: the idle row's (idle.py
     idlerow())."""
     return [name(c) for c, _ in found(r)]
+
+
+def names_snap(r):
+    """(names, fresh_snap): the released-but-held part names of project r and, when freshwaits() built a fresh
+    snapshot, its raw JSON text (None otherwise), so idle checks read the newer snapshot rather than one predating a
+    `control resume` during freshwaits()."""
+    got: list[str] = []
+    tok = _SNAP.set(got)
+    try:
+        return [name(c) for c, _ in found(r)], (got[-1] if got else None)
+    finally:
+        _SNAP.reset(tok)
 
 
 def lines(repos):

@@ -422,7 +422,7 @@ class Idle(unittest.TestCase):
             p, got = watch_conveyor.Poll(NOW), []
             p.cur = list(row)
             with mock.patch.object(watch_record, "ask", lambda *a, now=now, **k: (0, now)), \
-                    mock.patch.object(p, "putnow", lambda rows, got=got: got.append(rows) or 0):
+                    mock.patch.object(p, "putnow", lambda rows, late=False, got=got: got.append(rows) or 0):
                 r = p.reidle()
             with self.subTest(snapshot=name):
                 self.assertEqual(r, 0, f"{name}: reidle() exit")
@@ -443,7 +443,7 @@ class Idle(unittest.TestCase):
             p = watch_conveyor.Poll(NOW)
             p.cur = list(row)
             with mock.patch.object(watch_record, "ask", lambda *a, ask=ask, **k: ask), \
-                    mock.patch.object(p, "putnow", lambda rows, name=name: self.fail(f"{name}: reidle() woke {rows}")):
+                    mock.patch.object(p, "putnow", lambda rows, late=False, name=name: self.fail(f"{name}: reidle() woke {rows}")):
                 r = p.reidle()
             with self.subTest(reread=name):
                 self.assertEqual(r, 0, f"{name}: reidle() exit")
@@ -465,6 +465,26 @@ class Idle(unittest.TestCase):
                 mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_SESSION_PID": ""}):
             self.assertEqual(p.reidle(), 0, "reidle() exit")
         self.assertEqual(got, [watch_conveyor.wake(row)], "reidle()'s idle wake named a blocked card not yet reported")
+
+    def test_reidle_idle_wake_with_held_landing_names_blocked_card(self):
+        # Bug caught (self-heals h4418e25e68f4): reidle() called putnow(row) without late=True, so when putnow() bundled
+        # a held landing with alpha's idle row, the non-idle-only wake dropped gamma's unreported blocked-card reminder.
+        watch_conveyor = watcher(self)
+        from pylib.foreman import common
+        idle_row = f"acme\tidle\tidle\t\t{idle.IDLETEXT}"
+        held_row = "beta\tlanded:12:1\theld landing\t#12\t#12 landed as abc123: your step is due"
+        landed_row = "beta\tlanded:12:1\tlanded\t#12\t#12 landed as abc123: your step is due"
+        reminder = "gamma: not yet reported: blocked #9 (card c9)"
+        got = []
+        p = watch_conveyor.Poll(NOW)
+        p.cur = [idle_row, held_row]
+        with mock.patch.object(watch_record, "ask", lambda *a, **k: (0, snap())), \
+                mock.patch.object(watch_conveyor, "unreported", lambda *a: [reminder]), \
+                mock.patch.object(common, "pending_put", lambda text: got.append(text) or True), \
+                mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_SESSION_PID": ""}):
+            self.assertEqual(p.reidle(), 0, "reidle() exit")
+        self.assertEqual(got, [watch_conveyor.wake([idle_row, landed_row]) + reminder + "\n"],
+                         "reidle() wake with a held landing dropped the blocked-card reminder")
 
 
 class ReleasedHeldIdle(unittest.TestCase):
@@ -509,7 +529,7 @@ class ReleasedHeldIdle(unittest.TestCase):
         row, got = [f"acme\tidle:held:{self.PART}\tidle\t\t{self.HELDLINE}"], []
         p = self.watch_conveyor.Poll(NOW)
         p.cur = list(row)
-        with mock.patch.object(p, "putnow", lambda rows: got.append(rows) or 0):
+        with mock.patch.object(p, "putnow", lambda rows, late=False: got.append(rows) or 0):
             self.assertEqual(p.reidle(), 0, "reidle() exit")
         self.assertEqual(got, [row], "rows woken by reidle()")
 
@@ -525,6 +545,29 @@ class ReleasedHeldIdle(unittest.TestCase):
         self.assertEqual([x for x in r.cur if x.startswith("idle")], [f"idle:paused:1:held:{self.PART}\tidle\t\t{line}"],
                          f"rows {r.cur}")
         self.assertEqual(idle_fresh.lineof("acme: " + line), ("acme", line), "IDLERE of the paused held line")
+
+    def test_resume_during_relheld_fresh_snapshot_drops_paused_wake(self):
+        # Bug it catches (self-heals h43c4af9d1de8): relheld.names() ran `snapshot --fresh` and discarded it, so a
+        # `control resume` during that build left idle_fresh.busy() and Poll.reidle() checking the older paused snapshot
+        # and relaying a stale paused wake.
+        from pylib.foreman import common, idle_fresh, relheld
+        paused = snap(control={"mode": "pause"}, queue={"next": [], "order": [],
+                                                        "cards": [{"card": "r1", "held": False, "rule": None, "waitsFor": []}]})
+        resumed = snap(control={"mode": "auto"}, queue={"next": [{"issue": 1}], "order": [{"issue": 1}], "cards": [], "holding": []})
+        line = f"paused: 1 released card(s) wait, and 1 released card(s) are held: {self.PART}"
+
+        def ask(repo, main, *args, **kw):
+            return (0, resumed) if "--fresh" in args else (0, paused)
+
+        with mock.patch.object(relheld, "freshwaits", relheld._FRESHWAITS if hasattr(relheld, "_FRESHWAITS") else relheld.freshwaits), \
+                mock.patch.object(common, "ask", ask), mock.patch.object(watch_record, "ask", ask):
+            self.assertEqual(idle_fresh.busy("acme", set()), (0, None), "idle_fresh.busy() relayed a stale paused wake")
+            row, got = [f"acme\tidle:paused:1:held:{self.PART}\tidle\t\t{line}"], []
+            p = self.watch_conveyor.Poll(NOW)
+            p.cur = list(row)
+            with mock.patch.object(p, "putnow", lambda rows, *a, **k: got.append(rows) or 0):
+                self.assertEqual(p.reidle(), 0, "reidle() exit")
+            self.assertEqual(got, [], "reidle() woke with a stale paused wake after resume")
 
 
 # The pack of the fixture main of RedRelease.

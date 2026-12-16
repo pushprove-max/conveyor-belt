@@ -144,18 +144,26 @@ t_wholereviewbyhand() {
 
 # Issue 3214. Bug it catches: the brief named the stored mockup outside the review's worktree, which an OpenCode
 # reviewer may not read (ocrun(), lib/review.sh). The path it names is in the worktree and holds the mockup as the review runs.
-# Bug it catches (review E12): the copy was untracked, so the worktree put back after a first try (git restore, then
-# git clean, as claudereview() and ocreview() do) removed it before the second try. The stub puts the worktree back
-# so, then reads the mockup.
+# Bug it catches (review E12 & self-heals h87b1dda61dd0): the copy was untracked so git clean removed it before the
+# second try, then staging it with git add -f put the mockup diff into noshell()'s staged.diff and the judge's inline
+# diff. With git info/exclude, the mockup survives git restore + git clean while git diff --cached stays empty.
 t_wholereviewmock() {
   setup '[]'; wrparts
   mkdir -p "$ST/mockups" && echo '<p>MOCK</p>' > "$ST/mockups/7.html"
-  fx_in "reviewed() { echo x >> \"\$STUB/wr.calls\"; local m; m=\$(sed -n 's/^The stored mockup: //p' <<<\"\$2\")
+  fx_in "reviewed() { echo x >> \"\$STUB/wr.calls\"; local m p d; m=\$(sed -n 's/^The stored mockup: //p' <<<\"\$2\")
+      [ -z \"\$(git -C \"\$1\" diff --cached)\" ] || { echo staged > \"\$STUB/wr.diff\"; return 1; }
+      p=\$(noshell \"\$1\" \"\$2\" \"\$3\") || return 1
+      [ ! -s \"\$1.rv/staged.diff\" ] || { echo non-empty > \"\$STUB/wr.diff\"; return 1; }
+      rm -rf \"\$1.rv\"
+      printf '[{\"n\":1,\"finding\":\"[P1] a.txt:1 x\",\"place\":\"outside\",\"proof\":\"none\"}]' > \"\$1.judge.marks\"
+      d=\$(judgefindings \"\$1\")
+      ! grep -qF 'MOCK' <<<\"\$d\" || { echo judgediff > \"\$STUB/wr.diff\"; return 1; }
+      rm -f \"\$1.judge.marks\"
       git -C \"\$1\" restore -q --worktree -- . && git -C \"\$1\" clean -fdq || return 1
       [[ \$m == \"\$1\"/* ]] && grep -q MOCK \"\$m\" && echo inside > \"\$STUB/wr.mock\"; echo 'VERDICT: GO' > \"\$1.review\"; echo '{}'; }
     umbrellas '$WR7'"
-  [ "$(cat "$STUB/wr.mock" 2>/dev/null)" = inside ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
-    || fail "the review could not read the stored mockup inside its worktree (calls: $(cat "$STUB/wr.calls" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+  [ ! -e "$STUB/wr.diff" ] && [ "$(cat "$STUB/wr.mock" 2>/dev/null)" = inside ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
+    || fail "the review got a staged mockup diff ($(cat "$STUB/wr.diff" 2>/dev/null)) or could not read the stored mockup inside its worktree (calls: $(cat "$STUB/wr.calls" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 3214. Bug it catches: GitHub refused the follow-up of a kept finding, and the parent closed as if the review

@@ -69,12 +69,33 @@ def _ack(lease, consumer, tool):
         delivery.settle("native", files)
 
 
-def _arm(lease, drain):
-    if drain and any(Path(common.PENDING).glob("*.wake")):
-        batch = delivery.batch(lease["session"])
-        if batch:
-            print(batch["text"], flush=True)
-            delivery.settle("native", batch["files"])
+def _settle_delivered(lease, consumer):
+    """Settle a wake batch the finished daemon already printed and recorded, without re-injecting it."""
+    if consumer.get("generation") != lease["generation"]:
+        return
+    files = consumer.get("files")
+    output = consumer.get("output")
+    if not delivery.valid(files) or not isinstance(output, str):
+        return
+    paths = [Path(common.PENDING, name) for name in files]
+    if not all(not p.is_symlink() and p.is_file() for p in paths):
+        return
+    try:
+        text = "".join(p.read_bytes().decode() for p in paths)
+    except (OSError, UnicodeDecodeError):
+        return
+    if hashlib.sha256(text.encode()).hexdigest() == output:
+        delivery.settle("native", files)
+
+
+def _arm(lease, drain, consumer):
+    if drain:
+        _settle_delivered(lease, consumer)
+        if any(Path(common.PENDING).glob("*.wake")):
+            batch = delivery.batch(lease["session"])
+            if batch:
+                print(batch["text"], flush=True)
+                delivery.settle("native", batch["files"])
     print(f"Use run_command once with CommandLine: `{_command(lease)}`, "
           "IsDaemon: true, WaitMsBeforeAsync: 500. Leave it running in the background.")
 
@@ -107,7 +128,7 @@ def _hook(event, sid, prompt, tool=None):
         waiting = delivery.valid(files) and any(Path(common.PENDING, name).is_file() for name in files)
         print("armed" if state == "ACTIVE" or waiting else "missing")
     if arm:
-        _arm(lease, event == "PreInvocation")
+        _arm(lease, event == "PreInvocation", consumer)
     return int(state == "EXPIRED")
 
 
