@@ -307,9 +307,15 @@ case "${1:-}" in
     else lock -s; rows=$(fold) || exit 1; exec 9<&-; fi
     # The ledger and the picker rows reach jq by stdin and a file, never as arguments: at their real sizes (over 1 MB)
     # an argument list is past the host's limit and jq never starts. An empty file is "not read".
-    pf=$(mktemp "${TMPDIR:-/tmp}/decision-digest.XXXXXX") || die "could not make a temp file"
-    [ ! -r "$RULINGS" ] || jq -nRc '[inputs | fromjson? | objects | select(.source == "ask" and .void != true)]' "$RULINGS" > "$pf" 2>/dev/null || : > "$pf"
-    printf '%s' "$rows" | TZ=America/New_York jq -nr --slurpfile pk "$pf" --arg day "$day" --arg rl "$RULINGS" --arg mode "$mode" "$SAME_Q"'
+    # --no-picks omits the picker section, so skip reading $RULINGS and creating the temp file.
+    pf=""
+    pk_args=(--argjson pk '[]')
+    if [ "$mode" != ledger ]; then
+      pf=$(mktemp "${TMPDIR:-/tmp}/decision-digest.XXXXXX") || die "could not make a temp file"
+      [ ! -r "$RULINGS" ] || jq -nRc '[inputs | fromjson? | objects | select(.source == "ask" and .void != true)]' "$RULINGS" > "$pf" 2>/dev/null || : > "$pf"
+      pk_args=(--slurpfile pk "$pf")
+    fi
+    printf '%s' "$rows" | TZ=America/New_York jq -nr "${pk_args[@]}" --arg day "$day" --arg rl "$RULINGS" --arg mode "$mode" "$SAME_Q"'
       def one: tostring | gsub("[\r\n]+"; " ");
       def q300: one | .[:300];
       def et: try (fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M")) catch "?";
@@ -330,7 +336,7 @@ case "${1:-}" in
          | sec("## Other picker answers \($day)"; [$picks[] | select(((.utc // "") | et)[:10] == $day)
            | ((.question // "") | flat) as $f | select(any($rq[]; . == $f) | not)] | sort_by(.utc)
          | map("- \(.utc | et | .[11:]) \(.id): \(.question | q300) -> \(.answer | one)")) end)'
-    rc=$?; rm -f "$pf"; exit $rc ;;
+    rc=$?; [ -z "$pf" ] || rm -f "$pf"; exit $rc ;;
   list)
     [ $# -eq 1 ] || usage
     lock -s
