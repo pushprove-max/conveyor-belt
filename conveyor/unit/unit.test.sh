@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 180
-# (its last case runs every unit file, about 60 s alone: 60 s timed it out under a loaded Test step)
+# timeout: 30
 # The unit runner, unit.sh (issue 1620): it runs the unit cases of a changed engine file with none of the engine
 # cases' setup, from a folder that is no git repository, and makes none.
 set -uo pipefail
+unset UNIT_SHELL_LEAK UNIT_PY_LEAK
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 rc=0
 no() { echo "not ok - $*"; rc=1; }
 # unit <arg>...: the runner's run from a folder that is no git repository (it needs none), its output in $T/out and
-# its exit in $T/rc.
+# its exit in $T/rc. engunit runs the scratch fixture copy of the runner from the same non-git folder.
 unit() {
   (cd "$T/none" && bash "$HERE/unit.sh" "$@") > "$T/out" 2>&1; echo $? > "$T/rc"
 }
-mkdir "$T/none" "$T/bin" "$T/slow"
+engunit() {
+  (cd "$T/none" && bash "$T/eng/conveyor/unit/unit.sh" "$@") > "$T/out" 2>&1; echo $? > "$T/rc"
+}
+mkdir "$T/none" "$T/bin" "$T/countbin" "$T/tmp" "$T/engtmp"
 # A git that records each call that makes a repository (init, clone, worktree: a scratch repository, as an engine
 # case's setup makes) and runs the real git for each call. A git that needs no repository (hash-object) stays allowed.
 # It finds the subcommand after git's own options, so `git -C "$R" init` is recorded as well.
@@ -28,37 +31,31 @@ case ${a[i]:-} in init|clone|worktree) echo "git $*" >> "$log" ;; esac
 exec "$real" "$@"
 EOF
 } > "$T/bin/git" && chmod +x "$T/bin/git"
-# A sed that waits 1.1 s on its first call only: a unit run slower than a second, as on a loaded host.
-slow='[ -e "%s/slept" ] || { : > "%s/slept"; sleep 1.1; }' # sleep: the case is about a run slower than a second
-printf "#!/usr/bin/env bash\n$slow\nexec %q \"\$@\"\n" "$T" "$T" "$(command -v sed)" > "$T/slow/sed" && chmod +x "$T/slow/sed"
-# The number of cases portable.unit.sh defines, so a case added there is expected to run, not read as a failure.
-cases=$(grep -c '^u_[A-Za-z0-9_]*() {' "$HERE/portable.unit.sh")
+# Counting wrappers for selection tools, used only where subprocess reduction / all-files short-circuit is checked.
+for tool in awk sed grep; do
+  printf '#!/usr/bin/env bash\necho %s >> %q\nexec %q "$@"\n' "$tool" "$T/sel.calls" "$(command -v "$tool")" \
+    > "$T/countbin/$tool" && chmod +x "$T/countbin/$tool"
+done
 
-# Bug: no unit layer: a check of one function's logic paid for a scratch repository and a card run. A change to
-# portable.sh runs its unit cases, all pass, and the run makes no git repository.
-# Bug: this case failed at random in loaded suite runs: it also asked for the run to end in under 1000 ms, and a run of
-# 1075 ms with all cases passed failed it. The run here is made slower than a second and must pass all the same.
-PATH="$T/slow:$T/bin:$PATH" unit conveyor/lib/portable.sh
-[ -e "$T/slept" ] || no "the slow sed was not called, so the run was not made slower than a second"
-grep -q "^unit: $cases cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] && [ ! -e "$T/git.calls" ] \
-  && echo "ok - a change to portable.sh runs its unit cases and makes no git repository, in a run slower than a second" \
-  || no "unit.sh conveyor/lib/portable.sh: exit $(cat "$T/rc"), git calls: $(cat "$T/git.calls" 2>/dev/null): $(cat "$T/out")"
+# Bug: no unit layer, or a shell unit case creates a git repository or leaves its mktemp folder behind when its EXIT
+# trap runs after the case returns (d kept in a local under set -u). Editing portable.sh, slots.sh and views.sh runs
+# all three real shell unit files once each outside Git, makes no git repository, and leaves TMPDIR empty.
+cases=$(awk '/^u_[A-Za-z0-9_]*\(\) \{/ { n++ } END { print n }' \
+  "$HERE/portable.unit.sh" "$HERE/slots.unit.sh" "$HERE/views.unit.sh")
+PATH="$T/bin:$PATH" TMPDIR=$T/tmp unit conveyor/lib/portable.sh conveyor/lib/slots.sh conveyor/lib/views.sh
+grep -q "^unit: $cases cases of 3 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] && [ ! -e "$T/git.calls" ] \
+  && echo "ok - changes to portable.sh, slots.sh and views.sh run all three real shell unit files outside Git" \
+  || no "unit.sh portable/slots/views: exit $(cat "$T/rc"), git calls: $(cat "$T/git.calls" 2>/dev/null): $(cat "$T/out")"
+[ -z "$(ls -A "$T/tmp")" ] && echo "ok - real shell unit cases leave no temporary folder in TMPDIR" \
+  || no "real shell unit files left in TMPDIR: $(ls -A "$T/tmp")"
 
-# Bug: a changed file no unit file names runs unit cases all the same (or fails the checks).
-unit conveyor/lib/pack.sh
-[ "$(cat "$T/rc")" = 0 ] && [ ! -s "$T/out" ] && echo "ok - a change to pack.sh runs no unit case" \
-  || no "unit.sh conveyor/lib/pack.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
-
-# Bug: a change to a unit file alone runs none of its cases, so a broken case lands untested.
-# Bug 2: its cases kept their mktemp folder in a local, gone when the EXIT trap that removes it ran (after the case
-# returned, under set -u), so each passed case left its folder behind: TMPDIR, a folder of this test, stays empty.
-mkdir "$T/tmp"
-TMPDIR=$T/tmp unit conveyor/unit/portable.unit.sh
-grep -q "^unit: $cases cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
-  && echo "ok - a change to portable.unit.sh runs its unit cases" \
-  || no "unit.sh conveyor/unit/portable.unit.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
-[ -z "$(ls -A "$T/tmp")" ] && echo "ok - portable.unit.sh's cases leave no temporary folder" \
-  || no "unit.sh conveyor/unit/portable.unit.sh left in TMPDIR: $(ls -A "$T/tmp")"
+# Bug: a changed file no unit file names runs unit cases all the same, or selection forks per-file sed/grep subprocesses
+# across every unit file instead of a single scan pass.
+: > "$T/sel.calls"
+PATH="$T/countbin:$PATH" unit conveyor/lib/pack.sh
+[ "$(cat "$T/rc")" = 0 ] && [ ! -s "$T/out" ] && (( $(wc -l < "$T/sel.calls") <= 1 )) \
+  && echo "ok - a change to pack.sh runs no unit case and uses at most one selection subprocess" \
+  || no "unit.sh conveyor/lib/pack.sh: exit $(cat "$T/rc"), sel calls $(wc -l < "$T/sel.calls"): $(cat "$T/out")"
 
 # Bug: the Python modules had no unit layer: a change to pylib/fastfit.py ran none of test_fastfit.py's cases.
 py=$(grep -c '^    def test_' "${HERE%/unit}/pylib/tests/test_fastfit.py")
@@ -67,37 +64,119 @@ grep -q "^unit: $py cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc
   && echo "ok - a change to pylib/fastfit.py runs test_fastfit.py's cases" \
   || no "unit.sh conveyor/pylib/fastfit.py (expected $py cases of test_fastfit.py): exit $(cat "$T/rc"): $(cat "$T/out")"
 
-# Bug: a failed or broken Python case is not counted, so the runner exits 0 and the checks pass a broken module. The
-# runner is run from a scratch copy of the engine folder, whose pylib has one module and a test file of three cases:
-# one fails, one raises, one passes.
-mkdir -p "$T/eng/conveyor/unit" "$T/eng/conveyor/pylib/tests" && cp "$HERE/unit.sh" "$T/eng/conveyor/unit/" \
-  && : > "$T/eng/conveyor/pylib/__init__.py" && : > "$T/eng/conveyor/pylib/bad.py" \
-  && printf '%s\n' 'import unittest' '# unit: conveyor/pylib/other.py' '# unit: conveyor/pylib/more.py' 'from pylib import bad' 'class A(unittest.TestCase):' \
+# Scratch fixture engine with tiny shell, top-level Python, and Foreman Python unit modules.
+mkdir -p "$T/eng/conveyor/unit" "$T/eng/conveyor/pylib/tests/foreman" "$T/eng/conveyor/pylib/foreman" \
+  && cp "$HERE/unit.sh" "$T/eng/conveyor/unit/" \
+  && : > "$T/eng/conveyor/pylib/__init__.py" && : > "$T/eng/conveyor/pylib/ok.py" \
+  && : > "$T/eng/conveyor/pylib/foreman/__init__.py" && : > "$T/eng/conveyor/pylib/foreman/fm.py" \
+  && printf '%s\n' '# unit: conveyor/lib/alpha.sh' '# unit: conveyor/lib/alpha_extra.sh' \
+    'u_iso_one() {' '  d=$(mktemp -d) || fail "no folder"; trap '\''rm -rf "$d"'\'' EXIT' \
+    '  export UNIT_SHELL_LEAK=1' '}' \
+    'u_iso_two() {' '  [ -z "${UNIT_SHELL_LEAK:-}" ] || fail "previous shell case leaked env"' '}' \
+    > "$T/eng/conveyor/unit/alpha.unit.sh" \
+  && printf '%s\n' '# unit: conveyor/lib/beta.sh' \
+    'u_beta() {' '  [ -z "${UNIT_SHELL_LEAK:-}" ] || fail "previous shell unit file leaked env"' '}' \
+    > "$T/eng/conveyor/unit/beta.unit.sh" \
+  && printf '%s\n' 'import os, unittest' '# unit: conveyor/pylib/other.py' '# unit: conveyor/pylib/more.py' \
+    'from pylib import ok' 'class Ok(unittest.TestCase):' '    def test_ok(self):' \
+    '        self.assertIsNotNone(ok)' '        self.assertNotIn("UNIT_PY_LEAK", os.environ)' \
+    '        os.environ["UNIT_PY_LEAK"] = "1"' > "$T/eng/conveyor/pylib/tests/test_ok.py" \
+  && printf '%s\n' 'import os, unittest' 'from pylib.foreman import fm' 'class Fm(unittest.TestCase):' \
+    '    def test_fm(self):' '        self.assertIsNotNone(fm)' \
+    '        self.assertNotIn("UNIT_PY_LEAK", os.environ)' \
+    '        os.environ["UNIT_PY_LEAK"] = "1"' > "$T/eng/conveyor/pylib/tests/foreman/test_fm.py" \
+  || no "the scratch engine folder could not be made"
+
+# Bug: a change to unit.sh alone (or invoking it with no args) misses shell, Python, or Foreman unit files, leaks
+# state across cases or files, leaves temp folders behind, or still scans # unit: headers instead of short-circuiting.
+: > "$T/sel.calls"
+PATH="$T/countbin:$PATH" TMPDIR=$T/engtmp engunit conveyor/lib/stray.sh conveyor/unit/unit.sh
+grep -q '^unit: 5 cases of 4 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && [ -z "$(ls -A "$T/engtmp")" ] && ! grep -qx 'awk' "$T/sel.calls" && ! grep -qx 'grep' "$T/sel.calls" \
+  && (( $(wc -l < "$T/sel.calls") <= 2 )) \
+  && echo "ok - a change to unit.sh short-circuits selection and runs every unit file with isolation and temp cleanup" \
+  || no "unit.sh conveyor/unit/unit.sh: exit $(cat "$T/rc"), tmp: $(ls -A "$T/engtmp"), sel: $(tr '\n' ' ' < "$T/sel.calls"): $(cat "$T/out")"
+
+engunit
+grep -q '^unit: 5 cases of 4 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && echo "ok - invoking unit.sh with no arguments discovers and runs every unit file" \
+  || no "unit.sh with no args: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: a change to a unit file alone (shell or Python) or a Foreman module runs none of its cases, so a broken test
+# lands untested.
+engunit conveyor/unit/alpha.unit.sh
+grep -q '^unit: 2 cases of 1 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && echo "ok - a change to a shell unit file runs its cases" \
+  || no "unit.sh conveyor/unit/alpha.unit.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+engunit conveyor/pylib/tests/test_ok.py
+grep -q '^unit: 1 cases of 1 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && echo "ok - a change to a Python unit file runs its cases" \
+  || no "unit.sh conveyor/pylib/tests/test_ok.py: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+engunit conveyor/pylib/foreman/fm.py
+grep -q '^unit: 1 cases of 1 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && echo "ok - a change to a Foreman Python module runs its unit cases" \
+  || no "unit.sh conveyor/pylib/foreman/fm.py: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: a unit file with multiple # unit: lines misses a later owner or runs twice when two of its owners change.
+engunit conveyor/lib/alpha_extra.sh
+grep -q '^unit: 2 cases of 1 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && echo "ok - a second # unit: line of a shell unit file selects its cases" \
+  || no "unit.sh conveyor/lib/alpha_extra.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+engunit conveyor/pylib/other.py conveyor/pylib/more.py
+grep -q '^unit: 1 cases of 1 unit files, 0 failed' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && echo "ok - multiple # unit: matches for one Python unit file run it once" \
+  || no "unit.sh conveyor/pylib/other.py conveyor/pylib/more.py: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: loose prefix/substring or empty-argument path matching selects unrelated unit files or errors.
+engunit "" conveyor/pylib/ok.p conveyor/pylib/ok.py.bak conveyor/pylib/more.py.bak conveyor/lib/alpha.sh.bak
+[ "$(cat "$T/rc")" = 0 ] && [ ! -s "$T/out" ] \
+  && echo "ok - empty and partial/suffixed paths select no unit file" \
+  || no "unit.sh partial/empty paths: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: unit.test.sh failed at random in loaded suite runs when it required under 1000 ms; a unit run slower than a
+# second must pass all the same without brittle sed wrapping.
+printf '%s\n' '# unit: conveyor/lib/slow.sh' 'u_slow() {' '  sleep 1.1' '}' > "$T/eng/conveyor/unit/slow.unit.sh" # sleep: the case is about a run slower than a second
+engunit conveyor/lib/slow.sh
+grep -Eq '^unit: 1 cases of 1 unit files, 0 failed, [1-9][0-9]{3,} ms$' "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && echo "ok - a unit run slower than a second passes without wrapping sed" \
+  || no "unit.sh conveyor/lib/slow.sh (slow run > 1000 ms): exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: a failed or broken Python case is not counted, so the runner exits 0 and the checks pass a broken module.
+# A failing test file has three cases (one fails, one raises, one passes) and two # unit: owner lines.
+: > "$T/eng/conveyor/pylib/bad.py" \
+  && printf '%s\n' 'import unittest' '# unit: conveyor/pylib/bad_other.py' '# unit: conveyor/pylib/bad_more.py' \
+    'from pylib import bad' 'class A(unittest.TestCase):' \
     '    def test_off(self):' '        self.assertEqual(1, 2)' '    def test_raises(self):' '        raise KeyError("k")' \
     '    def test_fine(self):' '        self.assertIsNotNone(bad)' > "$T/eng/conveyor/pylib/tests/test_bad.py" \
-  || no "the scratch engine folder could not be made"
-(cd "$T/none" && bash "$T/eng/conveyor/unit/unit.sh" conveyor/pylib/bad.py) > "$T/out" 2>&1; echo $? > "$T/rc"
+  && printf '%s\n' '# unit: conveyor/lib/bad.sh' 'u_fail() {' '  fail "boom"' '}' \
+    'u_nonzero() {' '  return 2' '}' 'u_ok() {' '  :' '}' > "$T/eng/conveyor/unit/bad.unit.sh" \
+  || no "the failing unit fixtures could not be made"
+
+engunit conveyor/pylib/bad.py
 [ "$(cat "$T/rc")" = 1 ] && grep -qx 'FAIL conveyor/pylib/tests/test_bad.py test_off: AssertionError: 1 != 2' "$T/out" \
   && grep -qx "FAIL conveyor/pylib/tests/test_bad.py test_raises: KeyError: 'k'" "$T/out" \
   && grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" \
-  && echo "ok - a failed and a broken Python case are named, and the runner exits 1" \
-  || no "unit.sh conveyor/pylib/bad.py, its test_bad.py with a failing and a raising case: exit $(cat "$T/rc"): $(cat "$T/out")"
+  && echo "ok - a failed and a raising Python case are named, and the runner exits 1" \
+  || no "unit.sh conveyor/pylib/bad.py: exit $(cat "$T/rc"): $(cat "$T/out")"
 
-# Bug: a change to pylib/daemon.py alone ran none of test_state.py's daemon cases: a Python unit file ran only for the
-# module of its own name. It also runs for each module its `# unit:` lines name (here the second of two), and a module
-# none names runs no case.
-(cd "$T/none" && bash "$T/eng/conveyor/unit/unit.sh" conveyor/pylib/more.py) > "$T/out" 2>&1; echo $? > "$T/rc"
-grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" && echo "ok - a module a Python unit file names runs its cases" \
-  || no "unit.sh conveyor/pylib/more.py, named by a '# unit:' line of test_bad.py: exit $(cat "$T/rc"): $(cat "$T/out")"
-(cd "$T/none" && bash "$T/eng/conveyor/unit/unit.sh" conveyor/pylib/stray.py) > "$T/out" 2>&1; echo $? > "$T/rc"
-[ "$(cat "$T/rc")" = 0 ] && [ ! -s "$T/out" ] && echo "ok - a module no Python unit file names runs no case" \
-  || no "unit.sh conveyor/pylib/stray.py, named by no unit file: exit $(cat "$T/rc"): $(cat "$T/out")"
+# Bug: a change to a second # unit: module ran none of its Python unit cases, and a stray module ran cases.
+engunit conveyor/pylib/bad_more.py
+[ "$(cat "$T/rc")" = 1 ] && grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" \
+  && echo "ok - a module a Python unit file names in a second # unit: line runs its cases" \
+  || no "unit.sh conveyor/pylib/bad_more.py: exit $(cat "$T/rc"): $(cat "$T/out")"
+engunit conveyor/pylib/stray.py
+[ "$(cat "$T/rc")" = 0 ] && [ ! -s "$T/out" ] \
+  && echo "ok - a module no Python unit file names runs no case" \
+  || no "unit.sh conveyor/pylib/stray.py: exit $(cat "$T/rc"): $(cat "$T/out")"
 
-# Bug: a change to this runner alone runs no unit case, so a broken runner lands untested. It must run every unit file,
-# the Python ones too, the Foreman's under pylib/tests/foreman/ among them.
-all=$(($(find "$HERE" -maxdepth 1 -name '*.unit.sh' | wc -l) + $(find "${HERE%/unit}/pylib/tests" "${HERE%/unit}/pylib/tests/foreman" -maxdepth 1 -name 'test_*.py' | wc -l)))
-unit conveyor/unit/unit.sh
-grep -q "^unit: [1-9][0-9]* cases of $all unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
-  && echo "ok - a change to unit.sh runs every unit file's cases" \
-  || no "unit.sh conveyor/unit/unit.sh (expected all $all unit files): exit $(cat "$T/rc"): $(cat "$T/out")"
+# Bug: a failed shell unit case (via fail or non-zero exit) is not reported or exits 0.
+engunit conveyor/lib/bad.sh
+[ "$(cat "$T/rc")" = 1 ] && grep -qx 'FAIL conveyor/unit/bad.unit.sh u_fail: boom' "$T/out" \
+  && grep -qx 'FAIL conveyor/unit/bad.unit.sh u_nonzero: exited non-zero with no output' "$T/out" \
+  && grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" \
+  && echo "ok - failed shell unit cases are named and the runner exits 1" \
+  || no "unit.sh conveyor/lib/bad.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
 exit $rc
