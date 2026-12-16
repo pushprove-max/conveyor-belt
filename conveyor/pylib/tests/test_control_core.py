@@ -364,6 +364,318 @@ class Actions(Base):
         self.assertEqual(self.rec("rules", "minorstop=on", keys=["prefix=area:"])["rules"]["minorstop"], True)
 
 
+class RuleBoundaries(Base):
+    def setUp(self):
+        super().setUp()
+        self.defaults = core.defaults(DEFAULTS)
+        self.facts = control.options([*FACTS, f"holdlog={self.log}", "by=x"])
+
+    def read_current(self):
+        """Read the current record with defaults merged and verify every default top-level and rule key is present."""
+        rec, _ = core.read(self.path, core.defaults(DEFAULTS), self.facts)
+        self.assertTrue(set(self.defaults).issubset(rec))
+        self.assertTrue(set(self.defaults["rules"]).issubset(rec["rules"]))
+        return rec
+
+    def assert_rule_refused(self, args, bad_arg=None, keys=("prefix=area:",), expect=None):
+        """Assert `control rules *args` exits 2 with its refusal line, leaves control.json unchanged (or absent),
+        and keeps the record readable with existing defaults."""
+        existed = os.path.exists(self.path)
+        before = self.file() if existed else None
+        rc, out, err = self.act("rules", *args, keys=list(keys))
+        self.assertEqual((rc, out), (2, ""), f"rules {args}: {err}")
+        want = expect or f"conveyor: control rules: {bad_arg} is not a rule and a value it takes; nothing changed"
+        self.assertIn(want, err)
+        if existed:
+            self.assertEqual(self.file(), before, f"refused rules {args} changed the record")
+            return self.read_current()
+        self.assertFalse(os.path.exists(self.path), f"refused rules {args} wrote a record")
+        rec = self.read_current()
+        self.assertEqual(rec, self.defaults)
+        return rec
+
+    def assert_rule_bad_values(self, key, bad_values):
+        for v in bad_values:
+            arg = f"{key}={v}"
+            with self.subTest(arg=arg):
+                self.assert_rule_refused((arg,), arg)
+
+    def assert_stored_refused(self, obj, why):
+        """Assert a stored record with an invalid field or rule value is refused on read (exit 1), names why, and
+        stays byte-for-byte unchanged on disk."""
+        raw = json.dumps(obj)
+        self.put(raw)
+        rc, out, err = self.act("rules", "P1=on", keys=["prefix=area:"])
+        self.assertEqual((rc, out), (1, ""), f"{raw}: {err}")
+        self.assertIn(f"{self.path} is not a whole control record", err)
+        self.assertIn(why, err)
+        self.assertEqual(self.file(), raw.encode("utf-8"))
+
+    def assert_stored_bad_values(self, key, bad_cases):
+        for val, why in bad_cases:
+            with self.subTest(key=key, stored=val):
+                self.assert_stored_refused({"rules": {key: val}}, why)
+
+    def test_blockrun_boundaries(self):
+        """Bug caught: blockrun lost its default 3, refused its edges 0 or 100, accepted out-of-range, negative,
+        leading-zero, fractional or non-numeric inputs (via `control rules` or a stored file), stored text instead of
+        an integer, or changed the record on refusal."""
+        bad = ("101", "-1", "03", "off", "1.5", "")
+        self.assertEqual(self.read_current()["rules"]["blockrun"], 3)
+        self.assert_rule_bad_values("blockrun", bad)
+        for v, want in (("0", 0), ("1", 1), ("99", 99), ("100", 100)):
+            with self.subTest(value=v):
+                got = self.rec("rules", f"blockrun={v}", keys=["prefix=area:"])["rules"]["blockrun"]
+                self.assertEqual((type(got), got), (int, want))
+        self.assert_rule_bad_values("blockrun", bad)
+        self.assertEqual(self.read_current()["rules"]["blockrun"], 100)
+        for v in (0, 100):
+            with self.subTest(stored_ok=v):
+                self.put({"rules": {"blockrun": v}})
+                self.assertEqual(self.read_current()["rules"]["blockrun"], v)
+        self.assert_stored_bad_values("blockrun", ((-1, "its rules (blockrun) is not"), (101, "its rules (blockrun) is not"),
+                                                   (1.5, "its rules (blockrun) is not"), ("3", "field rules"),
+                                                   (None, "field rules"), (True, "field rules")))
+
+    def test_mutation_rule_boundaries(self):
+        """Bug caught: mutwhen lost its default off, refused build or both, or accepted wrong words or casing; mutmin
+        lost its default 70, refused 1 or 100, or accepted 0, >100, leading zeros, fractions, off or negative values
+        (via `control rules` or a stored file); or a refusal changed the record."""
+        bad_when = ("all", "Build", "on", "")
+        bad_min = ("0", "101", "07", "70.5", "off", "-1", "")
+        r = self.read_current()
+        self.assertEqual((r["rules"]["mutwhen"], r["rules"]["mutmin"]), ("off", 70))
+        self.assert_rule_bad_values("mutwhen", bad_when)
+        self.assert_rule_bad_values("mutmin", bad_min)
+        r = self.rec("rules", "mutwhen=test", "mutmin=1", keys=["prefix=area:"])
+        self.assertEqual((r["rules"]["mutwhen"], type(r["rules"]["mutmin"]), r["rules"]["mutmin"]), ("test", int, 1))
+        self.assertEqual(self.rec("rules", "mutmin=100", keys=["prefix=area:"])["rules"]["mutmin"], 100)
+        r = self.rec("rules", "mutwhen=off", keys=["prefix=area:"])
+        self.assertEqual((r["rules"]["mutwhen"], r["rules"]["mutmin"]), ("off", 100))
+        for w in ("build", "both"):
+            with self.subTest(mutwhen=w):
+                self.assertEqual(self.rec("rules", f"mutwhen={w}", keys=["prefix=area:"])["rules"]["mutwhen"], w)
+        self.assert_rule_bad_values("mutwhen", bad_when)
+        self.assert_rule_bad_values("mutmin", bad_min)
+        r = self.read_current()
+        self.assertEqual((r["rules"]["mutwhen"], r["rules"]["mutmin"]), ("both", 100))
+        for w in ("off", "test", "build", "both"):
+            self.put({"rules": {"mutwhen": w}})
+            self.assertEqual(self.read_current()["rules"]["mutwhen"], w)
+        for m in (1, 100):
+            self.put({"rules": {"mutmin": m}})
+            self.assertEqual(self.read_current()["rules"]["mutmin"], m)
+        self.assert_stored_bad_values("mutwhen", (("all", "field rules"), ("Build", "field rules"),
+                                                  (True, "field rules"), (None, "field rules")))
+        self.assert_stored_bad_values("mutmin", ((0, "its rules (mutmin) is not"), (101, "its rules (mutmin) is not"),
+                                                 (70.5, "its rules (mutmin) is not"), (-1, "its rules (mutmin) is not"),
+                                                 ("70", "field rules"), (None, "field rules"), (True, "field rules")))
+
+    def test_usd_limit_boundaries(self):
+        """Bug caught: cardusd or issueusd lost its default (10, 25), failed to store off as 0, refused 1 or 100000,
+        accepted 0, negative, leading-zero, fractional, >100000 or empty values (via `control rules` or a stored
+        file), or changed the record on refusal."""
+        bad = ("-1", "0", "05", "1.5", "100001", "", "on")
+        r = self.read_current()
+        self.assertEqual((r["rules"]["cardusd"], r["rules"]["issueusd"]), (10, 25))
+        for k in ("cardusd", "issueusd"):
+            self.assert_rule_bad_values(k, bad)
+        r = self.rec("rules", "cardusd=5", "issueusd=off", keys=["prefix=area:"])
+        self.assertEqual((r["rules"]["cardusd"], r["rules"]["issueusd"]), (5, 0))
+        r = self.rec("rules", "cardusd=100000", "issueusd=1", keys=["prefix=area:"])
+        self.assertEqual((r["rules"]["cardusd"], r["rules"]["issueusd"]), (100000, 1))
+        r = self.rec("rules", "cardusd=off", "issueusd=100000", keys=["prefix=area:"])
+        self.assertEqual((r["rules"]["cardusd"], r["rules"]["issueusd"]), (0, 100000))
+        r = self.rec("rules", "cardusd=1", "issueusd=25", keys=["prefix=area:"])
+        self.assertEqual((type(r["rules"]["cardusd"]), r["rules"]["cardusd"], r["rules"]["issueusd"]), (int, 1, 25))
+        for k in ("cardusd", "issueusd"):
+            self.assert_rule_bad_values(k, bad)
+        r = self.read_current()
+        self.assertEqual((r["rules"]["cardusd"], r["rules"]["issueusd"]), (1, 25))
+        for pair in ((0, 100000), (100000, 0)):
+            self.put({"rules": {"cardusd": pair[0], "issueusd": pair[1]}})
+            r = self.read_current()
+            self.assertEqual((r["rules"]["cardusd"], r["rules"]["issueusd"]), pair)
+        stored_bad = ((-1, "its rules (cardusd, issueusd or dayusd) is not"),
+                      (100001, "its rules (cardusd, issueusd or dayusd) is not"),
+                      (1.5, "its rules (cardusd, issueusd or dayusd) is not"),
+                      ("5", "field rules"), (None, "field rules"), (True, "field rules"))
+        for k in ("cardusd", "issueusd"):
+            self.assert_stored_bad_values(k, stored_bad)
+
+    def test_pushbatch_rule_boundaries(self):
+        """Bug caught: pushbatchwhen lost its default 2, refused 1, 100, 00:00 or 23:59, stored a count as text, or
+        accepted 0, >100, leading zeros, 24:00, 23:60 or single-digit hours; pushbatchtests lost its default linked
+        or accepted words other than linked/all; or a refusal changed the record."""
+        bad_when = ("0", "101", "-1", "05", "24:00", "23:60", "2:30", "off", "")
+        bad_tests = ("whole", "on", "All", "")
+        r = self.read_current()
+        self.assertEqual((r["rules"]["pushbatchwhen"], r["rules"]["pushbatchtests"]), (2, "linked"))
+        self.assert_rule_bad_values("pushbatchwhen", bad_when)
+        self.assert_rule_bad_values("pushbatchtests", bad_tests)
+        r = self.rec("rules", "pushbatchwhen=00:00", "pushbatchtests=all", keys=["prefix=area:"])
+        self.assertEqual((r["rules"]["pushbatchwhen"], r["rules"]["pushbatchtests"]), ("00:00", "all"))
+        r = self.rec("rules", "pushbatchwhen=02:30", "pushbatchtests=linked", keys=["prefix=area:"])
+        self.assertEqual((r["rules"]["pushbatchwhen"], r["rules"]["pushbatchtests"]), ("02:30", "linked"))
+        self.assertEqual(self.rec("rules", "pushbatchwhen=23:59", keys=["prefix=area:"])["rules"]["pushbatchwhen"], "23:59")
+        for v, want in (("1", 1), ("5", 5), ("100", 100)):
+            got = self.rec("rules", f"pushbatchwhen={v}", keys=["prefix=area:"])["rules"]["pushbatchwhen"]
+            self.assertEqual((type(got), got), (int, want))
+        self.assert_rule_bad_values("pushbatchwhen", bad_when)
+        self.assert_rule_bad_values("pushbatchtests", bad_tests)
+        r = self.read_current()
+        self.assertEqual((r["rules"]["pushbatchwhen"], r["rules"]["pushbatchtests"]), (100, "linked"))
+        for v in (1, 100, "00:00", "23:59"):
+            self.put({"rules": {"pushbatchwhen": v}})
+            self.assertEqual(self.read_current()["rules"]["pushbatchwhen"], v)
+        for v in ("linked", "all"):
+            self.put({"rules": {"pushbatchtests": v}})
+            self.assertEqual(self.read_current()["rules"]["pushbatchtests"], v)
+        self.assert_stored_bad_values("pushbatchwhen", ((0, "its rules (pushbatchwhen) is not"),
+                                                        (101, "its rules (pushbatchwhen) is not"),
+                                                        (1.5, "its rules (pushbatchwhen) is not"),
+                                                        ("24:00", "its rules (pushbatchwhen) is not"),
+                                                        ("23:60", "its rules (pushbatchwhen) is not"),
+                                                        ("2:30", "its rules (pushbatchwhen) is not"),
+                                                        (None, "field rules"), (True, "field rules")))
+        self.assert_stored_bad_values("pushbatchtests", (("whole", "field rules"), (True, "field rules"), (None, "field rules")))
+
+    def test_issue_creation_flag_boundaries(self):
+        """Bug caught: foremanissues, followupissues, releaseissues or splitissues lost its default true, polluted
+        rules.never, accepted values other than on/off or non-boolean stored values, or changed the record on refusal."""
+        flags = ("foremanissues", "followupissues", "releaseissues", "splitissues")
+        bad = ("maybe", "true", "1", "")
+        r = self.read_current()
+        self.assertEqual([r["rules"][k] for k in flags], [True, True, True, True])
+        for k in flags:
+            self.assert_rule_bad_values(k, bad)
+        r = self.rec("rules", *(f"{k}=off" for k in flags), keys=["prefix=area:"])
+        self.assertEqual(([r["rules"][k] for k in flags], r["rules"]["never"]), ([False, False, False, False], []))
+        r = self.rec("rules", "foremanissues=on", "splitissues=on", keys=["prefix=area:"])
+        self.assertEqual(([r["rules"][k] for k in flags], r["rules"]["never"]), ([True, False, False, True], []))
+        r = self.rec("rules", "followupissues=on", "releaseissues=on", keys=["prefix=area:"])
+        self.assertEqual(([r["rules"][k] for k in flags], r["rules"]["never"]), ([True, True, True, True], []))
+        for k in flags:
+            self.assert_rule_bad_values(k, bad)
+        self.put({"rules": {k: False for k in flags}})
+        self.assertEqual([self.read_current()["rules"][k] for k in flags], [False, False, False, False])
+        for k in flags:
+            self.assert_stored_bad_values(k, (("on", "field rules"), (1, "field rules"), (None, "field rules")))
+
+    def test_sweep_and_batch_flag_boundaries(self):
+        """Bug caught: docsweeps, harmbatch or healbatch read as true on a record saved before the rule existed,
+        dropped the key instead of storing false when turned off, polluted rules.never, accepted values other than
+        on/off or non-boolean stored values, or changed the record on refusal."""
+        flags = ("docsweeps", "harmbatch", "healbatch")
+        bad = ("maybe", "true", "shadow", "")
+        self.assertEqual([self.read_current()["rules"][k] for k in flags], [False, False, False])
+        for k in flags:
+            self.assert_rule_bad_values(k, bad)
+        self.put({"rules": {"P1": False}})
+        r = self.read_current()
+        self.assertEqual([r["rules"][k] for k in (*flags, "P1")], [False, False, False, False])
+        for k in flags:
+            r = self.rec("rules", f"{k}=on", keys=["prefix=area:"])
+            self.assertEqual((r["rules"][k], r["rules"]["never"]), (True, []))
+            r = self.rec("rules", f"{k}=off", keys=["prefix=area:"])
+            self.assertEqual((r["rules"][k], r["rules"]["never"]), (False, []))
+            self.assertIs(json.loads(self.file())["rules"][k], False)
+        for k in flags:
+            self.assert_rule_bad_values(k, bad)
+        self.put({"rules": {k: True for k in flags}})
+        self.assertEqual([self.read_current()["rules"][k] for k in flags], [True, True, True])
+        for k in flags:
+            self.assert_stored_bad_values(k, (("on", "field rules"), (1, "field rules"), (None, "field rules")))
+
+    def test_lint_visible_push_and_split_boundaries(self):
+        """Bug caught: lint, visible, push or split lost its default (true, false, false, on), overrode a saved
+        non-default value, polluted rules.never, accepted invalid values (such as visible=shadow or split=maybe) or
+        invalid stored values, or changed the record on refusal."""
+        bad = (("lint", ("maybe", "shadow", "")), ("visible", ("maybe", "shadow", "")),
+               ("push", ("maybe", "yes", "")), ("split", ("maybe", "all", "On", "")))
+        r = self.read_current()
+        self.assertEqual([r["rules"][k] for k in ("lint", "visible", "push", "split")], [True, False, False, "on"])
+        for k, vals in bad:
+            self.assert_rule_bad_values(k, vals)
+        toggles = (("lint=off", "lint", False), ("lint=on", "lint", True), ("visible=on", "visible", True),
+                   ("visible=off", "visible", False), ("push=on", "push", True), ("push=off", "push", False),
+                   ("split=off", "split", "off"), ("split=shadow", "split", "shadow"), ("split=on", "split", "on"))
+        for arg, k, want in toggles:
+            r = self.rec("rules", arg, keys=["prefix=area:"])
+            self.assertEqual((r["rules"][k], r["rules"]["never"]), (want, []))
+        for k, vals in bad:
+            self.assert_rule_bad_values(k, vals)
+        self.put({"rules": {"lint": False, "visible": True, "push": True, "split": "shadow"}})
+        r = self.read_current()
+        self.assertEqual([r["rules"][k] for k in ("lint", "visible", "push", "split")], [False, True, True, "shadow"])
+        for k in ("lint", "visible", "push"):
+            self.assert_stored_bad_values(k, (("yes", "field rules"), ("on", "field rules"), (1, "field rules"), (None, "field rules")))
+        self.assert_stored_bad_values("split", (("maybe", "field rules"), (True, "field rules"), (None, "field rules")))
+
+    def test_atomic_multi_rule_refusal(self):
+        """Bug caught: a multi-rule call whose first rule is valid and a later rule is invalid (such as
+        `issueusd=5 cardusd=-1`), or whose rules violate a cross-rule invariant (test rules or review limits),
+        partially wrote the valid rule instead of refusing atomically with the record unchanged."""
+        r = self.assert_rule_refused(("issueusd=5", "cardusd=-1"), "cardusd=-1")
+        self.assertEqual((r["rules"]["cardusd"], r["rules"]["issueusd"]), (10, 25))
+        self.rec("rules", "cardusd=7", keys=["prefix=area:"])
+        cases = (
+            (("issueusd=5", "cardusd=-1"), ("prefix=area:",), "cardusd=-1", None),
+            (("blockrun=10", "mutwhen=all"), ("prefix=area:",), "mutwhen=all", None),
+            (("push=on", "visible=shadow"), ("prefix=area:",), "visible=shadow", None),
+            (("cardusd=5", "teststeponly=on", "testskip=on"), ("prefix=area:",), None,
+             "control rules: testskip=on with teststeponly=on is refused"),
+            (("push=on", "teststeponly=on", "teststep=solo"), ("prefix=area:",), None,
+             "control rules: teststep=solo with teststeponly=on is refused"),
+            (("push=on", "reviewsmax=2", "reviewsmin=3"), ("prefix=area:", "reviews=3 1"), None,
+             "control rules: reviewsmin 3 is more than reviewsmax 2"),
+        )
+        for args, keys, bad_arg, expect in cases:
+            with self.subTest(args=args):
+                r = self.assert_rule_refused(args, bad_arg, keys=keys, expect=expect)
+                self.assertEqual([r["rules"][k] for k in ("cardusd", "issueusd", "blockrun", "mutwhen", "push",
+                                                          "teststeponly", "testskip", "teststep")],
+                                 [7, 25, 3, "off", False, False, False, "on"])
+
+    def test_unknown_nested_rule_keys_preserved_with_defaults_and_top_level_unknowns(self):
+        """Bug caught: a newer engine's unknown nested rule keys or top-level unknown keys were refused on read,
+        dropped when a control action saved the record, failed to merge with existing defaults, or allowed invalid
+        known fields or rules beside them to pass validation."""
+        self.put({"later": {"cli": "codex"}, "rules": {"later": "on", "futureLimit": 42}})
+        before = self.file()
+        r = self.rec("resume")
+        self.assertEqual(self.file(), before)
+        self.assertEqual((r["later"], r["rules"]["later"], r["rules"]["futureLimit"]), ({"cli": "codex"}, "on", 42))
+        self.assertEqual([r["cap"], r["rules"]["cardusd"], r["rules"]["issueusd"], r["rules"]["blockrun"],
+                          r["rules"]["docsweeps"], r["rules"]["split"], r["rules"]["push"]],
+                         [6, 10, 25, 3, False, "on", False])
+        r = self.rec("hold", "7")
+        disk = json.loads(self.file())
+        self.assertEqual((r["held"], disk["later"], disk["rules"]["later"], disk["rules"]["futureLimit"]),
+                         ([7], {"cli": "codex"}, "on", 42))
+        r = self.rec("rules", "push=on", "split=shadow", keys=["prefix=area:"])
+        disk = json.loads(self.file())
+        self.assertEqual((r["rules"]["push"], r["rules"]["split"], disk["later"], disk["rules"]["later"],
+                          disk["rules"]["futureLimit"]),
+                         (True, "shadow", {"cli": "codex"}, "on", 42))
+        r = self.assert_rule_refused(("push=maybe",), "push=maybe")
+        self.assertEqual((r["later"], r["rules"]["later"], r["rules"]["futureLimit"], r["rules"]["push"]),
+                         ({"cli": "codex"}, "on", 42, True))
+        r = self.assert_rule_refused(("issueusd=5", "cardusd=-1"), "cardusd=-1")
+        self.assertEqual((r["later"], r["rules"]["later"], r["rules"]["futureLimit"], r["rules"]["issueusd"]),
+                         ({"cli": "codex"}, "on", 42, 25))
+        bad_records = (
+            ({"mode": "fast", "later": {"cli": "codex"}, "rules": {"later": "on"}}, "field mode"),
+            ({"later": {"cli": "codex"}, "rules": {"push": "yes", "later": "on"}}, "field rules"),
+            ({"later": {"cli": "codex"}, "rules": {"healbatch": "on", "later": "on"}}, "field rules"),
+            ({"later": {"cli": "codex"}, "rules": {"cardusd": -1, "later": "on"}}, "its rules (cardusd, issueusd or dayusd) is not"),
+            ({"later": {"cli": "codex"}, "rules": {"blockrun": 101, "later": "on"}}, "its rules (blockrun) is not"),
+        )
+        for obj, why in bad_records:
+            with self.subTest(obj=obj):
+                self.assert_stored_refused(obj, why)
+
+
 class Calls(Base):
     def test_the_cli_and_the_daemon_run_it(self):
         """Bug caught: python3 -S -m pylib.control does not run the package, or the daemon does not serve the module
