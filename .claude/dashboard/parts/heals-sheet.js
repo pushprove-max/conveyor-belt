@@ -52,16 +52,28 @@
     if (window.history.state && window.history.state.sheet === at) { shut = at; window.history.back(); } else goAddr(null, false);
   }
   const closeSheet = () => { leave(); S.ctx.redraw(); };
+  const liveCtl = (el) => Boolean(el) && el.isConnected && !el.disabled && !el.closest('[hidden]');
   // The control on the page that opens sheet sh: its area's Review batch or File docs sweep card, read when the drawer
-  // closes (the page may have drawn it again). The drawer gives the focus back to it when no control on the page had
-  // the focus as the drawer opened (a reload or Forward opened the sheet): else Cancel, Self-heals list and Esc would
-  // give the focus back to the body, and a keyboard user would have to tab in again.
+  // closes (the page may have drawn it again). If the original area has no entries left (after a reload or another
+  // filing), fall back to another visible area button of the same project (preferring an area still in the sheet), then
+  // the selected Self-heals sub-tab, then any visible focusable control in S.el so Cancel, Self-heals list and Esc
+  // never drop focus back to the body.
   const openerOf = (sh) => () => {
     const act = sh.list === 'docs' ? 'heals-docs' : 'heals-batch';
-    return Array.from(S.el.querySelectorAll(`[data-act="${act}"]`)).find((b) => {
+    const btns = Array.from(S.el.querySelectorAll(`[data-act="${act}"]`)).filter((b) => {
       const c = b.closest('[data-area]'), tag = c && c.querySelector('.project-tag');
-      return Boolean(c) && (c.dataset.area || null) === (sh.area || null) && (!tag || tag.dataset.project === sh.repo);
-    }) || null;
+      return liveCtl(b) && Boolean(c) && (!tag || tag.dataset.project === sh.repo);
+    });
+    const same = btns.find((b) => (b.closest('[data-area]').dataset.area || null) === (sh.area || null));
+    if (same) return same;
+    if (btns.length) {
+      const pool = S.m ? poolOf(S.m, sh) : [];
+      const areas = new Set(sh.keys.map((k) => pool.find((x) => x.key === k)).filter(Boolean).map((r) => r.e.area || null));
+      return btns.find((b) => areas.has(b.closest('[data-area]').dataset.area || null)) || btns[0];
+    }
+    const tab = S.el.querySelector('[role="tab"][aria-selected="true"]');
+    if (liveCtl(tab)) return tab;
+    return Array.from(S.el.querySelectorAll('button, a[href]')).find(liveCtl) || null;
   };
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept but those
   // of off. count: the last count asked (countOf, parts/heals-cards.js), null before the first.
@@ -151,7 +163,11 @@
     marks.forEach((b) => { const f = fresh.querySelector(`[data-act="${b.dataset.act}"]`); if (f && f.dataset.label !== b.dataset.label) delete b.dataset.armed; });
     if (drawn && drawnFor === S.sheet && drawn.parentNode === R && R.childNodes.length === 1) patch(drawn, Array.from(fresh.childNodes));
     else { R.replaceChildren(fresh); drawn = fresh; drawnFor = S.sheet; }
-    if (OV() && !OV().shows(R)) { hold(); R.setAttribute('aria-label', fresh.getAttribute('aria-label')); OV().dialog(R, 'drawer', R.querySelector('.sh-sheet-title'), S.el.contains(document.activeElement) ? null : openerOf(S.sheet)); }
+    if (OV() && !OV().shows(R)) {
+      hold(); R.setAttribute('aria-label', fresh.getAttribute('aria-label'));
+      const had = S.el.contains(document.activeElement) ? document.activeElement : null, fall = openerOf(S.sheet);
+      OV().dialog(R, 'drawer', R.querySelector('.sh-sheet-title'), () => (liveCtl(had) ? had : fall()));
+    }
     armed.map(([x, end]) => [R.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
     if (k) S.ctx.focusQuiet(Array.from(R.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k));
   }
@@ -324,7 +340,8 @@
   // read askOne in parts/app-tabs.js does): ids, the ids on it, held, each id a batch card holds with that card (its
   // batched; and each id the dropped record holds as fixed by a batch card's end, with that card: healsbatchgone(),
   // lib/healsrejudge.sh, moves there the entries of a batch card that ended, so a card that landed before this read
-  // still counts; one healsfixed() dropped, with dropped.batch false (healsgone(), lib/heals.sh), is no filing), and readAt, when the project's snapshot the list is of began (null: not given); else null when the
+  // still counts; dropped.batch must be a non-empty string or finite number (as healsbatchgone() writes), so a
+  // healsfixed() drop — whether batch false or missing batch from an older build machine — is not counted as a filing), and readAt, when the project's snapshot the list is of began (null: not given); else null when the
   // answer is not that shape or has no such list. Data only: no page.
   function listNow(x, sh) {
     const p = x && x.panels && x.panels.declined, ls = p && !p.error && p.data && p.data.heals;
@@ -332,9 +349,10 @@
     const one = mine ? (sh.list === 'docs' ? mine.docs : mine) : null, es = one && one.entries, b = one && one.batched;
     if (!Array.isArray(es) || !b || typeof b !== 'object' || Array.isArray(b)) return null;
     const held = new Map(Object.entries(b));
+    const idOk = (v) => (typeof v === 'string' && v !== '') || (typeof v === 'number' && Number.isFinite(v));
     (Array.isArray(mine.dropped) ? mine.dropped : []).forEach((e) => {
-      const d = e && typeof e === 'object' ? e.dropped : null, c = d && typeof d === 'object' ? d.filed : null;
-      if (d && d.why === 'fixed' && d.batch !== false && ((typeof c === 'string' && c !== '') || typeof c === 'number') && typeof e.id === 'string' && !held.has(e.id)) held.set(e.id, c);
+      const d = e && typeof e === 'object' ? e.dropped : null, c = d && typeof d === 'object' ? d.filed : null, batch = d && typeof d === 'object' ? d.batch : null;
+      if (d && d.why === 'fixed' && idOk(batch) && idOk(c) && typeof e.id === 'string' && !held.has(e.id)) held.set(e.id, c);
     });
     return { ids: new Set(es.filter((e) => e && typeof e === 'object').map((e) => e.id)), held,
       readAt: typeof mine.readAt === 'string' ? mine.readAt : null };

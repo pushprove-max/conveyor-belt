@@ -256,7 +256,7 @@
   function manyPreview() {
     const h = S.ctx.h, a = S.ask, el = h('div', 'tests-preview tests-selbar-preview'), n = a.items.length;
     el.dataset.armed = '';
-    el.append(h('p', 'board-head', `Preview of ${n} ${n === 1 ? 'issue' : 'issues'}, one a file. Edit them, then file them.`));
+    el.append(h('p', 'board-head', n ? `Preview of ${n} ${n === 1 ? 'issue' : 'issues'}, one a file. Edit them, then file them.` : 'No issue is left in the preview.'));
     a.items.forEach((it) => {
       const item = h('div', 'tests-preview');
       item.dataset.file = it.file;

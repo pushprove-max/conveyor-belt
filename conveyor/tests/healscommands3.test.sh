@@ -69,3 +69,31 @@ t_snapkeptbuildother() {
   s=$(keptread | jq -c '.recordsNow.building')
   [ "$s" = 1 ] || fail "with loop.json (building 1, others [$c]) and $c, a land-branch card, picked in its second: recordsNow.building is $s, not 1"
 }
+
+# Self-heals entry h43b266e21c08. Bug it catches: recordsnow() omitted part on recordsNow.blocked rows, so an ordinary
+# split part blocking between snapshots lost Change Done-when until the next snapshot; a grown-change part must keep
+# grown true (or no part when cut since the snapshot) so amendable() still refuses it.
+t_snapkeptpart() {
+  local e e1=c20261117T100001-r-0 e2=c20261117T100002-r-0 e3=c20261117T100003-r-0 c2=c20261117T100020-r-0
+  local c4=c20261117T100040-r-0 c5=c20261117T100050-r-0 sp=c20261117T100030-r-7 s
+  setup '[]'
+  keptsnap "{\"health\": {\"blocked\": []}, \"needsYou\": {\"blocked\": []},
+    \"belt\": [
+      {\"card\": \"$e1\", \"issue\": 0, \"name\": \"Split part of #7\", \"title\": \"Belt part\", \"part\": {\"n\": 1, \"of\": 2}},
+      {\"card\": \"$e3\", \"issue\": 0, \"name\": \"Split part of #7\", \"title\": \"Grown part\", \"part\": {\"n\": 3, \"of\": 3, \"grown\": true}}
+    ],
+    \"queue\": {\"cards\": [{\"card\": \"$e2\", \"pins\": [\"$e2\"], \"part\": {\"n\": 2, \"of\": 2}}]}}"
+  e=$EPOCHSECONDS
+  keptline "$e1" 0 blocked "$(utcat "$e")" '{"reason": "stuck"}'
+  keptline "$c2" 0 picked "$(utcat "$e")" "{\"noIssue\": \"Split part of #7\", \"entry\": \"$e2\", \"title\": \"Queued part\"}"
+  keptline "$c2" 0 blocked "$(utcat "$e")" '{"reason": "stuck"}'
+  keptline "$e3" 0 blocked "$(utcat "$e")" '{"reason": "stuck"}'
+  keptline "$sp" 7 split "$(utcat "$e")" "{\"result\": \"split\", \"split\": {\"cards\": [\"$c4\"]}}"
+  keptline "$c4" 0 picked "$(utcat "$e")" "{\"noIssue\": \"Split part of #7\", \"entry\": \"$c4\", \"title\": \"Fresh split\"}"
+  keptline "$c4" 0 blocked "$(utcat "$e")" '{"reason": "stuck"}'
+  keptline "$c5" 0 picked "$(utcat "$e")" "{\"noIssue\": \"Split part of #7\", \"entry\": \"$c5\", \"title\": \"Fresh grown\"}"
+  keptline "$c5" 0 blocked "$(utcat "$e")" '{"reason": "stuck"}'
+  s=$(keptread | jq -c '[.recordsNow.blocked[] | [.card, (.part // null)]]')
+  [ "$s" = "[[\"$e1\",{\"n\":1,\"of\":2}],[\"$e3\",{\"n\":3,\"of\":3,\"grown\":true}],[\"$c2\",{\"n\":2,\"of\":2}],[\"$c4\",{\"n\":1,\"of\":1}],[\"$c5\",null]]" ] \
+    || fail "recordsNow.blocked parts: $s"
+}

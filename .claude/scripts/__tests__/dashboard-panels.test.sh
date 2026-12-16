@@ -246,4 +246,24 @@ parts '{"limit": null}' "$(snap)"
 IDLE_CYCLE=600 q '.idleCycleSec' '600' "panels() emits IDLE_CYCLE as idleCycleSec"
 IDLE_CYCLE='' q '.idleCycleSec' 'null' "panels() emits null idleCycleSec when IDLE_CYCLE is unset"
 
+# Bug it catches: a split part that blocked between full snapshots (recordsNow) had no part on its fromRecords row, so
+# Needs you hid Change Done-when on ordinary split parts until the next snapshot; a grown-change part keeps grown true.
+parts '{"limit": null}' "$(snap '{
+  "recordsNewer": true,
+  "belt": [
+    {"card": "c-belt", "issue": 0, "name": "Split part of #9", "title": "Belt part", "part": {"n": 1, "of": 2}},
+    {"card": "c-grown", "issue": 0, "name": "Split part of #9", "title": "Grown part", "part": {"n": 3, "of": 3, "grown": true}}
+  ],
+  "queue": {"next": [], "cards": [{"card": "c-q", "pins": ["c-q"], "part": {"n": 2, "of": 2}}]},
+  "recordsNow": {"blocked": [
+    {"card": "c-rn", "issue": 0, "name": "Split part of #9", "title": "From recordsNow", "reason": "blocked", "since": "'"$AT"'", "part": {"n": 2, "of": 2}},
+    {"card": "c-belt", "issue": 0, "name": "Split part of #9", "title": "Belt part", "reason": "blocked", "since": "'"$AT"'"},
+    {"card": "c-grown", "issue": 0, "name": "Split part of #9", "title": "Grown part", "reason": "blocked", "since": "'"$AT"'"},
+    {"card": "c-q", "issue": 0, "name": "Split part of #9", "title": "Queued part", "reason": "blocked", "since": "'"$AT"'"}
+  ], "waiting": []}
+}')"
+q '[.panels.needs.data.cards.blocked[] | [.card, .fromRecords, (.part // null)]]' \
+  '[["c-rn",true,{"n":2,"of":2}],["c-belt",true,{"n":1,"of":2}],["c-grown",true,{"n":3,"of":3,"grown":true}],["c-q",true,{"n":2,"of":2}]]' \
+  "fromRecords blocked split parts must carry part from recordsNow or kept belt/queue"
+
 echo "dashboard-panels: ok"

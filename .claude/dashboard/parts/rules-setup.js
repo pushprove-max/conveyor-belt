@@ -745,11 +745,13 @@
   // read while the record named no rule confirmed opened it on every rule) is no longer asked, and Next does not send
   // it. With none left the setup shuts. The step shown stays (a step that lost all its rules gives way to the one after
   // it): its index counts only the steps before it that are left, so no step not yet sent is passed over. same: the
-  // part is the one drawn (but its read time): with no asked rule gone and the Card Spine the box was drawn with
-  // (OB.spine: a Tests part alone keeps the Rules part), the box is shown as drawn, not drawn again (a redraw replaced
-  // the control in focus on each refresh of an idle Board).
+  // part is the one drawn (but its read time): with no asked rule gone and, when the step shown includes Card Spine,
+  // the Card Spine the box was drawn with (OB.spine: a Tests part alone keeps the Rules part), the box is shown as
+  // drawn, not drawn again (a redraw replaced the control in focus on each refresh of an idle Board).
   function onbKeepAsked(todo, same) {
-    if (same && OB.spine === shared0.spineKey() && OB.keys.every((k) => todo.includes(k))) { S.ctx.setHidden(OB.box, false); return; }
+    const cur = !OB.start ? onbSteps()[OB.step] : null;
+    const spine = !cur || !cur[1].includes('spine') || OB.spine === shared0.spineKey();
+    if (same && spine && OB.keys.every((k) => todo.includes(k))) { S.ctx.setHidden(OB.box, false); return; }
     const before = onbSteps().slice(0, OB.step).map(([name]) => name);
     OB.keys = OB.keys.filter((k) => todo.includes(k));
     if (!OB.keys.length) { onbClose(false); return; }

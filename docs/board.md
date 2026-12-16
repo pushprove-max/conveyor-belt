@@ -3388,7 +3388,7 @@ Clear. Judge, Run and Mutation check ask for all the selected files at once. Aft
 "queued", and the bar says that a check starts only when no card needs a test slot. Optimize shows one issue for each file, each with a title and a text that
 you can edit, and "File N issues" files them. Remove takes one issue out, and N goes down by one. If the newest
 figures show that a file in the preview now runs other test files, "File N issues" takes its issue out, files nothing
-and says why: click it again to file the others. Cancel files nothing. On the Control Tower v2 page, these issues show
+and says why: if other issues remain, click it again to file them. Cancel files nothing. On the Control Tower v2 page, these issues show
 in a **Bulk Optimize** window in the middle of the screen. Esc or Close closes it and files nothing. While the Board
 files the issues, the window shows a bar, and its buttons, Close and Esc do not work until the build machine replies. When you click an action, the bar shows a bar and
 "sent to the build machine" until the Board replies. Then it shows the reply for each file, and each file

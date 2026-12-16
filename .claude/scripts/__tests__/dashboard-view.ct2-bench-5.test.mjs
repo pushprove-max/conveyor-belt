@@ -371,3 +371,34 @@ test('Completed runs: a stale response for a deleted run triggers no redraw', as
     draws.restore();
   }
 });
+
+// Bug it catches: fewBoard() keyed the compact Leaderboard by arm (byArm) but left the Code lines table keyed by its
+// versioned label text, so archiving the newer of two single-task Conveyor runs replaced the surviving Code lines row.
+test('Compact Scoreboard: archiving a newer Conveyor run reuses the arm row in both Leaderboard and Code lines', async () => {
+  const set = BH.few();
+  const base = set.hist.runs[1], newerId = 'r20261108T220000-1111111';
+  const newerCol = { ...base.cols[0], key: `conveyor-${'8'.repeat(40)}`, engine: '8'.repeat(40), version: 'v1.8.0' };
+  const newerRun = { ...base, id: newerId, started: '2026-11-08T22:00:00Z', ended: '2026-11-08T22:06:00Z', cols: [newerCol] };
+  set.shows[newerId] = { ...set.shows[base.id], run: newerRun };
+  // Load with the v1.7.0 run cached first, then add v1.8.0, then archive v1.8.0 so the redraw runs in place.
+  const w = bench(), d = BH.open(w, set);
+  await settle(); await settle();
+  set.hist = { ...set.hist, runs: [newerRun, ...set.hist.runs], keys: [{ key: newerCol.key, at: [0], live: [0], figures: { sameTwice: null } }, ...set.hist.keys] };
+  d.panels.bench.data.bench.runsKey = 'added-v18';
+  next(w, d);
+  await settle(); await settle();
+  const tables = () => Array.from(page(w).querySelectorAll('table:not(.bench-runs)'));
+  const leaderRow = () => tables()[0].querySelector('tbody tr[data-arm="conveyor"]');
+  const linesRow = () => Array.from(tables()[1].querySelectorAll('tbody tr')).find((tr) => /^Conveyor v/.test(tr.firstElementChild.textContent));
+  const beforeLeader = leaderRow(), beforeLines = linesRow();
+  assert.ok(beforeLeader && beforeLines, 'both compact Scoreboard tables show the Conveyor row');
+  assert.match(beforeLines.firstElementChild.textContent, /^Conveyor v1\.8\.0/, 'Code lines starts on the newer Conveyor version');
+  assert.equal(beforeLines.dataset.arm, 'conveyor', 'Code lines row is keyed by data-arm');
+  set.hist = { ...set.hist, runs: set.hist.runs.map((r) => (r.id === newerId ? { ...r, archived: '2026-11-09T00:00:00Z' } : r)) };
+  d.panels.bench.data.bench.runsKey = 'archived-v18';
+  next(w, d);
+  await settle(); await settle();
+  assert.equal(leaderRow(), beforeLeader, 'Leaderboard reuses the Conveyor row when its version changes');
+  assert.equal(linesRow(), beforeLines, 'Code lines reuses the Conveyor row when its version changes');
+  assert.match(beforeLines.firstElementChild.textContent, /^Conveyor v1\.7\.0/, 'Code lines updated to the surviving Conveyor version');
+});

@@ -59,3 +59,30 @@ test('healsSummary: validates shape, decides old-server fallback, and projects p
   assert.equal(app.healsSummaryCount(sortedAll), 4, 'sort without project filter keeps whole-host count');
   assert.equal(app.healsSummaryCount(raw), 4, 'byProject does not mutate the whole-host summary');
 });
+
+// Bug it catches: app-pins.js required typeof m.holds === 'boolean', dropping control broadcasts from tabs opened before
+// the update (whose messages omit holds) so a refreshed tab kept stale pins until the next snapshot.
+test('app-pins: broadcasts omitting holds are delivered as holds false; non-boolean holds are dropped', () => {
+  const heard = [];
+  let chan = null;
+  class FakeChan {
+    constructor(name) { this.name = name; chan = this; }
+    postMessage() {}
+  }
+  const win = {
+    BroadcastChannel: FakeChan,
+    DASH_FOLLOWUPS: { place: () => 0 },
+    DASH_APP: { control: { answered: (...a) => heard.push(a) } },
+  };
+  vm.runInNewContext(read('parts/app-pins.js'), { window: win });
+  const rec = { mode: 'run', order: [9, 3] };
+  chan.onmessage({ data: { repo: 'sample', rec, at: 1234 } });
+  chan.onmessage({ data: { repo: 'sample', rec, at: 1235, holds: true } });
+  chan.onmessage({ data: { repo: 'sample', rec, at: 1236, holds: false } });
+  for (const bad of ['yes', 1, null, {}]) chan.onmessage({ data: { repo: 'sample', rec, at: 1237, holds: bad } });
+  assert.equal(JSON.stringify(heard), JSON.stringify([
+    [null, 'sample', rec, 1234, false],
+    [null, 'sample', rec, 1235, true],
+    [null, 'sample', rec, 1236, false],
+  ]));
+});

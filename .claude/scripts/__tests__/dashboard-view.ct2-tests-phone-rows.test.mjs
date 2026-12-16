@@ -244,8 +244,8 @@ test('Tests: Ctrl+K while Bulk Optimize files keeps the modal open and opens no 
   assert.equal(w.document.getElementById('cmdk').hidden, true, 'Ctrl+K while filing: the palette stays closed');
 });
 
-// Bug it catches: when the newest snapshot made the only file of the preview a runner, File took it out and the note
-// still said "Check the preview, then file it." with nothing left to file.
+// Bug it catches: when the newest snapshot made the only file of the preview a runner (or the user removed the last
+// draft), File took it out and the note or the preview heading still asked the user to edit and file with nothing left.
 test('Tests: File with its only file now wholeOnly does not ask to file again', () => {
   const d = snap(), { w, modal, note } = optimizing(d, [MERGE]);
   d.panels.tests.data.tests.files.find((f) => f.file === MERGE).wholeOnly = true;
@@ -254,6 +254,13 @@ test('Tests: File with its only file now wholeOnly does not ask to file again', 
   const input = `preview of ${MERGE}, a snapshot marks it wholeOnly, then File`;
   assert.match(note().textContent, /Nothing was filed\. No issue is left to file\./, `${input}: the note`);
   assert.doesNotMatch(note().textContent, /file it/, `${input}: the note asks to file nothing`);
+  const head = modal.querySelector('.tests-selbar-preview > .board-head').textContent;
+  assert.doesNotMatch(head, /Edit them|file them/, `${input}: the preview heading asks to file nothing`);
+  assert.equal(act(modal, 'bulk-file').disabled, true, `${input}: File is disabled`);
+  // Removing the only draft directly leaves no edit/file prompt either.
+  const rm = optimizing(snap(), [MERGE]);
+  act(rm.item(MERGE), 'many-remove').click();
+  assert.doesNotMatch(rm.modal.querySelector('.tests-selbar-preview > .board-head').textContent, /Edit them|file them/);
 });
 
 // The Tests part of a window `width` px wide: ct-shell.css's rules at that width (cssAt) in a style element, so

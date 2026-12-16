@@ -400,7 +400,7 @@
     s.append(K.table(['Arm', ['Resolved', 'r'], 'Resolve rate, 95% range', ['Cost', 'r'], ['Tokens', 'r'], ['Minutes', 'r']], rows.map((r) => [K.armSaid(r.a), { v: `${r.k}/${r.n}`, c: 'r' }, K.ciBar(r.k, r.n, r.a.s),
       { v: K.usd(r.f.cost), c: 'r' }, { v: K.kTok(r.f.tokens), c: 'r' }, { v: r.f.wall === null ? K.NOT_KEPT : String(r.f.wall), c: 'r' }]), 'bench-leader', byArm(rows)),
     ...fewCostNote(rows), h('h3', 'bench-h', 'Hidden tests and patch quality'),
-    K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r']], rows.map(fewLines)), h('p', 'bench-note', patchSaid(rows)), fewHidden(rows));
+    K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r']], rows.map(fewLines), null, byArm(rows)), h('p', 'bench-note', patchSaid(rows)), fewHidden(rows));
     return s;
   }
   function plainCost(names, n) {

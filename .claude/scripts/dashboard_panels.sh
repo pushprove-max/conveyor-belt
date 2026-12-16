@@ -486,13 +486,15 @@ PANELS_JQ="$PANELS_HISTORY_DEFS_JQ"'
   # of the snapshot'"'"'s waiting or blocked that the records no longer hold so is left out (a failing push, push true, is no
   # card'"'"'s block and stays), and a card stopped since is added, its title the one the records give it (recordsNow), else the snapshot'"'"'s belt, a
   # blocked one with its waitsOn (the sibling a split part is blocked on, else null: panels/needs.js offers Retry fresh only
-  # then; a row with no waitsOn, as an older engine'"'"'s recordsNow gives, or one that is no string, gets none, so no Retry fresh), and
+  # then; a row with no waitsOn, as an older engine'"'"'s recordsNow gives, or one that is no string, gets none, so no Retry fresh),
+  # its part when recordsNow or the snapshot'"'"'s belt or queue cards give one (parts/needs-amend.js offers Change Done-when on an ordinary split part), and
   # fromRecords true: it has no track, reviews or changed files, so the page draws it anew once a snapshot gives them.
   # $behind: each such record, {repo, at (its snapshotAt), building (loop.json'"'"'s count now; 0 once no process of the
   # loop lives, as then none builds)}.
   | def nowOf($r): [$r.snap | select(.recordsNewer == true) | .recordsNow | objects | select([.blocked, .waiting] | all(type == "array"))
       | def cards: map(objects | select(.card | type == "string")); {blocked: (.blocked | cards), waiting: (.waiting | cards)}][0];
-    def stopped($r): {card, issue, name, title: ((.title | strings) // (.card as $k | first($r.snap.belt[] | select(.card == $k) | .title)) // null), since, fromRecords: true} | tag($r);
+    def partOf($r): ((.part | objects) // (.card as $k | first(($r.snap.belt | arrays // [])[], ($r.snap.queue | objects | .cards | arrays // [])[] | select(.card == $k or ((.pins | arrays // []) | index($k) != null)) | .part | objects)) // null) as $p | if $p != null then {part: $p} else {} end;
+    def stopped($r): ({card, issue, name, title: ((.title | strings) // (.card as $k | first($r.snap.belt[] | select(.card == $k) | .title)) // null), since, fromRecords: true} + partOf($r)) | tag($r);
     ($R // [] | map(. as $r | nowOf($r) as $now
       | (.snap.needsYou.waiting[] | select($now == null or (.card | IN($now.waiting[].card))) | tag($r) | skips($r)),
         ($now.waiting // [] | .[] | select(.card | IN($r.snap.needsYou.waiting[].card) | not) | stopped($r) + {sentence}))) as $waiting

@@ -33,10 +33,12 @@ test('amendable: a part cut from a grown change has no Change Done-when; a split
   assert.equal(api.amendable({ name: 'Split part of #1453', part: { n: 2, of: 3 } }), true);
 });
 
-// Bug it catches: a part drawn from the records while the snapshot is behind (fromRecords) has no part, so a part cut
-// from a grown change could not be told apart and had the box, which partamendon() (conveyor/lib/partwait.sh) refuses.
-test('amendable: a part with no place from the snapshot has no Change Done-when', () => {
+// Bug it catches: a part drawn from the records while the snapshot is behind (fromRecords) with no part cannot tell a
+// grown cut apart, so it has no box; an ordinary split part that carries its part on a fromRecords row keeps the box.
+test('amendable: a part with no place from the snapshot has no Change Done-when; a fromRecords part with place has it', () => {
   assert.equal(api.amendable({ name: 'Split part of #1453', issue: 0, fromRecords: true }), false);
+  assert.equal(api.amendable({ name: 'Split part of #1453', issue: 0, fromRecords: true, part: { n: 2, of: 3 } }), true);
+  assert.equal(api.amendable({ name: 'Split part of #1453', issue: 0, fromRecords: true, part: { n: 3, of: 3, grown: true } }), false);
 });
 
 // Bug it catches: the note after Change Done-when told the owner to use Retry fresh on a part that waits on a shut

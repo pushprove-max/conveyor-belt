@@ -121,24 +121,31 @@
   }
   // GET debug of round r, read again when one of its debuggers changes state (its report and diff are then final), and
   // at a draw once the last read is READ_AGAIN old: main moves with no change in the round, and its compare with it.
-  // A snapshot that changes nothing of the Tests panel draws nothing, so each read ends with a draw READ_AGAIN later;
-  // that draw reads the round again only when its box is still shown, and comes only while the Tests panel is on the
-  // page: a tab switch takes it out, and a panel off the page is not drawn nor read each minute.
+  // A snapshot that changes nothing of the Tests panel draws nothing, so while Tests is on the page and the round's
+  // box is drawn, one timer waits the remaining time until READ_AGAIN; off the page it stops without re-arming, and
+  // switching back to Tests draws and reads again (or re-arms for the remaining time).
   const READ_AGAIN = 60000;
   const onPage = () => !!S.el && S.el.isConnected;
   function readDebug(r) {
     const repo = S.d.repo, key = `${repo}|${r.round}`, was = S.debugReads.get(key), stamp = r.items.map((a) => `${a.id}:${a.state}`).join('|');
-    if (typeof repo !== 'string' || (was && (was.busy || (was.stamp === stamp && Date.now() - was.at < READ_AGAIN)))) return;
-    const o = { stamp, at: Date.now(), busy: true, data: was ? was.data : null, error: null };
+    if (typeof repo !== 'string' || !onPage()) return;
+    const left = was ? READ_AGAIN - (Date.now() - was.at) : 0;
+    if (was && (was.busy || (was.stamp === stamp && left > 0))) {
+      if (!was.busy && was.stamp === stamp && left > 0) drawLater(key, was, left);
+      return;
+    }
+    const o = { stamp, at: Date.now(), busy: true, armed: false, data: was ? was.data : null, error: null };
     S.debugReads.set(key, o);
     window.fetch(`debug?repo=${encodeURIComponent(repo)}&round=${encodeURIComponent(r.round)}`)
       .then((x) => (x.ok ? x.json() : x.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${x.status}`)))))
       .then((x) => { if (obj(x) && Array.isArray(x.debuggers)) o.data = x; else o.error = 'the answer did not read'; }, (e) => { o.error = e && e.message ? e.message : 'no answer'; })
-      .then(() => { o.busy = false; if (S.debugReads.get(key) === o) { draw(); drawLater(key, o); } });
+      .then(() => { o.busy = false; if (S.debugReads.get(key) === o && onPage()) draw(); });
   }
-  // The draw READ_AGAIN after read o of key, while o is the round's last read; off the page, it waits another READ_AGAIN.
-  function drawLater(key, o) {
-    setTimeout(() => { if (S.debugReads.get(key) !== o) return; if (onPage()) draw(); else drawLater(key, o); }, READ_AGAIN);
+  // One draw wait ms after read o of key, while o is the round's last read and Tests is on the page; off the page it stops.
+  function drawLater(key, o, wait = READ_AGAIN) {
+    if (o.armed) return;
+    o.armed = true;
+    setTimeout(() => { o.armed = false; if (S.debugReads.get(key) === o && onPage()) draw(); }, wait);
   }
   // A report's parts by heading: {Cause: text, ...}, the text after its heading's line (and on it) to the next heading.
   function parse(text) {

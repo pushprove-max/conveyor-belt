@@ -807,10 +807,20 @@ snapprint() {
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
   triage "$SNAPDEFS"'$rs[0] as $r | '"$na$jf" "${heldargs[@]}" --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") "$KEPT" | tail -c +2
 }
+# Split-part place {n, of[, grown]} for recordsnow(): from kept needsYou.blocked, belt and queue.cards (by card id
+# and pins), plus split lines since the snapshot (never grown cuts), matched by card id or picked.entry.
+RECPARTS='([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((.card | type) == "string" and (.part | type) == "object") | {key: .card, value: .part}]
+  + [$s.belt | arrays | .[] | objects | select((.card | type) == "string" and (.part | type) == "object") | {key: .card, value: .part}]
+  + [$s.queue | objects | .cards | arrays | .[] | objects | select(.part | type == "object") | .part as $p | ([.card] + (.pins | arrays // [])) | unique[] | strings | {key: ., value: $p}]
+  + [$new[] | select(.step == "split" and (.split.cards | arrays | length > 0)) | .split.cards as $sc | range($sc | length) as $i | select($sc[$i] | type == "string") | {key: $sc[$i], value: {n: ($i + 1), of: ($sc | length)}}]
+  | from_entries) as $parts
+  | ([$new[] | select(.step == "picked" and (.card | type) == "string" and (.entry | type) == "string") | {key: .card, value: .entry}] | from_entries) as $ents
+  | def recpart: ($parts[.card] // ($ents[.card] as $e | if $e then $parts[$e] else null end)) as $p | if $p != null then {part: $p} else {} end; '
 # What the card records and loop.json say now, which stay current while a new build takes minutes: the kept snapshot
 # can show nothing blocked and nothing building while cards block and build (#1101). One object: blocked, each card
-# the records hold blocked now, as {card, issue, name, title, reason, since, waitsOn} (title: the belt's, else its picked line's; waitsOn: the
-# sibling card a split part is blocked on, as needsYou.blocked has it, else null): the kept snapshot's health blocked and waiting,
+# the records hold blocked now, as {card, issue, name, title, reason, since, waitsOn[, part]} (title: the belt's, else
+# its picked line's; waitsOn: the sibling card a split part is blocked on, as needsYou.blocked has it, else null; part:
+# a split part's place {n, of[, grown]} from RECPARTS, when known): the kept snapshot's health blocked and waiting,
 # but for a card with a closing line since <snapshotAt> or with no line left (retried), and each card whose last
 # closing line (landed, closed, blocked or pushed) since then is blocked (a pushed line does not follow a blocked line
 # of a failed filing, rows.jq filingfail: that blocked line, read before the pushed one when it came before
@@ -901,9 +911,9 @@ recordsnow() { # <snapshotAt> [<counts>]
       # lib/partwait.sh); a card blocked before the build has it from the kept needsYou.blocked.
       | ([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((.card | type) == "string" and (.waitsOn | type) == "string")
           | {key: .card, value: .waitsOn}] | from_entries) as $won
-      | ([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | select((.card | type) == "string")
-            | select($have[.card] != null and $ended[.card] == null) | {card, issue, name: (.name // $names[.card]), title: $titles[.card], reason, since, waitsOn: $won[.card]}]
-          + [$ends[] | select(.step == "blocked") | {card, issue, name: $names[.card], title: $titles[.card], reason, since: .time, waitsOn: ((.waitsOn | strings) // null)}]) as $all
+      | '"$RECPARTS"'([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | select((.card | type) == "string")
+            | select($have[.card] != null and $ended[.card] == null) | ({card, issue, name: (.name // $names[.card]), title: $titles[.card], reason, since, waitsOn: $won[.card]} + recpart)]
+          + [$ends[] | select(.step == "blocked") | ({card, issue, name: $names[.card], title: $titles[.card], reason, since: .time, waitsOn: ((.waitsOn | strings) // null)} + recpart)]) as $all
       | ([$s.belt | arrays | .[] | objects | .card | strings] | INDEX(.)) as $onbelt
       # Of the lines since of one card, its last step line (stepline, null with none) and the step that line $l puts it in,
       # as rows.jq names it, roughly (stepof; null with none).
