@@ -9,14 +9,19 @@
 # under any case. The case's own host file names a readable terms file. All but the host file is made once per run
 # (samplemake, lib.sh template) and copied.
 sample() {
-  coderepo; sampleenv
+  coderepo; samplebase
+  cp -a "$FIXTURE.sample/origin.git" "$T/$CASE/origin.git" && git -C "$S" remote set-url origin "$T/$CASE/origin.git" \
+    || fail "the sample origin was not made"
+  # The plugin's one release, v1.0.0, is the plugin copy's commit $B (gh lists $G/releases).
+  git -C "$D" tag v1.0.0 "$B" && git -C "$D" push -q origin v1.0.0 || fail "the plugin's release was not made"
+}
+# Sample's writable repo, gh stubs, board-venv, releases, host file and Claude plugins, without coderepo or origin copy.
+samplebase() {
+  sampleenv; export XDG_DATA_HOME=$T/$CASE/data
   template sample samplemake && mkdir -p "$XDG_CONFIG_HOME/conveyor" "$XDG_DATA_HOME/conveyor" && cp -a "$FIXTURE.sample/sample" "$S" \
-    && cp -a "$FIXTURE.sample/origin.git" "$T/$CASE/origin.git" && git -C "$S" remote set-url origin "$T/$CASE/origin.git" \
     && cp -a "$FIXTURE.sample/gh" "$G" && cp -a "$FIXTURE.sample/board-venv" "$XDG_DATA_HOME/conveyor/board-venv" \
     || fail "the sample repo was not made"
-  # The plugin's one release, v1.0.0, is the plugin copy's commit $B (gh lists $G/releases).
-  git -C "$D" tag v1.0.0 "$B" && git -C "$D" push -q origin v1.0.0 && echo '[{"tagName":"v1.0.0","isDraft":false,"isPrerelease":false}]' > "$G/releases" \
-    || fail "the plugin's release was not made"
+  echo '[{"tagName":"v1.0.0","isDraft":false,"isPrerelease":false}]' > "$G/releases"
   PATH=$G:$PATH
   # The machine's host file, with each CLI's route already set to its own login, as an earlier setup writes it: a case
   # of the route questions (t_setupproxy, t_apisetup) takes them out.
