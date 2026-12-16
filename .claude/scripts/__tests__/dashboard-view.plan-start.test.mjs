@@ -76,7 +76,7 @@ test('entering Plan folds the Action Dock, n still toggles it, and leaving puts 
 test('with no saved plan the stages after Start plan cannot be opened', async () => {
   const w = await page('?tab=plan');
   assert.ok($(w, '#plan-brief'));
-  assert.ok(step(w, 2).disabled && $(w, '#plan-document').disabled);
+  assert.ok(step(w, 2).disabled && $(w, '#plan-document').disabled && $(w, '#plan-file-step').disabled);
   assert.equal($(w, '.plan-stepper, #plan-next, #plan-chat'), null);
 });
 

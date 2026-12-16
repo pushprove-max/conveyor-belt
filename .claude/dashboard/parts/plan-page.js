@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// All Plans, Decisions and the saved document share a project draft and a polling timer.
+// 1. Brief, 2. Decisions, 3. Draft & Review and 4. Preflight & File share a project draft and a polling timer.
 (() => {
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
@@ -10,6 +10,7 @@
   const CT = () => window.CT_SHELL;
   const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the workspace shows
   const inFlight = (plan) => Boolean(plan?.live);
+  const isDocStage = (stage) => stage === 'document' || stage === 'file';
   const seatWords = (s) => [s.cli, s.model, s.effort].filter((x) => typeof x === 'string' && x).join(' · ');  // a seat or plan's, in words
   const roleOf = (key = 'builder') => {
     const r = view?.d?.modelSettings?.[key];
@@ -597,7 +598,7 @@
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
-    const tab = dr.sections[id] === 'document' ? 'plan-document' : `plan-stage-${dr.sections[id]}`;
+    const tab = dr.sections[id] === 'document' ? 'plan-document' : dr.sections[id] === 'file' ? 'plan-file-step' : `plan-stage-${dr.sections[id]}`;
     view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : 'plan-brief'));
   }
   function reviewDrawer(h, ctx, api) {
@@ -608,7 +609,7 @@
       dr.reviewOpen = false;
       drawer.remove();
       api.workspace.querySelectorAll('.task-row.highlighted').forEach((row) => row.classList.remove('highlighted'));
-      if (view?.renderParts?.scr === 'work' && view.renderParts.body.stage === 'document') {
+      if (view?.renderParts?.scr === 'work' && isDocStage(view.renderParts.body.stage)) {
         if (Array.isArray(view.renderParts.rules)) view.renderParts.rules[1] = null;
         view.renderParts.body.reviewOpen = false;
         view.renderParts.body.reviewSeat = null;
@@ -632,7 +633,7 @@
     }
     const busy = dr.busy || inFlight(plan) || Boolean(r.failed || r.readOnly);
     let body;
-    if (dr.sections[plan.id] === 'document') {
+    if (isDocStage(dr.sections[plan.id])) {
       const { repo } = view;
       const api = { plan, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
       const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible, stop,
@@ -642,7 +643,7 @@
         file: async (check) => {
           if (check) {
             const latest = await preflight();
-            if (!latest || view?.repo !== repo || planOf(repo) !== latest || dr.sections[plan.id] !== 'document'
+            if (!latest || view?.repo !== repo || planOf(repo) !== latest || !isDocStage(dr.sections[plan.id])
               || latest.filing || inFlight(latest) || !window.PLAN_FILE.gate(latest, window.PLAN_FILE.stateOf(dr, plan.id)).ok) return;
           }
           armOn('file', plan, plan.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${plan.id}`);
@@ -810,7 +811,7 @@
     const id = plan?.id, stage = id ? (dr.sections?.[id] ?? 2) : null, dec = id ? dr.dec?.[id] : null;
     const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale) };
     if (!id) return base;
-    if (stage !== 'document') return { ...base, active: dec?.active || '' };
+    if (!isDocStage(stage)) return { ...base, active: dec?.active || '' };
     return { ...base, reviewOpen: Boolean(dr.reviewOpen), reviewSeat: dr.reviewOpen ? (dr.reviewSeats?.[id] || null) : null, file: fileSnap(dr.file?.[id]), mockup };
   }
   function issuesSnap(dr) {
@@ -851,7 +852,7 @@
   const renderKey = (state = {}) => JSON.stringify(renderParts(state));
   const selectedOf = (dr, r, plan) => (dr.screen === 'work' ? plan : null) || (!dr.wait && window.PLAN_STATE.selected(dr, r.list)) || null;
   function partsOf(repo, dr, r, plan, selected) {
-    const mockup = dr.screen === 'work' && plan && dr.sections?.[plan.id] === 'document'
+    const mockup = dr.screen === 'work' && plan && isDocStage(dr.sections?.[plan.id])
       ? (window.PLAN_FILE?.docState?.(repo, plan) ?? null) : null;
     return renderParts({ repo, repos: view.repos, d: view.d, dr, r, plan, selected, mockup, theme: window.PLAN_DEC?.previewTheme?.() || '' });
   }

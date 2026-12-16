@@ -219,7 +219,7 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     for (const o of OPTIONS) assert.ok($(w, `#plan-opt-${o.id}`).closest('.opt-card').querySelector('iframe').srcdoc.includes(o.visualHtml), o.id);
     assert.deepEqual(Array.from(w.document.querySelectorAll('.cmp-table tbody tr'), row => Array.from(row.cells, cell => cell.textContent)), comparison);
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, false, false], 'no option is chosen before a pick');
-    assert.equal($(w, '#plan-stage-2').textContent, 'Decisions (0/1)');
+    assert.equal($(w, '#plan-stage-2').textContent, '2. Decisions (0/1)');
     const before = lists.length;
     $(w, '#plan-opt-B').click();
     await settle(); await settle();
@@ -229,7 +229,7 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     $(w, '#plan-document').click();
     await settle();
     const two = $(w, '#plan-stage-2');
-    assert.equal(two.textContent, 'Decisions (1/1)');
+    assert.equal(two.textContent, '2. Decisions (1/1)');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }

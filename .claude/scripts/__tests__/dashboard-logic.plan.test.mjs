@@ -376,7 +376,7 @@ test('Saved plans breaks ties by ID without reordering the feed or marking a sta
   const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: true, filed: false } };
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa', round: { round: 1, state: 'done', stale: true, seats: [], key: { planRev: 1 } } }];
   const { rows } = CT.planList(feed, { filter: 'Active', q: p.title + 'y' });
-  assert.deepEqual(plain(rows.map((r) => [r.p.id, r.badge])), [['aaaaaaaaaaaa', '0 / 0'], ['bbbbbbbbbbbb', 'Reviewed']]);
+  assert.deepEqual(plain(rows.map((r) => [r.p.id, r.badge])), [['aaaaaaaaaaaa', 'Decisions 0/0'], ['bbbbbbbbbbbb', 'Reviewed']]);
   assert.equal(feed[0], p);
 });
 

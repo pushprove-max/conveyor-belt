@@ -61,7 +61,7 @@ t_mockupdiffplanlist() {
   printf '%s\n' '{"panels": {"rules": {"error": null, "data": {"repo": "sample", "repos": ["sample"]}}},' \
     '"api": {"api/plans": [{"id": "0123456789ab", "planRev": 1, "cli": "claude", "model": "claude-opus-5-5", "effort": "high",' \
     '"state": "done", "run": 1, "created": "2026-12-08T05:00:00Z", "saved": {}}]}}' > "$d/snap.json" \
-    && printf '%s' '<body><script>document.body.innerHTML = `<h2>Plan</h2><button>Decisions (0/0)</button><span class="chip">0123456789ab</span>' \
+    && printf '%s' '<body><script>document.body.innerHTML = `<h2>Plan</h2><button>2. Decisions (0/0)</button><span class="chip">0123456789ab</span>' \
       '<h2>Decisions</h2>`;</script>' > "$d/mock.html" || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --page-click 'Open →' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
@@ -150,7 +150,7 @@ t_mockupdiffclick() {
       ' if (t === "Open example") open = true; if (t === "+ New plan") stage = 4; draw(); }); draw();</script>' > "$d/mock.html" \
     || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
-    --mockup-click '+ New plan' --page-click 'Open →' --page-click 'All Plans' 2>&1) || rc=$?
+    --mockup-click '+ New plan' --page-click 'Open →' --page-click '1. Brief' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs with clicks of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
   for f in 'heading Plans' 'button + Attach Image' 'button Discard draft' 'button Start Planning →'; do
@@ -175,12 +175,12 @@ t_mockupdiffstepline() {
     '"saved": {"decision": false, "mockup": false, "review": false, "filed": false}, "decisions": [' \
     '{"id": "D-01", "title": "Store", "options": [{"id": "A", "name": "File"}, {"id": "B", "name": "Table"}], "chosen": "A"},' \
     '{"id": "D-02", "title": "Layout", "options": [{"id": "A", "name": "Rows"}, {"id": "B", "name": "Grid"}]}]}]}}' > "$d/snap.json" \
-    && printf '%s' '<body><button>All Plans</button><button>Decisions (1/2)</button><button>Plan</button></body>' > "$d/mock.html" \
+    && printf '%s' '<body><button>1. Brief</button><button>2. Decisions (1/2)</button><button>3. Draft &amp; Review</button><button>4. Preflight &amp; File</button></body>' > "$d/mock.html" \
     || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan&dock=closed" --data "$d/snap.json" --page-click 'Open →' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs of the Board's Plan page with a live plan did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
-  grep -qx '  button Decisions (1/2)' <<<"$mine" && grep -qx '  button Decisions (1/2)' <<<"$page" \
-    && ! grep -E '^only in (mockup|page): button Decisions' <<<"$out" \
+  grep -qx '  button 2. Decisions (1/2)' <<<"$mine" && grep -qx '  button 2. Decisions (1/2)' <<<"$page" \
+    && ! grep -E '^only in (mockup|page): button 2\. Decisions' <<<"$out" \
     || fail "the Decisions tab did not match the saved count: $out"
 }

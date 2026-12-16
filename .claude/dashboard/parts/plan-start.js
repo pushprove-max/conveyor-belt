@@ -39,9 +39,22 @@
     api.edited();
     api.paint();
   }
+  function loadedIssueBox(h, api, selected, brief, count, fill) {
+    const box = h('div', 'gh-loaded-box'), head = h('div', 'gh-head'), name = h('div', 'gh-name');
+    const num = h('span', 'issue-pill', api.dr.record), title = fill(h('strong'), selected.title);
+    const body = fill(h('p'), typeof selected.body === 'string' ? selected.body : '');
+    box.id = 'gh-loaded-box';
+    num.id = 'gh-sel-num';
+    title.id = 'gh-sel-title';
+    body.id = 'gh-sel-body';
+    name.append(num, title);
+    head.append(name, api.button(h, 'Clear', 'btn btn-xs btn-quiet', 'btn-gh-clear', false, () => pickIssue(api, '')));
+    box.append(head, body, brief, count);
+    return box;
+  }
   function issuePane(h, ctx, api, selected, brief, count) {
     const { dr, button, loadIssues } = api, { rows = [], loading, error } = dr.issues || {};
-    const pane = h('div', 'gh-panel'), row = h('div', 'gh-search-row'), search = h('input'), list = h('div', 'gh-list');
+    const pane = h('div', 'gh-panel'), row = h('div', 'gh-search-row'), search = h('input'), issueCount = h('p', 'board-from gh-count'), list = h('div', 'gh-list');
     pane.id = 'composer-issue-pane';
     search.type = 'search';
     search.id = 'gh-search';
@@ -49,11 +62,16 @@
     search.setAttribute('aria-label', 'Search GitHub issues');
     search.value = dr.issueQuery;
     row.append(search, button(h, 'Refresh Issues', 'btn btn-sm', 'btn-gh-refresh', loading, loadIssues));
+    issueCount.id = 'gh-count';
     list.id = 'gh-list';
     const fill = (el, text) => ctx.text.fill(el, text, '', new Set(), 'title');
     const draw = () => {
       list.replaceChildren();
-      for (const issue of CT().planRecords(rows, dr.issueQuery)) {
+      const matched = CT().planRecords(rows, dr.issueQuery);
+      const ready = Boolean(dr.issues && Array.isArray(dr.issues.rows) && !loading && !error);
+      issueCount.hidden = !ready;
+      issueCount.textContent = ready ? CT().planIssueCount(matched.length, rows.length, Boolean(dr.issueQuery.trim())) : '';
+      for (const issue of matched) {
         const id = `#${issue.number}`, active = issue === selected;
         const item = button(h, '', active ? 'gh-item selected' : 'gh-item', 'gh-' + issue.number, false, () => pickIssue(api, id));
         item.dataset.gh = issue.number;
@@ -71,19 +89,8 @@
     };
     search.addEventListener('input', () => { dr.issueQuery = search.value; draw(); });
     draw();
-    pane.append(row, list);
-    if (!selected) return pane;
-    const box = h('div', 'gh-loaded-box'), head = h('div', 'gh-head'), name = h('div', 'gh-name');
-    const num = h('span', 'issue-pill', dr.record), title = fill(h('strong'), selected.title);
-    const body = fill(h('p'), typeof selected.body === 'string' ? selected.body : '');
-    box.id = 'gh-loaded-box';
-    num.id = 'gh-sel-num';
-    title.id = 'gh-sel-title';
-    body.id = 'gh-sel-body';
-    name.append(num, title);
-    head.append(name, button(h, 'Clear', 'btn btn-xs btn-quiet', 'btn-gh-clear', false, () => pickIssue(api, '')));
-    box.append(head, body, brief, count);
-    pane.append(box);
+    pane.append(row, issueCount, list);
+    if (selected) pane.append(loadedIssueBox(h, api, selected, brief, count, fill));
     return pane;
   }
   function clipboardImages(data) {
@@ -219,6 +226,10 @@
     card.append(composerHead(h, api));
     const issue = src[0] === 'issue';
     const selected = issue && dr.issues?.rows?.find((x) => `#${x.number}` === dr.record);
+    const action = selected ? `Refine ${dr.record}` : issue ? 'Load & Refine Issue' : 'Start Planning';
+    const expect = h('p', 'composer-expect', `${action} reads the repo, proposes visual decisions, and drafts issues. Nothing writes to GitHub until you click File.`);
+    expect.id = 'plan-composer-expect';
+    card.append(expect);
     const brief = h('textarea', 'composer-textarea');
     brief.id = issue ? 'gh-refine-note' : 'plan-brief';
     brief.setAttribute('aria-label', issue ? 'Refinement notes' : 'Plan brief');
@@ -227,8 +238,7 @@
     brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
     const count = h('small', 'board-from');
     const foot = h('div', 'composer-foot'), summary = h('div', 'shot-hint');
-    const label = selected ? `Refine ${dr.record} →` : issue ? 'Load & Refine Issue →' : 'Start Planning →';
-    const startBtn = api.button(h, label, 'btn btn-primary', 'plan-start', false, api.start);
+    const startBtn = api.button(h, `${action} →`, 'btn btn-primary', 'plan-start', false, api.start);
     const update = () => {
       const used = CT().planStartText(dr).length;
       count.hidden = !used || (issue && !dr.brief);

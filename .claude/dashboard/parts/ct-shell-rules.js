@@ -344,25 +344,52 @@
     const review = window.PLAN_REVIEW.roundOf(p);
     return review.bad || review.left || review.round?.stale || review.round?.findings.some((f) => !window.PLAN_REVIEW.dispOf(f));
   }
-  function planProgress(p) {
-    const D = window.PLAN_DEC, { list, bad } = D.decisionsOf(p);
-    if (bad) return 'Unreadable';
-    const done = D.decidedOf(list, D.revisitOf(p));
-    if (done === list.length && planSaved(p).review && !planReviewNeedsWork(p)) return 'Reviewed';
-    return `${done} / ${list.length}`;
+  function planDecisionBadge(rec) {
+    const D = window.PLAN_DEC, { list, bad } = D.decisionsOf(rec);
+    if (bad) return { text: 'Unreadable', tone: 'bad' };
+    const done = D.decidedOf(list, D.revisitOf(rec));
+    if (done === list.length && planSaved(rec).review && !planReviewNeedsWork(rec)) return { text: 'Reviewed', tone: 'ok' };
+    return { text: `Decisions ${done}/${list.length}`, tone: list.length > 0 && done === list.length ? 'ok' : 'info' };
   }
-  function planCard(p, title, status) {
-    const badge = status === 'Active' ? planProgress(p) : status;
+  function planStageBadge(p, opts) {
+    const rec = obj(p) || {}, o = obj(opts) || {};
+    if (rec.deletedAt) return { text: 'Trash', tone: 'bad' };
+    if (rec.archivedAt) return { text: 'Archived', tone: 'quiet' };
+    if (rec.live || planBusy([rec])) return { text: 'Running', tone: 'info' };
+    if (rec.filing?.state === 'done' || planSaved(rec).filed) return { text: 'Filed', tone: 'ok' };
+    if (window.PLAN_FILE?.currentPreflight?.(rec, o.pre)?.ok === true) return { text: 'Preflight passed', tone: 'ok' };
+    if (Array.isArray(rec.batch) && rec.batch.length > 0 && rec.batchFresh !== false) return { text: 'Draft ready', tone: 'ok' };
+    return planDecisionBadge(rec);
+  }
+  function planCardMeta(p, opts) {
+    const rec = obj(p) || {}, o = obj(opts) || {};
+    const modelName = typeof o.modelName === 'function' ? o.modelName : (m) => m;
+    const spend = num(rec.spent) && typeof o.money === 'function' ? o.money(rec.spent) : null;
+    const cli = typeof rec.cli === 'string' && rec.cli.trim() ? rec.cli.trim() : '';
+    const rawModel = typeof rec.model === 'string' && rec.model.trim() ? bareModel(cli, rec.model.trim()) : '';
+    const model = rawModel ? modelName(rawModel) : '';
+    const seat = [cli, model].filter(Boolean).join(' · ') || null;
+    const shots = Array.isArray(rec.shots) ? rec.shots.length : 0;
+    return { spend, seat, shots };
+  }
+  function planIssueCount(shown, total, filtered) {
+    const n = Number.isInteger(total) && total >= 0 ? total : 0;
+    const m = Number.isInteger(shown) && shown >= 0 ? shown : 0;
+    const noun = n === 1 ? 'issue' : 'issues';
+    return filtered ? `Showing ${m} of ${n} open ${noun}` : `Showing ${n} open ${noun}`;
+  }
+  function planCard(p, title, opts) {
+    const pre = obj(opts?.file) && obj(opts.file[p.id]) ? opts.file[p.id].pre : null;
+    const { text: badge, tone } = planStageBadge(p, { pre });
+    const meta = planCardMeta(p, opts);
     const time = Date.parse(p.updated);
-    return { p, title, badge, time: Number.isFinite(time) ? time : -Infinity,
-      tone: status !== 'Active' ? 'bad' : badge === 'Reviewed' ? 'ok' : 'info',
+    return { p, title, badge, tone, ...meta, time: Number.isFinite(time) ? time : -Infinity,
       when: p.deletedAt || p.archivedAt || p.updated,
       label: p.deletedAt ? 'Deleted' : p.archivedAt ? 'Archived' : 'Updated',
-      locked: Boolean(p.live || planBusy([p]) || (p.filing && p.filing.state !== 'done')),
-      shots: Array.isArray(p.shots) ? p.shots.length : 0 };
+      locked: Boolean(p.live || planBusy([p]) || (p.filing && p.filing.state !== 'done')) };
   }
   const PLAN_QUERY_MAX = 128;
-  function planList(list, { q, filter }) {
+  function planList(list, { q, filter }, opts) {
     const counts = { Active: 0, Archived: 0, Trash: 0 }, rows = [];
     const query = q.slice(0, PLAN_QUERY_MAX).trim().toLowerCase();
     for (const p of list) {
@@ -371,7 +398,7 @@
       if (status !== filter) continue;
       const title = window.PLAN_ACTIONS.titleOf(p);
       if (![title, p.id, p.description, p.issueNum ? `#${p.issueNum}` : ''].some((v) => typeof v === 'string' && v.toLowerCase().includes(query))) continue;
-      rows.push(planCard(p, title, status));
+      rows.push(planCard(p, title, opts));
     }
     rows.sort((a, b) => b.time - a.time || a.p.id.localeCompare(b.p.id));
     return { counts, rows };
@@ -616,5 +643,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
-    planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, activeTestFile, historicalTestFile };
+    planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, activeTestFile, historicalTestFile };
 })();

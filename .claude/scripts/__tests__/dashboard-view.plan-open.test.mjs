@@ -120,7 +120,8 @@ test('All Plans keeps the decision count, Planner menus follow the roster and St
   const p = { ...RUNNING, decisions, cli: 'codex', model: 'gpt-6.1-sol', effort: 'low' };
   const w = await onPlan([p]);
   const tabs = () => Array.from(w.document.querySelectorAll('.subtabs button'));
-  assert.deepEqual(tabs().map((b) => b.textContent), ['All Plans', 'Decisions (4/5)', 'Plan']);
+  assert.deepEqual(tabs().map((b) => b.textContent), ['1. Brief', '2. Decisions (4/5)', '3. Draft & Review', '4. Preflight & File']);
+  assert.equal(tabs()[3].disabled, true);
   tabs()[0].click();
   assert.ok($(w, '.plan-resume'));
   tabs()[1].click();
@@ -440,7 +441,7 @@ test('long names and four choices wrap without losing the comparison, note or re
     // An unclosed Plan rule nested the rest of the sheet and stripped the Board header of its layout.
     assert.equal(css('.topbar').display, 'flex');
     assert.equal($(w, '#plan-back').tabIndex, 0);
-    click('#plan-back', 'All Plans');
+    click('#plan-back', '1. Brief');
     assert.equal(w.document.activeElement.id, 'plan-brief');
     assert.equal($(w, '.plan-title').textContent, p.name);
     assert.equal(css('.plan-title').overflowWrap, 'anywhere');
@@ -477,7 +478,7 @@ test('long names and four choices wrap without losing the comparison, note or re
   assert.match($(w, 'dialog.plan-confirm').textContent, /Option C, changed: Keep it visible/);
   click('#plan-cancel', 'Cancel');
   assert.equal(w.document.activeElement.id, 'plan-send-choices');
-  click('#plan-document', 'Plan');
+  click('#plan-document', '3. Draft & Review');
   assert.ok($(w, '#plan-document-view'));
   $(w, '#plan-stage-2').click();
   await pick('#plan-clear', 'Clear pick');
@@ -544,7 +545,7 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
   $(w, '#plan-save-name').click();
   await settle(); await settle();
   assert.equal($(w, '.plan-head .plan-title').textContent, title + ' (Copy)');
-  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'page');
+  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step');
   assert.match($(w, '#plan-dec-2').textContent, /✓ Where should Clear filter go/);
   $(w, '#plan-dec-2').click();
   assert.match($(w, '.plan-dec-main').textContent, /Where should Clear filter go/);
@@ -726,7 +727,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   assert.equal($(w, `#plan-restore-${p.id}`), null);
   click('Active (3)');
   click('Open →', '.saved-card:has(#plan-title-dddddddddddd)');
-  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'page');
+  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step');
   assert.equal($(w, '.plan-head .plan-title').textContent, 'Release (Copy)');
 });
 

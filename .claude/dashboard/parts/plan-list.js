@@ -77,7 +77,7 @@
     if (edit.rev !== p.planRev) form.append(h('p', 'board-danger', 'This plan changed. Cancel and edit the latest version.'));
     return form;
   }
-  function planRow(h, ctx, api, { p, title, badge, shots, tone, label, when, locked }, state, change, blocked) {
+  function planRow(h, ctx, api, { p, title, badge, spend, seat, shots, tone, label, when, locked }, state, change, blocked) {
     const row = h('article', 'plan-resume-row saved-card' + (p.archivedAt && !p.deletedAt ? ' archived' : ''));
     const off = blocked || locked;
     const edit = state.edits.get(p.id);
@@ -100,6 +100,8 @@
     if (typeof p.description === 'string' && p.description) row.append(ctx.text.fill(h('p'), p.description, '', new Set(), 'reason'));
     const meta = h('div', 'saved-card-meta'), foot = h('div', 'saved-card-foot'), acts = h('div', 'card-icon-acts');
     meta.append(label, ctx.since(when, ' ago'));
+    if (spend) meta.append(h('span', 'saved-card-spend', `· ${spend}`));
+    if (seat) meta.append(ctx.text.fill(h('span', 'saved-card-seat'), `· ${seat}`, '', new Set(), 'title'));
     if (shots) meta.append(h('span', null, `· 🖼 ${shots} screenshot${shots === 1 ? '' : 's'}`));
     foot.append(acts);
     const action = (act, label, fn = () => change(p, act)) => {
@@ -120,7 +122,7 @@
       if (p.archivedAt) action('unarchive', 'Unarchive');
       else action('archive', 'Archive');
       action('delete', 'Delete');
-      foot.append(api.button(h, 'Open →', 'btn btn-primary btn-xs', `plan-resume-${p.id}`, false, open));
+      foot.append(api.button(h, 'Open →', 'btn btn-primary btn-xs saved-card-open', `plan-resume-${p.id}`, false, open));
     }
     row.append(meta, foot);
     return row;
@@ -128,7 +130,11 @@
   function renderList(h, ctx, r, api, draft) {
     const paint = api.refresh;
     const state = draft.list ??= { q: '', filter: 'Active', edits: new Map() };
-    const { counts, rows } = window.CT_SHELL.planList(r.list || [], state);
+    const { counts, rows } = window.CT_SHELL.planList(r.list || [], state, {
+      file: draft.file,
+      money: ctx.money,
+      modelName: (m) => ctx.modelName(m, api.repo),
+    });
     const box = h('section', 'plan-resume');
     box.setAttribute('aria-label', 'Saved plans');
     const blocked = Boolean(!r.list || r.failed || r.readOnly);
@@ -138,6 +144,15 @@
       box.append(status);
     }
     box.append(filters(h, api, state, counts, Boolean(r.list), paint));
+    if (state.filter === 'Trash' && counts.Trash > 0) {
+      const trashBar = h('div', 'plan-trash-bar');
+      trashBar.append(h('span', 'board-from', 'Plans in Trash do not auto-expire.'));
+      const emptyBtn = api.button(h, 'Empty Trash', 'btn btn-xs board-danger', 'plan-empty-trash',
+        draft.busy || blocked, (event) => emptyTrash(h, ctx, api, r, draft, event.currentTarget));
+      if (r.readOnly) emptyBtn.title = 'Read only. An admin can change plans.';
+      trashBar.append(emptyBtn);
+      box.append(trashBar);
+    }
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
     if (blocked) {
       const status = h('div', 'plan-list-status');
@@ -284,5 +299,86 @@
     else dialog.open = true;
     ctx.focusQuiet(named ? field : cancel);
   }
-  window.PLAN_LIST = { actions, changePlan, confirm, renderList, lock, lockRun, picker };
+  async function runEmptyTrash({ h, ctx, api, r, draft, trashed, close, purgeBtn, cancel, dismiss, progress, error }) {
+    if (draft.busy || r.failed || r.readOnly) {
+      error.replaceChildren();
+      ctx.text.fill(error, 'Cannot empty Trash now. Check the plan list.', '', new Set(), 'reason');
+      return;
+    }
+    purgeBtn.disabled = cancel.disabled = dismiss.disabled = true;
+    draft.busy = true;
+    api.refresh();
+    let deleted = 0;
+    const failures = [];
+    try {
+      for (let i = 0; i < trashed.length; i++) {
+        const p = trashed[i];
+        progress.textContent = `Deleting ${i + 1} of ${trashed.length}…`;
+        try {
+          await saveChange(ctx, api.repo, draft, p, 'purge');
+          deleted += 1;
+          if (draft.screen !== 'work' && draft.last === p.id) draft.last = null;
+        } catch (err) {
+          const msg = err && err.message ? err.message : 'The Board lost the reply.';
+          failures.push({ title: window.PLAN_ACTIONS.titleOf(p), msg });
+        }
+      }
+      await api.reread(api.repo);
+      if (!failures.length) {
+        draft.listNotice = `Emptied Trash. Permanently deleted ${deleted} ${deleted === 1 ? 'plan' : 'plans'}.`;
+        return close();
+      }
+      progress.textContent = `Deleted ${deleted} of ${trashed.length}. ${failures.length} failed.`;
+      error.replaceChildren();
+      for (const f of failures) {
+        error.append(ctx.text.fill(h('p', null), `${f.title}: ${f.msg}`, '', new Set(), 'reason'));
+      }
+      cancel.textContent = 'Close';
+      cancel.disabled = dismiss.disabled = false;
+      ctx.focusQuiet(cancel);
+    } finally {
+      draft.busy = false;
+      api.refresh();
+    }
+  }
+  function emptyTrash(h, ctx, api, r, draft, from) {
+    const trashed = (Array.isArray(r.list) ? r.list : []).filter((p) => p && p.deletedAt);
+    if (!trashed.length || draft.busy || r.failed || r.readOnly || document.getElementById('plan-empty-trash-dialog')) return;
+    const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+    const heading = h('h2', null, 'Empty Trash');
+    const progress = h('div', 'plan-trash-progress'), error = h('div'), acts = h('div', 'plan-name-actions');
+    dialog.id = 'plan-empty-trash-dialog';
+    heading.id = 'plan-empty-trash-heading';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    progress.setAttribute('role', 'status');
+    error.setAttribute('role', 'alert');
+    const close = () => {
+      dialog.remove();
+      ctx.focusQuiet(document.getElementById(from.id) || document.getElementById('plan-filter-Trash') || document.getElementById('plan-query'));
+    };
+    const dismiss = api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
+    const cancel = api.button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
+    const purgeBtn = api.button(h, 'Empty Trash', 'btn btn-final', 'plan-confirm-empty-trash', false,
+      () => runEmptyTrash({ h, ctx, api, r, draft, trashed, close, purgeBtn, cancel, dismiss, progress, error }));
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      if (!cancel.disabled) close();
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog || cancel.disabled) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
+    });
+    const countText = `${trashed.length} ${trashed.length === 1 ? 'plan' : 'plans'}`;
+    head.append(heading, dismiss);
+    acts.append(cancel, purgeBtn);
+    dialog.append(head, h('div', 'plan-bar plan-delete-info',
+      `Permanently delete ${countText} in Trash and their screenshots. This cannot be undone. Plans in Trash do not auto-expire.`),
+      progress, acts, error);
+    document.body.append(dialog);
+    if (dialog.showModal) dialog.showModal();
+    else dialog.open = true;
+    ctx.focusQuiet(cancel);
+  }
+  window.PLAN_LIST = { actions, changePlan, confirm, emptyTrash, renderList, lock, lockRun, picker };
 })();
