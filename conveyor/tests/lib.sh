@@ -428,16 +428,19 @@ setup() { # <issues json>: a fresh main repo, the three stubs, one billing and o
   mkdir -p "$T/$CASE" && cp -a "$FIXTURE/main" "$FIXTURE/stub" "$FIXTURE/origin" "$T/$CASE/" \
     || fail "the run's fixture could not be copied into the case's folder"
   caseown
-  # The state folder, as every reader finds it: with no host file (a case writes one into its own folder before
-  # setup, if any), it is the checkout's conveyor/state (lib/paths.sh), where the fixture seeded it, and asking the
-  # engine cost each case 0.08 s. With one, the seeded state moves to the folder the engine names.
+  casestate
+  echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH
+}
+# The state folder of a case's fixture copy, as every reader finds it: with no host file (a case writes one into its
+# own folder before setup, if any), it is $R/conveyor/state (lib/paths.sh), where the fixture seeded it, and asking the
+# engine cost each case 0.08 s. With one, the seeded state moves to the folder the engine names.
+casestate() {
   ST=$R/conveyor/state
   if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json" ]; then
     ST=$(loop state-dir) && [ -n "$ST" ] || fail "loop state-dir named no state folder for the case's host file"
     [ "$ST" = "$R/conveyor/state" ] || { mkdir -p "$ST" && cp -a "$R/conveyor/state/." "$ST/" && rm -rf "$R/conveyor/state"; } \
       || fail "the fixture's state could not be moved to $ST, the state folder of the case's host file"
   fi
-  echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH
 }
 # Main's origin and pack made the case's own, in a copy of the fixture (setup) or of a checkpoint (ckpt, tests/ckpt.sh)
 # in $T/$CASE, which names origin as ../origin and has no pack of its own. Starts no git and no jq (setupspawn.test.sh).

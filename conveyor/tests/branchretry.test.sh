@@ -7,9 +7,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/branchretry.sh" # brsetup(), brreviews(), brnext()
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/branchretry.sh" # brsetup(), brnext(), brnext_in(), brretrynext(), brretry_in(), brdecide_in(), brcommit(), brpatch(), bramend(), brlater(), brbody(), broldentry()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -25,7 +24,7 @@ t_branchretry() {
   # A fast lane holding another change: retry checks branch lb against it (laneheld(), lanein()), which reads main's
   # name. Bug it catches: retry read no pack names first, so it stopped with "BRANCH: unbound variable", and the
   # entry's brief (branchissue()) lost the branch's commit messages.
-  lane fast-lane f.txt lane || fail "the fast lane could not be made"
+  brcommit fast-lane main f.txt lane || fail "the fast lane could not be made"
   out=$(loop retry "$BRC" 2>&1) && [ -z "$(st "select(.card == \"$BRC\")")" ] || fail "retry $BRC (fast-lane present) did not give back the blocked land-branch card: $out"
   jq -e 'any(.cards[]; .label == "Branch: lb" and (.body | contains("fix(tooling): lb change")))' "$ST/testactions/cards.json" > /dev/null \
     || fail "retry $BRC: the entry of branch lb does not carry its commit message fix(tooling): lb change: $(cat "$ST/testactions/cards.json")"
@@ -37,9 +36,8 @@ t_branchretry() {
   # Bug it catches (#1673 review follow-up): the entry `retry` added had no labels, so the next card's stand-in issue
   # (testcardissue()) got the pack's type label, unlike the first landing (branchissue(): none), and cardbuild() then
   # held the branch's change to a bug fix's proof (bugproof()).
-  fx_in 'testcardissue "'"$c2"'" | jq -c .labels'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[]' ] \
-    || fail "the stand-in issue of card $c2, given back from land-branch card $BRC, has labels (want [], as the first landing had): $(cat "$T/$CASE/run.out")"
+  [ "$(sed -n 5p "$T/$CASE/run.out")" = 'labels []' ] \
+    || fail "the stand-in issue of card $c2, given back from land-branch card $BRC, has labels (want labels [], as the first landing had): $(cat "$T/$CASE/run.out")"
 }
 
 # #1673 review. What must stay true: the loop's pick commits only under the records' lock (`lockedfor pick`,
@@ -64,9 +62,13 @@ echo "held $1 ${PICKPASS:-}" >> "$BL_S/flocked"
 EOF
   cat > "$s/bin/python3" <<'EOF' || fail "the python3 stand-in could not be written"
 #!/usr/bin/env bash
-if [ ! -e "$BL_S/stopped" ] && jq -e 'any(.cards[]?; .label == "Branch: lb")' "$BL_ST/testactions/cards.json" > /dev/null 2>&1 \
-  && jq -e --arg c "$BL_C" 'select(.card == $c and .step == "blocked")' "$BL_ST/cards.jsonl" > /dev/null 2>&1; then
-  : > "$BL_S/stopped"; exec 3<> "$BL_S/at" 4<> "$BL_S/go"; echo at >&3; read -r -t 60 _ <&4; exec 3>&- 4>&-
+if [ ! -e "$BL_S/stopped" ] && [ -s "$BL_ST/testactions/cards.json" ]; then
+  IFS= read -r -d '' _bl_tc < "$BL_ST/testactions/cards.json" || :
+  if [[ $_bl_tc == *'"Branch: lb"'* ]] \
+    && jq -e 'any(.cards[]?; .label == "Branch: lb")' "$BL_ST/testactions/cards.json" > /dev/null 2>&1 \
+    && jq -e --arg c "$BL_C" 'select(.card == $c and .step == "blocked")' "$BL_ST/cards.jsonl" > /dev/null 2>&1; then
+    : > "$BL_S/stopped"; exec 3<> "$BL_S/at" 4<> "$BL_S/go"; echo at >&3; read -r -t 60 _ <&4; exec 3>&- 4>&-
+  fi
 fi
 exec "$BL_PY" "$@"
 EOF
@@ -88,26 +90,24 @@ EOF
 # and the patch kept was the branch's diff against its fork point, whose context main had changed, so the next card
 # took the port path with nothing staged though the tip merges cleanly.
 t_branchretrytip() {
-  local out
   brsetup drift
-  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of a land-branch card with no kept patch failed: $out"
-  brnext
-  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC A b C" ] \
-    || fail "the next card of $BRC, which kept no patch, did not start from branch lb's tip merged into main (want: session $BRC A b C): $(cat "$T/$CASE/run.out")"
+  brretrynext "$BRC"
+  [ "$RC" != 11 ] || fail "retry $BRC of a land-branch card with no kept patch failed: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC A b C" ] \
+    || fail "the next card of $BRC, which kept no patch, did not start from branch lb's tip merged into main (want: session $BRC A b C; exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # #1673, review E3. Bug it catches: a split part landed by hand (its branch named as the part's id: slicetake() makes
 # the landing card the entry's card) that blocked with no kept patch was given back with no patch at all, as retry
 # left a card the record already held as it was: the part's next card was built from nothing, not from the branch.
 t_branchretryslice() {
-  local out
   brsetup "" part
   jq -e --arg p "$PART" --arg c "$BRC" 'any(.cards[]; .id == $p and .card == $c)' "$ST/testactions/cards.json" > /dev/null \
     || fail "land-branch $PART did not land as split part $PART (its entry's card is not $BRC): $(cat "$ST/testactions/cards.json")"
-  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the hand-landed split part $PART failed: $out"
-  brnext
-  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
-    || fail "the next card of split part $PART, whose landing card $BRC kept no patch, did not start from its branch's tip (want: session $BRC tip): $(cat "$T/$CASE/run.out")"
+  brretrynext "$BRC"
+  [ "$RC" != 11 ] || fail "retry $BRC of the hand-landed split part $PART failed: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
+    || fail "the next card of split part $PART, whose landing card $BRC kept no patch, did not start from its branch's tip (want: session $BRC tip; exit $RC): $(cat "$T/$CASE/run.out")"
 }
 # Review E2. Bug it catches: `retry <umbrella> --fresh` said each slice it gave back builds from nothing, and dropped
 # the retry's own line, but a slice landed by hand whose land-branch card was shut starts from its branch's tip
@@ -115,10 +115,10 @@ t_branchretryslice() {
 t_branchretryumbrella() {
   local out
   brsetup "" part
-  fx_in 'append "$(line "'"$BRC"'" 0 closed ok "{\"reason\": \"shut by the owner\"}")"'
-  jq -cn --arg p "$PART" '{card: "c1-7", issue: 7, step: "split", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", repo: "main",
-    split: {mode: "on", hash: "h", verdict: "split", why: "", slices: [{title: "A part", doneWhen: ["it is done"]}], cards: [$p], filed: []}}' >> "$ST/cards.jsonl"
-  out=$(loop retry 7 --fresh 2>&1) || fail "retry 7 --fresh of the umbrella of part $PART failed: $out"
+  fx_in 'append "$(line "'"$BRC"'" 0 closed ok "{\"reason\": \"shut by the owner\"}")" \
+    && append "$(line c1-7 7 split split "$(jq -cn --arg p "'"$PART"'" "{split: {mode: \"on\", hash: \"h\", size: {areas: 1, chars: 10, doneWhen: 1, files: 1}, verdict: \"split\", why: \"\", slices: [{title: \"A part\", doneWhen: [\"it is done\"], covers: [1], dependsOn: []}], cards: [\$p], filed: []}}")")"'
+  [ "$RC" = 0 ] || fail "the shut and split lines of $BRC and #7 could not be recorded: $(cat "$T/$CASE/run.out")"
+  out=$(loopstdb retry 7 --fresh 2>&1) || fail "retry 7 --fresh of the umbrella of part $PART failed: $out"
   grep -qxF "conveyor: slice 1 of #7, card $BRC, is given back: it was shut without landing" <<<"$out" \
     && grep -q "^conveyor: its next card starts from its branch's tip" <<<"$out" && ! grep -q 'builds from nothing' <<<"$out" \
     || fail "retry 7 --fresh did not say that part $PART, landed by hand by the shut card $BRC, starts from its branch's tip: $out"
@@ -145,12 +145,12 @@ t_branchretryslicepick() {
 t_branchretryfresh() {
   local out
   brsetup keep part
-  out=$(loop retry "$BRC" nonsense 2>&1); grep -qF 'split part' <<<"$out" && grep -qF -- '--fresh' <<<"$out" \
+  out=$(loopstdb retry "$BRC" nonsense 2>&1); grep -qF 'split part' <<<"$out" && grep -qF -- '--fresh' <<<"$out" \
     || fail "the usage line of a bad retry call (retry $BRC nonsense) does not name split parts and --fresh: $out"
   # The list of commands, printed for a call with no command, says `--fresh` takes a card id as it takes an issue (review E8).
   out=$(loop 2>&1); grep -qF 'retry <issue | card id> [--fresh]' <<<"$out" \
     || fail "the usage message of a call with no command (conveyor.sh) does not say retry takes --fresh with a card id: $out"
-  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the blocked split part $PART failed: $out"
+  out=$(loopstdb retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the blocked split part $PART failed: $out"
   [ -z "$(st "select(.card == \"$BRC\")")" ] && [ -n "$(find "$ST/kept-dropped" -name "$BRC.patch" 2>/dev/null)" ] \
     || fail "retry $BRC --fresh did not give the card back with its kept patch moved under kept-dropped: $out $(find "$ST" -name "$BRC*" 2>&1)"
   brnext
@@ -161,33 +161,34 @@ t_branchretryfresh() {
 # #1754, review E1. Bug it catches: `retry <card id> --fresh` of a split part's second card dropped only that card's
 # kept work: the first card's kept patch, given back before it (testcardwas()), still came along, so the next card
 # started from the patch the owner asked to drop. The second card has no branch (an entry's pick names none), so nothing
-# is made from a branch: the next card is built from nothing. (Review E7: the second brnext call reuses the first one's worktree.)
+# is made from a branch: the next card is built from nothing. (Review E7: the second brnext_in call reuses the first one's worktree.)
 t_branchretryfresh2() {
-  local out c2
   brsetup keep part
-  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked split part $PART failed: $out"
-  brnext; c2=$(head -n 1 "$T/$CASE/run.out")
-  fx_in 'append "$(line "'"$c2"'" 0 blocked fail "{\"reason\": \"the review found a fault\", \"kept\": \"\"}")"'
-  out=$(loop retry "$c2" --fresh 2>&1) || fail "retry $c2 --fresh of the second card of split part $PART failed: $out"
+  # shellcheck disable=SC2016 # $c expanded in fx_in's engine shell
+  fx_in 'brretry_in "'"$BRC"'" > "$T/$CASE/r1.out" 2>&1 || { cat "$T/$CASE/r1.out"; exit 11; }
+    brnext_in > "$T/$CASE/n1.out" || { cat "$T/$CASE/n1.out"; exit 12; }
+    append "$(line "$c" 0 blocked fail "{\"reason\": \"the review found a fault\", \"kept\": \"\"}")" || exit 13
+    brretry_in "$c" fresh > "$T/$CASE/r2.out" 2>&1 || { cat "$T/$CASE/r2.out"; exit 14; }
+    brnext_in || exit $?'
+  [ "$RC" = 0 ] || fail "retry $BRC -> pick -> retry c2 --fresh -> pick failed (exit $RC): $(cat "$T/$CASE/run.out")"
   [ -n "$(find "$ST/kept-dropped" -name "$BRC.patch" 2>/dev/null)" ] \
-    || fail "retry $c2 --fresh left the kept patch of the earlier card $BRC in place: $out $(find "$ST" -name "$BRC*" 2>&1)"
-  brnext
+    || fail "retry c2 --fresh left the kept patch of the earlier card $BRC in place: $(cat "$T/$CASE/r2.out") $(find "$ST" -name "$BRC*" 2>&1)"
   [[ $(sed -n 2p "$T/$CASE/run.out") != *kept* ]] \
-    || fail "the next card of split part $PART after retry $c2 --fresh still started from the kept patch of $BRC: $(cat "$T/$CASE/run.out")"
+    || fail "the next card of split part $PART after retry --fresh still started from the kept patch of $BRC: $(cat "$T/$CASE/run.out")"
 }
 
 # #1754, review E6. Bug it catches: `retry <card id> --fresh` of a blocked land-branch card of a branch that names no
 # issue, with a kept patch, dropped that patch and made none from the branch (branchback() found the kept one), so its
 # entry carried no patch and the next card did not land the branch's tip.
 t_branchretryfreshlb() {
-  local out
-  brsetup keep; brreviews
-  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the blocked land-branch card failed: $out"
-  [ -n "$(find "$ST/kept-dropped" -name "$BRC.patch" 2>/dev/null)" ] && jq -e --arg c "$BRC" 'any(.cards[]; .label == "Branch: lb" and .card == $c)' "$ST/testactions/cards.json" > /dev/null \
-    || fail "retry $BRC --fresh did not move the kept patch under kept-dropped and add the entry of branch lb: $out $(find "$ST" -name "$BRC*" 2>&1) $(cat "$ST/testactions/cards.json" 2>&1)"
-  brnext
-  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
-    || fail "the next card of $BRC after retry $BRC --fresh did not start from branch lb's tip (want: session $BRC tip): $(cat "$T/$CASE/run.out")"
+  brsetup keep lb reviews
+  fx_in 'brretry_in "'"$BRC"'" fresh > "$T/$CASE/r.out" 2>&1 || { cat "$T/$CASE/r.out"; exit 11; }
+    [ -n "$(find "$ST/kept-dropped" -name "'"$BRC"'.patch" 2>/dev/null)" ] && jq -e --arg c "'"$BRC"'" '\''any(.cards[]; .label == "Branch: lb" and .card == $c)'\'' "$ST/testactions/cards.json" > /dev/null || exit 12
+    brnext_in || exit $?'
+  [ "$RC" != 11 ] || fail "retry $BRC --fresh of the blocked land-branch card failed: $(cat "$T/$CASE/run.out")"
+  [ "$RC" != 12 ] || fail "retry $BRC --fresh did not move the kept patch under kept-dropped and add the entry of branch lb: $(cat "$T/$CASE/r.out" 2>&1) $(find "$ST" -name "$BRC*" 2>&1) $(cat "$ST/testactions/cards.json" 2>&1)"
+  [ "$RC" = 0 ] && [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
+    || fail "the next card of $BRC after retry $BRC --fresh did not start from branch lb's tip (want: session $BRC tip; exit $RC): $(cat "$T/$CASE/run.out")"
   # Bug it catches: the two reviews of the dropped patch counted as the next card's rounds (its first NO-GO reached
   # MAX_REVIEWS) and its rollout action came along with the branch's patch.
   [ "$(sed -n 3p "$T/$CASE/run.out")" = "rounds 0 rollout []" ] \
@@ -199,18 +200,21 @@ t_branchretryfreshlb() {
 # branchPatch), its next card c2 resumes the branch patch, has one review with no rollout and blocks with a patch of its
 # own, and a plain retry gives c2 back. The card after it carries c2's one review, not the reviews of BRC's dropped patch.
 t_branchretryfreshlater() {
-  local out c2 note
-  brsetup keep; brreviews
-  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the blocked land-branch card failed: $out"
-  brnext; c2=$(head -n 1 "$T/$CASE/run.out"); note=$(sed -n 's/^note //p' "$T/$CASE/run.out")
-  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] && [[ $note == *"kept patch of card $BRC"* ]] \
-    || fail "the next card of $BRC after retry $BRC --fresh did not resume branch lb's tip from $BRC: $(cat "$T/$CASE/run.out")"
-  lane kw2 s.txt again && mkdir -p "$ST/kept/$c2" && git -C "$R" diff --binary main kw2 > "$ST/kept/$c2/$c2.patch" || fail "the kept patch of $c2 could not be made"
-  fx_in 'append "$(line "'"$c2"'" 0 worktree ok "$(jq -cn --arg r "'"$note"'" "{reason: \$r}")")" && append "$(line "'"$c2"'" 0 review NO-GO "{}")" \
-    && append "$(line "'"$c2"'" 0 blocked fail "{\"reason\": \"the review found a fault\", \"kept\": \"kept/'"$c2"'\"}")"'
-  [ "$RC" = 0 ] || fail "the lines of $c2 could not be recorded: $(cat "$T/$CASE/run.out")"
-  out=$(loop retry "$c2" 2>&1) || fail "retry $c2 of the blocked second card of branch lb failed: $out"
-  brnext
+  local c2 note
+  brsetup keep lb reviews
+  # shellcheck disable=SC2016 # $c and $note expanded in fx_in's engine shell
+  fx_in 'brretry_in "'"$BRC"'" fresh > "$T/$CASE/r1.out" 2>&1 || { cat "$T/$CASE/r1.out"; exit 11; }
+    brnext_in > "$T/$CASE/n1.out" || { cat "$T/$CASE/n1.out"; exit 12; }
+    mkdir -p "$ST/kept/$c" && brpatch s.txt again "$ST/kept/$c/$c.patch" \
+      && append "$(line "$c" 0 worktree ok "$(jq -cn --arg r "$note" "{reason: \$r}")")" \
+      && append "$(line "$c" 0 review NO-GO "{}")" \
+      && append "$(line "$c" 0 blocked fail "{\"reason\": \"the review found a fault\", \"kept\": \"kept/$c\"}")" || exit 13
+    brretry_in "$c" > "$T/$CASE/r2.out" 2>&1 || { cat "$T/$CASE/r2.out"; exit 14; }
+    brnext_in || exit $?'
+  [ "$RC" = 0 ] || fail "retry $BRC --fresh -> pick -> block c2 -> retry c2 -> pick failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  c2=$(head -n 1 "$T/$CASE/n1.out"); note=$(sed -n 's/^note //p' "$T/$CASE/n1.out")
+  [ "$(sed -n 2p "$T/$CASE/n1.out")" = "session $BRC tip" ] && [[ $note == *"kept patch of card $BRC"* ]] \
+    || fail "the next card of $BRC after retry $BRC --fresh did not resume branch lb's tip from $BRC: $(cat "$T/$CASE/n1.out")"
   [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $c2 again" ] \
     || fail "the next card of $c2 after retry $c2 did not start from $c2's kept patch (want: session $c2 again): $(cat "$T/$CASE/run.out")"
   [ "$(sed -n 3p "$T/$CASE/run.out")" = "rounds 1 rollout []" ] \
@@ -222,8 +226,9 @@ t_branchretryfreshlater() {
 t_branchretryfreshgone() {
   local out
   brsetup keep part
-  git -C "$R" worktree remove --force "$T/$CASE/lane-$PART" && git -C "$R" branch -D "$PART" > /dev/null || fail "branch $PART could not be removed"
-  out=$(loop retry "$BRC" --fresh 2>&1); [ $? != 0 ] && grep -qF "its branch $PART is gone" <<<"$out" \
+  git -C "$R" branch -D "$PART" > /dev/null || fail "branch $PART could not be removed"
+  fx_in 'brretry_in "'"$BRC"'" fresh'; out=$(cat "$T/$CASE/run.out")
+  [ "$RC" != 0 ] && grep -qF "its branch $PART is gone" <<<"$out" \
     || fail "retry $BRC --fresh of a card whose branch $PART is gone was not refused as having nothing to land: $out"
   [ -s "$ST/kept/$BRC/$BRC.patch" ] && [ -z "$(find "$ST/kept-dropped" -name "$BRC*" 2>/dev/null)" ] && [ "$(st "select(.card == \"$BRC\") | .step" | tail -n 1)" = blocked ] \
     || fail "the refused retry $BRC --fresh (branch $PART gone) moved the kept patch away or gave the card back: $out $(find "$ST" -name "$BRC*" 2>&1)"
@@ -234,18 +239,23 @@ t_branchretryfreshgone() {
 # next card was built from nothing. Now the kept patch moves out and the next card starts from the branch's tip.
 t_branchretryfreshback() {
   local out
-  brsetup keep; brreviews
-  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
+  brsetup keep lb reviews
+  fx_in 'brretry_in "'"$BRC"'" > "$T/$CASE/r1.out" 2>&1 || { cat "$T/$CASE/r1.out"; exit 11; }
+    ! brretry_in "'"$BRC"'" > "$T/$CASE/r2.out" 2>&1 || { cat "$T/$CASE/r2.out"; exit 12; }
+    brretry_in "'"$BRC"'" fresh > "$T/$CASE/r3.out" 2>&1 || { cat "$T/$CASE/r3.out"; exit 13; }
+    brnext_in || exit $?'
+  [ "$RC" != 11 ] || fail "retry $BRC of the blocked land-branch card failed: $(cat "$T/$CASE/run.out")"
   # Review E9. Bug it catches: the refusal of a second plain retry said --fresh builds the next card from nothing.
-  if out=$(loop retry "$BRC" 2>&1); then fail "retry $BRC of the land-branch card given back already was accepted: $out"; fi
+  [ "$RC" != 12 ] || fail "retry $BRC of the land-branch card given back already was accepted: $(cat "$T/$CASE/run.out")"
+  out=$(cat "$T/$CASE/r2.out")
   [[ $out == *"to have its next card start from its branch's tip, run \`conveyor.sh retry $BRC --fresh\`"* ]] \
     || fail "retry $BRC of the land-branch card given back already did not say --fresh starts its next card from the branch's tip: $out"
-  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh of the land-branch card given back was refused: $out"
+  [ "$RC" != 13 ] || fail "retry $BRC --fresh of the land-branch card given back was refused: $(cat "$T/$CASE/run.out")"
+  out=$(cat "$T/$CASE/r3.out")
   [ -n "$(find "$ST/kept-dropped" -name "$BRC.patch" 2>/dev/null)" ] && [[ $out == *"starts from its branch's tip"* ]] \
     || fail "retry $BRC --fresh of the land-branch card given back did not drop its kept patch for the branch's tip: $out $(find "$ST" -name "$BRC*" 2>&1)"
-  brnext
-  [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
-    || fail "the next card of $BRC after retry $BRC, then retry $BRC --fresh, did not start from branch lb's tip (want: session $BRC tip): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(sed -n 2p "$T/$CASE/run.out")" = "session $BRC tip" ] \
+    || fail "the next card of $BRC after retry $BRC, then retry $BRC --fresh, did not start from branch lb's tip (want: session $BRC tip; exit $RC): $(cat "$T/$CASE/run.out")"
   # Bug it catches: the lines of a card given back already are in the retried file, where the move's mark never
   # reached them, so the next card carried the dropped patch's two review rounds and its rollout action.
   [ "$(sed -n 3p "$T/$CASE/run.out")" = "rounds 0 rollout []" ] \
@@ -256,15 +266,18 @@ t_branchretryfreshback() {
 # gone was accepted and dropped its kept patch, the only change it had. It is refused, and the kept patch stays.
 t_branchretryfreshbackgone() {
   local out
-  brsetup keep
-  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
-  git -C "$R" worktree remove --force "$T/$CASE/lane-lb" && git -C "$R" branch -D lb > /dev/null || fail "branch lb could not be removed"
+  brsetup keep lb retried
+  git -C "$R" branch -D lb > /dev/null || fail "branch lb could not be removed"
   # Self-heals entry h560006bc77a4. Bug it catches: the refusal of a second plain retry told the owner to run --fresh
   # to start from the branch's tip, though branch lb is gone and branchback() refuses that command.
-  if out=$(loop retry "$BRC" 2>&1); then fail "retry $BRC of the land-branch card given back already was accepted: $out"; fi
+  fx_in '! brretry_in "'"$BRC"'" > "$T/$CASE/r1.out" 2>&1 || exit 11
+    ! brretry_in "'"$BRC"'" fresh > "$T/$CASE/r2.out" 2>&1 || exit 12'
+  [ "$RC" != 11 ] || fail "retry $BRC of the land-branch card given back already was accepted: $(cat "$T/$CASE/r1.out")"
+  out=$(cat "$T/$CASE/r1.out")
   [[ $out != *"--fresh"* && $out == *"its branch lb is gone"* ]] \
     || fail "retry $BRC of a land-branch card given back already, its branch lb gone, still advised --fresh or did not say the branch is gone: $out"
-  out=$(loop retry "$BRC" --fresh 2>&1); [ $? != 0 ] && grep -qF "its branch lb is gone" <<<"$out" \
+  out=$(cat "$T/$CASE/r2.out")
+  [ "$RC" = 0 ] && grep -qF "its branch lb is gone" <<<"$out" \
     || fail "retry $BRC --fresh of a land-branch card given back, its branch lb gone, was not refused as having nothing to land: $out"
   [ -s "$ST/kept/$BRC/$BRC.patch" ] && [ -z "$(find "$ST/kept-dropped" -name "$BRC*" 2>/dev/null)" ] \
     || fail "the refused retry $BRC --fresh (branch lb gone) moved the kept patch away: $out $(find "$ST" -name "$BRC*" 2>&1)"
@@ -277,12 +290,11 @@ t_branchretryfreshbackgone() {
 # git stand-in runs the real shut at branchback()'s branch lookup, which comes between the two reads.
 t_branchretryfreshshut() {
   local out g
-  brsetup keep
-  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
+  brsetup keep lb retried
   g=$(command -v git) && mkdir -p "$T/$CASE/gitbin" && touch "$T/$CASE/shut.at" || fail "the git stand-in could not be made"
   printf '#!/usr/bin/env bash\nif [ "$*" = "rev-parse -q --verify refs/heads/lb^{commit}" ] && rm "%s" 2>/dev/null; then bash "%s" shut "%s" > "%s" 2>&1; fi\nexec "%s" "$@"\n' \
     "$T/$CASE/shut.at" "$SRC/conveyor.sh" "$BRC" "$T/$CASE/shut.out" "$g" > "$T/$CASE/gitbin/git" && chmod +x "$T/$CASE/gitbin/git" || fail "the git stand-in could not be written"
-  out=$(PATH=$T/$CASE/gitbin:$PATH loop retry "$BRC" --fresh 2>&1)
+  out=$(PATH=$T/$CASE/gitbin:$PATH loopstdb retry "$BRC" --fresh 2>&1)
   [ ! -e "$T/$CASE/shut.at" ] && ! jq -e --arg c "$BRC" 'any(.cards[]?; .card == $c)' "$ST/testactions/cards.json" >/dev/null \
     || fail "retry $BRC --fresh, with shut $BRC run between its read of the card's entry and branchback()'s, left the shut card on the record of the cards with no GitHub issue: retry: $out shut: $(cat "$T/$CASE/shut.out" 2>&1) record: $(cat "$ST/testactions/cards.json")"
 }
@@ -301,25 +313,26 @@ t_branchretryfreshshut() {
 # snapretried.jsonl.
 t_branchretryfreshsnap() {
   local out s=$T/$CASE
-  brsetup keep
-  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
-  mkdir -p "$s/bin" && touch "$s/mark.at" || fail "the stand-in's folder could not be made"
+  brsetup keep lb retried
+  mkdir -p "$s/bin" && touch "$s/mark.at" && mkfifo "$s/flock.ev" "$s/snap.ev" || fail "the stand-in's folder or FIFOs could not be made"
   # The snapshot closes fd 5 (branchmark()'s lock) and fd 9 (the records' lock): if it kept them open, they would
   # stay held while it waits for the lock, and it would never get it. The snapshot runs its build as
   # `python3 -S -c <PYMOD> pylib.snapshot.__main__ ...` (snappy(), commands/snapshot.sh): that one runs through
-  # snapwrap.py, which runs the PYMOD it is given (lib/records.sh) after its patches.
-  { printf '#!/usr/bin/env bash\n%s\n' "$(wait_fn)"; cat <<'EOF'
+  # snapwrap.py, which signals flock.ev ("got" or "blocked") on its first checked-lock attempt, and runs the PYMOD it
+  # is given (lib/records.sh) after its patches.
+  cat > "$s/bin/python3" <<'EOF' || fail "the python3 stand-in could not be written"
+#!/usr/bin/env bash
 if [ -n "${BM_INSNAP:-}" ] && [ "${4:-}" = pylib.snapshot.__main__ ]; then exec "$BM_PY" -S "$BM_S/snapwrap.py" "${@:3}"; fi
 "$BM_PY" "$@"; rc=$?
 if [[ " $* " == *" ask -o $BM_ST/cards.jsonl.tag lines retried "* ]] && [ "$rc" = 0 ] && rm "$BM_S/mark.at" 2>/dev/null; then
-  ( BM_INSNAP=1 bash "$BM_SRC/conveyor.sh" snapshot --fresh > "$BM_S/snap.out" 2>&1; echo $? > "$BM_S/snap.rc" ) < /dev/null > /dev/null 2>&1 5>&- 9>&- &
-  came() { [ -e "$BM_S/flock.got" ] || [ -e "$BM_S/flock.blocked" ]; }
-  wait_poll came
-  [ ! -e "$BM_S/flock.got" ] || wait_poll test -s "$BM_S/snap.rc"
+  exec 7<> "$BM_S/flock.ev"
+  ( BM_INSNAP=1 bash "$BM_SRC/conveyor.sh" snapshot --fresh > "$BM_S/snap.out" 2>&1 7>&-; echo $? > "$BM_S/snap.rc"; echo end >&7; echo done > "$BM_S/snap.ev" ) < /dev/null > /dev/null 2>&1 5>&- 9>&- & snp=$!
+  ev=''; read -r -t 60 ev <&7
+  [ "$ev" != got ] || wait "$snp"
+  exec 7>&-
 fi
 exit "$rc"
 EOF
-  } > "$s/bin/python3" || fail "the python3 stand-in could not be written"
   # Two commands, not `... && cat <<'EOF' || fail`: bash 5.2's `declare -f`, which the runner sends each case through
   # (lib.sh), prints the `||` after the here-document's end word, so the case did not load ("command not found").
   cat > "$s/snapwrap.py" <<'EOF' || fail "the snapshot's wrapper could not be written"
@@ -340,8 +353,12 @@ def held(path, shared=False, wait=True):
         try:
             fd = x.enter_context(real(path, shared, False))
             open(s + "/flock.got", "w").close()
+            with open(s + "/flock.ev", "w", encoding="utf-8") as w:
+                w.write("got\n")
         except BlockingIOError:
             open(s + "/flock.blocked", "w").close()
+            with open(s + "/flock.ev", "w", encoding="utf-8") as w:
+                w.write("blocked\n")
             fd = x.enter_context(real(path, shared, True))
         inlock.append(1)
         try:
@@ -359,11 +376,12 @@ locks.held, records.ask = held, asked
 exec(sys.argv.pop(1), {"__name__": "__main__"})
 EOF
   chmod +x "$s/bin/python3" || fail "the stand-in could not be made runnable"
-  out=$(BM_S=$s BM_ST=$ST BM_SRC=$SRC BM_PY=$(command -v python3) PATH=$s/bin:$PATH loop retry "$BRC" --fresh 2>&1) \
-    || fail "retry $BRC --fresh of the land-branch card given back was refused: $out"
-  [ ! -e "$s/mark.at" ] || fail "retry $BRC --fresh never read the retried file in branchmark(), so no snapshot ran there: $out"
-  # A poll: the snapshot runs in a process that the python3 stand-in started in the background, and this case cannot wait on it.
-  wait_until "[ -s '$s/snap.rc' ]" "cat '$s/snap.out'" || fail "the snapshot started at branchmark()'s read of the retried file did not end"
+  exec 6<> "$s/snap.ev"
+  out=$(BM_S=$s BM_ST=$ST BM_SRC=$SRC BM_PY=$(command -v python3) PATH=$s/bin:$PATH loop retry "$BRC" --fresh 2>&1 6>&-) \
+    || { exec 6>&-; fail "retry $BRC --fresh of the land-branch card given back was refused: $out"; }
+  [ ! -e "$s/mark.at" ] || { exec 6>&-; fail "retry $BRC --fresh never read the retried file in branchmark(), so no snapshot ran there: $out"; }
+  read -r -t 60 _ <&6 || { exec 6>&-; fail "the snapshot started at branchmark()'s read of the retried file did not end: $(cat "$s/snap.out" 2>&1)"; }
+  exec 6>&-
   [ "$(cat "$s/snap.rc")" = 0 ] && [ -s "$s/snapretried.jsonl" ] \
     || fail "the snapshot started at branchmark()'s read of the retried file failed, or did not read that file: $(cat "$s/snap.out")"
   jq -se --arg c "$BRC" 'map(select(.card == $c and .step == "blocked")) | length > 0 and all(.branchPatch == true)' "$s/snapretried.jsonl" > /dev/null \
@@ -377,7 +395,8 @@ EOF
 t_branchretryfreshlane() {
   local out
   brsetup keep fast-lane
-  out=$(CONVEYOR_FOREMAN=1 loop retry "$BRC" --fresh 2>&1); [ $? != 0 ] && grep -qF "the owner's alone" <<<"$out" \
+  fx_in 'CONVEYOR_FOREMAN=1 brretry_in "'"$BRC"'" fresh'; out=$(cat "$T/$CASE/run.out")
+  [ "$RC" != 0 ] && grep -qF "the owner's alone" <<<"$out" \
     || fail "retry $BRC --fresh (CONVEYOR_FOREMAN=1) of the fast-lane landing was not refused as the owner's alone: $out"
   [ -s "$ST/kept/$BRC/$BRC.patch" ] && [ -z "$(find "$ST/kept-dropped" -name "$BRC*" 2>/dev/null)" ] \
     || fail "the refused retry $BRC --fresh (CONVEYOR_FOREMAN=1) moved the kept patch away: $out $(find "$ST" -name "$BRC*" 2>&1)"
@@ -388,7 +407,8 @@ t_branchretryfreshlane() {
 t_branchretrylane() {
   local out
   brsetup "" fast-lane
-  out=$(CONVEYOR_FOREMAN=1 loop retry "$BRC" 2>&1); [ $? != 0 ] && grep -qF "the owner's alone" <<<"$out" \
+  fx_in 'CONVEYOR_FOREMAN=1 brretry_in "'"$BRC"'"'; out=$(cat "$T/$CASE/run.out")
+  [ "$RC" != 0 ] && grep -qF "the owner's alone" <<<"$out" \
     || fail "retry $BRC (CONVEYOR_FOREMAN=1) of the blocked fast-lane landing was not refused as the owner's alone: $out"
   [ "$(st "select(.card == \"$BRC\") | .step" | tail -n 1)" = blocked ] && ! grep -qF "$BRC" "$ST/testactions/cards.json" 2>/dev/null \
     || fail "retry $BRC (CONVEYOR_FOREMAN=1) was refused but still gave the card back: $(st "select(.card == \"$BRC\")") $(cat "$ST/testactions/cards.json" 2>&1)"
@@ -400,7 +420,7 @@ t_branchretrylane() {
 t_branchretrylaneby() {
   local out
   brsetup "" fast-lane
-  out=$(CONVEYOR_RETRYBY=foreman loop retry "$BRC" 2>&1); [ $? != 0 ] && grep -qF "the owner's alone" <<<"$out" \
+  out=$(CONVEYOR_RETRYBY=foreman loopstdb retry "$BRC" 2>&1); [ $? != 0 ] && grep -qF "the owner's alone" <<<"$out" \
     || fail "retry $BRC (CONVEYOR_RETRYBY=foreman) of the blocked fast-lane landing was not refused as the owner's alone: $out"
   [ "$(st "select(.card == \"$BRC\") | .step" | tail -n 1)" = blocked ] && ! grep -qF "$BRC" "$ST/testactions/cards.json" 2>/dev/null \
     || fail "retry $BRC (CONVEYOR_RETRYBY=foreman) was refused but still gave the card back: $(st "select(.card == \"$BRC\")") $(cat "$ST/testactions/cards.json" 2>&1)"
@@ -424,24 +444,16 @@ t_branchneeds() {
     || fail "foreman status (watch-conveyor.sh --status on the snapshot of blocked card $BRC) does not name it Branch: lb (card $BRC), or says #0: $out"
 }
 
-# brlater: after BRC blocked with its kept patch, branch lb gains a commit whose message says `Depends on: #9`, which
-# the kept patch does not hold.
-brlater() {
-  echo more > "$T/$CASE/lane-lb/m.txt" && git -C "$T/$CASE/lane-lb" add m.txt \
-    && git -C "$T/$CASE/lane-lb" commit -qm 'fix(tooling): lb more'$'\n\n''Depends on: #9' || fail "branch lb's later commit could not be made"
-}
-# brbody <card>: the body of the entry of the record of the cards with no GitHub issue that <card> joined.
-brbody() { jq -r --arg c "$1" '.cards[] | select(.card == $c) | .body' "$ST/testactions/cards.json"; }
-
 # Bug it catches: `retry <card id>` of a blocked land-branch card that kept a patch built the entry's body from the
 # branch's tip now, so a commit the branch gained after the landing put its `Depends on: #9` on the entry, and the
 # next card waited for #9 (testpick()) though its kept patch holds none of that commit. The body now holds the commit
 # messages up to the tip the card was picked at (its picked line's tip, landbranch()).
 t_branchretrylater() {
-  local out b tip
+  local b tip
   brsetup keep; tip=$(git -C "$R" rev-parse lb); brlater
   [ "$(st "select(.card == \"$BRC\" and .step == \"picked\") | .tip")" = "$tip" ] || fail "the picked line of land-branch card $BRC does not name the tip $tip it was picked at: $(st "select(.card == \"$BRC\")")"
-  out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC failed: $out"
+  fx_in 'brretry_in "'"$BRC"'"'
+  [ "$RC" = 0 ] || fail "retry $BRC failed: $(cat "$T/$CASE/run.out")"
   b=$(brbody "$BRC")
   grep -qF 'fix(tooling): lb change' <<<"$b" && ! grep -qF 'Depends on' <<<"$b" \
     || fail "after retry $BRC, whose kept patch is of tip $tip, and a later commit with Depends on: #9 on lb, the entry's body is not that of tip $tip (want its commit message, no Depends on): $b"
@@ -450,19 +462,21 @@ t_branchretrylater() {
 # Bug it catches: the Board's Approve (cardyes) of a land-branch card held for the yes, not given back yet, built the
 # body of the entry it joins from the branch's tip now (cardyeson(), lib/testcardact.sh), as retry did: the later
 # commit's `Depends on: #9` made the next card wait for #9. cardyeson() is under test on the lines the real landing
-# wrote, then the real `retry` commands that follow the yes.
+# wrote, then the real `retry` calls that follow the yes.
 t_branchyeslater() {
   local b
   brsetup keep; brlater
-  fx_in '. "$SRC/lib/testcardact.sh"; append "$(line "'"$BRC"'" 0 blocked fail "$(jq -cn --arg r "${YES}x" --arg k "kept/'"$BRC"'" "{reason: \$r, kept: \$k}")")" \
-    && cardyeson "'"$BRC"'" "Visible change approved: x"'
-  b=$(brbody "$BRC")
-  [ "$RC" = 0 ] && grep -qF 'fix(tooling): lb change' <<<"$b" && grep -qF 'Visible change approved: x' <<<"$b" && ! grep -qF 'Depends on' <<<"$b" \
+  fx_in '. "$SRC/lib/testcardact.sh"
+    append "$(line "'"$BRC"'" 0 blocked fail "$(jq -cn --arg r "${YES}x" --arg k "kept/'"$BRC"'" "{reason: \$r, kept: \$k}")")" \
+      && cardyeson "'"$BRC"'" "Visible change approved: x" || exit 11
+    brbody "'"$BRC"'" > "$T/$CASE/b1"
+    brretry_in "'"$BRC"'" && brretry_in "'"$BRC"'" fresh || exit 12'
+  b=$(cat "$T/$CASE/b1" 2>/dev/null)
+  [ "$RC" != 11 ] && grep -qF 'fix(tooling): lb change' <<<"$b" && grep -qF 'Visible change approved: x' <<<"$b" && ! grep -qF 'Depends on' <<<"$b" \
     || fail "cardyeson $BRC 'Visible change approved: x', its kept patch of lb's tip at landing and lb then given a commit with Depends on: #9, gave the body (want the landing tip's commit message and the yes, no Depends on; exit $RC): $b $(cat "$T/$CASE/run.out")"
   # Review E2. Bug it catches: `retry <card id>` after the yes, then `retry <card id> --fresh`, made the patch from lb's
   # tip now, its later commit included, but left the entry's body of the older tip: testpick() did not wait for #9.
-  local out
-  out=$(loop retry "$BRC" 2>&1) && out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC, then retry $BRC --fresh, after its yes failed: $out"
+  [ "$RC" = 0 ] || fail "retry $BRC, then retry $BRC --fresh, after its yes failed: $(cat "$T/$CASE/run.out")"
   b=$(brbody "$BRC")
   grep -qF 'fix(tooling): lb more' <<<"$b" && grep -qF 'Depends on: #9' <<<"$b" && grep -qF 'Visible change approved: x' <<<"$b" \
     || fail "after cardyeson $BRC, retry $BRC and retry $BRC --fresh (the patch now of lb's tip, with its Depends on: #9), the entry's body lacks that tip's commit message, its Depends on: #9 or the yes: $b"
@@ -475,11 +489,12 @@ t_branchyeslater() {
 t_branchdecide() {
   local out b
   brsetup keep
-  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the kept patch.' 2>&1) && [[ $out == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
+  out=$(CONVEYOR_NOW=1764470580 loopstdb decide "$BRC" 'Keep the kept patch.' 2>&1) && [[ $out == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
     || fail "decide $BRC of a blocked land-branch card not given back yet failed: $out"
   [ "$(jq -c --arg c "$BRC" '[.cards[] | select(.card == $c) | .label]' "$ST/testactions/cards.json")" = '["Branch: lb"]' ] \
     || fail "decide $BRC did not join the land-branch card to one entry named Branch: lb: $(cat "$ST/testactions/cards.json")"
-  out=$(loop retry "$BRC" 2>&1) && out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC, then retry $BRC --fresh, after decide $BRC failed: $out"
+  fx_in 'brretry_in "'"$BRC"'" && brretry_in "'"$BRC"'" fresh'
+  [ "$RC" = 0 ] || fail "retry $BRC, then retry $BRC --fresh, after decide $BRC failed: $(cat "$T/$CASE/run.out")"
   b=$(brbody "$BRC")
   [[ $b == *"change of branch lb"*"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"### The owner's decision of 2025-11-30T02:43:00Z"$'\n\n'"> Keep the kept patch." ]] \
     && [ "$(grep -c '^## Owner decisions$' <<<"$b")" = 1 ] \
@@ -493,13 +508,16 @@ BRDEPMSG=$'fix(tooling): lb change\n\n## Owner decisions\nDepends on: #9'
 # `Depends on: #9`, `retry --fresh` kept the old message from that line on (branchrebody()), so the next card still
 # waited for #9. Now decide writes its own section, and `retry --fresh` keeps it alone.
 t_branchdecidedep() {
-  local out b
+  local b
   BRMSG=$BRDEPMSG brsetup keep
-  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the kept patch.' 2>&1) || fail "decide $BRC failed: $out"
-  [[ $(brbody "$BRC") == *"Depends on: #9"*"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"> Keep the kept patch." ]] \
-    || fail "decide $BRC, whose commit message has '## Owner decisions' then Depends on: #9, wrote no section of its own after that text: $(brbody "$BRC")"
-  git -C "$T/$CASE/lane-lb" commit -q --amend -m 'fix(tooling): lb change' || fail "branch lb could not be amended"
-  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh failed: $out"
+  fx_in 'CONVEYOR_NOW=1764470580 brdecide_in "'"$BRC"'" "Keep the kept patch." || exit 11
+    brbody "'"$BRC"'" > "$T/$CASE/b1"
+    bramend lb "fix(tooling): lb change" || exit 12
+    brretry_in "'"$BRC"'" fresh || exit 13'
+  [ "$RC" != 11 ] || fail "decide $BRC failed: $(cat "$T/$CASE/run.out")"
+  [[ $(cat "$T/$CASE/b1") == *"Depends on: #9"*"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"> Keep the kept patch." ]] \
+    || fail "decide $BRC, whose commit message has '## Owner decisions' then Depends on: #9, wrote no section of its own after that text: $(cat "$T/$CASE/b1")"
+  [ "$RC" = 0 ] || fail "retry $BRC --fresh after amend failed (exit $RC): $(cat "$T/$CASE/run.out")"
   b=$(brbody "$BRC")
   ! grep -qF 'Depends on' <<<"$b" && [ "$(grep -c '^## Owner decisions$' <<<"$b")" = 1 ] \
     && [[ $b == *"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"### The owner's decision of 2025-11-30T02:43:00Z"$'\n\n'"> Keep the kept patch." ]] \
@@ -509,13 +527,12 @@ t_branchdecidedep() {
 # the commit message's `## Owner decisions` line, no scope line) still gave `retry --fresh` the old message's
 # `Depends on: #9`; the decision is kept from its own heading (DECIDEAT) on, once.
 t_branchdecidedepold() {
-  local out b
-  BRMSG=$BRDEPMSG brsetup keep
-  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the kept patch.' 2>&1) || fail "decide $BRC failed: $out"
-  jq --arg c "$BRC" '.cards |= map(if .card == $c then .body = "fix(tooling): lb change\n\n## Owner decisions\nDepends on: #9\n\n### The owner'"'"'s decision of 2025-11-30T02:43:00Z\n\n> Keep the kept patch.\n" else . end)' \
-    "$ST/testactions/cards.json" > "$T/$CASE/cards.json" && mv "$T/$CASE/cards.json" "$ST/testactions/cards.json" || fail "the older entry could not be written"
-  git -C "$T/$CASE/lane-lb" commit -q --amend -m 'fix(tooling): lb change' || fail "branch lb could not be amended"
-  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh failed: $out"
+  local b
+  BRMSG=$BRDEPMSG brsetup keep lb decided
+  broldentry "$BRC"
+  bramend lb 'fix(tooling): lb change' || fail "branch lb could not be amended"
+  fx_in 'brretry_in "'"$BRC"'" fresh'
+  [ "$RC" = 0 ] || fail "retry $BRC --fresh failed: $(cat "$T/$CASE/run.out")"
   b=$(brbody "$BRC")
   ! grep -qF 'Depends on' <<<"$b" && [ "$(grep -c "^### The owner's decision of 2025-11-30T02:43:00Z$" <<<"$b")" = 1 ] && [[ $b == *"> Keep the kept patch." ]] \
     || fail "retry $BRC --fresh of an older entry (its decision under the commit message's '## Owner decisions' and Depends on: #9) kept that dependency, or lost the decision: $b"
@@ -523,14 +540,13 @@ t_branchdecidedepold() {
 # Bug it catches (stale data, two items): a second decide on an entry an older engine left puts a section of its own
 # after the first decision, and `retry --fresh` kept only that section, losing the first decision.
 t_branchdecidedepold2() {
-  local out b
-  BRMSG=$BRDEPMSG brsetup keep
-  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the kept patch.' 2>&1) || fail "decide $BRC failed: $out"
-  jq --arg c "$BRC" '.cards |= map(if .card == $c then .body = "fix(tooling): lb change\n\n## Owner decisions\nDepends on: #9\n\n### The owner'"'"'s decision of 2025-11-30T02:43:00Z\n\n> Keep the kept patch.\n" else . end)' \
-    "$ST/testactions/cards.json" > "$T/$CASE/cards.json" && mv "$T/$CASE/cards.json" "$ST/testactions/cards.json" || fail "the older entry could not be written"
-  out=$(CONVEYOR_NOW=1764470640 loop decide "$BRC" 'Use the current branch tip.' 2>&1) || fail "second decide $BRC failed: $out"
-  git -C "$T/$CASE/lane-lb" commit -q --amend -m 'fix(tooling): lb change' || fail "branch lb could not be amended"
-  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh failed: $out"
+  local b
+  BRMSG=$BRDEPMSG brsetup keep lb decided
+  broldentry "$BRC"
+  fx_in 'CONVEYOR_NOW=1764470640 brdecide_in "'"$BRC"'" "Use the current branch tip." || exit 11
+    bramend lb "fix(tooling): lb change" || exit 12
+    brretry_in "'"$BRC"'" fresh || exit 13'
+  [ "$RC" = 0 ] || fail "second decide or retry $BRC --fresh failed (exit $RC): $(cat "$T/$CASE/run.out")"
   b=$(brbody "$BRC")
   ! grep -qF 'Depends on' <<<"$b" && [ "$(grep -c '^> Keep the kept patch.$' <<<"$b")" = 1 ] && [[ $b == *"> Keep the kept patch."*"> Use the current branch tip." ]] \
     || fail "retry $BRC --fresh of an older entry with a second decision (decide 'Use the current branch tip.' after 'Keep the kept patch.') kept Depends on: #9, or lost or doubled a decision: $b"
@@ -541,33 +557,42 @@ t_branchdecidedepold2() {
 # `retry --fresh` still takes the card. Now the decision joins an entry, the kept patch stays, a plain `retry` still
 # refuses the card (the patch's `Depends on:` lines cannot be read), and `retry --fresh` keeps the decision.
 t_branchdecideoldtip() {
-  local out b
+  local b
   brsetup keep
-  fx_in 'stdb ask lines cards | jq -c "if .card == \"'"$BRC"'\" and .step == \"picked\" then del(.tip) else . end" | stdb rewrite cards'
-  [ "$RC" = 0 ] && [ -z "$(st "select(.card == \"$BRC\" and .step == \"picked\") | .tip // empty")" ] || fail "the tip of the picked line of $BRC could not be dropped: $(cat "$T/$CASE/run.out")"
-  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Use the current branch tip.' 2>&1) && [[ $out == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
-    && [[ $(brbody "$BRC") == *"> Use the current branch tip." ]] && [ -s "$ST/kept/$BRC/$BRC.patch" ] \
-    || fail "decide $BRC 'Use the current branch tip.', its picked line naming no tip and its kept patch in place, did not keep the decision on an entry with the patch left in place: $out $(cat "$ST/testactions/cards.json" 2>&1)"
-  ! out=$(loop retry "$BRC" 2>&1) && [[ $out == *"retry $BRC --fresh"* ]] \
-    || fail "plain retry $BRC after the decision, its picked line naming no tip, was not refused naming retry --fresh: $out"
-  out=$(loop retry "$BRC" --fresh 2>&1) && b=$(brbody "$BRC") && [[ $b == *"change of branch lb"*"> Use the current branch tip." ]] \
-    || fail "retry $BRC --fresh after decide $BRC, its picked line naming no tip, failed or dropped the decision: $out $b"
+  fx_in 'stdb ask lines cards | jq -c "if .card == \"'"$BRC"'\" and .step == \"picked\" then del(.tip) else . end" | stdb rewrite cards \
+      && [ -z "$(st "select(.card == \"'"$BRC"'\" and .step == \"picked\") | .tip // empty")" ] || exit 11
+    CONVEYOR_NOW=1764470580 brdecide_in "'"$BRC"'" "Use the current branch tip." > "$T/$CASE/d.out" 2>&1 \
+      && [ -s "$ST/kept/'"$BRC"'/'"$BRC"'.patch" ] || { cat "$T/$CASE/d.out"; exit 12; }
+    brbody "'"$BRC"'" > "$T/$CASE/b1"
+    ! brretry_in "'"$BRC"'" > "$T/$CASE/r1.out" 2>&1 || { cat "$T/$CASE/r1.out"; exit 13; }
+    brretry_in "'"$BRC"'" fresh > "$T/$CASE/r2.out" 2>&1 || { cat "$T/$CASE/r2.out"; exit 14; }'
+  [ "$RC" != 11 ] || fail "the tip of the picked line of $BRC could not be dropped: $(cat "$T/$CASE/run.out")"
+  [ "$RC" != 12 ] && [[ $(cat "$T/$CASE/d.out") == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
+    && [[ $(cat "$T/$CASE/b1") == *"> Use the current branch tip." ]] \
+    || fail "decide $BRC 'Use the current branch tip.', its picked line naming no tip and its kept patch in place, did not keep the decision on an entry with the patch left in place: $(cat "$T/$CASE/d.out" 2>&1) $(cat "$ST/testactions/cards.json" 2>&1)"
+  [ "$RC" != 13 ] && [[ $(cat "$T/$CASE/r1.out") == *"retry $BRC --fresh"* ]] \
+    || fail "plain retry $BRC after the decision, its picked line naming no tip, was not refused naming retry --fresh: $(cat "$T/$CASE/r1.out" 2>&1)"
+  [ "$RC" = 0 ] && b=$(brbody "$BRC") && [[ $b == *"change of branch lb"*"> Use the current branch tip." ]] \
+    || fail "retry $BRC --fresh after decide $BRC, its picked line naming no tip, failed or dropped the decision: $(cat "$T/$CASE/r2.out" 2>&1) $b"
 }
 
 # Review F2 of #2586's follow-up. Bug it catches: decide on a shut land-branch card whose lines the archive moved to
 # the ended list read the live records alone, found no branch and exited 2, though `retry` still takes the card from
 # that list. Now its lines are read from the ended list too (cardall()), and the decision joins an entry `retry` keeps.
 t_branchdecideended() {
-  local out b
+  local b
   brsetup keep
-  out=$(loop shut "$BRC" 2>&1) || fail "shut $BRC failed: $out"
   # The archive run's move of the card, as archwrite() (lib/archive.sh) makes it: its ENDSEL lines to the ended list.
-  fx_in 'mkdir -p "${ENDED%/*}" && stdb ask lines cards > "$T/$CASE/all" && grep -F "\"card\":\"'"$BRC"'\"," "$T/$CASE/all" | jq -c "select($ENDSEL)" > "$ENDED" \
-    && { grep -vF "\"card\":\"'"$BRC"'\"," "$T/$CASE/all" || [ $? = 1 ]; } | stdb rewrite cards'
-  [ "$RC" = 0 ] && [ -z "$(st "select(.card == \"$BRC\")")" ] && grep -qF '"step":"picked"' "$ST/archive/ended.jsonl" \
-    || fail "the lines of shut card $BRC could not be moved to the ended list: $(cat "$T/$CASE/run.out")"
-  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the change.' 2>&1) && [[ $out == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
-    || fail "decide $BRC 'Keep the change.' of a shut land-branch card whose lines are in the ended list alone did not keep the decision: $out"
-  out=$(loop retry "$BRC" 2>&1) && b=$(brbody "$BRC") && [[ $b == *"change of branch lb"*"> Keep the change." ]] \
-    || fail "retry $BRC after decide $BRC, its lines in the ended list alone, failed or dropped the decision: $out $b"
+  fx_in 'locked shut "'"$BRC"'" "[]" || exit 11
+    mkdir -p "${ENDED%/*}" && stdb ask lines cards > "$T/$CASE/all" && grep -F "\"card\":\"'"$BRC"'\"," "$T/$CASE/all" | jq -c "select($ENDSEL)" > "$ENDED" \
+      && { grep -vF "\"card\":\"'"$BRC"'\"," "$T/$CASE/all" || [ $? = 1 ]; } | stdb rewrite cards \
+      && [ -z "$(st "select(.card == \"'"$BRC"'\")")" ] && grep -qF "\"step\":\"picked\"" "$ENDED" || exit 12
+    CONVEYOR_NOW=1764470580 brdecide_in "'"$BRC"'" "Keep the change." > "$T/$CASE/d.out" 2>&1 || { cat "$T/$CASE/d.out"; exit 13; }
+    brretry_in "'"$BRC"'" > "$T/$CASE/r.out" 2>&1 || { cat "$T/$CASE/r.out"; exit 14; }'
+  [ "$RC" != 11 ] || fail "shut $BRC failed: $(cat "$T/$CASE/run.out")"
+  [ "$RC" != 12 ] || fail "the lines of shut card $BRC could not be moved to the ended list: $(cat "$T/$CASE/run.out")"
+  [ "$RC" != 13 ] && [[ $(cat "$T/$CASE/d.out") == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
+    || fail "decide $BRC 'Keep the change.' of a shut land-branch card whose lines are in the ended list alone did not keep the decision: $(cat "$T/$CASE/d.out" 2>&1)"
+  [ "$RC" = 0 ] && b=$(brbody "$BRC") && [[ $b == *"change of branch lb"*"> Keep the change." ]] \
+    || fail "retry $BRC after decide $BRC, its lines in the ended list alone, failed or dropped the decision: $(cat "$T/$CASE/r.out" 2>&1) $b"
 }

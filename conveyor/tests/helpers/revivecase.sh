@@ -13,12 +13,6 @@ rv_nopush() {
   printf %s "${s/\"push\":true/\"push\":false}" > "$ST/control.json"
 }
 
-# Synchronous non-kill retry/shut CLI calls: route stdb/ctlpy to the slot's state daemon when active (zyg_ok, zyg_stdb).
-rv_cli() {
-  if zyg_ok; then ( eval "$(zyg_stdb)"; loop "$@" )
-  else loop "$@"; fi
-}
-
 # rv_kepttest <card>: seeds a genuine kept-test-eligible prior card of #7 (accepted Test-step failure reason family,
 # kept review with verdict, base, patch, body, and retried test + blocked records) so #7 resumes at its Test step.
 rv_kepttest() {

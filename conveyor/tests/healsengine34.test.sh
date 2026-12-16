@@ -21,7 +21,7 @@ t_h34gonedecide() {
   brsetup keep
   fx_in 'stdb ask lines cards | jq -c "if .card == \"'"$BRC"'\" and .step == \"picked\" then del(.tip) else . end" | stdb rewrite cards'
   [ "$RC" = 0 ] || fail "the tip of the picked line of $BRC could not be dropped: $(cat "$T/$CASE/run.out")"
-  git -C "$R" worktree remove --force "$T/$CASE/lane-lb" && git -C "$R" branch -D lb > /dev/null || fail "branch lb could not be removed"
+  git -C "$R" branch -D lb > /dev/null || fail "branch lb could not be removed"
   out=$(loop decide "$BRC" 'Use the current branch tip.' 2>&1)
   [[ $out == *"put the branch back, then \`retry $BRC --fresh\`"* ]] && [[ $out != *"\`retry $BRC --fresh\` lands the branch's tip with the decision"* ]] \
     || fail "decide $BRC 'Use the current branch tip.', its picked line naming no tip and branch lb gone, did not say to put the branch back before retry --fresh: $out"

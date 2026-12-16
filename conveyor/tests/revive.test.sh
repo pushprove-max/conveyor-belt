@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/revivecase.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -224,7 +225,7 @@ t_retrygone() {
   setup "[$(issue 7 2026-01-01)]"; rv_nopush; echo "$GO" > "$STUB/review.1"; echo : > "$STUB/build"
   sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
   gonecard $c 7 $ended "$(date)" review; wtchange $c
-  out=$(rv_cli retry 7 2>&1) || fail "retry of #7, its card's process gone, exited non-zero: $out"
+  out=$(loopstdb retry 7 2>&1) || fail "retry of #7, its card's process gone, exited non-zero: $out"
   grep -qF "card $c was open with its process gone; it is blocked, its work kept" <<<"$out" && grep -qF 'issue #7 can be picked again' <<<"$out" \
     || fail "retry did not say it ended the card and gave #7 back: $out"
   [ "$(jq -r --arg c "$c" 'select(.card == $c and .step == "blocked") | [.reason, .kept] | @tsv' "$ST/retried.jsonl")" = "its process was gone: the machine or the loop stopped"$'\t'"kept/$c" ] \
@@ -346,7 +347,7 @@ t_shutopen() {
   ! grep -qF 'could not be written' <<<"$out" || fail "shut $c8 of an open card said the count was not written: $out"
   # Bug (#2567 review): a closed line of shut, where YES is not set, skipped in blockstep() with no warning, left the
   # count as it was; the blocked #9, shut, stayed in it and still counted toward the rule blockrun.
-  out=$(rv_cli shut 9 2>&1) || fail "shut 9 exited non-zero: $out"
+  out=$(loopstdb shut 9 2>&1) || fail "shut 9 exited non-zero: $out"
   grep -qF "card $c9 was shut by the owner" <<<"$out" || fail "shut 9 did not say it closed the blocked card: $out"
   [ "$(jq -c 'map(.show)' "$ST/blockrun.json")" = '[5]' ] || fail "after shut of #7, #8 and the blocked #9, the count is not #5 alone: $(cat "$ST/blockrun.json" 2>&1)"
   for c in $c7 $c8; do
@@ -354,7 +355,7 @@ t_shutopen() {
       && [ "$(git apply --numstat "$ST/kept/$c/$c.patch" | cut -f3)" = a.txt ] || fail "$c was not blocked with its work kept and closed as shut: $(st "select(.card == \"$c\")")"
   done
   ! kill -0 $p7 2>/dev/null && ! kill -0 $p8 2>/dev/null || fail "shut left a card's process running"
-  out=$(rv_cli retry 7 2>&1) || fail "retry of #7, shut by the owner, exited non-zero: $out"
+  out=$(loopstdb retry 7 2>&1) || fail "retry of #7, shut by the owner, exited non-zero: $out"
   grep -qF 'issue #7 can be picked again' <<<"$out" && [ -z "$(st "select(.card == \"$c7\")")" ] || fail "retry did not give the shut #7 back: $out"
   wait $p7 $p8 2>/dev/null; return 0
 }
@@ -437,7 +438,7 @@ t_retrystopped() {
   # #8 is held too: --fresh ends retry() early, and a hold it left would keep #8 off the belt while retry said it
   # can be picked (#1032). The owner's retry is the release.
   loop control hold 8 > /dev/null || fail "the hold of #8"
-  out=$(rv_cli retry 8 --fresh 2>&1) || fail "retry 8 --fresh, its card's process gone, exited non-zero: $out"
+  out=$(loopstdb retry 8 --fresh 2>&1) || fail "retry 8 --fresh, its card's process gone, exited non-zero: $out"
   grep -qF "card $c8 was open with its process gone" <<<"$out" && grep -qF 'issue #8 can be picked again' <<<"$out" || fail "retry did not give the gone #8 back: $out"
   [ "$(jq -c .held "$ST/control.json")" = '[]' ] && grep -qF 'issue #8 was held; it is released, so the loop picks it again' <<<"$out" \
     || fail "retry --fresh left the held #8 held, or did not say it released it: $(jq -c .held "$ST/control.json"); $out"
