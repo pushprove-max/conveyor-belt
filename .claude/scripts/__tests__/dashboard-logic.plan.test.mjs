@@ -1066,3 +1066,49 @@ test('planShowLocalPicker and planSameSeat hide duplicate pickers and matching s
   assert.equal(CT.planSameSeat(claude, null), false);
   assert.equal(CT.planSameSeat(null, claude), false);
 });
+
+// Bug it catches (#3611): Plan keyboard helpers misclassified modified/composing Enter or Arrow keys, failed to map
+// Alt+1..Alt+8 by layout-independent e.code, or wrapped/crashed when stepping decisions at bounds or with stale/empty lists.
+test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / stepDecision: classify shortcuts and clamp decision steps', () => {
+  const { isSubmitKey } = ctx.window.PLAN_STATE;
+  const { decisionKeyAction, stepDecision } = rvCtx.window.PLAN_DEC;
+
+  assert.equal(isSubmitKey({ key: 'Enter', metaKey: true }), true);
+  assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true }), true);
+  assert.equal(isSubmitKey({ key: 'Enter' }), false, 'plain Enter does not submit');
+  assert.equal(isSubmitKey({ key: 'Enter', metaKey: true, shiftKey: true }), false);
+  assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true, altKey: true }), false);
+  assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true, isComposing: true }), false);
+  assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true, defaultPrevented: true }), false);
+  assert.equal(isSubmitKey({ key: 'a', metaKey: true }), false);
+  assert.equal(isSubmitKey(null), false);
+
+  assert.deepEqual(plain(decisionKeyAction({ code: 'Digit1', altKey: true, key: '¡' })), { kind: 'pick', option: 'A' });
+  assert.deepEqual(plain(decisionKeyAction({ code: 'Digit8', altKey: true })), { kind: 'pick', option: 'H' });
+  assert.equal(decisionKeyAction({ code: 'Digit9', altKey: true }), null);
+  assert.equal(decisionKeyAction({ code: 'Digit1', altKey: true, ctrlKey: true }), null);
+  assert.equal(decisionKeyAction({ code: 'Digit1', altKey: true, metaKey: true }), null);
+  assert.deepEqual(plain(decisionKeyAction({ key: 'ArrowLeft' })), { kind: 'step', delta: -1 });
+  assert.deepEqual(plain(decisionKeyAction({ key: 'ArrowRight' })), { kind: 'step', delta: 1 });
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', shiftKey: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowLeft', altKey: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', ctrlKey: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', metaKey: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', isComposing: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', defaultPrevented: true }), null);
+  assert.equal(decisionKeyAction(null), null);
+
+  const list = [{ id: 'D-01' }, { id: 'D-02' }, { id: 'D-03' }];
+  assert.equal(stepDecision(list, 'D-01', -1), null, 'clamps before first decision');
+  assert.equal(stepDecision(list, 'D-01', 1).id, 'D-02');
+  assert.equal(stepDecision(list, 'D-02', -1).id, 'D-01');
+  assert.equal(stepDecision(list, 'D-02', 1).id, 'D-03');
+  assert.equal(stepDecision(list, 'D-03', 1), null, 'clamps past last decision');
+  assert.equal(stepDecision(list, '', 1).id, 'D-02', 'empty activeId defaults to first decision');
+  assert.equal(stepDecision(list, 'stale', 1).id, 'D-02', 'stale activeId defaults to first decision');
+  assert.equal(stepDecision(list, 'stale', -1), null);
+  assert.equal(stepDecision([{ id: 'D-01' }], 'D-01', 1), null, 'single decision does not step');
+  assert.equal(stepDecision([], 'D-01', 1), null);
+  assert.equal(stepDecision(null, 'D-01', 1), null);
+  assert.equal(stepDecision(list, 'D-01', 0), null);
+});

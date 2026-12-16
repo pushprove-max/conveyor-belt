@@ -171,6 +171,23 @@
       ? 'Send all picks and notes to the planner for follow-up questions before drafting (paid).'
       : 'Pick every decision first to send all choices to the planner for follow-up questions before drafting.';
   }
+  // The adjacent decision when stepping by delta (-1 for ArrowLeft, +1 for ArrowRight) from activeId, or null at bounds.
+  function stepDecision(list, activeId, delta) {
+    if (!Array.isArray(list) || list.length < 2 || (delta !== -1 && delta !== 1)) return null;
+    const cur = list.findIndex((d) => obj(d) && d.id === activeId);
+    const at = cur >= 0 ? cur : 0;
+    return list[at + delta] || null;
+  }
+  // Classify a Plan Decisions shortcut keydown event (after field/overlay guards): pick option A-H or step -1/+1, else null.
+  function decisionKeyAction(e) {
+    if (!e || e.defaultPrevented || e.isComposing) return null;
+    const m = /^Digit([1-8])$/.exec(e.code || '');
+    if (m && e.altKey && !e.ctrlKey && !e.metaKey) return { kind: 'pick', option: LETTERS[Number(m[1]) - 1] };
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      return { kind: 'step', delta: e.key === 'ArrowRight' ? 1 : -1 };
+    }
+    return null;
+  }
   function rail(h, ctx, list, d, api, again, st) {
     const nav = h('nav', 'plan-dec-rail step-pills');
     nav.setAttribute('aria-label', 'Decisions');
@@ -310,10 +327,15 @@ body>* { max-width:100% }
     f.setAttribute('aria-label', 'Request a tweak to this decision');
     const apply = api.button(h, 'Apply', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
       () => api.turn(`Customize decision ${d.id}${chosen ? ', Option ' + chosen : ''}: ${f.value.trim()}`, 'Apply', { [d.id]: f.value }));
-    apply.title = 'Send a paid planner turn to tweak this decision. Works with or without a pick.';
+    apply.title = 'Send a paid planner turn to tweak this decision. Works with or without a pick (Cmd+Enter or Ctrl+Enter).';
     f.addEventListener('input', () => {
       apply.disabled = api.busy || !f.value.trim();
       api.custom(d.id, f.value);
+    });
+    f.addEventListener('keydown', (e) => {
+      if (!window.PLAN_STATE.isSubmitKey(e)) return;
+      e.preventDefault();
+      if (!api.busy && !apply.disabled) apply.click();
     });
     const more = api.button(h, '+ 4 More', 'btn btn-cost btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
     more.title = moreText(ctx, api.talk, api.plan);
@@ -326,6 +348,23 @@ body>* { max-width:100% }
       '', new Set(), 'why');
     dock.append(picks, f, apply, more, prevBtn, nextBtn, help);
     return dock;
+  }
+  function footerEl(h, ctx, d, st, list, bad, chosen, api) {
+    const footer = h('div', 'plan-dec-footer'), btns = h('div', 'plan-dec-btns'), sendBox = h('div', 'plan-dec-send');
+    const ready = !bad && list.every((x) => x.chosen);
+    const keyHint = h('span', 'board-from plan-key-hint');
+    keyHint.append(
+      h('kbd', null, 'Alt+1'), '–', h('kbd', null, 'Alt+8'), ' pick · ',
+      h('kbd', null, '←'), ' / ', h('kbd', null, '→'), ' switch decision · ',
+      h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' apply note',
+    );
+    btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !chosen, () => api.pick(d.id, 'none')),
+      keyHint);
+    const sendBtn = api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list));
+    sendBtn.title = 'Send all saved picks and notes to the planner for follow-up questions before drafting (paid run).';
+    sendBox.append(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(ready), '', new Set(), 'why'), sendBtn);
+    footer.append(btns, sendBox);
+    return footer;
   }
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-decisions'), { list, bad } = decisionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
@@ -364,16 +403,12 @@ body>* { max-width:100% }
       compare.append(table(h, ctx, d, chosen));
       main.append(h('h2', null, 'How They Compare'), compare);
     }
-    const footer = h('div', 'plan-dec-footer'), btns = h('div', 'plan-dec-btns'), sendBox = h('div', 'plan-dec-send');
-    const ready = !bad && list.every((x) => x.chosen);
-    btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !chosen, () => api.pick(d.id, 'none')));
-    const sendBtn = api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list));
-    sendBtn.title = 'Send all saved picks and notes to the planner for follow-up questions before drafting (paid run).';
-    sendBox.append(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(ready, bad), '', new Set(), 'why'), sendBtn);
-    footer.append(btns, sendBox);
+    const footer = footerEl(h, ctx, d, st, list, bad, chosen, api);
+    const note = bad && footer?.querySelector?.('.plan-dec-send-note');
+    if (note) note.parentNode.replaceChild(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(false, bad), '', new Set(), 'why'), note);
     main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, api), footer);
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan), st), main);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, nextClass, custom, choices, revisitOf, moreUsd, moreText, decidedOf, prevOf, nextOf, recommendedPicks, shouldSkipCardClick, sendChoicesHelp, previewTheme, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, nextClass, custom, choices, revisitOf, moreUsd, moreText, decidedOf, prevOf, nextOf, recommendedPicks, shouldSkipCardClick, sendChoicesHelp, stepDecision, decisionKeyAction, previewTheme, el };
 })();

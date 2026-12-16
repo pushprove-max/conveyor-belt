@@ -84,5 +84,13 @@
     bar.append(inner);
     return bar;
   }
-  window.PLAN_STATE = { selected, subbar, draftOf, readOf, discardDraft };
+  // True when a keydown event is an unmodified Cmd+Enter or Ctrl+Enter submit shortcut.
+  const isSubmitKey = (e) => Boolean(e && e.key === 'Enter' && (e.metaKey || e.ctrlKey)
+    && !e.altKey && !e.shiftKey && !e.isComposing && !e.defaultPrevented);
+  function submitHint(h, label, cls = 'board-from plan-key-hint') {
+    const el = h('span', cls);
+    el.append(h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' ', label);
+    return el;
+  }
+  window.PLAN_STATE = { selected, subbar, draftOf, readOf, discardDraft, isSubmitKey, submitHint };
 })();

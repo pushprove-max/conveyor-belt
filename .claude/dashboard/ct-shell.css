@@ -356,6 +356,7 @@ html.b3-filling .action-dock { display: none; }
 .cmdk-none { margin: 0; padding: 14px; text-align: center; }
 .keys-head { margin: 0; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; }
 .keys-list, .board-drawer-facts { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: var(--fs-xs); }
+.keys-list { grid-template-columns: 170px minmax(0, 1fr); }
 .keys-list dt, .board-drawer-facts dt { color: var(--muted); font-weight: 600; }
 .keys-list dd, .board-drawer-facts dd { margin: 0; }
 .keys-note { margin: 0; font-size: var(--fs-xs); }

@@ -402,15 +402,13 @@
     const { dr, button } = api;
     const saveBtn = button(h, 'Save draft', 'btn btn-primary', 'plan-save-draft', false, () => saveDraft(ctx, api, edit, box, error, close));
     saveBtn.title = 'Save draft (Cmd+Enter or Ctrl+Enter)';
-    const hint = h('span', 'board-from plan-edit-hint');
-    hint.append(h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' to save');
+    const hint = window.PLAN_STATE.submitHint(h, 'to save', 'board-from plan-edit-hint');
     const actions = h('div', 'plan-name-actions');
     actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close), saveBtn, hint);
     box.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        if (!dr.busy && !saveBtn.disabled) saveBtn.click();
-      }
+      if (!window.PLAN_STATE.isSubmitKey(e)) return;
+      e.preventDefault();
+      if (!dr.busy && !saveBtn.disabled) saveBtn.click();
     });
     return actions;
   }
@@ -468,17 +466,18 @@
     input.disabled = busy;
     const send = api.button(h, 'Revise plan', 'btn btn-primary', 'plan-revise-send',
       busy || !input.value.trim(), () => api.revise(input.value));
+    send.title = 'Revise plan (Cmd+Enter or Ctrl+Enter)';
+    const hint = window.PLAN_STATE.submitHint(h, 'to revise', 'board-from plan-key-hint plan-revise-hint');
     input.addEventListener('input', () => {
       dr.reviseText[p.id] = input.value;
       send.disabled = busy || !input.value.trim();
     });
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        send.click();
-      }
+      if (!window.PLAN_STATE.isSubmitKey(e)) return;
+      e.preventDefault();
+      if (!send.disabled) send.click();
     });
-    box.append(input, send);
+    box.append(input, send, hint);
     return box;
   }
   function planSource(h, ctx, api, read) {

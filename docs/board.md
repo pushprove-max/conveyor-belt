@@ -471,11 +471,14 @@ Keys on the page:
 - `/` goes to the Queue filter.
 - `⌘K` (or `Ctrl+K`) opens the command palette.
 - `t` switches between Dark and Light theme, and `d` switches between Comfortable and Compact density.
-- `?` shows the list of keys. `Esc` closes it, and the focus goes back to where it was.
+- `?` shows the list of keys, including the Plan shortcuts. `Esc` closes it, and the focus goes back to where it was.
+- On **Plan** (**2. Decisions**), `Alt+1` to `Alt+8` pick an option, and `ArrowLeft` and `ArrowRight` step to the previous or next decision.
+- On **Plan**, `Cmd+Enter` or `Ctrl+Enter` submits the plan brief, the customization note, a plan revision or a draft edit.
 
 The single-key shortcuts do nothing while you type in a field, while a modal or a drawer is open, or with Ctrl, Alt or
-Meta. `⌘K` (or `Ctrl+K`) still opens the command palette from text fields and open overlays (unless a busy modal is
-running), and `Esc` closes an open modal, drawer or popover.
+Meta. Plan decision shortcuts (`Alt+1` to `Alt+8`, `ArrowLeft` and `ArrowRight`) also do nothing in a text field or
+while a modal, dialog or drawer is open. `⌘K` (or `Ctrl+K`) still opens the command palette from text fields and open
+overlays (unless a busy modal is running), and `Esc` closes an open modal, drawer or popover.
 
 The Queue column of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
 the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
@@ -923,7 +926,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 
 The build machine sets the spending cap. Late costs can exceed it.
 
-Check the Planner and the screenshots. Click **Start Planning →** to send the plan brief and images and start a paid run.
+Check the Planner and the screenshots. Click **Start Planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start Planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
@@ -977,8 +980,9 @@ If the planner supplies comparisons, the **How They Compare** table shows one co
 The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.
 You can drag to highlight and copy text inside a card's description or tradeoffs without changing your pick.
 You can also press `Alt+1` to `Alt+8`.
-The shortcuts use the same key positions on every keyboard layout.
-They do nothing while you type in a field or while a window is open over the page.
+Press `ArrowLeft` or `ArrowRight` to step to the previous or next decision.
+`Alt+1` to `Alt+8` use the same key positions on every keyboard layout.
+These shortcuts do nothing while you type in a field or while a modal, dialog or drawer is open.
 When you pick an option, the Board highlights the card and table column at once while it saves the pick, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
 shows **Chosen** and the table highlights the chosen column in bold. **Clear pick** removes the pick.
@@ -986,7 +990,7 @@ On narrow screens the buttons wrap to the next line. Use **1. Brief** above the 
 If the host refuses the pick, the highlight reverts and the bar shows the reason.
 If a draft exists, changing a pick or typing a note marks the draft stale. If a review exists, it marks the review stale. A new plan with no draft or review shows no stale warning.
 
-To tweak a decision, type up to 800 characters in the bottom dock. Click **Apply** and confirm to send a paid planner turn for that decision. **Apply** works with or without a chosen option.
+To tweak a decision, type up to 800 characters in the bottom dock. Click **Apply** (or press Cmd+Enter or Ctrl+Enter) and confirm to send a paid planner turn for that decision. **Apply** works with or without a chosen option.
 **+ 4 More** carries a dashed amber cost cue and asks the planner for four more visual options after you confirm, up to eight in all.
 Point to the button to see the paid-run notice and the mean cost of the plan's runs so far when a run has a price.
 Click **← Previous** to return to the previous question. It stays disabled on the first question.

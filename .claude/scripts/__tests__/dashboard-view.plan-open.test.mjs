@@ -1375,3 +1375,176 @@ test('Plan keeps one project switcher, prevents collapsing Plan, aligns header a
   assert.equal(srcWidth, docWidth, 'Plan · current shares IMPLEMENTATION PLAN max-width');
   assert.equal(issWidth, docWidth, 'Issues shares IMPLEMENTATION PLAN max-width');
 });
+
+// Bug it catches (#3611): New Idea brief textarea ignored Cmd+Enter / Ctrl+Enter, submitted on blank brief or
+// modified Shift+Ctrl+Enter, or showed no shortcut hint in the composer footer.
+test('New Idea brief submits on Cmd+Enter and Ctrl+Enter when valid and shows a subtle shortcut hint', async () => {
+  const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+  let seq = 0;
+  w.plansReply = reply([PLAN]);
+  w.planPosts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || url !== 'api/plans') return fetch(url, opt);
+    const body = JSON.parse(opt.body);
+    w.planPosts.push({ url, body });
+    const id = seq++ === 0 ? 'fedcba987654' : 'abcdef123456';
+    return Promise.resolve({ ok: true, status: 202, text: async () => `{"plan":"${id}","run":1,"runId":"${id}.1"}` });
+  };
+  deliver(w, full());
+  await settle(); await settle();
+
+  const hint = $(w, '.composer-foot .plan-key-hint');
+  assert.ok(hint, 'composer footer shows shortcut hint');
+  assert.match(hint.textContent, /⌘Enter.*Ctrl\+Enter/);
+
+  const brief = $(w, '#plan-brief');
+  // Blank brief: Cmd+Enter and Ctrl+Enter must not submit.
+  brief.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+  brief.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, [], 'blank brief does not submit on Cmd/Ctrl+Enter');
+
+  // Non-blank brief: Shift+Ctrl+Enter does not submit; Ctrl+Enter submits and starts the plan.
+  brief.value = 'Add keyboard shortcuts to Plan';
+  brief.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.match($(w, '#plan-start').title, /Cmd\+Enter or Ctrl\+Enter/);
+  brief.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, [], 'Ctrl+Shift+Enter does not submit');
+
+  const ev = new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+  brief.dispatchEvent(ev);
+  await settle(); await settle();
+  assert.equal(ev.defaultPrevented, true);
+  assert.equal(w.planPosts.length, 1);
+  assert.equal(w.planPosts[0].url, 'api/plans');
+  assert.equal(w.planPosts[0].body.message, 'Add keyboard shortcuts to Plan');
+
+  // Return to 1. Brief and confirm Cmd+Enter also submits.
+  $(w, '#plan-back').click();
+  const brief2 = $(w, '#plan-brief');
+  brief2.value = 'Second brief via Cmd+Enter';
+  brief2.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const cmdEv = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+  brief2.dispatchEvent(cmdEv);
+  await settle(); await settle();
+  assert.equal(cmdEv.defaultPrevented, true);
+  assert.equal(w.planPosts.length, 2);
+  assert.equal(w.planPosts[1].body.message, 'Second brief via Cmd+Enter');
+});
+
+// Bug it catches (#3611): Customize input ignored Cmd+Enter / Ctrl+Enter, ArrowLeft/ArrowRight did not step between decisions
+// or fired inside fields/contenteditable/overlays/open dialogs, Alt+1 fired behind an open <dialog>, Decisions lacked
+// subtle shortcut hints, or the ? Keyboard Shortcuts modal omitted Plan shortcuts.
+test('Decisions support Cmd/Ctrl+Enter customize, guarded ArrowLeft/ArrowRight stepping, hints, and ? help entries', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Storage', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+    { id: 'D-03', title: 'Export', options: [{ id: 'A', name: 'Markdown' }, { id: 'B', name: 'JSON' }] },
+  ];
+  const base = { ...PLAN, planRev: 3, batch: null, decisions, decisionNames: ['d1', 'd2', 'd3'] };
+  const w = await onPlan([base]);
+  const picks = [], fetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${base.id}/pick`) {
+      picks.push(JSON.parse(opt.body));
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'ok' });
+    }
+    return fetch(url, opt);
+  };
+
+  // Subtle shortcut hint on Decisions stage.
+  const decHint = $(w, '.plan-decisions .plan-key-hint');
+  assert.ok(decHint, 'Decisions shows subtle shortcut hint');
+  assert.match(decHint.textContent, /Alt\+1.*Alt\+8.*←.*→.*⌘Enter.*Ctrl\+Enter/);
+  assert.match($(w, '#plan-apply').title, /Cmd\+Enter or Ctrl\+Enter/);
+
+  // ArrowLeft clamps at first decision; ArrowRight steps through all decisions and focuses #plan-question; ArrowRight clamps at last.
+  assert.equal($(w, '#plan-question').textContent, 'Storage');
+  const leftAtFirst = new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
+  w.document.body.dispatchEvent(leftAtFirst);
+  assert.equal(leftAtFirst.defaultPrevented, false, 'ArrowLeft at first decision does not preventDefault');
+  assert.equal($(w, '#plan-question').textContent, 'Storage');
+
+  const right1 = new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+  w.document.body.dispatchEvent(right1);
+  assert.equal(right1.defaultPrevented, true);
+  assert.equal($(w, '#plan-question').textContent, 'Layout');
+  assert.equal(w.document.activeElement, $(w, '#plan-question'));
+
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Export');
+
+  const rightAtLast = new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+  w.document.body.dispatchEvent(rightAtLast);
+  assert.equal(rightAtLast.defaultPrevented, false, 'ArrowRight at last decision does not preventDefault');
+  assert.equal($(w, '#plan-question').textContent, 'Export');
+
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout');
+
+  // Guarded inside input, textarea, select, and [contenteditable], and with modifier keys.
+  const custom = $(w, '#plan-dec-custom');
+  custom.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ignored inside input');
+
+  const select = $(w, '#plan-planner-model');
+  select.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ignored inside select');
+
+  const ta = w.document.createElement('textarea');
+  const ce = w.document.createElement('div');
+  ce.setAttribute('contenteditable', 'true');
+  w.document.body.append(ta, ce);
+  try {
+    ta.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    ce.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    assert.equal($(w, '#plan-question').textContent, 'Layout', 'ignored inside textarea and contenteditable');
+  } finally {
+    ta.remove();
+    ce.remove();
+  }
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }));
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ignored with modifier keys');
+
+  // Customize input: blank does nothing; non-blank Cmd+Enter and Ctrl+Enter arm Apply confirmation dialog.
+  custom.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+  assert.equal($(w, 'dialog.plan-confirm'), null, 'blank customize note does not arm Apply');
+
+  custom.value = 'Keep tabs compact';
+  custom.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const cmdApply = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+  custom.dispatchEvent(cmdApply);
+  assert.equal(cmdApply.defaultPrevented, true);
+  assert.ok($(w, 'dialog.plan-confirm[open]'), 'Cmd+Enter on customize input arms Apply confirmation dialog');
+
+  // While an open <dialog> is active, ArrowLeft/ArrowRight and Alt+1 must not fire.
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: '¡', code: 'Digit1', altKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ArrowRight blocked while <dialog open> is active');
+  assert.deepEqual(picks, [], 'Alt+1 blocked while <dialog open> is active');
+  $(w, '#plan-cancel').click();
+  assert.equal($(w, 'dialog.plan-confirm'), null);
+
+  // Ctrl+Enter also arms Apply confirmation dialog.
+  $(w, '#plan-dec-custom').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+  assert.ok($(w, 'dialog.plan-confirm[open]'), 'Ctrl+Enter on customize input arms Apply confirmation dialog');
+  $(w, '#plan-cancel').click();
+
+  // Board ? Keyboard Shortcuts dialog opens, documents Plan shortcuts, and blocks ArrowLeft/ArrowRight while open.
+  key(w, '?');
+  assert.equal($(w, '#overlay-bg').hidden, false);
+  assert.equal($(w, '#keys').hidden, false);
+  const keysText = $(w, '#keys').textContent;
+  assert.match(keysText, /Plan/);
+  assert.match(keysText, /Alt\+1\s*–\s*Alt\+8/);
+  assert.match(keysText, /←\s*\/\s*→/);
+  assert.match(keysText, /⌘Enter\s*\/\s*Ctrl\+Enter/);
+
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ArrowRight blocked while #overlay-bg is visible');
+  key(w, 'Escape');
+  assert.equal($(w, '#keys').hidden, true);
+});

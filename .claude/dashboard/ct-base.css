@@ -522,7 +522,8 @@ dialog.plan-confirm.plan-edit-modal { width: min(1120px, 94vw); max-width: 94vw;
 }
 .plan-edit-split-plan .plan-edit-preview-body { min-height: 320px; }
 .plan-edit-modal .plan-name-actions { align-items: center; }
-.plan-edit-hint { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--muted); }
+.plan-edit-hint, .plan-key-hint { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--muted); }
+.plan-revise-hint { flex-basis: 100%; }
 @media (max-width: 900px) {
   .plan-edit-split.is-split { grid-template-columns: minmax(0, 1fr); }
 }
@@ -649,7 +650,7 @@ dialog.plan-confirm.plan-edit-modal { width: min(1120px, 94vw); max-width: 94vw;
 .cmp-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .cmp-table th, .cmp-table td { padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); text-align: left; vertical-align: top; }
 .cmp-table .chosen-cell { background: var(--ok-bg); font-weight: 700; }
-.plan-dec-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.plan-dec-btns { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .cli-msg-body { font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The planner's answer as Markdown (parts/plan-md.js): its blocks one under the other in the chat's monospace font,
    its tables in the Board's table look (.cmp-table), its code blocks on the surface the console has. */

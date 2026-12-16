@@ -322,7 +322,7 @@
       const gateOpts = { selected: Boolean(selected), blocked: api.blocked, running: api.running };
       const gate = CT().planStartGate(dr, gateOpts);
       startBtn.disabled = gate.disabled;
-      startBtn.title = gate.title;
+      startBtn.title = gate.title || `${action} (Cmd+Enter or Ctrl+Enter)`;
       applyBriefValidation(ctx, brief, startErr, issue, briefValidation(dr, gateOpts, gate));
       api.discard.disabled = Boolean(dr.busy || !CT().planDraftState(dr).hasDraft);
     };
@@ -331,7 +331,17 @@
     card.append(screenshots(h, card, api));
     update();
     bindBrief(brief, dr, issue, update, api.edited);
-    card.append(composerFoot(h, api, seat, dr, startErr, startBtn));
+    brief.addEventListener('keydown', (e) => {
+      if (!window.PLAN_STATE.isSubmitKey(e)) return;
+      e.preventDefault();
+      if (!dr.busy && !startBtn.disabled) startBtn.click();
+    });
+    const foot = composerFoot(h, api, seat, dr, startErr, startBtn);
+    const summary = foot.firstChild;
+    const keyHint = window.PLAN_STATE.submitHint(h, 'to start', 'plan-key-hint');
+    if (summary.childNodes.length) summary.append('·');
+    summary.append(keyHint);
+    card.append(foot);
     return card;
   }
   // The price per 1M tokens of a seat's model, as its tile on Model prices gives it (parts/rules-prices.js seatPrice,

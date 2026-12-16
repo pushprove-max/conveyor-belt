@@ -455,17 +455,40 @@
     if (!p) return;
     arm({ ...more, act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label, body });
   }
-  // Alt+1 to Alt+8, by e.code (the same key on every layout): the option of that place picked on the decision in view,
-  // as a click of its card. Only while Plan shows Decisions, and never from a field or with an overlay open.
+  function goDecision(id) {
+    const dr = draftOf(view.repo), p = planOf(view.repo);
+    if (!p) return;
+    window.PLAN_DEC.stateOf(dr, p.id).active = id;
+    paint();
+    view.ctx.focusInto(document.getElementById('plan-question'));
+  }
+  const PLAN_KEY_FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+  const PLAN_KEY_MODAL = '#overlay-bg:not([hidden]), dialog[open]';
+  // Plan Decisions keyboard shortcuts: Alt+1 to Alt+8 pick an option by e.code (the same key on every layout), and
+  // ArrowLeft / ArrowRight step between decisions. Only while Plan shows Decisions, outside fields and open overlays/dialogs.
   document.addEventListener('keydown', (e) => {
-    const m = /^Digit([1-8])$/.exec(e.code || ''), dest = document.documentElement.dataset.ctDest;
-    if (!m || !e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented || !view || (dest && dest !== 'plan')) return;
-    if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
-    if (document.querySelector('#overlay-bg:not([hidden])')) return;
-    const b = view.el.querySelector(`.plan-decisions [data-opt="${window.PLAN_DEC.LETTERS[Number(m[1]) - 1]}"]`);
-    if (!b || !view.el.isConnected || b.closest('[hidden]')) return;
+    const dest = document.documentElement.dataset.ctDest;
+    if (!view || !view.el.isConnected || (dest && dest !== 'plan')) return;
+    const act = window.PLAN_DEC.decisionKeyAction(e);
+    if (!act) return;
+    if (e.target && e.target.closest && e.target.closest(PLAN_KEY_FIELD)) return;
+    if (document.querySelector(PLAN_KEY_MODAL)) return;
+    const decEl = view.el.querySelector('.plan-decisions');
+    if (!decEl || decEl.closest('[hidden]')) return;
+    if (act.kind === 'pick') {
+      const b = decEl.querySelector(`[data-opt="${act.option}"]`);
+      if (!b || b.closest('[hidden]')) return;
+      e.preventDefault();
+      b.click();
+      return;
+    }
+    const p = planOf(view.repo);
+    if (!p) return;
+    const D = window.PLAN_DEC, dr = draftOf(view.repo);
+    const target = D.stepDecision(D.decisionsOf(p).list, D.stateOf(dr, p.id).active, act.delta);
+    if (!target) return;
     e.preventDefault();
-    b.click();
+    goDecision(target.id);
   });
   function armDraft(p, message) {
     const { repo } = view, dr = draftOf(repo), reseat = dr.reseat[p.id];
@@ -654,11 +677,7 @@
           if (draft && plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
             armDraft(plan);
           }
-        }, run: more, pick: decide, pickRecommended, custom: customize, turn, paint, go: (id) => {
-          window.PLAN_DEC.stateOf(dr, plan.id).active = id;
-          paint();
-          ctx.focusInto(document.getElementById('plan-question'));
-        } })];
+        }, run: more, pick: decide, pickRecommended, custom: customize, turn, paint, go: goDecision })];
     }
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body);
     if (inFlight(plan)) window.PLAN_LIST.lockRun(right);

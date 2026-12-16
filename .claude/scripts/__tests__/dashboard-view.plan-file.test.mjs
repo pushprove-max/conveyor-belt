@@ -938,3 +938,32 @@ test('clicking a Settled Decisions row on the Plan tab opens that decision direc
   $(w, '#plan-settled-1').click();
   assert.equal($(w, '#plan-question').textContent, 'Store');
 });
+
+// Bug it catches (#3611): Revise plan showed no shortcut hint or tooltip, accepted Shift+Ctrl+Enter or blank Cmd+Enter,
+// or diverged from the shared Cmd/Ctrl+Enter submit rule.
+test('Revise plan shows a subtle shortcut hint and guards Cmd+Enter against blank or shifted submits', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  const input = $(w, '#plan-revise-input');
+  const send = $(w, '#plan-revise-send');
+  const hint = $(w, '.plan-revise .plan-key-hint');
+  assert.ok(hint, 'Revise plan shows shortcut hint');
+  assert.match(hint.textContent, /⌘Enter.*Ctrl\+Enter/);
+  assert.match(send.title, /Cmd\+Enter or Ctrl\+Enter/);
+
+  input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, [], 'blank revise input does not submit on Cmd+Enter');
+
+  input.value = 'Tighten the scope.';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, [], 'Ctrl+Shift+Enter does not submit revision');
+
+  const cmdEv = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+  input.dispatchEvent(cmdEv);
+  await settle();
+  assert.equal(cmdEv.defaultPrevented, true);
+  assert.equal(w.planPosts.length, 1);
+  assert.equal(w.planPosts[0].body.message, 'Tighten the scope.');
+});
