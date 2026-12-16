@@ -363,9 +363,10 @@ fullowed() { # <commit>
 }
 fullline() { jq -c --arg t "$(clock)" --arg i "$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" '{time: $t, id: $i} + .' <<<"$1" >> "$FULLTEST"; } # <the line, without its time and id>
 # The push of <commit> (push()), as {ok, reason}: ok once origin holds it; else, when this push stopped before it
-# started (no push line: a release run, the lock, the rules, or pushfirst() when the missing pushed lines could not be
-# written), the why of its last push record ($PUSHFULL, pushlast(), lib/push.sh), not an older push line's reason;
-# when a release run refused it (push() exit 3), that reason (RELNOPUSH); else the reason of the card's last push line.
+# started (no push line: a release run, the lock, the rules, or pushfirst() when the default branch fetch failed with
+# Land as pr or the missing pushed lines could not be written), the why of its last push record ($PUSHFULL, pushlast(),
+# lib/push.sh), not an older push line's reason; when a release run refused it (push() exit 3), that reason (RELNOPUSH);
+# else the reason of the card's last push line.
 fullpush() { # <commit> <card> <issue>
   local rc t w
   t=$(date -u +%FT%TZ)

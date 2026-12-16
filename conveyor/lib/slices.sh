@@ -521,14 +521,14 @@ splitplan() { # <issue>
 # 1000 follow-ups, and a slice older than them was filed again; an owner's edit (the label taken off, a heading above
 # that line) hid a slice, and it was filed again, or left in the queue. When they cannot be read, prints why and fails.
 splitmade() { # <card> <issue> <splitfile or splitcards>
-  local re="^\\s*Follow-up of #$2: slice (?<i>[0-9]+) of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #$2 under the rule Split large issues\\." l s x d=()
+  local l s x d=()
   if [ "$3" = splitcards ]; then
     l='[]'; [ ! -s "${TACARDS:-}" ] || l=$(jq -ce '.cards | arrays | map({number: .id, body})' "$TACARDS") \
       || { echo "the queue of cards with no GitHub issue could not be read, so the slices that card $1 made for #$2 are not known"; return 1; }
   else
     l=$(ghissues all number,body,state) || { echo "the issues could not be read, so the slices that card $1 filed for #$2 are not known"; return 1; }
   fi
-  l=$(ownbodied "$l") && l=$(jq -c --arg re "$re" --arg c "$1" "$BODYLINES"'[.[] | . as $e | [bodylines[] | capture($re)?] | .[0] // empty | select(.c == $c)
+  l=$(ownbodied "$l") && l=$(jq -c --arg n "$2" --arg c "$1" "$BODYLINES$SLICENOTE"'[.[] | . as $e | [bodylines[] | slicenote? | select(.p == $n and .c != null and (.rest | startswith("split #\($n) under the rule Split large issues.")))] | .[0] // empty | select(.c == $c)
       | {i: (.i | tonumber), v: $e.number, closed: ($e.state == "CLOSED")}]' <<<"$l") \
     || { echo "the slices that card $1 filed for #$2 could not be read"; return 1; }
   # Why each closed one was closed: GitHub's list does not give it.
@@ -714,8 +714,8 @@ growopen() { # <issue>
       | [.grown.filed, .grown.slices // []] | transpose[] | select(.[0] != null) | {key: (.[0] | tostring), value: (.[1].files // [])}] | from_entries), plan: ([.[] | select(.step == "start" and (.replaces | type) == "array"
       and (.slices | growplan) != null) | {key: .card, value: .slices}] | from_entries), started: ([.[] | select(.step == "start" and (.replaces | type) == "array") | .card] | unique)}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
   l=$(openissues number,body,authorAssociation) && l=$(ownbodied "$l") && l=$(jq -c --argjson n "$1" --argjson r "$r" --argjson ow "${PACKOWNERS:-[]}" "$BODYLINES$OPENEDBY$GROWSLICE"'[.[] | bodylines as $b | ($b | slicefiles) as $i
-      | ($b | sliceby($n)) as $by | select($r.filed[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice ")) and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")) or ($by != null and ($by | IN($r.started[]))))))
-      | (first($b[] | capture("^\\s*Follow-up of #\($n): slice (?<i>[1-9][0-9]*) of (?<k>[1-9][0-9]*)([^0-9]|$)")? | [.i, .k] | map(tonumber)) // null) as $at | (.number | tostring) as $k
+      | ($b | sliceby($n)) as $by | select($r.filed[.number | tostring] or (any($b[] | slicenote?; .p == ($n | tostring)) and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")) or ($by != null and ($by | IN($r.started[]))))))
+      | (first($b[] | slicenote? | select(.p == ($n | tostring) and .i != null and (.i | test("^[1-9][0-9]*$")) and (.k | test("^[1-9][0-9]*$"))) | [.i, .k] | map(tonumber)) // null) as $at | (.number | tostring) as $k
       | {n: .number, by: $by, own: (openedby($ow).role == "you"), at: $at, files: ($i // [] | if . != [] then . elif $r.filed[$k] then $r.filed[$k]
           elif $by != null and $at != null and $at[0] <= $at[1] and ($r.plan[$by] | length) == $at[1] then $r.plan[$by][$at[0] - 1].files else [] end)}]' <<<"$l" 2>/dev/null) && [ -n "$l" ] && printf '%s\n' "$l"
 }

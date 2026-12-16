@@ -28,7 +28,7 @@
 #   and the wait cannot end, one forced past its wait left out, and a parent left out while one of its open parts is
 #   in the queue's order, on the belt, or released and waiting only on issues that build, file their follow-ups or are
 #   queued (partsgo(), pylib/snapshot/snapneeds.py), as the loop closes it once they land: issue, title, dependency, card: the shut card, since: its end,
-#   reason: who shut it and the way out; null when gh cannot list the issues),
+#   direct: whether the dependency is on the issue's own Depends on: line, reason: who shut it and the way out; null when gh cannot list the issues),
 #   and engine (for a pack that follows the plugin's main, the newest commit of it this machine did not take, until a
 #   later one is taken: commit, reason (its failed check, or the hooks it lacks), since; else null), and testRules
 #   (when the last pass of the test rules, lib/testrules.sh, had the switch on and matched more files than one day's
@@ -292,10 +292,10 @@
 # cost.unpriced (newest step first; steps of one time in their order) and declinedRest (pushedCards is cut to PUSHKEEP,
 # except cards pushed into the open landing pull request, which stay past the cut until that PR merges or closes). Each list whole is in HISTORY, written by every snapshot as it
 # ends; `conveyor.sh history` prints it, and the Board reads it when a panel that shows them opens. historySum: the
-#   cksum of that history as written, less every waitMaxSec and runSec in metrics.cards (thisRun's too), which grow
-#   with the clock while a card is blocked or open, less metrics.origins, which moves with the clock too, and less day,
-#   which the Board compares on its own (null when it could not be written); the Board reads the history again only when
-#   it or the day changed.
+#   cksum of that history as written (null when the history could not be written), less every waitMaxSec and runSec in
+#   metrics.cards (thisRun's too), which grow with the clock while a card is blocked or open, less metrics.origins,
+#   which moves with the clock too, and less day, which the Board compares on its own; the Board reads the history again
+#   only when it or the day changed.
 # health: the health record, which names builderCap, models and efforts as in force (the control record's, else the seed's),
 #   and timesPlan, what Record test times would do while its untimed is above 0 (timesplan(), lib/setup.sh: {kind: report |
 #   wrap | card | any, ...}), else null. Its runState is the state the control record would give with mode run (null

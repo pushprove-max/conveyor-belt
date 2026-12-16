@@ -2083,7 +2083,7 @@ control() { # [action [arguments]]
         [ ${#rl[@]} != 0 ] || { ctlsaid "$a" --plain; return 0; }; set -- "${rl[@]}"
         [[ ${CONVEYOR_NOW:-} =~ ^[0-9]+$ ]] && pw=$CONVEYOR_NOW || printf -v pw '%(%s)T' -1
         local -x CONVEYOR_NOW=$pw; x=''
-        [ -n "${CONVEYOR_RELEASEBY:-}" ] || x=$(jq -rn --argjson t "$pw" '$t | todate') || return 1
+        [ -n "${CONVEYOR_RELEASEBY:-}" ] || x=$(clock) || return 1
         said=$(ctlsaid "$a" --plain ${x:+--at "$x"} "$@"); }
       [ $# != 0 ] && nums "$@" || { bad; return; }
       # The owner's release (no CONVEYOR_RELEASEBY) of an umbrella a split holds is refused (splitrefuse()), whatever

@@ -61,11 +61,16 @@ ownunfenced() {
     printf '%s\n' "$t"
   done
 }
+# The one slice-note parser of GROWSLICE (sliceby()), SPLITUNREC (splitnote), growshut(), splitlost(), and splitmade()
+# and growopen() (lib/slices.sh): {p: parent issue, i, k: slice position, c: filing card, rest: text after "<card> "};
+# c and rest are null when the line ends before "<card> ", and i and k are null too when it has only
+# "Follow-up of #<p>: slice ".
+SLICENOTE='def slicenote: capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:(?<i>[0-9]+) of (?<k>[0-9]+)(?:\\. Conveyor card (?<c>[^ ]+) (?<rest>.*))?)?");'
 # Two jq defs on an issue body's own lines (bodylines, BODYLINES), as splitfile() writes a grown slice of <issue> $n:
 # sliceby($n), the card its "slice <i> of <k>" note names (null when none), and slicefiles, the "- " lines under its
 # file heading (blank lines skipped; null with no heading). growopen() and growto() read a slice so.
 # shellcheck disable=SC2034 # used in lib/slices.sh (growopen()) and lib/testaction.sh (testpick())
-GROWSLICE='def sliceby($n): first(.[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) ")?.c) // null;
+GROWSLICE=$SLICENOTE'def sliceby($n): first(.[] | slicenote? | select(.c != null and ($n == "[0-9]+" or .p == ($n | tostring))) | .c) // null;
   def slicefiles: index("## The files of that change this slice builds again") as $i | if $i == null then null else .[$i + 1:] | map(select(. != ""))
     | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end;'
 # A jq def on the slices of a start line of a filing (its slices, growcheck(), lib/slices.sh): growplan, the plan
@@ -93,9 +98,9 @@ ghissues() { # <state> <fields> [gh issue list arguments]
 # lib/pick.sh) left its slice cards free to build while the parent waited on an open dependency. splitnote, on a line of
 # a body: {p: the parent, c: the card its split note names, null for a grown slice's note}, nothing for another line.
 # shellcheck disable=SC2034 # used in lib/pick.sh (upread()) and lib/testaction.sh (testpick())
-SPLITUNREC='def unrecorded: ([.[] | select(.step == "split") | .card, (.split.resumed? // empty) | strings] | map({key: ., value: true}) | from_entries) as $recorded
+SPLITUNREC=$SLICENOTE'def unrecorded: ([.[] | select(.step == "split") | .card, (.split.resumed? // empty) | strings] | map({key: ., value: true}) | from_entries) as $recorded
   | reduce (.[] | select(.step == "start" and .plan != null and (.card | type == "string")) | .card | select($recorded[.] | not)) as $c ({}; .[$c] = true);
-  def splitnote: capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #)?");'
+  def splitnote: slicenote | {p, c: (if (.rest // "" | startswith("split #")) then .c else null end)};'
 # A jq def, given BODYLINES, OPENEDBY (lib/paths.sh) and GROWSLICE: growto($al; $iss; $ow) is, for each handed item
 # with no to (a start line an engine wrote before growresume() recorded to), the open slices of $iss (the open issues,
 # with body and authorAssociation) that were filed in its place, each {p: the issue, w: the item's n, n: the slice,
@@ -173,7 +178,7 @@ growshut() { # <issue> <open json> <gone json>
   l=$(ghissues all number,body,state) && l=$(ownbodied "$l") || return 1
   l=$(jq -r --argjson n "$1" --argjson c "$c" --argjson g "$3" "$BODYLINES$GROWSLICE"'.[] | select(.state == "CLOSED") | bodylines as $l | ($l | sliceby($n)) as $b
     | if $b != null then select($b | IN($c[])) | "\(.number)\t\($b)\tshut"
-      elif any($l[]; test("^\\s*Follow-up of #\($n): slice ")) then
+      elif any($l[] | slicenote?; .p == ($n | tostring)) then
         .number as $k | $c[] | . as $x | select($k > ([$g[] | select(any(.cards[]; .card == $x)) | .n] | max // 0)) | "\($k)\t\($x)\tunsure"
       else empty end' <<<"$l") || return 1
   while IFS=$'\t' read -r n b k; do
@@ -319,9 +324,10 @@ growparts() { # <card> <parent issue> <part issue json> <slices json>
 # withdraws such a slice with the others. Prints their numbers, one a line; fails when the issues cannot be read. Bug:
 # that slice stayed open and was built beside the whole parent.
 splitlost() { # <card> <issue> <place>
-  local re="^\\s*Follow-up of #$2: slice $3 of [0-9]+\\. Conveyor card (?<c>[^ ]+) (split|moved this part out of its change for) #$2[ ,]" l
+  local l
   l=$(ghissues open number,body) && l=$(ownbodied "$l") || return 1
-  jq -r --arg re "$re" --arg c "$1" "$BODYLINES"'.[] | select(any(bodylines[] | capture($re)?; .c == $c)) | .number' <<<"$l"
+  jq -r --arg c "$1" --arg n "$2" --arg i "$3" "$BODYLINES$SLICENOTE"'.[] | select(any(bodylines[] | slicenote?;
+      .p == $n and .i == $i and .c == $c and (.rest | test("^(?:split|moved this part out of its change for) #\($n)[ ,]")))) | .number' <<<"$l"
 }
 # The issues <slice> that a card took (a card of its own, in the card records or endedrecs(), not blocked): prints
 # "a card took #N, #M already", nothing when none; fails when the records cannot be read.

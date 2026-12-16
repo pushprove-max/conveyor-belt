@@ -277,8 +277,9 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
                 elif $e.type == "tool_use" and ($e.part | type) == "object" then .action = ($e.part | ocact)
                 elif $e.type == "text" then .action = "writing" elif $e.type == "reasoning" then .action = "thinking" else . end
             # An agy session or review (6th argument antigravity; its events {event, <its name>: {...}}, as AGYREAD reads them): a step that ended (state DONE) is a turn, its usage added when it gives one; a tool step is the action, with the command or path its args name; an agent_response is "writing"; a result'"'"'s usage (agy sums it over the turns; its input_tokens may hold the cache reads or not, as AGYUSE reads both) is the whole so far.
-            elif $ag then '"$AGYUSE"' # agyuse: AGYUSE (lib/agy.sh)
-                if $e.event == "step_update" and ($e.step_update | type) == "object" then $e.step_update as $s | (if $s.state == "DONE" then .turns += 1 | if ($s.usage | type) == "object" then .usage = ((.usage // u0) | plus($s.usage | agyuse)) else . end else . end)
+            elif $ag then '"$AGYUSE"' # agyuse, agydone: AGYUSE (lib/agy.sh)
+                (first($e | agydone) // null) as $u | (if $u != null then .usage = ((.usage // u0) | plus($u | agyuse)) else . end)
+                | if $e.event == "step_update" and ($e.step_update | type) == "object" then $e.step_update as $s | (if $s.state == "DONE" then .turns += 1 else . end)
                   | if $s.step_type == "tool" then .action = (($s.tool_name // "a tool" | tostring) + ($s.args? // {} | objects | .CommandLine // .AbsolutePath // .Path // .TargetFile // .DirectoryPath // .SearchPath // .Query // .Pattern // null | if . == null then "" else ": " + short end)) elif $s.step_type == "agent_response" then .action = "writing" else . end
                 elif $e.event == "result" and ($e.result.usage | type) == "object" then .usage = ($e.result.usage | agyuse) else . end
             # A Claude turn'"'"'s result: its whole usage (rdone, the sum of the results so far), with the answers after the last result added (rbase: the answers'"'"' sum at it), is the reading when its

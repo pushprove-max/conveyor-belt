@@ -53,8 +53,8 @@
 # else those the logs name (null when none). timeout is null unless the run ran out of time (exit 124): then the
 # seconds it had (<worktree>.limit, the limit scaled by the run's load factor: testonce(); else TEST_TIMEOUT; when the file named was stopped by its own limit, that file's, read from the line `conveyor: <file> timed out: it ran past its time limit, <n> s`) and the last file begun and not ended (null when there is none), never one another log ended (with `-- ok` or `-- FAIL`), nor one still waiting for its temp space (a `TESTRUN wait<TAB><file>` line and no `TESTRUN start<TAB><file>` line after it: share_run, .conveyor/test-share.sh), as its tests never started. passed is the files the logs say
 # ended ok (tests() runs them no more on the same change), a file begun and not ended in one log too when another log
-# ended it (a machine stopped as the file's own runner, its pass logged, cleaned up: fileeach() logs the end line only
-# once that command ends), unless its own limit stopped it; okcases, of each other file, the cases a line `ok <case>`
+# ended it ok (a machine stopped as the file's own runner, its pass logged, cleaned up: fileeach() logs the end line only
+# once that command ends; one another log ended with `-- FAIL` is not passed), unless its own limit stopped it; okcases, of each other file, the cases a line `ok <case>`
 # (or node's `✔ <name> (<n>ms)`, or TAP's `ok <n> - <name>`) under it says passed (a runner killed part-way runs
 # them no more); passcases, the same of each file that passed (testlist.sh passlist()); stopped, with a timeout only, each file begun and not ended, but one another log ended or one still waiting for its temp space (its own limit stopped it, or
 # the run's did): timeout names only the last of them, and another file's cases may have passed; waiting, with a timeout only and when there is one, each file begun and not
