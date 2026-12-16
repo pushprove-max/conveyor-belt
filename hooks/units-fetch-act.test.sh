@@ -120,6 +120,15 @@ same 'map mode whose map read over ssh gives the map: maprec, maphost and testma
 # maphost alone, and /units kept the pinned engine's map, which that fetch may have read on another build machine.
 jq -n --arg b "$M/bakery" '{local: false, ssh: "lab", stream: {live: true}, records: [{repo: "bakery", main: $b, clocked: true, snap: {testMap: {state: "old"}}}]}' > "$T/feed.json"
 same 'map mode with a live feed that carries the map still reads the map: maprec, maphost and testmap' 'maprec maphost testmap' "$(mapf)" map-live-feed-reads
+# Feed mode with two records when the other record failed (stream.live is false, bakery.live is true). Bug it catches
+# (h9208cf3a21e2): units-fetch.sh checked only stream.live, so a failed snapshot for another project made feed mode poll
+# testmap over ssh for bakery even though bakery's feed record was still live with its testMap.
+feedf() { : > "$M/bin/targets"; (cd "$M/far/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH \
+  bash "$FETCH" feed "$T/feed.json" 2>/dev/null | cut -f1 | grep -E '^(maprec|maphost|testmap)$' | paste -sd' ' -); }
+jq -n --arg b "$M/bakery" --arg o "$M/oven" '{local: false, ssh: "lab", stream: {live: false}, records: [{repo: "bakery", main: $b, live: true, clocked: true, snap: {testMap: {state: "made"}}}, {repo: "oven", main: $o, live: false, clocked: true, snap: {testMap: {state: "off"}}}]}' > "$T/feed.json"
+same 'feed mode skips ssh testmap for a live record when another record fails' 'maprec maphost 0' "$(feedf) $(wc -l < "$M/bin/targets" | tr -d ' ')" feed-per-record-live
+jq -n --arg b "$M/bakery" --arg o "$M/oven" '{local: false, ssh: "lab", stream: {live: false}, records: [{repo: "bakery", main: $b, live: false, clocked: true, snap: {testMap: {state: "made"}}}, {repo: "oven", main: $o, live: true, clocked: true, snap: {testMap: {state: "off"}}}]}' > "$T/feed.json"
+same 'feed mode still polls ssh testmap when this checkout record itself is not live' 'maprec maphost testmap 1' "$(feedf) $(wc -l < "$M/bin/targets" | tr -d ' ')" feed-own-record-stale
 # stamp keeps each record's state folder in its cache folder, so the next stamp asks the engine for none. Bug it
 # catches: with only the checkout's conveyor/host.json (no host file under XDG_CONFIG_HOME), the cache key failed, no
 # cache was kept, and every stamp ran `conveyor.sh state-dir` once for each record. The engine is this copy's (one

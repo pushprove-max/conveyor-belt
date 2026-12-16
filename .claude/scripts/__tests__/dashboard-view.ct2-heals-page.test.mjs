@@ -73,3 +73,26 @@ test('Batch sheet: Show at another project with the sheet still in the address e
   assert.equal(new URL(w.location.href).searchParams.get('sheet'), null, 'the address still names the sheet');
   assert.deepEqual(Array.from(doc.querySelectorAll('.sh-entries .sh-row .sh-at'), (c) => c.textContent), ['src/b1.js:4']);
 });
+
+// Bug it catches (h73a6de80b250): empty() bypassed render() without clearing S.pill, so switching Show from sample (with
+// a kind pill pressed) to an empty project and back to sample left the old pill pressed instead of ending the filter.
+test('Kind pill: switching Show through an empty project and back clears the pressed pill', async () => {
+  const w = v2({ query: '?tab=selfheals&project=sample' }), d = two();
+  d.panels.declined.data.heals = [HEALS()[0], LIST('widgetshop', 30, [])];
+  deliver(w, d);
+  const doc = w.document;
+  const pill = doc.querySelector('.sh-area[data-area="area:board"] button.sh-kind[data-kind="wait"]');
+  pill.click();
+  assert.equal(pill.getAttribute('aria-pressed'), 'true');
+  assert.equal(doc.querySelectorAll('.sh-entries .sh-row').length, 2);
+  w.history.pushState({}, '', '?tab=selfheals&project=widgetshop');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle();
+  assert.ok(doc.querySelector('.state-empty'), 'empty project did not render the empty view');
+  w.history.pushState({}, '', '?tab=selfheals&project=sample');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle();
+  const after = doc.querySelector('.sh-area[data-area="area:board"] button.sh-kind[data-kind="wait"]');
+  assert.equal(after.getAttribute('aria-pressed'), 'false', 'pressed pill survived a switch through an empty project');
+  assert.equal(doc.querySelectorAll('.sh-entries .sh-row').length, 3, 'all sample entries should show after the switch');
+});

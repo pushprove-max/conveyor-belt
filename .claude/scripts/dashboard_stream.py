@@ -646,7 +646,7 @@ class Feed:
             down = [dict(r, error=r['failed'], downAt=r['failedAt']) if r['up'] else r for r in recs if stale(r)]
             records = None if any(r['snap'] is None for r in recs) else [
                 {'repo': r['repo'], 'main': r['main'], 'snap': self.merged(r), 'steered': r['main'] == self.hmain, 'repoUrl': r['repoUrl'], 'lastPushAt': r['lastPushAt'],
-                 'readAt': iso(r['readAt']), 'clocked': r['clocked'], 'retried': r['retried']}
+                 'readAt': iso(r['readAt']), 'clocked': r['clocked'], 'live': not stale(r), 'retried': r['retried']}
                 for r in recs]
             error = None
             if records is None:

@@ -359,8 +359,8 @@ n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vci
 # units-feed.json>`), the feed file is read: when the feed is of another machine (a feed of an older Board, which
 # names no ssh target, is one when the map comes over ssh), no maprec line is printed and the map is asked as with no
 # feed. Else a record there whose main is that one
-# (here, or one that is this same folder) is named by its main as the feed gives it, and when the feed's stream is live
-# (a stream that is down keeps an old snapshot), the record is not in its stream.rebuilding (a rebuild that timed out
+# (here, or one that is this same folder) is named by its main as the feed gives it, and when that record's stream is live
+# (its own live, else the feed's stream.live for an older Board; a down stream keeps an old snapshot), the record is not in its stream.rebuilding (a rebuild that timed out
 # keeps an old snapshot too), the feed is of one machine or the record is clocked (its readAt is on the Board's clock:
 # /units dates the feed's map by it, hooks/sources.ts boardOfFeed) and that record's snapshot has a testMap, the map is
 # not asked in feed mode: /units reads it in that snapshot. Else it is asked as with no feed.
@@ -380,7 +380,7 @@ if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
   } < <(jq -j '(.stream.live == true) as $l | (.local == true) as $o | [.stream.rebuilding[]? | objects | .repo] as $k
     | (if $o then 1 else 0 end), "\u0000", ([.ssh] | map(strings | select(test("^[^[:cntrl:]]+$"))) | first // ""), "\u0000",
       (.records[]? | select(.main | type == "string" and test("^/[^[:cntrl:]]*$"))
-      | .main, "\u0000", (if $l and ($o or .clocked == true) and (.repo as $r | $k | index([$r]) | not) and (.snap.testMap | type) == "object" then 1 else 0 end), "\u0000")' "$feedf" 2>/dev/null)
+      | .main, "\u0000", (if (if has("live") then .live == true else $l end) and ($o or .clocked == true) and (.repo as $r | $k | index([$r]) | not) and (.snap.testMap | type) == "object" then 1 else 0 end), "\u0000")' "$feedf" 2>/dev/null)
   [[ ! $mmain =~ ^/[^[:cntrl:]]*$ ]] || mrl=$(printf 'maprec\t%s\nmaphost\t%s' "$mmain" "$mssh")
   # Map mode prints them below, once it knows whether it has the map.
   [ -z "$mrl" ] || [ "$mode" = map ] || printf '%s\n' "$mrl"

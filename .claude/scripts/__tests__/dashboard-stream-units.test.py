@@ -101,6 +101,19 @@ class StreamDoc(unittest.TestCase):
         f.take_snap(rec, {"type": "snapshot", "snap": {"snapshotAt": "2023-11-14T22:15:00Z"}}, now + 120)
         self.assertIs(f.doc()["records"][0]["clocked"], False, "a snapshot read with no clock line kept clocked from the line before")
 
+    def test_record_live_stays_true_when_another_project_fails(self):
+        # Bug it catches (h9208cf3a21e2): doc() exposed only the aggregate stream.live, which turned false when a second
+        # project's snapshot failed, making /units poll testmap over ssh for the healthy first project.
+        f = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main",
+                    [("bakery", "/w/bakery"), ("oven", "/w/oven")], "owner@lab")
+        now = 1_700_000_100
+        f.take_snap(f.recs[0], {"type": "snapshot", "snap": {"snapshotAt": "2023-11-14T22:13:20Z"}}, now)
+        f.take_snap(f.recs[1], {"type": "snapshot", "snap": {"snapshotAt": "2023-11-14T22:13:20Z"}}, now)
+        f.take_error(f.recs[1], {"type": "error", "error": "snapshot failed"}, now + 5)
+        doc = f.doc()
+        self.assertIs(doc["stream"]["live"], False)
+        self.assertEqual([(r["repo"], r.get("live")) for r in doc["records"]], [("bakery", True), ("oven", False)])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -89,3 +89,36 @@ t_stricthistory() {
   JUDGEWRAP='stdb() { return 1; }' judgeone 8 "$STUB/review"
   [ "$(jf 8 .verdict)" = NO-GO ] && [ "$(jf 8 '.judge.accepted[0].round1')" = true ] || fail "lost first round: $(jr 8)"
 }
+
+# Bug it catches (E1, hc04dbc8aa9ff): rulingtree() matched the first entry on the same file within JUDGECONTEXT lines
+# instead of preferring an exact (file, from, to) or overlapping range match, so an unrelated review-1 ruling near
+# f.txt:2 (at f.txt:3) won over review 2's ruling at f.txt:2 and showed pre-fix-1 lines under `the code at the first ruling`.
+t_rulingtreenearby() {
+  local w=$T/$CASE/w t0 t1 got
+  setup '[]'
+  mkdir -p "$w" && git -C "$w" init -q && printf '%s\n' f1 f2 f3 f4 > "$w/f.txt" && git -C "$w" add -A \
+    && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm base \
+    && t0=$(git -C "$w" write-tree) \
+    && printf '%s\n' f1 g2 f3 f4 > "$w/f.txt" && git -C "$w" add -A \
+    && t1=$(git -C "$w" write-tree) || fail "the worktree could not be made"
+  printf '%s\n' '[P2] f.txt:2 the note is cut at 32 columns' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$w.review"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  W=$w T0=$t0 T1=$t1 fx_in '
+    judgemarks "$W" "[]" > "$W.judge.marks"
+    ft=$(rulingtrees "$W" "{\"judge\":{\"declined\":[{\"finding\":\"[P2] f.txt:3 a nearby unrelated note\"}]}}" "$T0" "")
+    ft=$(rulingtrees "$W" "{\"judge\":{\"declined\":[{\"finding\":\"[P2] f.txt:2 the note is cut at 24 columns\"}]}}" "$T1" "$ft")
+    judgefindings "$W" "$T1" "$ft" > "$T/$CASE/exact"
+    ft2=$(rulingtrees "$W" "{\"judge\":{\"declined\":[{\"finding\":\"[P2] f.txt:4 a nearby unrelated note\"}]}}" "$T0" "")
+    ft2=$(rulingtrees "$W" "{\"judge\":{\"declined\":[{\"finding\":\"[P2] f.txt:1-2 the note is cut at 24 columns\"}]}}" "$T1" "$ft2")
+    judgefindings "$W" "$T1" "$ft2" > "$T/$CASE/overlap"
+    ft3=$(rulingtrees "$W" "{\"judge\":{\"declined\":[{\"finding\":\"[P2] f.txt:2 the note is cut at 24 columns\"}]}}" "$T0" "")
+    ft3=$(rulingtrees "$W" "{\"judge\":{\"declined\":[{\"finding\":\"[P2] f.txt:2 the note is cut at 28 columns\"}]}}" "$T1" "$ft3")
+    judgefindings "$W" "$T1" "$ft3" > "$T/$CASE/earliest"'
+  [ "$RC" = 0 ] && grep -qxF '+g2' "$T/$CASE/exact" && ! grep -qxF '  Lines at f.txt:2 (the code at the first ruling):' "$T/$CASE/exact" \
+    || fail "exact ruling at f.txt:2 lost to nearby review-1 ruling at f.txt:3: rc=$RC $(cat "$T/$CASE/exact" "$T/$CASE/run.out" 2>&1)"
+  grep -qxF '+g2' "$T/$CASE/overlap" && ! grep -qxF '  Lines at f.txt:2 (the code at the first ruling):' "$T/$CASE/overlap" \
+    || fail "overlapping ruling at f.txt:1-2 lost to nearby review-1 ruling at f.txt:4: $(cat "$T/$CASE/overlap")"
+  got=$(grep -A3 -xF '  Lines at f.txt:2 (the code at the first ruling):' "$T/$CASE/earliest")
+  grep -qxF '    2: f2' <<<"$got" \
+    || fail "earliest exact ruling at f.txt:2 from review 1 was not preserved when review 2 ruled f.txt:2 again: $(cat "$T/$CASE/earliest")"
+}

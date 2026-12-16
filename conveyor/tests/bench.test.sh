@@ -155,10 +155,10 @@ t_benchreplay() {
   [ "$("$d/a/bin/agy" -p '' <<<review)" = answered ] && [ "$(tail -1 "$d/a/launches")" = agy ] && [ "$(cat "$d/a/prompt.3")" = review ] \
     || fail "replay missed the agy launch or its prompt"
   out=$(rp "$v1" b) && out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/b/snap") && [ "$out" = exact ] || fail "two replays on one engine are not exact: $out"
-  # The second engine version: one byte more in the review's instructions.
-  copy_engine "$d/v2" && sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$d/v2/lib/prompts.sh" \
-    && ! cmp -s "$SRC/lib/prompts.sh" "$d/v2/lib/prompts.sh" || fail "the second engine version could not be made"
-  rp "$d/v2" c > /dev/null || fail "the replay on the second engine failed: $(cat "$d/c/reviewed.out" 2>/dev/null)"
+  # The second engine version: one byte more in the review's instructions (edited in place after replays a and b end).
+  sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$v1/lib/prompts.sh" && rm -f "$v1/lib/prompts.sh.bak" \
+    && ! cmp -s "$SRC/lib/prompts.sh" "$v1/lib/prompts.sh" || fail "the second engine version could not be made"
+  rp "$v1" c > /dev/null || fail "the replay on the second engine failed: $(cat "$d/c/reviewed.out" 2>/dev/null)"
   [ "$(grep -c . "$STUB/engstate")" = 6 ] && ! grep -q state "$STUB/engstate" || fail "a replay's engine copy had a state/ in a reviewer session, or a session did not check it: $(cat "$STUB/engstate")"
   out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/c/snap") && fail "two engine versions with other review prompts compared exact"
   [[ $out == "differs: prompt"* && $out != *$'\n'* ]] || fail "the replays of two engine versions differ in more than the prompt: $out"

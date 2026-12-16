@@ -651,8 +651,9 @@ export const boardOf = (f: Fetched | null, cut: string | null = null): Pick<Stat
 // null when the file is not that, or holds no snapshot of every record yet.
 // A record's readAt: when its snapshot began, by this machine's clock (the Board's, dashboard_stream.py began()); null
 // when the feed does not say. clocked: the Board says a build machine's clock line moved that readAt (false from an
-// older Board, whose readAt over ssh is the host's date).
-export type Feed = { host: string; local: boolean; ssh: string; records: { repo: string; main: string; json: unknown; retried?: string[]; readAt?: number | null; clocked?: boolean }[]; live: boolean; heardAt: number | null; error: string
+// older Board, whose readAt over ssh is the host's date). live: whether this record's own stream is live (defaults to
+// stream.live when an older Board omits it).
+export type Feed = { host: string; local: boolean; ssh: string; records: { repo: string; main: string; json: unknown; retried?: string[]; readAt?: number | null; clocked?: boolean; live?: boolean }[]; live: boolean; heardAt: number | null; error: string
   rebuilding?: { repo: string; lag: number }[] }
 export const parseStream = (text: string): Feed | null => {
   let j: any
@@ -660,6 +661,7 @@ export const parseStream = (text: string): Feed | null => {
   if (!j || typeof j !== 'object' || !Array.isArray(j.records) || !j.records.length || !j.stream || typeof j.stream !== 'object') return null
   if (!j.records.every((r: any) => r && typeof r === 'object' && typeof r.repo === 'string')) return null
   return { host: one(j.host), local: j.local === true, ssh: one(j.ssh), records: j.records.map((r: any) => ({ repo: r.repo, main: typeof r.main === 'string' ? r.main : '', json: r.snap, readAt: time(r.readAt), clocked: r.clocked === true,
+    live: Object.hasOwn(r, 'live') ? r.live === true : j.stream.live === true,
     retried: Array.isArray(r.retried) ? r.retried.flatMap((x: any) => (x && typeof x === 'object' && one(x.card) ? [one(x.card)] : [])) : [] })), live: j.stream.live === true, heardAt: time(j.stream.heardAt), error: one(j.stream.error),
     rebuilding: Array.isArray(j.stream.rebuilding) ? j.stream.rebuilding.flatMap((x: any) => (x && typeof x === 'object' && one(x.repo) && (num(x.lag) ?? -1) >= 0 ? [{ repo: one(x.repo), lag: x.lag as number }] : [])) : [] }
 }
@@ -699,7 +701,7 @@ const sameMachine = (f: Feed, ssh: string | null) => (ssh === null ? false : ssh
 // say is on its own clock (clocked): boardOfFeed does not date its map after a fetch read one. An older fetch skips
 // its own read for that map, so units.tsx collect then reads it with the plugin's map fetch.
 export const undatedMap = (f: Feed | null, mapRec: string, mapHost: string | null) =>
-  !!f && f.live && !f.local && sameMachine(f, mapHost) && f.records.some(x => x.main === mapRec && x.clocked !== true)
+  !!f && !f.local && sameMachine(f, mapHost) && f.records.some(x => x.main === mapRec && (x.live ?? f.live) && x.clocked !== true)
 // Both notes say how the project gets a newer engine for each way its pack's plugin names one (docs/setup.md): a
 // project that follows releases or main has no plugin.commit, and adding one would pin it to that commit.
 const newerEngine = (to: string) => `a project that follows releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in .conveyor/project.json, move it to ${to}`
@@ -718,7 +720,7 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
   // stream.rebuilding holds only records whose own stream is up: another record's feed that is down does not hide one.
   b.notes.unshift(...(f.rebuilding ?? []).filter(x => x.lag > 60).map(x => rebuildingNote(x.repo, x.lag)))
   if (!f.live) b.notes.unshift(`units: the live stream is down${f.error ? ` (${f.error})` : ''}; the board is as ${f.host || 'the host'} was ${f.heardAt ? `at ${clockOf(f.heardAt)}` : 'last heard'}`)
-  const r = mapRec && f.live ? f.records.find(x => x.main === mapRec) : undefined
+  const r = mapRec ? f.records.find(x => x.main === mapRec && (x.live ?? f.live)) : undefined
   // The older fetch read no map when the snapshot's testMap is an object (its skip test).
   const tm = (r?.json as any)?.testMap
   if (r && mapHost === null && tm && typeof tm === 'object') {
@@ -1759,9 +1761,10 @@ export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Li
       const state: Seg | null = l.push === 'now' ? { t: 'pushing', c: C.you } : l.issueOpen ? { t: 'issue open', c: C.you } : l.waits ? { t: l.waits, c: C.you }
         : l.push === 'failed' || l.pushed === false ? { t: 'not pushed', c: C.you } : null
       const lead: Seg[] = [{ t: ` ${l.at ? clockOf(l.at) : 'time?'} `, d: true }, { t: '✓ ', c: C.ok }]
-      // Its cost where it fits in full beside the issue, else `$4.10+` with its known dollars and gap under the row.
+      // Its cost where it fits in full beside the issue, else `$4.10+` with its known dollars and gap under the row;
+      // when a push or wait status takes the cost's place on the row, its cost goes under the row too.
       const right = landedRight(l, verdict, state, cols(plain(lead)) + cols(refText(l)), w)
-      const gap = state || right.at(-1)?.t === cost(l).t ? [] : gapLine(l, pad.length, w)
+      const gap = state ? dollarsLine(l, pad.length, w) : right.at(-1)?.t === cost(l).t ? [] : gapLine(l, pad.length, w)
       const all = overallOf(l, s.now)
       // Its follow-ups: those its review filed, then those the owner's FILE answers filed; a card id has no #.
       const ups = [...l.followups, ...l.asked].map(n => typeof n === 'number' ? `#${n}` : n)
@@ -2267,11 +2270,13 @@ export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
     const right = landedRight(l, landedVerdict(l), state, cols(plain(lead)), w, true)
     const pad: Seg = { t: ' '.repeat(cols(time.t)) }
     // A closed card's label and its cost share the line under the row where both fit after the pad, as beside the
-    // row (`already fixed  $0.40`); else the label goes on to a second line at its spaces, never cut.
+    // row (`already fixed  $0.40`); else the label goes on to a second line at its spaces, never cut. When a push or
+    // wait status takes the cost's place, the cost still shows on a line under the row.
     const both: Line = [pad, ...landedVerdict(l), { t: '  ' }, end]
-    const under: Line[] = right.length ? (right.at(-1)?.t === end.t ? [] : gapLine(l, cols(pad.t), w))
-      : l.closed && cols(plain(both)) <= w ? [both]
-      : [...(l.closed ? wrapParts(closedLabel(l).split(' '), w, pad.t, ' ') : []),...(state ? [fitWidth([pad, state], w)] : dollarsLine(l, cols(pad.t), w))]
+    const under: Line[] = right.length
+      ? (state ? dollarsLine(l, cols(pad.t), w) : right.at(-1)?.t === end.t ? [] : gapLine(l, cols(pad.t), w))
+      : l.closed && cols(plain(both)) <= w ? [both, ...(state ? dollarsLine(l, cols(pad.t), w) : [])]
+      : [...(l.closed ? wrapParts(closedLabel(l).split(' '), w, pad.t, ' ') : []), ...(state ? [fitWidth([pad, state], w)] : []), ...dollarsLine(l, cols(pad.t), w)]
     return [spread([...lead, { t: title, c: C.name }], right.length ? right : null, w), ...under, ...(waits ? [fitWidth([pad, { t: waits, c: C.you }], w)] : [])]
   })
   return [

@@ -769,8 +769,9 @@
     attention: healsCount,
     isEmpty: (d) => !listsOf(d).some((x) => list(x.entries).length || list(x.docs && x.docs.entries).length || list(x.dropped).length),
     empty(el, ctx, d) {
-      // An open sheet ends with the list: a later entry must not open it again.
+      // An open sheet or pressed pill ends with the list: a later entry or switch back must not bring either back.
       S.ctx = ctx; sheet.end();
+      if (S.pill) { S.pill = null; S.kind = 'all'; }
       // The page's note stays in view: the filing of the last entries (its answer, or the list read again) says here.
       const note = h('p', 'sh-note');
       noteTo(note);

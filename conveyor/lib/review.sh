@@ -648,10 +648,11 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
 # each finding of <worktree>.judge.marks with the lines it cites (excerpts(), as the Board shows them), less the staged ones that change adds each of (exshown()):
 # the judge reads a larger diff (its file, judgediffsay()) and the code by its tools. A finding with no lines that can be read has none beside it.
 # Each finding's lines come with JUDGECONTEXT lines before and after them, and, with <the tree before the last fix round>, the lines that fix deleted too,
-# as the Board shows them; with <the tree of the card's first ruling> (card()'s ftree), the lines as they were then, when they differ. The replay (replay.sh) writes the marks file it reads.
+# as the Board shows them; with <the ruling trees> (card()'s ftree: `<file>\t<from>\t<to>\t<tree>` per ruled citation),
+# the lines at that citation's first ruling, when they differ. The replay (replay.sh) writes the marks file it reads.
 JUDGECONTEXT=10
-judgefindings() { # <worktree> [<the tree before the last fix round> [<the tree of the card's first ruling>]]
-  local d m f ex ex2 h=''
+judgefindings() { # <worktree> [<the tree before the last fix round> [<the ruling trees, one "<file>\t<from>\t<to>\t<tree>" a line>]]
+  local d m f ex ex2 h='' p a b rt at
   d=$(git -C "$1" diff --cached 2>/dev/null) || d=''
   [ -z "$d" ] || ! judgediffinline "$(wc -l <<<"$d")" || { printf '%s\n%s\n\n' "$JUDGEDIFFHEAD" "$d"; h=$(git -C "$1" diff --cached -U0 2>/dev/null | diffhunks 0); }
   echo '# The findings'
@@ -659,9 +660,35 @@ judgefindings() { # <worktree> [<the tree before the last fix round> [<the tree 
     jq -r '"F\(.n) [\({inside: "inside the diff", outside: "outside the diff", none: "no place"}[.place])\(if .kind then "; always accepted: \(.kind)" else "" end); proof line: \(.proof // "none")] \(.finding)"' <<<"$m"
     f=$(jq -r .finding <<<"$m")
     ex=$(excerpts "$1" "${2:-}" <(printf '%s\n' "$f") "$JUDGECONTEXT") || ex='[]'
-    [ -z "${3:-}" ] || [ "$3" = "${2:-}" ] || { ex2=$(excerpts "$1" "$3" <(printf '%s\n' "$f") "$JUDGECONTEXT") && ex2=$(jq -c --argjson e "$ex2" '. as $x | . + [$e[] | select(.side == "fix") | select(. as $y | any($x[]; .side == "fix" and .lines == $y.lines) | not) | .side = "ruling"]' <<<"$ex") && ex=$ex2; } || :; [ -z "$h" ] || { ex2=$(exshown "$h" <<<"$ex") && ex=$ex2; } || :
+    if [ -n "${3:-}" ]; then
+      while IFS=$'\t' read -r p a b; do
+        [ -n "$p" ] && [[ $a =~ ^[0-9]+$ ]] || continue
+        at=$p:$a; [ -z "$b" ] || at+=-$b
+        a=$((10#$a)); [ "$a" -ge 1 ] || continue
+        [[ ${b:-} =~ ^[0-9]+$ ]] && b=$((10#$b)) && [ "$b" -ge "$a" ] || b=$a
+        rt=$(rulingtree "$3" "$p" "$a" "$b")
+        [ -n "$rt" ] && [ "$rt" != "${2:-}" ] || continue
+        ex2=$(excerpts "$1" "$rt" <(printf '[P2] %s\n' "$at") "$JUDGECONTEXT") && ex2=$(jq -c --argjson e "$ex2" '. as $x | . + [$e[] | select(.side == "fix") | select(. as $y | any($x[]; (.side | IN("fix", "ruling")) and .at == $y.at and .lines == $y.lines) | not) | .side = "ruling"]' <<<"$ex") && ex=$ex2 || :
+      done < <(excite "$1" <(printf '%s\n' "$f"))
+    fi
+    [ -z "$h" ] || { ex2=$(exshown "$h" <<<"$ex") && ex=$ex2; } || :
     jq -r '.[] | .from as $f | "  Lines at \(.at) (\({new: "the staged change", old: "the code before the change", fix: "the code before the last fix round", ruling: "the code at the first ruling"}[.side])):", (.lines | to_entries[] | "    \($f + .key): \(.value)")' <<<"$ex"
   done < <(jq -c '.[]' "$1.judge.marks")
+}
+# The earliest ruling tree in <ftree lines> for citation <file> <from> <to>: exact (file, from, to) match first, else
+# the earliest entry on <file> overlapping [from, to], else overlapping [from - JUDGECONTEXT, to + JUDGECONTEXT], else
+# the earliest entry on <file>, else empty.
+rulingtree() { # <ftree lines> <file> <from> <to>
+  awk -F '\t' -v p="$2" -v a="$3" -v b="$4" -v c="$JUDGECONTEXT" '
+    BEGIN { a += 0; b += 0; c += 0 }
+    $1 == p {
+      f = $2 + 0; t = $3 + 0
+      if (f == a && t == b) { print $4; found = 1; exit }
+      if (!ov && f <= b && t >= a) ov = $4
+      if (!near && f <= b + c && t >= a - c) near = $4
+      if (!any) any = $4
+    }
+    END { if (!found) { if (ov) print ov; else if (near) print near; else if (any) print any } }' <<<"$1"
 }
 # The findings the last fix round of the card was told to fix, each with its id and the reason the judge gave when it
 # accepted it, none when the judge gave no readable line for it (the reason findings.jsonl keeps for the review that
@@ -782,7 +809,7 @@ def refused($d; $e):
 # The review beside the worktree, judged: prints the review's fields, with judge (above) when the judge was asked.
 # The judge is the light one (judgelight()) when the record sets one the pack allows and lightok() holds, else the
 # judge seat (judgeseat()). It never fails: whatever goes wrong, the review stands as the reviewer wrote it.
-judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the tree of the card's first ruling>]]]
+judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the ruling trees>]]]
   local wt=$3 ja before outside readat j why f back fu area r1 light stood='' je='' jr rare
   ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
     || { healsnone "$1" "$wt" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2; printf '%s\n' "$5"; return 0; }

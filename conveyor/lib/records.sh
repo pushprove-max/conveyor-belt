@@ -302,10 +302,24 @@ outsideruled() { # <card> <issue>
   [ -z "$l" ] || printf '# Findings ruled OUTSIDE on the cards of this issue\n%s' "$l"
 }
 # Whether a judged review's fields (judged()) hold a ruling: a finding the judge declined or ruled OUTSIDE (judge.declined,
-# judge.outside, or judge.selfheals marked outside). card() keeps the tree the first such review read (ftree), so the judge of a later
-# review can tell lines a fix round changed after a ruling (it may take also one from before a later ruling: it then rules from the code).
+# judge.outside, or judge.selfheals marked outside). card() keeps the tree each ruled finding's citations were first ruled
+# on (ftree, via rulingtrees()), so the judge of a later review can tell lines a fix round changed after that ruling.
 judgeruled() { # <the review's fields>
   jq -e '.judge | objects | ((.declined // []) + (.outside // []) + [(.selfheals // [])[] | select(.outside == true)]) | length > 0' <<<"$1" >/dev/null 2>&1
+}
+# Appends `<file>\t<from>\t<to>\t<tree>` to <existing> for each file:line citation of the findings ruled in <review fields>
+# (judgeruled()), keeping the earliest tree for each (file, from, to) so a later ruling never replaces an earlier one.
+rulingtrees() { # <worktree> <the review's fields> <tree> [<existing>]
+  local p a b out=${4:-} add
+  add=$(jq -r '.judge | objects | ((.declined // []) + (.outside // []) + [(.selfheals // [])[] | select(.outside == true)])[] | .finding | strings' <<<"$2" 2>/dev/null) || { printf '%s' "$out"; return 0; }
+  [ -n "$add" ] || { printf '%s' "$out"; return 0; }
+  while IFS=$'\t' read -r p a b; do
+    [ -n "$p" ] && [[ $a =~ ^[0-9]+$ ]] || continue
+    a=$((10#$a)); [ "$a" -ge 1 ] || continue
+    [[ ${b:-} =~ ^[0-9]+$ ]] && b=$((10#$b)) && [ "$b" -ge "$a" ] || b=$a
+    out+=${out:+$'\n'}$p$'\t'$a$'\t'$b$'\t'$3
+  done < <(excite "$1" <(printf '%s\n' "$add"))
+  [ -z "$out" ] || awk -F '\t' '!seen[$1 FS $2 FS $3]++' <<<"$out"
 }
 # What a reader needs of each line of a records file of whole lines (READ, READ_OLD, or what recs or olds gave),
 # written to <to>: the output of <filter> for each line, in the file's order, from a running summary of the file kept
