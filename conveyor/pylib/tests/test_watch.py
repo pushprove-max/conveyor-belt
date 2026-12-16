@@ -420,7 +420,10 @@ class InputAsks(Base):
                   ('the release run', os.path.join(self.cards, 'release', 'run.json')), ("the project's own map", own),
                   # Bug caught (self-heals): dropped from MAP_FILES, a change to the map Conveyor makes asked for no
                   # snapshot, and /units kept the old map until the next refresh.
-                  ('the generated map', os.path.join(self.main, '.conveyor', 'test-map.json'))]
+                  ('the generated map', os.path.join(self.main, '.conveyor', 'test-map.json')),
+                  # Bug caught (self-heals h609e8dfa0387): a test map build waiting for a slot writes only
+                  # test-map.build.json, which MAP_FILES missed so the Board kept showing the previous build state.
+                  ('the waiting map build', os.path.join(self.main, '.conveyor', 'test-map.build.json'))]
         for _, path in inputs:
             os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(os.path.join(self.state, 'snapshot.json.map'), 'w', encoding='utf-8') as f:

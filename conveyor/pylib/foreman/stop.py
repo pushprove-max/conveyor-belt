@@ -241,6 +241,11 @@ def read_turn(path, w):
 DONE = re.compile(r"^[\s*_>-]*done without asking \([^)]+\):.*; logged as \S+[\s*_]*$", re.IGNORECASE)
 PUSHL = re.compile(r"^[\s*_>-]*(?:push blocked: (?:[^;.!?]|\.\S)+; cleared by (?:[^;.!?]|\.\S)+"
                    r"|push went through(?:: (?:[^;.!?]|\.\S)+)?)[.\s*_]*$", re.IGNORECASE)
+PUSHOK = re.compile(r"^[\s*_>-]*push went through(?:: (?:[^;.!?]|\.\S)+)?[.\s*_]*$", re.IGNORECASE)
+PUSHOK_WAKE = re.compile(
+    r"(?m)(?:Conveyor:[^\n]*?(?:: |; )push went through(?=[;|\n]|$)"
+    r"|^[^\n]+: (?:the push went through:|push went on: the pre-push hook failed))"
+)
 WAKEHIT = re.compile(r"still (?:running|working|in progress)|not done yet|\b[0-9]+ ?(?:of|/) ?[0-9]+\b[^.]*"
                      r"\b(?:done|passed|landed|tests?)\b|nothing (?:needs|for) you|no action (?:needed|required)",
                      re.IGNORECASE)
@@ -592,7 +597,12 @@ def check_reply(hook, turn, w):
     if turn["uuid"] is not None and common._read(common.FD + "/reply-mark") == turn["uuid"]:
         notes.clear_turn()
         return 0
-    hit = wake_hit(rest) if w and w in turn["opening"] and not turn["owner"] and len(rest.split()) > pushw else ""
+    is_wake = bool(w and w in turn["opening"] and not turn["owner"])
+    if is_wake and PUSHOK_WAKE.search(turn["opening"]) and not any(PUSHOK.search(x) for x in turn["reply"].split("\n")):
+        refuse(hook, turn["uuid"], "This wake confirms that the push went through, so do not leave it unconfirmed or "
+               "reply Idle. Include one line \"Push went through: <check> passes.\" (or \"Push went through: the "
+               "pre-push hook was skipped, as its failing tests passed alone.\" for a skipped hook).")
+    hit = wake_hit(rest) if is_wake and len(rest.split()) > pushw else ""
     if hit:
         form = f"{FORM[:-1]}, filed as #<n>' (this is the plugin's own repository: file it here first)" \
             if notes.plugin_home() else FORM

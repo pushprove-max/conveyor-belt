@@ -186,6 +186,7 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
       elif res=$(head -n 1 "$wt.unfixed"); res=${res/, so the card closes as already done/}; [[ $err == "$REDMOVED"* && $res == "Main is no longer red for "* ]]; then res=${res#Main is no longer red for }; t+=". Its cases ran on main before it moved: ${res/: they pass / pass }"
       else t+=".$NCRED$res"; fi
       ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return 0; }
+  redflaky "$c"
   clean "$wt"
 }
 # The push check of a push block's fix card that left no change (rednochange()): main's pre-push hook (`git rev-parse
@@ -200,7 +201,7 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
 # its step (stuckcard(), lib/run.sh) and stop it before its time limit. Git's trace2 events of the dry run
 # (<worktree>.trace, read by hookfailed(), lib/push.sh) tell a hook that failed from a dry run that failed with no hook
 # failing (a remote that refuses the push or cannot be reached). Sets REDSHA (the commit
-# it ran on), and unsets REDRAN and REDPASS (no case ran: redclosed()). Sets REDPUSHWHY to the result. 0: it passed:
+# it ran on), and unsets REDRAN and REDPASS (no case ran: redclosed(), redflaky()). Sets REDPUSHWHY to the result. 0: it passed:
 # "The push check <check> passed on main at <commit>.". 1: it failed, ran past its time limit, the dry run failed with
 # no hook failing, or it cannot run on this machine (no pre-push hook that can run, the rule Land as, push.env or the
 # test slots cannot be had): why; a failure names each failing test the hook's output names (each "FAILED <name>"

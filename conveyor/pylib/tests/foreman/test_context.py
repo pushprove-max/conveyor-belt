@@ -75,6 +75,30 @@ class ManualLine(unittest.TestCase):
         self.assertEqual(common.CODE, CHECKOUT + "/conveyor")
         self.check(CHECKOUT)
 
+    def test_launcher_warning_includes_os_error(self):
+        # Bug caught (self-heals h5cfdfa6df6f5): _install() dropped the OSError reason when writing the launcher failed,
+        # so the start's # WARNING line hid Permission denied.
+        d = self.t + "/data/conveyor"
+        os.makedirs(d)
+        os.chmod(d, 0o555)
+        self.addCleanup(os.chmod, d, 0o755)
+        head, _ = context._start_parts(checks="")
+        warn = next((line for line in head.splitlines() if line.startswith("# WARNING: ")), "")
+        self.assertIn("cannot be made new", warn, head)
+        self.assertIn("Permission denied", warn, warn)
+
+    def test_pitfalls_due_line_on_missing_and_overdue_state(self):
+        # Bug caught (self-heals h8f729fe2e3a4): SessionStart did not tell the Foreman to run pitfalls when state.md
+        # lacked a pitfalls item or held one older than 7 days, so an active Foreman missed the weekly report.
+        os.makedirs(common.FD, exist_ok=True)
+        self.assertIn('procedures "Findings that repeat"', context.context_head())
+        with open(common.FD + "/state.md", "w", encoding="utf-8") as f:
+            f.write("- 2020-01-01 pitfalls: run conveyor.sh pitfalls again (foreman.sh procedures, Findings that repeat)\n")
+        self.assertIn('procedures "Findings that repeat"', context.context_head())
+        with open(common.FD + "/state.md", "w", encoding="utf-8") as f:
+            f.write("- 2099-01-01 pitfalls: run conveyor.sh pitfalls again (foreman.sh procedures, Findings that repeat)\n")
+        self.assertNotIn('procedures "Findings that repeat"', context.context_head())
+
 
 class PluginNotes(unittest.TestCase):
     def test_start_leaves_out_a_note_that_names_its_issue(self):

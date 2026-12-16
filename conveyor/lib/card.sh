@@ -441,6 +441,7 @@ greenclose() { # <card> <issue number> <worktree>
   local t out err=''; [ -z "${kwp:-}" ] || warmoff "$1" # its warm lines before its closed line, which record() does not write (nochange(), lib/followups.sh)
   t=$(head -n 1 "$3.unfixed") && out=$(line "$1" "$2" closed ok "$(jq -cn --arg r "$t" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(locked redclosed "$1" "$out") \
     || { t=$(head -n 1 "$3.unfixed" 2>/dev/null); t=${t/, so the card closes as already done/}; block "$1" "$2" "$3" "build: ${t%.}. ${err:-The engine could not write the closed line.}"; return; }
+  redflaky "$1"
   clean "$3"
 }
 # The build, then the checks a bug card's change must pass before its review (or, on a retry with no build, those of

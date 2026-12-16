@@ -130,5 +130,55 @@ class SlowStatus(unittest.TestCase):
                 self.assertEqual(LINE in got, held, got)
 
 
+class PushConfirm(unittest.TestCase):
+    """stop.reply() on wakes that confirm a push went through (self-heals h6bb62d225b16)."""
+
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        for name, value in (("FD", self.t), ("PENDING", self.t + "/pending")):
+            p = mock.patch.object(common, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for name, value in (("mine", []), ("plugin_home", False)):
+            p = mock.patch.object(common, name, mock.Mock(return_value=value))
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_reply(self, uuid, wake, reply_text):
+        with open(self.t + "/last-wake.txt", "w", encoding="utf-8") as f:
+            f.write(wake + "\n")
+        path = self.t + "/t.jsonl"
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "uuid": uuid, "isMeta": True,
+                                "message": {"content": "Stop hook feedback: " + wake}}) + "\n"
+                    + json.dumps({"type": "assistant",
+                                  "message": {"content": [{"type": "text", "text": reply_text}]}}) + "\n")
+        hook = stop.Hook(json.dumps({"transcript_path": path}))
+        hook.block = mock.Mock(side_effect=SystemExit)
+        try:
+            stop.reply(hook)
+        except SystemExit:
+            return hook.block.call_args[0][0]
+        return ""
+
+    def test_idle_is_refused_on_push_confirm_wakes_and_confirmation_passes(self):
+        # Bug caught (self-heals h6bb62d225b16): Stop let any one-word reply skip the wake check, so "Idle" passed on
+        # a wake confirming that the push went through and left the owner without confirmation.
+        push_ok = ("Conveyor: acme: push went through\n"
+                   "acme: the push went through: the push block of lint failed after #2 (since 2026-12-01T00:00:00Z) is cleared")
+        push_flaky = ("Conveyor: acme: push flaky\n"
+                      "acme: push went on: the pre-push hook failed naming a.test.sh, flaky: passed alone")
+        self.assertIn("Push went through", self.run_reply("u1", push_ok, "Idle"))
+        self.assertIn("Push went through", self.run_reply("u2", "Conveyor: acme: push went through", "Idle"))
+        self.assertIn("Push went through", self.run_reply("u3", push_flaky, "Idle"))
+        self.assertIn("Push went through", self.run_reply("u4", push_ok, "Push blocked: lint failed after #2; cleared by c1."))
+        self.assertEqual(self.run_reply("u5", push_ok, "Push went through: lint passes."), "")
+        self.assertEqual(self.run_reply("u6", push_flaky,
+                                        "Push went through: the pre-push hook was skipped, as its failing tests passed alone."), "")
+        # A normal non-push-confirm wake still accepts Idle.
+        self.assertEqual(self.run_reply("u7", "Conveyor: acme: idle", "Idle"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

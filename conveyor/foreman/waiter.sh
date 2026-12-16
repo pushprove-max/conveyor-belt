@@ -75,7 +75,8 @@
 # For tests: CONVEYOR_FOREMAN_WATCHERS (the watchers, one command line each, in place of the four),
 # CONVEYOR_FOREMAN_RENEW (seconds, 82800), CONVEYOR_FOREMAN_LOOK (seconds between two reads of the commit, 60),
 # CONVEYOR_FOREMAN_PAUSE (seconds before a watcher that exited is started again, 5),
-# CONVEYOR_FOREMAN_SESSION_PID (the session's process), CONVEYOR_FOREMAN_REVIVE (seconds between two looks of --revive, 30).
+# CONVEYOR_FOREMAN_SESSION_PID (the session's process), CONVEYOR_FOREMAN_REVIVE (seconds between two looks of --revive, 30),
+# CONVEYOR_NOW (epoch seconds for the pitfalls schedule).
 set -u
 watchers() {
   local names='conveyor limit alerts idle'
@@ -443,9 +444,40 @@ for w in "${!CMD[@]}"; do start "$w"; done
 # waiter that ends before this point started no watcher.
 log "started from ${FROM:-a checkout}$(case $MODE in --held) [ -n "$terminal" ] || echo ', listening until the next stop' ;; --start) echo ", at the session's start" ;; esac)"
 renew=${CONVEYOR_FOREMAN_RENEW:-82800} look=${CONVEYOR_FOREMAN_LOOK:-60} pause=${CONVEYOR_FOREMAN_PAUSE:-5}
+pitfalls_period=${CONVEYOR_FOREMAN_PITFALLS:-604800} pitfalls_cool=${CONVEYOR_FOREMAN_PITFALLS_COOLDOWN:-86400}
+now_epoch() { [[ ${CONVEYOR_NOW:-} =~ ^[0-9]+$ ]] && printf '%s\n' "$CONVEYOR_NOW" || date +%s; }
+# pitfalls_due <now>: 0 when a non-terminal Foreman's weekly pitfalls check is due even while active (each stop resets
+# the 23 h renew timer): state.md has an open pitfalls item older than 7 days (by America/New_York date, matching
+# context.state_old(), context.pitfalls_due() and procedures.md: an item 7 days old is not older than 7 days), or has
+# none and $FD/pitfalls.at is >= pitfalls_period old; never within pitfalls_cool of the last reminder. Initializes
+# $FD/pitfalls.at when absent and no overdue item exists, so fresh sessions do not wake immediately.
+pitfalls_due() {
+  local now=$1 pf=$FD/pitfalls.at st=$FD/state.md last='' line d today cut newest=''
+  [ ! -f "$pf" ] || { read -r last < "$pf"; } 2>/dev/null
+  [[ $last =~ ^[0-9]+$ ]] || last=''
+  if [ -n "$last" ] && [ $((now - last)) -lt "$pitfalls_cool" ]; then return 1; fi
+  if [ -f "$st" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ ! $line =~ [[:space:]]-\ DONE[[:space:]]*$ ]] || continue
+      [[ $line =~ ^-\ ([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))[[:space:]]+pitfalls: ]] || continue
+      d=${BASH_REMATCH[1]}
+      [ -n "$newest" ] && [[ $d < $newest ]] || newest=$d
+    done < "$st"
+  fi
+  if [ -n "$newest" ]; then
+    today=$(TZ=America/New_York p_date "@$now" +%Y-%m-%d 2>/dev/null) \
+      && cut=$(TZ=UTC p_date "$today - 7 days" +%Y-%m-%d 2>/dev/null) || return 1
+    [[ $newest < $cut ]]
+  elif [ -n "$last" ]; then
+    [ $((now - last)) -ge "$pitfalls_period" ]
+  else
+    printf '%s\n' "$now" > "$pf.$$" && mv -f "$pf.$$" "$pf" 2>/dev/null || :
+    return 1
+  fi
+}
 # The renew time, an epoch: a waiter that took a moved one's place (below) keeps that one's, as the hook it runs in
 # is the same, ended at the same timeout. A held waiter runs in no hook, so it has none.
-end=${CONVEYOR_FOREMAN_END:-$(( $(date +%s) + renew ))}
+end=${CONVEYOR_FOREMAN_END:-$(( $(now_epoch) + renew ))}
 terminal_ready() {
   local f
   if (( SECONDS >= pitfalls_at )); then
@@ -479,9 +511,16 @@ if [ -n "$terminal" ]; then
 fi
 delivery=missing
 while :; do
-  left=$(( end - $(date +%s) ))
+  now=$(now_epoch)
+  left=$(( end - now ))
   live
   [ -z "$terminal" ] || terminal_ready
+  if [ -z "$terminal" ] && pitfalls_due "$now"; then
+    if echo 'Pitfalls: weekly pitfalls check is due. When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures "Findings that repeat" and follow it; else no action needed. Reply: Idle' | pending_put; then
+      printf '%s\n' "$now" > "$FD/pitfalls.at.$$" && mv -f "$FD/pitfalls.at.$$" "$FD/pitfalls.at" 2>/dev/null || :
+      if [ "$MODE" != --held ] && deliver; then why="$why (weekly pitfalls)"; stop_all; handoff; exit 2; fi
+    fi
+  fi
   if [ "$MODE" = --held ]; then
     # Check on quiet ticks too. No watcher exits when an acknowledgment is late.
     if [ -z "$terminal" ] && [ -n "$delivery" ]; then

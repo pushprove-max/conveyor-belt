@@ -760,14 +760,15 @@ redcases() { # <card>
 # the commit main was at when its cases or push check ran, REDSHA), while main is at another commit or one that cannot be read: a
 # landing while the cases ran may have broken a case again. Else nothing is written, and it prints why, exit 1 (R86);
 # when main moved, that text starts with REDMOVED, whatever else also stopped the close.
-# Once closed, each case that passed in each run (REDPASS of redproof() or redgreen(), only those of REDRAN: this card's)
-# gets one entry in the flaky-test record (flaky(), lib/flaky.sh), the card its source (issue 1827): a case that fails
-# only beside other files closes as already done each time, and FLAKY_SOURCES closes in FLAKY_DAYS file its flaky issue
-# (flakyfile(), which may call gh while the caller holds the records' lock). A record that cannot be written is said on
-# stderr (the card's log) and leaves the close as it is.
+# Once redclosed() returns 0 and releases the records' lock, the caller runs redflaky() outside locked(): each case
+# that passed in each run (REDPASS of redproof() or redgreen(), only those of REDRAN: this card's) gets one entry in
+# the flaky-test record (flaky(), lib/flaky.sh), the card its source (issue 1827): a case that fails only beside other
+# files closes as already done each time, and FLAKY_SOURCES closes in FLAKY_DAYS file its flaky issue (flakyfile(),
+# whose gh calls never hold the records' lock). flaky()'s "; nothing added" line is replaced by one card write-error
+# line; a GitHub filing error after flakyput() saved the entries is kept as flaky() said it, without a write error.
 REDMOVED='The card was not closed: main moved' # redfix.sh rednochange() reads it
 redclosed() { # <card> <closed line> [<commit>]
-  local lock add rc=1 e now='' moved='' pre='The card was not closed:'
+  local lock add rc=1 now='' moved='' pre='The card was not closed:'
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "The main-red record could not be locked, so the card was not closed."; return 1; }
   add=$({ redcases "$1" || jq -ce --arg c "$1" '[.reds[]? | select(.card == $c)] | select(. != [] and all(.cases == [])) | []' "$MAINRED"; } 2>/dev/null \
     | jq -r --argjson r "${REDRAN:-[]}" '[.[] | select(IN($r[]) | not) | "`\(.name)`"] | join(", ")' 2>/dev/null) || add='its cases could not be read'
@@ -782,11 +783,18 @@ redclosed() { # <card> <closed line> [<commit>]
   elif append "$2"; then rc=0
   else echo "The engine could not write the closed line."; fi
   exec {lock}>&-
-  [ $rc = 0 ] || return $rc
+  return $rc
+}
+redflaky() { # <card>, called outside locked() after redclosed() succeeds
+  local e err=''
   e=$(jq -cn --arg c "$1" --arg n "failed on main, then passed its one run alone on main at ${REDSHA:0:12}: closed as already done" \
-    --argjson p "${REDPASS:-[]}" --argjson r "${REDRAN:-[]}" '[$p[] | strings | select(IN($r[].name)) | {case: ., card: $c, note: $n}] | unique_by(.case)' 2>/dev/null) || e='[]'
-  [ "$e" = '[]' ] || flaky "$1" "$e" \
-    || echo "conveyor: card $1: the flaky-test record could not be written: $(jq -r '[.[].case] | join(", ")' <<<"$e")" >&2
+    --argjson p "${REDPASS:-[]}" --argjson r "${REDRAN:-[]}" '[$p[] | strings | select(IN($r[].name)) | {case: ., card: $c, note: $n}] | unique_by(.case)' 2>/dev/null) || e=''
+  [ "$e" != '[]' ] || return 0
+  if [ -z "$e" ]; then err="conveyor: card $1: the flaky-test record could not be written"
+  elif ! err=$(flaky "$1" "$e" 2>&1 >/dev/null) && [[ $err == *'; nothing added'* ]]; then
+    err="conveyor: card $1: the flaky-test record could not be written: $(jq -r '[.[].case] | join(", ")' <<<"$e")"
+  fi
+  [ -z "$err" ] || printf '%s\n' "$err" >&2
   return 0
 }
 # The fix cards that took over main-red fix card <card>'s work (issue 1666): each case its entry in $MAINRED holds is
@@ -866,7 +874,7 @@ redstaleclose() { # <card>
 # close reason) says the card closes as already done, with no session. Exit 1 when a case fails or gives no result in
 # that run, or the run could not be made: the build session goes on as it would, and the check after it decides.
 # Sets REDRAN: the cases it ran (redclosed()); and, when it exits 0, REDPASS: their names, and REDSHA: the commit
-# they ran on, as redproof() sets them (redclosed() records them flaky).
+# they ran on, as redproof() sets them (redflaky() records them flaky).
 redgreen() { # <card> <worktree>
   local mwt=$CARDS/mainrun/$1.unfixed cs sha wo='' ok=''
   rm -f "$2.unfixed"; REDRAN='' REDPASS='[]' REDSHA=''

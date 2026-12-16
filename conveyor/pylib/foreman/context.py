@@ -106,6 +106,28 @@ def state_old(path):
     return f"# Note: {k} open item(s) are older than 7 days: {b', '.join(ds).decode()}\n" if k else ""
 
 
+def pitfalls_due(path):
+    """Whether the saved state at path lacks an open pitfalls item from the last 7 days (procedures.md, Findings that
+    repeat): True when none is there or every open pitfalls item's date is older than 7 days (ET, as state_old() reads
+    item dates; an item 7 days old is not older than 7 days)."""
+    try:
+        cut = datetime.datetime.fromtimestamp(int(time.time()), zoneinfo.ZoneInfo("America/New_York")).date() - datetime.timedelta(days=7)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        cut = datetime.datetime.fromtimestamp(int(time.time()), datetime.UTC).date() - datetime.timedelta(days=7)
+    cut_b = cut.strftime("%Y-%m-%d").encode()
+    try:
+        with open(path, "rb") as f:
+            rows = run.records_of(f.read())
+    except OSError:
+        rows = []
+    for x in rows:
+        if re.fullmatch(rb"- .* - DONE[ \t]*", x, re.DOTALL):
+            continue
+        if re.match(rb"- [0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[ \t]+pitfalls:", x) and x[2:12] >= cut_b:
+            return False
+    return True
+
+
 def state():
     """The state hook (SessionStart, beside start): the Foreman session's saved state as an output of its own, in at
     most STATE_LIMIT bytes: its head line, the over-cap warning, the old-item note, then the file whole, or cut at a
@@ -231,6 +253,9 @@ def context_head(terminal=False):
         "-<n> ends a wait); not for a batch, which the idle wake (\"Conveyor is idle\") awaits.\n"
         f"# Your saved state is {state}: keep it current, its open lines under {run.CAP} bytes; begin the line of a finished "
         "item with \"- DONE\" to archive it at the next stop.\n")
+    if not terminal and pitfalls_due(s):
+        out += (f"# Pitfalls: your saved state has no pitfalls item or one older than 7 days: {procedure} "
+                "\"Findings that repeat\" and follow it.\n")
     if terminal:
         out += "# Use read for evidence. Use root D for notes and only the file name for edit.\n"
     # An empty state.md still runs archive: only archive reports a late write kept beside it.

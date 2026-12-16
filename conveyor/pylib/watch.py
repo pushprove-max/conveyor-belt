@@ -112,10 +112,10 @@ STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 're
                'foreman-notes': 'record',
                # The suite's timings (SUITERUNS, lib/testlist.sh), an input of the kept snapshot (commands/snapshot.sh snapinputs).
                'suiteruns.jsonl': 'record'}
-# In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath()): a run's progress, rewritten at each
-# test file, and the map it makes. Each change asks for a snapshot (record), so the snapshot's testMap, which /units
-# reads from the live feed, follows the run.
-MAP_FILES = ('test-map.run.json', 'test-map.json')
+# In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath(), mapbuildpath()): a run's progress,
+# a waiting or finished build record, and the map it makes. Each change asks for a snapshot (record), so the snapshot's
+# testMap, which /units and the Board read from the live feed, follows the run.
+MAP_FILES = ('test-map.build.json', 'test-map.run.json', 'test-map.json')
 # Asked for while another waits, the one that says more is kept: a refresh is the least, then GitHub's.
 RANK = {None: 0, 'refresh': 1, 'github': 2}
 

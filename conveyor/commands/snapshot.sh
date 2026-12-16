@@ -98,7 +98,7 @@ snapinputs() {
   esac
   [ -z "$GITHUB" ] || f+=("$GITHUB/issues")
   [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" "${swd[@]}" -o -path "$CARDS/mainrun" -o -name '*.live' \
-    -o -path "$sw/runs.jsonl" -o -path "$sw/board.json" -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" -o -path "$M/project.json" -o -path "$CARDS/release/run.json" "${own[@]}" \) \
+    -o -path "$sw/runs.jsonl" -o -path "$sw/board.json" -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" -o -path "$M/test-map.build.json" -o -path "$M/project.json" -o -path "$CARDS/release/run.json" "${own[@]}" \) \
     -newer "$KEPT" -print -quit 2>/dev/null)" ]
 }
 snapdue() { snapinputs || ! p_newer "$KEPT" "$SNAPOLD"; }
@@ -689,6 +689,16 @@ KEPTBY=' | ([.belt | arrays | .[] | objects | select(.card | strings) | {key: .c
       | ([.open | objects | .issues | arrays | .[] | objects | select(.issue | numbers) | {key: (.issue | tostring), value: ({by, from} | with_entries(select(.value != null)))}] | from_entries) as $kbi
       | ([.queue | objects | .cards | arrays | .[] | objects | select(.from | strings) | {from} as $f | (.pins // [.card])[] | strings | {key: ., value: $f}] | from_entries) as $kbe
       | def bykept: $kbc[.card | strings] // (if (.issue // 0) == 0 then [(.entry, .card) | strings | $kbe[.] // empty] | first // {} else $kbi[.issue | tostring] // {} end); .'
+# snapprint()'s Foreman notes filter: attaches notes to kept needsYou.blocked while still blocked, appends newly blocked
+# noted cards from recordsNow.blocked to needsYou.blocked (fromRecords: true), and removes those added cards from .belt
+# so /units and the Board never draw one card as both running and blocked.
+NOTESNOW=' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [$r.blocked[].card] else null end) as $held
+      | (.needsYou | objects | .blocked | arrays) |= noted($held)
+      | if $held != null and (.needsYou | type) == "object" and (.needsYou.blocked | type) == "array"
+        then [.needsYou.blocked[].card] as $kb | [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}] as $add
+          | .needsYou.blocked += $add
+          | if $add != [] then ([$add[].card | strings]) as $ac | (.belt | arrays) |= map(select((.card | IN($ac[])) | not)) else . end
+        else . end'
 # recordsNow (<r>, recordsnow()) with acts: of each card with a line since (its lines), read from all its lines in the
 # records, {shut, test, begun}, read by the build's own rules (keptacts(), pylib/snapshot/acts.py). shut: `shut` ends
 # it now, as shutopen() decides (lib/run.sh, stuckstep() and shutends()). test: its last start or closing line is its
@@ -767,11 +777,7 @@ snapprint() {
   # newer than the build: a retry took its lines out). A card of recordsNow's blocked with a note (blocked after the
   # build began) joins needsYou.blocked, fromRecords true as on the Board: /units and the Board's Needs you column read
   # only needsYou, so its note would else show nowhere but in Overview until the next build. foremanNoteAt: the newest note's since (null with none), which a retry leaves, and the lease's end (na): a Board that read no snapshot until then gets it too. The Board keeps it (foreman_notes).
-  [ -z "$nf" ] || jf+="$kb | $nf"' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [$r.blocked[].card] else null end) as $held
-      | (.needsYou | objects | .blocked | arrays) |= noted($held)
-      | if $held != null and (.needsYou | type) == "object" and (.needsYou.blocked | type) == "array"
-        then [.needsYou.blocked[].card] as $kb | .needsYou.blocked += [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}]
-        else . end'
+  [ -z "$nf" ] || jf+="$kb | $nf$NOTESNOW"
   [ -z "$na" ] || jf+=' | .foremanNoteAt = ([$fn[] | objects | .since | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))] | max)'
   [[ $r != *'"lines":["'* ]] || jf+=$ASKSNOW; [[ $r != *'"steps":{"'* ]] || jf+=$STEPSNOW; [[ $r != *'"gone":["'* ]] || jf+=$GONENOW; [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
       | [(.queue | objects | (.next, .order, .holding, .waiting)), (.open | objects | .held) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(. + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
