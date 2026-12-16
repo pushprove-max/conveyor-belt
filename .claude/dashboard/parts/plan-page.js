@@ -439,48 +439,9 @@
     const list = D.decisionsOf(p).list;
     return { D, dr, p, list, st: D.stateOf(dr, p.id), d: list.find((x) => x.id === id) || null };
   }
-  // Option o of decision id picked (its card's click, Alt+n or Option X): sent to the engine at once as `plan pick` on
-  // the planRev shown (POST api/plans/<id>/pick, PLAN_DEC.pickOf()), then the plan list read again. The card shows
-  // Saved from that list alone: the page keeps no pick of its own. A refusal (the host's rev check, a decision with no
-  // saved name) is an error line in the bar, and the card does not change. A pick the engine stored marks the review
-  // stale, and an action armed on the plan as it was goes. The page stays busy (Send choices off) until a list read
-  // started after the pick ends, so a turn never sends the choice from before it; when that read fails, the list may
-  // lack the pick and the workspace stays read-only until a read succeeds. When the list shows o
-  // chosen already, it is read again first (fresh is then the plan's id): the engine may hold a newer pick, and o is
-  // sent to that same plan if it does, never to another plan the read puts in view; a failed read sends nothing.
-  function decide(id, o, fresh, { repo, ctx } = view) {
-    const x = decOf(id, fresh, repo);
-    if ((!x || !x.d) && fresh) { say(repo, 'error', `${id}: Option ${o} was not stored: plan ${fresh} is not in the plan list now.`, fresh); redraw(repo); }
-    if (!x || !x.d) return;
-    const { dr, p, st } = x, got = x.D.pickOf(p, id, o);
-    const fail = (why) => { say(repo, 'error', `${id}: Option ${o} was not stored: ${why}`, p.id); };
-    const done = () => reread(repo).then(() => {
-      const bad = readOf(repo).failed;
-      dr.busy = false; redraw(repo);
-      return bad;
-    });
-    st.active = id;
-    if (inFlight(p)) return;
-    if (got.cannot) fail(got.cannot);
-    else if (dr.busy) fail('the Board is still sending an action: wait for its answer, then pick again.');
-    if (got.cannot || dr.busy || (got.none && fresh)) return redraw(repo);
-    dr.busy = true; dr.note = null;
-    redraw(repo);
-    if (got.none) {
-      return void done().then((bad) => {
-        if (!bad) return decide(id, o, p.id, { repo, ctx });
-        fail(`the Board could not read the plan list again to check it: ${bad}`);
-        redraw(repo);
-      });
-    }
-    ctx.post(`api/plans/${encodeURIComponent(p.id)}/pick`, Object.assign({ repo }, got.body))
-      .then((res) => res.text().then((t) => {
-        if (!res.ok) return fail(String(t || '').trim() || `the server answered ${res.status}`);
-        if (x.D.staleKind(p)) st.stale = true;
-        dr.armed = null;
-      }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
-      .finally(done);
-  }
+  const pickApi = () => ({ decOf, planOf, plansIn, inFlight, say, redraw, reread });
+  const decide = (id, o, fresh, target = view) => window.PLAN_PICKS.decide(pickApi(), id, o, fresh, target);
+  const pickRecommended = (target = view) => window.PLAN_PICKS.pickRecommended(pickApi(), target);
   // The change typed to decision id's option: marks an existing draft or review stale (the stage is drawn again to say
   // so the first time; else only the bar, so the field keeps its caret).
   function customize(id, s) {
@@ -663,6 +624,11 @@
       const { repo } = view;
       const api = { plan, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
       const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible, stop,
+        openDecision: (id) => {
+          window.PLAN_DEC.stateOf(dr, plan.id).active = id;
+          screen('work', plan.id, 2);
+          ctx.focusInto(document.getElementById('plan-question'));
+        },
         review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
         update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
         resolve: (body, label) => armOn('file', plan, label, body),
@@ -684,7 +650,7 @@
           if (draft && plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
             armDraft(plan);
           }
-        }, run: more, pick: decide, custom: customize, turn, paint, go: (id) => {
+        }, run: more, pick: decide, pickRecommended, custom: customize, turn, paint, go: (id) => {
           window.PLAN_DEC.stateOf(dr, plan.id).active = id;
           paint();
           ctx.focusInto(document.getElementById('plan-question'));
@@ -835,11 +801,12 @@
     const copy = ms ? [ms.disabled, ms.label, ms.title] : null;
     return [pre, st.yes || null, read, copy, Boolean(st.running)];
   }
+  const decSnap = (dec) => ({ active: dec?.active || '', pendingPick: dec?.pendingPick ? [dec.pendingPick.id, dec.pendingPick.option] : null });
   function workSnap(dr, plan, mockup = null, now = Date.now()) {
     const id = plan?.id, stage = id ? (dr.sections?.[id] ?? 2) : null, dec = id ? dr.dec?.[id] : null;
     const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale) };
     if (!id) return base;
-    if (!isDocStage(stage)) return { ...base, active: dec?.active || '' };
+    if (!isDocStage(stage)) return { ...base, ...decSnap(dec) };
     return { ...base, reviewOpen: Boolean(dr.reviewOpen), reviewSeat: dr.reviewOpen ? (dr.reviewSeats?.[id] || null) : null, file: fileSnap(dr.file?.[id], plan, now), mockup };
   }
   function issuesSnap(dr) {

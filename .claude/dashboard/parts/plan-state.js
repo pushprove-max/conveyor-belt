@@ -32,7 +32,7 @@
   }
   function workflowSteps(dr, plan) {
     const D = window.PLAN_DEC, list = plan ? D.decisionsOf(plan).list : [];
-    const done = plan ? D.decidedOf(list, D.revisitOf(plan)) : 0;
+    const done = plan ? D.decidedOf(list, D.revisitOf(plan), dr?.dec?.[plan.id]) : 0;
     const hasDraft = Boolean(plan && (plan.batch != null || plan.filing));
     const sec = dr.sections[dr.open];
     const cur = dr.screen !== 'work' ? 'list' : sec === 'file' && !hasDraft ? 'document' : sec || 2;

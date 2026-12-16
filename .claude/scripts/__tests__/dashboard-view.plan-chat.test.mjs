@@ -229,7 +229,8 @@ test('More options must show the isolated preview and tradeoffs and let Alt+8 pi
 });
 
 // Bug it catches: a pick kept only in the page's memory, so the engine never had it (a reload, or the CLI's next
-// `plan pick`, lost it); a card shown as Saved before the plan list read after the pick says so; Alt+n read by e.key
+// `plan pick`, lost it); a card that fails to highlight optimistically while POST /pick runs or fails to reflect the
+// list read after it; Alt+n read by e.key
 // (a layout's own character, here ¡), a key of the 4 that sends no pick or another card's option, or one let through
 // from a field or an overlay; the comparison table's column left on the old option, or a review not marked stale by a
 // new pick (or a click on the option already chosen sent as a pick); a card with no picture of its option's layout
@@ -253,7 +254,7 @@ test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Chosen fr
   $(w, '#plan-opt-B').click();
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/pick`, body: { repo: 'sample', decision: 'd1', option: 'B', rev: 1 } }],
     'the pick goes to the engine under the decision\'s saved name, on the planRev shown');
-  assert.deepEqual([pressed(w), chip(w, 'B')], [['A'], false], 'no Saved until the list says so');
+  assert.deepEqual([pressed(w), chip(w, 'B')], [['B'], true], 'optimistic highlight appears before /pick returns');
   await settle(); await settle();
   assert.deepEqual([pressed(w), chosenCol(w), chip(w, 'B'), chip(w, 'A')], [['B'], ['Option B: SQLite', 'one file'], true, false], 'the list read after the pick gives B');
   assert.equal(stale(w), false, 'a new pick on a brand-new plan without draft or review shows no stale review chip');

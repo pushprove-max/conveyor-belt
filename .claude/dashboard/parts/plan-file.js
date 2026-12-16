@@ -601,15 +601,26 @@
   // The heading of the decisions of a plan whose batch has n issues: before the planner stores a batch (none), there is
   // no batch to lock them in.
   const decisionsHead = (n) => (n > 0 ? 'Decisions locked in this batch' : 'Decisions saved in the plan');
-  function decisionsEl(h, ctx, p, n) {
+  function settledRow(d, i) {
+    const option = d.options.find((o) => o.id === d.chosen);
+    return {
+      id: d.id,
+      title: `${i + 1}. ${d.title}`,
+      status: option ? `Option ${option.id}: ${option.name}` : 'Not chosen yet',
+      chosen: Boolean(option),
+      hint: `Open decision ${i + 1}: ${d.title}`,
+    };
+  }
+  function decisionsEl(h, ctx, p, n, api) {
     const card = h('div', 'plan-summary'), { list } = window.PLAN_DEC.decisionsOf(p);
     card.setAttribute('aria-label', decisionsHead(n));
     if (!list.length) card.append(h('span', 'board-from', 'The plan has no saved decision.'));
     list.forEach((d, i) => {
-      const option = d.options.find((o) => o.id === d.chosen);
-      const row = h('div', 'plan-file-dec');
-      row.append(fill(ctx, h('strong'), `${i + 1}. ${d.title}`),
-        fill(ctx, h('span', option ? 'chosen' : ''), option ? `Option ${option.id}: ${option.name}` : 'Not chosen yet'));
+      const item = settledRow(d, i);
+      const row = api.button(h, '', 'plan-file-dec', `plan-settled-${i + 1}`, false, () => api.openDecision(item.id));
+      row.dataset.decision = item.id;
+      row.title = item.hint;
+      row.append(fill(ctx, h('strong'), item.title), fill(ctx, h('span', item.chosen ? 'chosen' : ''), item.status));
       card.append(row);
     });
     return card;
@@ -924,7 +935,7 @@
       section.append(h('h2', null, 'Attached Reference Screenshots'), window.PLAN_START.thumbnails(h, api,
         shots.map(({ id, name }) => ({ name, src: base + encodeURIComponent(id) + '?repo=' + encodeURIComponent(api.repo) }))));
     }
-    section.append(h('h2', null, 'Settled Decisions'), decisionsEl(h, ctx, p, list.length),
+    section.append(h('h2', null, 'Settled Decisions'), decisionsEl(h, ctx, p, list.length, api),
       h('h2', null, 'Implementation Tasks'));
     if (p.batch == null) {
       const msg = window.CT_SHELL.planDraftInFlight(p)
@@ -972,5 +983,5 @@
     section.append(box);
     return section;
   }
-  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, copyMarkdownState, markdownFilename, el };
+  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, settledRow, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, copyMarkdownState, markdownFilename, el };
 })();

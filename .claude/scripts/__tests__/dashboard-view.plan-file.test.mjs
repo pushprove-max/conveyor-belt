@@ -905,3 +905,30 @@ test('#plan-preflight shows Running preflight… inline while running and scroll
   assert.ok($(w, '#plan-note-close'), 'preflight error notice has Close button');
   assert.equal(scrolls, 1, 'off-screen preflight error scrolls #plan-bar into view');
 });
+
+// Bug it catches (#3605): Settled Decisions rows on the Plan tab were static <div> elements, so users could not click
+// a decision row to jump directly back to edit that decision (or navigate it in read-only mode).
+test('clicking a Settled Decisions row on the Plan tab opens that decision directly on Decisions', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', chosen: 'B', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Grid' }] },
+  ];
+  const w = await page({ ...PLAN, batchFresh: true, decisions, decisionNames: ['d1', 'd2'] });
+  const rows = Array.from(w.document.querySelectorAll('.plan-summary button.plan-file-dec'));
+  assert.equal(rows.length, 2, 'each Settled Decisions row renders as a button');
+  assert.equal(rows[1].id, 'plan-settled-2');
+  assert.equal(rows[1].dataset.decision, 'D-02');
+  rows[1].click();
+  assert.ok($(w, '.plan-decisions'), 'clicking row switches to Decisions stage');
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'opens the clicked decision directly');
+  assert.equal(w.document.activeElement, $(w, '#plan-question'), 'focuses the opened decision heading');
+
+  // Read-only mode still permits jumping from Settled Decisions and navigating with Previous.
+  w.plansReply = () => ({ ok: true, status: 200, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: async () => [{ ...PLAN, batchFresh: true, decisions, decisionNames: ['d1', 'd2'] }] });
+  advance(w, 30000); await settle(); await settle();
+  assert.equal($(w, '#plan-dec-prev').disabled, false, 'Previous stays enabled in read-only mode on Decision 2');
+  $(w, '#plan-document').click();
+  assert.equal($(w, '#plan-settled-1').disabled, false, 'Settled Decisions rows stay clickable in read-only mode');
+  $(w, '#plan-settled-1').click();
+  assert.equal($(w, '#plan-question').textContent, 'Store');
+});

@@ -38,16 +38,26 @@
     });
     return { list, bad: raw.length - list.length, names };
   }
-  // The draft's state of plan id: {active (the decision in view), custom (by decision id), stale}.
+  // The draft's state of plan id: {active (the decision in view), custom (by decision id), stale, pendingPick}.
   function stateOf(dr, id) {
     if (!obj(dr.dec)) dr.dec = {};
-    if (!dr.dec[id]) dr.dec[id] = { active: '', custom: {}, stale: false };
+    if (!dr.dec[id]) dr.dec[id] = { active: '', custom: {}, stale: false, pendingPick: null };
     return dr.dec[id];
   }
   // A change is read only as the draft's own: a decision id such as `constructor` names an inherited function.
   const customOf = (st, d) => (Object.hasOwn(st.custom, d.id) && st.custom[d.id]) || '';
   // The decision in view: the one st names, else the first.
   const activeOf = (st, list) => list.find((d) => d.id === st.active) || list[0] || null;
+  // The effective chosen option of decision d, reflecting any in-flight optimistic pick in st.pendingPick.
+  function chosenOf(d, st) {
+    if (!obj(d)) return '';
+    const p = obj(st?.pendingPick);
+    if (p && p.id === d.id) {
+      if (p.option === 'none') return '';
+      if (typeof p.option === 'string' && (!Array.isArray(d.options) || d.options.some((o) => o.id === p.option))) return p.option;
+    }
+    return typeof d.chosen === 'string' ? d.chosen : '';
+  }
   // The pick of option o of decision id on plan record p, as the pick route takes it (POST api/plans/<id>/pick):
   // {body: {decision (the name it was saved as), option, rev (the planRev shown)}}; {none: true} when o is the option
   // p has chosen (the page reads the list again before it trusts that: decide() in plan-page.js); {cannot: why} when p
@@ -128,22 +138,44 @@
     return u.length ? u.reduce((a, m) => a + m.usd, 0) / u.length : null;
   }
   // The + 4 More tooltip includes the cost to two decimals when available.
-  const moreText = (ctx, messages, p) => { const u = moreUsd(messages, p); return `More options${u === null ? '' : ` (${ctx.money(u, true)})`}`; };
-  // The Decisions tab counts chosen options except on decisions marked for revisit.
-  const decidedOf = (list, again) => list.filter((x) => x.chosen && !again.has(x.id)).length;
+  const moreText = (ctx, messages, p) => {
+    const u = moreUsd(messages, p);
+    return `Generate 4 more options with the planner (paid run${u === null ? '' : `, ${ctx.money(u, true)}`})`;
+  };
+  // The Decisions tab counts chosen options (including any optimistic pick) except on decisions marked for revisit.
+  const decidedOf = (list, again, st) => list.filter((x) => chosenOf(x, st) && !again.has(x.id)).length;
+  const prevOf = (list, d) => {
+    const at = Array.isArray(list) ? list.indexOf(d) : -1;
+    return at > 0 ? list[at - 1] : undefined;
+  };
   const nextOf = (list, d) => {
-    const at = list.indexOf(d);
+    const at = Array.isArray(list) ? list.indexOf(d) : -1;
     return at < 0 ? undefined : list[at + 1];
   };
-  function rail(h, ctx, list, d, api, again) {
+  const nextClass = (chosen) => (chosen ? 'btn btn-ok btn-sm' : 'btn btn-sm');
+  function recommendedPicks(list, st) {
+    if (!Array.isArray(list)) return [];
+    return list.reduce((out, d) => {
+      if (obj(d) && text(d.id) && text(d.recommended) && !chosenOf(d, st)) out.push({ id: d.id, option: d.recommended });
+      return out;
+    }, []);
+  }
+  function shouldSkipCardClick(target, selectionText) {
+    if (target?.closest?.('button, a, input, textarea, select')) return true;
+    return Boolean(typeof selectionText === 'string' && selectionText.length > 0);
+  }
+  const sendChoicesHelp = (ready) => (ready
+    ? 'Send all picks and notes to the planner for follow-up questions before drafting (paid).'
+    : 'Pick every decision first to send all choices to the planner for follow-up questions before drafting.');
+  function rail(h, ctx, list, d, api, again, st) {
     const nav = h('nav', 'plan-dec-rail step-pills');
     nav.setAttribute('aria-label', 'Decisions');
     list.forEach((x, i) => {
-      const revisit = again.has(x.id), done = x.chosen && !revisit;
+      const c = chosenOf(x, st), revisit = again.has(x.id), done = c && !revisit;
       const b = api.button(h, '', 'step-pill plan-dec-row', `plan-dec-${i + 1}`, false, () => api.go(x.id));
       b.append(h('span', null, revisit ? '! revisit' : done ? '✓' : String(i + 1)), ' ',
         ctx.text.fill(h('span'), x.title, '', new Set(), 'title'));
-      b.title = x.id + (x.chosen ? ' · ' + x.chosen : '');
+      b.title = x.id + (c ? ' · ' + c : '');
       if (done) b.classList.add('done');
       if (x === d) { b.setAttribute('aria-current', 'step'); b.classList.add('active'); }
       nav.append(b);
@@ -191,18 +223,19 @@ body>* { max-width:100% }
     box.append(in1);
     return box;
   }
-  function card(h, ctx, d, o, i, api) {
-    const on = d.chosen === o.id, article = h('article', `opt-card${on ? ' chosen' : ''}`), top = h('div', 'opt-head');
+  function card(h, ctx, d, o, i, api, chosen) {
+    const on = chosen === o.id, article = h('article', `opt-card${on ? ' chosen' : ''}`), top = h('div', 'opt-head');
     const b = api.button(h, '', 'opt-pick', 'plan-opt-' + o.id, api.busy, () => api.pick(d.id, o.id));
     top.id = 'opt-head-' + o.id;
     b.dataset.opt = o.id;
     b.setAttribute('aria-labelledby', top.id);
     b.setAttribute('aria-pressed', String(on));
+    b.title = `Shortcut: Alt+${i + 1}`;
     const name = h('span'), badges = h('span', 'opt-badges');
     name.append(h('span', 'opt-label', 'Option ' + o.id), ' ', ctx.text.fill(h('strong', 'opt-title'), o.name, '', new Set(), 'title'));
     if (d.recommended === o.id) badges.append(' ', h('span', 'badge-rec', 'Recommended'));
     if (on) badges.append(' ', h('span', 'badge-chosen', 'Chosen'));
-    top.append(name, badges);
+    top.append(name, badges, b);
     article.append(top, preview(h, o));
     if (o.summary) article.append(' ', ctx.text.fill(h('span', 'opt-what'), o.summary, '', new Set(), 'title'));
     const trade = h('div', 'tradeoffs');
@@ -213,13 +246,17 @@ body>* { max-width:100% }
       if (col.children.length > 1) trade.append(' ', col);
     }
     if (trade.children.length) article.append(trade);
-    b.title = `Shortcut: Alt+${i + 1}`;
-    article.append(b);
+    article.addEventListener('click', (event) => {
+      const pick = article.querySelector('button.opt-pick');
+      if (!pick || pick.disabled) return;
+      if (shouldSkipCardClick(event.target, window.getSelection?.()?.toString() || '')) return;
+      pick.click();
+    });
     return article;
   }
-  function table(h, ctx, d) {
+  function table(h, ctx, d, chosen) {
     const t = h('table', 'cmp-table'), head = h('tr'), body = h('tbody'), thead = h('thead');
-    const cell = (tag, value, option) => ctx.text.fill(h(tag, option?.id === d.chosen ? 'chosen-cell' : null), value, '', new Set(), 'title');
+    const cell = (tag, value, option) => ctx.text.fill(h(tag, option?.id === chosen ? 'chosen-cell' : null), value, '', new Set(), 'title');
     head.append(h('th'), ...d.options.map((o) => cell('th', `Option ${o.id}: ${o.name}`, o)));
     thead.append(head);
     d.comparison.forEach((r) => {
@@ -243,10 +280,10 @@ body>* { max-width:100% }
     const sentCustom = Object.fromEntries(list.filter((d) => d.chosen && customOf(st, d).trim()).map((d) => [d.id, customOf(st, d)]));
     api.turn(message, undefined, sentCustom);
   }
-  function quickPick(h, api, d, o) {
+  function quickPick(h, api, d, o, chosen) {
     const pick = api.button(h, o.id, 'qp-btn', 'quick-' + o.id, api.busy, () => api.pick(d.id, o.id));
     pick.title = 'Choose Option ' + o.id;
-    pick.setAttribute('aria-pressed', String(o.id === d.chosen));
+    pick.setAttribute('aria-pressed', String(o.id === chosen));
     return pick;
   }
   const categories = new Map([
@@ -261,23 +298,29 @@ body>* { max-width:100% }
     if (tone) pill.classList.add(tone);
     return ctx.text.fill(pill, category, '', new Set(), 'title');
   }
-  function dockEl(h, ctx, d, st, next, picks, api) {
+  function dockEl(h, ctx, d, st, prev, next, picks, chosen, api) {
     const dock = h('div', 'float-dock');
     const f = h('input', 'field plan-dec-custom');
     f.id = 'plan-dec-custom'; f.maxLength = 800; f.value = customOf(st, d);
-    f.placeholder = 'Customize chosen option, e.g. "Option A, but make Snooze 1 hour"...';
-    f.setAttribute('aria-label', 'Customize chosen option');
+    f.placeholder = 'Request a tweak to this decision, e.g. "Option A, but keep the label compact"...';
+    f.setAttribute('aria-label', 'Request a tweak to this decision');
     const apply = api.button(h, 'Apply', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
-      () => api.turn(`Customize decision ${d.id}${d.chosen ? ', Option ' + d.chosen : ''}: ${f.value.trim()}`, 'Apply', { [d.id]: f.value }));
+      () => api.turn(`Customize decision ${d.id}${chosen ? ', Option ' + chosen : ''}: ${f.value.trim()}`, 'Apply', { [d.id]: f.value }));
+    apply.title = 'Send a paid planner turn to tweak this decision. Works with or without a pick.';
     f.addEventListener('input', () => {
       apply.disabled = api.busy || !f.value.trim();
       api.custom(d.id, f.value);
     });
-    const more = api.button(h, '+ 4 More', 'btn btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
+    const more = api.button(h, '+ 4 More', 'btn btn-cost btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
     more.title = moreText(ctx, api.talk, api.plan);
+    const prevBtn = api.button(h, '← Previous', 'btn btn-sm', 'plan-dec-prev', !prev, () => prev && api.go(prev.id));
     const act = nextAction(api.plan, next, api.busy);
-    dock.append(picks, f, apply, more, api.button(h, act.label, 'btn btn-ok btn-sm', 'plan-dec-next', false,
-      () => next ? api.go(next.id) : api.document(act.draft)));
+    const nextBtn = api.button(h, act.label, nextClass(chosen), 'plan-dec-next', false,
+      () => next ? api.go(next.id) : api.document(act.draft));
+    const help = ctx.text.fill(h('p', 'plan-dec-dock-help'),
+      'Apply sends a paid planner turn to tweak this decision (pick optional). + 4 More asks for 4 more options (paid).',
+      '', new Set(), 'why');
+    dock.append(picks, f, apply, more, prevBtn, nextBtn, help);
     return dock;
   }
   function el(h, ctx, api) {
@@ -287,7 +330,7 @@ body>* { max-width:100% }
     if (bad) sec.append(h('p', 'board-from', `${bad} decision${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
     const d = activeOf(st, list);
     if (!d) { sec.append(h('p', 'board-from', 'The plan has no decisions to show yet.')); return sec; }
-    const at = list.indexOf(d), next = nextOf(list, d);
+    const at = list.indexOf(d), prev = prevOf(list, d), next = nextOf(list, d), chosen = chosenOf(d, st);
     const main = h('div', 'plan-dec-main'), line = h('header', 'doc-header'), grid = h('div', 'options-grid');
     const question = ctx.text.fill(h('h1'), d.title, '', new Set(), 'title');
     question.id = 'plan-question'; question.tabIndex = -1;
@@ -296,25 +339,37 @@ body>* { max-width:100% }
     if (d.summary) line.append(ctx.text.fill(h('p', 'doc-desc'), d.summary, '', new Set(), 'title'));
     const staleMsg = staleNotice(api.plan, st);
     if (staleMsg) line.append(ctx.chip(staleMsg, 'warn'));
+    const recPicks = recommendedPicks(list, st);
+    if (recPicks.length) {
+      const headActs = h('div', 'plan-dec-head-acts');
+      const recBtn = api.button(h, 'Pick all Recommended', 'btn btn-sm', 'plan-pick-recommended', api.busy, () => api.pickRecommended());
+      recBtn.title = `Pick the recommended option on ${recPicks.length} undecided decision${recPicks.length === 1 ? '' : 's'}.`;
+      headActs.append(recBtn);
+      line.append(headActs);
+    }
     grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', `Options of ${d.id}`);
     const picks = h('div', 'quick-picks');
     d.options.forEach((o, i) => {
-      grid.append(card(h, ctx, d, o, i, api));
-      picks.append(quickPick(h, api, d, o));
+      grid.append(card(h, ctx, d, o, i, api, chosen));
+      picks.append(quickPick(h, api, d, o, chosen));
     });
     main.append(line, grid);
     if (d.comparison.length) {
       const compare = h('div', 'compare-wrap');
       compare.dataset.choice = JSON.stringify([api.plan.id, d.id]);
-      compare.append(table(h, ctx, d));
+      compare.append(table(h, ctx, d, chosen));
       main.append(h('h2', null, 'How They Compare'), compare);
     }
-    const btns = h('div', 'plan-dec-btns'), ready = !bad && list.every((x) => x.chosen);
-    btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !d.chosen, () => api.pick(d.id, 'none')),
-      api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list)));
-    main.append(dockEl(h, ctx, d, st, next, picks, api), btns);
-    sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan)), main);
+    const footer = h('div', 'plan-dec-footer'), btns = h('div', 'plan-dec-btns'), sendBox = h('div', 'plan-dec-send');
+    const ready = !bad && list.every((x) => x.chosen);
+    btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !chosen, () => api.pick(d.id, 'none')));
+    const sendBtn = api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list));
+    sendBtn.title = 'Send all saved picks and notes to the planner for follow-up questions before drafting (paid run).';
+    sendBox.append(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(ready), '', new Set(), 'why'), sendBtn);
+    footer.append(btns, sendBox);
+    main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, api), footer);
+    sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan), st), main);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, custom, choices, revisitOf, moreUsd, moreText, decidedOf, nextOf, previewTheme, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, nextClass, custom, choices, revisitOf, moreUsd, moreText, decidedOf, prevOf, nextOf, recommendedPicks, shouldSkipCardClick, sendChoicesHelp, previewTheme, el };
 })();

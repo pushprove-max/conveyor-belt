@@ -965,6 +965,8 @@ If the planner gives a category, its label appears below the question. Technical
 information architecture and interaction decisions each have their own color.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
 It does not count as decided.
+When undecided questions have a recommended option, **Pick all Recommended** appears in the header.
+Click it to save each recommended option without changing decisions you already picked.
 
 Each question has 2 to 8 cards, labelled **A** through **H** in order. Four cards form a 2 × 2 grid.
 In a narrow window, the cards form one column. A card can show a visual preview, when the option works well and what to watch for.
@@ -972,23 +974,25 @@ The preview uses the Board’s light or dark theme and keeps the styles the plan
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
 
 The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.
+You can drag to highlight and copy text inside a card's description or tradeoffs without changing your pick.
 You can also press `Alt+1` to `Alt+8`.
 The shortcuts use the same key positions on every keyboard layout.
 They do nothing while you type in a field or while a window is open over the page.
-The Board keeps each pick on the plan at once, as
+When you pick an option, the Board highlights the card and table column at once while it saves the pick, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
-shows **Chosen** and the table highlights the saved column in bold. **Clear pick** removes the pick.
+shows **Chosen** and the table highlights the chosen column in bold. **Clear pick** removes the pick.
 On narrow screens the buttons wrap to the next line. Use **1. Brief** above the sections to return to the list.
-If the plan changed after the Board read it, the host refuses the pick. The bar shows the reason.
+If the host refuses the pick, the highlight reverts and the bar shows the reason.
 If a draft exists, changing a pick or typing a note marks the draft stale. If a review exists, it marks the review stale. A new plan with no draft or review shows no stale warning.
 
-To change an option, type up to 800 characters in the bottom dock. Click **Apply** and confirm to send the change to the planner.
-**+ 4 More** asks for four more visual options after you confirm, up to eight in all.
-Point to the button to see the mean cost of the plan's runs so far when a run has a price.
-Click **Next Decision →** to open the next question. On the last question, **View Plan →** opens **3. Draft & Review** without starting a draft. When an idle plan has all picks saved, no draft and budget left, the button says **Draft Plan →**. Click it to open **3. Draft & Review** and confirm the first draft.
+To tweak a decision, type up to 800 characters in the bottom dock. Click **Apply** and confirm to send a paid planner turn for that decision. **Apply** works with or without a chosen option.
+**+ 4 More** carries a dashed amber cost cue and asks the planner for four more visual options after you confirm, up to eight in all.
+Point to the button to see the paid-run notice and the mean cost of the plan's runs so far when a run has a price.
+Click **← Previous** to return to the previous question. It stays disabled on the first question.
+Click **Next Decision →** to open the next question. It uses neutral styling until the current decision has a pick, then turns green. On the last question, **View Plan →** opens **3. Draft & Review** without starting a draft. When an idle plan has all picks saved, no draft and budget left, the button says **Draft Plan →**. Click it to open **3. Draft & Review** and confirm the first draft.
 
-Picks and unsent notes cost nothing. When all decisions have a pick, **Send choices** asks you to confirm
-a paid message with the choices and notes. If the Board cannot read the plans after a pick, wait for a
+Picks and unsent notes cost nothing. Below the options, **Send choices** explains that it sends all saved picks and notes to the planner for follow-up questions before drafting.
+When all decisions have a pick, **Send choices** asks you to confirm that paid message. If the Board cannot read the plans after a pick, wait for a
 successful read before you send.
 
 The chat keeps HTML declarations as text and leaves missing cells in a table row empty.
@@ -1003,6 +1007,7 @@ To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **R
 Each of those draft and re-draft buttons asks you to confirm before it runs. The confirmation shows the Planner CLI, model, effort and plan spend against the cap. If you changed the **Planner** menus in the open plan, the draft uses that seat. If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and click **Apply** or **Send choices** in **Decisions** first to send it.
 While a draft runs, the running bar reports that the planner is drafting the plan and issues, and **Implementation Tasks** shows that the draft is running.
 The draft shows your attached screenshots, settled decisions and numbered tasks.
+Click any row under **Settled Decisions** to open that decision directly in **Decisions**.
 Each task shows its title, any labels from `Labels:` as pills, and a summary.
 The summary uses `Benefit:`, then the first prose line under `## Cause` or `## What to build`, then any other prose line or `Guards:`.
 In Plan Markdown, `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code renders in upright monospace.

@@ -769,7 +769,7 @@ test('stage 2 shows the category chip, revisit and open rows, the cost of More o
   const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail button'), (li) => li.textContent);
   assert.deepEqual(Array.from(sec.querySelectorAll('.cat-pill'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
   assert.deepEqual(rows, ['! revisit Store', '2 Pager']);
-  assert.equal($(w, '#plan-more').title, 'More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
+  assert.equal($(w, '#plan-more').title, 'Generate 4 more options with the planner (paid run, ~$0.08)', 'the mean of runs of 0.06 and 0.10');
   $(w, '#plan-dec-2').click();
   assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.cat-pill'), (c) => c.textContent), ['Layout']);
   $(w, '#plan-more').click();
@@ -1139,4 +1139,174 @@ test('live 2-second poll patches banner and spend in place, structural redraw re
   await settle(); await settle();
   const nextSummary = $(w, '[data-markdown="@1"] summary');
   assert.equal(w.document.activeElement, nextSummary, 'non-id summary keeps focus after structural redraw');
+});
+
+// Bug it catches (#3605): clicking an option card or quick-pick waited for POST /pick and reread before highlighting,
+// and failed picks did not roll back cleanly with an inline error.
+test('optimistic pick highlights option card and quick-pick immediately before /pick returns and rolls back on error', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', chosen: '', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+  ];
+  const p = { ...PLAN, planRev: 1, decisions, decisionNames: ['d1', 'd2'] };
+  const w = await onPlan([p]);
+  const baseFetch = w.fetch;
+  let finishPick;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${p.id}/pick`) {
+      const body = JSON.parse(opt.body);
+      return new Promise((resolve) => { finishPick = (ok, status, text, update) => { if (update) update(body); resolve({ ok, status, text: async () => text }); }; });
+    }
+    return baseFetch(url, opt);
+  };
+  $(w, '#plan-opt-B').click();
+  assert.ok($(w, '#plan-opt-B').closest('.opt-card').classList.contains('chosen'), 'card B highlights immediately before /pick resolves');
+  assert.equal($(w, '#quick-B').getAttribute('aria-pressed'), 'true', 'quick-pick B highlights immediately');
+  assert.equal($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), false, 'card A clears immediately');
+  finishPick(false, 409, 'rev mismatch');
+  await settle(); await settle();
+  assert.ok($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), 'refusal rolls back highlight to saved option A');
+  assert.equal($(w, '#plan-opt-B').closest('.opt-card').classList.contains('chosen'), false, 'refused option B un-highlights');
+  assert.match($(w, '#plan-bar').textContent, /D-01: Option B was not stored: rev mismatch/);
+
+  // Quick-pick on an undecided decision highlights immediately, turns Next Decision green, and persists after reread.
+  $(w, '#plan-dec-2').click();
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-sm', 'Next Decision starts neutral on unpicked decision');
+  $(w, '#quick-A').click();
+  assert.ok($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), 'quick-pick highlights card immediately');
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-ok btn-sm', 'Next Decision turns green optimistically');
+  finishPick(true, 200, 'ok', () => {
+    w.listNow = [{ ...p, planRev: 2, decisions: [decisions[0], { ...decisions[1], chosen: 'A' }] }];
+  });
+  await settle(); await settle();
+  assert.ok($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), 'saved pick stays highlighted after reread');
+});
+
+// Bug it catches (#3605): Decisions dock kept the hardcoded "Snooze 1 hour" placeholder, lacked Previous navigation,
+// styled Next Decision green before a pick, left Apply/+ 4 More/Send choices unexplained, and blocked text selection
+// inside option descriptions and tradeoffs.
+test('Decisions dock clarifies controls, supports Previous navigation, and allows selecting card text without picking', async () => {
+  const decisions = [
+    {
+      id: 'D-01', title: 'Store', chosen: '',
+      options: [
+        { id: 'A', name: 'Files', summary: 'Copyable description text.', pros: 'Fast local reads.', cons: 'No SQL queries.' },
+        { id: 'B', name: 'SQLite', summary: 'Single database file.', pros: 'Indexed lookup.', cons: 'Binary file.' },
+      ],
+    },
+    { id: 'D-02', title: 'Layout', chosen: 'A', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+  ];
+  const p = { ...PLAN, planRev: 1, decisions, decisionNames: ['d1', 'd2'] };
+  const w = await onPlan([p]);
+  const posts = [], baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${p.id}/pick`) {
+      const body = JSON.parse(opt.body);
+      posts.push(body);
+      w.listNow = [{ ...p, planRev: p.planRev + 1, decisions: [{ ...decisions[0], chosen: body.option }, decisions[1]] }];
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'ok' });
+    }
+    return baseFetch(url, opt);
+  };
+
+  assert.doesNotMatch($(w, '#plan-dec-custom').placeholder, /Snooze 1 hour/i, 'hardcoded Snooze placeholder is gone');
+  assert.equal($(w, '#plan-dec-prev').textContent, '← Previous');
+  assert.equal($(w, '#plan-dec-prev').disabled, true, 'Previous is disabled on Decision 1');
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-sm', 'Next Decision is neutral while unpicked');
+  assert.match($(w, '#plan-apply').title, /tweak this decision.*with or without a pick/i);
+  assert.ok($(w, '#plan-more').classList.contains('btn-cost'), '+ 4 More shows cost cue');
+  assert.match($(w, '.plan-dec-dock-help').textContent, /Apply.*tweak this decision.*\+ 4 More/i);
+  assert.match($(w, '.plan-dec-send-note').textContent, /follow-up questions before drafting/i);
+  assert.match($(w, '#plan-send-choices').title, /follow-up questions before drafting/i);
+
+  // Apply works without a pick once text is entered.
+  const input = $(w, '#plan-dec-custom');
+  input.value = 'Keep the layout compact';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal($(w, '#plan-apply').disabled, false, 'Apply enables with tweak text even before picking');
+
+  // Next Decision -> Previous navigates cleanly between Decision 1 and Decision 2.
+  $(w, '#plan-dec-next').click();
+  assert.equal($(w, '#plan-question').textContent, 'Layout');
+  assert.equal($(w, '#plan-dec-prev').disabled, false, 'Previous enables on Decision 2');
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-ok btn-sm', 'picked Decision 2 styles action green');
+  $(w, '#plan-dec-prev').click();
+  assert.equal($(w, '#plan-question').textContent, 'Store');
+
+  // .opt-pick is scoped inside .opt-head, so .opt-what and .tradeoffs stay uncovered for text selection.
+  const cardA = $(w, '#plan-opt-A').closest('.opt-card');
+  assert.equal($(w, '#plan-opt-A').parentElement, cardA.querySelector('.opt-head'), '.opt-pick lives inside .opt-head');
+  const desc = cardA.querySelector('.opt-what');
+  const range = w.document.createRange();
+  range.selectNodeContents(desc);
+  const sel = w.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  desc.click();
+  cardA.querySelector('.tradeoffs').click();
+  await settle();
+  assert.deepEqual(posts, [], 'card click with non-empty text selection does not pick');
+
+  // Explicit activation of .opt-pick still picks even while text is selected.
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].option, 'A');
+
+  // Normal card click on description/tradeoffs with empty selection picks the card.
+  sel.removeAllRanges();
+  const cardB = $(w, '#plan-opt-B').closest('.opt-card');
+  cardB.querySelector('.opt-what').click();
+  await settle(); await settle();
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].option, 'B');
+});
+
+// Bug it catches (#3605): Pick all Recommended could overwrite already-picked decisions, send parallel stale planRev
+// requests, or fail to stop cleanly when one pick is refused.
+test('Pick all Recommended saves recommended options on undecided decisions sequentially and stops cleanly on refusal', async () => {
+  const makeDecs = (c1 = '', c2 = 'B', c3 = '', c4 = '') => [
+    { id: 'D-01', title: 'Store', recommended: 'A', chosen: c1, options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', recommended: 'A', chosen: c2, options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+    { id: 'D-03', title: 'Sync', recommended: '', chosen: c3, options: [{ id: 'A', name: 'Poll' }, { id: 'B', name: 'Push' }] },
+    { id: 'D-04', title: 'Cache', recommended: 'B', chosen: c4, options: [{ id: 'A', name: 'Off' }, { id: 'B', name: 'On' }] },
+  ];
+  let rev = 1, state = makeDecs();
+  const p = { ...PLAN, planRev: rev, decisions: state, decisionNames: ['d1', 'd2', 'd3', 'd4'] };
+  const w = await onPlan([p]);
+  const posts = [], baseFetch = w.fetch;
+  let failSecond = false;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${p.id}/pick`) {
+      const body = JSON.parse(opt.body);
+      posts.push([body.decision, body.option, body.rev]);
+      if (failSecond && body.decision === 'd4') return Promise.resolve({ ok: false, status: 409, text: async () => 'stale rev' });
+      const idx = ['d1', 'd2', 'd3', 'd4'].indexOf(body.decision);
+      state = state.map((d, i) => (i === idx ? { ...d, chosen: body.option } : d));
+      rev += 1;
+      w.listNow = [{ ...p, planRev: rev, decisions: state }];
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'ok' });
+    }
+    return baseFetch(url, opt);
+  };
+
+  assert.equal($(w, '#plan-pick-recommended').textContent, 'Pick all Recommended');
+  $(w, '#plan-pick-recommended').click();
+  await settle(); await settle(); await settle(); await settle();
+  assert.deepEqual(posts, [['d1', 'A', 1], ['d4', 'B', 2]], 'only undecided decisions with recommended option are picked with sequential revs');
+  assert.equal($(w, '#plan-pick-recommended'), null, 'button disappears once no undecided recommended decisions remain');
+  assert.equal($(w, '#plan-dec-2').title, 'D-02 · B', 'already-picked D-02 keeps user choice B');
+
+  // Verify partial-failure stops cleanly and surfaces the error without rolling back earlier saved picks.
+  posts.length = 0;
+  failSecond = true;
+  state = makeDecs('', 'B', '', '');
+  rev += 1;
+  w.listNow = [{ ...p, planRev: rev, decisions: state }];
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-pick-recommended').click();
+  await settle(); await settle(); await settle(); await settle();
+  assert.deepEqual(posts, [['d1', 'A', rev - 1], ['d4', 'B', rev]], 'first pick succeeded and bumped rev before second failed');
+  assert.match($(w, '#plan-bar').textContent, /D-04: Option B was not stored: stale rev/);
+  assert.equal($(w, '#plan-dec-1').title, 'D-01 · A', 'first saved pick stays stored');
 });

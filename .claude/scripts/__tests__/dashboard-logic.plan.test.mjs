@@ -732,6 +732,59 @@ test('PLAN_PAGE.renderKey: stable across idle/live ticks and spend updates, dist
   assert.equal(renderKey({ ...listBase, dr: { ...listBase.dr, brief: 'Typing a brief' } }), kList, 'typing brief keeps list structural key');
   assert.equal(renderKey({ ...listBase, r: { list: [plan, { ...p2, live: { ...live, usd: 0.99 } }] } }), kList, 'second plan live usd tick keeps list structural key');
   assert.notEqual(renderKey({ ...listBase, r: { list: [plan, { ...p2, planRev: 2 }] } }), kList, 'second plan rev change updates list structural key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, dec: { [plan.id]: { active: 'D-01', custom: {}, stale: false, pendingPick: { id: 'D-01', option: 'B' } } } } }), k0, 'optimistic pendingPick changes structural key');
+});
+
+// Bugs it catches (#3605): (1) optimistic picks had no pure state reader so card/rail/subbar lagged until reread or
+// failed to ignore invalid/mismatched pendingPick; (2) prevOf/nextClass/recommendedPicks/shouldSkipCardClick/settledRow
+// could miscompute Previous bounds, Next tone, undecided recommended targets, text-selection skip, or settled row links.
+test('plan decisions and settled rows (#3605): optimistic chosenOf, Previous/Next helpers, recommendedPicks, selection skip and settledRow', () => {
+  const D = rvCtx.window.PLAN_DEC;
+  const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
+  const d1 = { id: 'D-01', title: 'Store', options: opts, recommended: 'A', chosen: '' };
+  const d2 = { id: 'D-02', title: 'Layout', options: opts, recommended: 'B', chosen: 'A' };
+  const d3 = { id: 'D-03', title: 'Sync', options: opts, recommended: '', chosen: '' };
+  const d4 = { id: 'D-04', title: 'Cache', options: opts, recommended: 'B', chosen: '' };
+  const list = [d1, d2, d3, d4];
+
+  assert.equal(D.chosenOf(d1, null), '', 'unpicked decision with no state');
+  assert.equal(D.chosenOf(d2, { pendingPick: { id: 'D-01', option: 'B' } }), 'A', 'other decision pendingPick does not affect d2');
+  assert.equal(D.chosenOf(d1, { pendingPick: { id: 'D-01', option: 'B' } }), 'B', 'matching pendingPick overrides unpicked');
+  assert.equal(D.chosenOf(d2, { pendingPick: { id: 'D-02', option: 'none' } }), '', 'pendingPick none clears optimistically');
+  assert.equal(D.chosenOf(d1, { pendingPick: { id: 'D-01', option: 'Z' } }), '', 'unknown pending option is ignored');
+  assert.equal(D.decidedOf(list, new Set(), { pendingPick: { id: 'D-01', option: 'A' } }), 2, 'decidedOf counts optimistic pick');
+  assert.equal(D.decidedOf(list, new Set(['D-01']), { pendingPick: { id: 'D-01', option: 'A' } }), 1, 'revisit still excluded from decidedOf');
+
+  assert.equal(D.prevOf(list, d1), undefined, 'no Previous before Decision 1');
+  assert.equal(D.prevOf(list, d2), d1, 'Previous on Decision 2 returns Decision 1');
+  assert.equal(D.prevOf([], d1), undefined, 'empty list has no Previous');
+  assert.equal(D.nextClass(''), 'btn btn-sm', 'unpicked Next Decision uses neutral styling');
+  assert.equal(D.nextClass('A'), 'btn btn-ok btn-sm', 'picked Next Decision uses green primary styling');
+
+  assert.deepEqual(plain(D.recommendedPicks(list, null)), [
+    { id: 'D-01', option: 'A' }, { id: 'D-04', option: 'B' },
+  ], 'only undecided decisions with recommended option are returned');
+  assert.deepEqual(plain(D.recommendedPicks(list, { pendingPick: { id: 'D-01', option: 'A' } })), [
+    { id: 'D-04', option: 'B' },
+  ], 'optimistically picked decision leaves recommendedPicks');
+  assert.deepEqual(plain(D.recommendedPicks(null, null)), [], 'empty/missing list returns no recommended picks');
+
+  assert.equal(D.shouldSkipCardClick({ closest: () => null }, ''), false, 'normal card click proceeds');
+  assert.equal(D.shouldSkipCardClick({ closest: () => null }, 'selected copy'), true, 'non-empty text selection skips card click');
+  assert.equal(D.shouldSkipCardClick({ closest: (s) => (s.includes('button') ? {} : null) }, ''), true, 'clicks inside nested button do not double-trigger card handler');
+
+  const moneyCtx = { money: (n) => `~$${n.toFixed(2)}` };
+  assert.equal(D.moreText(moneyCtx, null, { runUsd: 0.08 }), 'Generate 4 more options with the planner (paid run, ~$0.08)');
+  assert.equal(D.moreText(moneyCtx, null, {}), 'Generate 4 more options with the planner (paid run)');
+  assert.match(D.sendChoicesHelp(true), /follow-up questions before drafting/);
+  assert.match(D.sendChoicesHelp(false), /Pick every decision first/);
+
+  assert.deepEqual(plain(PF.settledRow(d2, 1)), {
+    id: 'D-02', title: '2. Layout', status: 'Option A: Files', chosen: true, hint: 'Open decision 2: Layout',
+  });
+  assert.deepEqual(plain(PF.settledRow(d1, 0)), {
+    id: 'D-01', title: '1. Store', status: 'Not chosen yet', chosen: false, hint: 'Open decision 1: Store',
+  });
 });
 
 // Bug it catches (#3607, E1, E5): unfiled issue chips showed cryptic "Mockup decisions to register", filed UI/child
