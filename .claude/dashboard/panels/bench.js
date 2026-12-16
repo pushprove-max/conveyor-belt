@@ -353,6 +353,21 @@
     },
       (e) => { o.error = e && e.message ? e.message : 'no answer'; }).then(() => { o.busy = false; o.read = B.ctx.now(); if (B.hist === o) draw(); });
   }
+  // Run reads settling in the same tick coalesce into one redraw (queueRunDraw), checking at flush time that at least
+  // one queued read still owns its slot in B.runs (not deleted, superseded, or cleared on project switch).
+  let runDrawQueued = false;
+  const runDrawReady = [];
+  function flushRunDraw() {
+    runDrawQueued = false;
+    const ready = runDrawReady.splice(0);
+    if (ready.some(([k, o]) => B.runs.get(k) === o)) draw();
+  }
+  function queueRunDraw(k, o) {
+    runDrawReady.push([k, o]);
+    if (runDrawQueued) return;
+    runDrawQueued = true;
+    window.queueMicrotask(flushRunDraw);
+  }
   // A run's tasks: read once, and again while it is the run in progress and the snapshot says it moved on.
   function readRun(id) {
     const repo = B.repo, k = `${repo}|${id}`, was = B.runs.get(k), l = live();
@@ -361,7 +376,7 @@
     const o = { stamp, busy: true, data: was ? was.data : null, error: null };
     B.runs.set(k, o);
     getJSON(`bench?repo=${encodeURIComponent(repo)}&run=${encodeURIComponent(id)}`).then((x) => { if (obj(x) && obj(x.run)) o.data = x; else o.error = 'the answer did not read'; },
-      (e) => { o.error = e && e.message ? e.message : 'no answer'; }).then(() => { o.busy = false; if (B.runs.get(k) === o) draw(); });
+      (e) => { o.error = e && e.message ? e.message : 'no answer'; }).then(() => { o.busy = false; queueRunDraw(k, o); });
     return o;
   }
   // A project's kept Compare state (B.kept), made the first time it is asked for: diffs, data (its history as last read,
@@ -594,6 +609,7 @@
     const el = B.el;
     if (!el || B.ctx.picking()) return;  // Show at every project: the page shows the project choice, a reply that came back draws no project over it
     if (B.held) { B.late = true; return; }  // a control pressed in the panel keeps its node until the release (below)
+    runDrawReady.length = 0;
     if (B.d.repo === null) { el.replaceChildren(B.ctx.state('empty', 'No benchmarks to show', 'Conveyor did not run on this project on the build machine yet. Pick a project under Show, above the tabs.')); return; }
     readHist(false);
     const a = document.activeElement && el.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement.dataset.act : null;
