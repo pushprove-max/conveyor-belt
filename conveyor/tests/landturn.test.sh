@@ -319,6 +319,65 @@ t_landturnnocap() {
   grep -qx land "$STUB/woke" || fail "restoring B's land mark after its checks freed a slot without waking the loop"
 }
 
+# Bug it catches: when main advances a second time during turnchecks(), landturn() could keep the landing turn held,
+# fail to retry the STALE refusal into a clean landing, drop a start/fit pair, leave main's checkout dirty, or rerun
+# B's tests even though the same tested patch-id still fits main.
+t_landturndouble() {
+  # shellcheck disable=SC2016 # expanded by the check stub and in fx_in's shell
+  BSTEP=cardlanding turnland 'exit 0' \
+    'if [ -e b.txt ] && [ ! -e "$STUB/c-moved" ]; then
+      : > "$STUB/c-moved"
+      echo "in-turn $(jq -r .card "$CONVEYOR_CARDS/land.turn" 2>/dev/null || echo none)" >> "$STUB/turns"
+      echo nine > "$CONVEYOR_MAIN/c.txt" && git -C "$CONVEYOR_MAIN" add c.txt && git -C "$CONVEYOR_MAIN" commit -qm "second move" || exit 1
+    fi
+    [ ! -e c.txt ] || : > "$STUB/checked-c"' \
+    untested \
+    'caphold() { echo "retry-turn $(turnon 2>/dev/null || echo free)" >> "$STUB/turns"; }
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }
+    stepwait() { :; }; mutstep() { return 0; }; slowtests() { :; }; tests() { echo "tests $([ -e "$1/b.txt" ] && echo fitted || echo old)" >> "$STUB/ran"; }
+    caught="" trc="" sec="" waitsec=0 behind="[]" ph="" vl="" docpass="" away="" apart="" queued="" tmain="" mk="" pfix="" kept=""' ''
+  [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = "c8 landed c7 landed:  " ] \
+    || fail "A did not land and then B retry the second main move to a clean landing: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/turns" 2>&1)" = $'in-turn c7\nretry-turn free' ] \
+    || fail "c7 did not hold the turn during turnchecks() and release it before retrying STALE: $(cat "$STUB/turns" 2>&1)"
+  [ -e "$STUB/checked-c" ] || fail "B's checks did not run on the second fitted tree (with c.txt) before landing"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = seven ] && [ "$(git -C "$R" show main:b.txt)" = eight ] && [ "$(git -C "$R" show main:c.txt)" = nine ] \
+    || fail "main does not hold A, the second move, and B: $(git -C "$R" log --oneline)"
+  [ -z "$(git -C "$R" status --porcelain)" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] \
+    || fail "main checkout is not clean at main after double-move landing: $(git -C "$R" status --porcelain)"
+  [ "$(landfits c7)" = "fit ok clean,land refused stale,fit ok clean," ] \
+    || fail "B's records do not hold turn fit, stale refusal, and retry fit: $(landfits c7)"
+  [ "$(st 'select(.card == "c7" and (.step == "fit" or .of == "fit")) | "\(.step) \(.of // .fitKind)"' | paste -sd,)" = 'start fit,fit clean,start fit,fit clean' ] \
+    || fail "B's fit records are not paired with start fit lines: $(st 'select(.card == "c7") | "\(.step) \(.of // .fitKind // .result)"' | paste -sd,)"
+  [ "$(st 'select(.card == "c7" and .step == "landed") | .result' | paste -sd,)" = ok ] \
+    || fail "B did not record one clean landed line: $(st 'select(.card == "c7" and .step == "landed")')"
+  [ "$(grep '^tests ' "$STUB/ran" | paste -sd,)" = 'tests old' ] \
+    && [ "$(st 'select(.card == "c7" and .step == "test") | "\(.result) \(.reused // false)"' | paste -sd,)" = 'pass false,pass true,pass true' ] \
+    || fail "B reran its tests even though the tested patch-id stayed valid: ran=$(turnruns) tests=$(st 'select(.card == "c7" and .step == "test") | "\(.result) \(.reused // false)"' | paste -sd,)"
+}
+
+# Bug it catches: when main's checkout has conflicting local edits to the card's file before apply, landone() could
+# clobber the user's staged index or worktree, write a false landed record, or leave the landing turn held.
+t_landturndirty() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  turnland 'exit 0' 'exit 0' '.' \
+    'echo owner-staged >> "$R/a.txt" && git -C "$R" add a.txt && echo owner-worktree >> "$R/a.txt" \
+      && echo keep-staged > "$R/user.txt" && git -C "$R" add user.txt || exit 3' ''
+  [ "$(sed -n '1,2p' "$T/$CASE/run.out" | tr '\n' ' ')" = "c8 landed c7 out: main checkout has changes of its own to the card's files " ] \
+    && ! grep -qx 'turn held' "$T/$CASE/run.out" \
+    || fail "B was not refused pre-apply with turn released when main checkout had local edits: $(cat "$T/$CASE/run.out")"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = six ] && [ "$(git -C "$R" show main:b.txt)" = eight ] \
+    || fail "main moved for B or lost A despite pre-apply checkout refusal: $(git -C "$R" log --oneline)"
+  [ "$(git -C "$R" show :a.txt)" = $'one\ntwo\nthree\nfour\nfive\nsix\nowner-staged' ] \
+    && [ "$(git -C "$R" show :user.txt)" = keep-staged ] \
+    || fail "the user's staged index was not preserved: a.txt=$(git -C "$R" show :a.txt) user.txt=$(git -C "$R" show :user.txt 2>&1)"
+  [ "$(cat "$R/a.txt")" = $'one\ntwo\nthree\nfour\nfive\nsix\nowner-staged\nowner-worktree' ] \
+    && [ "$(cat "$R/user.txt")" = keep-staged ] \
+    || fail "the user's worktree was not preserved: a.txt=$(cat "$R/a.txt") user.txt=$(cat "$R/user.txt" 2>&1)"
+  [ -z "$(st 'select(.card == "c7" and .step == "landed")')" ] && [ "$(landfits c7)" = "fit ok clean," ] \
+    || fail "B wrote a landed or refused record despite pre-apply checkout refusal: landed=$(st 'select(.card == "c7" and .step == "landed")') fits=$(landfits c7)"
+}
+
 # Bug it catches: releasewait() (lib/push.sh) noted no wait, as landwait() notes its turn, so the land step's start
 # line gave none of the time the card waited for a release. A release holds RELHOLD for the first look and 30 s pass
 # before the next one finds it gone: the card's waits note a release wait of 30 s.
