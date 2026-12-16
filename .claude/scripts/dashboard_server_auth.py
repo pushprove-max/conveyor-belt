@@ -53,9 +53,14 @@ def read_store():
         return STORE[1]
 
 
+# Returned by a change_store() callback to leave the store file untouched on disk (None still persists mutations).
+STORE_UNCHANGED = object()
+
+
 def change_store(fn):
     """Every read-modify-write of the store, here and in the CLI, runs under one flock and is written temp-then-rename,
-    mode 0600; returns what fn(store) returns. OSError, with the file unchanged, when the store cannot be read or written."""
+    mode 0600; returns what fn(store) returns, and skips the rewrite when fn(store) returns STORE_UNCHANGED. OSError,
+    with the file unchanged, when the store cannot be read or written."""
     os.makedirs(os.path.dirname(AUTH), mode=0o700, exist_ok=True)
     with os.fdopen(os.open(AUTH + '.lock', os.O_CREAT | os.O_RDWR, 0o600)) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -65,6 +70,8 @@ def change_store(fn):
         if not isinstance(store.get('setups'), dict):
             store['setups'] = {}
         out = fn(store)
+        if out is STORE_UNCHANGED:
+            return out
         tmp = '%s.%d.tmp' % (AUTH, os.getpid())
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
             json.dump(store, f)
@@ -92,6 +99,8 @@ def device_used(name, device, now):
         d = devices_of(users_of(store).get(name, {})).get(device)
         if isinstance(d, dict) and now - (stamp_time(d.get('used')) or 0) >= DEVICE_USED_EVERY:
             d['used'] = stamp(now)
+            return None
+        return STORE_UNCHANGED
     change_store(touch)
 
 
@@ -612,7 +621,7 @@ def start_session(name, epoch, trust, label, now, coded, kept=None):
 
 
 def end_session(jar):
-    """POST /logout: ends the session of jar's pp_session cookie and drops the trusted device that its pp_device
+    """POST /logout (under LOGIN): ends the session of jar's pp_session cookie and drops the trusted device that its pp_device
     cookie, or that session, logged in by, so no copy of either cookie logs in again. The device is found by its
     cookie's hash, as authed() finds it, so a logout after a server restart, with no session in memory, drops it too.
     Other sessions and devices of the user stay. A session drops its device only while it could still log in (unexpired,

@@ -150,6 +150,22 @@ class _BenchFeed(_Feed):
         return 1, self.data, None, None, {'bench': '{"runsKey":"k1"}'}
 
 
+class _SpyLock:
+    """Real Lock that signals an Event when a second thread contends on it."""
+    def __init__(self, on_contend):
+        self._lock, self._on_contend, self.waits = threading.Lock(), on_contend, 0
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.waits += 1
+            self._on_contend.set()
+            self._lock.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self._lock.release()
+
+
 class BoardServer(unittest.TestCase):
     """Fixes of the Board's self-heals findings in the page server, each through its real request or caller."""
     def setUp(self):
@@ -470,6 +486,161 @@ class BoardServer(unittest.TestCase):
         dh.write(os.path.join(dh.OUT, 'account.html'), 'old')
         for retired in ('/account.html', '//account.html', '/./account.html', '/%61ccount.html'):
             self.assertEqual(dh.get(retired, self.jar).status, 404, f'retired page {retired}')
+
+    def test_racing_device_used_skips_noop_store_rewrite(self):
+        # Bug it catches (#3546): a racing device_used() whose cooldown is already current inside change_store()
+        # still atomically rewrote dashboard-auth.json, while change_store() callbacks returning None must still write.
+        dev = dh.device_id('board-test')
+        stale_stamp = dh.ds.stamp(time.time() - dh.ds.DEVICE_USED_EVERY - 120)
+        replaces, real_replace = [], os.replace
+
+        def count_replace(src, dst):
+            if dst == dh.AUTH:
+                replaces.append((src, dst))
+            return real_replace(src, dst)
+
+        def set_stale(store):
+            store['users']['max']['devices'][dev]['used'] = stale_stamp
+
+        with mock.patch.object(dh.ds.os, 'replace', count_replace):
+            # A callback returning None still persists its mutation to disk.
+            self.assertIsNone(dh.ds.change_store(set_stale))
+            self.assertEqual((dh.store()['users']['max']['devices'][dev]['used'], len(replaces)), (stale_stamp, 1))
+
+            paused, go, seen, replies = threading.Event(), threading.Event(), [], []
+            real_used = dh.ds.device_used
+
+            def racing_used(name, device, now):
+                seen.append(1)
+                if len(seen) == 1:
+                    paused.set()
+                    go.wait(30)
+                return real_used(name, device, now)
+
+            t = threading.Thread(target=lambda: replies.append(dh.get('/open.json', self.jar).status))
+            with mock.patch.object(dh.ds, 'device_used', racing_used):
+                try:
+                    t.start()
+                    self.assertTrue(paused.wait(30), 'first GET /open.json never reached device_used()')
+                    second = dh.get('/open.json', self.jar)
+                    self.assertEqual((second.status, len(replaces)), (200, 2), 'second request refreshes used once')
+                    st_before = os.stat(dh.AUTH)
+                    used_after_second = dh.store()['users']['max']['devices'][dev]['used']
+                    self.assertNotEqual(used_after_second, stale_stamp)
+                finally:
+                    go.set()
+                    t.join(30)
+            st_after = os.stat(dh.AUTH)
+            self.assertEqual((replies, len(replaces), (st_after.st_ino, st_after.st_mtime_ns)),
+                             ([200], 2, (st_before.st_ino, st_before.st_mtime_ns)),
+                             'racing no-op device_used() must not rewrite dashboard-auth.json')
+            # Missing/revoked device inside change_store() also skips rewriting the store file.
+            dh.ds.device_used('max', 'missing-device', time.time())
+            st_missing = os.stat(dh.AUTH)
+            self.assertEqual((len(replaces), (st_missing.st_ino, st_missing.st_mtime_ns)),
+                             (2, (st_before.st_ino, st_before.st_mtime_ns)))
+
+    def _race_session(self, first_hook, first_call, second_hook, second_call):
+        """Pauses first_call inside first_hook, launches second_call until it waits on LOGIN or enters second_hook,
+        releases both, and returns (first_result, second_result, lock_waits, order)."""
+        reached, paused, go, order = threading.Event(), threading.Event(), threading.Event(), []
+        spy = _SpyLock(reached)
+        real_first, real_second = getattr(dh.ds, first_hook), getattr(dh.ds, second_hook)
+        out1, out2 = [], []
+
+        def hold(*a, **k):
+            order.append(first_hook + '-in')
+            paused.set()
+            go.wait(30)
+            try:
+                return real_first(*a, **k)
+            finally:
+                order.append(first_hook + '-out')
+
+        def trace(*a, **k):
+            order.append(second_hook + '-in')
+            reached.set()  # wakes the main thread immediately if second_call bypassed LOGIN
+            try:
+                return real_second(*a, **k)
+            finally:
+                order.append(second_hook + '-out')
+
+        t1 = threading.Thread(target=lambda: out1.append(first_call()))
+        t2 = threading.Thread(target=lambda: out2.append(second_call()))
+        with mock.patch.object(dh.ds, 'LOGIN', spy), mock.patch.object(dh.ds, first_hook, hold), \
+                mock.patch.object(dh.ds, second_hook, trace):
+            try:
+                t1.start()
+                self.assertTrue(paused.wait(30), f'{first_hook} was never entered')
+                t2.start()
+                self.assertTrue(reached.wait(30), f'{second_hook} reached neither LOGIN nor {second_hook}')
+            finally:
+                go.set()
+                t1.join(30)
+                t2.join(30)
+        return out1[0], out2[0], spy.waits, order
+
+    def test_start_and_end_session_serialize_under_login_lock(self):
+        # Bug it catches (#3546): POST /logout called end_session() outside LOGIN while POST /login ran start_session()
+        # under LOGIN, allowing concurrent login and logout to race SESSIONS and trusted device mutations.
+        (login_reply, new_jar), logout_reply, waits, order = self._race_session(
+            'start_session', lambda: dh.login(trust=True, label='board-test', send=self.jar),
+            'end_session', lambda: dh.post('/logout', {}, self.jar))
+        self.assertEqual((login_reply.status, logout_reply.status, waits, order),
+                         (200, 200, 1, ['start_session-in', 'start_session-out', 'end_session-in', 'end_session-out']),
+                         'POST /logout must wait on LOGIN until POST /login finishes start_session()')
+        # Logout after login revokes both the logged-out jar and the session tied to the revoked device.
+        self.assertEqual((dh.get('/me', self.jar).status, dh.get('/me', new_jar).status,
+                          dh.store()['users']['max']['devices']), (401, 401, {}))
+
+        # Reverse order: POST /login waits on LOGIN while POST /logout is inside end_session().
+        jar2 = dh.login(trust=True, label='second')[1]
+        logout2, (login2, fresh_jar), waits2, order2 = self._race_session(
+            'end_session', lambda: dh.post('/logout', {}, jar2),
+            'start_session', lambda: dh.login(trust=True, label='second', send=jar2))
+        self.assertEqual((logout2.status, login2.status, waits2, order2),
+                         (200, 200, 1, ['end_session-in', 'end_session-out', 'start_session-in', 'start_session-out']),
+                         'POST /login must wait on LOGIN until POST /logout finishes end_session()')
+        self.assertNotEqual(fresh_jar['pp_device'], jar2['pp_device'])
+        self.assertEqual((dh.get('/me', jar2).status, dh.get('/me', fresh_jar).status), (401, 200))
+
+    def test_synchronized_session_preserves_epoch_expiry_and_mfa(self):
+        # Bug it catches (#3546): synchronizing login/logout under LOGIN must keep epoch, device expiry, and MFA checks.
+        old_session = self.jar.only('pp_session')
+        old_epoch = dh.store()['users']['max'].get('epoch')
+        # Epoch bump invalidates old sessions and stops stale start_session(); stale session logout drops no new device.
+        dh.edit_store(lambda st: dh.ds.bump(st, st['users']['max']))
+        kept_jar = dh.login(trust=True, label='kept-dev')[1]
+        self.assertEqual(dh.get('/me', old_session).status, 401)
+        self.assertEqual(dh.post('/logout', {}, old_session).status, 200)
+        self.assertEqual(dh.get('/me', kept_jar).status, 200)
+        with dh.ds.LOGIN:
+            self.assertIsNone(dh.ds.start_session('max', old_epoch, True, 'stale', time.time(), False))
+
+        # Expired trusted device is rejected and not reused by a new trusted login.
+        dev = dh.device_id('kept-dev')
+        dh.edit_store(lambda st: st['users']['max']['devices'][dev].update(created=dh.ds.stamp(time.time() - dh.ds.DEVICE_TTL - 60)))
+        self.assertEqual(dh.get('/me', kept_jar).status, 401)
+        relogin, fresh = dh.login(trust=True, label='re-dev', send=kept_jar)
+        self.assertEqual(relogin.status, 200)
+        self.assertNotEqual(fresh['pp_device'], kept_jar['pp_device'])
+
+        # MFA enforcement: password step alone returns 202, code step completes under LOGIN, and logout revokes it.
+        setup = dh.post('/me', {'action': 'mfa-setup', 'as': dh.as_of(fresh)}, fresh).json()
+        code = dh.pyotp.TOTP(setup['secret']).now()
+        self.assertEqual(dh.post('/me', {'action': 'mfa-on', 'code': code, 'as': dh.as_of(fresh)}, fresh).status, 200)
+        step1, mfa_jar = dh.login(trust=True, label='mfa-dev')
+        self.assertEqual((step1.status, 'pp_session' in mfa_jar), (202, False))
+        # Password-only start_session() with coded=False is refused once MFA is on.
+        cur_epoch = dh.store()['users']['max'].get('epoch')
+        with dh.ds.LOGIN:
+            self.assertIsNone(dh.ds.start_session('max', cur_epoch, False, '', time.time(), False))
+        # Use the step immediately after the one mfa-on consumed, avoiding 30s boundary races.
+        taken = dh.store()['users']['max']['totpStep']
+        next_code = dh.ds.totp(setup['secret']).generate_otp(taken + 1)
+        step2 = dh.code_with(mfa_jar, next_code)
+        self.assertEqual((step2.status, dh.get('/me', mfa_jar).status), (200, 200))
+        self.assertEqual((dh.post('/logout', {}, mfa_jar).status, dh.get('/me', mfa_jar).status), (200, 401))
 
 
 if __name__ == '__main__':

@@ -70,8 +70,9 @@ SESSION_TTL, DEVICE_TTL = 43200, 31536000  # the cookies' max-age,enforced here 
 DEVICE_USED_EVERY = 600  # a device's last use is written to the store at most this often, not on every request
 LOCK_AFTER, LOCK_WINDOW = 5, 900  # failed logins, and the seconds they count over and the lockout lasts
 MAX_LOGIN_BODY = 4096
-# One lock holds the lockout check, the scrypt compare and the failure record together, so parallel attempts cannot
-# pass the count. Sessions: sha256(cookie) -> {exp, epoch, device}; memory only, so a restart logs them out.
+# One lock holds the lockout check, the scrypt compare, the failure record and session start/end together, so parallel
+# attempts cannot pass the count or race SESSIONS mutations. Sessions: sha256(cookie) -> {exp, epoch, device}; memory
+# only, so a restart logs them out.
 LOGIN = threading.Lock()
 SESSIONS = {}
 FAILS = []

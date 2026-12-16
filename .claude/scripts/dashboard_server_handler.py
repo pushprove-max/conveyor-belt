@@ -242,7 +242,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             return self.send_error(413)
         self.rfile.read(int(length))
         try:
-            dropped = g['end_session'](g['own_cookies'](self.headers.get('Cookie', '')))
+            with g['LOGIN']:
+                dropped = g['end_session'](g['own_cookies'](self.headers.get('Cookie', '')))
         except OSError:
             return self.reply(503, 'the login store cannot be read or written: no trusted device was removed')
         for name, device in dropped:
