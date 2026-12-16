@@ -2802,7 +2802,14 @@ count its cases. The brief gives the CPU seconds of the file's recent runs (thei
 its count of cases and their average CPU seconds. A split may take those CPU seconds plus a start-up allowance for
 each file it adds, as above. A change that keeps the file and adds no test file is held to the limit that the lists
 above give for its verdict. That limit comes from runs on main's code in the same step. The check uses the figure in
-the brief only when the run of the file on main's code fails or gives no CPU seconds, as above. The brief also says how the check above takes a split, and what the issue's verdict asks.
+the brief only when the run of the file on main's code fails or gives no CPU seconds, as above. The brief also says how the check above takes a split, and what the issue's verdict asks. It includes a rebuild
+protocol that stays in both full and lean build prompts. The protocol asks the build to find the real bottleneck
+before editing, and to map each case to its behaviour and real caller. It asks the build to decide between removing
+redundant tests and rebuilding around the bottleneck through shared fixtures, less setup, deterministic sync, the
+narrowest real caller, isolation and repository limits. It forbids weakened assertions, bypassed real callers and
+production logic copied into test helpers. For an Optimize card, the review gets the check's result and checks
+per-case invariant retention, real-caller, process, concurrency and error-path coverage, repository constraints and
+coverage evidence for deleted or merged cases.
 
 The loop retries a blocked card by itself when the check above has changed since the card was blocked. When the loop
 starts, it looks at each issue whose last card is blocked by an older version of this check. It retries the card one
@@ -3025,7 +3032,9 @@ and files no issue (or runs the file by hand, with no session: `testaction run`,
 
 - `conveyor.sh testaction judge <test file>`: is the file worth its cost? The session answers keep, speed up, split,
   merge with another file (it names that file), delete, stabilise, or indirect, with its evidence, and ends with a line
-  `VERDICT: <keep | speed up | split | merge | delete | stabilise | indirect>`. Indirect is for a file that checks
+  `VERDICT: <keep | speed up | split | merge | delete | stabilise | indirect>`. Before the verdict, the session reports
+  ranked bottlenecks and which setup or process boundaries the test requires. It states whether local simplification or
+  a structural rebuild is needed, and names the key behavioural invariants that a change must keep. Indirect is for a file that checks
   what it protects through a proxy: it runs other test files or the suite runner, runs the real loop, or waits for a
   real process with a poll. The session names each proxy part on a line
   `DIRECT: <what it protects> | <the direct check> | <the cases that must keep passing>`. Stabilise is for a file whose failures with the

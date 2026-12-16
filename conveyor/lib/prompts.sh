@@ -720,7 +720,7 @@ record when it lists none). A file kept must cost less than main'"'"'s run (else
 the recent runs the issue lists); for stabilise, no more than the multiple of main'"'"'s run that the result names (else no
 more than that figure); and, when another test file is merged into it, no more,
 with the test files the change keeps, than they and each test file merged into it took run alone without the change. The files of a split, their CPU seconds summed, must take at most that figure plus a start-up allowance for each file the split adds. Judge whether the tests still test all
-that the file tested before. Its result:'
+that the file tested before: check per-case invariant retention (no dropped or weakened assertions), real-caller, process, concurrency and error-path coverage (no bypassed callers or production logic copied into test helpers), repository constraints (file and size limits, isolation and runner rules), and concrete coverage evidence for every deleted or merged case. Its result:'
 # What the review of a Fix failures card (speedproof.sh steadyproof(), card()) is told before the check's result.
 # shellcheck disable=SC2034 # used in lib/card.sh
 STEADYREVIEW='# The Fix failures check

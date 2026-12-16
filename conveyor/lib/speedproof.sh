@@ -120,7 +120,13 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
         split: "The change splits the file: it changes or removes the file and adds test files.",
         merge: "The change merges the file with another test file: it removes one of the two and changes the other, and adds no test file. When the file stays, it and the test files the change keeps must not cost more, run alone with the change, than they and the test files merged into it cost without it.",
         delete: "The change deletes the file and adds or changes no other test file.",
-        indirect: "The change rewrites each proxy part the issue names on a DIRECT line as the direct check it names. It keeps the file and every case those lines name, adds or removes no other test file, and must make the file cost less than \($m)."}[$v] end'
+        indirect: "The change rewrites each proxy part the issue names on a DIRECT line as the direct check it names. It keeps the file and every case those lines name, adds or removes no other test file, and must make the file cost less than \($m)."}[$v] end,
+      "",
+      "## Rebuild protocol",
+      "1. Diagnose the real bottleneck before editing: locate where CPU and wall time are spent (repeated setup, process spawns, heavy fixtures, polling or sleeps, serialization) instead of guessing.",
+      "2. Map every case to its protected behaviour, failure mode and real caller before changing code so no invariant is dropped.",
+      "3. Decide redundancy versus structural rebuild: delete or merge a case only when another test already proves the same behaviour; otherwise rebuild around the bottleneck using shared fixture reuse, eliminated redundant setup, deterministic sync in place of waits, the narrowest real caller that exercises the boundary, full test isolation and the repository'"'"'s file, runner and size limits.",
+      "4. Never weaken assertions, skip required process, concurrency or error paths, bypass the real caller or copy production logic into test helpers."'
 }
 NOCASE=conveyor-no-case
 # The start-up allowance of each file a split adds (speedproof()): the CPU seconds of a run of <file>, the first file
