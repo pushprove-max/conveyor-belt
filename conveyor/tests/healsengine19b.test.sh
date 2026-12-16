@@ -54,3 +54,41 @@ t_h19bpickrestore() {
   grep -qx 'rc=1' "$T/$CASE/run.out" && [ "$(jq -c '[(.now | sort), .nowAt]' "$ST/control.json")" = '[[5,6],{"6":2,"5":1}]' ] \
     || fail "pickedput of #5 with the records not writable did not put #5 back in now with its nowAt 1 (want [[5,6],{\"6\":2,\"5\":1}]): $(cat "$ST/control.json" "$T/$CASE/run.out")"
 }
+
+# Bug it catches: filingissues() combined lines across all cards of an issue instead of using landstate() on the newest
+# card, so a late blocked line of an older card cleared a newer filing card's pin, and a newer picked card kept an older
+# card's filing pin.
+t_h19bpinfilingcards() {
+  setup "$(jq -cs . <(issue 21 2026-01-01 P2))"
+  printf '%s\n' \
+    '{"card":"c1-20","issue":20,"step":"picked","time":"2026-11-01T00:00:00Z","result":"ok"}' \
+    '{"card":"c2-20","issue":20,"step":"picked","time":"2026-11-01T00:01:00Z","result":"ok"}' \
+    '{"card":"c2-20","issue":20,"step":"landed","time":"2026-11-01T00:02:00Z","result":"ok","filing":true}' \
+    '{"card":"c1-20","issue":20,"step":"blocked","time":"2026-11-01T00:03:00Z","result":"blocked"}' \
+    '{"card":"c1-22","issue":22,"step":"landed","time":"2026-11-01T00:00:00Z","result":"ok","filing":true}' \
+    '{"card":"c2-22","issue":22,"step":"picked","time":"2026-11-01T00:01:00Z","result":"ok"}' >> "$ST/cards.jsonl"
+  jq -c '.order = [20, 22]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record"
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  fx_in 'i=$(cat "$STUB/issues.json"); lockedfor "the test adopt" adopt "$i" || exit 9; jq -c .order "$CONTROL"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[20]' ] \
+    || fail "adopt did not keep #20's pin (newest card c2-20 filing) and drop #22's (newest card c2-22 picked) (rc $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: sourcing lib/fileeach.sh without lib/slots.sh (as commands/tests-reset.sh does) left closefds
+# undefined, so fe_clock() and fileeach()'s waiter closed no inherited descriptors.
+t_fileeachclosefds() {
+  local d=$T/$CASE rc
+  mkdir -p "$d" && mkfifo "$d/p" && printf 'exit 0\n' > "$d/one.sh" || fail "setup"
+  # shellcheck disable=SC2016 # expanded in the inner bash
+  bash -c '
+    . "$1/lib/fileeach.sh" || exit 9
+    ( exec 9>"$2/p"; fe_clock $$ 30 "$2/w" 30 "$2/g" ) </dev/null >/dev/null 2>&1 & c=$!
+    timeout "$3" cat "$2/p" >/dev/null; rc=$?
+    kill "$c" 2>/dev/null; wait "$c" 2>/dev/null
+    [ "$rc" = 0 ] || exit "$rc"
+    fileeach one bash "BEGIN { print 30; exit }" "BEGIN { print n }" "$2/log" "$2/one.sh" >/dev/null
+  ' _ "$SRC" "$d" "$(loadlimit 5)"
+  rc=$?
+  [ "$rc" = 0 ] && grep -qxF -- "-- ok $d/one.sh" "$d/log" \
+    || fail "fileeach.sh sourced alone did not close inherited fd 9 in fe_clock or failed fileeach one (rc $rc): $(cat "$d/log" 2>&1)"
+}

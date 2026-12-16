@@ -51,3 +51,24 @@ t_replayjqran() {
   ! grep -q 'command not found' <<<"$out" && [ -s "$T/$CASE/jl" ] && [ "$(cat "$T/$CASE/jl")" = "$(git -C "$D" show "$B:conveyor/jq/judgelines.jq")" ] \
     || fail "pick replay judge from a checkout did not read judgelines.jq at RAN with no error (read: $(head -c 200 "$T/$CASE/jl" 2>&1)): $out"
 }
+
+# Executable check for the replaycases() cleanup (judged() always wrote judge.before with judge.read, so no real record
+# differs on main): legacy lines without judge.before fall back to time less judge.sec for declined findings (before),
+# lines with judge.before keep it, and OUTSIDE rulings still cut off at judge.read.
+t_replaycases() {
+  setup '[]'
+  printf '%s\n' \
+    '{"card":"c1","issue":5,"repo":"main","step":"review","time":"2026-11-01T10:00:00Z","result":"NO-GO","judge":{"sec":10,"accepted":[{"n":1,"finding":"[P2] a","place":"inside","reason":"r"}],"outside":[{"n":2,"finding":"[P2] early-out","place":"outside","effect":"harm","reason":"r1"}]}}' \
+    '{"card":"c2","issue":5,"repo":"main","step":"review","time":"2026-11-01T11:30:00Z","result":"NO-GO","judge":{"sec":10,"accepted":[{"n":1,"finding":"[P2] b","place":"inside","reason":"r"}],"outside":[{"n":2,"finding":"[P2] wait-out","place":"outside","effect":"harm","reason":"r2"}]}}' \
+    '{"card":"c3","issue":5,"repo":"main","step":"review","time":"2026-11-01T12:00:00Z","result":"NO-GO","judge":{"sec":10,"read":"2026-11-01T11:00:00Z","before":["- kept (declined: w) [kind: other]"],"accepted":[{"n":1,"finding":"[P2] c","place":"inside","reason":"r"}]}}' \
+    >> "$ST/cards.jsonl"
+  printf '%s\n' \
+    '{"card":"c1","issue":5,"repo":"main","time":"2026-11-01T09:00:00Z","finding":"[P2] d1","why":"w1","kind":"claim wrong"}' \
+    '{"card":"c1","issue":5,"repo":"main","time":"2026-11-01T09:59:55Z","finding":"[P2] d2","why":"w2","kind":"claim wrong"}' \
+    > "$ST/declined.jsonl"
+  fx_in '. "$SRC/lib/replay.sh" || exit 9; replaycases 10 | jq -cs "map({card, before, outside})"'
+  [ "$RC" = 0 ] \
+    && [ "$(jq -c 'map(select(.card == "c1"))[0].before' "$T/$CASE/run.out")" = '["- [P2] d1 (declined: w1) [kind: claim wrong]"]' ] \
+    && [ "$(jq -c 'map(select(.card == "c3"))[0] | [.before, .outside]' "$T/$CASE/run.out")" = '[["- kept (declined: w) [kind: other]"],["- [P2] early-out (ruled OUTSIDE: harm: r1)"]]' ] \
+    || fail "replaycases did not use judge.before for c3, time-sec for legacy c1, and judge.read for c3 outside (rc $RC): $(cat "$T/$CASE/run.out")"
+}

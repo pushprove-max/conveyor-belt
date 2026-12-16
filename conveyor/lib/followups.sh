@@ -520,16 +520,16 @@ healsids() { # <card> <issue>
 }
 # The entries of the self-heals list and the docs list that the batch card or docs sweep card <card> of <issue> holds
 # (healsids()), given back to their list: shut() calls it when it closes that card before it lands, so the next card
-# of their area holds them. Each keeps the cards it was given back by (freed), which healstake() reads, and counts its days
-# to expire (healsexpire(), lib/heals.sh) from now (seen). Fails when a
-# list cannot be written.
+# of their area holds them. Each keeps the cards it was given back by (freed), which healstake() reads, and on the
+# self-heals list counts its days to expire (healsexpire(), lib/heals.sh) from now (seen). Fails when a list cannot be written.
 healsfree() { # <card> <issue>
   local ids f
   for f in "$SELFHEALS" "$DOCSDRIFT"; do
     grep -qF '"batched":' "$f" 2>/dev/null || continue
     ids=$(healsids "$1" "$2") || return 1
     ( flock 9 || exit 1
-      jq -c --argjson ids "$ids" --arg t "$(clock)" 'if type == "object" and .batched != null and (.batched | IN($ids[])) then .freed = ((.freed // []) + [.batched] | unique) | del(.batched) | .seen = $t else . end' \
+      t=''; [ "$f" != "$SELFHEALS" ] || t=$(clock) || exit 1
+      jq -c --argjson ids "$ids" --arg t "$t" 'if type == "object" and .batched != null and (.batched | IN($ids[])) then .freed = ((.freed // []) + [.batched] | unique) | del(.batched) | if $t == "" then . else .seen = $t end else . end' \
         "$f" > "$f.new" && mv -f "$f.new" "$f" || { rm -f "$f.new"; exit 1; } ) 9>>"$f.lock" || return 1
   done
 }

@@ -12,8 +12,8 @@
 LIMITCUT='def limitcut: sub("^(?<m>(\\[[^\\]]*\\][[:space:]]*)*)LIMIT CONFLICT:.* \\| (?=(?:(?! \\| ).)*? -> )"; "\(.m)");'
 # WTLESS is the jq def wtless($wt; $real): its input is a text; it gives the text with each <worktree>/ path ($wt) and
 # its real path ($real) taken out, so a path in a finding is read as the repository's, the same way by judgemarks()
-# (lib/review.sh), excerpts() (lib/excerpts.sh) and bugunlock() (lib/bugproof.sh). A leading ./ is each reader's own.
-# shellcheck disable=SC2034 # WTLESS is read by judgemarks(), excerpts() and bugunlock()
+# (lib/review.sh), excerpts() and proofline() (lib/excerpts.sh) and bugunlock() (lib/bugproof.sh). A leading ./ is each reader's own.
+# shellcheck disable=SC2034 # WTLESS is read by judgemarks(), excerpts(), proofline() and bugunlock()
 WTLESS='def wtless($wt; $real): split($wt) | join("") | split($real) | join("");'
 # IDMARK is the jq def idmark: its input is one finding line; it gives the id its id mark names ("E3" of [E3]), read
 # only in the marks the line starts with (its level mark, any kind mark and then its id, as REREVIEW asks), else null:

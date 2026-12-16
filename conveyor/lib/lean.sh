@@ -47,7 +47,7 @@ LEANPRIMARY='def primary($c; $old; $f): if ($c[$old] // []) != [] then $old elif
 # when the user has put a link at it (or in a folder of its path), the file Conveyor wrote is gone from that name and
 # following the link would change the user's other file.
 leanpath() { # <claude|serena>
-  local r q k p t
+  local r q k p t src
   r=$(leanrec)
   if [ "$1" = claude ]; then
     q=$(leanprof)
@@ -60,7 +60,8 @@ leanpath() { # <claude|serena>
       case $p in /*) ;; *) leanrefused "$r" "names the claude file as an older engine wrote it (${p:-no file})"; return 1 ;; esac
       t=$(p_realpath "$p") || t=''
       [ "$t" != "$p" ] || continue
-      leanrefused "$r" "names the claude file $p, which is now a link to ${t:-a path that cannot be read}"; return 1
+      src=$r; [ ! -e "$q" ] || ! jq -e --arg p "$p" '(.claude[$p] // []) != []' "$q" >/dev/null 2>&1 || src=$q
+      leanrefused "$src" "names the claude file $p, which is now a link to ${t:-a path that cannot be read}"; return 1
     done < <(leanclaudemap | jq -j 'keys[] + "\u0000"')
     leanclaudeenv; return 0
   fi

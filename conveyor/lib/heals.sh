@@ -749,7 +749,7 @@ healsmove() { # <part item>...
       msg="Conveyor sorted the findings of this issue by what their failure does. The judge sorted these as no harm, so they moved to the self-heals list (self-heals, cleanup and already guarded), which a batch card of their area fixes, or to the docs list (docs drift, an entry that starts with d), which a docs sweep card of their area fixes: $(jq -r 'map("\(.fid) as \(.entry)") | join(", ")' <<<"$hit")."
       if [ "$left" = 0 ]; then
         if healsclose "$iss" "$cur" "$msg Every finding of this issue is on the list or has expired from it now, so it is closed. Its body is left as it was."; then closed=true
-        else ok=false note='every finding of it is on the list, but it could not be closed, or it changed as it was closed and was opened again, so its findings stay in it'; fi
+        else ok=false note='every finding of it is on the list or has expired from it, but it could not be closed, or it changed as it was closed and was opened again, so its findings stay in it'; fi
       elif ! gh_write issue comment "$iss" --body "$msg Its other findings stay in this issue. Its body is left as it was." >/dev/null 2>&1; then
         ok=false note='the comment that names the entries could not be posted, so its findings stay in it'
       fi

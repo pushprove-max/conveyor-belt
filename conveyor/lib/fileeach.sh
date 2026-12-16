@@ -4,6 +4,8 @@
 # on test slots for a card's list, else one at a time. Sourced, never
 # run: filecmd() puts this function's text in the command it makes, so the command needs no file of the engine's where
 # it runs.
+# closefds (descriptor closing) is slots.sh's: a caller that sources this file alone gets it here.
+declare -F closefds > /dev/null || . "${BASH_SOURCE[0]%/*}/slots.sh" || return 1
 
 # fileeach <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file...]: runs each file alone with the
 # command, the file's path added as its last argument and in CONVEYOR_TEST_FILE, its place in the run (1, 2 and so on)
@@ -167,7 +169,7 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
       times >> "$tf" || exit 1
       [ -z "$c" ] || kill "$c" 2>/dev/null; [ ! -e "$wf" ] || rm -f "$wf"
       if pgrep -g "$p" > /dev/null 2>&1; then
-        ( for ((d = 3; d < 256; d++)); do [ "$d" = "${SLOT_FD:-}" ] || [ "$d" = "${SLOT_CAPFD:-}" ] || eval "exec $d>&-"; done
+        ( closefds ${SLOT_FD:+"$SLOT_FD"} ${SLOT_CAPFD:+"$SLOT_CAPFD"}
           while pgrep -g "$p" > /dev/null 2>&1; do sleep 0.5; done ) < /dev/null > /dev/null 2>&1 &
       fi
       # Its end line, logged here at once: the run reads its exit only once it is free (fe_reap). Ended with the run
@@ -300,8 +302,8 @@ fe_waited() { # <wait file>
 # grew (fe_grow: <n>, the file's # timeout: seconds) moves the end on, and is written to <grown file> for the line
 # that says the file timed out (fe_shown).
 fe_clock() { # <timeout's pid> <seconds> <wait file> <n> <grown file>
-  local d b=$EPOCHSECONDS z='' s=$2 g
-  for ((d = 3; d < 256; d++)); do eval "exec $d>&-"; done
+  local b=$EPOCHSECONDS z='' s=$2 g
+  closefds
   trap '[ -z "$z" ] || kill "$z" 2>/dev/null; exit 0' TERM
   while :; do
     if ! fe_waited "$3"; then sleep 1 & z=$!; wait "$z"; z=''; continue; fi

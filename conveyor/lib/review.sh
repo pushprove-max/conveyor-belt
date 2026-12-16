@@ -353,7 +353,7 @@ reviewtools() { # [noshell]
   local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP (lib/control.sh)
   REVIEW_BIN='' REVIEW_SAY='You have no shell'; [ "${1:-}" = noshell ] || reviewbin
   if [ -n "$REVIEW_BIN" ]; then t+=,Bash a=(--allowedTools 'Bash(cb-ast:*)')
-    REVIEW_SAY="Your shell runs one command, cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every command that writes"; fi
+    REVIEW_SAY="Your shell is read-only: it runs cb-ast, a read-only ast-grep (cb-ast run -p '<pattern>' -l <language> [<path>...]), and Claude Code's own read-only commands. It refuses every command that writes"; fi
   REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
 }
 # REVIEW_BIN: bin/ (cb-ast) when bin/ast-grep runs, else empty; reviewpath() puts it first on PATH (a Codex one too).
@@ -361,7 +361,7 @@ reviewbin() { REVIEW_BIN=$(sgbindir) || REVIEW_BIN=''; } # sgbindir(): lib/agy.s
 reviewpath() { [ -z "$REVIEW_BIN" ] || export PATH="$REVIEW_BIN:$PATH"; }
 # One Claude review (a backup when Codex usage runs out), called by review() and ending as it does: the same
 # instructions and brief, the same answer file, record fields and spent file, its stream read as a session's is
-# (SESSIONREAD). It cannot change anything: its tools are Read, Grep and Glob, with a shell for cb-ast alone when
+# (SESSIONREAD). It cannot change anything: its tools are Read, Grep and Glob, with a read-only shell (cb-ast and Claude Code's own read-only commands) when
 # ast-grep is installed, and no tool that edits or writes; no settings, hooks or MCP servers (reviewtools()) but Serena's
 # search tools by the rule Serena (serenaargs()). Should a write get through all the same, the worktree is put back to the
 # change review() was given (everything is staged before a review): any file it changed or added is undone, bar Serena's
@@ -456,8 +456,9 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # <worktree>.effects ({finding, effect, reason} a line, with a self-heals ruling's heal and a first review's round1, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
 # card, and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
 # reason gives, its reason saying so: it is never moved, and at the card's last review it goes where any harm finding
-# goes as the card lands (afterreview(), lib/card.sh): it is filed as a follow-up, or, on a follow-up at the depth cap,
-# a P2 or P3 goes on the self-heals list and a P0 or P1 gets its own card (capheals(), lib/fufile.sh). A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own but the one above, and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()). HEALWAYS: the ways a self-heals finding heals, as the judge is told them (JUDGE, below; healsrejudgeprompt(), lib/healsrejudge.sh), set here, not in lib/paths.sh, as JUDGE reads it when this file is sourced, also by a test that sources this file alone.
+# goes as the card lands (afterreview(), lib/card.sh): followups() (lib/followups.sh) or capheals() (lib/fufile.sh)
+# files it as a follow-up, parks a P2 or P3 on the self-heals list (or a P0 or P1 as its own card at the depth cap),
+# or records a commitonly() finding on the filed line without filing one. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own but the one above, and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()). HEALWAYS: the ways a self-heals finding heals, as the judge is told them (JUDGE, below; healsrejudgeprompt(), lib/healsrejudge.sh), set here, not in lib/paths.sh, as JUDGE reads it when this file is sourced, also by a test that sources this file alone.
 HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment)' HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that

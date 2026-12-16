@@ -54,3 +54,35 @@ t_healsone() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["a b","a b","a b c","a b","a b","a","a b c","a b",""]' ] \
     || fail "one did not make each text one line with single spaces (rc $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: repeat healsadd() rulings and healsfree() wrote .seen to docsdrift.jsonl, which healsexpiry() never
+# reads. Only selfheals.jsonl gets .seen; docsdrift.jsonl keeps .seen absent on both paths.
+t_healsdocsnoseen() {
+  local f='[P3] docs/a.md:1 stale guide. Proof: docs/a.md:1'
+  setup '[]'
+  fx_in "export CONVEYOR_NOW=$(jq -rn '"2026-12-01T00:00:00Z" | fromdateiso8601')
+    healsadd c1-7 7 area:docs w1 $(printf %q "$f") review 'docs drift' >/dev/null || exit 1
+    healsadd c1-7 7 area:docs w2 $(printf %q "$f") review 'docs drift' >/dev/null || exit 1
+    jq -c '.batched = 100101' \"\$DOCSDRIFT\" > \"\$DOCSDRIFT.new\" && mv -f \"\$DOCSDRIFT.new\" \"\$DOCSDRIFT\" || exit 1
+    healsfree '' 100101 || exit 1
+    jq -c '{seen: has(\"seen\"), sightings, freed}' \"\$DOCSDRIFT\""
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '{"seen":false,"sightings":1,"freed":[100101]}' ] \
+    || fail "repeat healsadd or healsfree wrote .seen to docsdrift.jsonl (rc $RC): $(cat "$T/$CASE/run.out" "$ST/docsdrift.jsonl" 2>&1)"
+}
+
+# Bug it catches: healsmove()'s failed-close note still said every finding is on the list when some had expired
+# (HEALSDROPPED), and healsbrief() said expired findings were on a list and fixed by a batch card.
+t_healsmovefailnote() {
+  local body=$'- **F1 [P3]** a.sh:1 first.\n- **F2 [P3]** a.sh:2 second.' item
+  setup '[]'
+  jq -cn '{id: "h-exp", card: "#7", issue: 7, repo: "main", area: "area:engine", finding: "F1 [P3] a.sh:1 first.", why: "w", effect: "self-heals", from: "sort", dropped: {time: "2026-11-01T00:00:00Z", why: "expired"}}' > "$ST/healsdropped.jsonl"
+  item=$(jq -cn '{kind: "part", issue: 7, area: "area:engine", from: "#7", head: "- **F2 [P3]** a.sh:2 second.", fid: "F2", finding: "F2 [P3] a.sh:2 second.", why: "w", effect: "self-heals"}')
+  fx_in "healsnow() { jq -cn --arg b $(printf %q "$body") '{number: 7, state: \"OPEN\", title: \"audit\", body: \$b}'; }
+    healsclose() { return 1; }
+    healsmove $(printf %q "$item") | tail -n 1 | jq -r .note
+    healsbrief 7"
+  grep -qF 'every finding of it is on the list or has expired from it' "$T/$CASE/run.out" \
+    && grep -qxF '# Findings of this issue that the sort moved to the self-heals list or the docs list' "$T/$CASE/run.out" \
+    && grep -qF 'fixes those still on a list, and an entry marked expired left the list unfixed' "$T/$CASE/run.out" \
+    || fail "healsmove failed-close note or healsbrief still misstates expired entries (rc $RC): $(cat "$T/$CASE/run.out")"
+}
