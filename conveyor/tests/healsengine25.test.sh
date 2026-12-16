@@ -8,7 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline(), usdcard(), usdsession()
 
 # Bug it catches: dayspent() chose the day's lines and wrote its reading to the turn's file (DAYSPENT) after it priced
 # them, so pricing that ran past midnight gave yesterday's sum today's file time, and every other project's
@@ -107,4 +107,22 @@ t_h25outsideone() {
   [ "$RC" = 0 ] && grep -q 'finding of c0-a' "$T/$CASE/run.out" && ! grep -q 'finding of c0-b' "$T/$CASE/run.out" \
     && ! grep -qx 'ask issue retried 0' "$T/$CASE/asked" \
     || fail "outsideruled c0-a 0 did not give c0-a's ruling alone, or asked for every no-issue card's retried lines (exit $RC): $(cat "$T/$CASE/run.out") asked: $(cat "$T/$CASE/asked" 2>&1)"
+}
+
+# Self-heals entry h172e14e816a7. Bug it catches: spent() dropped judge charges from the issue total (pyview issue),
+# so a judge charge on an earlier card of an issue that put the issue over issueusd did not stop usdstop() from
+# starting the next card's session. Card c1 (retried, issue #5) spent $3 in build, $1 in review and $7 in its review's
+# judge ($11 total, $4 without the judge) under issueusd=10 and cardusd=off: card c2's session must be refused at the
+# issue limit.
+t_h25usdissue() {
+  setup '[]'
+  loop control rules issueusd=10 cardusd=off > /dev/null || fail "the issue dollar limit could not be set"
+  usdline c1 5 build 3 "$ST/retried.jsonl" || fail "c1's build line"
+  jq -cn --arg repo "${R##*/}" '{card:"c1",issue:5,step:"review",time:"2026-11-01T00:01:00Z",tokens:{claude:50000,codex:0},result:"NO-GO",sha:"",reason:"",repo:$repo,model:"claude-opus-5-5",usage:{input:0,write:0,write1h:0,read:0,output:50000},judge:{sec:2,model:"claude-opus-5-5",usage:{input:0,write:0,write1h:0,read:0,output:350000}}}' >> "$ST/retried.jsonl" \
+    || fail "c1's review line with judge charge"
+  usdcard 5 c2
+  usdsession 5 c2 build
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "step: 1" ] && [ ! -e "$STUB/sessions" ] \
+    && jq -es 'any(.[]; .card == "c2" and .step == "blocked" and (.reason | contains("stopped at the dollar limit of issue #5: its cards spent $11 of $10")))' "$ST/cards.jsonl" > /dev/null \
+    || fail "usdstop() did not count c1's judge charge toward issue #5's \$10 limit (sessions $(wc -l < "$STUB/sessions" 2>/dev/null || echo 0)): $(cat "$T/$CASE/run.out") $(tail -n 3 "$ST/cards.jsonl")"
 }

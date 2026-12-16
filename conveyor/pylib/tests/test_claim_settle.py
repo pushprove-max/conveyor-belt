@@ -131,15 +131,10 @@ class Move(Card):
 
     def test_a_clean_three_way_merge_of_the_same_change_exits_3(self):
         # Bug it catches: a change whose context main moved (l6 between, l4 changed) went to a fitting session though
-        # git merges it with no conflict and the card's own lines are the same.
-        onto, base = self.moves(self.wt, {"a.txt": [*NINE[:5], "main6", *NINE[6:]]}, {"a.txt": [*NINE[:3], "seven", *NINE[4:]]})
-        self.assertEqual(self.move(self.wt, onto, base), (3, ""))
-        self.assertEqual(self.staged(self.wt, "a.txt"), [*NINE[:3], "seven", "l5", "main6", *NINE[6:]])
-
-    def test_a_merge_move_runs_git_alone_and_keeps_the_engines_change_id(self):
-        # Bug it catches: move() started bash (lib/claim.sh cardpatch()) for the change's id, before the move and
-        # again after the three-way merge, though the move may start git alone; or the id made here is not the one
-        # lib/claim.sh's cardpatch() gives, so the ids the engine keeps (testedhere()) no longer match.
+        # git merges it with no conflict and the card's own lines are the same. Also (self-heals entry hd490afc37d2a):
+        # move() started bash (lib/claim.sh cardpatch()) for the change's id, before the move and again after the
+        # three-way merge, though the move may start git alone; or the id made here is not the one lib/claim.sh's
+        # cardpatch() gives, so the ids the engine keeps (testedhere()) no longer match.
         onto, base = self.moves(self.wt, {"a.txt": [*NINE[:5], "main6", *NINE[6:]]}, {"a.txt": [*NINE[:3], "seven", *NINE[4:]]})
         sh = subprocess.run(["bash", "-c", '. "$0/lib/portable.sh" && . "$0/lib/claim.sh" && cardpatch "$1"', CONVEYOR, self.wt],
                             capture_output=True, text=True, check=True).stdout.strip()
@@ -151,6 +146,7 @@ class Move(Card):
         with mock.patch.object(settle.subprocess, "run", spy):
             self.assertEqual(settle.cardpatch(self.wt), sh)
             self.assertEqual(self.move(self.wt, onto, base), (3, ""))
+        self.assertEqual(self.staged(self.wt, "a.txt"), [*NINE[:3], "seven", "l5", "main6", *NINE[6:]])
         self.assertTrue(sh)
         self.assertEqual(set(ran), {"git"})
 

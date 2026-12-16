@@ -601,6 +601,25 @@ class Cli(unittest.TestCase):
             " so no test ran; the release's whole-suite run covers this change",
             "notTests": [{"file": RUNNER, "why": "the test runner, not a test"}]})
 
+    def test_select_keeps_a_glob_link_for_a_new_file_after_a_recorded_pass(self):
+        # Self-heals entry hefd432152512. Bug caught: select() feeds links_live() into links_to(); after t/a.test.sh
+        # has a recorded pass that did not read the new file, a glob key (src/x/**) must still select t/a.test.sh for
+        # a new file under src/x/, while an exact key (src/x.sh) whose pass did not read it is dropped.
+        self.put("glinks.json", json.dumps({"src/x/**": ["t/a.test.sh"], "src/x.sh": ["t/a.test.sh"]}))
+        self.put("gpasses.tsv", "h\tc\tt/a.test.sh\tsrc/other.sh\n")
+        base = {"links": f"{self.wt}/glinks.json", "passes": f"{self.wt}/gpasses.tsv",
+                "fs": ["t/b.test.sh", "t/a.test.sh"], "selected": ["t/b.test.sh"], "cardLinked": 1}
+        got = self.select(changes=[["A", "src/x/new.ts"]], **base)
+        self.assertEqual(got["reasons"].get("t/a.test.sh"), "link:src/x/**", got)
+        dropped = self.select(changes=[["M", "src/x.sh"]], **base)
+        self.assertNotIn("t/a.test.sh", dropped["reasons"], dropped)
+        # Also via _ownlist() (no fs): the glob link adds t/a.test.sh, while the ruled-out exact key does not.
+        own = {"own": ["t/own.test.sh"], "links": base["links"], "passes": base["passes"]}
+        self.assertEqual(self.select(changes=[["A", "t/own.test.sh"], ["A", "src/x/new.ts"]], **own)["reasons"],
+                         {"t/own.test.sh": "own", "t/a.test.sh": "link:src/x/**"})
+        self.assertEqual(self.select(changes=[["A", "t/own.test.sh"], ["M", "src/x.sh"]], **own)["reasons"],
+                         {"t/own.test.sh": "own"})
+
     def test_texts_refuse_a_line_they_do_not_know(self):
         # Catches a note text read from a line of other words, or a text no line sets, made up in silence.
         with self.assertRaisesRegex(rd.Refused, "p line 2:"):

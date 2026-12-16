@@ -248,10 +248,11 @@ class Idle(unittest.TestCase):
                                  ({"loop": False, "state": "paused by all-projects daily limit", "dayEnds": ends}, [paused]),
                                  ({"loop": False, "state": "running", "dayEnds": ends}, ["no loop is running"]),
                                  # Bug it catches: a kept snapshot of the day before still said the daily limit pauses
-                                 # picks after midnight, when today's spend starts again at none. The build host's
-                                 # midnight (dayEnds, 05:00Z for a host in UTC-5) has passed, though the record's time
-                                 # (health.time, 09:00Z) and NOW are on one date at the Foreman's own midnight.
-                                 ({"loop": False, "state": "paused by daily limit", "dayEnds": "2026-12-03T05:00:00Z"}, ["no loop is running"])]:
+                                 # picks after midnight, when today's spend starts again at none. Recorded at 04:59Z,
+                                 # before the build host's midnight (dayEnds, 05:00Z for a host in UTC-5), and polled at
+                                 # NOW (10:00Z, after dayEnds, on the same UTC date): comparing health.time instead of
+                                 # $now against dayEnds would still show yesterday's pause.
+                                 ({"loop": False, "state": "paused by daily limit", "time": "2026-12-03T04:59:00Z", "dayEnds": "2026-12-03T05:00:00Z"}, ["no loop is running"])]:
                 rc, got = watch_record.problems(snap(health), *ARGS)
                 with self.subTest(health=health):
                     self.assertEqual(rc, 0, f"health {health}: watch_record.problems() exit")

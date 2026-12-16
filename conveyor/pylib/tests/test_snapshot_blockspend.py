@@ -12,6 +12,7 @@ repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_blo
 # unit: conveyor/pylib/snapshot/snapdefs.py
 # unit: conveyor/pylib/snapshot/facts.py
 # unit: conveyor/pylib/snapshot/assemble.py
+import calendar
 import contextlib
 import hashlib
 import importlib
@@ -32,6 +33,7 @@ assemble = importlib.import_module("pylib.snapshot.assemble")
 facts = importlib.import_module("pylib.snapshot.facts")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 metrics = importlib.import_module("pylib.snapshot.metrics")
+timerates = importlib.import_module("pylib.snapshot.timerates")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 enc, write, gitdo = jqv.enc, snapfix.write, snapfix.gitdo
 
@@ -288,6 +290,26 @@ class Same(unittest.TestCase):
                 want = snapfix.jq(prog, cs, "--argjson", "why", json.dumps(snapfix.BWHY))
                 py = {"b": metrics.blockedspend(cs, snapfix.BWHY, "yes:", ["shut by hand"]), "s": metrics.splitoutcome([])}
                 self.assertEqual(enc(py), want)
+
+    def test_byorigin_splits_a_step_crossing_the_24h_cutoff_as_jq(self):
+        """Self-heals entry h35510f9bb869. Bug caught: charging a priced step's full cost to its origin in its end hour
+        over-counted h24.byOrigin when the step crossed the start of the 24-hour window (c24 = h0 - 82800). Here a $10
+        step runs 20 minutes before c24 and 30 minutes after (50 minutes total): h24.byOrigin gets $6, d7.byOrigin $10,
+        in both timerates.rates() and jq/metrics.jq's rates()."""
+        now = calendar.timegm((2026, 11, 14, 12, 0, 0))
+        c24 = timerates.hstart(now) - 82800
+        end = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(c24 + 1800))
+        card = {"card": "c1", "issue": 1, "result": "ok", "x": {"log": [], "origin": "github-issue"},
+                "steps": [{"step": "build", "sec": 3000, "usd": 10, "time": end}]}
+        py = timerates.rates([card], {}, [], [], 60, [], now, now - 604800, now - 1209600, {}, {}, None)
+        prog = snapfix.source("jq/metrics.jq") + "\n.now as $n | rates(.cs; {}; []; []; 60; [];" \
+            " $n; $n - 604800; $n - 1209600; {}; {}; null)" \
+            " | [[.h24.usd, .h24.byOrigin[\"github-issue\"].usd], [.d7.usd, .d7.byOrigin[\"github-issue\"].usd]]"
+        want = json.loads(snapfix.jq(prog, {"now": now, "cs": [card]}))
+        got = [[py["h24"]["usd"], py["h24"]["byOrigin"]["github-issue"]["usd"]],
+               [py["d7"]["usd"], py["d7"]["byOrigin"]["github-issue"]["usd"]]]
+        self.assertEqual(want, [[6, 6], [10, 10]], "jq/metrics.jq rates() on a step crossing the 24-hour cutoff")
+        self.assertEqual(got, want, "timerates.rates() on a step crossing the 24-hour cutoff")
 
     def test_bwhy_of_another_shape_refused(self):
         """Bug caught: a bwhy key not of blockwhy()'s one shape (a key missing, a list where a text is, a text "")

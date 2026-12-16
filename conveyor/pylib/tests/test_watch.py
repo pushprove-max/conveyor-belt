@@ -299,6 +299,60 @@ class LoopNow(Base):
         got = [c.kwargs['loopNow'] for c in self.send.call_args_list if c.args == ('loop',)]
         self.assertEqual(got, [{'loop': True, 'building': 1, 'waitingCount': 0}], f'the loop lines were {got}')
 
+    @staticmethod
+    def _emit_free(s):
+        """Whether another thread can take s.emit now: only tells whether the lag line can go first."""
+        free = []
+        def probe():
+            if s.emit.acquire(blocking=False):
+                s.emit.release()
+                free.append(True)
+        p = threading.Thread(target=probe)
+        p.start()
+        p.join()
+        return bool(free)
+
+    @staticmethod
+    def _run_snapshots(s):
+        try:
+            s.snapshots()
+        except Stop:
+            pass
+
+    def test_a_loop_line_read_before_a_timed_out_rebuild_s_lag_line_never_follows_it(self):
+        # Self-heals entry h1a290231952f. Bug caught (review): check_loop read loop.json (building 1) before it took
+        # emit; a card ended (building 0), the snapshot thread's lag line sent 0, then check_loop sent its older 1,
+        # which the reader laid over the Board until the next poll. The real snapshot thread acts between the read and
+        # the send: the last count sent must be the newer 0. Waits for the lag line only where emit lets it go first.
+        s = self.stream()
+        s.started, s.loop, s.loop_pid, s.pending = True, True, os.getpid(), 'refresh'  # the pid ps confirmed: no ps
+        reached, lagged, sent, real = threading.Event(), threading.Event(), [], watch.read_loop
+        snap_t = threading.Thread(target=self._run_snapshots, args=(s,), daemon=True)
+        def send(kind, **kw):
+            sent.append((kind, kw.get('loopNow')))
+            if kind == 'snapshot':
+                lagged.set()
+                raise Stop
+        def read(state):
+            said = real(state)
+            if not snap_t.is_alive() and not lagged.is_set():
+                self.loop_json(json.dumps({'pid': os.getpid(), 'building': 0, 'waiting': 0}))  # the card ended
+                snap_t.start()
+                self.assertTrue(reached.wait(5), 'the snapshot thread never reached its lag line')
+                if self._emit_free(s):  # emit is not held over the read: the lag line goes now
+                    self.assertTrue(lagged.wait(5), 'the lag line never went')
+            return said
+        s.kept_lag = lambda: (reached.set(), 5)[1]
+        self.send.side_effect = send
+        self.loop_json(json.dumps({'pid': os.getpid(), 'building': 1, 'waiting': 0}))
+        with mock.patch.object(watch, 'run_snapshot', side_effect=watch.SnapshotTimeout(['snapshot'], 120)), \
+                mock.patch.object(watch, 'read_loop', read):
+            s.check_loop(False)
+            snap_t.join(5)
+        self.assertFalse(snap_t.is_alive(), f'the snapshot thread did not end; lines {sent}')
+        self.assertEqual(sent[-1][1], {'loop': True, 'building': 0, 'waitingCount': 0},
+                         f'loop.json building 1, then 0 before the lag line: the lines were {sent}')
+
 
 # A feed that times a build out while another build holds the lock (snapshot_timed_out), stopped at once as the Board
 # stops it: SIGKILL to its process group. It prints the pids of the processes it started (the pending line's waiter).

@@ -58,3 +58,22 @@ test('Find a preset: a key typed clips the Presets panel alone', () => {
   find.dispatchEvent(new w.Event('input'));
   assert.deepEqual([...clipped], ['panel-rules-presets-body']);
 });
+
+// Self-heals entry h71d21e472ce6. Bug it catches: apSpend() (panels/machine.js) passed d.todayUsd instead of
+// d.todayExact to meterOver(), so with $450 exact and $1 estimated ($451 total), saving a new limit of $501 (pause
+// mark $450.90) kept the warning colour on .allp-meter though the engine counts the exact $450 alone.
+test('All projects daily limit: after Save, the bar colour uses todayExact rather than todayUsd', async () => {
+  const d = full();
+  d.panels.machine.data = { ...d.panels.machine.data, state: 'paused by all-projects daily limit',
+    dayUsd: 500, todayUsd: 451, todayEstimate: 1, todayExact: 450 };
+  const w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  const meter = () => panel(w, 'machine-all').querySelector('.allp-meter');
+  assert.equal(meter().classList.contains('over'), true, 'paused snapshot before Save must show warning colour');
+  const field = act(panel(w, 'machine-all'), 'allp-usd');
+  field.value = '501';
+  field.dispatchEvent(new w.Event('input'));
+  act(panel(w, 'machine-all'), 'allp-save').click();
+  await settle(); await settle(); await settle();
+  assert.equal(meter().classList.contains('over'), false, 'after Save to $501 (pause at $450.90), $450 exact must drop .over even with $1 estimated');
+});

@@ -94,7 +94,8 @@ class Verdict(unittest.TestCase):
 
     def test_no_break_space_heading_leaves_no_item(self):
         # Bug caught (review E1): with `- <no-break space>`, then `##<no-break space>Notes` and `- y`, both filing gates
-        # read no heading at the Notes line and counted `- y`, though DONEWHEN ends the section there and reads no item.
+        # counted the no-break space bullet as text (stopping there), though DONEWHEN drops it, ends the section at the
+        # Notes heading and reads no item.
         # The hook, then gh_write's issueform in bash: no direct Python call runs the bash function.
         text = GOOD.replace("- A test shows the board in the pane.", "- \xa0\n##\xa0Notes\n- y\n")
         rc, out = self.body(text)

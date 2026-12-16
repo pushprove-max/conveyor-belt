@@ -189,6 +189,9 @@ class Rates(unittest.TestCase):
         h = timerates.hstart(7200 * 1000) + 3600  # a local hour's start, whatever the zone
         tab = timerates.table([{"iv": [[h - 1200, h + 1800]], "e": h + 1800, "usd": 0.0001, "est": False, "k": "build", "o": "other"}], [], 0)
         self.assertAlmostEqual(tab[h]["usd"], 0.00006, places=12, msg=f"the part of a $0.0001 step that ran 30 of its 50 minutes in the hour: {tab}")
+        # Self-heals entry h23ea4b7899e8: origin spend splits across hours with usd, never charged whole to the end hour.
+        self.assertAlmostEqual(tab[h]["org"]["other"], 0.00006, places=12, msg=f"the origin share in the end hour: {tab}")
+        self.assertAlmostEqual(tab[h - 3600]["org"]["other"], 0.00004, places=12, msg=f"the origin share in the prior hour: {tab}")
 
     def test_grown_and_fit_steps_are_judge_dollars_as_jq(self):
         """Bug (#2942): a grown or fit step (a row's judge call: growcheck(), fitrec()) had no kind, so it was no step

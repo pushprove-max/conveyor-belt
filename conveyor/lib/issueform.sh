@@ -186,9 +186,10 @@ issueform() { # <body> [<main> [<part> <parts>]]
   # The awk reads its input to the end: an exit at the first bullet closed the pipe, and with pipefail (the filing hook,
   # gh_write) the writer's SIGPIPE on a long body made a good body fail at random. DONEWHEN's rule must read an item
   # too, in its own section (got) and in the section as the awk ends it, at any heading (mine). Bugs: a
-  # `- <no-break space>` bullet, then "##<no-break space>Notes" and `- y`, passed: the awk read no heading there and
-  # counted `- y`, and DONEWHEN read no item. With "### Notes" in place of that heading, it passed too: the awk counted
-  # the no-break space as text, and DONEWHEN read no item of the section's own, only `- y` after the "###" line.
+  # `- <no-break space>` bullet, then "##<no-break space>Notes" and `- y`, passed: the awk counted the no-break space
+  # bullet as text (stopping there), while DONEWHEN dropped it, ended the section at the Notes heading and read no item.
+  # With "### Notes" in place of that heading, it passed too: the awk counted the no-break space bullet as text, and
+  # DONEWHEN read no item of the section's own, only `- y` after the "###" line.
   [ "$got" != "[]" ] && [ "$mine" != "[]" ] && printf '%s' "$u" | awk '
     ok { next }
     { l = $0; sub(/\r$/, "", l) }
