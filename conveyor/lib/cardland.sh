@@ -525,14 +525,25 @@ cardfailed() {
 # and `shut` (shutopen(), lib/run.sh) end a card that waits here: no landing of it is under way. Its landing turn
 # (turnon(), lib/claim.sh) ends first: a card that waits for that turn at its land step counts against the cap, so
 # the two would wait on each other for ever. A card that no loop runs (land-branch, `lane fast land`) has no turn to
-# let it go: it goes on at once. Nor does a main-red fix card (issue 0, no branch: card()'s br; redfix(), lib/run.sh)
-# wait: the cards that fill the cap may wait for main (mainwait(), lib/mainred.sh), so for its fix, and the loop picks
-# no other fix card while it is open and does not itself wait for main (redfix()). As it waits, its live record says so and is brought up to date (as in
-# releasewait(), lib/push.sh), so `health` and the loop's stuck check (turnended(), lib/run.sh) see a card that waits.
+# let it go: it goes on at once. Nor does a main-red fix card or a Tests page repair card for main (capred(): named in
+# MAINRED, or redfix.sh redtacard(); redfix(), lib/run.sh; pick.sh redtests()) wait: the cards that fill the cap may
+# wait for main (mainwait(), lib/mainred.sh), so for its fix, and the loop picks no other fix card while it is open
+# and does not itself wait for main (redfix(), redtests()). As it waits, its live record says so and is brought up to
+# date (as in releasewait(), lib/push.sh), so `health` and the loop's stuck check (turnended(), lib/run.sh) see a card
+# that waits.
 # The wait is the card's wait cap, from every caller: opened (waitopen(), lib/waits.sh) before the start line marked waitFor: cap is written, and ended (waitend()) in one write once the wait ends, or by endcard() (lib/run.sh) when `shut` kills the card in it. So a card that `shut` ends at any point of the wait has the wait on its blocked line, up to the kill (bug: shut could kill it in a gap where the wait was not kept).
+# Whether card $1 (issue $2) is a main-red fix card (an entry of MAINRED names it) or a Tests page card filed to
+# repair main (redfix.sh redtacard(), matching redhere(), lib/mainred.sh): neither caphold() nor capask() holds such
+# a card for room under the cap, as cards that fill the cap may wait for main; other issue-0 cards (follow-ups, heals,
+# slices, non-repair Tests page cards) wait for room under the cap as issue-backed cards do.
+capred() { # <card> <issue>
+  [ "$2" = 0 ] && [ -s "${MAINRED:-}" ] || return 1
+  jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1 \
+    || jq -r '.reds[]?.cases[]?.case | strings' "$MAINRED" 2>/dev/null | redtacard "$1"
+}
 caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it waits, after "card <card>"] [more fields of the start line, a JSON object]
   local at m=${6:-'{}'}
-  [ -n "${LOOPCARD:-}" ] && { [ "$2" != 0 ] || [ -n "${br:-}" ]; } || { rm -f "$3.capheld"; return 0; }
+  [ -n "${LOOPCARD:-}" ] && ! capred "$1" "$2" || { rm -f "$3.capheld"; return 0; }
   : > "$3.capheld" || return 0
   locked turnfree "$1"; waitopen "$1" cap || :
   record "$1" "$2" start ok "$(jq -cn --arg s "$4" --arg b "$([ "$4" != test ] || echo "${tbefore:-}")" --argjson m "$m" '{of: $s, waitFor: "cap"} + (if $b == "" then {} else {before: $b} end) + $m')" # before: in pretest()'s fit onto main (tstep())
@@ -557,9 +568,9 @@ capowed() { # <card> <issue> <worktree> <the step it waits to work in>
 # its checks run: the loop may have given its slot to another card meanwhile. It asks for room as caphold() does, but
 # keeps the turn: it marks <worktree>.capheld and wakes the loop, and its checks start only once capfree() takes the
 # mark away (landturn() waits within its limit, TURNCHECKSEC, then gives the turn back). A card that caphold() lets go
-# at once (no loop runs it, or a main-red fix card) gets no mark.
+# at once (no loop runs it, or capred()) gets no mark.
 capask() { # <issue> <worktree>
-  [ -n "${LOOPCARD:-}" ] && { [ "$1" != 0 ] || [ -n "${br:-}" ]; } || return 0
+  [ -n "${LOOPCARD:-}" ] && ! capred "${2##*/}" "$1" || return 0
   : > "$2.capheld" && wakeloop
 }
 # In the loop's turn (turncount(), lib/run.sh): lets go of the held cards (caphold()) while the cards that work and
@@ -573,8 +584,8 @@ capask() { # <issue> <worktree>
 # and it counts. A card marked "owed" in an earlier turn that has no .idle counts, and its mark stays: its wait may have
 # ended before it read the mark. Every other waiting card counts: it works again with no look at the cap (one that
 # waits for its seat's CLI, cliwake(), lib/run.sh; for main or the machine hold, lib/mainred.sh).
-capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the cap>
-  local p c s n=0 held=() lent=()
+capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the cap> [cards outside the loop]
+  local p c s n=${3:-0} held=() lent=()
   while read -r p c; do
     [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
     if [ -s "$CARDS/$c.capheld" ]; then [ ! -e "$CARDS/$c.idle" ] || continue
@@ -746,24 +757,36 @@ yesbase() { # <issue>
   printf '%s' "$v"
 }
 # Whether the rebuild of a card that clashed in documentation alone (landconflict()) is a merge in doubt: it changed a
-# file that did not conflict (<why>: conflictfiles(), lib/claim.sh) to other text than the reviewed change
-# (<worktree>.patch, made on <old>) made of it, or main changed that file too. The patch-id cannot tell: it has no line
-# numbers, so a line moved under another heading keeps it. Then the merge is in doubt (indoubt(), lib/claim.sh): no
-# pass stands and tests() runs whole. A git step that fails counts as doubt.
+# file that did not conflict (<why>: conflictfiles(), lib/claim.sh) to other text than the clean three-way merge of main
+# and the reviewed change (<worktree>.patch, made on <old>) made of it, or such a file conflicted in that merge. The
+# patch-id cannot tell: it has no line numbers, so a line moved under another heading keeps it. Then the merge is in
+# doubt (indoubt(), lib/claim.sh): no pass stands and tests() runs whole. A git step that fails counts as doubt.
 # Return success only if the review still stands: no doubt and no Markdown edits against main or the reviewed tree.
 docsdoubt() { # <worktree> <old> <why>
-  local d rt nt h fs=() f r=0
-  local -A cf=()
+  local d rt nt h mt fs=() f r=0 rc=0
+  local -A cf=() mcf=()
   d=$(mktemp -d) || r=1
-  # rt: the tree the reviewed change made on <old>; nt: the rebuild's, on main at h; d/files: the files either changed.
+  # rt: the tree the reviewed change made on <old>; nt: the rebuild's, on main at h; mt: the three-way merge of main (h)
+  # and the reviewed tree (rt) on <old>; d/files: the files either changed.
   [ $r = 1 ] || { rt=$(export GIT_INDEX_FILE=$d/index; git -C "$1" read-tree "$2" && git -C "$1" apply --cached "$1.patch" && git -C "$1" write-tree) \
     && h=$(git -C "$1" rev-parse HEAD) && nt=$(git -C "$1" write-tree) && git -C "$1" diff -z --name-only --no-renames "$2" "$rt" > "$d/files" \
     && git -C "$1" diff -z --name-only --no-renames "$h" "$nt" >> "$d/files"; } 2>/dev/null || r=1
   if [ $r = 0 ]; then
+    git -C "$1" merge-tree --write-tree --name-only --no-messages -z --merge-base="$2" "$h" "$rt" > "$d/merge" 2>/dev/null || rc=$?
+    if [ "$rc" = 0 ] || [ "$rc" = 1 ]; then
+      { IFS= read -r -d '' mt && [[ $mt =~ ^[0-9a-f]{40,64}$ ]] && { [ "$rc" = 0 ] || while IFS= read -r -d '' f; do [ -n "$f" ] || break; mcf["$f"]=1; done; }; } < "$d/merge" || r=1
+    else r=1; fi
+  fi
+  if [ $r = 0 ]; then
     while IFS= read -r f; do [ -z "$f" ] || cf["$f"]=1; done < <(conflictfiles "$3")
-    # The files the reviewed change or the rebuild changed, but the ones that conflicted.
-    while IFS= read -r -d '' f; do [ -n "${cf["$f"]:-}" ] || fs+=(":(literal)$f"); done < <(sort -zu "$d/files")
-    [ ${#fs[@]} = 0 ] || { git -C "$1" diff --quiet "$2" "$h" -- "${fs[@]}" && git -C "$1" diff --quiet "$rt" "$nt" -- "${fs[@]}"; } 2>/dev/null || r=1
+    # The files the reviewed change or the rebuild changed, but the ones that conflicted: each must merge cleanly
+    # (not in mcf) and match the three-way merge tree (mt vs nt).
+    while IFS= read -r -d '' f; do
+      [ -z "${cf["$f"]:-}" ] || continue
+      if [ -n "${mcf["$f"]:-}" ]; then r=1; break; fi
+      fs+=(":(literal)$f")
+    done < <(sort -zu "$d/files")
+    [ $r != 0 ] || [ ${#fs[@]} = 0 ] || git -C "$1" diff --quiet "$mt" "$nt" -- "${fs[@]}" 2>/dev/null || r=1
   fi
   [ -z "$d" ] || rm -rf "$d"
   if [ $r != 0 ]; then

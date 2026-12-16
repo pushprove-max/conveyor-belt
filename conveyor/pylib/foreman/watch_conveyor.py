@@ -29,7 +29,7 @@ record's own:
     two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too at the same step when it reads,
     with health's reason; when it does not read, only one no new live output can clear (recheck(); for a record read before the last, and then the last, again, and woken at once: restuck())
   a card that has waited on other cards, the one it waits on now alive, for more than the pack's tunables.waitLimitMin minutes in all (health's
-    longWait): "<card> has waited N minutes on <cards>", the kind waiting, its key waiting:<card>, once a card
+    longWait): "<card> has waited N minutes on <cards>", the kind waiting, its key longwait:<card>, once a card (kept while open on the belt; rechecked in a group by restuck())
   a card that has waited for main to change, or on another card, for the pack's foreman.waitWake minutes (default 10), a card waited on only once it has had no new action for those minutes, is blocked or is off the belt: it names the card, what it waits on and that card's step and last action (for main, each main-red fix card
     open or blocked); once per wait, and "still waiting" after each further waitWake minutes of it
   the record unreachable: no snapshot on three polls in a row and for 2 minutes, and none from one more read with a

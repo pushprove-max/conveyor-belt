@@ -214,6 +214,12 @@ def stuck(x):
     return [{**y, **({"stopped": x.stopped["cards"][y["card"]]} if x.stopped["cards"].get(y["card"]) else {})} for y in s]
 
 
+def withalive(xs, own, shut):
+    """Each entry of xs whose card has a live own process (own: {card: pid}) given alive: {pid, shut}, as health()
+    (lib/views.sh) and aliveshut() (lib/aliveshut.sh) give stuck and longWait entries."""
+    return [{**y, "alive": {"pid": own[y["card"]], "shut": y["card"] in shut}} if y.get("card") in own else y for y in xs]
+
+
 def waitingoncard(x):
     return [{"card": c["card"], "issue": c["issue"], "since": x.v(c).get("at"), "waitsOn": x.holder(x.v(c)["waits"]["on"])}
             for c in x.cs if c["end"] is None and x.atclaim(c)]

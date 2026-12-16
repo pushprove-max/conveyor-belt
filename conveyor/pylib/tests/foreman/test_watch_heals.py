@@ -22,6 +22,7 @@ if CODE not in sys.path:
     sys.path.insert(0, CODE)
 common = importlib.import_module("pylib.foreman.common")
 common_wake = importlib.import_module("pylib.foreman.common_wake")
+watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 R = importlib.import_module("pylib.foreman.watch_record")
 fx = importlib.import_module("pylib.tests.foreman.watcherfx")
 KINDS, T, NOW = fx.KINDS, fx.T, fx.NOW
@@ -196,6 +197,46 @@ class KeptKeys(Watcher):
         q = {"next": [], "cards": [{"card": "f1", "held": False}]}
         self.assertIn("fuchanged:f1:abcdef1", self.keys({"controlNewer": False, "belt": [], "queue": q}, seen))
         self.assertNotIn("fuchanged:f1:abcdef1", self.keys({"controlNewer": False, "belt": [], "queue": {"next": [], "cards": []}}, seen))
+
+
+class LongWaitOnce(Watcher):
+    # Bug it catches (self-heals list): a card that crossed waitLimitMin, ran tests during an intervening poll, and
+    # waited again before landing woke the Foreman a second time because the intervening poll dropped its reported key.
+    # Keeping its longwait:<card> key while open on the belt prevents the second wake without shadowing health.waiting
+    # ("needs the owner's yes", key waiting:<card>) if the card later stops for the owner's yes.
+    def test_long_wait_wakes_once_across_gap_and_does_not_shadow_owner_yes(self):
+        lw1 = {"card": "c1", "issue": 1, "step": "waiting", "since": T, "waitedMin": 31, "waitedOn": [{"card": "c2", "issue": 2}]}
+        lw2 = {"card": "c1", "issue": 1, "step": "waiting", "since": T, "waitedMin": 35,
+               "waitedOn": [{"card": "c2", "issue": 2}, {"card": "c3", "issue": 3}]}
+        yes = {"card": "c1", "issue": 1, "since": T, "reason": "it changes lint policy"}
+        snaps = [
+            {"belt": [{"card": "c1", "issue": 1, "landed": False}], "queue": {"next": []}, "recordsNewer": False, "controlNewer": False,
+             "health": {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "longWait": [lw1], "time": T, "pushFailingSince": None}},
+            {"belt": [{"card": "c1", "issue": 1, "landed": False}], "queue": {"next": []}, "recordsNewer": False, "controlNewer": False,
+             "health": {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "longWait": [], "time": T, "pushFailingSince": None}},
+            {"belt": [{"card": "c1", "issue": 1, "landed": False}], "queue": {"next": []}, "recordsNewer": False, "controlNewer": False,
+             "health": {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "longWait": [lw2], "time": T, "pushFailingSince": None}},
+            {"belt": [], "queue": {"next": []}, "recordsNewer": False, "controlNewer": False,
+             "health": {"loop": True, "gh": True, "blocked": [], "waiting": [yes], "stuck": [], "longWait": [], "time": T, "pushFailingSince": None}},
+        ]
+        wakes = []
+        cur = [snaps[0]]
+
+        def ask(repo, main, what, *a, **k):
+            return 0, json.dumps(cur[0] if what == "snapshot" else cur[0]["health"])
+
+        with mock.patch.object(R, "ask", side_effect=ask), mock.patch.object(common_wake, "ask", side_effect=ask), \
+                mock.patch.object(common, "pending_put", side_effect=lambda text: wakes.append(text) or True), \
+                mock.patch.object(R.Record, "asked", return_value=set()), \
+                mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_SESSION_PID": ""}):
+            rcs = []
+            for i, sp in enumerate(snaps):
+                cur[0] = sp
+                rcs.append(watch_conveyor.Poll(NOW + i * 60).run())
+        self.assertEqual(rcs, [0, 1, 1, 0], f"polls: first wait wakes, gap & second wait do not, owner's yes wakes; wakes={wakes}")
+        self.assertEqual(len(wakes), 2, wakes)
+        self.assertIn("#1 has waited 31 minutes on #2", wakes[0])
+        self.assertIn("#1 needs the owner's yes", wakes[1])
 
 
 if __name__ == "__main__":

@@ -646,10 +646,10 @@ cardsbusy() { # [wake: a card that waits for its seat's CLI or for room under th
   # A card that waits for its seat's CLI starts its step again once the host lists the CLI (cliwake()). A card whose landing did not land works again once there is room under the cap (caphold(), lib/cardland.sh).
   # A stopped loop lets it go too: stop (halt(), in turnended() before this) ended each held card but one that has filed slices, which it leaves to finish, and the stopped loop starts no card that could take its room.
   for p in "${!mine[@]}"; do c=${mine[$p]% *}; if [ -e "$CARDS/$c.nocap" ]; then off+="$p $c"$'\n'; else on+="$p $c"$'\n'; fi; done
-  [ -z "${1:-}" ] || { cliwake "$off$on"; capfree "$off$on" "$cap"; }
+  othercards=$(cardsother "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"); others=$(grep -c . <<<"$othercards") # a land-branch card's too, counted before capfree()
+  [ -z "${1:-}" ] || { cliwake "$off$on"; capfree "$off$on" "$cap" "$others"; }
   read -r past pidle rev tst <<<"$(offcap "$off")"
-  building=$((running - past)); [ "$building" -ge 0 ] || building=0
-  othercards=$(cardsother "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"); others=$(grep -c . <<<"$othercards"); building=$((building + others)) # a land-branch card's too
+  building=$((running - past)); [ "$building" -ge 0 ] || building=0; building=$((building + others))
   idles=$(( $(idle "$on") + pidle )) # every waiting card, for the machine's count and loop.json
   # The machine's count (inuse, room()): every card that builds, reviews, tests or lands, the waiting ones left out.
   inuse=$((running - idles)); [ "$inuse" -ge 0 ] || inuse=0

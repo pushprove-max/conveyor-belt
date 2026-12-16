@@ -374,3 +374,42 @@ t_redholdnullfile() {
   ' "$ST/testactions/cards.json" > /dev/null \
     || fail "control release dropped or mis-marked pre-upgrade held cards with null file/title: $(cat "$ST/testactions/cards.json")"
 }
+
+# Bug it catches (review E1): capred() checked only MAINRED's .reds[].card, so a Foreman Tests page card filed to
+# repair main (redtacard(), picked beyond the cap by redtests() while cards in mainWait fill the cap) waited for room
+# under the cap in caphold() and capask(), deadlocking against the mainWait cards. Here main is red on two entries
+# (a.test whose fix card landed, and b.test whose fix card is open) and c9 holds the one cap slot: a non-repair Tests
+# page card for b.test is still held, while a Foreman repair card for b.test skips both caphold() and capask() and lands.
+t_redcapta() {
+  ckpt ready_to_land
+  # shellcheck disable=SC2016 # expanded by the stub check, which runs with the case's STUB
+  printf '%s\n' 'echo check >> "$STUB/ran"' > "$STUB/check" && chmod +x "$STUB/check" || fail "the stub check could not be written"
+  tune --arg k "$STUB/check" '.checks = [$k]'
+  echo other > "$R/o.txt" && git -C "$R" add o.txt && git -C "$R" commit -qm "main moves on another file" || fail "main could not move"
+  local now; now=$(date -u +%FT%TZ)
+  jq -cn --arg t "$now" --arg r "${R##*/}" '{card: "c_done", issue: 0, step: "landed", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: $r}' >> "$ST/cards.jsonl"
+  jq -cn --arg t "$now" --arg r "${R##*/}" '{card: "c_open", issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: $r}' >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 3; me=$BASHPID
+    jq -c ".pid = $me" "$FXWT.claim" > "$FXWT.claim.new" && mv -f "$FXWT.claim.new" "$FXWT.claim" && tested "$FXWT" || exit 3
+    s=$(git rev-parse HEAD); mkdir -p "${TACARDS%/*}"
+    jq -cn --arg s "$s" "{reds:[{sha:\$s,cases:[{case:\"a.test: t1\"}],card:\"c_done\"},{sha:\$s,cases:[{case:\"b.test: t2\"}],card:\"c_open\"}]}" > "$MAINRED"
+    LOOPCARD=1 LIVE=0.1 TURNCHECKSEC=1 br="" m=$(jq -r .msg "$FXWT.ready") ats="$me c7"$'"'"'\n'"'"'"$me c9"
+    holdseen=""; wakeloop() { capfree "$ats" 1; [ -z "${ch_chk:-}" ] || [ ! -e "$FXWT.capheld" ] || { holdseen=yes; rm -f "$FXWT.capheld"; }; }
+    # Non-repair Tests page card (Speed up): still held by caphold() and capask() while c9 holds the cap.
+    jq -cn "{cards:[{file:\"b.test\",title:\"Speed up b.test\",card:\"c7\",foreman:true}]}" > "$TACARDS"
+    ch_chk=1; caphold c7 0 "$FXWT" land; ch_chk=""; echo "opt-hold: ${holdseen:-no}"
+    printf "land\n" > "$FXWT.nocap"; landturn "$me" c7 0 "$FXWT" "$m" "{}"; echo "opt-turn: $? ran=$(cat "$STUB/ran" 2> /dev/null) t=$t"
+    # Foreman Tests page repair card for b.test: skips both caphold() and capask(), runs check and lands.
+    jq -cn "{cards:[{file:\"b.test\",title:\"Fix b.test on main\",card:\"c7\",foreman:true}]}" > "$TACARDS"
+    holdseen=""; ch_chk=1; caphold c7 0 "$FXWT" land; ch_chk=""; echo "rep-hold: ${holdseen:-no} capheld=$([ -e "$FXWT.capheld" ] && echo yes || echo no)"
+    echo more > p.txt && git add p.txt && git commit -qm "main moves again" || exit 3
+    printf "land\n" > "$FXWT.nocap"; landturn "$me" c7 0 "$FXWT" "$m" "{}"; echo "rep-turn: $? ran=$(cat "$STUB/ran" 2> /dev/null)"'
+  grep -qx 'opt-hold: yes' "$T/$CASE/run.out" \
+    && grep -qx 'opt-turn: 1 ran= t=main moved since its checks and tests ran; nothing was landed' "$T/$CASE/run.out" \
+    || fail "non-repair Tests page card c7 skipped the cap wait while c9 held the slot: $(cat "$T/$CASE/run.out")"
+  grep -qx 'rep-hold: no capheld=no' "$T/$CASE/run.out" \
+    || fail "Foreman Tests page repair card c7 was held by caphold() while c9 held the slot: $(cat "$T/$CASE/run.out")"
+  grep -qx 'rep-turn: 0 ran=check' "$T/$CASE/run.out" \
+    || fail "Foreman Tests page repair card c7 did not skip capask() and land: $(cat "$T/$CASE/run.out")"
+}

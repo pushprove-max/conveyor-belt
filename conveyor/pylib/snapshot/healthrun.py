@@ -9,7 +9,7 @@ import os
 import re
 import time
 
-from . import health, healthin, hostcli, procs, stuck
+from . import acts, health, healthin, hostcli, procs, records, stuck
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
 from .jqv import fromdate_or, isnum, todate
 from .linesum import HEALTH, linesum
@@ -302,11 +302,29 @@ def tunables(f):
             "turn": max(t["poll"] or 0, t["idle"] or 0)}
 
 
+def aliveshut(cards_raw, want):
+    """Of the cards in want (stuck or longWait cards with a live own process), those `conveyor.sh shut` ends
+    (aliveshut(), lib/aliveshut.sh: stuckstep() and shutends() in acts.py)."""
+    if not want:
+        return set()
+    by = {}
+    for obj in records.loads(cards_raw):
+        c = obj.get("card")
+        if c in want:
+            by.setdefault(c, []).append(obj)
+    return {c for c, ls in by.items() if (s := acts.stuckstep(c, ls)) is not None and acts.shutends(c, s, ls)}
+
+
 def health_(f, k, c, issues, host, files, pool):
     """health: the record. files: the cards folder's {live, proof, testout}; k the copy; host the hostcli.Host."""
     r, old = recs(f, k)
     wt = opens(r)
-    gone = [x for x, p, t in wt if not procs.alive(p, t)]
+    gone, own = [], {}
+    for x, p, t in wt:
+        if procs.alive(p, t):
+            own[x] = p
+        else:
+            gone.append(x)
     cyc = bf = None
     if issues is not None:
         cyc, bf = cycles(r, issues), befores(f, issues, r, c)
@@ -346,6 +364,10 @@ def body(f, k, c, r, old, v):
                 by.setdefault(y.get("card"), {"card": y.get("card"), "issue": y.get("issue")})
         carried = [by[q] for q in sorted(by, key=lambda q: (q is not None, q or ""))]
     sk = stuck.stuck(x)
+    lw = stuck.waitlong(x, sk)
+    own = v["own"]
+    shut = aliveshut(k.cards, {y["card"] for y in sk + lw if y.get("card") in own})
+    sk, lw = stuck.withalive(sk, own, shut), stuck.withalive(lw, own, shut)
     lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, f.o.get("privshut") or "")
     rd = v["guard"] or {}
     short = c.get("guard5h") if isinstance(c, dict) else None
@@ -363,7 +385,7 @@ def body(f, k, c, r, old, v):
                      "fiveHourAt": short, "fiveHourReading": rd.get("fiveHourReading"), "fiveHourResetsAt": rd.get("fiveHourResetsAt"),
                      "state": rd.get("state"), "fiveHourAvailable": rd.get("fiveHourAvailable", False), "said": m.gsaid or None},
            "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,
-           "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": sk, "longWait": stuck.waitlong(x, sk),
+           "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": sk, "longWait": lw,
            "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],
            "pushError": health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only}),
            "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],

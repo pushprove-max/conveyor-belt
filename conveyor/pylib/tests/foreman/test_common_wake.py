@@ -90,7 +90,7 @@ class Restuck(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.t, True)
         for m, k in ((common, "FD"), (common, "PENDING"), (R, "SEEN"), (R, "HELDF"), (R, "RECS")):
             self.addCleanup(setattr, m, k, getattr(m, k))
-        self.seen, self.health, self.said, self.events = self.t + "/seen", {}, {}, []
+        self.seen, self.health, self.longwait, self.said, self.events = self.t + "/seen", {}, {}, {}, []
         self.recs = [("alpha", self.t + "/alpha"), ("beta", self.t + "/beta")]
         common.FD, common.PENDING, R.SEEN, R.HELDF, R.RECS = self.t, self.t + "/pending", self.seen, self.t + "/held", self.recs
 
@@ -101,7 +101,7 @@ class Restuck(unittest.TestCase):
                     o.write(self.said[repo] + "\n")
             # Health gives each stuck entry its issue and since, as snap() does: restuck() wakes with health's text.
             stuck = [{"issue": 1, "since": "2026-12-08T09:00:00Z", **e} for e in self.health.get(repo, [])]
-            return 0, json.dumps({"blocked": [], "stuck": stuck})
+            return 0, json.dumps({"blocked": [], "stuck": stuck, "longWait": self.longwait.get(repo, [])})
 
         def put(text):
             self.events.append(("wake", text))
@@ -230,6 +230,28 @@ class Restuck(unittest.TestCase):
         self.assertEqual(self.poll(rows, {"alpha": snap("c1", "build")}), 0)
         self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake(rows[:1]) + "beta: not yet reported: blocked #7 (card c7)\n")],
                          "the early stuck wake left out beta's blocked card no session has got, or a later wake repeated it")
+
+    def test_restuck_rechecks_long_wait_rows(self):
+        # Bug caught (self-heals list): _unrep() skipped rows of kind "waiting" (health.longWait), so in a group of two
+        # projects a long wait on alpha whose holder landed while beta was read still woke the Foreman; and one still
+        # waiting was not refreshed or woken before beta's health read.
+        lw = {"card": "c1", "issue": 1, "step": "waiting", "since": "2026-12-08T09:00:00Z", "waitedMin": 31, "waitedOn": [{"card": "c2", "issue": 2}]}
+        snaps = {"alpha": json.dumps({"health": {"blocked": [], "stuck": [], "longWait": [lw]}}), "beta": snap("c2", "build")}
+        wrow = "alpha\tlongwait:c1\twaiting\t#1\t#1 has waited 31 minutes on #2"
+        rows = [wrow, stuckrow("beta", "c2")]
+        self.health = {"beta": [{"card": "c2", "step": "build"}]}
+        self.longwait = {"alpha": []}
+        self.assertEqual(self.poll(rows, snaps), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:]))],
+                         "alpha's long wait that ended during beta's read still woke the Foreman")
+        os.remove(self.seen)
+        self.events = []
+        self.health = {"beta": []}
+        self.longwait = {"alpha": [{**lw, "waitedMin": 35}]}
+        refreshed = "alpha\tlongwait:c1\twaiting\t#1\t#1 has waited 35 minutes on #2"
+        self.assertEqual(self.poll(rows, snaps), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake([refreshed])), ("ask", "beta")],
+                         "alpha's live long wait was not refreshed and woken before beta's health read")
 
 
 class Recheck(unittest.TestCase):

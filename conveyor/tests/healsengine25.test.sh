@@ -54,6 +54,31 @@ t_h25usdretry() {
     || fail "a build refused after it spent \$1.994 of USDBASE 2 ran again, or its reason names no dollar limit (exit $RC, tries $(wc -l < "$T/$CASE/tries" 2>&1)): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (self-heals list): the pricer rounded step spend to 4 decimal places, so 99,502 output tokens of
+# claude-opus-5-5 ($1.99004 at $20/M) rounded to $1.99 and usdleft() gave a $0.01 retry cap when only $0.00996 was left
+# of USDBASE 2. Also checks that 99,500 tokens ($1.99 exact) still allows $0.01 and scientific-notation spend (1 token,
+# 2e-05) lowers USDLEFT below $2 rather than being zeroed.
+t_h25usdsubcent() {
+  setup '[]'; fx_wt : b.txt one
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'USDBASE=2; sleep() { :; }; apihold() { :; }; apimark() { :; }
+    session1() { echo try >> "$T/$CASE/tries"; : > "$FXWT.err"
+      echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"API Error: 529 overloaded\"}" > "$FXWT.out"
+      echo "{\"step\":\"build\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input\":0,\"write\":0,\"write1h\":0,\"read\":0,\"output\":99502}}" > "$FXWT.spent"
+      echo "session failed (exit 1)"; return 1; }
+    apitries "$FXWT" build "$FXWT.out" session1 "$FXWT"; echo "api_rc=$?"
+    d99500=$(jq -cn "[{step:\"build\",model:\"claude-opus-5-5\",usage:{input:0,write:0,write1h:0,read:0,output:99500}}]" | stepswork floor | jq -r ".usd // 0")
+    usdleft "$d99500"; echo "exact_rc=$? exact_left=$USDLEFT"
+    d1=$(jq -cn "[{step:\"build\",model:\"claude-opus-5-5\",usage:{input:0,write:0,write1h:0,read:0,output:1}}]" | stepswork floor | jq -r ".usd // 0")
+    usdleft "$d1"; echo "tiny_rc=$? tiny_left=$USDLEFT"'
+  [ "$(wc -l < "$T/$CASE/tries")" = 1 ] && grep -qx 'api_rc=1' "$T/$CASE/run.out" && grep -q 'dollar limit' "$T/$CASE/run.out" \
+    || fail "a build refused after spending \$1.99004 (99,502 output tokens) of USDBASE 2 ran a retry (tries $(wc -l < "$T/$CASE/tries" 2>&1)): $(cat "$T/$CASE/run.out")"
+  grep -qx 'exact_rc=0 exact_left=0.01' "$T/$CASE/run.out" \
+    || fail "99,500 output tokens (\$1.99 exact) of USDBASE 2 did not leave USDLEFT=0.01: $(cat "$T/$CASE/run.out")"
+  grep -qx 'tiny_rc=0 tiny_left=1.99' "$T/$CASE/run.out" \
+    || fail "1 output token (\$0.00002, scientific notation) of USDBASE 2 did not lower USDLEFT to 1.99: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: a build that ended with exit 0, no reply and no change after its tries spent all its dollar limit
 # left was not resumed, but session1() took the success path, so the card blocked as a session that left no reply and
 # its reason named no limit. Here the shared claude stub answers with an assistant event, no reply, no change and

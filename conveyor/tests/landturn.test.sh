@@ -205,6 +205,27 @@ t_landturndocsfit() {
   [ "$(turnruns)" = "tests," ] || fail "B's Test step kept the pass from before the rebuild and ran no test: $(turnruns)"
 }
 
+# Bug it catches (self-heals list): main and the card conflict in README.md and edit different paragraphs of
+# docs/cards.md (clean three-way merge). When the rebuild session resolves README.md and keeps the clean merge of
+# docs/cards.md, docsdoubt() still marked doubt because main changed docs/cards.md, rerunning tests whole.
+t_landturndocsclean() {
+  local TURNMAIN=(README.md $'top\nbottom' CARDS.md $'p1\n\np2\n\np3')
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  ACHANGE="printf '%s\n' top main bottom > README.md && printf '%s\n' p1-main '' p2 '' p3 > CARDS.md" \
+    BCHANGE="echo seven >> a.txt && printf '%s\n' top card bottom > README.md && printf '%s\n' p1 '' p2 '' p3-card > CARDS.md" \
+    turnland 'exit 0' 'exit 0' '.' '' \
+    'session() { (cd "$1" && echo seven >> a.txt && printf "%s\n" top main card bottom > README.md && printf "%s\n" p1-main "" p2 "" p3-card > CARDS.md && git add -A) && echo "{}"; }
+    checked() { :; }; rebased="" ported="" docpass=""; landconflict
+    echo "fit $go kept ${kept:-no} whole $([ -s "$FXWT.whole" ] && echo yes || echo no) docpass $([ -n "$docpass" ] && echo yes || echo no)"
+    [ -z "$docpass" ] || { [ "$docpass" != "$(cardpatch "$FXWT" ":(exclude)*.md")" ] || tested "$FXWT"; docpass=""; }
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }; locked() { :; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; stepwait() { :; }; mutstep() { return 0; }; slowtests() { :; }
+    tests() { echo tests >> "$STUB/ran"; }; tmain="" away="" apart="" back=""; go=end; cardtest; echo "test rc $rc"'
+  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = "fit next kept no whole no docpass yes test rc 0 " ] \
+    || fail "docsdoubt() marked doubt on a clean three-way merge of CARDS.md, or cardtest() failed: $(cat "$T/$CASE/run.out")"
+  [ ! -s "$STUB/ran" ] || fail "B's Test step reran tests even though the rebuild changed only the README.md conflict: $(turnruns)"
+}
+
 # Bug it catches: checks that ran on in the turn held it, and every other card's landing, for as long as they ran. With
 # the limit at 1 second and a product check that blocks (it opens a FIFO no one writes), B's check is stopped, it gives
 # the turn back and takes the path of a refusal as STALE once: land refused stale after its fit, nothing landed.

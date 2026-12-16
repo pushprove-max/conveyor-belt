@@ -335,8 +335,11 @@ def card_costs(part, lines=None, kept=None, dest=None):
     def unread(step):
         return isinstance(step.get("unread"), str) and step["unread"] != ""
 
+    def rnd(v):
+        return v if unrounded else round(v, 4)
+
     def total(steps):
-        return None if any(s["usd"] is None for s in steps) else round(sum(s["usd"] for s in steps), 4)
+        return None if any(s["usd"] is None for s in steps) else rnd(sum(s["usd"] for s in steps))
 
     def counted(u):
         return any(nums(u, ("input", "write", "write1h", "read", "output")) or ())
@@ -367,10 +370,10 @@ def card_costs(part, lines=None, kept=None, dest=None):
                      "time": step.get("time")}, None)
             if x[0] is None:
                 return x
-            d = round(d + x[0], 4)
+            d = rnd(d + x[0])
             for k, v in x[3].items():
                 p = by.setdefault(k, {"usd": 0, "tokens": 0})
-                p["usd"], p["tokens"] = round(p["usd"] + v["usd"], 4), p["tokens"] + v["tokens"]
+                p["usd"], p["tokens"] = rnd(p["usd"] + v["usd"]), p["tokens"] + v["tokens"]
         return d, max(by, key=lambda k: by[k]["usd"]), None, by
 
     def usd(step, models):
@@ -391,13 +394,13 @@ def card_costs(part, lines=None, kept=None, dest=None):
         m = step.get("model")
         if isinstance(m, str) and m.startswith("opencode:") and known(m) is not None:
             k = known(m)
-            d = round(split(n, rate_at(k, step.get("time"))), 4)
+            d = rnd(split(n, rate_at(k, step.get("time"))))
             return d, k, None, {k: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
         if isinstance(m, str) and m.startswith("opencode:"):
             c = u.get("cost")
             if isinstance(c, bool) or not isinstance(c, (int, float)) or c < 0:
                 return None, None, "OpenCode reported no cost for it", None
-            d = round(c, 4)
+            d = rnd(c)
             return d, m, None, {m: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
         if r is not None:
             bad = [m for m in r if known(m) is None]
@@ -405,7 +408,7 @@ def card_costs(part, lines=None, kept=None, dest=None):
                 return None, None, f"no price for the model that ran it: {', '.join(str(m) for m in bad)}", None
             if len(r) == 1:
                 m = known(next(iter(r)))
-                d = round(split(n, rate_at(m, step.get("time"))), 4)
+                d = rnd(split(n, rate_at(m, step.get("time"))))
                 return d, m, None, {m: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
             parts, hours = {}, {}
             for m, mu in r.items():
@@ -429,20 +432,21 @@ def card_costs(part, lines=None, kept=None, dest=None):
                 parts[m][1] -= h
                 parts[m][2] += h
             cost = {m: split(k, rate_at(m, step.get("time"))) for m, k in parts.items()}
-            by = {m: {"usd": round(cost[m], 4), "tokens": k[0] + k[1] + k[2] + k[4]} for m, k in parts.items()}
-            return round(sum(cost.values()), 4), max(cost, key=cost.get), None, by
+            by = {m: {"usd": rnd(cost[m]), "tokens": k[0] + k[1] + k[2] + k[4]} for m, k in parts.items()}
+            return rnd(sum(cost.values())), max(cost, key=cost.get), None, by
         m = model(step, models)
         if m is None:
             return None, None, "no model recorded", None
         if known(m) is None:
             return None, None, f"no price for its model: {m}", None
-        d = round(split(n, rate_at(known(m), step.get("time"))), 4)
+        d = rnd(split(n, rate_at(known(m), step.get("time"))))
         return d, known(m), None, {known(m): {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
 
     for name, builtin in _BUILTINS.items():
         globals()[name] = builtin.copy()
     table, aliases = {m: list(rate_at(m, None)) for m in globals()["PRICES"]}, dict(globals()["ALIASES"])
     pack = part.pop("prices", None)
+    unrounded = part.pop("exact", False) is True
     use_prices(pack)
     part["table"], part["aliases"] = table, aliases
     part["names"] = {m: display(m) for m in [*table, *(pack if isinstance(pack, dict) else {})] if m}
@@ -636,7 +640,8 @@ def work_cost(part):
     live = part.get("live")
     if isinstance(live, dict):
         steps.append({"step": live.get("step"), "model": live.get("model"), "usage": None if live.get("zero") is True else live.get("usage")})
-    card_costs({"cards": [{"steps": steps}], "prices": part.get("prices")})
+    exact = part.get("exact") is True
+    card_costs({"cards": [{"steps": steps}], "prices": part.get("prices"), "exact": exact})
     # A step priced as an estimate (its usage read only in part) is no known cost of a trial: it counts as unpriced.
     for s in steps:
         if s.get("estimate"):
@@ -647,7 +652,7 @@ def work_cost(part):
     g = globals()  # dashboard_limit.py's tables, run in this namespace: globals() names them for a linter
     basis = {m: dict(zip(g["PRICE_KEYS"] + ("cacheWrite",), list(r[:3]) + [write_rate(r)]))
              for s in steps for m in (s.get("pricedBy") or {}) if m in g["PRICES"] for r in [rate_at(m, s.get("time"))]}
-    return {"usd": round(sum(got), 4) if got or not n else None, "state": "known" if not n else "partial" if got else "unknown",
+    return {"usd": (sum(got) if exact else round(sum(got), 4)) if got or not n else None, "state": "known" if not n else "partial" if got else "unknown",
             "unpriced": n, "basis": basis}
 
 

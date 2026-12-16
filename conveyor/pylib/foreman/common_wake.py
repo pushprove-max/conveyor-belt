@@ -323,8 +323,8 @@ def setasidekeep(path, repo, notes, seen):
 
 
 def restuck(last, rows, recs, seen, snaps, put, waited=False):
-    """(rows, 0): rows (the poll's, "<repo> TAB <key> TAB <kind> TAB <issues> TAB <text>") less each stuck or stopped
-    card, not reported yet, of a record read before last that recheck() of its snapshot of this poll (snaps, by repo:
+    """(rows, 0): rows (the poll's, "<repo> TAB <key> TAB <kind> TAB <issues> TAB <text>") less each stuck, stopped or
+    long-wait ("waiting") card, not reported yet, of a record read before last that recheck() of its snapshot of this poll (snaps, by repo:
     the one its rows came from, not the kept file, which `foreman status` can rewrite with the card at a newer step),
     made now, no longer lists stuck at the same step with the row's key (watch_jq.STUCKKEY): the reads of the records
     after it can take minutes, in which the card can land or move on, or be restarted for a stall (a new key, "ended and
@@ -348,9 +348,11 @@ def restuck(last, rows, recs, seen, snaps, put, waited=False):
             continue
         waited = True
         err = f"{common.FD}/conveyor-watch-{repo}.err"
-        rc, keep = jq(watch_jq.REF + watch_jq.ONE + watch_jq.STUCKKEY + watch_jq.STUCKROW
-                      + " .health.stuck | arrays | .[] | objects | select(.card | strings) | ([stuckrow] | first // null) as $r"
-                      r' | "\(stuckkey)\t\((.alive.pid? | numbers) // "")\t\($r // [] | .[1:] | join("\t"))"',
+        rc, keep = jq(watch_jq.REF + watch_jq.ONE + watch_jq.STUCKKEY + watch_jq.STUCKROW + watch_jq.LONGWAITROW
+                      + " ((.health.stuck | arrays | .[] | objects | select(.card | strings) | ([stuckrow] | first // null) as $r"
+                      r' | "\(stuckkey)\t\((.alive.pid? | numbers) // "")\t\($r // [] | .[1:] | join("\t"))"),'
+                      + " (.health.longWait | arrays | .[] | objects | longwaitrow"
+                      r' | "\(.[0])\t\t\(.[1:] | join("\t"))"))',
                       recheck(repo, main, snap, err), "-r")
         k = {"\t".join(r.split("\t")[:2]) for r in rows}
         said = [f"{repo}\t{x}" for x in setasiderows(heard(_read(err))) if f"{repo}\t{x.split(chr(9))[0]}" not in k]
@@ -372,8 +374,8 @@ def restuck(last, rows, recs, seen, snaps, put, waited=False):
 
 
 def _reads(repo, rows, s, snap):
-    """Whether restuck() asks health of the record repo (snap: its snapshot of this poll): a stuck or stopped row of
-    it is not reported yet (s: the reported keys), and the snapshot reads."""
+    """Whether restuck() asks health of the record repo (snap: its snapshot of this poll): a stuck, stopped or
+    long-wait row of it is not reported yet (s: the reported keys), and the snapshot reads."""
     return any(_unrep(r, repo, s) for r in rows) and has_object(snap)
 
 
@@ -406,9 +408,9 @@ def _refresh(r, fresh):
 
 
 def _unrep(r, repo, seen):
-    """A row of the record repo of a stuck or stopped card (not the stopped engine) not reported yet."""
+    """A row of the record repo of a stuck, stopped or long-wait card (not the stopped engine) not reported yet."""
     f = r.split("\t")
-    return (f[0] == repo and fld(f, 2) in ("stuck", "stopped") and not fld(f, 1).startswith("stopped:engine:")
+    return (f[0] == repo and fld(f, 2) in ("stuck", "stopped", "waiting") and not fld(f, 1).startswith("stopped:engine:")
             and f"{f[0]}/{fld(f, 1)}" not in seen)
 
 
