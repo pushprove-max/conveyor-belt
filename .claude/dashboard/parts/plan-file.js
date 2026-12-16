@@ -209,23 +209,6 @@
       if (!seen.has(s)) { seen.add(s); labels.push(s); }
     }
   }
-  // Non-blank trimmed lines outside top-level fenced code blocks: delegates to window.PLAN_MD.unfencedLines when
-  // parts/plan-md.js is loaded (all Board pages), and keeps a standalone fallback when plan-file.js is loaded on its own.
-  function unfencedLines(body) {
-    if (window.PLAN_MD?.unfencedLines) return window.PLAN_MD.unfencedLines(body);
-    const lines = body.replace(/\r\n?/g, '\n').split('\n'), out = [];
-    for (let i = 0; i < lines.length; i++) {
-      const m = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[i]);
-      if (m) {
-        const close = new RegExp(`^ {0,3}${m[1][0] === '`' ? '`' : '~'}{${m[1].length},}[ \\t]*$`);
-        while (++i < lines.length && !close.test(lines[i]));
-        continue;
-      }
-      const line = lines[i].trim();
-      if (line) out.push(line);
-    }
-    return out;
-  }
   // Extract a task's summary sentence and label pills from an issue body, skipping fenced blocks, headings and
   // metadata headers (`Labels:`, `Depends on:`, `Plan:`, etc.). Prefers `Benefit:`, then the first prose line under
   // `## Cause` or `## What to build`, then the first remaining prose line, then `Guards:`.
@@ -233,7 +216,7 @@
     if (typeof body !== 'string' || !body.trim()) return { summary: '', labels: [] };
     const labels = [], seen = new Set();
     let benefit = '', guards = '', section = '', first = '', inTarget = false;
-    for (const line of unfencedLines(body)) {
+    for (const line of window.PLAN_MD.unfencedLines(body)) {
       if (/^#{1,6}(?:[ \t]|$)/.test(line)) { inTarget = TASK_HEAD.test(line); continue; }
       const lm = /^Labels:[ \t]*(.*)$/i.exec(line);
       if (lm) { addLabels(lm[1], seen, labels); continue; }
@@ -278,10 +261,79 @@
       api.paint();
     }
   }
+  function renderEditPreview(h, body, text) {
+    const md = window.PLAN_MD.el(h, text);
+    if (!md.childNodes.length) md.append(h('p', 'board-from', 'Nothing to preview yet.'));
+    body.replaceChildren(md);
+  }
+  function editField(h, parent, label, item, key, id, state) {
+    const row = h('label', 'plan-name', label), input = h(key === 'title' ? 'input' : 'textarea', 'field');
+    input.id = `plan-edit-${id}`;
+    if (key !== 'title') input.rows = id === 'plan' ? 16 : 12;
+    input.value = item[key];
+    row.append(input);
+    if (key === 'title') {
+      input.addEventListener('input', () => { item[key] = input.value; });
+      parent.append(row);
+      return;
+    }
+    const wrap = h('div', `plan-edit-split${id === 'plan' ? ' plan-edit-split-plan' : ''}`);
+    const preview = h('div', 'plan-edit-preview'), previewBody = h('div', 'plan-edit-preview-body');
+    preview.id = id === 'plan' ? 'plan-edit-preview' : `plan-edit-preview-${id}`;
+    preview.hidden = true;
+    preview.append(h('span', 'plan-edit-preview-label', 'Preview'), previewBody);
+    wrap.append(row, preview);
+    parent.append(wrap);
+    state.previews.push({ wrap, preview, previewBody, getText: () => item[key] });
+    input.addEventListener('input', () => {
+      item[key] = input.value;
+      if (state.split) renderEditPreview(h, previewBody, input.value);
+    });
+  }
+  function editModeToggle(h, button, state) {
+    const modes = h('div', 'mode-seg');
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', 'Editor mode');
+    const writeBtn = button(h, 'Write', 'active', 'plan-edit-write', false, () => setSplit(false));
+    const splitBtn = button(h, 'Split Preview', '', 'plan-edit-split', false, () => setSplit(true));
+    writeBtn.setAttribute('aria-pressed', 'true');
+    splitBtn.setAttribute('aria-pressed', 'false');
+    function setSplit(next) {
+      state.split = next;
+      writeBtn.classList.toggle('active', !next);
+      splitBtn.classList.toggle('active', next);
+      writeBtn.setAttribute('aria-pressed', String(!next));
+      splitBtn.setAttribute('aria-pressed', String(next));
+      state.previews.forEach(({ wrap, preview, previewBody, getText }) => {
+        wrap.classList.toggle('is-split', next);
+        preview.hidden = !next;
+        if (next) renderEditPreview(h, previewBody, getText());
+      });
+    }
+    modes.append(writeBtn, splitBtn);
+    return modes;
+  }
+  function editActions(h, ctx, api, edit, box, error, close) {
+    const { dr, button } = api;
+    const saveBtn = button(h, 'Save draft', 'btn btn-primary', 'plan-save-draft', false, () => saveDraft(ctx, api, edit, box, error, close));
+    saveBtn.title = 'Save draft (Cmd+Enter or Ctrl+Enter)';
+    const hint = h('span', 'board-from plan-edit-hint');
+    hint.append(h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' to save');
+    const actions = h('div', 'plan-name-actions');
+    actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close), saveBtn, hint);
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        if (!dr.busy && !saveBtn.disabled) saveBtn.click();
+      }
+    });
+    return actions;
+  }
   async function editor(h, ctx, api, n) {
     const { dr, plan: p, button } = api;
-    const box = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+    const box = h('dialog', 'modal-card plan-confirm plan-edit-modal'), head = h('div', 'plan-start-foot');
     const heading = h('h2', 'grow', `Edit draft · rev ${p.planRev}`), error = h('div');
+    const tools = h('div', 'plan-edit-tools'), state = { split: false, previews: [] };
     heading.id = 'plan-edit-heading';
     box.setAttribute('aria-labelledby', heading.id);
     error.setAttribute('role', 'alert');
@@ -291,37 +343,29 @@
     }
     const loading = h('p', 'board-from plan-edit-loading', 'Loading saved draft…');
     loading.setAttribute('role', 'status');
-    head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
+    const closeBtn = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
+    tools.append(closeBtn);
+    head.append(heading, tools);
     box.append(head, loading, error);
     box.addEventListener('cancel', (e) => { e.preventDefault(); if (!dr.busy) close(); });
     document.body.append(box);
     if (box.showModal) box.showModal();
     else box.open = true;
-    function field(parent, label, item, key, id) {
-      const row = h('label', 'plan-name', label), input = h(key === 'title' ? 'input' : 'textarea', 'field');
-      input.id = `plan-edit-${id}`;
-      if (key !== 'title') input.rows = 6;
-      input.value = item[key];
-      input.addEventListener('input', () => { item[key] = input.value; });
-      row.append(input);
-      parent.append(row);
-    }
     try {
       const edit = await fetchSource(api, n);
       if (!box.isConnected) return;
       loading.remove();
       if (!canEdit(p, edit)) throw new Error('Reload the page to check this draft.');
-      field(box, 'Plan Markdown', edit, 'markdown', 'plan');
+      tools.insertBefore(editModeToggle(h, button, state), closeBtn);
+      editField(h, box, 'Plan Markdown', edit, 'markdown', 'plan', state);
       edit.issues.forEach((x, i) => {
         const group = h('div', 'plan-stage');
-        field(group, `${i + 1} · Issue title`, x, 'title', `title-${i}`);
-        field(group, 'Issue body', x, 'body', `body-${i}`);
+        editField(h, group, `${i + 1} · Issue title`, x, 'title', `title-${i}`, state);
+        editField(h, group, 'Issue body', x, 'body', `body-${i}`, state);
         box.append(group);
       });
-      const actions = h('div', 'plan-name-actions');
-      actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close),
-        button(h, 'Save draft', 'btn btn-primary', 'plan-save-draft', false, () => saveDraft(ctx, api, edit, box, error, close)));
-      box.append(h('div', 'plan-bar plan-name-info', 'Save the plan and issues together. Editing marks any prior review stale. Review remains optional. This does not run a model.'), actions, error);
+      box.append(h('div', 'plan-bar plan-name-info', 'Save the plan and issues together. Editing marks any prior review stale. Review remains optional. This does not run a model.'),
+        editActions(h, ctx, api, edit, box, error, close), error);
     } catch (e) {
       loading.remove();
       fill(ctx, error, e.message);

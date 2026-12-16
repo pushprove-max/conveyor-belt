@@ -507,6 +507,36 @@ test('reopening a hidden Board panel draws immediately even after a readAt-only 
   assert.match(el('board').textContent, /New queue card d1/, 'reopened board shows updated queue card immediately');
 });
 
+// Bug it catches: once board-loop drew at a server rev and was hidden under data-ct-off, folded() still passed that
+// stale ctx.rev() to bareOf(), hitting the old rev cache and skipping S.d and cardFoot updates on a newer rev.
+test('hidden board-loop folded() does not reuse its stale rev cache and drop a newer Board rev', async () => {
+  const w = v2({ feed: true, reducedMotion: true });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  const d0 = full();
+  es.emit('snapshot', { ...d0, revsRun: 'run-a', revs: Object.fromEntries(Object.keys(d0.panels).map((k) => [k, 1])) });
+  frame(w);
+
+  // Second rev while board-loop is visible caches S.bareFor under "run run-a:2" and sets board-loop's p.rev.
+  const d1 = full(w.clock + 1000);
+  d1.panels.board.data.queue[0].title = 'Queue at rev 2';
+  es.emit('panel', { id: 'board', rev: 2, part: clone(d1.panels.board), updatedAt: iso(w.clock + 1000) });
+  frame(w);
+
+  // Switch to Landed Today so every Board panel is hidden behind data-ct-off while board-loop still holds rev 2.
+  $(w, '#sub-landed').click();
+  const d2 = clone(d1);
+  d2.panels.board.data.queue[0].title = 'Queue at rev 3';
+  d2.panels.board.data.blocked[0].doneWhen = { items: 2, met: 1, failed: ['D2 failed'] };
+  es.emit('panel', { id: 'board', rev: 3, part: clone(d2.panels.board), updatedAt: iso(w.clock + 2000) });
+  frame(w);
+  await settle();
+  assert.match($(w, '#action-dock').textContent, /Done when: 1 of 2 met/, 'Action Dock cardFoot updates on rev 3 while Board panels are hidden');
+
+  $(w, '#nav-queue').click();
+  assert.match(w.document.getElementById('panel-board').textContent, /Queue at rev 3/, 'reopened Queue shows rev 3 instead of stale rev 2');
+});
+
 // Bug it catches: leaving Telemetry Performance for another view on the same overview tab deferred Health under
 // data-ct-off without calling away() or treating data-ct-off as hidden in shown(), so Performance's live reads kept
 // polling (and an in-flight read was not aborted) when Health was empty or in error.

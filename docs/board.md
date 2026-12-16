@@ -887,9 +887,9 @@ You can read the last list but cannot change plans until the next good read. Onl
 
 **All Plans** returns to the list. **Decisions** shows how many choices you made and how many there are.
 Click **Plan** to read the saved draft. Before filing starts, tell the planner what to change in **Modify plan**.
-Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. The Board shows progress and opens the revised draft
+Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
-while the Board reads the saved draft. Saving marks any prior review stale, and review remains optional.
+while the Board reads the saved draft. Switch between **Write** and **Split Preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
 When a plan is targeted, its short title appears beside the **Decisions** and **Plan** tabs.
 Before you open a plan, those tabs target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **All Plans** also clears the target.
@@ -978,12 +978,12 @@ The Board keeps each pick on the plan at once, as
 shows **Chosen** and the table highlights the saved column in bold. **Clear pick** removes the pick.
 On narrow screens the buttons wrap to the next line. Use **All Plans** above the sections to return to the list.
 If the plan changed after the Board read it, the host refuses the pick. The bar shows the reason.
-A changed pick needs a fresh draft and review.
+If a draft exists, changing a pick or typing a note marks the draft stale. If a review exists, it marks the review stale. A new plan with no draft or review shows no stale warning.
 
 To change an option, type up to 800 characters in the bottom dock. Click **Apply** and confirm to send the change to the planner.
 **+ 4 More** asks for four more visual options after you confirm, up to eight in all.
 Point to the button to see the mean cost of the plan's runs so far when a run has a price.
-Click **Next Decision →** to open the next question. On the last question, **View Plan →** opens the **Plan** tab.
+Click **Next Decision →** to open the next question. On the last question, **View Plan →** opens the **Plan** tab without starting a draft. When an idle plan has all picks saved, no draft and budget left, the button says **Draft Plan →**. Click it to open the **Plan** tab and confirm the first draft.
 
 Picks and unsent notes cost nothing. When all decisions have a pick, **Send choices** asks you to confirm
 a paid message with the choices and notes. If the Board cannot read the plans after a pick, wait for a
@@ -996,10 +996,10 @@ When the turn ends, the engine saves each block that it can read as a decision o
 long, not of the correct form, or over the limit of blocks in one turn or of decisions in one plan.
 If the Board cannot read a decision, it tells you how many it left out.
 
-Once your choices are saved, **View Plan →** starts the first draft if the plan is idle and below its spending cap.
-To draft by hand, open the **Plan** tab directly and click **Draft Plan & Issues** at the top.
+To start the first draft, click **Draft Plan →** on the last decision. You can also open the **Plan** tab and click **Draft Plan & Issues**.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
-For a manual draft, check the cost and confirm. The draft shows your attached screenshots, settled decisions and numbered tasks.
+Each of those draft and re-draft buttons asks you to confirm before it runs. The confirmation shows the Planner CLI, model, effort and plan spend against the cap. If you changed the **Planner** menus in the open plan, the draft uses that seat. If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and click **Apply** or **Send choices** in **Decisions** first to send it.
+The draft shows your attached screenshots, settled decisions and numbered tasks.
 Each task shows its title, any labels from `Labels:` as pills, and a summary.
 The summary uses `Benefit:`, then the first prose line under `## Cause` or `## What to build`, then any other prose line or `Guards:`.
 In Plan Markdown, `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code renders in upright monospace.

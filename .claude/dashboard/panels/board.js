@@ -846,12 +846,17 @@
   // A snapshot begun before the floor (the last answer's time) with no answer out (render).
   const turnedAway = (read) => S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor;
   // Updates S.d from part d without drawing DOM (shared by render() and folded() so cardFoot stays current while
-  // every Board panel is hidden under data-ct-off or collapsed).
-  function takePart(d, ctx, drawn) {
-    const view = ctx.project(d), read = readOf(view, ctx), key = `${bareOf(d, typeof ctx.rev === 'function' ? ctx.rev() : null)}\n${agedMark(view, read, ctx, d)}`;
+  // every Board panel is hidden under data-ct-off or collapsed). Forced whole redraws (ctx.whole, e.g. redrawParts()
+  // after a same-rev GET /part merge) bypass the rev-keyed bareOf cache and idleOn short-circuit; folded() runs from
+  // defer() where ctx.rev() and ctx.whole are stale from the panel's last visible draw, so it passes isFolded.
+  function takePart(d, ctx, drawn, isFolded) {
+    const view = ctx.project(d), read = readOf(view, ctx);
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) return { same: true, idle: drawn && S.idle === d };
+    const whole = !isFolded && ctx.whole;
+    const rev = isFolded || whole ? null : (typeof ctx.rev === 'function' ? ctx.rev() : null);
+    const key = `${bareOf(d, rev)}\n${agedMark(view, read, ctx, d)}`;
     S.raw = [d, read, view.repo]; S.ctx = ctx; S.read = read;
-    if (idleOn(view, key)) { S.idle = d; return { same: true, idle: drawn }; }
+    if (!whole && idleOn(view, key)) { S.idle = d; return { same: true, idle: drawn }; }
     S.idle = null; S.bare = key; S.shown.clear();
     if (S.d && view.repo !== S.d.repo) switchTo(view.repo);
     else if (!S.d) firstKept(view.repo);
@@ -872,14 +877,14 @@
     const drawn = !ctx.whole && S.shown.has(id) && S.at.has(id) && S.at.get(id).el === el && el.childElementCount > 0;  // it shows S.d already
     S.at.set(id, { el, ctx });
     listen(id, el, ctx);
-    const got = takePart(d, ctx, drawn);
+    const got = takePart(d, ctx, drawn, false);
     if (got.same) { if (!got.idle) draw(id, true); return; }
     draw(undefined, true);
     if (!got.turned) footChanged();
   };
   const folded = (id) => (d, ctx) => {
     S.shown.delete(id);
-    const got = takePart(d, ctx, false);
+    const got = takePart(d, ctx, false, true);
     if (!got.same && !got.turned) footChanged();
   };
   // What the parts of this file hold (parts/board-*.js; boot.js loads them before the panels): each is given what

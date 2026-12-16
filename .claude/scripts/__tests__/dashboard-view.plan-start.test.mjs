@@ -811,3 +811,57 @@ test('Start plan shows Starting plan… with a spinner and brief preview before 
   assert.match($(w, '.plan-head').textContent, /Plan fedcba987654/);
   assert.ok($(w, '.plan-decisions'), 'Decisions opens once reread() resolves');
 });
+
+// Issue 3598 (E2). Bug it catches: Revise plan posted POST /draft directly without warning when a decision had an
+// unsent customization note, silently dropping that note.
+test('Revise plan confirms with unsent-note warning and reseat when a decision has an unsent note', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', chosen: 'B', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+  ];
+  const p = { ...PLAN, planRev: 4, batchFresh: true, decisions, decisionNames: ['d1', 'd2'],
+    saved: { decision: true, filed: false, mockup: false, review: false },
+    batch: [{ at: 1, title: 'T1', body: 'B1', ui: false, mockupLines: null, mockupRanges: null,
+      batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }] };
+  const w = await page('?tab=plan', { sample: [p] });
+  w.draftReply = () => ({ rev: p.planRev, markdown: '# Saved\n', issues: [{ title: 'T1', body: 'B1' }], mockup: null });
+  w.logReply = { events: [{ run: 1, kind: 'end', state: 'done' }], cursor: 1 };
+  // Type unsent notes on both decisions, then switch to Plan and click Revise plan with a reseated effort.
+  const note1 = $(w, '#plan-dec-custom');
+  note1.value = 'Use WAL';
+  note1.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-dec-2').click();
+  const note2 = $(w, '#plan-dec-custom');
+  note2.value = 'Keep cards compact';
+  note2.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+  const effort = $(w, '#plan-planner-effort');
+  effort.value = 'medium';
+  effort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const input = () => $(w, '#plan-revise-input');
+  const message = 'Split @1 into two issues';
+  input().value = message;
+  input().dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-revise-send').click();
+  await settle();
+  assert.deepEqual(w.planPosts, [], 'Revise plan must not post directly while a decision has an unsent note');
+  const dialog = $(w, 'dialog.plan-confirm');
+  assert.ok(dialog, 'Revise plan opens confirmation dialog when a decision has an unsent note');
+  assert.match(dialog.textContent, /Revise plan/, 'confirmation uses Revise plan title');
+  assert.match(dialog.textContent, /Split @1 into two issues/, 'confirmation shows the revise instructions');
+  assert.match(dialog.textContent, /unsent notes on D-01, D-02/, 'confirmation warns before dropping unsent notes');
+  assert.match(dialog.textContent, /claude · claude-opus-5-5 · medium/, 'confirmation shows the reseated seat');
+  assert.match(dialog.textContent, /\$0\.12 spent of \$5\.00/, 'confirmation shows plan budget context');
+  // Canceling keeps the revise text and sends nothing; confirming posts the revise body with the reseated seat.
+  $(w, '#plan-cancel').click();
+  assert.equal(w.document.querySelector('dialog.plan-confirm'), null);
+  assert.deepEqual(w.planPosts, []);
+  assert.equal(input().value, message);
+  $(w, '#plan-revise-send').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${p.id}/draft`,
+    body: { repo: 'sample', rev: 4, message, seat: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } }]);
+  assert.equal(input().value, '', 'confirmed revise clears the revise field');
+});

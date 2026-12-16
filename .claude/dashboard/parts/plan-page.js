@@ -143,8 +143,8 @@
     return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
   }
   // The host checks both the revision and the exact run or round after the Board's last read.
-  const armOn = (act, p, label, body = {}) => armNewest(act, { ...body, rev: p.planRev }, label,
-    act === 'resume' ? { retryRun: CT().planDeadRun(p) } : {});
+  const armOn = (act, p, label, body = {}, more = {}) => armNewest(act, { ...body, rev: p.planRev }, label,
+    act === 'resume' ? { ...more, retryRun: CT().planDeadRun(p) } : more);
   function bar(h, ctx, dr) {
     return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, seatWords, inFlight });
   }
@@ -247,24 +247,40 @@
     if (a.reseat && dr.reseat[a.id] === a.reseat) delete dr.reseat[a.id];  // the plan keeps the seat now
     follow(repo, j.plan, j.run);
   }
+  function clearSentCustom(custom, sentCustom) {
+    if (!custom || !sentCustom) return;
+    for (const [did, val] of Object.entries(sentCustom)) {
+      if (Object.hasOwn(custom, did) && custom[did] === val) delete custom[did];
+    }
+  }
+  function clearTakenDraft(dr, a, status) {
+    const dec = dr.dec?.[a.id];
+    if (a.act === 'review' && dec) dec.stale = false;
+    if (status !== 202) return;
+    if (a.act === 'draft') {
+      if (a.body.message) delete dr.reviseText[a.id];
+      if (dec && !a.hadReview) dec.stale = false;
+    } else if (a.act === 'step') {
+      clearSentCustom(dec?.custom, a.sentCustom);
+    }
+  }
   // The plan the workspace opens after the server took act, from its answer j (null when not JSON). A start clears the
   // brief and record it sent (sent), and keeps them when they were changed since (CT_SHELL.planStartLeft).
   function openTaken(dr, a, j, sent, status) {
-    const { act } = a;
-    if (status === 202 && act === 'draft' && a.body.message) delete dr.reviseText[a.id];
+    clearTakenDraft(dr, a, status);
     const id = j && typeof j.plan === 'string' ? j.plan : null;
     // The workspace goes to the plan the start made, by the id the server returned: the list's newest can be another
     // plan, as two plans started in one second tie on created.
     // Until a list read holds it (dr.wait), the workspace shows a starting state instead of the list's newest, an
     // older plan. The page then opens Decisions.
-    if (act === 'start' && id) {
+    if (a.act === 'start' && id) {
       Object.assign(dr, CT().planStartLeft(dr, sent));
       dr.shots = []; dr.shotError = '';
       dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open;
       dr.waitBrief = typeof a.body?.message === 'string' ? a.body.message : '';
       dr.sections[id] = 2;
     }
-    else if (act === 'resume' && id) dr.open = id;
+    else if (a.act === 'resume' && id) dr.open = id;
   }
   function say(repo, role, text, id) {
     const dr = draftOf(repo);
@@ -276,7 +292,7 @@
     armOn('step', p, `Ask the planner for 4 more visual options of ${d.id}`,
       { message: `Give 4 more visual options for decision ${d.id}, up to 8 total. Keep the existing options and update the comparison rows.` });
   }
-  function turn(text, title) {
+  function turn(text, title, sentCustom) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo), why = turnCannot(p, dr);
     if (why) { say(repo, 'error', why); return paint(); }
     const s = dr.reseat[p.id], body = { rev: p.planRev, message: text };
@@ -288,19 +304,17 @@
       if (got.error) { say(repo, 'error', got.error); return paint(); }
       body.seat = got.seat;
     }
-    armNewest('step', body, `Send on ${seatWords(s || p)}?`, { choices: true, title, reseat: s });
+    armNewest('step', body, `Send on ${seatWords(s || p)}?`, { choices: true, title, reseat: s, sentCustom });
   }
   function revise(text) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy || !text.trim()) return;
-    const reseat = dr.reseat[p.id], body = { rev: p.planRev, message: text.trim() };
-    if (reseat) {
-      const got = CT().planSeatSent(reseat, roleOf(), 'Planner', 'send');
-      if (got.error) { say(repo, 'error', got.error); return paint(); }
-      body.seat = got.seat;
-    }
+    const D = window.PLAN_DEC;
+    if (D.unsentCustom(D.stateOf(dr, p.id), D.decisionsOf(p).list).length) return armDraft(p, text);
     dr.armed = null;
-    send(repo, { act: 'draft', id: p.id, body, reseat });
+    const reseat = dr.reseat[p.id], got = CT().planDraftBody(p, reseat, roleOf(), text);
+    if (got.error) { say(repo, 'error', got.error, p.id); return paint(); }
+    send(repo, { act: 'draft', id: p.id, body: got.body, reseat, hadReview: D.staleKind(p) === 'review' });
   }
   // Why a planner turn cannot be sent to plan p now (draft dr), else null.
   const turnCannot = (p, dr) => (!p ? 'Start or resume a plan first: a question goes to its planner.'
@@ -436,16 +450,17 @@
     ctx.post(`api/plans/${encodeURIComponent(p.id)}/pick`, Object.assign({ repo }, got.body))
       .then((res) => res.text().then((t) => {
         if (!res.ok) return fail(String(t || '').trim() || `the server answered ${res.status}`);
-        st.stale = true; dr.armed = null;
+        if (x.D.staleKind(p)) st.stale = true;
+        dr.armed = null;
       }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
       .finally(done);
   }
-  // The change typed to decision id's option: the review goes stale (the stage is drawn again to say so the first
-  // time; else only the bar, so the field keeps its caret).
+  // The change typed to decision id's option: marks an existing draft or review stale (the stage is drawn again to say
+  // so the first time; else only the bar, so the field keeps its caret).
   function customize(id, s) {
-    const x = decOf(id), was = x && x.st.stale;
-    if (!x || !x.d || !x.D.custom(x.st, x.d, s)) return;
-    if (!was) { x.dr.armed = null; x.dr.note = null; paint(); } else edited();
+    const x = decOf(id), was = x && x.D.staleNotice(x.p, x.st);
+    if (!x || !x.d || !x.D.custom(x.st, x.d, s, x.p)) return;
+    if (!was && x.D.staleNotice(x.p, x.st)) { x.dr.armed = null; x.dr.note = null; paint(); } else edited();
   }
   // Action act with body, armed with label on the planRev of the plan in view; more: other keys of the action.
   function armNewest(act, body, label, more = {}) {
@@ -465,11 +480,22 @@
     e.preventDefault();
     b.click();
   });
-  function armDraft(p) {
+  function armDraft(p, message) {
+    const { repo } = view, dr = draftOf(repo), reseat = dr.reseat[p.id];
+    const got = CT().planDraftBody(p, reseat, roleOf(), message);
+    if (got.error) { dr.armed = null; say(repo, 'error', got.error, p.id); return paint(); }
+    const D = window.PLAN_DEC;
+    const unsent = D.unsentCustom(D.stateOf(dr, p.id), D.decisionsOf(p).list);
     const newest = window.PLAN_FILE.versionsOf(p).list.at(-1);
     const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
     const warning = p.batch != null ? ' This replaces the existing draft.' : '';
-    armOn('draft', p, `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`);
+    const label = got.body.message
+      ? `Revise the draft of plan ${p.id}.${warning} No estimate. No review will start.`
+      : `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`;
+    armOn('draft', p, label, got.body, {
+      title: got.body.message ? 'Revise plan' : undefined,
+      reseat, unsent, hadReview: D.staleKind(p) === 'review',
+    });
   }
   // Read the recorded disposition before enabling the next decision.
   function decideFinding(body) {
@@ -613,10 +639,10 @@
     } else {
       readTalk(view.repo, plan);
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, busy, talk: dr.talk[plan.id]?.messages,
-        document: () => {
+        document: (draft) => {
           screen('work', plan.id, 'document');
-          if (plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
-            send(view.repo, { act: 'draft', id: plan.id, body: { rev: plan.planRev } });
+          if (draft && plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
+            armDraft(plan);
           }
         }, run: more, pick: decide, custom: customize, turn, paint, go: (id) => {
           window.PLAN_DEC.stateOf(dr, plan.id).active = id;

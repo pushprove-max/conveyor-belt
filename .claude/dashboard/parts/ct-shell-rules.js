@@ -506,6 +506,20 @@
     if (!got.error && src[2]) got.seat.issue = Number(rec.slice(1));
     return got.error ? got : { body: { ...got.seat, message } };
   }
+  // The body of POST api/plans/<id>/draft (without repo) from plan, optional dr.reseat[plan.id], planner role and
+  // optional revise message. Attaches a validated seat when reseated, or returns {error} when the seat or rev is invalid.
+  function planDraftBody(plan, reseat, role, message) {
+    const p = obj(plan);
+    if (!p || !Number.isInteger(p.planRev) || p.planRev < 0) return { error: 'The plan list gives no valid planRev to draft.' };
+    const body = { rev: p.planRev };
+    if (typeof message === 'string' && message.trim()) body.message = message.trim();
+    if (reseat) {
+      const got = planSeatSent(reseat, role, 'Planner', 'draft');
+      if (got.error) return got;
+      body.seat = got.seat;
+    }
+    return { body };
+  }
   // The brief and record of draft d once the server took the start that sent sent ({brief, record} as they were then):
   // both cleared for a fresh draft, or both kept when either was changed while the start was in flight (bug: text
   // added to the brief then was lost with no word).
@@ -601,6 +615,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
+    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
     planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, activeTestFile, historicalTestFile };
 })();
