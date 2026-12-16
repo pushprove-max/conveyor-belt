@@ -129,3 +129,29 @@ t_hostsharewait() {
   wait "$hold" 2>/dev/null || true
   [ -e "$T/$CASE/ran" ] || fail "with 9,000 MB free (enough once the other share ends), testTmpWaitSec 0 did not wait for the other share: exit $(cat "$T/$CASE/rc" 2>/dev/null), void=$(cat "$T/$CASE/void" 2>&1)"
 }
+
+# Bug it catches (#3592): .conveyor/test-file.sh fell through to *.sh for sourced helpers under
+# conveyor/tests/helpers/*.sh and executed them directly with bash, failing with exit 1; non-*.test.sh helpers there
+# must exit 0 with the helper notice, while conveyor/tests/helpers/*.test.sh and *.sh elsewhere must still run.
+t_packfilehelper() {
+  local out
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  mkdir -p "$R/conveyor/tests/helpers" "$R/t/helpers" \
+    && printf '#!/usr/bin/env bash\nexit 1\n' > "$R/conveyor/tests/helpers/repeats.sh" \
+    && printf '#!/usr/bin/env bash\ntouch %q\n' "$T/$CASE/ran_test" > "$R/conveyor/tests/helpers/real.test.sh" \
+    && printf '#!/usr/bin/env bash\ntouch %q\n' "$T/$CASE/ran_other" > "$R/t/helpers/other.sh" \
+    && git -C "$R" add -f conveyor/tests/helpers t/helpers || fail "helper fixtures could not be created"
+  fx_wt :
+  printf 'fail\tconveyor/tests/helpers/repeats.sh\n' > "$FXWT.rerun"
+  fx_in "tests \"$FXWT\" test.fileCommand alone"
+  [ "$RC" = 0 ] && grep -qF 'test-file: conveyor/tests/helpers/repeats.sh has no test case of its own (a helper of the test files beside it); nothing to run' "$FXWT.test" \
+    || fail "test-file.sh did not exempt conveyor/tests/helpers/repeats.sh (exit $RC): $(cat "$FXWT.test" "$T/$CASE/run.out" 2>&1)"
+  out=$(cd "$FXWT" && bash .conveyor/test-file.sh conveyor/tests/helpers/real.test.sh 2>&1) \
+    && [ -e "$T/$CASE/ran_test" ] && [[ $out != *'nothing to run'* ]] \
+    || fail "test-file.sh exempted conveyor/tests/helpers/real.test.sh instead of running it: $out"
+  out=$(cd "$FXWT" && bash .conveyor/test-file.sh t/helpers/other.sh 2>&1) \
+    && [ -e "$T/$CASE/ran_other" ] && [[ $out != *'nothing to run'* ]] \
+    || fail "test-file.sh exempted t/helpers/other.sh outside conveyor/tests/helpers/: $out"
+}

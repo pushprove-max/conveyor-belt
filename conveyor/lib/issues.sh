@@ -429,20 +429,16 @@ testpaths() { # [-v] [-z]
 haspatterns() { names > /dev/null 2>&1 && [ -n "${TESTOWN:-}" ]; }
 # 0 when <path>, one line, is a test file the pack's own tests.patterns match (haspatterns()).
 patterntest() { haspatterns && [ "$(printf '%s\n' "$1" | testpaths 2> /dev/null)" = "$1" ]; } # <path>
-# The one list of the project's test files for every place that looks for one by its path: the tracked files of
-# <checkout> (main's, $MAIN, by default; with <commit>, those of that commit) named *.test.*, and those the pack's own
-# tests.patterns match (testpaths()) when it sets them (haspatterns(); #1048: a project's test-*.mjs files were not
-# found). With none set, not the schema's default patterns, whose tests/ and test/ take in fixtures and helpers: the
-# *.test.* files and Python test_*.py modules outside fixture/helper folders and runner files (matching
-# pylib/snapshot/testfiles.py testtracked()). Each path once, sorted, one a line; with -z, each ended by a NUL. Fails
-# when <checkout> is no git checkout or <commit> is not in it, with Git's error on stderr (the Done-when block reason
-# shows it, dwchecked()).
-testtracked() { # [-z] [<checkout> [<commit>]]
-  local nul='' d ls=(ls-files -z) fs=() f l='' out=() r
-  [ "${1:-}" != -z ] || { nul=1; shift; }
-  d=${1:-$MAIN}
-  [ -z "${2:-}" ] || ls=(ls-tree -r -z --name-only "$2")
-  mapfile -d '' -t fs < <(git -C "$d" -c core.quotePath=false "${ls[@]}"); wait $! || return 1
+# Runnable test files among the paths on stdin (one a line; with -z, each ended by a NUL), or after `--` as arguments:
+# when the pack sets tests.patterns (haspatterns()), paths containing .test. and those testpaths() matches (sorted and
+# deduplicated); else *.test.* files and Python test_*.py modules outside fixture/helper folders and runner files
+# (SUITERUNNERS), matching pylib/snapshot/testfiles.py testtracked() (preserving sorted git input order, skipping
+# adjacent duplicates). Prints each kept path one a line (with -z, NUL-ended).
+testrunnable() { # [-z] [-- <path>...]
+  local nul='' z=() fs=() f l='' out=() r
+  [ "${1:-}" != -z ] || { nul=1; z=(-d ''); shift; }
+  if [ "${1:-}" = -- ]; then shift; fs=("$@")
+  else mapfile "${z[@]}" -t fs; fi
   [ ${#fs[@]} != 0 ] || return 0
   if haspatterns; then
     # *.test.* as git's glob takes it (its * also matches a /): a path with .test. in it.
@@ -456,13 +452,30 @@ testtracked() { # [-z] [<checkout> [<commit>]]
   # lists the paths sorted as `LC_ALL=C sort` sorts them, a path of the index once a stage, so each path is kept once
   # and in that order.
   for f in "${fs[@]}"; do
-    [ "$f" != "$l" ] || continue
+    [ -n "$f" ] && [ "$f" != "$l" ] || continue
     if [[ $f == *.test.* ]] || { [[ $f == *.py && $f =~ (^|/)test_[A-Za-z0-9_]+\.py$ ]] && [ -z "${rn[$f]:-}" ] \
         && ! [[ ${f,,} =~ (^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?|stubs?)/ ]]; }; then
       out+=("$f"); l=$f
     fi
   done
   [ ${#out[@]} = 0 ] || if [ -n "$nul" ]; then printf '%s\0' "${out[@]}"; else printf '%s\n' "${out[@]}"; fi
+}
+# The one list of the project's test files for every place that looks for one by its path: the tracked files of
+# <checkout> (main's, $MAIN, by default; with <commit>, those of that commit) named *.test.*, and those the pack's own
+# tests.patterns match (testpaths()) when it sets them (haspatterns(); #1048: a project's test-*.mjs files were not
+# found). With none set, not the schema's default patterns, whose tests/ and test/ take in fixtures and helpers: the
+# *.test.* files and Python test_*.py modules outside fixture/helper folders and runner files (testrunnable(), matching
+# pylib/snapshot/testfiles.py testtracked()). Each path once, sorted, one a line; with -z, each ended by a NUL. Fails
+# when <checkout> is no git checkout or <commit> is not in it, with Git's error on stderr (the Done-when block reason
+# shows it, dwchecked()).
+testtracked() { # [-z] [<checkout> [<commit>]]
+  local z=() d ls=(ls-files -z) fs=()
+  [ "${1:-}" != -z ] || { z=(-z); shift; }
+  d=${1:-$MAIN}
+  [ -z "${2:-}" ] || ls=(ls-tree -r -z --name-only "$2")
+  mapfile -d '' -t fs < <(git -C "$d" -c core.quotePath=false "${ls[@]}"); wait $! || return 1
+  [ ${#fs[@]} != 0 ] || return 0
+  testrunnable "${z[@]}" -- "${fs[@]}"
 }
 # The JavaScript files <file>... load, each ended by a NUL: each <file>, with the local modules it imports (also by a
 # dynamic import(), as `await import('./x.mjs')`) or requires by a relative path (./ or ../; with no extension, the

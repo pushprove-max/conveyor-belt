@@ -250,8 +250,8 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
   # A merge into the file (the change removes test files) is timed, not read from records (#1573): without the change the
   # file, each other test file the change changes and each it removes run alone (mrg, mergecpu()); with it, those it keeps.
   if [ "$v" = merge ] && [ $# = 4 ]; then
-    mapfile -t gone < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=D HEAD 2>/dev/null | testpaths | grep -vxF -- "$f")
-    mapfile -t mi < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=M HEAD 2>/dev/null | testpaths | grep -vxF -- "$f")
+    mapfile -t gone < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=D HEAD 2>/dev/null | testrunnable | grep -vxF -- "$f")
+    mapfile -t mi < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=M HEAD 2>/dev/null | testrunnable | grep -vxF -- "$f")
     [ ${#gone[@]} = 0 ] || { mrg=("$f" "${mi[@]}" "${gone[@]}"); ml=$(printf '%s, ' "${mrg[@]}"); ml=${ml%, }; before=''; bw="what $ml took run alone on main's code without the change, summed"; }
   fi
   if ! packget test.splitAllowance sa; then why="the pack could not be read for the split allowance of $f"
@@ -349,10 +349,10 @@ optproof() { # <card> <worktree> <issue json> <test file>
   local mwt=$CARDS/mainrun/$1.speed f=$4 sha='' out='' rc='' before bw cs='' add=() into=() gone=() v why='' fix mb='' ma='' lim='' t
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   cardchange "$2" HEAD ||{ rm -f "$2.unfixed"; return 0; }
-  mapfile -t add < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=A HEAD 2>/dev/null | testpaths \
+  mapfile -t add < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=A HEAD 2>/dev/null | testrunnable \
     | while IFS= read -r x; do [[ $x != "$f" ]] && printf '%s\n' "$x"; done)
-  mapfile -t into < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=M HEAD 2>/dev/null | testpaths)
-  mapfile -t gone < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=D HEAD 2>/dev/null | testpaths)
+  mapfile -t into < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=M HEAD 2>/dev/null | testrunnable)
+  mapfile -t gone < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=D HEAD 2>/dev/null | testrunnable)
   # The change does what the issue's verdict asks (optverdict()): a split changes or removes the file and adds test
   # files; a delete removes the file and adds or changes no other test file; a merge removes the file and changes
   # another test file, or changes the file and removes another, and adds none; speed up, keep, stabilise and indirect
