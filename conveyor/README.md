@@ -587,7 +587,7 @@ card with its entries as its scope, and marks each entry with its card. The Boar
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
 list, packing entries into docs sweep cards of at most `rules.batchsize` (10 at first) entries each, also while the control record's rule `rules.docsweeps` is off. That rule (`control rules docsweeps=on|off`,
 off at first and in a record with no such key) decides if the loop files docs sweep cards for each area with open
-entries and no open sweep card, at most one sweep for each area in 24 hours. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card.
+entries and no open sweep card, at most one sweep for each area in 24 hours. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not ended (landed, closed or finished a whole-feature review) waits for a later batch card.
 After `retry`, the issue's review entries wait until its next card lands or closes.
 Before Conveyor picks the issue again, the entries wait while the issue is open on GitHub or Conveyor cannot
 read the list of open issues. If the issue is closed on GitHub and has no open card, the entries are ready for a batch.

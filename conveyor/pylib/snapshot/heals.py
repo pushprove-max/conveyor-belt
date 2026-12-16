@@ -10,6 +10,7 @@ HEALOFJQ, lib/heals.sh). None when the shell's jq stops on a value it cannot rea
 import os
 import re
 
+from ..rowsview import wholeend
 from . import procs
 from .acts import values
 from .facts import PackError, lastline, readjson, readtext
@@ -225,9 +226,9 @@ def _harms(x):
 
 def cardsended(ls):
     """healscardsended (HEALSENDEDJQ, lib/healsharmbatch.sh): of the lines of one issue's cards, whether it has a card and each
-    of its cards a landed or closed line."""
+    of its cards a landed, closed or completed whole-feature review line."""
     gs = group_by(ls, lambda x: x.get("card"))
-    return len(gs) > 0 and all(any(jin(x.get("step"), ("landed", "closed")) for x in grp) for grp in gs)
+    return len(gs) > 0 and all(any(jin(x.get("step"), ("landed", "closed")) or wholeend(x) for x in grp) for grp in gs)
 
 
 def _rows(r, *ks):

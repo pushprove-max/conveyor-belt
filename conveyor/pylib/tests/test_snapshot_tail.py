@@ -460,6 +460,17 @@ class Heals(unittest.TestCase):
         self.assertEqual(got, {"100301": "landed", "100302": "closed", "100303": "in flight", "100304": "queued", "100305": "blocked",
                                "100306": "no record", "t-3": "in flight", "t-4": "queued", "t-5": "blocked", "t-6": "no record"})
 
+    def test_harm_ended_whole_review(self):
+        """Bug caught (#3541): cardsended() (the Python sibling of HEALSENDEDJQ) checked only landed/closed, so a
+        completed whole-<issue> review card (kept, none or failed) read as not ended while an unfiled one stayed open."""
+        with tempfile.TemporaryDirectory() as st:
+            line = lambda c, n, s, **k: json.dumps({"card": c, "issue": n, "step": s, **k})
+            recs = [line("whole-11", 11, "whole", result="kept"), line("whole-12", 12, "whole", result="none"),
+                    line("whole-13", 13, "whole", result="failed"), line("whole-14", 14, "whole", result="unfiled")]
+            es = [{"dropped": {"time": "a", "why": "harm", "filed": i}} for i in (11, 12, 13, 14)]
+            got = heals.healsended(F(st), es, recs, "")
+        self.assertEqual(got, {"11": "closed", "12": "closed", "13": "closed", "14": "no record"})
+
     def test_map_read(self):
         """Bug caught: the test map a batch reads is taken otherwise than mapread(): lines of areas give each source
         its area's tests (a test named alone is the one tracked test of that name), a source of an area with tests

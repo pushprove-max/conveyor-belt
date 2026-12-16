@@ -32,9 +32,59 @@ healslocks() {
     flock -u 9
   done
 }
+# The cards, issues and retried issues that have not ended (no landed, closed, or completed whole-feature review line:
+# in flight or blocked), as {cards, issues, retries}, using scratch folder <hd> (which also receives <hd>/tac for
+# healsbatch()'s pass). An entry of such a card waits, as does one a review wrote (from: review) on an issue with such
+# a card (a retry's new card): the code its finding names is only in that card's change, so a batch card built on main
+# now finds nothing to fix. It goes to the next batch card of its area once that card ends. A card with no GitHub issue
+# given back by `retry` is known by its new card too (TACARDS was): the entry waits while the card of its own id or its
+# new card is busy. An issue given back by `retry` has no line in the card records until its next card is picked (its
+# lines are in the retried file). It waits while the issue is open or GitHub cannot be read. A retried card with no
+# GitHub issue (a main-red fix card or a Tests page card) is busy while the card of its record (TACARDS, MAINRED) has
+# not ended in the live records or the ended list (endedrecs()). That card is the given-back one until the pick, and its
+# next card from the pick on: a Tests page entry names the given-back card in its was, a main-red one by its commit,
+# which the given-back card's picked line (in the retried file) names. The retried file, the card records and the ended
+# list grow, so each goes to jq as a file, not an argument (Linux refuses one over 128 KiB). A record file that is not
+# there holds no card. The card records and the retried file are read in one ask of the database first, then endedrecs()
+# (archive/ended.jsonl) into <hd>/ended: archiverun() appends to ENDED before it rewrites cards.jsonl, so a concurrent
+# archive leaves a finished card in one of them at least. `retry` (moveout(), lib/issues.sh) writes a card's lines to
+# the retried file before it takes them out of the card records, so a retry around the ask leaves the card in one of
+# them at least. testpick() sets the new card in TACARDS before its picked line is written, so an entry whose card was
+# given back waits while either the given-back card or its new one is busy.
+healsbusy() { # <scratch folder>
+  local hd=$1 rt busy
+  stdb ask -o "$hd/cards" lines cards -- -o "$hd/retried" lines retried \
+    && ( set -o pipefail; endedrecs | jq -cn "$HEALSENDSTEPJQ"'[inputs | objects | select((.card | type) == "string" and healsendstep) | .card] | unique' ) > "$hd/ended" \
+    && rt=$(jq -c 'objects | {card, issue, red: (.mainRed | if type == "string" then . else null end)}' "$hd/retried" | sort -u) \
+    && { jq -c '.cards // []' "$TACARDS" 2>/dev/null || echo '[]'; } > "$hd/tac" \
+    || { echo "conveyor: the card records could not be read; nothing filed" >&2; return 1; }
+  busy=$(jq -cs --slurpfile r <(printf '%s\n' "$rt") --slurpfile ta "$hd/tac" \
+    --slurpfile re <(jq -c '.reds // []' "$MAINRED" 2>/dev/null || echo '[]') \
+    --slurpfile en "$hd/ended" \
+    "$HEALSENDSTEPJQ"'def idx: map({key: ., value: true}) | from_entries; def done: any(healsendstep);
+    ($en[0] | idx) as $aec | def cdone: done or ((.[0].card | type) == "string" and $aec[.[0].card] != null);
+    map(objects) | group_by(.card) as $g | ($g | map(select(cdone) | .[0])) as $end | ($g | map(select(cdone | not) | .[0])) as $open
+    | (($end | map(.card) | idx) + $aec) as $ec | ($g | map(.[0].card) | idx) as $have | ($r | map(.card | strings) | idx) as $rs
+    | ($r | map(.issue | select(. != null and . != 0)) | unique) as $ri
+    | ([($ta[0][], $re[0][]) | select((.card | type) == "string" and $ec[.card] == null) | .card, (.was // [])[]]
+      + [$re[0][] | select((.card | type) == "string" and $ec[.card] == null) | .sha | strings | . as $s | $r[] | select(.red == $s) | .card]
+      | map(select($rs[.] != null and $have[.] == null)) | unique) as $rc
+    | {cards: (($open | map(.card)) + $rc + [$ta[0][] | select(.card == null or ((.card | type) == "string" and $ec[.card] == null and ($have[.card] != null or $rs[.card] != null))) | .id | strings] | unique), issues: ($open | map(.issue | select(. != 0))),
+       retries: ($ri - ($g | map(.[0].issue)))}' "$hd/cards") \
+    || { echo "conveyor: the card records could not be read; nothing filed" >&2; return 1; }
+  if jq -e '.retries != []' <<<"$busy" >/dev/null; then
+    if openissues number > "$hd/issues" && jq -se 'length == 1 and (.[0] | type == "array" and all(.[]; .number | type == "number"))' "$hd/issues" >/dev/null; then
+      busy=$(jq -c --slurpfile gh "$hd/issues" 'INDEX($gh[0][]; .number) as $open
+        | .retries |= map(select($open[tostring] != null))' <<<"$busy") || return 1
+    else
+      echo "conveyor: cannot read open issues. Entries for retried issues will wait." >&2
+    fi
+  fi
+  printf '%s\n' "$busy"
+}
 # `conveyor.sh heals batch <area | ->` (the Board's Self-heals panel, "File a batch card"): one audit card for the
 # entries of the self-heals list in <area> (an area label; - for the entries with none) that no batch card holds yet
-# and whose card has ended (below), with them as its scope; more than healsbatchmax() of them go to several cards of at
+# and whose card has ended (healsbusy()), with them as its scope; more than healsbatchmax() of them go to several cards of at
 # most that many each, grouped by file, line and test file (healsgroups()), each filed as below with its own entries, its title
 # "<kind>: <area> (<i> of <n>, <k> findings)" (or --title's text and " (<i> of <n>)"), a line each, then a line of
 # them all. With docs (`conveyor.sh heals docs <area | ->`, the
@@ -92,53 +142,11 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
         || { echo "conveyor: the $what could not be read; nothing filed" >&2; exit 1; }
       [ -z "$miss" ] || { echo "conveyor: the $what has no open entry $miss; nothing filed" >&2; exit 2; }
     fi
-    # The cards that have not ended (no landed or closed line: in flight or blocked) and their issues. An entry of such a
-    # card waits, as does one a review wrote (from: review) on an issue with such a card (a retry's new card): the code
-    # its finding names is only in that card's change, so a batch card built on main now finds nothing to fix. It goes
-    # to the next batch card of its area once that card ends. A card with no GitHub issue given back by `retry` is
-    # known by its new card too (TACARDS was): the entry waits while the card of its own id or its new card is busy.
-    # An issue given back by `retry` has no line in the card records until its next card is picked (its lines are in the
-    # retried file). It waits while the issue is open or GitHub cannot be read. A retried card with no GitHub issue
-    # (a main-red fix card or a Tests page card) is busy while the card of its record (TACARDS, MAINRED) has
-    # not landed or closed. That card is the given-back one until the pick, and its next card from the pick on: a
-    # Tests page entry names the given-back card in its was, a main-red one by its commit, which the given-back card's
-    # picked line (in the retried file) names. The retried file is long and the records grow, so each goes to jq as a
-    # file, not an argument (Linux refuses one over 128 KiB). A record file that is not there holds no card.
-    # The card records and the retried file are read in one ask of the database (one reading for both, the card records
-    # brought up to date first), each to a file of a folder removed at the end (as bash strings, their tens of MB took
-    # seconds to copy), and the Tests page's cards once. `retry` (moveout(), lib/issues.sh) writes a card's lines to the
-    # retried file before it takes them out of the card records, so a retry around the ask leaves the card in one of
-    # them at least.
-    # testpick() sets the new card in TACARDS before its picked line is written, so an entry whose card was given back
-    # waits while either the given-back card or its new one is busy (below).
-    stdb ask -o "$hd/cards" lines cards -- -o "$hd/retried" lines retried \
-      && rt=$(jq -c 'objects | {card, issue, red: (.mainRed | if type == "string" then . else null end)}' "$hd/retried" | sort -u) \
-      && tac=$(jq -c '.cards // []' "$TACARDS" 2>/dev/null || echo '[]') \
-      || { echo "conveyor: the card records could not be read; nothing filed" >&2; exit 1; }
-    busy=$(jq -cs --slurpfile r <(printf '%s\n' "$rt") --slurpfile ta <(printf '%s\n' "$tac") \
-      --slurpfile re <(jq -c '.reds // []' "$MAINRED" 2>/dev/null || echo '[]') \
-      'def idx: map({key: ., value: true}) | from_entries; def done: any(.step | IN("landed", "closed"));
-      map(objects) | group_by(.card) as $g | ($g | map(select(done) | .[0])) as $end | ($g | map(select(done | not) | .[0])) as $open
-      | ($end | map(.card) | idx) as $ec | ($g | map(.[0].card) | idx) as $have | ($r | map(.card | strings) | idx) as $rs
-      | ($r | map(.issue | select(. != null and . != 0)) | unique) as $ri
-      | ([($ta[0][], $re[0][]) | select((.card | type) == "string" and $ec[.card] == null) | .card, (.was // [])[]]
-        + [$re[0][] | select((.card | type) == "string" and $ec[.card] == null) | .sha | strings | . as $s | $r[] | select(.red == $s) | .card]
-        | map(select($rs[.] != null and $have[.] == null)) | unique) as $rc
-      | {cards: (($open | map(.card)) + $rc + [$ta[0][] | select(.card == null or ((.card | type) == "string" and (($have[.card] != null and $ec[.card] == null) or ($rs[.card] != null and $have[.card] == null)))) | .id | strings] | unique), issues: ($open | map(.issue | select(. != 0))),
-         retries: ($ri - ($g | map(.[0].issue)))}' "$hd/cards") \
-      || { echo "conveyor: the card records could not be read; nothing filed" >&2; exit 1; }
-    if jq -e '.retries != []' <<<"$busy" >/dev/null; then
-      if openissues number > "$hd/issues" && jq -se 'length == 1 and (.[0] | type == "array" and all(.[]; .number | type == "number"))' "$hd/issues" >/dev/null; then
-        busy=$(jq -c --slurpfile gh "$hd/issues" 'INDEX($gh[0][]; .number) as $open
-          | .retries |= map(select($open[tostring] != null))' <<<"$busy") || exit 1
-      else
-        echo "conveyor: cannot read open issues. Entries for retried issues will wait." >&2
-      fi
-    fi
+    busy=$(healsbusy "$hd") || exit 1
     # One pass over the list: the named ids, the busy cards and issues and each card the Tests page gave a new card for
     # (the first that names it in its was) are looked up by key (tojson, so 5 and "5" stay apart), not scanned again
     # for each entry.
-    es=$(jq -cs --arg a "$a" --argjson ids "$ids" --slurpfile b <(printf '%s\n' "$busy") --slurpfile tc <(printf '%s\n' "$tac") \
+    es=$(jq -cs --arg a "$a" --argjson ids "$ids" --slurpfile b <(printf '%s\n' "$busy") --slurpfile tc "$hd/tac" \
       'def idx: map({key: tojson, value: true}) | from_entries; ($ids | idx) as $want | ($b[0].cards | idx) as $bc | ($b[0] | .issues + .retries | idx) as $bi
       | (reduce $tc[0][] as $t ({}; reduce (($t.was // []) | arrays | .[] | tojson) as $w (.; if has($w) then . else .[$w] = $t.card end))) as $new
       | map(objects | select((if $ids == [] then (.area // "") == $a else $want[.id | tojson] != null end) and .batched == null))
@@ -147,10 +155,10 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     harmargs ha; w=$(jq 'map(select(.wait)) | length' <<<"$es") && es=$(jq -c "${ha[@]}" "$HEALSHARMJQ"'map(select(.wait | not) | del(.wait) | if cleanparked then .effect = "cleanup" else . end)' <<<"$es") || exit 1
     k=$(jq length <<<"$es")
     [ "$k" -gt 0 ] || [ -z "$count" ] || { echo 0; exit 0; }
-    [ "$k" -gt 0 ] || { echo "conveyor: the $what holds no open entry in ${a:-no area}$([ "$w" = 0 ] || echo " whose card has ended ($w wait for theirs to land or close)"); nothing filed" >&2; exit 2; }
+    [ "$k" -gt 0 ] || { echo "conveyor: the $what holds no open entry in ${a:-no area}$([ "$w" = 0 ] || echo " whose card has ended ($w wait for theirs to end)"); nothing filed" >&2; exit 2; }
     # Both lists go to cards of at most healsbatchmax() entries: self-heals via healsparts() (cleanup apart), docs via healsgroups().
     cards=$("$pack" "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }
-    m=$k n=$(jq length <<<"$cards") said="$([ "$w" = 0 ] || echo "; $w wait for their card to land or close and stay on the list")"
+    m=$k n=$(jq length <<<"$cards") said="$([ "$w" = 0 ] || echo "; $w wait for their card to end and stay on the list")"
     [ -z "$count" ] || { echo "$n"; exit 0; }
     for ((i = 1; i <= n; i++)); do
       es=$(jq -c --argjson i "$i" '.[$i - 1]' <<<"$cards") || exit 1
@@ -454,7 +462,7 @@ healsholdnow() { # <n>...
 # The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSSWEPT=-1000000
 HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep per area in this time
-declare -gA HEALSENDED=() # the docs sweep and harm batch cards with no GitHub issue (TACARDS ids) seen ended in the card records (landed or closed), not asked again
+declare -gA HEALSENDED=() # the docs sweep and harm batch cards with no GitHub issue (TACARDS ids) seen ended in the card records (healsendstep), not asked again
 healssweep() {
   [ -s "$DOCSDRIFT" ] && { [ $((SECONDS - HEALSSWEPT)) -ge 60 ] || { [ -z "${serve-x}" ] && runends; }; } || return 0
   [ "$(ctl 2>/dev/null | jq -r '.rules.docsweeps' 2>/dev/null)" = true ] || return 0 # the rule is off, or the record cannot be read: no card
@@ -493,9 +501,9 @@ healssweptnow() {
 # 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area, or an entry a docs sweep
 # of the area holds (swept.area: one the Board's sweep added from another area; or sweptwas.<area>, whose batched list
 # names the card, or whose pre-upgrade legacy stamp matches a card claimed by no other area), is held by (batched) is an
-# issue GitHub does not say is closed and with a card in the card records or the ended list that has no landed or closed
-# line (or with no card there), or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or
-# whose card has no landed or closed line (cardall(), lib/records.sh). An answer that cannot be read counts as open, so
+# issue GitHub does not say is closed and with a card in the card records or the ended list that has no landed, closed or
+# completed whole-feature review line (HEALSENDEDJQ, lib/healsharmbatch.sh; or with no card there), or a card with no
+# GitHub issue (TACARDS, lib/testaction.sh) not yet picked or whose card has no such line (cardall(), lib/records.sh). An answer that cannot be read counts as open, so
 # no second card is filed on no answer. A card shut before it lands gives its entries back (healsfree(),
 # lib/followups.sh), so it holds none. With <list> the self-heals list (healsharmbatch()), the same for a card that
 # holds an entry of <area> that a harm batch card takes (a harm batch card: harmentry, lib/healsharmbatch.sh); with
@@ -505,7 +513,7 @@ healssweepopen() { # <area> [<list> [self]]
   while IFS= read -r b; do
     [ -n "$b" ] && [ -z "${HEALSENDED[$b]:-}" ] || continue
     if [[ $b =~ ^[0-9]+$ ]]; then
-      # An issue whose every card has landed or closed in the card records or the ended list (endedrecs()) has ended,
+      # An issue whose every card has ended (HEALSENDEDJQ: landed, closed or completed whole-feature review) in the card records or the ended list (endedrecs()) has ended,
       # though GitHub has it open: with Push on landing off until a push, or reopened after the archive run moved it.
       if ! { endedrecs && stdb ask issue cards "$b"; } 2>/dev/null | jq -es --argjson n "$b" "$HEALSENDEDJQ"'map(objects | select(.issue == $n))
         | healscardsended' >/dev/null 2>&1; then
@@ -516,7 +524,7 @@ healssweepopen() { # <area> [<list> [self]]
     elif [ -e "$TACARDS" ]; then
       c=$(jq -r --arg b "$b" 'first(.cards[]? | select(.id == $b)) | .card // "queued"' "$TACARDS" 2>/dev/null) || return 0
       [ "$c" != queued ] || return 0
-      [ -z "$c" ] || { cardall "$c" | jq -e 'select(.step | IN("landed", "closed"))' >/dev/null 2>&1; } || return 0
+      [ -z "$c" ] || { cardall "$c" | jq -e "$HEALSENDSTEPJQ"'select(healsendstep)' >/dev/null 2>&1; } || return 0
     fi
     # An issue is read again each time: it can get a new card after all its cards ended (reopened, or a `land-branch`
     # card named for it). Bug: kept as ended, that open card did not hold the area, and a second card was filed.
@@ -562,12 +570,12 @@ HEALSPART='def ispart: test("^- \\*\\*[A-Za-z]+[0-9]+ \\[P[0-3]\\]");
 # (a body line `- **<id> [P<n>] ...`, with the indented lines under it), but one an earlier sort moved to the list
 # (the sort never edits a body, so it stays there). An issue the owner ordered that is no finding has neither shape and is not sorted; nor is a held issue
 # (healsheld(): it stays held, whatever its kind), one with the pack's built label, or one with a card that has not
-# landed or closed. A card or issue whose body has a "Kind:" line was filed by followups() under this rule, with
+# landed, closed, or completed a whole-feature review. A card or issue whose body has a "Kind:" line was filed by followups() under this rule, with
 # the judge's kind: it is sorted already, and never sent to the judge again. Fails when the holds cannot be read.
 healsitems() { # <the open issues json>
   local h busy
   h=$(healsheld "$1") || return 1
-  busy=$(stdb ask lines cards 2>/dev/null | jq -cs 'group_by(.card) | map(select(any(.step | IN("landed", "closed")) | not) | .[0].issue)' 2>/dev/null) || busy='[]'
+  busy=$(stdb ask lines cards 2>/dev/null | jq -cs "$HEALSENDSTEPJQ"'group_by(.card) | map(select(any(healsendstep) | not) | .[0].issue)' 2>/dev/null) || busy='[]'
   { jq -c --arg fu "$FOLLOWUP" --arg p "$AREA" '.cards[]? | select(.card == null and ((.labels // []) | index($fu) != null))
       | select(.body // "" | test("(?:^|\n)Kind: ") | not)
       | {kind: "card", id, issue: (.parent // 0), area: ((.labels // []) | map(select(startswith($p))) | .[0] // null),

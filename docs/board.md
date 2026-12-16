@@ -3988,11 +3988,11 @@ path from the repository root. Each of these entries goes in the card and leaves
 the finding lines, not the entries.
 
 **File N batch cards and queue** (**File N docs sweep cards and queue** for a docs sweep) shows the number of cards that the filing makes by these rules, for the entries you
-keep. An entry whose card has not landed or closed is not in that number. The sheet asks the build machine for this
+keep. An entry whose card has not ended (landed, closed or finished a whole-feature review) is not in that number. The sheet asks the build machine for this
 number one time for each set of entries you keep. A new read of the list asks again only when it changes that set, and
 the sheet does not ask while a filing is on its way. Until the number comes, the button reads **File batch cards and queue** (or **File docs sweep cards and queue**). Each card gets the title with
 "(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
-entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
+entry whose card has not ended waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 
 When the filing gets no answer, the cards can still be filed. This is also true when the Board says that the build

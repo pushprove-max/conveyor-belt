@@ -1272,7 +1272,7 @@ issue. When that issue has no area label, the entry has no area, and the Board s
 
 The list is fixed in batches, by area. The Board's Self-heals tab shows each area with all of its
 entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
-cards of at most `rules.batchsize` entries each (10 at first). An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
+cards of at most `rules.batchsize` entries each (10 at first). An entry whose card has not ended (landed, closed or finished a whole-feature review) waits for the next batch card: the code it names is only in that
 card's change. After `conveyor.sh retry`, the issue's review entries wait until its next card lands or closes.
 Before Conveyor picks the issue again, the entries wait while the issue is open on GitHub or Conveyor cannot
 read the list of open issues. If the issue is closed on GitHub and has no open card, the entries are ready for a batch.
@@ -1366,7 +1366,7 @@ in the issue and leave the list. The sort reads each issue again just before it 
 finding whose text changed while the judge read it stays as it is. An issue that changes as it is closed is opened
 again, and its finding leaves the list. A card or issue that the judge cannot read stays, as `harm`. The sort does not
 read an issue that is held, that is not a finding (a feature, a Board change, a bug you reported), or that has a card
-that did not land or close, such as a card on the belt or a blocked card. It does not read a follow-up that has a
+that has not ended (landed, closed or finished a whole-feature review), such as a card on the belt or a blocked card. It does not read a follow-up that has a
 `Kind:` line: the judge already gave it its kind. An issue that is held while the judge reads stays as it is. The
 Board and the Foreman's status say when the sort ran.
 

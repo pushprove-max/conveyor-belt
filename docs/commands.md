@@ -785,7 +785,7 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   and the entries that leave the list first go in the first card. A file with more entries than that is cut into cards
   of that size. With more than one card, each title ends in "(<i> of <n>, <k> findings)", or your `--title` text ends in
   "(<i> of <n>)". The command prints a line for each card, then a line with the number of cards and entries. An
-  entry whose card has not landed or closed waits. With no entry ready in the area, it
+  entry whose card has not ended (landed, closed or finished a whole-feature review) waits. With no entry ready in the area, it
   files nothing and exits 2. After the area, these options are optional: `--held` files each card held until you
   release it. `--queue` puts each in the queue, also when new issues start held. `--prio P2` (or `P3`) gives each that
   priority in place of the pack's last one. `--title <text>`

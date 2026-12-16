@@ -136,7 +136,7 @@ t_healssortqueuedbatch() {
   printf '%s\n' 'F1 HARM: the poll is wrong again, as before.' > "$STUB/judge.1"
   out=$(loop heals sort 2>&1) || fail "heals sort failed: $out"
   out=$(loop heals batch area:engine 2>&1); rc=$?
-  [ "$rc" = 2 ] && [ ! -e "$STUB/filed" ] && grep -qF '(1 wait for theirs to land or close)' <<<"$out" \
+  [ "$rc" = 2 ] && [ ! -e "$STUB/filed" ] && grep -qF '(1 wait for theirs to end)' <<<"$out" \
     || fail "heals batch filed a batch card while the harm follow-up $tcid was still queued (rc $rc): $out $(cat "$ST/selfheals.jsonl")"
   jq --arg c "$tcid" '.cards[0].card = $c' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" && mv "$ST/testactions/cards.new" "$ST/testactions/cards.json"
   { brec "$tcid" 0 picked; brec "$tcid" 0 closed; } >> "$ST/cards.jsonl"

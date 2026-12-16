@@ -17,11 +17,14 @@
 # no slot left waits for a later turn, and a `run 1` whose first pick spent it leaves them to a later run. The Board's batch
 # (`conveyor.sh heals batch`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSHARMED=-1000000
-# jq: healscardsended, of the lines of one issue's cards (the card records' and the ended list's), whether that issue
-# has ended: it has a card, and each of its cards has a landed or closed line (healssweepopen(), lib/heals.sh; the
-# snapshot's harm marks, healsended(), lib/snapshot.sh).
-# shellcheck disable=SC2034 # read by healssweepopen() (lib/heals.sh) and healsended() (lib/snapshot.sh)
-HEALSENDEDJQ='def healscardsended: group_by(.card) | length > 0 and all(any(.step | IN("landed", "closed")));'
+# jq: healsendstep, a line that ends a card: landed, closed, or a completed whole-feature review (wholeend, read from
+# jq/rows.jq as lib/views.sh reads it). healscardsended, of the lines of one issue's cards (the card records' and the
+# ended list's), whether that issue has ended: it has a card, and each of its cards has such a line (healssweepopen(),
+# lib/heals.sh; the snapshot's harm marks, healsended(), pylib/snapshot/heals.py).
+# shellcheck disable=SC2034 # read by healsbusy(), healssweepopen() and healsitems() (lib/heals.sh)
+HEALSENDSTEPJQ=$(sed -n '/^def wholeend:/p' "${CODE:-${BASH_SOURCE[0]%/*}/..}/jq/rows.jq")' def healsendstep: (.step | IN("landed", "closed")) or wholeend;'
+# shellcheck disable=SC2034 # read by healssweepopen() (lib/heals.sh)
+HEALSENDEDJQ="$HEALSENDSTEPJQ"' def healscardsended: group_by(.card) | length > 0 and all(any(healsendstep));'
 # jq: harmentry, of an entry of the self-heals list, whether a harm batch card takes it (healsharmbatch(); the open
 # check, healssweepopen(), lib/heals.sh; the expiry, healsexpiry(), which never drops one): effect harm, or effect
 # cleanup with the reason of a finding parked there in place of a follow-up (parkedwhy: FULOW, P2BATCH, PIPEHEAL or
