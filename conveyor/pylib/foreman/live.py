@@ -50,24 +50,31 @@ def ref(c):
     return n if isinstance(n, str) else "#" + tostring(g(c, "issue"))
 
 
-def lanebusy(repo, v):
+def lanebusy(repo, v, stale=False):
     """A line for each item of the snapshot v's queue.laneBusy (lanebusy(), snapshot/snapbelt.py): the kinds queued that
     wait only because every lane that takes them holds a card. No line when the list is empty or missing (an older
     engine), so a queue that does not start is read as a wait, not a fault. A kept snapshot built before the control
-    record's last change (controlNewer: snapprint(), commands/snapshot.sh) does not say lending is off now: a `control
-    lanes lend on` since then is not in it."""
+    record's last change (controlNewer: snapprint(), commands/snapshot.sh), or a saved fallback snapshot read after a
+    failed ask (stale), reports the wait and lending in the past tense so a later `control lanes lend on` is not
+    described as waiting or off now."""
     q = v.get("queue") if isinstance(v, dict) else None
     lb = q.get("laneBusy") if isinstance(q, dict) else None
-    lend = ("lending was off when the snapshot was made; the control record changed after it" if isinstance(v, dict) and v.get("controlNewer") is True
-            else "lending is off")
+    ctl = isinstance(v, dict) and v.get("controlNewer") is True
+    old = ctl or stale
     out = []
     for x in lb if isinstance(lb, list) else []:
         if not isinstance(x, dict):
             continue
         ln = x.get("lanes") if isinstance(x.get("lanes"), list) else []
         kd = tostring(x.get("kind"))
-        out.append(f"{repo} waits for a lane: {tostring(x.get('count'))} {kd} card(s); "
-                   f"{', '.join('Card ' + tostring(n) for n in ln)} take {kd} and are busy; {lend}")
+        lanes = ", ".join("Card " + tostring(n) for n in ln)
+        if old:
+            tail = "; the control record changed after it" if ctl else ""
+            out.append(f"{repo} waited for a lane when the snapshot was made: {tostring(x.get('count'))} {kd} card(s); "
+                       f"{lanes} took {kd} and were busy; lending was off{tail}")
+        else:
+            out.append(f"{repo} waits for a lane: {tostring(x.get('count'))} {kd} card(s); "
+                       f"{lanes} take {kd} and are busy; lending is off")
     return out
 
 

@@ -487,15 +487,23 @@ def _is_card(cmd):
 
 
 def _command_parts(cmd):
-    """The commands of cmd, cut at each `;`, `&&`, `||`, `|` and line break outside a quote; None when a part is blank
-    or a quote has no end."""
+    """The commands of cmd, cut at each `;`, `&&`, `||`, `|` and line break outside a quote (dropping an unquoted `\\`
+    before a line break, as Bash drops a line continuation); None when a part is blank, a quote has no end, or an
+    unsupported backslash appears outside single quotes."""
     parts, cur, q, i, n = [], "", "", 0, len(cmd)
     while i < n:
         c = cmd[i]
         if q:
+            if q == '"' and c == "\\":
+                return None
             q = "" if c == q else q
         elif c in "'\"":
             q = c
+        elif c == "\\":
+            if cmd[i + 1:i + 2] != "\n":
+                return None
+            i += 2
+            continue
         elif c in ";\n|" or cmd[i:i + 2] == "&&":
             parts.append(cur)
             cur, i = "", i + (2 if cmd[i:i + 2] in ("&&", "||") else 1)

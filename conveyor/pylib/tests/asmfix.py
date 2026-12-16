@@ -60,6 +60,8 @@ def fixture(d):
     write(os.path.join(st, "cards.jsonl"), "".join(x + "\n" for x in CARDS))
     write(os.path.join(st, "control.json"), "{}\n")
     write(os.path.join(gh, "issues"), json.dumps(ISSUES))
+    write(os.path.join(gh, "gh"), "true\n")
+    write(os.path.join(gh, "ghreach"), "true\n")
     os.makedirs(cards)
     return st, [f"main={main}", f"cards={cards}", "repo=example/ex", f"host={d}/host.json", f"home={d}", f"github={gh}",
                 f"now={NOW}", "tz=UTC", f"testpool=2:{d}/slots", f"cache={d}/cache", "shut=shut by hand", "ownshut=shut by the owner",

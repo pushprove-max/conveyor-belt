@@ -253,7 +253,17 @@ class Idle(unittest.TestCase):
                                  # before the build host's midnight (dayEnds, 05:00Z for a host in UTC-5), and polled at
                                  # NOW (10:00Z, after dayEnds, on the same UTC date): comparing health.time instead of
                                  # $now against dayEnds would still show yesterday's pause.
-                                 ({"loop": False, "state": "paused by daily limit", "time": "2026-12-03T04:59:00Z", "dayEnds": "2026-12-03T05:00:00Z"}, ["no loop is running"])]:
+                                 ({"loop": False, "state": "paused by daily limit", "time": "2026-12-03T04:59:00Z", "dayEnds": "2026-12-03T05:00:00Z"}, ["no loop is running"]),
+                                 # Bug it catches (self-heals h47e5baf3995c): projects pinned to an older engine write
+                                 # no dayEnds, so requiring dayEnds dropped their daily-limit warning on fresh snapshots
+                                 # (within 6 * $poll = 360 s of NOW, covering snapshot.sh's 300 s SNAPIDLE keep).
+                                 ({"loop": False, "state": "paused by daily limit", "time": "2026-12-03T09:55:00Z"}, [paused]),
+                                 ({"loop": False, "state": "paused by all-projects daily limit", "time": "2026-12-03T09:55:00Z"}, [paused]),
+                                 # Bug it catches (review E1): a kept no-dayEnds snapshot from the evening before (or
+                                 # at/past 6 * $poll old) must not carry yesterday's pause after midnight.
+                                 ({"loop": False, "state": "paused by daily limit", "time": "2026-12-02T23:55:00Z"}, ["no loop is running"]),
+                                 ({"loop": False, "state": "paused by daily limit", "time": "2026-12-03T09:54:00Z"}, ["no loop is running"]),
+                                 ({"loop": False, "state": "paused by daily limit", "time": "2026-12-03T09:55:00Z", "dayEnds": None}, ["no loop is running"])]:
                 rc, got = watch_record.problems(snap(health), *ARGS)
                 with self.subTest(health=health):
                     self.assertEqual(rc, 0, f"health {health}: watch_record.problems() exit")

@@ -40,7 +40,7 @@ def snap(queue, yes=None, **top):
 
 
 def lane(out):
-    return [x for x in out if "waits for a lane" in x]
+    return [x for x in out if "waits for a lane" in x or "waited for a lane" in x]
 
 
 # What must not print a line (or crash): an empty list, an older engine's snapshot with no laneBusy or no queue, or an
@@ -48,8 +48,10 @@ def lane(out):
 EMPTY = ({"laneBusy": []}, {}, None, {"laneBusy": None}, {"laneBusy": ["followup"]})
 TWO = BUSY + [{"kind": "test", "count": 1, "cards": ["t1"], "lanes": [5, 6]}]
 TWOLINE = "acme waits for a lane: 1 test card(s); Card 5, Card 6 take test and are busy; lending is off"
-# The line of a kept snapshot built before the control record's last change (controlNewer).
-BEHINDLINE = LINE.replace("lending is off", "lending was off when the snapshot was made; the control record changed after it")
+# The line of a kept snapshot built before the control record's last change (controlNewer), and of a saved fallback.
+STALELINE = ("acme waited for a lane when the snapshot was made: 5 followup card(s); "
+             "Card 1, Card 2, Card 3, Card 4 took followup and were busy; lending was off")
+BEHINDLINE = STALELINE + "; the control record changed after it"
 
 
 class ForemanStatus(unittest.TestCase):
@@ -94,12 +96,23 @@ class ForemanStatus(unittest.TestCase):
     def test_two_kinds_one_line_each(self):
         self.assertEqual(lane(self.status({"laneBusy": TWO})), [LINE, TWOLINE])
 
-    # Bug it catches: after `control lanes lend on`, a status read from the kept snapshot built before it (controlNewer)
-    # still said "lending is off", though lending is on now.
+    # Bug it catches (self-heals h5ab5ebf588f3): after `control lanes lend on`, a status read from the kept snapshot
+    # built before it (controlNewer) still said "waits for a lane" as current, and a failed ask falling back to a saved
+    # snapshot with controlNewer false still said "waits for a lane" and "lending is off".
     def test_control_changed_since_does_not_say_lending_is_off(self):
         with contextlib.redirect_stdout(io.StringIO()) as o:
             watch_conveyor.status_needs("acme", snap({"laneBusy": BUSY}, controlNewer=True), NOW)
         self.assertEqual(lane(o.getvalue().splitlines()), [BEHINDLINE])
+
+    def test_fallback_saved_snapshot_does_not_report_current_wait_or_lending_off(self):
+        from unittest import mock
+        with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
+            f.write(snap({"laneBusy": BUSY}, controlNewer=False) + "\n")
+        with mock.patch.object(R, "ask", return_value=(1, "")), \
+                mock.patch.object(R, "now_of", return_value=NOW), \
+                contextlib.redirect_stdout(io.StringIO()) as o:
+            watch_conveyor.status_one("acme", self.t, self.t + "/err")
+        self.assertEqual(lane(o.getvalue().splitlines()), [STALELINE])
 
 
 class LiveSummary(unittest.TestCase):

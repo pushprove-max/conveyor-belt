@@ -143,7 +143,7 @@ class StatusKeptSnapshot(unittest.TestCase):
             os.utime(p, (kept_at, kept_at))
         with mock.patch.object(R, "ask", return_value=(ask_rc, rec if ask_rc == 0 else "")), \
                 contextlib.redirect_stdout(io.StringIO()) as o:
-            got, kept, now = watch_conveyor.status_snap("acme", "main", self.errf)
+            got, kept, now, _stale = watch_conveyor.status_snap("acme", "main", self.errf)
             watch_conveyor.status_belt("acme", got, now, kept)
         return next(x for x in o.getvalue().splitlines() if x.startswith(LIVE))
 

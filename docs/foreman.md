@@ -471,8 +471,9 @@ see only that project. It shows:
 - `<project> waits for a lane: <count> <kind> card(s); Card <n>, ... take <kind> and are busy; lending is off` for
   each kind in the queue that cannot start because each lane that takes it has a card. The cards wait, they are not
   stuck. They start when one of those lanes is free (`configuration.md`, Lanes). When the control record changed
-  after the snapshot was made, the line ends with `lending was off when the snapshot was made; the control record
-  changed after it`, as lending can be on now.
+  after the snapshot was made, or when the status falls back to a saved snapshot, the line says
+  `<project> waited for a lane when the snapshot was made: <count> <kind> card(s); Card <n>, ... took <kind> and were busy; lending was off`
+  (ending with `; the control record changed after it` when the control record changed), as lending can be on now.
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
   got in a wake. The next wake names it too, but not a wake that only says a project is idle. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
@@ -591,8 +592,9 @@ seconds again:
 - A stuck card: the wake names the card and the reason. The watcher reads `conveyor.sh health` again, and the wake
   gives the reason that health gives now. When health does not read, a card that is stuck only for no output, and
   whose process still runs, is not reported as stuck, because the snapshot can be older than its output. A card
-  whose process is gone is still reported. A card with a test case past its time is still reported too, and the case
-  list has "(as of <time>)" after it: the time of the snapshot, as the case can have ended since. When a line says that the
+  whose process is gone is still reported. A card with a test case past its time is still reported too. The case list
+  has "(as of <time>)" after it, because the case can have ended since. That time is the time of the earlier health
+  read in the same poll, or the time of the snapshot when none read. When a line says that the
   card's own process is alive and health now gives no live process for it, the wake leaves out that line. The next wake
   gives the card with what health says then.
 - A card that has waited on other cards for longer than the pack setting `tunables.waitLimitMin` in all, while the
