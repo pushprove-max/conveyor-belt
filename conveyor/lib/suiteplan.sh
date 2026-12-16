@@ -256,7 +256,7 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
         [ -z "$why" ] || u+="${u:+; }the edit of card $(jq -r .n <<<"$k") of the $what $id $why"
       fi
       why=$(issueform "$(jq -r .body <<<"$k")") && continue
-      # issueform()'s own reason: no Done-when item (grouped), or two Done-when headings or a fenced line that changes its items (one a card).
+      # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading or a fenced line that changes its items (one a card).
       [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$(jq -r .n <<<"$k")" || u+="${u:+; }the text of card $(jq -r .n <<<"$k") of the $what $id: ${why#Not run: }" u=${u%.}
     done
     # All reasons and "nothing filed" on one line: the Board shows only the last line of a refusal (dashboard_server_handler.py).

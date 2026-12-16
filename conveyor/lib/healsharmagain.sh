@@ -94,7 +94,7 @@ healsharmstate() { # <filed>
 # ask right after a first files no second card. No such dropped entry: exit 2. Under the locks of healslocks(), as
 # healsharm() is, so two asks at once file one card.
 healsharmagain() { # <id>
-  [[ $# = 1 && $1 =~ ^h[0-9A-Za-z-]{1,40}$ ]] || { echo "usage: conveyor.sh heals harm --again <id>" >&2; return 2; }
+  [ $# = 1 ] && healsidsok h "$1" || { echo "usage: conveyor.sh heals harm --again <id>" >&2; return 2; }
   ( hold=(); trap 'healsholdnow "${hold[@]}"' EXIT
     healslocks || exit 1
     id=$1

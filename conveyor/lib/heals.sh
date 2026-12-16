@@ -111,7 +111,7 @@ healsbusy() { # <scratch folder>
 healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...]
   local use="usage: conveyor.sh heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same]"
   [[ $# -ge 1 && -n $1 && $1 != *$'\n'* && ${2:-docs} =~ ^(docs)?$ ]] || { echo "$use" >&2; return 2; }
-  local a=$1 lf=$SELFHEALS what='self-heals list' kind='Self-heals batch' pack=healsparts held='' queued='' count='' lvl='' name='' x; [ "$a" != - ] || a=''
+  local a=$1 lf=$SELFHEALS what='self-heals list' kind='Self-heals batch' pack=healsparts held='' queued='' count='' lvl='' name=''; [ "$a" != - ] || a=''
   [ -z "${2:-}" ] || lf=$DOCSDRIFT what='docs list' kind='Docs sweep' pack=healsgroups
   shift; [ $# = 0 ] || shift
   while [ $# -gt 0 ]; do case $1 in
@@ -121,7 +121,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     --prio) [[ ${2:-} =~ ^P[23]$ ]] || { echo "$use" >&2; return 2; }; lvl=${2#P}; shift 2 ;;
     --title) [[ -n ${2:-} && ${#2} -le 200 && $2 != *$'\n'* ]] || { echo "$use" >&2; return 2; }; name=$2; shift 2 ;;
     *) break ;; esac; done
-  for x; do [[ $x =~ ^[hd][0-9A-Za-z-]{1,40}$ ]] || { echo "$use" >&2; return 2; }; done
+  healsidsok hd "$@" || { echo "$use" >&2; return 2; }
   local ids; ids=$(jq -cn '$ARGS.positional' --args "$@")
   # The trap removes the folder before healsholdnow(), which exits; it gets the subshell's exit status back first.
   ( hold=(); queue=(); heldwhy='it was filed held'; hd=''; trc=0
@@ -138,7 +138,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     hd=$(mktemp -d) && { cat "$lf" 2>/dev/null || :; } > "$hd/list" \
       || { echo "conveyor: the $what could not be read; nothing filed" >&2; exit 1; }
     if [ "$ids" != '[]' ]; then
-      miss=$(jq -rn --argjson ids "$ids" '[inputs | objects | select(.batched == null) | .id] as $have | $ids - $have | join(" ")' "$hd/list") \
+      miss=$(healsopenjq "$hd/list" '' -rn '$ARGS.positional - $have | join(" ")' "$@") \
         || { echo "conveyor: the $what could not be read; nothing filed" >&2; exit 1; }
       [ -z "$miss" ] || { echo "conveyor: the $what has no open entry $miss; nothing filed" >&2; exit 2; }
     fi
@@ -331,10 +331,24 @@ healsbatchone() { # <said>
       && mv -f "$lf.new" "$lf" || { rm -f "$lf.new"; echo "conveyor: the $kind card $num is filed, but the list could not mark its entries" >&2; exit 1; }
     echo "conveyor: filed $num with $kf finding$([ "$kf" = 1 ] || echo s) of ${a:-no area}$1"
 }
+# 0 when every <id> is a valid list id: mode h (self-heals h...) or hd (self-heals h... or docs d...).
+# Callers needing at least one id check $#.
+healsidsok() { # <h|hd> [<id>...]
+  local rx x
+  case ${1:-} in h) rx='^h[0-9A-Za-z-]{1,40}$' ;; hd) rx='^[hd][0-9A-Za-z-]{1,40}$' ;; *) return 1 ;; esac
+  shift
+  for x; do [[ $x =~ $rx ]] || return 1; done
+}
+# Run jq with <flags> (-rn or -cn) on the open entry ids of <list> (no batch card holds them; with <pred>, matching
+# that jq predicate too) as $have, with <expr> and <id>... in $ARGS.positional. Fails when <list> does not read.
+healsopenjq() { # <list> <pred> <flags> <expr> [<id>...]
+  { cat "$1" 2>/dev/null || :; } \
+    | jq "$3" "[inputs | objects | select(.batched == null${2:+ and ($2)}) | .id] as \$have | $4" --args "${@:5}"
+}
 # The ids given that are not open entries of the self-heals list (none such, or one a batch card holds), one line;
 # empty when each is. Fails when the list cannot be read. The caller holds the list's lock.
 healsmissing() { # <id>...
-  { cat "$SELFHEALS" 2>/dev/null || :; } | jq -rn '[inputs | objects | select(.batched == null) | .id] as $have | $ARGS.positional - $have | join(" ")' --args "$@"
+  healsopenjq "$SELFHEALS" '' -rn '$ARGS.positional - $have | join(" ")' "$@"
 }
 # Entries <ids> (a JSON list) of the self-heals list leave it for the dropped record (HEALSDROPPED), each with dropped {time, why: <why>} and, when given, filed: for a move up to harm its card's issue number or id, for why fixed (healsfixed()) the landed card's id or the ended batch card's (healsbatchgone(), lib/healsrejudge.sh).
 # Only open entries (no batch card holds them) leave, but with <batched> (healsbatchgone() alone) those the batch card known by it holds too, each with dropped.batch: <batched> (with no <batched>, why fixed has batch: false, a fix main has), so a reader (the Board's batch sheet) tells a batch card's end from healsfixed()'s; with <list> (the docs list) they leave that list. Its freed goes, so a retry of
@@ -355,7 +369,7 @@ healsgone() { # <ids json> <why> [<filed>] [<batched>] [<list>]
 # expired one is: the same finding listed again takes its line back (healsadd(), lib/followups.sh). When an id is not an
 # open entry of the list (none such, or one a batch card holds), nothing is dropped (exit 2).
 healsdiscard() { # <id>...
-  [ $# -ge 1 ] && ! printf '%s\n' "$@" | grep -qvE '^h[0-9A-Za-z-]{1,40}$' || { echo "usage: conveyor.sh heals drop <id>..." >&2; return 2; }
+  [ $# -ge 1 ] && healsidsok h "$@" || { echo "usage: conveyor.sh heals drop <id>..." >&2; return 2; }
   ( flock 9 || exit 1
     miss=$(healsmissing "$@") || { echo "conveyor: the self-heals list could not be read; nothing dropped" >&2; exit 1; }
     [ -z "$miss" ] || { echo "conveyor: the self-heals list has no open entry $miss; nothing dropped" >&2; exit 2; }
@@ -390,7 +404,7 @@ healsred() { # <card>
 # the owner, and the entry leaves the list with no new dropped record: it was never a list entry the Board shows. One
 # that came back from the dropped record goes back there as it was, so the dropped record keeps the rows it had.
 healsharm() { # <id>...
-  [ $# -ge 1 ] && ! printf '%s\n' "$@" | grep -qvE '^h[0-9A-Za-z-]{1,40}$' || { echo "usage: conveyor.sh heals harm <id>..." >&2; return 2; }
+  [ $# -ge 1 ] && healsidsok h "$@" || { echo "usage: conveyor.sh heals harm <id>..." >&2; return 2; }
   ( hold=(); trap 'healsholdnow "${hold[@]}"' EXIT
     healslocks || exit 1
     miss=$(healsmissing "$@") || { echo "conveyor: the self-heals list could not be read; nothing filed" >&2; exit 1; }
