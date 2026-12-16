@@ -261,6 +261,11 @@ test('a stale read, legacy batch, live run or frozen filing cannot seed an edita
   }
 });
 
+// The Board's shared text parts (parts/app-text.js, DASH_APP.text), whose CODE regex briefPreview uses.
+const textApp = { h: () => ({}), bind: (f) => f(), findingText: {}, num: (v) => typeof v === 'number', tagged: (s, lead, text) => text(s) };
+ctx.window.DASH_APP = {};
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'),
+  { window: { DASH_APP: { core: (fn) => { ctx.window.DASH_APP.text = fn(textApp).findingText; } }, sessionStorage: { getItem: () => null, setItem() {} } } });
 Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-actions.js', import.meta.url), 'utf8'), ctx);
 
@@ -329,6 +334,25 @@ test('Brief omits the cap but keeps the same unpriced text as the plan header', 
   const { spendOf } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
   assert.equal(spendOf({ money }, { spent: 0, planusd: 5 }, ''), '$0.00');
   assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
+});
+
+// Bug it catches: briefPreview crashes on missing briefs, leaves raw newlines, leaves trailing space before ellipsis,
+// splits surrogate pairs, or cuts inside a backtick code span so ctx.text.fill draws a stray backtick.
+test('briefPreview collapses whitespace, truncates by code points, and stops before a cut code span', () => {
+  const { briefPreview } = ctx.window.PLAN_ACTIONS;
+  assert.equal(briefPreview(null), '');
+  assert.equal(briefPreview('  \n\t '), '');
+  assert.equal(briefPreview('  First line\n\n  second line  '), 'First line second line');
+  assert.equal(briefPreview('a'.repeat(140)), 'a'.repeat(140));
+  assert.equal(briefPreview('a'.repeat(141)), 'a'.repeat(139) + '…');
+  assert.equal(briefPreview('hello world', 7), 'hello…');
+  assert.equal(briefPreview('🧰'.repeat(5), 4), '🧰🧰🧰…');
+  const lead = 'a '.repeat(62);
+  assert.equal(briefPreview(`${lead}see \`conveyor/lib/planrun.sh\` now`), `${lead}see…`);
+  assert.equal(briefPreview('Use `a` and `conveyor/lib/planrun.sh` now', 20), 'Use `a` and…');
+  assert.equal(briefPreview('Use ``a ` b`` now', 10), 'Use…');
+  assert.equal(briefPreview('`conveyor/lib/planrun.sh` now', 10), '…');
+  assert.equal(briefPreview('See `abc` more text', 10), 'See `abc`…');
 });
 
 test('the document must count open findings of every severity and never report unread findings as clean', () => {

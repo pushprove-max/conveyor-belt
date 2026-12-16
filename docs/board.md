@@ -925,6 +925,7 @@ Check the Planner and the screenshots. Click **Start Planning →** to send the 
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
+Until the Board reads the new plan, the workspace shows **Starting plan…** with a ring and a preview of the brief.
 The Board opens **Decisions** when it reads the new plan. **All Plans** returns to the list.
 At the cap, **New plan** opens the project's draft.
 

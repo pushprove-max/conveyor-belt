@@ -31,7 +31,7 @@
         r.list = list;
         r.failed = null;
         const dr = draftOf(repo);
-        if (dr.wait && r.list.some((x) => x && x.id === dr.wait)) dr.wait = null;  // the started plan is read: no more wait
+        if (dr.wait && r.list.some((x) => x && x.id === dr.wait)) { dr.wait = null; dr.waitBrief = ''; }  // the started plan is read: no more wait
       }).catch((e) => { r.failed = (e && e.message) || String(e); })
       .finally(() => { r.at = Date.now(); });
   }
@@ -255,12 +255,14 @@
     const id = j && typeof j.plan === 'string' ? j.plan : null;
     // The workspace goes to the plan the start made, by the id the server returned: the list's newest can be another
     // plan, as two plans started in one second tie on created.
-    // Until a list read holds it (dr.wait), the workspace shows no plan, not the list's newest, an older one. The page
-    // then opens Decisions.
+    // Until a list read holds it (dr.wait), the workspace shows a starting state instead of the list's newest, an
+    // older plan. The page then opens Decisions.
     if (act === 'start' && id) {
       Object.assign(dr, CT().planStartLeft(dr, sent));
       dr.shots = []; dr.shotError = '';
-      dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open; dr.sections[id] = 2;
+      dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open;
+      dr.waitBrief = typeof a.body?.message === 'string' ? a.body.message : '';
+      dr.sections[id] = 2;
     }
     else if (act === 'resume' && id) dr.open = id;
   }
@@ -558,7 +560,7 @@
   }
   function screen(name, id = null, stage) {
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null });
+    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null });
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
@@ -737,7 +739,7 @@
     if (dr.screen !== 'work') {
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
-      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r, stop));
+      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr), work(h, ctx, plan, r, stop));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;

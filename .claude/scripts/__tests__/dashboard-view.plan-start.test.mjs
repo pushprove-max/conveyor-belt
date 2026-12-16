@@ -479,11 +479,15 @@ test('Open opens an older plan in the workspace and sends nothing', async () => 
   assert.equal(w.planPosts.length, 1);
   // Bug it catches: the server gave the new plan's id, but the list read before the start holds only older plans,
   // so the workspace showed the newest of them (0123456789ab) as the plan in view during the read and after a failed one.
-  const none = (why) => assert.match($(w, '.plan-head').textContent, /No plan open yet/, why);
-  none('while the list is read, no older plan shows');
+  const starting = (why) => {
+    assert.match($(w, '.plan-head').textContent, /Starting plan…/, why);
+    assert.ok($(w, '.plan-head .plan-spinner'), why);
+    assert.equal($(w, '.plan-start-brief').textContent, 'Add a retry list', why);
+  };
+  starting('while the list is read, no older plan shows');
   gate({ ok: false, status: 502, text: () => Promise.resolve('bad gateway') });
   await settle(); await settle();
-  none('a failed read keeps no older plan in view');
+  starting('a failed read keeps no older plan in view');
   // A copy: the page keeps the list it read, the stub's array itself. The next read is due READ_MS (30 s) on, at the
   // next refresh's draw.
   w.plansReply = answered;
@@ -778,4 +782,32 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/unarchive`, { repo: 'sample', rev: 2 }]]);
   assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
     ['Rename', 'Duplicate', 'Archive', 'Delete']);
+});
+
+// Bug it catches: after POST api/plans returns 202 and before reread() resolves, Plan flashed "No plan open yet"
+// above a bare "Working…" pill instead of showing a starting state with a spinner and brief preview.
+test('Start plan shows Starting plan… with a spinner and brief preview before reread() resolves', async () => {
+  const w = await page('?tab=plan', { sample: [] });
+  type(w, '#plan-brief', 'Fix `plan-actions.js` <img src=x>\n\nShow starting state');
+  $(w, '#plan-start').click();
+  let gate = null;
+  w.plansReply = () => new Promise((res) => { gate = res; });
+  await settle(); await settle();
+  assert.equal(w.planPosts.length, 1);
+  assert.ok($(w, '.plan-tools.plan-starting'), 'starting state container is drawn');
+  assert.equal($(w, '.plan-tools.plan-starting').getAttribute('role'), 'status');
+  assert.equal($(w, '.plan-head .plan-spinner').getAttribute('aria-hidden'), 'true');
+  assert.equal($(w, '.plan-head .plan-title').textContent, 'Starting plan…');
+  assert.ok(!$(w, '#panel-plan').textContent.includes('No plan open yet'), 'must not flash No plan open yet');
+  const preview = $(w, '.plan-start-brief');
+  assert.ok(preview, 'brief preview is shown');
+  assert.equal(preview.textContent, 'Fix plan-actions.js <img src=x> Show starting state');
+  assert.equal(preview.querySelector('code')?.textContent, 'plan-actions.js');
+  assert.equal(preview.querySelector('img'), null);
+  assert.equal($(w, '#plan-bar').hidden, true, 'no bare Working… pill while starting');
+  gate(reply([{ ...PLAN, id: 'fedcba987654' }])());
+  await settle(); await settle();
+  assert.equal($(w, '.plan-starting'), null, 'starting state clears once the plan is read');
+  assert.match($(w, '.plan-head').textContent, /Plan fedcba987654/);
+  assert.ok($(w, '.plan-decisions'), 'Decisions opens once reread() resolves');
 });
