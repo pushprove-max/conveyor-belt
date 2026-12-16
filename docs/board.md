@@ -868,6 +868,8 @@ After the planner replies, click **Clone** to add a copy to **Active**. Wait for
 finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
 The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
 Drafts, reviews and issues stay with the original.
+If the Board loses the reply from **Clone**, it reads the plan list again and tells you to check **Saved plans** before cloning again.
+If it loses the reply from **Duplicate**, it reads the plan list again and keeps **Duplicate** and the name field off. It also tells you to check **Saved plans** before duplicating again.
 
 **Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**.
 **Delete** moves a plan to **Trash**. In an open plan, confirm with **Move to Trash**.
@@ -2969,7 +2971,7 @@ a proposed pattern in four ways:
 
 - The file that the pattern targets is no longer in the project.
 - The scan gives a line `GONE: <pattern id> | <reason>` for it.
-- A scan that is not **Area / file** or **Diff scan**, with the source **Commits + Self-heals**, does not find it
+- An **All commits** scan, or an **Incremental** scan when no **All commits** or **Incremental** scan ran yet, with the source **Commits + Self-heals**, does not find it
   again, and no scan found it in the 14 days before. The reason is "not found again by the scan of <date>".
 - An **All commits** scan, or an **Incremental** scan when no **All commits** or **Incremental** scan ran yet, with any source, does not find it again
   with a card it can read, and the scan's prompt named it as a known pattern. The reason is "the newest scan did not find it again".
@@ -3011,7 +3013,8 @@ When the scan read the self-heals, its drawer has four more parts:
   the entries that you checked off the list (`conveyor.sh heals drop`). Click it, then click it again.
 - **Root-cause clusters**: the groups of self-heals that the scan finds to have one root cause, with their area (or
   many areas), their ids and the cause. When a card of a pattern in a tier cites an entry of the group in its proof, **File
-  prevention card** files that card. Otherwise, **Batch-fix cluster** files batch cards of the entries
+  prevention card** files that card. When batch cards already hold or fixed every entry of the group, the row shows
+  **Batch cards filed** even after a reload. Otherwise, **Batch-fix cluster** files batch cards of the remaining entries
   (`conveyor.sh heals batch`). Click it, then click it again. A large group gets more than one batch card.
 - **Escalation radar**: how many self-heals were moved up to harm before, by area, by file and by kind of defect. The
   scan puts the patterns of these places before P3 cleanup.

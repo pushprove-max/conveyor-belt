@@ -173,3 +173,16 @@ t_setupmapcost() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'It takes about 4s or more: the last whole-suite run took 4s.' ] \
     || fail "mapcost did not name the whole-suite run's 4 s (rc $RC): $(cat "$T/$CASE/run.out")"
 }
+# Self-heals entry hf20a3baef70c. Bug it catches: desktopbundle() (`setup desktop`) still wrote "Conveyor /units" as
+# display_name (and "/units" in user_config.checkout.description) in manifest.json instead of /pulse.
+t_setupdesktop() {
+  setup '[]'
+  local mf
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/setup.sh" && p_darwin() { return 1; } && desktopbundle'
+  [ "$RC" = 0 ] && [ -f "$ST/desktop/conveyor-units.mcpb" ] || fail "desktopbundle failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  mf=$(python3 -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("manifest.json").decode())' "$ST/desktop/conveyor-units.mcpb") \
+    || fail "manifest.json could not be read from conveyor-units.mcpb"
+  jq -e '.display_name == "Conveyor /pulse" and (.user_config.checkout.description | contains("/pulse")) and (.user_config.checkout.description | contains("/units") | not)' <<<"$mf" > /dev/null \
+    || fail "desktopbundle manifest.json did not name /pulse or still named /units: $mf"
+}

@@ -422,11 +422,20 @@
     ul.append(li);
     return ul;
   }
+  // Whether a root-cause cluster c is already batched (in-memory pk.batched, or every entry of c is already held/fixed
+  // by a batch card in the snapshot's healsBatched) and which of its ids stay open to send.
+  function clusterState(c, pk, batched) {
+    const ids = list(c && c.ids).filter((x) => typeof x === 'string');
+    if (pk && pk.batched && pk.batched.has(c && c.id)) return { done: true, openIds: [] };
+    const held = obj(batched);
+    const openIds = held ? ids.filter((id) => !Object.prototype.hasOwnProperty.call(held, id)) : ids;
+    return { done: ids.length > 0 && openIds.length === 0, openIds };
+  }
   // Root-cause clusters: each CLUSTER-BATCH line, with File prevention card (the cards cs, of the tiers, not filed whose PROOF
   // cites an entry of it) or else Batch-fix cluster, on a second click (batch cards of its entries, in its area, - for
   // multi: heals batch puts at most rules.batchsize entries in a card, healsbatchmax() in lib/heals.sh, so a large cluster files more than one).
   function clusterPart(l, cs, pk, repo) {
-    const h = S.ctx.h, ul = h('ul', 'tests-list tests-patterns-clusters');
+    const h = S.ctx.h, ul = h('ul', 'tests-list tests-patterns-clusters'), batched = obj(S.d && S.d.healsBatched);
     const xs = list(l.clusterBatches).filter((c) => obj(c) && typeof c.id === 'string' && typeof c.area === 'string' && Array.isArray(c.ids));
     ul.dataset.item = 'triage:clusters';
     ul.append(filled('li', 'board-label', 'Root-cause clusters', repo), filled('li', 'board-from', xs.length
@@ -435,6 +444,7 @@
     xs.forEach((c) => {
       const li = h('li', 'tests-patterns-cluster'), ids = c.ids.filter((x) => typeof x === 'string'), multi = c.area === 'multi';
       const cause = typeof c.cause === 'string' ? `: ${c.cause}` : '';
+      const st = clusterState(c, pk, batched);
       li.dataset.item = `cluster:${c.id}`;
       li.append(S.ctx.chip(plural(ids.length, 'entry', 'entries'), 'info'), ' ',
         filled('span', 'tests-patterns-summary', `\`${c.id}\`, ${multi ? 'many areas' : `area \`${c.area}\``}${cause}`, repo), ' ',
@@ -442,12 +452,13 @@
       const prev = cs.filter((k) => !gone(k.pattern) && !filedOf(l, k.n) && list(k.proof).some((x) => ids.includes(x)));
       if (prev.length) {
         li.append(' ', act2('File prevention card', 'pattern-cluster-file', `File the ${plural(prev.length, 'card', 'cards')} that prevent ${c.id}`, () => fileCards(l, pk, prev, 'pattern-scan-file')));
-      } else if (pk.batched.has(c.id)) {
+      } else if (st.done) {
         li.append(' ', S.ctx.chip('Batch cards filed', 'ok'));
       } else {
-        li.append(' ', act2('Batch-fix cluster', 'pattern-cluster-batch', `File batch cards of the ${plural(ids.length, 'entry', 'entries')} of ${c.id}`,
-          () => send('heals', ['batch', multi ? '-' : c.area, ...ids], (t) => `Batch cards filed: ${t.replace(/\n/g, ' ')}`, () => pk.batched.add(c.id)),
-          `Click again to file batch cards of ${plural(ids.length, 'entry', 'entries')}`, 'spend', `${l.id}:batch:${c.id}`, ids.join(',')));
+        const sendIds = st.openIds;
+        li.append(' ', act2('Batch-fix cluster', 'pattern-cluster-batch', `File batch cards of the ${plural(sendIds.length, 'entry', 'entries')} of ${c.id}`,
+          () => send('heals', ['batch', multi ? '-' : c.area, ...sendIds], (t) => `Batch cards filed: ${t.replace(/\n/g, ' ')}`, () => pk.batched.add(c.id)),
+          `Click again to file batch cards of ${plural(sendIds.length, 'entry', 'entries')}`, 'spend', `${l.id}:batch:${c.id}`, sendIds.join(',')));
       }
       ul.append(li);
     });
@@ -629,6 +640,6 @@
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psShut: new Set(), psFold: new Set() });
-    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf };
+    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, clusterState };
   });
 })();

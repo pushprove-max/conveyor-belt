@@ -3273,7 +3273,7 @@ the project" (one line, at most 200 characters) and `closedAt` is the time. Then
 does not give again, and that a `GONE` line of the scan names, becomes `closed` with the reason of that line. A scan
 sets `writtenAt` to its time on each pattern it writes. A proposed pattern that has no `writtenAt` gets the end time
 of the newest done scan that gave it, or the time of the scan when no scan record gives it. Then, after a history scan
-with no `--diff`, no `--area` and `source` set to `both` (a record with `--source commits`, `--source selfheals`, or no
+with no `--diff`, no `--area`, the whole history (`--since all`, or no `--since` when the store has no `watermarkSha`) and `source` set to `both` (a record with `--source commits`, `--source selfheals`, or no
 `source` field closes none), whose reply has no part that the scan cannot read
 (such as a comment), a proposed pattern that the scan does not give
 again, and whose `writtenAt` is 14 days or more before the scan, becomes `closed` with the reason "not found again by the scan of <date>".
@@ -3311,7 +3311,9 @@ that list, the prompt asks for a line `GONE: <id> | <reason>`, outside a card, f
 holds. The reason is cut to 200 characters. A `GONE` line that does not read, or a second one of an id, goes in
 `skipped`. A `GONE` line of a pattern that is not `proposed` changes nothing. A `GONE` line inside a card is part of
 the card's text, and closes nothing. When the scan's text has a block that the fence reader cannot read, such as a
-comment, each `GONE` line goes in `skipped`. A
+comment, each `GONE` line goes in `skipped`. In a separate section, the prompt also lists the 100 `closed` patterns
+that closed last, in the same format. It tells the model to reuse their ids if a topic comes back and not to give
+`GONE` for them. A
 pattern of an id that the store has is written again while it is `proposed` or `closed`, with the new summary and counts. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
 of that landing. A scan with no `--diff` also counts each `landed` pattern. The after side is the commits after
 `landedSha` up to the head. The before side is the same number of commits before `landedSha`, or fewer when the

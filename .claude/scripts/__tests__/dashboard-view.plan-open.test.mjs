@@ -845,3 +845,46 @@ test('Plan picker keeps other project workspace and armed confirmation across sc
   await settle();
   assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=rules')), [], 'Plan off Studio sends zero background Rules fetch');
 });
+
+// Self-heals entry he9eee5de95d5. Bug it catches: after a lost copy reply (504 timeout), Duplicate was re-enabled at
+// once without rereading the list, so a second click sent plan copy with the unchanged source planRev and made a
+// second copy. Both the Duplicate dialog and Clone on Saved plans must refresh the list first, and Duplicate must stay
+// disabled while Cancel/Escape still closes the dialog.
+test('Lost copy reply refreshes the plan list before offering actions and keeps Duplicate disabled', async () => {
+  const p = { ...PLAN, name: 'Keep one copy', planRev: 5 };
+  const w = await onPlan([p]);
+  const fetch = w.fetch, events = [];
+  w.fetch = (url, opt) => {
+    if (url.startsWith('api/plans?') && (!opt || !opt.method || opt.method === 'GET')) {
+      events.push('reread');
+      return fetch(url, opt);
+    }
+    if (opt && url === `api/plans/${p.id}/copy`) {
+      events.push('copy');
+      w.listNow = [p, { ...OLDER, name: 'Keep one copy (Copy)' }];
+      return Promise.resolve({ ok: false, status: 504, text: async () => 'host did not answer in 30 s; the plan may or may not have changed' });
+    }
+    return fetch(url, opt);
+  };
+  $(w, `#plan-copy-${p.id}`).click();
+  $(w, '#plan-save-name').click();
+  await settle(); await settle();
+  assert.deepEqual(events, ['copy', 'reread'], 'Duplicate 504 must reread the list before settling');
+  assert.equal($(w, '#plan-save-name').disabled, true, 'Duplicate stays disabled after a lost copy reply');
+  assert.equal($(w, 'dialog input').disabled, true, 'name input stays disabled after a lost copy reply');
+  assert.equal($(w, '#plan-cancel').disabled, false, 'Cancel is enabled after reread finishes');
+  assert.match($(w, 'dialog [role=alert]').textContent, /may or may not have changed.*Check Saved plans/i);
+  $(w, '#plan-save-name').click();
+  await settle();
+  assert.deepEqual(events, ['copy', 'reread'], 'clicking disabled Duplicate sends no second copy');
+  // Escape (cancel event) still closes the dialog even though Save stays disabled.
+  $(w, 'dialog').dispatchEvent(new w.Event('cancel', { cancelable: true }));
+  assert.equal(w.document.querySelector('dialog'), null, 'Escape closes the dialog after a lost copy reply');
+  // Clone from Saved plans list also rereads before clearing busy.
+  $(w, '#plan-back').click();
+  events.length = 0;
+  $(w, `#plan-copy-${p.id}`).click();
+  await settle(); await settle();
+  assert.deepEqual(events, ['copy', 'reread'], 'Clone 504 on Saved plans must reread the list');
+  assert.match($(w, '.toast-stack').textContent, /Check Saved plans/i);
+});

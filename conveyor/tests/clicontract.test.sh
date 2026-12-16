@@ -429,3 +429,21 @@ t_contractclaudeempty() {
   ctask ': > "$STUB/claude-answer"' && fail "askmodel passed on an empty result: $(cat "$T/$CASE/out")"
   grep -q '^the builder sent back an empty answer (exit 0, 1 turn)' "$T/$CASE/out" || fail "askmodel did not name the empty answer: $(cat "$T/$CASE/out")"
 }
+# Self-heals entry hcc4033e9caa7. Bug it catches: routecall()'s warning when claude reports token usage 0 in every
+# stream answer still named the removed /units command instead of /pulse.
+t_contractzerousage() {
+  local s
+  s=$(cat <<'STUBEOF'
+#!/usr/bin/env bash
+[ "${1:-}" != --help ] || exit 0
+cat > /dev/null
+echo '{"type":"assistant","message":{"usage":{"input_tokens":0,"output_tokens":0}}}'
+echo '{"type":"result","is_error":false,"result":"OK"}'
+STUBEOF
+)
+  # stub: a claude whose stream-json assistant message reports zero token usage so routecall() emits its warning
+  cread 'printf "%s\n" "$s" > "$STUB/claude"; routecall claude m 2>&1; echo "route=$?"'
+  grep -qx 'route=0' "$T/$CASE/out" && grep -qF "a card's cost on /pulse and the Board is shown only when its step ends" "$T/$CASE/out" \
+    && ! grep -qF '/units' "$T/$CASE/out" \
+    || fail "routecall zero-usage warning did not name /pulse or still named /units: $(cat "$T/$CASE/out")"
+}

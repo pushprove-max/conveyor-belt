@@ -170,3 +170,24 @@ t_fileeachclosefds() {
   [ "$rc" = 0 ] && grep -qxF -- "-- ok $d/one.sh" "$d/log" \
     || fail "fileeach.sh sourced alone did not close inherited fd 9 in fe_clock or failed fileeach one (rc $rc): $(cat "$d/log" 2>&1)"
 }
+
+# Self-heals entries ha3f4588b0c4c and hbc578447924e. Bug it catches: sample() checked passed NOWISSUES before
+# p_newer "$ISSUES" "$SAMPLE", so on a full-cap no-pick turn with a non-empty now list while ISSUES was still fresh,
+# sample() ran farstates() and made extra gh issue view calls instead of reading fresh ISSUES.
+t_h19bnowfresh() {
+  setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 6 2026-01-01 P2))"
+  ctlset '.now = [7]'
+  for i in 1 2 3; do
+    jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
+  done
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  fx_in 'cd "$R" || exit 8; asked > /dev/null && rm -f "$STUB/far-viewed"; reading() { :; }
+    eval "real_$(declare -f sample)"; sample() { real_sample "$@"; ev_signal sampled; }
+    declare -A shuts=() took=() mine=([101]="c-now-1 21" [102]="c-now-2 22" [103]="c-now-3 23")
+    asking="" urgent="" building=3 others=0 cap=3 left=-1 pct="" now=running inuse=3 running=3 sampled=$((SECONDS - SAMPLE - 1)) ktried=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    turnask; ev_wait sampled 15; echo "asking=$asking"; stdb ask samples | jq -sc "last | {queued}"'
+  [ "$RC" = 0 ] && grep -qx 'asking=' "$T/$CASE/run.out" && [ "$(jq -c .now "$ST/control.json")" = '[]' ] \
+    && grep -qx '{"queued":1}' "$T/$CASE/run.out" \
+    || fail "full-cap turn with fresh ISSUES and now list did not drop #7 or write sample (rc $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
+  [ ! -e "$STUB/far-viewed" ] || fail "sample() ran farstates() (gh issue view) though ISSUES was fresh: $(cat "$STUB/far-viewed")"
+}

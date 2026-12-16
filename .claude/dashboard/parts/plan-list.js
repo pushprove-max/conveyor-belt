@@ -196,22 +196,49 @@
         }, 5000);
       }
     } catch (err) {
-      window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), err.message, '', new Set(), 'reason'), 'bad');
+      const lost = isLostReply(err);
+      if (lost) await api.reread(api.repo);
+      const msg = copyFailMsg(err, lost, act === 'copy' ? 'cloning' : '');
+      window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), msg, '', new Set(), 'reason'), 'bad');
     } finally {
       draft.busy = false;
       if (edit) edit.saving = false;
       api.refresh();
     }
   }
+  const isLostReply = (err) => !err || typeof err.status !== 'number' || err.status >= 500;
+  const copyFailMsg = (err, lost, verb) => {
+    const base = err && err.message ? err.message : 'The Board lost the reply.';
+    return lost && verb ? `${base} Check Saved plans before ${verb} again.` : base;
+  };
   async function saveChange(ctx, repo, dr, p, act, fields) {
     const body = { repo, rev: p.planRev, ...fields };
     const res = await ctx.post(`api/plans/${encodeURIComponent(p.id)}/${act}`, body);
-    if (fields && res.status === 400) throw new Error('Use one line of 1 to 80 characters.');
-    if (!res.ok) throw new Error(await res.text() || `The server answered ${res.status}.`);
+    if (fields && res.status === 400) throw Object.assign(new Error('Use one line of 1 to 80 characters.'), { status: 400 });
+    if (!res.ok) throw Object.assign(new Error(await res.text() || `The server answered ${res.status}.`), { status: res.status });
     if (act === 'copy') return res.text();
     if (act === 'rename' && fields.name.trim() === p.name &&
         (fields.description === undefined || fields.description === p.description)) return;
     window.PLAN_FILE.stateOf(dr, p.id).pre = null;
+  }
+  async function submitConfirm({ ctx, repo, dr, p, act, named, reread, openPlan, close, save, cancel, dismiss, field, error }) {
+    const copy = act === 'copy', remove = act === 'delete';
+    save.disabled = cancel.disabled = dismiss.disabled = field.disabled = true;
+    try {
+      const id = await saveChange(ctx, repo, dr, p, act, named ? { name: field.value } : undefined);
+      if (remove) Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null, listNotice: 'Moved to Trash. Use Trash to restore this plan.' });
+      await reread(repo);
+      close();
+      if (copy) openPlan(id);
+    } catch (e) {
+      const lost = isLostReply(e);
+      if (lost) await reread(repo);
+      error.replaceChildren();
+      ctx.text.fill(error, copyFailMsg(e, lost, copy ? 'duplicating' : ''), '', new Set(), 'reason');
+      cancel.disabled = dismiss.disabled = false;
+      if (!copy || !lost) save.disabled = field.disabled = false;
+      ctx.focusQuiet(named && !field.disabled ? field : cancel);
+    }
   }
   function confirm(h, ctx, button, repo, dr, p, reread, from, act, openPlan) {
     const copy = act === 'copy', named = copy || act === 'rename', remove = act === 'delete';
@@ -230,24 +257,11 @@
     const dismiss = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
     const cancel = button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
     const save = button(h, copy ? 'Duplicate' : named ? 'Save name' : 'Move to Trash',
-      remove ? 'btn btn-final' : 'btn btn-primary', named ? 'plan-save-name' : 'plan-confirm-trash', false, async () => {
-      save.disabled = cancel.disabled = dismiss.disabled = field.disabled = true;
-      try {
-        const id = await saveChange(ctx, repo, dr, p, act, named ? { name: field.value } : undefined);
-        if (remove) Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null, listNotice: 'Moved to Trash. Use Trash to restore this plan.' });
-        await reread(repo);
-        close();
-        if (copy) openPlan(id);
-      } catch (e) {
-        error.replaceChildren();
-        ctx.text.fill(error, e.message, '', new Set(), 'reason');
-        save.disabled = cancel.disabled = dismiss.disabled = field.disabled = false;
-        ctx.focusQuiet(named ? field : cancel);
-      }
-    });
+      remove ? 'btn btn-final' : 'btn btn-primary', named ? 'plan-save-name' : 'plan-confirm-trash', false,
+      () => submitConfirm({ ctx, repo, dr, p, act, named, reread, openPlan, close, save, cancel, dismiss, field, error }));
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
-      if (!save.disabled) close();
+      if (!cancel.disabled) close();
     });
     head.append(heading, dismiss);
     actions.append(cancel, save);

@@ -177,10 +177,11 @@ t_patternstoregone() {
 # file and both sources, with the reason "not found again by the scan of <date>", and listed in its closed; s13, last
 # written 13 days before, stays proposed; o1, with no time the store wrote it, stays proposed and takes this scan's
 # time; f1, filed 15 days before, keeps its status.
-# Bugs it catches too (review of issue 3258): a history scan whose record has no source (queued before --source, which
-# psfacts() reads as a scan of the commits alone) closed s15 though it could not check its self-heals; and a full scan
+# Bugs it catches too (review of issue 3258, self-heals h0e854b9849f1): a history scan whose record has no source (queued before --source, which
+# psfacts() reads as a scan of the commits alone) closed s15 though it could not check its self-heals; a full scan
 # of both sources that gave s15 again with a card, in a text that ends with a comment the fence reader refuses, kept
-# no card and closed s15. Each of the two must close nothing.
+# no card and closed s15; and an incremental (watermark SHA) or windowed (7d) scan closed s15 even though older
+# commit-backed proof lies outside the scanned range. Only a whole-history scan (since "all") may close s15.
 t_patternstorestale() {
   setup '[]'
   local ta=$ST/testactions now=1765497600 out a b
@@ -192,11 +193,12 @@ t_patternstorestale() {
     | {watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "s15", status: "proposed", writtenAt: $a},
       {id: "s13", status: "proposed", writtenAt: $b}, {id: "o1", status: "proposed"}, {id: "f1", status: "filed", writtenAt: $a}]}' > "$ta/patterns.json" \
     || fail "the store could not be written"
-  fx_in 'export CONVEYOR_NOW='"$now"'; for r in "{\"mode\": \"diff\"}" "{\"mode\": \"history\", \"area\": \"mx\"}" "{\"mode\": \"history\"}" \
-      "{\"mode\": \"history\", \"source\": \"both\", \"id\": \"0000000000c8\"}" "{\"mode\": \"history\", \"source\": \"both\"}"; do
+  fx_in 'export CONVEYOR_NOW='"$now"'; for r in "{\"mode\": \"diff\"}" "{\"mode\": \"history\", \"area\": \"mx\", \"since\": \"all\"}" "{\"mode\": \"history\", \"since\": \"all\"}" \
+      "{\"mode\": \"history\", \"source\": \"both\", \"since\": \"'"$a"'\"}" "{\"mode\": \"history\", \"source\": \"both\", \"since\": \"7d\"}" \
+      "{\"mode\": \"history\", \"source\": \"both\", \"since\": \"all\", \"id\": \"0000000000c8\"}" "{\"mode\": \"history\", \"source\": \"both\", \"since\": \"all\"}"; do
       r=$(jq -c "{id: \"0000000000c7\"} + ." <<<"$r") && psend "$TESTACTS/$(jq -r .id <<<"$r").txt" "$r" done | jq -c .closed || exit 1; done'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'[]\n[]\n[]\n[]\n[{"id":"s15","reason":"not found again by the scan of 2025-12-12"}]' ] \
-    || fail "the scans with --diff, --area, no source or a text the fence reader refuses did not leave s15, or the full history scan of both sources did not list s15 alone in closed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'[]\n[]\n[]\n[]\n[]\n[]\n[{"id":"s15","reason":"not found again by the scan of 2025-12-12"}]' ] \
+    || fail "the scans with --diff, --area, no source, incremental/windowed --since or a text the fence reader refuses did not leave s15, or the whole-history scan of both sources did not list s15 alone in closed (exit $RC): $(cat "$T/$CASE/run.out")"
   out=$(jq -c '[.patterns[] | [.id, .status, .closedReason, .writtenAt]]' "$ta/patterns.json")
   [ "$out" = '[["s15","closed","not found again by the scan of 2025-12-12","2025-11-27T00:00:00Z"],["s13","proposed",null,"2025-11-29T00:00:00Z"],["o1","proposed",null,"2025-12-12T00:00:00Z"],["f1","filed",null,"2025-11-27T00:00:00Z"]]' ] \
     || fail "the full history scan did not close s15 alone, or o1 did not take the scan's time: $out"

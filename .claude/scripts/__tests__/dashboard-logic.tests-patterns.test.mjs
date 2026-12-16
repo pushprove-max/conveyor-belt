@@ -182,3 +182,22 @@ test('openOf: a landed pattern that a new scan gives again is in no tier', () =>
   const xs = [{ id: 'l', status: 'landed' }, { id: 'f', status: 'filed' }];
   assert.deepEqual(api.openOf([{ id: 'l' }, { id: 'f' }, { id: 'n' }], xs).map((x) => x.id), ['f', 'n'], 'scan patterns l (landed), f (filed) and n (not stored)');
 });
+
+// Self-heals entry hd8dcb105a481. Bug it catches: clusterPart() checked only in-memory pk.batched, so reloading the
+// page cleared pk.batched and offered "Batch-fix cluster" again for entries the engine already recorded as batched.
+test('clusterState: a cluster whose entries are already batched stays filed after reload and partial clusters send only open ids', () => {
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const pk = { batched: new Set() };
+  const c = { id: 'dup-cluster', area: 'area:engine', ids: ['h111111111111', 'h222222222222'] };
+  assert.deepEqual(plain(api.clusterState(c, pk, { h111111111111: 'c-1', h222222222222: 'c-1' })),
+    { done: true, openIds: [] }, 'all cluster ids batched in snapshot after reload');
+  assert.deepEqual(plain(api.clusterState(c, pk, { h111111111111: 'c-1' })),
+    { done: false, openIds: ['h222222222222'] }, 'one id already batched leaves only the open id');
+  assert.deepEqual(plain(api.clusterState(c, pk, null)),
+    { done: false, openIds: ['h111111111111', 'h222222222222'] }, 'older snapshot without healsBatched');
+  assert.deepEqual(plain(api.clusterState({ id: 'empty-c', area: 'area:engine', ids: [] }, pk, { h111111111111: 'c-1' })),
+    { done: false, openIds: [] }, 'empty cluster is not marked batched by unrelated entries');
+  pk.batched.add('dup-cluster');
+  assert.deepEqual(plain(api.clusterState(c, pk, null)),
+    { done: true, openIds: [] }, 'in-memory pk.batched still marks cluster filed before next snapshot');
+});

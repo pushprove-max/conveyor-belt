@@ -2,7 +2,7 @@
 # `conveyor.sh setup [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-map yes|no] [--test-progress yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--serena yes|no] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`:
 # the project set up for Conveyor (setup(), lib/setup.sh), from its checkout; `conveyor.sh setup pack-commit [yes | no]`:
 # the pack committed on the default branch on the owner's yes (packcommit(), lib/setup.sh); `conveyor.sh setup desktop`:
-# /units's bundle for Claude Desktop built, and opened on macOS (desktopbundle(), lib/setup.sh). Sourced by conveyor.sh.
+# /pulse's bundle for Claude Desktop built, and opened on macOS (desktopbundle(), lib/setup.sh). Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1

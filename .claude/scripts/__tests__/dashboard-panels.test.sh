@@ -359,4 +359,21 @@ sw_json=$(sed '1s/^window\.DASH = //; $s/;[[:space:]]*$//' "$SW/out/data.js")
 [ "$(jq -c '[.panels.health.data.update, .panels.board.data.ok]' <<<"$sw_json")" = '[null,true]' ] \
   || fail "retained data.js still named the previous release after switching installed Board releases: $sw_json"
 
+# Self-heals entry hd8dcb105a481. Bug it catches: testsOf omitted batched self-heal ids, so the Commit patterns drawer
+# could not tell after a reload that a root-cause cluster's entries were already held or fixed by batch cards.
+BATCH_SNAP=$(snap '{
+  "selfheals": {
+    "entries": [],
+    "batched": {"h111111111111": "c-batch-1"},
+    "docs": {"areas": [], "entries": [], "batched": {"d222222222222": 42}},
+    "dropped": [
+      {"id": "h333333333333", "dropped": {"why": "fixed", "batch": "c-batch-2", "filed": "c-batch-2"}},
+      {"id": "h444444444444", "dropped": {"why": "fixed", "batch": false, "filed": null}}
+    ]
+  }
+}')
+parts '{"limit": null}' "$BATCH_SNAP"
+q '.panels.tests.data.healsBatched' '{"h111111111111":"c-batch-1","d222222222222":42,"h333333333333":"c-batch-2"}' \
+  "tests panel must expose healsBatched from selfheals.batched, docs.batched and fixed-batch dropped entries"
+
 echo "dashboard-panels: ok"

@@ -1326,7 +1326,7 @@ routecall() { # <claude|codex> <model, or "" for the CLI's own default> [<route 
     # lines are read as its text: a result's message, and every line that is not JSON.
     if [ $rc = 0 ] && jq -Rne '[inputs | try fromjson catch null | objects | select(.type == "assistant") | .message.usage | objects
         | [.[] | numbers] | add // 0] | length > 0 and all(. == 0)' <<<"$o" >/dev/null 2>&1; then
-      echo "warning: claude$([ -z "${3:-}" ] || jq -r '" through \(.baseUrl // "https://api.anthropic.com")"' <<<"$3") reports token usage 0 in every answer of its stream: a card's cost on /units and the Board is shown only when its step ends" >&2
+      echo "warning: claude$([ -z "${3:-}" ] || jq -r '" through \(.baseUrl // "https://api.anthropic.com")"' <<<"$3") reports token usage 0 in every answer of its stream: a card's cost on /pulse and the Board is shown only when its step ends" >&2
     fi
     o=$(jq -Rr '. as $l | (try fromjson catch null) as $e | if ($e | type) != "object" then $l elif $e.type == "result" then ($e.result // empty | tostring) else empty end' <<<"$o" 2>/dev/null) || :
   fi
