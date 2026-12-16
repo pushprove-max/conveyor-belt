@@ -8,6 +8,7 @@ Run by conveyor/unit/unit.sh when either file changes: PYTHONPATH=conveyor pytho
 # unit: conveyor/pylib/foreman/common_filing.py
 # unit: conveyor/pylib/foreman/check_issue.py
 # unit: conveyor/pylib/foreman/filing.py
+# unit: conveyor/pylib/tests/foreman/filing_data_fixture.py
 import io
 import json
 import os
@@ -19,10 +20,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 from pylib.foreman import check_issue, common, common_filing, filing, plugin_issue
+from pylib.tests.foreman.filing_data_fixture import RUN, TWO, checkout, ssh
 
 ONE = "## Cause\nNo plan is stored.\nBenefit: the owner decides.\n## Done when\n- The plan is stored.\n"
-TWO = ('## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\nMockup lines: M1-2\n## Controls\n'
-       '- "Plan": no action\n## Data\n- the plan (M1-M2): written by <k>; read again: page load only\n## Done when\n- The panel shows the plan.\n')
 
 
 class Ask(unittest.TestCase):
@@ -63,35 +63,9 @@ class Ask(unittest.TestCase):
         self.assertIn("a test is not a writer: `lib/store.test.sh`", err)
 
 
-def _checkout(tc):
-    """A git checkout in a new folder whose lib/store.sh, tracked, holds store_put: the build host's main checkout."""
-    d = tempfile.TemporaryDirectory()
-    tc.addCleanup(d.cleanup)
-    os.mkdir(d.name + "/lib")
-    with open(d.name + "/lib/store.sh", "w") as f:
-        f.write("store_put() { :; }\n")
-    subprocess.run(["git", "init", "-q", d.name], check=True)
-    subprocess.run(["git", "-C", d.name, "add", "lib/store.sh"], check=True)
-    return d.name
-
-
-def _ssh(tc, line):
-    """A folder for PATH with an `ssh` whose body is line. With `exec bash -c "${@: -1}"` (its last argument is the
-    command) it runs the real host-side read on a folder of this machine, with no ssh server."""
-    d = tempfile.TemporaryDirectory()
-    tc.addCleanup(d.cleanup)
-    with open(d.name + "/ssh", "w") as f:
-        f.write("#!/usr/bin/env bash\n" + line + "\n")
-    os.chmod(d.name + "/ssh", 0o755)
-    return d.name
-
-
-RUN = 'exec bash -c "${@: -1}"'
-
-
 class Hook(unittest.TestCase):
     def setUp(self):
-        self.h = _checkout(self)
+        self.h = checkout(self)
 
     def data(self, k, line=RUN):
         """The hook's _data of a `gh issue create -R` filing in a record whose main is on the build host "build", its
@@ -100,7 +74,7 @@ class Hook(unittest.TestCase):
         with mock.patch.object(common, "foreman", return_value=True), \
                 mock.patch.object(filing, "filing_read", return_value=f), \
                 mock.patch.object(common, "host_ssh", return_value="build"), \
-                mock.patch.dict(os.environ, {"PATH": _ssh(self, line) + ":" + os.environ["PATH"]}):
+                mock.patch.dict(os.environ, {"PATH": ssh(self, line) + ":" + os.environ["PATH"]}):
             return filing._data([("example/alpha", self.h)])
 
     def test_the_hook_reads_the_writer_on_the_build_host(self):
@@ -153,11 +127,11 @@ class CheckIssue(unittest.TestCase):
         # Bug caught: check-issue never read the host file, so with its ssh target it read the writer in this machine's
         # checkout, not in the record's main on the build host as the hook does: it refused a writer the hook let
         # file, and passed one the build host does not have. This checkout has no lib/store.sh; the host's has.
-        h = _checkout(self)
+        h = checkout(self)
         with tempfile.TemporaryDirectory() as m, mock.patch.object(common, "HOSTF", ""), \
                 mock.patch.object(common, "CONVEYOR_MAIN", ""), \
                 mock.patch.dict(os.environ, {"CONVEYOR_MAIN": m, "XDG_CONFIG_HOME": m,
-                                             "PATH": _ssh(self, RUN) + ":" + os.environ["PATH"]}):
+                                             "PATH": ssh(self, RUN) + ":" + os.environ["PATH"]}):
             subprocess.run(["git", "init", "-q", m], check=True)
             subprocess.run(["git", "-C", m, "remote", "add", "origin", "https://example.com/example/alpha.git"], check=True)
             os.mkdir(m + "/conveyor")

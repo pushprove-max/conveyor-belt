@@ -8,7 +8,8 @@
 # (`control rules harmbatch=on`; false at first and in a record with no such key): for each area of the self-heals list
 # with a parked harm entry (harmentry, below: effect harm, or a parked cleanup; no batch card holds it) and no open card that holds such an entry of that area
 # (healssweepopen() on the self-heals list), one harm batch card of up to healsbatchmax() (lib/heals.sh) such entries,
-# in list order (healsbatch() --queue: released at once, so a project whose new issues start held builds it with no
+# of one kind (cleanup or not), the kind whose entry leaves first offered first and in list order within each kind
+# (healsbatch() --queue: released at once, so a project whose new issues start held builds it with no
 # owner step). An entry whose card has not ended waits, as healsbatch() has it: the area's entries are offered that many
 # at a time, and a part whose entries all wait (exit 2) gives way to the next, so waiting entries never hide ready ones.
 # Prints what it filed; a card that could not be filed is said on stderr, and a later turn tries again. Exit 0 when it
@@ -52,7 +53,7 @@ healsharmbatch() {
   healsbatchareas 'Harm batch' harmentry harm
 }
 # healsbatchareas <title> <entry test> <kind>: the filing that healsharmbatch() and healsselfbatch()
-# (lib/healsselfbatch.sh) share. For each area of the self-heals list, in list order, with an open entry (no batched
+# (lib/healsselfbatch.sh) share. For each area of the self-heals list with an open entry (no batched
 # value) that the jq test <entry test> (with HEALSHARMJQ's defs) accepts, and no open card of that area's such entries
 # (healssweepopen() with <kind>: harm or self), one queued card "<title>: <area>" of up to healsbatchmax() of them,
 # read once for the turn and handed to healsgroups() (lib/heals.sh) as HEALSBATCHN. Prints what it filed, says a failed card on stderr; exit 0 when it filed a card, else 1.

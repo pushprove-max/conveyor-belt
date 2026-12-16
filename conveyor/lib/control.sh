@@ -2605,6 +2605,15 @@ holdlog() { # <issues json> <by>
   jq -cn --argjson d "$1" --arg by "$2" --arg t "$(clock)" '$d[] | {at: $t, issue: ., by: $by}' >> "$HOLDLOG" \
     || echo "conveyor: cannot write $HOLDLOG; the hold of $(jq -r 'map("#\(.)") | join(", ")' <<<"$1") was dropped by $2 with no line there" >&2
 }
+# Reads HOLDLOG (holdlog()) as a JSON array of {issue, at} objects ([] when HOLDLOG does not exist). With an optional
+# JSON list of issue numbers, keeps only entries for those issues while still checking every line. Fails when HOLDLOG
+# cannot be read or any line is not an object with numeric issue and string at.
+holddrops() { # [<issues json>]
+  [ -e "$HOLDLOG" ] || { echo '[]'; return 0; }
+  jq -cn --argjson k "${1:-null}" '[inputs | if type == "object" and (.issue | type) == "number" and (.at | type) == "string"
+    then if $k == null or (.issue | IN($k[])) then {issue, at} else empty end
+    else error("a line is not {at, issue}") end]' "$HOLDLOG" 2>/dev/null
+}
 # Under the lock: the notes of <issue> go from SPLITHELD (splitfence(), lib/grow.sh), so their holds are no longer a
 # withdrawal's, and a later card that keeps one leaves its hold (splitmine()). A note that cannot be read or written
 # is said on stderr.

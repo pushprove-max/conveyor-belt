@@ -186,11 +186,14 @@ listown() { # <worktree>
     fi
     ownnote
 }
-# The test files the card's staged change adds or changes (listcmd()'s own files), one a line: the pack's test patterns
-# (testpaths()), no shared helper or data file (testonly()) and no helper module of a test folder (nothelpers()). cardland.sh pretest() asks it
-# too: a change with none runs no test before its review.
-owntests() { # <worktree>
-  git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testonly | nothelpers "$1"
+# The test files the staged change against <base> (default HEAD, in index <index> when given) adds or changes
+# (listcmd()'s own files), one a line: the pack's test patterns (testpaths()), no shared helper or data file
+# (testonly()) and no helper module of a test folder (nothelpers()). cardland.sh pretest() and followups.sh mainholds()
+# ask it too: a change with none runs no test before its review.
+owntests() { # <worktree> [<base>] [<index>]
+  local a=(-C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM "${2:-HEAD}" --)
+  if [ -n "${3:-}" ]; then GIT_INDEX_FILE=$3 git "${a[@]}"
+  else git "${a[@]}"; fi 2>/dev/null | testonly | nothelpers "$1"
 }
 # Of the test files on stdin (testpaths()), one a line, those that are no helper module of a test folder: a file in a
 # test folder (test, tests, __tests__) whose name no name glob of the pack's tests.patterns matches, nor is named as a

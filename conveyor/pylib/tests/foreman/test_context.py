@@ -104,8 +104,8 @@ class ManualLine(unittest.TestCase):
 
 class PluginNotes(unittest.TestCase):
     def test_start_leaves_out_a_note_that_names_its_issue(self):
-        # Catches a Foreman start that does not read conveyor/foreman/filed-note.ere, the filter /units counts by, or
-        # reads its [[:space:]] as a Python class: the start then asked again to file a note already filed as #12.
+        # Catches a Foreman start that reads conveyor/foreman/filed-note.ere's [[:space:]] as a Python character class
+        # instead of \s: the start then asked again to file a note already filed as "#12 .".
         t = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, t, True)
         saved = common.FD

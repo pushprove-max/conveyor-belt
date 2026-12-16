@@ -366,13 +366,12 @@ splitfence() { # <issue> <slice>...
 # the note or HOLDLOG cannot be read, or HOLDLOG holds a line that is not {at, issue} (the holds stay, and the owner can
 # release them). Fails when <made> is not a list of numbers and nulls.
 splitmine() { # <made json> <slice>...
-  local k m l='[]'
+  local k m l
   k=$(jq -cn '$ARGS.positional | map(tonumber)' --args "${@:2}") \
     && k=$(jq -c --argjson s "$k" 'if type == "array" and all(type == "number" or . == null) then [.[] | numbers | select(IN($s[]))] else error("made is not a list of numbers") end' <<<"$1") \
     && [ -n "$k" ] || return 1
   [ "$k" != '[]' ] && [ -e "$SPLITHELD" ] && m=$(jq -ce 'objects' "$SPLITHELD" 2>/dev/null) || { echo '[]'; return 0; }
-  [ ! -e "$HOLDLOG" ] || l=$(jq -cn --argjson k "$k" '[inputs | if type == "object" and (.issue | type) == "number" and (.at | type) == "string"
-    then select(.issue | IN($k[])) else error("a line is not {at, issue}") end]' "$HOLDLOG" 2>/dev/null) || { echo '[]'; return 0; }
+  l=$(holddrops "$k") || { echo '[]'; return 0; }
   jq -cn --argjson k "$k" --argjson m "$m" --argjson l "$l" '[$k[] | . as $x | ($m[tostring] | strings) as $t | select(all($l[]; .issue != $x or .at < $t))]'
 }
 # Closes each <slice> as not planned. When the close of one or more fails, prints each of them (#N, #M) and fails: a

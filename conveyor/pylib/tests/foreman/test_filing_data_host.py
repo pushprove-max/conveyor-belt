@@ -5,6 +5,7 @@ check-issue reads the record the hook files in. An `ssh` stub on PATH runs the r
 machine. Run by conveyor/unit/unit.sh when a file it names changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/pylib/foreman/filing_data.py
 # unit: conveyor/pylib/foreman/check_issue.py
+# unit: conveyor/pylib/tests/foreman/filing_data_fixture.py
 import importlib
 import io
 import json
@@ -18,31 +19,15 @@ from unittest import mock
 
 from pylib import nofollow
 from pylib.foreman import check_issue, common, filing, filing_data
-
-BODY = ('## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\nMockup lines: M1-2\n## Controls\n'
-        '- "Plan": no action\n## Data\n- the plan (M1-M2): written by <k>; read again: page load only\n## Done when\n'
-        '- The panel shows the plan.\n')
+from pylib.tests.foreman.filing_data_fixture import TWO, checkout, ssh
 
 
 class Host(unittest.TestCase):
     def setUp(self):
         """self.h: the build host's main checkout, a git checkout of example/alpha whose lib/store.sh, tracked, holds
         store_put; self.path: PATH with an `ssh` that runs its last argument (the command) here, with no ssh server."""
-        d = tempfile.TemporaryDirectory()
-        self.addCleanup(d.cleanup)
-        self.h, b = d.name + "/h", d.name + "/bin"
-        os.makedirs(self.h + "/lib")
-        os.mkdir(b)
-        with open(self.h + "/lib/store.sh", "w") as f:
-            f.write("store_put() { :; }\n")
-        subprocess.run(["git", "init", "-q", self.h], check=True)
-        subprocess.run(["git", "-C", self.h, "add", "lib/store.sh"], check=True)
-        subprocess.run(["git", "-C", self.h, "remote", "add", "origin", "https://example.com/example/alpha.git"], check=True)
-        # stub: the build host's ssh, so the real host-side read runs on this machine.
-        with open(b + "/ssh", "w") as f:
-            f.write('#!/usr/bin/env bash\nexec bash -c "${@: -1}"\n')
-        os.chmod(b + "/ssh", 0o755)
-        self.path = b + ":" + os.environ["PATH"]
+        self.h = checkout(self, "https://example.com/example/alpha.git")
+        self.path = ssh(self) + ":" + os.environ["PATH"]
 
     def test_a_file_in_place_of_a_tracked_folder_is_no_writer_on_the_build_host(self):
         # Bug caught: the build host's read took a path as tracked when git tracked a file below it (lib/store/w.sh), so
@@ -55,7 +40,7 @@ class Host(unittest.TestCase):
         os.rmdir(self.h + "/lib/store")
         with open(self.h + "/lib/store", "w") as f:
             f.write("store_put() { :; }\n")
-        f = SimpleNamespace(card=False, ti=False, refuse="", text=common.unfenced(BODY.replace("<k>", "lib/store:store_put")))
+        f = SimpleNamespace(card=False, ti=False, refuse="", text=common.unfenced(TWO.replace("<k>", "lib/store:store_put")))
         with mock.patch.object(common, "foreman", return_value=True), \
                 mock.patch.object(filing, "filing_read", return_value=f), \
                 mock.patch.object(common, "host_ssh", return_value="build"), \
@@ -75,7 +60,7 @@ class Host(unittest.TestCase):
             f.write("store_put() { :; }\n")
         os.symlink("../../outside.sh", self.h + "/lib/link.sh")
         subprocess.run(["git", "-C", self.h, "add", "lib/link.sh"], check=True)
-        f = SimpleNamespace(card=False, ti=False, refuse="", text=common.unfenced(BODY.replace("<k>", "lib/link.sh:store_put")))
+        f = SimpleNamespace(card=False, ti=False, refuse="", text=common.unfenced(TWO.replace("<k>", "lib/link.sh:store_put")))
         with mock.patch.object(common, "foreman", return_value=True), \
                 mock.patch.object(filing, "filing_read", return_value=f), \
                 mock.patch.object(common, "host_ssh", return_value="build"), \
@@ -98,7 +83,7 @@ class Host(unittest.TestCase):
             with open(m + "/conveyor/host.json", "w") as f:
                 f.write(json.dumps({"ssh": "build", "records": [{"repo": "alpha-build", "main": self.h}]}))
             with open(m + "/good.md", "w") as f:
-                f.write(BODY.replace("<k>", "lib/store.sh:store_put"))
+                f.write(TWO.replace("<k>", "lib/store.sh:store_put"))
             with redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(check_issue.main([m + "/good.md"]), 0, err.getvalue())
 
@@ -113,7 +98,7 @@ class Host(unittest.TestCase):
             subprocess.run(["git", "init", "-q", m], check=True)
             subprocess.run(["git", "-C", m, "remote", "add", "origin", "https://example.com/example/beta.git"], check=True)
             with open(m + "/body.md", "w") as f:
-                f.write(BODY.replace("<k>", "lib/store.sh:store_put"))
+                f.write(TWO.replace("<k>", "lib/store.sh:store_put"))
             with redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(check_issue.main([m + "/body.md", "-R", "example/alpha", "--kind", "feat"]), 0, err.getvalue())
                 self.assertEqual(check_issue.main([m + "/body.md", "--repo", "example/beta"]), 1, err.getvalue())

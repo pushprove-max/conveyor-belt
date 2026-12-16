@@ -464,7 +464,6 @@ def release(c, a, args, o):
     keep = o.get("umbrellas") or []
     c["held"] = [x for x in c["held"] if x not in v or x in keep]
     c["startSeen"] = sorted({*c["startSeen"], *v})
-    handheld(c)
     if a == "now":
         nowlist(c, v, o)
 

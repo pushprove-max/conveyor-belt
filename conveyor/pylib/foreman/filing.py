@@ -124,8 +124,10 @@ def _targets(bad, check_only):
         return ""
     rc, recs = _sh(["bash", common.FHERE + "/filing-target.sh", "targets", recs], run.IN + "\n")
     if rc != 0:
+        why = ("cannot check whether this project runs Conveyor" if check_only
+               else "cannot set only that project's new issues to start held")
         deny(f"Not run: the project this command files an issue in could not be read ({recs[:400]}), so the hook "
-             "cannot set only that project's new issues to start held. File each issue with gh issue create, in its "
+             f"{why}. File each issue with gh issue create, in its "
              "project's checkout or with -R <owner>/<name>, and with no expansion in its options.")
         return None
     return recs

@@ -474,27 +474,15 @@ def snapshot(repo):
 
 
 def fromsnapshot(text):
-    """The project's test files (tests.files, less those removed), as {file: its cases (a list of names) or None}, and
-    the control record of the Board's snapshot <text>; ValueError or TypeError, naming the part, for a snapshot of any
-    other shape."""
+    """The control record of the Board's snapshot <text>; ValueError or TypeError, naming the part, for a snapshot of
+    any other shape."""
     try:
         snap = json.loads(text)
     except ValueError as e:
         raise ValueError(f'the snapshot is not JSON: {e}') from e
     if not isinstance(snap, dict) or not isinstance(snap.get('control'), dict):
         raise TypeError('the snapshot has no control record (control)')
-    tests = snap.get('tests')
-    if not isinstance(tests, dict) or not isinstance(tests.get('files'), list):
-        raise TypeError('the snapshot has no list of test files (tests.files)')
-    files = {}
-    for n, e in enumerate(tests['files']):
-        if not isinstance(e, dict) or not isinstance(e.get('file'), str) or not e['file'] \
-                or not isinstance(e.get('removed', False), bool) or 'cases' not in e \
-                or not (e['cases'] is None or isinstance(e['cases'], list) and all(isinstance(c, str) for c in e['cases'])):
-            raise ValueError(f'tests.files[{n}] of the snapshot is not a test file entry: {json.dumps(e)[:200]}')
-        if not e.get('removed'):
-            files[e['file']] = e['cases']
-    return files, snap['control']
+    return snap['control']
 
 
 def copysuite(repo, state):
@@ -608,7 +596,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         state = a.state or statefolder(a.repo)
-        control = fromsnapshot(snapshot(a.repo))[1]
+        control = fromsnapshot(snapshot(a.repo))
         suite = copysuite(a.repo, state)
         facts = audit(a.repo, state, a.host, a.target, machine(a.shm), suite, control)
     except (ValueError, TypeError) as e:

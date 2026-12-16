@@ -940,7 +940,7 @@ mainholds() { # <card> <issue> <worktree> <issue json> <commit>
   # case. Main's copy of each must hold every line the patch adds to it, so a case of the card that main's copy lacks
   # is not taken as run.
   if d=$(mktemp -d) && { GIT_INDEX_FILE=$d/index git -C "$wt" read-tree "$5" && GIT_INDEX_FILE=$d/index git -C "$wt" apply --cached "$wt.patch"; } 2>/dev/null; then
-    mapfile -t fs < <(GIT_INDEX_FILE=$d/index git -C "$wt" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM "$5" -- 2>/dev/null | testonly | nothelpers "$wt")
+    mapfile -t fs < <(owntests "$wt" "$5" "$d/index")
     tr=$(GIT_INDEX_FILE=$d/index git -C "$wt" write-tree 2>/dev/null) || tr=''
     for f in "${fs[@]}"; do
       if [ ! -f "$wt/$f" ]; then why+=" its test file $f is not on main;"
