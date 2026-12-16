@@ -704,7 +704,7 @@ footer {
     <p>The session keeps the Foreman role when you continue it, resume it, or run <code>/clear</code> inside it until you end it or another session takes over. To end the Foreman role in that session, run:</p>
     <pre><code>/conveyor-belt:foreman off</code></pre>
 
-    <p>An idle Antigravity server restart can disconnect the chat. After a minute without a check from the chat, watchers save wakes for up to 90 more minutes. The interactive lease also ends after four hours without new input. Saved wakes stay on disk. Send a prompt in the same chat to collect them while it holds the role.</p>
+    <p>An idle Antigravity server restart can disconnect the chat. While the chat checks in, the interactive lease stays active without new input. After a minute without a check from the chat, watchers save wakes for up to 90 more minutes, unless four hours have passed without new input. Saved wakes stay on disk. Send a prompt in the same chat to collect them while it holds the role.</p>
 
     <h3>Terminal Foreman for any of the four CLIs</h3>
     <p>You can also run a dedicated terminal Foreman directly from a shell in the main checkout with <code>--cli</code>:</p>

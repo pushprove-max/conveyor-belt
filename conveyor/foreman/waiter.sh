@@ -66,7 +66,7 @@
 # to a new install (its new copy may end before it runs them), one whose install is gone with no delivery, or one whose
 # hook's stderr takes no wake (Claude Code's /restart: the session's process lives, its old hook is not read). Such a
 # waiter starts it (reviver) in a process group of its own, out of waiter.lock. Every CONVEYOR_FOREMAN_REVIVE s (30)
-# it looks: it ends when the session's process has ended, when the session is no Foreman (off, a claim by another
+# it looks: it ends when the session's process has ended (or for native delivery, when the Foreman lease has ended), when the session is no Foreman (off, a claim by another
 # session), or when a waiter holds waiter.lock (a stop or a claim that took over, the moved one's); else it runs
 # `waiter.sh --check` of the newest version folder under versions/ (by the folder's time; this copy when there is
 # none), which starts a waiter that listens until the next stop. After 10 tries with none running it writes one
@@ -146,11 +146,22 @@ newest() {
   done
   printf '%s' "${n:-$SELF}"
 }
+# native_session: 0 when this session uses interactive native delivery (via CONVEYOR_INTERACTIVE_CLI=agy or a
+# matching $FD/delivery.json record for a non-empty $SID).
+native_session() {
+  [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ] && return 0
+  [ -n "$SID" ] && [ -f "$FD/delivery.json" ] \
+    && jq -e --arg s "$SID" 'type == "object" and .session == $s' "$FD/delivery.json" >/dev/null 2>&1 7>&-
+}
 # --revive (see the top): the tries to start the watchers again, 10 at most, each after CONVEYOR_FOREMAN_REVIVE s.
 if [ "$MODE" = --revive ]; then
   for n in $(seq 0 10); do
     sleep "${CONVEYOR_FOREMAN_REVIVE:-30}"
-    kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null && foreman "$SID" || exit 0
+    if native_session; then
+      foreman "$SID" && bash "$FHERE/foreman.sh" native tick "$SID" >/dev/null 2>&1 || exit 0
+    else
+      [[ ${CONVEYOR_FOREMAN_SESSION_PID:-} =~ ^[1-9][0-9]*$ ]] && kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null && foreman "$SID" || exit 0
+    fi
     [ -e "$FD/waiter.lock" ] && ! flock -n "$FD/waiter.lock" true 2>/dev/null && exit 0
     [ "$n" -lt 10 ] || break
     v=$(newest)
@@ -164,7 +175,7 @@ fi
 # do, as below: it ends here, before the walk up the processes, which only a hook that starts a waiter or takes one
 # over needs. Each prompt and tool call of the session runs it, so this is the common case.
 if [ "$MODE" = --check ] && [ -e "$FD/waiter.lock" ] && ! flock -n "$FD/waiter.lock" true 2>/dev/null; then
-  [ "${CONVEYOR_INTERACTIVE_CLI:-}" != agy ] || exit 0
+  ! native_session || exit 0
   { read -r _ _ osp _ < "$FD/waiter.pid"; } 2>/dev/null
   [[ ${osp:-} =~ ^[0-9]+$ ]] && ! kill -0 "$osp" 2>/dev/null || exit 0
   osp='' # read again below, when the lock is still held
@@ -191,7 +202,7 @@ else
   exec 7>>"$FD/waiter.lock" || exit 0
   if ! flock -n 7; then
     { read -r old _ osp _ < "$FD/waiter.pid"; } 2>/dev/null
-    if [[ ${osp:-} =~ ^[0-9]+$ ]] && [ "$osp" != "$CONVEYOR_FOREMAN_SESSION_PID" ] && ! kill -0 "$osp" 2>/dev/null; then
+    if ! native_session && [[ ${osp:-} =~ ^[0-9]+$ ]] && [ "$osp" != "$CONVEYOR_FOREMAN_SESSION_PID" ] && ! kill -0 "$osp" 2>/dev/null; then
       log "the $(case $MODE in '') echo stop ;; --start) echo "session's start" ;; *) echo hook ;; esac) of the session's process $CONVEYOR_FOREMAN_SESSION_PID takes over from the waiter $old, whose session's process $osp has ended"
     else
       osp=''
@@ -263,6 +274,17 @@ downfile() {
     printf '%s\n' "$1" > "$FD/watchers.down.$$" && mv -f "$FD/watchers.down.$$" "$FD/watchers.down"
   fi
 }
+# scrub_launcher_env: unsets inherited parent session-reaping tokens (*_SPAWN_TOKEN, *_SESSION_ID, *_CONVERSATION_ID,
+# excluding CONVEYOR_*) inside detached subshells before p_execsid so host runners do not reap detached waiters.
+scrub_launcher_env() {
+  local v
+  while IFS= read -r v; do
+    case $v in
+      CONVEYOR_*) ;;
+      *_SPAWN_TOKEN | *_SESSION_ID | *_CONVERSATION_ID) unset -v -- "$v" 2>/dev/null || : ;;
+    esac
+  done < <(compgen -e 7>&- 9>&-)
+}
 # handoff [<watcher left out>]: starts the waiter that listens until the next stop, on this one's lock (its fd 7), in
 # a process group of its own, its output nowhere (a hook's stderr open would hold the wake back), and names it in
 # waiter.pid before this one ends, so a stop that comes next finds it. The signals deliver ignores are set back first:
@@ -270,7 +292,7 @@ downfile() {
 # KILL 10 s after it.
 handoff() {
   local p g
-  (trap - TERM HUP INT; export CONVEYOR_FOREMAN_DOWN=${1:-}; p_execsid bash "$SELF" --held <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1) & p=$!
+  (trap - TERM HUP INT; scrub_launcher_env; export CONVEYOR_FOREMAN_DOWN=${1:-}; p_execsid bash "$SELF" --held <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1) & p=$!
   downfile "${1:-}"
   record_waiter "$p" || log "could not record waiter $p"
   # Its group is its own once its setsid ran; until then it is this waiter's, so this waits for that, 2 s at most.
@@ -286,7 +308,7 @@ reviver() {
   [ -z "$terminal" ] || return 0
   local s=$SELF
   [ -f "$s" ] || s=$(newest)
-  (trap - TERM HUP INT PIPE EXIT; p_execsid bash "$s" --revive <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1 7>&- 9>&-) &
+  (trap - TERM HUP INT PIPE EXIT; exec 7>&- 9>&-; scrub_launcher_env; p_execsid bash "$s" --revive <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1) &
 }
 if [ "$MODE" = --check ]; then
   foreman "$SID" || exit 0
@@ -352,7 +374,7 @@ stop_all() {
 # Otherwise the waiter stops its watchers and exits, freeing the lock without relaying a wake.
 # fnclash: allow live: waiter.sh is the Foreman's hook script, run as its own process, never sourced beside views.sh's live()
 live() {
-  if [ -z "$terminal" ] && [ "$MODE" = --held ] && [ "${CONVEYOR_INTERACTIVE_CLI:-}" = agy ]; then
+  if [ -z "$terminal" ] && [ "$MODE" = --held ] && native_session; then
     foreman "$SID" && delivery=$(bash "$FHERE/foreman.sh" native tick "$SID" 7>&-) && return 0
     why="the Foreman lease ended"
   elif kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null; then

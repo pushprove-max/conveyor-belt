@@ -28,10 +28,12 @@ def evaluate(folder, lease, now):
         healthy = "files" not in consumer and now - lease["heartbeat"] < 60 and alive(consumer["pid"], consumer["started"])
     else:
         consumer = {}
-    if now - lease["activity"] >= 4 * 3600 or now - lease["heartbeat"] >= 60 + 90 * 60:
+    if healthy:
+        lease["state"] = "ACTIVE"
+    elif now - lease["activity"] >= 4 * 3600 or now - lease["heartbeat"] >= 60 + 90 * 60:
         lease["state"] = "EXPIRED"
     else:
-        lease["state"] = "ACTIVE" if healthy else "DEGRADED"
+        lease["state"] = "DEGRADED"
     return consumer
 
 
