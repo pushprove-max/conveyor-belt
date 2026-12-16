@@ -305,38 +305,121 @@
   // A text as quoted lines ('> '), so that no fence or heading in it, or in a part of it cut from its end (a closing
   // fence with its opener cut off), opens a block or ends a section: the Done-when section after it is read (issueform.sh).
   const quoted = (text) => text.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n');
-  // An Optimize issue's draft: the title the engine knows it by (OPTIMIZE, lib/speedproof.sh), the measured numbers, and
-  // a judge's verdict (the one given, else the file's newest kept) with as much of the end of its text as the body
-  // holds, quoted. Each line is printable (the server refuses a body with a tab or another control character in a line).
+  // Printable single line: replace every Unicode control or separator character with an ASCII space so Python's
+  // str.isprintable() accepts every line of the body (dashboard_server_control.py test-issue).
+  const printableLine = (s) => String(s == null ? '' : s).replace(/[\p{C}\p{Z}]/gu, ' ').trimEnd();
+  // Neutralize runs of 3+ backticks or tildes so no quoted line matches fences.py's QFENCE or opens/closes a fence.
+  const noFence = (s) => s.replace(/`{3,}|~{3,}/g, (m) => Array.from(m).join(' '));
+  // Quote judge text safely for Optimize drafts, keeping as much of its end as fits maxLen (in both JS UTF-16 code
+  // units and Python Unicode characters). Every output line starts with '>' and has no 3+ backticks or tildes, so no
+  // fence or heading in the judge output (even after tail-truncation) can break fences.py or terminate ## Done when.
+  function quoteTail(raw, maxLen) {
+    if (maxLen <= 0) return '';
+    const cleaned = String(raw || '').split('\n').map((l) => noFence(printableLine(l))).join('\n').trim();
+    if (!cleaned) return '';
+    const full = quoted(cleaned);
+    if (full.length <= maxLen) return full;
+    const cps = Array.from(cleaned);
+    const formatFrom = (start) => quoted(`…${cps.slice(start).join('')}`);
+    let lo = 1, hi = cps.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (formatFrom(mid).length <= maxLen) hi = mid;
+      else lo = mid + 1;
+    }
+    if (lo >= cps.length) return '';
+    const out = formatFrom(lo);
+    return out.length <= maxLen ? out : '';
+  }
+  const OPTIMIZE_INTRO = [
+    'Optimize this test file: find the real CPU or wall-time bottleneck first, then speed it up, split it, merge it into another test file, or delete it while keeping what it tests.',
+    '',
+    'How to work:',
+    '- Diagnose the real bottleneck before editing (repeated setup, spawns, heavy fixtures, waits, or serialization).',
+    '- Map every case to its protected behaviour, failure mode, and real caller before changing code so no invariant is dropped.',
+    '- Delete or merge a case only when another test already proves that behaviour. Otherwise rebuild around the bottleneck with shared fixtures, less setup, deterministic sync, and the narrowest real caller within the repository\'s isolation, runner, and size limits.',
+    '- Do not weaken assertions, skip required process, concurrency, or error paths, bypass the real caller, or copy production logic into test helpers.',
+  ];
+  // The '## Done when' section the engine's GitHub write asks of every issue it files (issueform.sh), last, with room
+  // reserved for it: at most three bullets, with no fixed run count and no fixed time target.
+  const OPTIMIZE_DONE = [
+    '',
+    '## Done when',
+    '- The real bottleneck is addressed: the test file is sped up, split, merged into another file, or deleted.',
+    '- Every protected behaviour, real caller, and required error or concurrency path stays covered, with no weakened assertions or copied production logic.',
+    '- Any deleted or merged case names the kept test that proves it, and the result follows the repository\'s isolation, runner, and size limits.',
+  ];
+  // Fit as many newest-first run summaries as stay within maxLen, falling back to 'none'.
+  function fitRecentRuns(runs, maxLen) {
+    const runParts = runs.map((r) => printableLine(`${one(r.cpu)} CPU s (${runBy(r)})`));
+    if (!runParts.length) return 'none';
+    const kept = [];
+    for (let i = 0; i < runParts.length; i += 1) {
+      const next = kept.length ? `${kept.join(', ')}, ${runParts[i]}` : runParts[i];
+      if (next.length > maxLen) break;
+      kept.push(runParts[i]);
+    }
+    return kept.length ? kept.join(', ') : 'none';
+  }
+  // Optional evidence list: reserve its heading and overflow line before appending items so BODY_MAX is never exceeded.
+  function appendEvidenceList(target, head, items, said, remaining) {
+    if (!items.length) return;
+    const headCost = 2 + head.length;
+    const moreLine = (n) => `- and ${n} more`;
+    const chosen = [];
+    let cost = headCost;
+    for (let i = 0; i < items.length; i += 1) {
+      const line = noFence(printableLine(`- ${said(items[i])}`));
+      const leftAfter = items.length - i - 1;
+      const footerCost = leftAfter > 0 ? 1 + moreLine(leftAfter).length : 0;
+      if (cost + 1 + line.length + footerCost > remaining()) break;
+      chosen.push(line);
+      cost += 1 + line.length;
+    }
+    const omitted = items.length - chosen.length;
+    if (omitted > 0) {
+      const foot = moreLine(omitted);
+      if (cost + 1 + foot.length > remaining()) return;
+      chosen.push(foot);
+    }
+    if (chosen.length) target.push('', head, ...chosen);
+  }
+  // An Optimize issue's draft: the title the engine knows it by (OPTIMIZE, lib/speedproof.sh), bottleneck-first and
+  // invariant-preserving instructions, measured numbers, optional hollow/mutant evidence, and a judge's verdict (the
+  // one given, else the file's newest kept) with as much of the end of its text as the body holds, safely quoted.
+  // Required sections, headings, verdict framing, and Done-when are reserved inside BODY_MAX before optional evidence.
+  // Each line is printable (the server refuses a body with a tab, non-ASCII space, or other unprintable char).
   function draftIssue(f, given) {
     const file = f.file, v = given || verdictOf(file), runs = list(f.runs).filter(obj), last = obj(f.lastRun) || {};
-    const lines = ['Optimize this test file: speed it up, split it, merge it into another test file, or delete it. Keep what it tests.', '', 'What the Board measured:',
+    const measured = [
+      '',
+      'What the Board measured:',
       `- CPU s in its last run: ${one(f.cpu)}`,
       `- Median of its runs: ${one(f.median)} CPU s (${pct(f.change)} against its median)`,
       `- Clock / CPU in its last run: ${num(last.clockPerCpu) === null ? '—' : `${one(last.clockPerCpu)}×`}`,
       `- Runs on record: ${num(f.timedRuns) || 0}. Test steps that failed in it: ${num(f.failedSteps) || 0}. Flaky entries: ${num(f.flaky) || 0}.`,
-      `- Last runs, newest first: ${runs.map((r) => `${one(r.cpu)} CPU s (${runBy(r)})`).join(', ') || 'none'}`];
-    // The '## Done when' section the engine's GitHub write asks of every issue it files (issueform.sh), last, with room
-    // kept for it: the parts before it are cut to fit. It sets no run count and no time target.
-    const done = ['', '## Done when', '- The test file is sped up, split, merged into another or deleted, and what it tested is still tested.'];
-    const used = () => lines.concat(done).join('\n').length;
-    // A list of items under its heading: as many as the body holds with room for a line that counts the rest.
-    const add = (head, items, said) => {
-      if (!items.length) return;
-      lines.push('', head);
-      const at = items.findIndex((x) => { const l = `- ${said(x)}`.replace(/\p{C}/gu, ' '); if (used() + l.length + 40 > BODY_MAX) return true; lines.push(l); return false; });
-      if (at >= 0) lines.push(`- and ${items.length - at} more`);
-    };
+    ];
+    const verdictLines = v
+      ? ['', printableLine(`The judge's verdict (${v.end || v.start || 'unknown'}, ${v.cli} · ${v.model} · ${v.effort}): ${v.verdict}.`)]
+      : [];
+    const joinedLen = (arr) => arr.join('\n').length;
+    const runsPrefix = '- Last runs, newest first: ';
+    const baseLen = joinedLen([...OPTIMIZE_INTRO, ...measured, runsPrefix, ...verdictLines, ...OPTIMIZE_DONE]);
+    const runsText = fitRecentRuns(runs, Math.max(0, BODY_MAX - baseLen));
+    const beforeVerdict = [...OPTIMIZE_INTRO, ...measured, `${runsPrefix}${runsText}`];
+    const remaining = () => BODY_MAX - joinedLen([...beforeVerdict, ...verdictLines, ...OPTIMIZE_DONE]);
     // Its hollow cases, and the mutants its tests did not catch (#79), so the card fixes them too.
-    add('Hollow cases (they prove nothing): fix each one or delete it.', hollowOf(f), hollowSaid);
-    add('Surviving mutants (the code it tests was changed, and its tests still passed): add the assertions that catch each one.', survivors(f), survivorSaid);
+    appendEvidenceList(beforeVerdict, 'Hollow cases (they prove nothing): fix each one or delete it.', hollowOf(f), hollowSaid, remaining);
+    appendEvidenceList(beforeVerdict, 'Surviving mutants (the code it tests was changed, and its tests still passed): add the assertions that catch each one.', survivors(f), survivorSaid, remaining);
+    const judgeLines = [...verdictLines];
     if (v) {
-      lines.push('', `The judge's verdict (${v.end || v.start}, ${v.cli} · ${v.model} · ${v.effort}): ${v.verdict}.`);
-      const text = (S.texts.get(v.id) || '').split('\n').map((l) => l.replace(/[\p{C}\p{Z}]/gu, ' ').trimEnd()).join('\n').trim();
-      const room = BODY_MAX - used() - 40, chars = Array.from(quoted(text));
-      if (text && room > 0) lines.push('', 'The end of its text:', chars.length > room ? `…${chars.slice(-room).join('')}` : chars.join(''));
+      const quoteHead = 'The end of its text:';
+      const room = remaining() - (2 + quoteHead.length + 1);
+      const quotedText = quoteTail(S.texts.get(v.id) || '', room);
+      if (quotedText) judgeLines.push('', quoteHead, quotedText);
     }
-    return { kind: 'issue', repo: S.d.repo, file, title: `Optimize the test file ${file}`, body: lines.concat(done).join('\n'), verdict: v ? v.verdict : null };
+    const body = [...beforeVerdict, ...judgeLines, ...OPTIMIZE_DONE].join('\n');
+    return { kind: 'issue', repo: S.d.repo, file, title: `Optimize the test file ${file}`, body, verdict: v ? v.verdict : null };
   }
   // A Fix failures issue's draft (#188): the title the engine knows it by (FIXFAILS, lib/speedproof.sh), what to do, its
   // failures that no card's change caused (flaky or main) with their failing cases, the cause lines of a judge (the one

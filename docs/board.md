@@ -3267,11 +3267,20 @@ shows the mutation check of the file. A tab's content is never taller than the w
 one scrolls inside its tab.
 
 Judge (Judge this test) and Run (Run this file now) start at once.
-Optimize shows the issue first, with the title "Optimize the test file <file>", the file's numbers, its hollow cases,
-its surviving mutants (so that the card adds the assertions that catch them) and the newest verdict of Judge, with
-the end of its text as a quote. It ends with a "## Done when" section with no run count and no time target: the file is sped up,
-split, merged into another or deleted, and what it tested is still tested. Keep that section when you edit: Conveyor files no
-issue without it. Edit it, then click "File this issue". Cancel files nothing. More holds Explain the slowdown,
+Optimize shows the issue first, with the title "Optimize the test file <file>". Its draft starts with instructions to
+find the real bottleneck first and map each case to its behaviour and real caller. It tells the card to delete or merge
+only redundant cases, and otherwise rebuild around the bottleneck without weakening assertions or copying production
+logic. Next come the file's numbers, its hollow cases, its surviving mutants (so that the card adds the assertions that
+catch them), and the newest verdict of Judge with the end of its text quoted safely. The Board reserves the required
+sections, headings, verdict line, and "## Done when" section inside the 2,500-character printable body limit before
+adding optional evidence. Quoted judge output neutralizes code fences and headings so they cannot break "## Done when".
+The draft ends with a "## Done when" section of three bullets with no run count and no time target. They require the
+change to address the real bottleneck by speeding up, splitting, merging, or deleting the file. Every protected
+behaviour, real caller, and error or concurrency path must stay covered, with no weakened assertions or copied
+production logic. Any deleted or merged case must name the kept test that proves it, and the result must follow the
+repository's isolation, runner, and size limits.
+Keep that section when you edit: Conveyor files no issue without it. Edit it, then click "File this issue". Cancel
+files nothing. More holds Explain the slowdown,
 Mutation check, Split it, Keep a case off, Close its issue as done and Mark as slow on purpose
 (`conveyor.sh test-settings`). Use the arrow keys to move in the More menu, and Escape to close it.
 
@@ -3409,8 +3418,12 @@ For each Mutation check, the bar shows the state of the check of that file. One 
 When no reply comes back from the Board for Judge, Run or Optimize, the bar marks no file as refused. It says that
 the build machine may have done some of them, and that you must check the row of each file before you click again. When no reply comes back for Mutation check, the bar shows each file as refused.
 
-An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. It does
-not need a test that fails on main. The card must do what the judge's verdict in the issue asks. A file it keeps runs
+An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. Row
+Optimize, Bulk Optimize, and "Optimize with this verdict" (for speed up, split, merge, or delete) all use the same
+bottleneck-first, invariant-preserving Optimize draft. Fix failures and a Judge verdict of stabilise stay on the
+separate Fix failures draft. An Optimize card does not need a test that fails on main. The card must do what the
+judge's verdict in the issue asks, address the real bottleneck, and keep every protected behaviour and real caller
+covered without weakening assertions or copying production logic. A file it keeps runs
 alone on main's code and then with the change, in the same step. Other cards can start or end between the two runs, so
 the load on the machine can be different for each run. With the change, it
 must pass in fewer CPU seconds than on main's code, else the card is blocked with a reason that names the verdict and

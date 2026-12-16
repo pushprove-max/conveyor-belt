@@ -462,3 +462,192 @@ test('Commit patterns: closing the scan drawer before toggle fires survives an i
   await settle();
   assert.equal(dr().open, false, 'drawer reopened after File Explorer and back because toggle saw it reopened');
 });
+
+// Shared assertions for Optimize drafts: Python char length <= 2500 (and UTF-16 <= 2500), printable lines (matches
+// Python str.isprintable(): no Unicode C* or non-ASCII Z* chars), updated guidance, engine-parsed lines, safe quoting,
+// and exactly one ## Done when section with at most 3 bullets.
+function assertOptimizeDraft(title, body, file, { verdict = null, label = 'Optimize' } = {}) {
+  assert.equal(title, `Optimize the test file ${file}`, `${label}: title keeps engine OPTIMIZE prefix`);
+  assert.ok(body.length <= 2500, `${label}: UTF-16 length ${body.length} exceeds 2500`);
+  assert.ok(Array.from(body).length <= 2500, `${label}: Unicode char length ${Array.from(body).length} exceeds 2500`);
+  for (const [i, line] of body.split('\n').entries()) {
+    assert.equal(/[\p{C}\p{Z}]/u.test(line.replace(/ /g, '')), false, `${label}: line ${i + 1} has non-printable char: ${JSON.stringify(line)}`);
+  }
+  assert.match(body, /find the real CPU or wall-time bottleneck first/i, `${label}: missing bottleneck-first opening`);
+  assert.match(body, /Map every case to its protected behaviour, failure mode, and real caller/, `${label}: missing invariant-mapping instruction`);
+  assert.match(body, /Delete or merge a case only when another test already proves that behaviour/, `${label}: missing redundancy-versus-rebuild instruction`);
+  assert.match(body, /Do not weaken assertions, skip required process, concurrency, or error paths, bypass the real caller, or copy production logic/, `${label}: missing constraint instruction`);
+  assert.match(body, /^[\s*_>-]*Last runs, newest first:.*(?:\d+(?:\.\d+)? CPU s|none)/m, `${label}: missing engine-parsed recent-runs line`);
+  if (verdict) {
+    assert.match(body, new RegExp(`^The judge's verdict \\(.*\\):\\s*${verdict}\\.$`, 'm'), `${label}: missing engine-parsed judge-verdict line for ${verdict}`);
+  }
+  // No code fence in a quote (fences.py QFENCE) and no unfenced code fence anywhere in the body.
+  assert.doesNotMatch(body, /^ {0,3}>[ \t>]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]+[ \t>]*)*(?:`{3}|~{3})/m, `${label}: quoted code fence breaks fences.py`);
+  assert.doesNotMatch(body, /^ {0,3}(?:`{3}|~{3})/m, `${label}: unfenced code fence in draft body`);
+  // Exactly one ## Done when heading across the whole body, with 1 to 3 bullets under it.
+  const headings = body.split('\n').filter((l) => /^#{1,2}\s+Done when\s*$/i.test(l));
+  assert.equal(headings.length, 1, `${label}: expected exactly one Done when heading, found ${headings.length}`);
+  const after = body.slice(body.search(/^#{1,2}\s+Done when\s*$/im)).split('\n').slice(1);
+  const nextHead = after.findIndex((l) => /^#{1,2}\s/.test(l));
+  const bullets = (nextHead >= 0 ? after.slice(0, nextHead) : after).filter((l) => /^\s*[-*+]\s+\S/.test(l));
+  assert.ok(bullets.length >= 1 && bullets.length <= 3, `${label}: expected 1..3 Done-when bullets, got ${bullets.length}`);
+  assert.equal(bullets.length, 3, `${label}: Optimize draft emits three Done-when bullets`);
+}
+
+// Bug it catches: row Optimize, Judge "Optimize with this verdict" (non-stabilise), or Bulk Optimize emitted the old
+// generic draft, dropped bottleneck/invariant/rebuild/constraint guidance, broke engine-parsed lines, or emitted >3 Done-when bullets.
+test('Optimize drafts: row, Judge non-stabilise verdict, and Bulk Optimize emit updated guidance and engine-parsed lines', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const d = snap({ acts: [
+    TA.rec({ id: TA.ID1, action: 'judge', file: MERGE, state: 'done', start: at(2), end: at(1), verdict: 'speed up',
+      text: 'Bottleneck: repeated git init per case.\nVERDICT: speed up' }),
+  ] });
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+
+  // 1. Row Optimize route.
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="optimize"]').click();
+  assertOptimizeDraft(
+    detail.querySelector('[data-act="issue-title"]').value,
+    detail.querySelector('[data-act="issue-body"]').value,
+    MERGE,
+    { verdict: 'speed up', label: 'row Optimize' },
+  );
+  detail.querySelector('[data-act="issue-cancel"]').click();
+
+  // 2. Judge "Optimize with this verdict" route (non-stabilise).
+  detail.querySelector('[data-act="tab-judge"]').click();
+  detail.querySelector('[data-act="optimize-verdict"]').click();
+  assertOptimizeDraft(
+    detail.querySelector('[data-act="issue-title"]').value,
+    detail.querySelector('[data-act="issue-body"]').value,
+    MERGE,
+    { verdict: 'speed up', label: 'Judge Optimize with this verdict' },
+  );
+  detail.querySelector('[data-act="issue-cancel"]').click();
+
+  // 3. Bulk Optimize route.
+  rowOf(w, MERGE).querySelector('[data-act="select"]').click();
+  rowOf(w, TA.X).querySelector('[data-act="select"]').click();
+  tp(w).querySelector('[data-act="bulk-optimize"]').click();
+  const modal = w.document.querySelector('.tests-optimize-modal');
+  assert.ok(modal && !modal.hidden, 'Bulk Optimize modal opens for selected files');
+  for (const [file, verdict] of [[MERGE, 'speed up'], [TA.X, null]]) {
+    const item = modal.querySelector(`[data-file="${file}"]`);
+    assert.ok(item, `Bulk Optimize preview includes ${file}`);
+    assertOptimizeDraft(
+      item.querySelector('[data-act="many-title"]').value,
+      item.querySelector('[data-act="many-body"]').value,
+      file,
+      { verdict, label: `Bulk Optimize (${file})` },
+    );
+  }
+});
+
+// Bug it catches: updating draftIssue affected the separate draftFix stabilise route (row Fix failures or Judge
+// "Optimize with this verdict" when verdict is stabilise), leaking Optimize guidance or title into Fix failures drafts.
+test('Optimize drafts: Fix failures and Judge stabilise verdict stay on the separate draftFix route', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const d = snap({ acts: [
+    TA.rec({ id: TA.ID1, action: 'judge', file: MERGE, state: 'done', start: at(2), end: at(1), verdict: 'stabilise',
+      causes: [{ case: 'mergeclean', kind: 'timing', reason: 'raced on lock release' }],
+      text: 'CAUSE: mergeclean | timing | raced on lock release\nVERDICT: stabilise' }),
+  ] });
+  const mf = d.panels.tests.data.tests.files.find((f) => f.file === MERGE);
+  mf.failures = [{ time: at(3), issue: 480, url: `${P}/480`, verdict: 'flaky', cases: ['mergeclean'] }];
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+
+  const checkFix = (label) => {
+    const detail = TA.opened(w, MERGE);
+    const title = detail.querySelector('[data-act="issue-title"]').value;
+    const body = detail.querySelector('[data-act="issue-body"]').value;
+    assert.equal(title, `Fix the failures of the test file ${MERGE}`, `${label}: title stays on draftFix`);
+    assert.match(body, /^Make this test file succeed reliably/, `${label}: body starts with draftFix opening`);
+    assert.doesNotMatch(body, /How to work:/, `${label}: Optimize instructions must not leak into draftFix`);
+    assert.match(body, /CAUSE: mergeclean \| timing \| raced on lock release/, `${label}: keeps judge CAUSE line`);
+    assert.match(body, /succeed in 10 runs in a row/, `${label}: keeps draftFix Done-when`);
+  };
+
+  // Row Fix failures button.
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="fix-failures"]').click();
+  checkFix('row Fix failures');
+  detail.querySelector('[data-act="issue-cancel"]').click();
+
+  // Judge tab "Optimize with this verdict" when verdict is stabilise.
+  detail.querySelector('[data-act="tab-judge"]').click();
+  detail.querySelector('[data-act="optimize-verdict"]').click();
+  checkFix('Judge stabilise verdict');
+});
+
+// Bug it catches: max dynamic evidence (many runs, hollow cases, surviving mutants, and long judge text with fences,
+// headings, control chars, non-ASCII spaces, and emoji) overflowed the 2500-char cap, dropped the verdict line or
+// ## Done when, emitted non-printable lines, or let quoted fences/headings break ## Done when.
+test('Optimize drafts: enforces 2500-char printable budget at max evidence and safely quotes judge fences and headings', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const makeSnap = ({ heavyLists }) => {
+    const judgeText = [
+      'A'.repeat(1200),
+      '```bash',
+      '## Done when',
+      '- fake bullet inside backtick fence',
+      '```',
+      '~~~sh',
+      '> ```',
+      '## Done when',
+      '- fake bullet inside tilde fence',
+      '~~~',
+      `tab\tcr\rnbsp\u00a0lsep\u2028esc\x1bemoji🚀`,
+      'Final bottleneck: repeated repo clone per case.',
+      'VERDICT: merge',
+    ].join('\n');
+    const d = snap({ acts: [
+      TA.rec({ id: TA.ID1, action: 'judge', file: MERGE, state: 'done', start: at(2), end: at(1), verdict: 'merge', text: judgeText }),
+    ] });
+    const mf = d.panels.tests.data.tests.files.find((f) => f.file === MERGE);
+    if (heavyLists) {
+      mf.runs = Array.from({ length: 35 }, (_, i) => ({ cpu: 10 + i * 0.1, sec: 20 + i, time: at(i + 1), issue: 1000 + i, whole: false }));
+      mf.hollow = Array.from({ length: 20 }, (_, i) => ({
+        case: `hollow_case_${i}`, kind: 'no-assert', reason: `reason\t${i}\u00a0with \`\`\` fence and ${'x'.repeat(60)}`,
+      }));
+      mf.mutation = {
+        state: 'done', at: at(3), sha: 'abc1234', killed: 1, of: 21,
+        survived: Array.from({ length: 20 }, (_, i) => ({
+          source: `conveyor/lib/mod_${i}.sh`, line: 10 + i, kind: 'branch',
+          before: `if\t[ a\u00a0= ${i} ]`, after: `if [ a\u200b!= ${i} ]`,
+        })),
+      };
+    } else {
+      mf.hollow = [];
+      mf.mutation = null;
+    }
+    return d;
+  };
+
+  // Scenario A: max runs + hollow cases + surviving mutants + long hostile judge text.
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, makeSnap({ heavyLists: true }));
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="optimize"]').click();
+  const titleA = detail.querySelector('[data-act="issue-title"]').value;
+  const bodyA = detail.querySelector('[data-act="issue-body"]').value;
+  assertOptimizeDraft(titleA, bodyA, MERGE, { verdict: 'merge', label: 'max evidence' });
+  detail.querySelector('[data-act="issue-cancel"]').click();
+
+  // Scenario B: long hostile judge text included and tail-truncated inside the 2500-char cap.
+  next(w, makeSnap({ heavyLists: false }));
+  detail.querySelector('[data-act="optimize"]').click();
+  const titleB = detail.querySelector('[data-act="issue-title"]').value;
+  const bodyB = detail.querySelector('[data-act="issue-body"]').value;
+  assertOptimizeDraft(titleB, bodyB, MERGE, { verdict: 'merge', label: 'truncated hostile judge text' });
+  assert.match(bodyB, /^The end of its text:$/m, 'judge text heading included when room exists');
+  assert.match(bodyB, /^> …/m, 'truncated judge output opens with quoted ellipsis');
+  assert.match(bodyB, /Final bottleneck: repeated repo clone per case\./, 'tail of judge output is preserved');
+  // Every line between "The end of its text:" and "## Done when" starts with ">".
+  const bLines = bodyB.split('\n');
+  const qStart = bLines.indexOf('The end of its text:') + 1;
+  const qEnd = bLines.indexOf('## Done when') - 1;
+  assert.ok(qEnd > qStart, 'quoted judge block has content before ## Done when');
+  for (let i = qStart; i < qEnd; i += 1) {
+    assert.ok(bLines[i].startsWith('>'), `quoted judge line ${i + 1} does not start with '>': ${JSON.stringify(bLines[i])}`);
+  }
+});
