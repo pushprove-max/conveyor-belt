@@ -83,6 +83,23 @@ parts '{"limit": null}' "$(snap '{"health": {"state": "running", "machine": {"da
   "$(snap "{\"health\": {\"state\": \"$DAYPAUSE\", \"machine\": {\"dayUsd\": 800}}}")"
 q '.panels.machine.data.state' "\"$DAYPAUSE\"" "a pause read today under the limit in force pauses the machine head"
 
+# Bug it catches (self-heals h846a0fc66a2a): on a one-project Board after midnight, comparing snap.day against the
+# newest snapshot's own day kept yesterday's pause until the snapshot rebuilt; dayEnds (or local day when local) ends it.
+SAVED_NOW=$NOW
+NOW=1796774405 # 2026-12-09T00:00:05Z (5 s past UTC midnight)
+parts '{"limit": null}' "$(snap "{\"day\": \"2026-12-08\", \"health\": {\"time\": \"2026-12-08T23:59:50Z\", \"dayEnds\": \"2026-12-09T00:00:00Z\", \"state\": \"$DAYPAUSE\", \"machine\": {\"dayUsd\": 800}}, \"cost\": {\"today\": 800, \"todayExact\": 750}}")"
+q '.panels.machine.data | [.state, .todayExact]' '["running",0]' "a one-project pause whose dayEnds passed before publish does not pause the head or count yesterday's exact spend"
+# Before the build host's midnight in UTC-5 (04:59Z < 05:00Z dayEnds), the pause still holds even on a UTC Board.
+NOW=1796792340 # 2026-12-09T04:59:00Z
+parts '{"limit": null}' "$(snap "{\"day\": \"2026-12-08\", \"health\": {\"time\": \"2026-12-09T04:58:00Z\", \"dayEnds\": \"2026-12-09T05:00:00Z\", \"state\": \"$DAYPAUSE\", \"machine\": {\"dayUsd\": 800}}}")"
+q '.panels.machine.data.state' "\"$DAYPAUSE\"" "a pause before its host's dayEnds stays paused even across UTC midnight"
+# Local Board with an older snapshot lacking dayEnds still drops yesterday's pause after local midnight.
+NOW=1796774405 # 2026-12-09T00:00:05Z
+parts '{"limit": null}' "$(snap "{\"day\": \"2026-12-08\", \"health\": {\"time\": \"2026-12-08T23:59:50Z\", \"state\": \"$DAYPAUSE\", \"machine\": {\"dayUsd\": 800}}}")"
+jq '.local = true' "$RUN/conveyor.json" > "$RUN/conveyor.tmp" && mv "$RUN/conveyor.tmp" "$RUN/conveyor.json"
+q '.panels.machine.data.state' '"running"' "a local one-project pause from yesterday without dayEnds does not pause the head after midnight"
+NOW=$SAVED_NOW
+
 # Bug it catches: a one-project Board whose kept snapshot is from before firstReviewGo and firstReviewOf showed the
 # project's 1st-GO share and a dash for the machine.
 parts '{"limit": null}' "$(snap '{"metrics": {"week": {"landed": 1, "firstReviewPass": 1}}}')"
@@ -93,13 +110,23 @@ q '.panels.metrics.data.compare | [.projects[0].firstGo, .machine.firstGo]' '[1,
 parts '{"limit": null}' "$(snap '{"cost": {"today": 451, "todayExact": 450}}')" "$(snap '{"cost": {"today": 2, "todayExact": 2}}')"
 q '.panels.machine.data | [.todayUsd, .todayExact]' '[453,452]' "every project's exact dollars summed apart from today's figure"
 
-# Bug it catches: Health's records left out the snapshot's push in progress, so Health's Push landed and Push now
-# stayed on during a live push (the page greys them from records[].pushing).
-PUSHING='{"pid": 42, "since": "2026-12-09T11:59:00Z", "sha": "abc1234def01", "stage": "hook", "stale": false}'
+# Bug it catches (self-heals hb39040e1610d): todayExact summed prior-day snapshots too, so yesterday's exact spend kept
+# the All projects bar in warning colour after a Save raised the limit enough for picks to resume.
+parts '{"limit": null}' \
+  "$(snap '{"day": "2026-12-09", "health": {"time": "2026-12-09T05:01:00Z", "state": "running", "machine": {"dayUsd": 500}}, "cost": {"today": 450, "todayExact": 450}}')" \
+  "$(snap '{"day": "2026-12-08", "health": {"time": "2026-12-09T04:58:00Z", "state": "running", "machine": {"dayUsd": 500}}, "cost": {"today": 2, "todayExact": 2}}')"
+q '.panels.machine.data.todayExact' '450' "todayExact leaves out yesterday's snapshot so prior-day spend does not keep the pause colour"
+
+# Bug it catches (self-heals he8f32bb6b26b): Health's records copied the whole pushing object (log tail and carried
+# cards already sent in the Board part), when Health's pushBlocked only needs whether a push is live ({stale}) or null.
+PUSHING='{"pid": 42, "since": "2026-12-09T11:59:00Z", "sha": "abc1234def01", "stage": "hook", "tail": "long log", "cards": ["c1"], "stale": false}'
 GUARD='{"state":"stale-held","fiveHourAvailable":true}'
 parts '{"limit": null}' "$(snap "{\"health\": {\"pushing\": $PUSHING, \"guard\": $GUARD}}")"
 q '.panels.health.data.records[0].guard' "$GUARD" "Health lost the project's guard state or five-hour availability"
-q '.panels.health.data.records[0].pushing' "$(jq -c . <<<"$PUSHING")" "Health's record carries the push in progress"
+q '.panels.health.data.records[0].pushing' '{"stale":false}' "Health's record carries only the push stale flag, not tail or cards"
+q '.panels.board.data.pushing' "$(jq -c . <<<"$PUSHING")" "Board's part still carries the full push in progress"
+parts '{"limit": null}' "$(snap '{"health": {"pushing": {"pid": 42, "tail": "old", "stale": true}}}')" "$(snap '{"health": {"pushing": null}}')"
+q '[.panels.health.data.records[].pushing]' '[{"stale":true},null]' "Health carries {stale: true} for a stale push and null for none"
 
 # Bug it catches: the Board's unpushed dropped each landing's sha, so Push anyway (runHolds, parts/board-push.js), which
 # shows only when the red run's commit is a waiting landing, never showed beside a red run of that landing.

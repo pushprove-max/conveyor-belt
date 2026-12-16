@@ -19,6 +19,12 @@ test('anomalies: a /tmp at exactly its 40% limit is a bottleneck', () => {
   assert.deepEqual(Array.from(anomalies(reading({ tmpfsGB: { used: 2.26, total: 5.65 } })).host), ['/tmp is 40% full (2.3 / 5.7 GB).']);
 });
 
+// Bug it catches (self-heals h0d42282c7925): rounding to one decimal place before the limit check flagged 3.19 / 7.98
+// (39.975%, just under the 40% limit) as a /tmp bottleneck.
+test('anomalies: a /tmp reading just below the 40% limit is not flagged as a bottleneck', () => {
+  assert.deepEqual(Array.from(anomalies(reading({ tmpfsGB: { used: 3.19, total: 7.98 } })).host), []);
+});
+
 // The Health panel's Old limit of a kept snapshot (parts/health-snap.js), loaded as the page loads it.
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/health-snap.js', import.meta.url), 'utf8'), { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
 const { oldMs, installedCode, guardRow } = parts['health-snap']();

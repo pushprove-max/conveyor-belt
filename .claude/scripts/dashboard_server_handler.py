@@ -110,18 +110,30 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         def merged_after(run):
             return action == 'merge-pr' and run.returncode == 3
 
+        def merged_line(out):
+            if action != 'merge-pr':
+                return None
+            prefix = f'conveyor: pull request #{args[0]} is merged into '
+            return next((line for line in out.splitlines() if line.startswith(prefix)), None)
+
         def on_host(script):
             """The host's run of one script, over ssh, or here on one machine (no target): (None, its run), or (the
             HTTP code and text of the answer, None)."""
-            argv = globals()['host_argv'](target, script)  # the pages part's, run in this namespace
+            g = globals()
+            sp = g['subprocess']
+            argv = g['host_argv'](target, script)  # the pages part's, run in this namespace
             try:
                 # (run_script and control_timeout come from other parts, run in this namespace: globals() names them
                 # where a linter reads this file alone.)
                 # A filing's arguments go on stdin (file_stdin(), the patterns part's); any other action's run has none.
-                given = globals()['file_stdin'](action, args)
-                run = globals()['run_script'](argv, globals()['control_timeout'](action), **({} if given is None else {'stdin': given}))
-            except subprocess.TimeoutExpired:
-                return (504, '%s did not finish in time; the change may or may not have been made' % host), None
+                given = g['file_stdin'](action, args)
+                run = g['run_script'](argv, g['control_timeout'](action), **({} if given is None else {'stdin': given}))
+            except sp.TimeoutExpired as e:
+                # merge-pr prints its merged line once GitHub merges, before prmain()'s fetch and issue closes (mergeone(),
+                # lib/push.sh): a timeout after that line still made the merge, so treat it as exit 3 instead of 504.
+                if (said := merged_line(e.stdout)) is None:
+                    return (504, f'{host} did not finish in time; the change may or may not have been made'), None
+                run = sp.CompletedProcess(argv, 3, said + '\n', f'{host} did not finish bringing main or the issues in line in time\n')
             except OSError as e:
                 return (500, 'could not start %s: %s' % (argv[0], e)), None
             if run.returncode == 255 and target is not None:
@@ -480,8 +492,9 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         the Conveyor host, or with target=local of the Board's own machine (--tuning --local), read only when asked: no
         cycle or live feed runs it. Its copy kept for that target is the reply as kept_read() says (TUNING_KEEP), so
         two pages, or a read just after another, share one scan; a POST /control or /machine action drops it. With
-        fresh=1 (Check again, parts/health-tuning.js), sent after the owner changed the machine by hand, the kept copies
-        are dropped first (drop_reads()), so the reply is a scan that starts after the ask. 400 for any other target or
+        fresh=1 (Check again, parts/health-tuning.js), sent after the owner changed the machine by hand, only this
+        target's kept copy is dropped first (drop_reads(key)), so the reply is a scan that starts after the ask while
+        /perf, /bench and the other target keep their copies. 400 for any other target or
         fresh, or more than one; 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the machine tuning')
@@ -493,10 +506,11 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         if fresh not in ([], ['1']):
             return self.reply(400, 'fresh is 1, once')
         g = globals()  # TUNING_LIMIT, TUNING_KEEP and drop_reads: the base and pages parts', run in this namespace
+        key = ('tuning', targets[0])
         if fresh:
-            g['drop_reads']()  # a scan already running keeps nothing either, so this ask runs its own after it
+            g['drop_reads'](key)  # a scan already running for this target keeps nothing either, so this ask runs its own after it
         Handler.health_read(self, ['--tuning'] + (['--local'] if targets == ['local'] else []), g['TUNING_LIMIT'], 'tuning',
-                            keep=(('tuning', targets[0]), g['TUNING_KEEP']))
+                            keep=(key, g['TUNING_KEEP']))
 
     def perf(self):
         """GET /perf[?range=<range>][&target=host|local]: the Health panel's Performance tab: dashboard.sh --perf's

@@ -141,7 +141,7 @@ PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, 
 # of a value they refuse says it (ps_fault()).
 PS_TAKES = {'--since': 'all, <N>d with N from 1 to 3650, or a commit or tag of 1 to 120 letters, digits and _ . / -, from a letter or digit, with no ..',
             '--area': 'a path inside the project of 1 to 200 letters, digits and _ . / -, not from / or -, with no .. or // anywhere and no part that is .',
-            '--diff': '<base>..<head> or one commit, of at most 120 letters, digits and _ . / ^ ~ : -, each side not empty and not from -, with no other ..',
+            '--diff': '<base>..<head> or one commit, of at most 120 letters, digits and _ . / ^ ~ : -, each side not empty and not from -, with no ... and no other ..',
             '--diffs': 'none, hotspots or all', '--source': 'commits, selfheals or both',
             '--model': '<cli>:<model>:<effort>, of a CLI the engine runs and an effort that CLI takes'}
 
@@ -166,7 +166,7 @@ def ps_fault(a, v):
         return '--since and --diff do not go together; nothing ran' if {'--since', '--diff'} <= seen else None
     if not (len(v) == 4 and g['RUN_ID'].fullmatch(v[0]) and PS_PATTERN.fullmatch(v[1]) and v[2] == '--why'):
         return ''
-    return None if g['said_ok'](v[3]) else f'--why takes one line of 1 to {g["MAX_SAID"]} characters, with no space at its start or end; nothing changed'
+    return None if g['said_ok'](v[3]) else f'--why takes one line of 1 to {g["MAX_SAID"]} printable characters, with no space at its start or end; nothing changed'
 
 
 def pattern_scan_why(a, v):

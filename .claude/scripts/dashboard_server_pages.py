@@ -35,14 +35,26 @@ READS = {}  # a read's key, and its last good reply: (its monotonic time, its ta
 READ_HOLDS = {}  # a read's key, and [the lock its one run at a time holds, the asks and runs that use it now]; and a
 # plugin note's ('note', its file, its line), held by its File or Dismiss (plugin_note())
 READ_GEN = [0]  # drop_reads() counts it up: a run that started before a drop keeps nothing
+READ_KEY_GEN = {}  # drop_reads(key) counts key up: invalidates only in-flight runs of that key
 READS_LOCK = globals()['threading'].Lock()
 
 
-def drop_reads():
-    """Drops each kept reply (kept_read()): a POST /control or /machine action may have changed what they read."""
+def read_gen(key):
+    """The generation of key under READS_LOCK: changes on any drop_reads() or drop_reads(key)."""
+    return (READ_GEN[0], READ_KEY_GEN.get(key, 0))
+
+
+def drop_reads(key=None):
+    """Drops each kept reply (kept_read()), or only key's when key is given: a POST /control or /machine action
+    drops all; Check again drops only its own tuning target so unrelated reads stay cached."""
     with READS_LOCK:
-        READS.clear()
-        READ_GEN[0] += 1
+        if key is None:
+            READS.clear()
+            READ_KEY_GEN.clear()
+            READ_GEN[0] += 1
+        else:
+            READS.pop(key, None)
+            READ_KEY_GEN[key] = READ_KEY_GEN.get(key, 0) + 1
 
 
 def keep_read(key, tag, gen, got, keep, keeps=None):
@@ -53,7 +65,7 @@ def keep_read(key, tag, gen, got, keep, keeps=None):
     with READS_LOCK:
         for k in [k for k, v in READS.items() if v[3] <= now]:
             del READS[k]
-        if got[0] == 200 and READ_GEN[0] == gen and (keeps is None or keeps(got[1])):
+        if got[0] == 200 and read_gen(key) == gen and (keeps is None or keeps(got[1])):
             READS[key] = (now, tag, got, now + max(keep))
     return got
 
@@ -83,7 +95,7 @@ def kept_read(key, tag, keep, fetch, keeps=None):
     clock, threading = globals()['time'].monotonic, globals()['threading']
     fresh, stale = keep
     with READS_LOCK:
-        kept, gen = READS.get(key), READ_GEN[0]
+        kept, gen = READS.get(key), read_gen(key)
     age = clock() - kept[0] if kept and kept[1] == tag else None
     if age is not None and age < fresh:
         return kept[2]
@@ -103,7 +115,7 @@ def kept_read(key, tag, keep, fetch, keeps=None):
             return kept[2]
         with hold[0]:
             with READS_LOCK:
-                kept, gen = READS.get(key), READ_GEN[0]
+                kept, gen = READS.get(key), read_gen(key)
             if kept and kept[1] == tag and clock() - kept[0] < fresh:
                 return kept[2]
             return keep_read(key, tag, gen, fetch(), keep, keeps)

@@ -473,14 +473,21 @@ class BoardServer(unittest.TestCase):
         # Bug it catches: a pattern scan value the server refuses got a bare 400 page, which named neither the flag
         # nor what it takes, so Run scan showed no way to fix it. The reply names the flag and not the value sent.
         dh.control_setup()
-        for k, v in (('--diff', '-oHEAD'), ('--area', '../src'), ('--diff', 'main...HEAD'), ('--model', 'claude:opus')):
+        for k, v, rule in (('--diff', '-oHEAD', 'not from -'), ('--area', '../src', '.. or // anywhere'),
+                           ('--diff', 'main...HEAD', 'no ...'), ('--model', 'claude:opus', '<cli>:<model>:<effort>')):
             with self.subTest(flag=k, value=v):
                 fresh_control()
                 r = dh.ctl(act('pattern-scan', k, v), self.jar)
-                self.assertEqual((r.status, r.text.startswith(k + ' '), v in r.text, calls()), (400, True, False, ''),
+                self.assertEqual((r.status, r.text.startswith(k + ' '), rule in r.text, v in r.text, calls()), (400, True, True, False, ''),
                                  f'POST /control pattern-scan {k} {v!r} answered {r!r}')
-        r = dh.ctl(act('pattern-scan-dismiss', '0123456789ab', 'p1', '--why', 'two\nlines'), self.jar)
-        self.assertEqual((r.status, r.text.startswith('--why ')), (400, True), f'POST /control pattern-scan-dismiss with a --why of two lines answered {r!r}')
+        # Bug it catches (self-heals h502a4c24eec1): --why refusal omitted the printable-character rule (said_ok()'s
+        # isprintable()), so a one-line reason containing a zero-width joiner was refused without naming the rule.
+        for why in ('two\nlines', 'ok \U0001f469\u200d\U0001f4bb'):
+            with self.subTest(why=why):
+                fresh_control()
+                r = dh.ctl(act('pattern-scan-dismiss', '0123456789ab', 'p1', '--why', why), self.jar)
+                self.assertEqual((r.status, r.text.startswith('--why '), 'printable' in r.text), (400, True, True),
+                                 f'POST /control pattern-scan-dismiss --why {why!r} answered {r!r}')
 
     def test_cache_control_header_is_not_duplicated(self):
         # Bug it catches (#3545): end_headers() appended Cache-Control: no-cache unconditionally, so /shot and

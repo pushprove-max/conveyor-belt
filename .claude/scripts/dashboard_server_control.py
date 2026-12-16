@@ -867,8 +867,8 @@ def run_script(args, timeout, env=None, stdin=None):
     with (sp := globals()['subprocess']).Popen(args, stdin=None if stdin is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, start_new_session=True, env=env) as p:
         try:
             out, err = p.communicate(stdin, timeout=timeout)
-        except subprocess.TimeoutExpired:
+        except sp.TimeoutExpired as e:
             os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
+            e.output, e.stderr = p.communicate()
             raise
     return subprocess.CompletedProcess(args, p.returncode, out, err)

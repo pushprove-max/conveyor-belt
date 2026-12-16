@@ -398,6 +398,7 @@ CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, '
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
                    'shut': 60, 'stop-card': 60, 'start-over': 120,  # shut ends the card's processes; Start over then retries it
                    'comment-retry': 120,  # gh-write and retry can each take 60 s
+                   'merge-pr': 1050,  # prmerge(): landingprs (20 s), gh_write pr merge (60 s), then prmain()/prfetch() under default PUSH_TIMEOUT (900 s + 30 s kill-after) and issue closes
                    'card': 360}  # Pick for me (card <issue> pick) waits up to conveyor.sh's PICK_TIMEOUT, 300 s, for the judge
 # A control waits first for the card records lock, and the loop's idle merge holds that lock while its merge runs,
 # up to gh_write()'s `timeout 60 gh` (conveyor/lib/issues.sh). Each action gets that wait on top of its own time: without

@@ -86,3 +86,15 @@ test('skipOf: a typed version with a part of seven digits is not offered for a p
   assert.equal(skipOf(done, '1.1700000.0', 'v1.16.0').why, 'needs a version such as 1.2.0');
   assert.equal(skipOf(done, '1.170000.0', 'v1.16.0').why, '', 'six digits a part, as the server takes it, is offered');
 });
+
+// Bug it catches (self-heals h846775817f61): if notAbove() uses VERSION (at most six digits a part) instead of
+// RELEASED, a CLI-created tag with a seven-digit part (v1.1700000.0) fails to match and skipOf() enables Release
+// without tests for 1.17.0, while /units treats a released draft as not released.
+test('notAbove and skipOf: a CLI release tag with a seven-digit part still blocks lower or equal versions', () => {
+  const { skipOf, notAbove } = g.DASH_RELEASE_SKIP, done = { state: 'released', version: '1.16.0' };
+  assert.equal(notAbove('1.17.0', 'v1.1700000.0'), true, '1.17.0 is not above v1.1700000.0');
+  assert.equal(notAbove('1.1700000.0', 'v1.1700000.0'), true, 'equal seven-digit version is not above tag');
+  assert.equal(notAbove('2.0.0', 'v1.1700000.0'), false, 'higher major version is above tag');
+  assert.equal(skipOf(done, '1.17.0', 'v1.1700000.0'), null, 'lower version than seven-digit tag is not offered');
+  assert.equal(skipOf(done, '2.0.0', 'v1.1700000.0').why, '', 'higher version than seven-digit tag is offered');
+});
