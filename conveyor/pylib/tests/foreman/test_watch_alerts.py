@@ -4,25 +4,22 @@ written back as jq writes them, by the project's views.enc() and acts.interp(). 
 formatter (json.dumps) that turns a number out of a double's range, 1e400, into Infinity, which is not JSON, so the
 Board's limit given to the alert rules does not read and a question's line names Infinity. Run by conveyor/unit/unit.sh
 when pylib/foreman/watch_alerts.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+import contextlib
+import io
 import json
 import os
-import shutil
 import subprocess
-import tempfile
 import unittest
 from unittest import mock
 
 from pylib.foreman import common, watch_alerts
 from pylib.tests import snapfix
+from pylib.tests.foreman.common_fixture import Base
 
 
-class Numbers(unittest.TestCase):
+class Numbers(Base):
     def setUp(self):
-        self.t = os.path.realpath(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.t, True)
-        hostf = common.HOSTF
-        self.addCleanup(setattr, common, "HOSTF", hostf)
-        common.HOSTF = self.t + "/host.json"
+        super().setUp()
         self.setUp_rows()
 
     def test_board_limit_keeps_number_text(self):
@@ -104,6 +101,41 @@ class Numbers(unittest.TestCase):
         old = dict(self.AGAIN, askedAt="2026-12-09T07:59:00Z", answeredAt="2026-12-09T08:00:00Z", answer="By file")
         rows = [old, self.BLANK, dict(old, answer="By area", history=[{"answer": "By file", "at": "2026-12-10T08:07:00Z"}])]
         self.assertEqual(self._open(rows), [self.BLANK_OPEN])
+
+    def _foreman_env(self, ledger_rows):
+        """A minimal Foreman state folder and host record pointing at alpha, with ledger_rows in alpha's ledger."""
+        main = common.CONVEYOR_MAIN
+        fd = common.FD
+        cfg = self.t + "/cfg"
+        snapfix.write(main + "/.conveyor/project.json", "{}\n")
+        snapfix.write(main + "/.claude/metrics/decisions.jsonl", "".join(json.dumps(r) + "\n" for r in ledger_rows))
+        snapfix.write(cfg + "/conveyor/host.json", json.dumps({"records": [{"repo": "alpha", "main": main}]}))
+        os.makedirs(fd + "/pending", exist_ok=True)
+        env = {"XDG_CONFIG_HOME": cfg, "CONVEYOR_FOREMAN_DIR": fd, "CONVEYOR_MAIN": main}
+        return fd, env
+
+    def test_fresh_and_poll_write_atomically(self):
+        # Bug caught: switching watch_alerts.fresh() and watch_alerts.poll() to writeatomic() breaks wake rewriting or
+        # alerts-seen.txt persistence, or leaves temporary files behind.
+        fd, env = self._foreman_env([dict(self.BLANK, answeredAt="2026-12-10T08:06:13Z", answer="By area")])
+        wake = fd + "/pending/20261210T090000Z-1-a.wake"
+        snapfix.write(wake, f"{watch_alerts.QLINE}alpha: {self.Q}\nAlert: keep me\n")
+        with mock.patch.dict(os.environ, env):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(watch_alerts.main(["--fresh"]), 0)
+            self.assertEqual(out.getvalue().strip(), "0")
+            with open(wake, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "Alert: keep me\n")
+            self.assertEqual(os.listdir(fd + "/pending"), ["20261210T090000Z-1-a.wake"])
+            # Now an open question past 1 h triggers poll() via --once and writes alerts-seen.txt atomically.
+            snapfix.write(self.t + "/alpha/.claude/metrics/decisions.jsonl",
+                          json.dumps({"id": "q1", "askedAt": "2020-01-01T00:00:00Z", "question": "Ready?",
+                                      "answeredAt": None, "answer": None}) + "\n")
+            self.assertEqual(watch_alerts.main(["--once"]), 0)
+            with open(fd + "/alerts-seen.txt", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "question-alpha-q1\n")
+            self.assertEqual([n for n in os.listdir(fd) if n.startswith("alerts-seen.txt.")], [])
 
 
 if __name__ == "__main__":

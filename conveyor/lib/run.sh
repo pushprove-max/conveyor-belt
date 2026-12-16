@@ -744,7 +744,7 @@ turnrestart() {
   # The new commit, named before the exec (sayself()): no record names the old one under this pid from then on.
   local c=${new%/conveyor/conveyor.sh}
   if [ -n "$FOLLOW" ]; then sayself "$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null)" "$HERE"; else sayself "${c##*/}" ''; fi
-  echo "conveyor: restarting on the new code; ${#mine[@]} cards in flight carry on on $( (for k in "${!mine[@]}"; do echo "${on[$k]}"; done; [ -n "${!mine[*]}" ] || echo "$RAN") | sort -u | paste -sd' ' - | sed 's/ /, /g')$([ -z "${!mine[*]}" ] || echo "; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them")"
+  echo "conveyor: restarting on the new code; ${#mine[@]} cards in flight carry on on $( (for k in "${!mine[@]}"; do echo "${on[$k]}"; done; [ ${#mine[@]} != 0 ] || echo "$RAN") | sort -u | paste -sd' ' - | sed 's/ /, /g')$([ ${#mine[@]} = 0 ] || echo "; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them")"
   p_inhibit_stop "${inhibitor:-}"
   # Without its copy of stderr (LOGFD): the new code makes its own, so each restart kept one more, and after some
   # hundreds every card's test runner got fd 255, bash's own.

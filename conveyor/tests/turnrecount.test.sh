@@ -179,3 +179,24 @@ t_picksaybuilding() {
   [ "$(grep -c '^started: issue' <<<"$out")" = 1 ] || fail "the turn did not pick one card before its pause: $out"
   grep -qx 'loop.json: 1' <<<"$out" || fail "between two picks of one turn, after one card started, loop.json did not say building 1: $out"
 }
+
+# Self-heals entries hc7557c2b706f and hbee4f41a334a. Bug it catches: turnrestart() prints the wrong cards-in-flight
+# count, commit list, or stop warning when mine is empty versus non-empty. Called through turnbroke() with a stub
+# replacement script so exec returns cleanly without starting a real loop.
+t_restartmsg() {
+  setup '[]'
+  local stub=$STUB/next.sh
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$stub" && chmod +x "$stub" || fail "the stub script could not be written"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'turndue() { due="'"$stub"'"; }; cardcode() { echo "${2:-$RAN}"; }; tree() { :; }; turnlog() { :; }; p_inhibit_stop() { :; }
+    PICKJQ=$STATE.pickjq
+    ( : > "$PICKJQ"; declare -A mine=() kids=() took=() ranon=(); FOLLOW="" RAN=abc123 pusher="" keeper="" self=x inhibitor=""
+      turnbroke )
+    ( : > "$PICKJQ"; declare -A mine=([999999]="c20260101T000000-t-7 7") kids=() took=() ranon=([999999]=def456); FOLLOW="" RAN=abc123 pusher="" keeper="" self=x inhibitor=""
+      turnbroke )'
+  local want
+  want="conveyor: restarting on the new code; 0 cards in flight carry on on abc123
+conveyor: restarting on the new code; 1 cards in flight carry on on def456; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "turnrestart() restart lines for 0 and 1 cards in flight did not match (rc $RC): $(cat "$T/$CASE/run.out")"
+}

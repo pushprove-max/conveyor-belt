@@ -371,11 +371,11 @@ OBJ = r"(?: [a-z][\w'-]*)+"
 ARTICLE = {"the", "a", "an"}
 DET = {"this", "that", "these", "those"}  # a determiner where a noun starts, else ("that" after a noun) REL
 REL = {"that", "which", "who", "whom", "whose", "where"}
-ADD = {"and", "or", "nor", "plus", "but", "yet", "so", "then", "also", "too", "as", "than", "either", "neither", "both",
-       "versus", "vs", "along", "alongside", "beside", "besides", "including", "with", "together", "in addition",
-       "apart from", "aside from", "i", "we", "you", "he", "she", "they"}  # the two-word ones are JOINED by _words
 # Two words that add a thing only together: "the latest addition" or "an aside" adds nothing.
 JOINED = {("in", "addition"), ("apart", "from"), ("aside", "from")}
+ADD = {"and", "or", "nor", "plus", "but", "yet", "so", "then", "also", "too", "as", "than", "either", "neither", "both",
+       "versus", "vs", "along", "alongside", "beside", "besides", "including", "with", "together", "i", "we", "you",
+       "he", "she", "they", *(" ".join(p) for p in JOINED)}  # the two-word ones are JOINED by _words
 DESCRIBE = {"via", "per", "about", "above", "across", "after", "against", "amid", "among", "around", "at", "before",
             "behind", "below", "beneath", "between", "beyond", "by", "despite", "during", "except", "excluding", "for",
             "from", "in", "inside", "into", "like", "near", "of", "off", "on", "onto", "out", "outside", "over", "past",

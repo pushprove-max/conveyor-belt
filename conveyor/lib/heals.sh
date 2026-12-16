@@ -166,9 +166,8 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
 # its entries.
 healsbatchmax() {
   local n
-  n=$(ctl 2>/dev/null | jq -r '.rules.batchsize | select(type == "number" and . == floor and . >= 1 and . <= 20) | floor' 2>/dev/null)
-  [[ $n =~ ^[1-9][0-9]?$ ]] || n=10
-  echo "$n"
+  n=$(ctl 2>/dev/null | jq -r '.rules.batchsize | floor' 2>/dev/null)
+  echo "${n:-10}"
 }
 # The cards of a batch (healsbatch()), a JSON list of lists of the entries <entries json>, of at most healsbatchmax()
 # entries each. "Soonest to leave" is healsexpiry()'s order: oldest seen, else time; an entry with neither last.

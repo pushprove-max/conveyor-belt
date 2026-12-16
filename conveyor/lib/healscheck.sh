@@ -20,8 +20,9 @@
 # the docs list keeps what it wrote to the self-heals list just before, and its counts say so.
 # Its record, HEALSCHECK: {id, repo, sha (main's commit), started, ended, state: running | done | stopped | failed, pid
 # and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: first | second | files, done, of}], usd, counts: {fixedDropped,
-# fixedUnchanged, open, unsure (the totals of the two lists), docs: {the same four, of the docs list}; all 0 until the end}, models: {first: {model, effort, entries, usd, open}, second: {model, effort, entries, usd, open}}} (model
-# and effort, the ones healsmodel() gave the reader as the run started; open, the entries each reader marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
+# fixedUnchanged, open, unsure (the totals of the two lists), docs: {the same four, of the docs list}; all 0 until
+# healscheckmark() writes each list's part, first the self-heals counts before the docs lock, then the totals with docs}, models: {first: {model, effort, entries, usd, open}, second: {model, effort, entries, usd, open}}} (model
+# and effort, the ones healsmodel() gave the reader as the run started; open, the entries each reader marked open, written with counts), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
 # call's ask, out and err; a later failed check writes over it, a check that passes leaves it; none when they could
 # not be copied, and the reason says so), written at the start,
 # after each group and at the end; a new check replaces it. Each call's usage, read by its CLI's own reader, is priced

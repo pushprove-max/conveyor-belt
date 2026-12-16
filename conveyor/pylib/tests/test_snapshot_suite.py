@@ -213,13 +213,13 @@ def stale(st, src):
 
 
 class Same(unittest.TestCase):
-    def compare(self, full, want, gone=None, acts=None):
+    def compare(self, full, want, gone=None, acts=None, board=None):
         """The six fields of the Python snapshot on the fixture, each the same JSON text, number for number and key
         for key, as want (the bash snapshot's, with "{d}": the fixture's folder, "{s1}": main's first commit, "{main}",
         "{v1.10.0}" and "{v1.2.0}": the bench source's commits, "{linux}": whether this is Linux, "{pid}": this
         process), with 16 cores. gone: a bench source that is no folder (one that cannot be read, or a URL git reads),
         with stale() kept versions of it; acts: more files of the test actions' folder, {name: text, or a value written
-        as JSON}. Gives (the fields, the kept versions)."""
+        as JSON}; board: bench/swe/board.json written as JSON. Gives (the fields, the kept versions)."""
         with tempfile.TemporaryDirectory() as d:
             main, st, src = fixture(d, full)
             subs = {"{d}": d, "{serena}": os.path.join(d, "bin", "serena"), "{linux}": sys.platform.startswith("linux"), "{pid}": os.getpid(),
@@ -228,6 +228,8 @@ class Same(unittest.TestCase):
                 subs.update({f"{{{v}}}": gitdo(src, "rev-parse", f"{v}^{{commit}}") for v in ("main", "v1.10.0", "v1.2.0")})
             for n, v in (acts or {}).items():
                 write(os.path.join(st, "testactions", n), v if isinstance(v, str) else json.dumps(v))
+            if board is not None:
+                write(os.path.join(st, "bench", "swe", "board.json"), json.dumps(board))
             if gone:
                 src = gone
                 stale(st, src)
@@ -371,10 +373,11 @@ class Same(unittest.TestCase):
         """Bug caught: when no list of the bench source can be read now (the origin unreachable, none kept for it),
         the snapshot gave board.json's versions, which `bench swe versions` wrote from another source (a fork), so the
         Board listed the fork's releases. versions must be null then, the rest of board.json kept."""
-        bench = importlib.import_module("pylib.snapshot.bench")
         fork = {"live": None, "versions": [{"name": "v9.9.9", "commit": "f0"}], "max": 3}
-        with mock.patch.object(bench, "board", return_value=fork), mock.patch.object(bench, "versionsnow", return_value=None):
-            self.assertEqual(bench.bench(None, None), {"live": None, "versions": None, "max": 3})
+        want = {"live": None, "versions": None, "max": 3, "soloKey": "solo-claude-opus-5-5"}
+        py, kept = self.compare(False, {**BARE, "bench": want}, board=fork)
+        self.assertEqual(py["bench"], want)
+        self.assertIsNone(kept["versions"])
 
     def test_url_source_read_again(self):
         """Bug caught: when the bench source is a URL (no folder) that git can read and versions.json holds only an

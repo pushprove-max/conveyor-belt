@@ -534,8 +534,9 @@ while :; do
     # told by its own exit (0: a watcher exits 0 once it put a wake), not by the count of pending wakes, which another
     # watcher's wake or one put before the start makes grow (R210). So is the watcher of a stop's waiter that exited 0
     # while a wake the freshness check took out is not yet set against an exit (PENDING_DROPPED): it put a wake, and did
-    # not die. Its wake is in pending once its exit is read, but the poll above may have listed pending before the put:
-    # a second delivery here relays it, or its freshness check takes it out and counts it.
+    # not die. Unless an earlier poll's deliver already dropped a wake put while the watcher ran on (counted in
+    # PENDING_DROPPED), its wake is in pending once its exit is read, though the poll above may have listed pending
+    # before the put: a second delivery here relays it, or its freshness check takes it out and counts it.
     if [ "$ws" = 0 ] && [ "$MODE" = --held ]; then
       sleep "$pause" 7>&-
       start "$w"
