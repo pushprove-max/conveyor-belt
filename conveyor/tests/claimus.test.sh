@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# Engine cases of claim() (lib/claim.sh), by a direct call under the lock (no loop run): the time it gives a wait it
-# chooses, and the peer fit it skips when no other live claim shares a file.
+# Engine cases of claim() and settle() (lib/claim.sh), by direct calls under the lock (no loop run): the time claim()
+# gives a wait it chooses, the peer fit it skips when no other live claim shares a file, conservative waiting when a
+# peer's .cpatch is missing, and payloads over 128 KiB across the held-claim and live-wait paths.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -90,4 +91,77 @@ t_claimapart() {
   grep -qx 'shared: c7-7' <<<"$out" && grep -qx 'shared calls: ready readyrows readysince together ' <<<"$out" \
     || fail "c8, sharing a.txt with c7 in a change that clashes with c7's, did not take the full path and wait on c7: $out"
   grep -qx 'fixed: none calls: ' <<<"$out" || fail "c7 waited or checked a peer after its fix dropped a.txt: $out"
+}
+
+# Bug it catches: together() (lib/claim.sh) checks that a peer's .cpatch exists before merging it; if a missing peer
+# .cpatch were treated as non-overlapping instead of a conservative overlap, a contested claim would skip waiting and
+# proceed unsafely while the peer still holds the file. c7 edits line 20 of a.txt and c8 edits line 1 (changes that
+# merge cleanly when c7.cpatch is present). With c7.cpatch present c8 does not wait; once c7.cpatch is removed, c8's
+# contested claim waits on c7 (held: false) until c7 releases its claim, after which c8 holds a.txt.
+t_claimnopatch() {
+  setup '[]'; seq 20 > "$R/a.txt"; git -C "$R" commit -qam "a longer a.txt"
+  local n c=$T/$CASE/cards out; mkdir -p "$c"
+  for n in 7 8; do
+    git -C "$R" worktree add -q "$c/c$n-$n" -b "card-$n" main || fail "the worktree of c$n-$n"
+    echo "{\"card\":\"c$n-$n\",\"issue\":$n,\"step\":\"picked\"}" >> "$ST/cards.jsonl"
+  done
+  sed -i "20s/20/card7/" "$c/c7-7/a.txt"; git -C "$c/c7-7" add a.txt
+  sed -i "1s/1/card8/" "$c/c8-8/a.txt"; git -C "$c/c8-8" add a.txt
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  fx_in 'cd "$R" || exit 3
+    w=$(locked claim c7-7 "$CARDS/c7-7" $$) || exit 4; echo "c7: ${w:-none}"
+    w=$(locked claim c8-8 "$CARDS/c8-8" $$) || exit 5; echo "withpatch: ${w:-none}"
+    rm -f "$CARDS/c8-8.claim" "$CARDS/c8-8.cpatch" "$CARDS/c7-7.cpatch"
+    w=$(locked claim c8-8 "$CARDS/c8-8" $$) || exit 6
+    echo "nopatch: $(jq -c "{on, paths}" <<<"$w") claim: $(jq -c "{held, on, paths}" "$CARDS/c8-8.claim")"
+    rm -f "$CARDS/c7-7.claim"
+    w=$(locked claim c8-8 "$CARDS/c8-8" $$) || exit 7
+    echo "released: ${w:-none} claim: $(jq -c "{held, paths}" "$CARDS/c8-8.claim")"'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && grep -qx 'c7: none' <<<"$out" && grep -qx 'withpatch: none' <<<"$out" \
+    || fail "c7 did not hold a.txt or c8 waited even with c7's fitting .cpatch present (exit $RC): $out"
+  grep -qx 'nopatch: {"on":"c7-7","paths":\["a.txt"\]} claim: {"held":false,"on":"c7-7","paths":\["a.txt"\]}' <<<"$out" \
+    || fail "c8 did not wait conservatively on c7 when c7's .cpatch was missing: $out"
+  grep -qx 'released: none claim: {"held":true,"paths":\["a.txt"\]}' <<<"$out" \
+    || fail "c8 did not claim and hold a.txt after c7 released its claim: $out"
+}
+
+# Bug it catches (#1574): claim() and settle() (lib/claim.sh) keep file lists, claims and waits on stdin or process-
+# substituted files into Python (pylib/claim/state.py) and jq; passing any of them as a CLI argument fails execve on
+# Linux over 131,072 bytes (128 KiB). Both c7 and c8 stage a conflicting edit to a.txt plus 450 long-path files (451
+# paths, >131,072 bytes as JSON). c7 exercises the real held-claim path via settle() and a re-claim (--rawfile cl), then c8
+# exercises the real live-wait path via settle() calling the real claim() (no mock) and writing c8-8.live.
+t_claimbig() {
+  setup '[]'; seq 20 > "$R/a.txt"; git -C "$R" commit -qam "a longer a.txt"
+  local n c=$T/$CASE/cards seg dir out pb wb lb so; mkdir -p "$c"
+  seg=$(printf '%0100d' 0 | tr 0 x); dir="d/$seg/$seg/$seg"
+  for n in 7 8; do
+    git -C "$R" worktree add -q "$c/c$n-$n" -b "card-$n" main || fail "the worktree of c$n-$n"
+    echo "{\"card\":\"c$n-$n\",\"issue\":$n,\"step\":\"picked\"}" >> "$ST/cards.jsonl"
+    sed -i "1s/1/card$n/" "$c/c$n-$n/a.txt"
+    mkdir -p "$c/c$n-$n/$dir" && (cd "$c/c$n-$n/$dir" && touch f{000..449}) || fail "the 450 files of c$n-$n"
+    git -C "$c/c$n-$n" add -A || fail "staging the 451 files of c$n-$n"
+  done
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  fx_in 'cd "$R" || exit 3
+    caught="" waitsec=0 behind="[]" parsecheck=""
+    settle c7-7 7 "$CARDS/c7-7" "" land "{}" || exit 4
+    w=$(locked claim c7-7 "$CARDS/c7-7" $$) || exit 5; echo "reclaim: ${w:-none}"
+    ( caught="" waitsec=0 behind="[]" parsecheck=""; began() { :; }; sleep() { exit 0; }
+      settle c8-8 8 "$CARDS/c8-8" "" land "{}" > "$CARDS/settle.out" ) || exit 6'
+  out=$(head -c 500 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && grep -qx 'reclaim: none' <<<"$out" \
+    || fail "held-claim or live-wait path failed on a >131,072-byte payload (exit $RC): $out"
+  pb=$(jq -c .paths "$c/c7-7.claim" 2>/dev/null | wc -c)
+  [ "$pb" -gt 131072 ] && jq -e '.held == true and (.paths | length) == 451' "$c/c7-7.claim" >/dev/null 2>&1 \
+    || fail "c7 held-claim did not keep all 451 paths over 131,072 bytes ($pb bytes): $(head -c 300 "$c/c7-7.claim" 2>&1)"
+  wb=$(wc -c < "$c/c8-8.claim" 2>/dev/null || echo 0)
+  [ "$wb" -gt 131072 ] && jq -e '.held == false and .on == "c7-7" and (.paths | length) == 451' "$c/c8-8.claim" >/dev/null 2>&1 \
+    || fail "c8 contested claim did not wait on c7 with all 451 paths over 131,072 bytes ($wb bytes): $(head -c 300 "$c/c8-8.claim" 2>&1)"
+  lb=$(jq -c .waits "$c/c8-8.live" 2>/dev/null | wc -c)
+  [ "$lb" -gt 131072 ] && jq -e '.waits.on == "c7-7" and (.waits.paths | length) == 451 and (.waits.us | type == "number" and . > 1e15)' "$c/c8-8.live" >/dev/null 2>&1 \
+    || fail "settle() did not write c8's >131,072-byte live-wait record ($lb bytes): $(head -c 300 "$c/c8-8.live" 2>&1)"
+  so=$(wc -c < "$c/settle.out" 2>/dev/null || echo 0)
+  [ "$so" -gt 131072 ] && grep -q '^conveyor: card c8-8 waits on card c7-7, which changes the same files: ' "$c/settle.out" \
+    || fail "settle() did not log c8's >131,072-byte wait line ($so bytes): $(head -c 300 "$c/settle.out" 2>&1)"
 }
