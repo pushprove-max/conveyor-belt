@@ -933,13 +933,13 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
 }
 # One answer from a model with no tools: the builder's CLI on the last model the pack's models.allowed lists for that CLI (none
 # listed, the builder's own), at <effort>, <seconds> at most, run in <folder> (a scratch folder the caller removes), the answer
-# left in <folder>/answer. Returns the CLI's exit (124: the timeout); when no CLI could be started, or a Claude seat sent back an
-# error or an empty answer, 1 (or its exit) with why on stdout (nothing else is printed there). With ASKSEAT=judge it runs on the
+# left in <folder>/answer. Returns the CLI's exit (124: the timeout); when no CLI could be started, a Claude seat sent back an
+# error or an empty answer, or an Antigravity seat exited non-zero with error output, 1 (or its exit) with why on stdout (nothing else is printed there). With ASKSEAT=judge it runs on the
 # judge's seat, its own CLI and model (the split check, lib/slices.sh); ASKSEAT=reviewer, the reviewer's (doctor's check,
 # askcheck()). <a JSON schema> (its text) goes to a claude that takes --json-schema (claudedyn(), lib/control.sh): its answer is then its structured_output, as JSON, when it gives one;
 # to a codex that takes --output-schema (codexcaps() schema), made strict (CXSTRICT), as <folder>/schema.json, its answer then that JSON. Other CLIs, and one without the flag, are asked as with none.
 askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> [<a JSON schema>]
-  local d=$1 p=$5 s a agent model acct rc js=() so=false
+  local d=$1 p=$5 s a agent model acct rc js=() so=false w e
   s=$(seat "${ASKSEAT:-builder}" "$4") && jqget "$s" agent agent model model && modelsallowed a \
     || { echo "no ${ASKSEAT:-builder} model"; return 1; }
   [ -n "${ASKSEAT:-}" ] || model=$(jq -r --arg g "$agent" --arg m "$model" "$OKMODELS"'okmodels("builder")[$g] // [] | last // $m' <<<"$a") || model=''
@@ -965,6 +965,17 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
   # Its login failed and the proxy is the builder's fallback: asked again at once through the proxy.
   case $agent in claude) a=$d/raw ;; opencode|antigravity) a=$d/events ;; *) a=$d/answer ;; esac
   ! loginfallback "$rc" "$agent" "$a" "$d/err" || { PROXY_NOW=1 askmodel "$@"; return; }
+  if [ "$agent" = antigravity ]; then
+    if [ "$rc" != 0 ]; then
+      w=$(cliwords "$(jq -rRn "$NOSTARTSAID" "$d/events" 2>/dev/null | tr -d '\000')" | jq -Rrs 'split("\n") | map(select(. != "")) | join("; ")')
+      e=$(cliwords "$(tail -n 20 "$d/err" 2>/dev/null | tr -d '\000')" | jq -Rrs 'split("\n") | map(select(. != "")) | join("; ")')
+      [ -z "$w$e" ] || jq -rn --arg s "${ASKSEAT:-builder}" --arg rc "$rc" --arg w "$w" --arg e "$e" '
+        "the \($s) sent back an error (exit \($rc))"
+        + (if $w == "" then "" else ": " + $w end)
+        + (if $e == "" then "" else "; its error output: " + $e end)'
+    fi
+    return $rc
+  fi
   [ "$agent" = claude ] || return $rc
   # Claude's JSON answer: its result is the answer (asked with a schema, its structured_output, as JSON, when it has one). One that is
   # an error, or an empty result, fails the call with why, as a Claude seat can exit 0 with an empty result and no error (issue 800); with no JSON, a call that failed returns its exit, for the caller to name.

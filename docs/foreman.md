@@ -176,9 +176,10 @@ When work arrives, the command prints the wake and ends. The live chat streams t
 and shows its usual pickers. An idle server restart can stop the wait. Send a prompt in the
 same chat to pick up saved wakes if it still holds the role.
 Interactive Antigravity subagents leave the Foreman role with their parent session.
-The wait checks in every 15 seconds. After a minute without a check, the watchers keep
-saving wakes for up to 90 more minutes. They stop after four hours without new user input
-even if the wait still runs. Saved wakes stay on disk. Another chat can take over at once.
+The wait checks in every 15 seconds. While it checks in, monitoring stays active without
+new user input. After a minute without a check, the watchers keep saving wakes for up to
+90 more minutes, unless four hours have passed without new user input. Saved wakes stay on
+disk. Another chat can take over at once.
 Run `/conveyor-belt:foreman off` to stop watching now.
 
 For unattended work, leave `conveyor.sh foreman --cli antigravity` running in a dedicated

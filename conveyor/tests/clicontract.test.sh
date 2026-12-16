@@ -447,3 +447,64 @@ STUBEOF
     && ! grep -qF '/units' "$T/$CASE/out" \
     || fail "routecall zero-usage warning did not name /pulse or still named /units: $(cat "$T/$CASE/out")"
 }
+# Issue 3593. Bug it catches: agyexec() passed --effort even when the model id already encoded a different effort
+# suffix (e.g. gemini-4-neon-xhigh with effort medium from relask()/askmodel()), causing agy to exit 1 with a conflict.
+t_contractagyeffort() {
+  local s want
+  command -v node >/dev/null || fail "node is needed for agyready()"
+  s=$(cat <<'STUBEOF'
+#!/usr/bin/env bash
+cat > /dev/null; a=("$@"); m='' e=''
+for i in "${!a[@]}"; do case ${a[i]} in --model) m=${a[i+1]} ;; --effort) e=${a[i+1]} ;; esac; done
+if [[ $m =~ .+-(minimal|low|medium|high|xhigh|max)$ ]] && [ -n "$e" ] && [ "${BASH_REMATCH[1]}" != "$e" ]; then
+  echo "error: invalid model selection (--model \"$m\" --effort \"$e\"): --model $m conflicts with --effort=$e" >&2; exit 1
+fi
+printf '%s|%s\n' "$m" "${e:-none}" >> "$STUB/agy-seen"
+echo '{"event":"result","result":{"status":"SUCCESS","response":"ok","num_turns":1}}'
+STUBEOF
+)
+  # shellcheck disable=SC2016 # expanded in cread's shell
+  # stub: agy is not installed where tests run; rejects conflicting --model suffix and --effort as real agy does
+  cread 'printf "%s\n" "$s" > "$STUB/agy" && chmod +x "$STUB/agy"
+    tune ".models.allowed.antigravity = [\"gemini-4-neon-low\", \"gemini-4-neon-xhigh\"]"
+    jq -c ".model = {cli: \"antigravity\", model: \"gemini-4-neon-low\"}" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+    d=$T/$CASE/ask && mkdir -p "$d" && out=$(askmodel "$d" 60 medium "" question); echo "ask=$? out=$out ans=$(cat "$d/answer" 2>/dev/null)"
+    for pair in "gemini-4-neon-xhigh:medium" "gemini-4-neon-minimal:low" "gemini-4-neon-high:high" "gemini-4-neon:medium" "gemini-4-neon-xhigh:" "gemini-4-high-preview:medium"; do
+      (agyexec 60 "${pair%%:*}" "${pair#*:}" <<<q > /dev/null); echo "${pair}=$?"
+    done'
+  want=$(printf '%s\n' 'gemini-4-neon-xhigh|none' 'gemini-4-neon-xhigh|none' 'gemini-4-neon-minimal|none' 'gemini-4-neon-high|high' 'gemini-4-neon|medium' 'gemini-4-neon-xhigh|none' 'gemini-4-high-preview|medium')
+  grep -qx 'ask=0 out= ans=ok' "$T/$CASE/out" && ! grep -q '=[^0]$' "$T/$CASE/out" \
+    && [ "$(cat "$STUB/agy-seen" 2>&1)" = "$want" ] \
+    || fail "askmodel()/agyexec() passed a conflicting --effort or dropped a valid one: $(cat "$T/$CASE/out") seen: $(cat "$STUB/agy-seen" 2>&1)"
+}
+# Issue 3593. Bug it catches: askmodel() discarded $d/err and .result.error in $d/events when an Antigravity call
+# exited non-zero, leaving callers like relask() with only exit 1.
+t_contractagyerr() {
+  local s
+  command -v node >/dev/null || fail "node is needed for agyready()"
+  s=$(cat <<'STUBEOF'
+#!/usr/bin/env bash
+cat > /dev/null
+case $(cat "$STUB/agy-mode") in
+  err) echo "error: bad flag token=secret123456" >&2; exit 1 ;;
+  event-obj) echo '{"event":"result","result":{"status":"ERROR","error":{"code":400,"message":"model quota exceeded"}}}'; exit 1 ;;
+  both) echo '{"event":"result","result":{"status":"ERROR","error":"model not found"}}'; echo "fatal: request failed" >&2; exit 1 ;;
+  silent) exit 1 ;;
+esac
+STUBEOF
+)
+  # shellcheck disable=SC2016 # expanded in cread's shell
+  # stub: agy is not installed where tests run; emits each failure shape (stderr, result.error object, both, silent)
+  cread 'printf "%s\n" "$s" > "$STUB/agy" && chmod +x "$STUB/agy"
+    tune ".models.allowed.antigravity = [\"gemini-4-neon\"]"
+    jq -c ".model = {cli: \"antigravity\", model: \"gemini-4-neon\"}" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+    for m in err event-obj both silent; do
+      echo "$m" > "$STUB/agy-mode"; d=$T/$CASE/ask-$m && mkdir -p "$d"
+      out=$(askmodel "$d" 60 medium "" question); echo "$m|$?|$out"
+    done'
+  grep -qxF 'err|1|the builder sent back an error (exit 1); its error output: error: bad flag token=[left out]' "$T/$CASE/out" \
+    && grep -qxF 'event-obj|1|the builder sent back an error (exit 1): model quota exceeded' "$T/$CASE/out" \
+    && grep -qxF 'both|1|the builder sent back an error (exit 1): model not found; its error output: fatal: request failed' "$T/$CASE/out" \
+    && grep -qxF 'silent|1|' "$T/$CASE/out" \
+    || fail "askmodel() did not surface Antigravity errors cleanly from \$d/err and \$d/events: $(cat "$T/$CASE/out")"
+}

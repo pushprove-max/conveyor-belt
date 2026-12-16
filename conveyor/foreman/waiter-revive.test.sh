@@ -441,7 +441,86 @@ PS
   gone || fail "a waiter or watcher still runs"
 }
 
-cases=(update stderr stalekill downkeep renew pitfalls resumed ack startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff)
+# Bug caught: handoff() and reviver() left inherited non-CONVEYOR_* *_SPAWN_TOKEN, *_SESSION_ID and *_CONVERSATION_ID
+# env vars on detached --held and --revive processes, letting host session runners kill them on turn cancellation.
+t_scrubenv() {
+  CASE=scrubenv T=$B/scrubenv
+  export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 CONVEYOR_FOREMAN_PAUSE=0.2 CONVEYOR_FOREMAN_REVIVE=0.3
+  FD=$CONVEYOR_FOREMAN_DIR V=$XDG_DATA_HOME/conveyor/versions
+  mkdir -p "$HOME" "$FD" "$V/$OLD" "$V/$NEW" && ln -s "$ROOT/conveyor" "$V/$OLD/conveyor" && ln -s "$ROOT/conveyor" "$V/$NEW/conveyor" || exit 1
+  touch -d '1 hour ago' "$V/$OLD" || exit 1
+  sleep 600 & SP=$! # sleep: stand-in session process, ended with the case
+  export CONVEYOR_FOREMAN_SESSION_PID=$SP
+  local dump="printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \"\${HOST_SPAWN_TOKEN+set}\" \"\${HOST_SESSION_ID+set}\" \"\${HOST_CONVERSATION_ID+set}\" \"\${CONVEYOR_SESSION_ID:-}\" \"\${CONVEYOR_SPAWN_TOKEN:-}\" \"\${CONVEYOR_CONVERSATION_ID:-}\" \"\${KEEP_AUTH_TOKEN:-}\" \"\${HOME:-}\""
+  local W="if [ ! -e $T/held.env ]; then $dump > $T/held.env.tmp && mv $T/held.env.tmp $T/held.env; fi; while :; do echo \$\$ >> $T/polls.log; sleep 0.2; done" # sleep: stand-in watcher's wait between polls
+  local want="|||keep1|keep2|keep3|keep4|$HOME"
+  # 1. handoff() via --check must strip launcher tokens before p_execsid of --held.
+  echo '{"session_id":"s1"}' | HOST_SPAWN_TOKEN=tok1 HOST_SESSION_ID=sess1 HOST_CONVERSATION_ID=conv1 \
+    CONVEYOR_SESSION_ID=keep1 CONVEYOR_SPAWN_TOKEN=keep2 CONVEYOR_CONVERSATION_ID=keep3 KEEP_AUTH_TOKEN=keep4 \
+    CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
+  wait_until "[ -s $T/held.env ]" || fail "handoff held waiter never wrote held.env: $(cat "$FD/waiter.log")"
+  [ "$(<"$T/held.env")" = "$want" ] || fail "handoff leaked launcher env: got '$(<"$T/held.env")', want '$want'"
+  # 2. reviver() via TERM on a Stop waiter (not spawned via handoff) must strip tokens before --revive.
+  rm "$V/$NEW/conveyor" && mkdir -p "$V/$NEW/conveyor/foreman" || fail "no stand-in version folder"
+  printf '#!/usr/bin/env bash\n[ -e %q ] || { %s > %q && mv %q %q; }\n' "$T/revive.env" "$dump" "$T/revive.env.tmp" "$T/revive.env.tmp" "$T/revive.env" > "$V/$NEW/conveyor/foreman/waiter.sh"
+  echo '{"session_id":"s1","stop_hook_active":false}' | HOST_SPAWN_TOKEN=tok1 HOST_SESSION_ID=sess1 HOST_CONVERSATION_ID=conv1 \
+    CONVEYOR_SESSION_ID=keep1 CONVEYOR_SPAWN_TOKEN=keep2 CONVEYOR_CONVERSATION_ID=keep3 KEEP_AUTH_TOKEN=keep4 \
+    CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2>&1 &
+  local S=$!
+  wait_until "[ \"\$(wpid)\" = $S ]" || fail "stop waiter $S did not take over: $(cat "$FD/waiter.log")"
+  kill -TERM "$S"
+  wait "$S" 2>/dev/null
+  wait_until "[ -s $T/revive.env ]" || fail "reviver never invoked newest waiter: $(cat "$FD/waiter.log")"
+  [ "$(<"$T/revive.env")" = "$want" ] || fail "reviver leaked launcher env: got '$(<"$T/revive.env")', want '$want'"
+  endsession; gone || fail "a waiter or reviver still runs after the session ended"
+}
+
+# Bug caught: waiter.sh detected native-delivery mode only via transient CONVEYOR_INTERACTIVE_CLI=agy, and --revive
+# checked kill -0 on CONVEYOR_FOREMAN_SESSION_PID, killing or failing to revive waiters across worker restarts.
+t_nativerevive() {
+  CASE=nativerevive T=$B/nativerevive
+  export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 CONVEYOR_FOREMAN_PAUSE=0.2 CONVEYOR_FOREMAN_REVIVE=0.3
+  unset CONVEYOR_INTERACTIVE_CLI
+  FD=$CONVEYOR_FOREMAN_DIR V=$XDG_DATA_HOME/conveyor/versions
+  mkdir -p "$HOME" "$FD" "$V/$OLD" "$V/$NEW" && ln -s "$ROOT/conveyor" "$V/$OLD/conveyor" && ln -s "$ROOT/conveyor" "$V/$NEW/conveyor" || exit 1
+  touch -d '1 hour ago' "$V/$OLD" || exit 1
+  echo s1 > "$FD/session"
+  CONVEYOR_MAIN=$T/main CONVEYOR_INTERACTIVE_CLI=agy bash "$V/$OLD/conveyor/foreman/foreman.sh" native Stop s1 >/dev/null || fail "could not init delivery lease"
+  sleep 600 & local WC=$! # sleep: stand-in native wait-consumer process, ended with the case
+  sleep 600 & SP=$! # sleep: stand-in worker session process that exits before revive
+  trap 'kill "$WC" "$SP" 2>/dev/null || :' EXIT
+  export CONVEYOR_FOREMAN_SESSION_PID=$SP
+  W="while :; do echo \$\$ >> $T/polls.log; sleep 0.2; done" # sleep: stand-in watcher's wait between polls
+  # Start held waiter WITHOUT CONVEYOR_INTERACTIVE_CLI=agy (must detect native mode via $FD/delivery.json).
+  echo '{"session_id":"s1"}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
+  H=$(wpid); waiting "$OLD" || fail "no held waiter started from $OLD: $(cat "$FD/waiter.log")"
+  wait_until "[ -s $T/polls.log ]" || fail "the waiter's watcher wrote no poll line"
+  # Kill worker PID, then register the live consumer: live() must run native tick via delivery.json and keep $H alive.
+  endsession
+  jq --argjson pid "$WC" --arg started "$(p_started "$WC")" --argjson hb "$(date +%s)" \
+    '{session,generation,heartbeat:$hb,$pid,$started}' "$FD/delivery.json" > "$FD/wait-consumer.json" || fail "could not write wait-consumer.json"
+  wait_until "jq -e '.state == \"ACTIVE\"' $FD/delivery.json >/dev/null 2>&1" || fail "live() did not tick delivery.json to ACTIVE after worker PID exit: $(cat "$FD/waiter.log")"
+  kill -0 "$H" 2>/dev/null || fail "held waiter $H exited after worker PID died: $(cat "$FD/waiter.log")"
+  # --check fast-path without CONVEYOR_INTERACTIVE_CLI=agy must leave $H untouched even with dead osp in waiter.pid.
+  echo '{"session_id":"s1"}' | CONVEYOR_FOREMAN_SESSION_PID=$$ CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
+  [ "$(wpid)" = "$H" ] && kill -0 "$H" 2>/dev/null && ! grep -q 'takes over' "$FD/waiter.log" || fail "--check disturbed live native waiter $H: $(cat "$FD/waiter.log")"
+  # TERM $H while CONVEYOR_FOREMAN_SESSION_PID is dead and CONVEYOR_INTERACTIVE_CLI is unset: --revive must revive from NEW.
+  kill -TERM "$H"
+  wait_until "! kill -0 $H 2>/dev/null" || fail "waiter $H did not stop on TERM"
+  local n; n=$(polls)
+  waiting "$NEW" || fail "--revive did not restart native waiter from $NEW after worker PID exit: $(cat "$FD/waiter.log")"
+  wait_until "[ \$(polls) -gt $n ]" || fail "revived native waiter did not resume polling"
+  # Expire the lease while the mark still names s1, then TERM the revived waiter: --revive must see native tick fail and exit without restarting.
+  rm -f "$FD/wait-consumer.json"
+  jq '.activity -= 18000 | .heartbeat -= 18000' "$FD/delivery.json" > "$FD/delivery.json.tmp" && mv "$FD/delivery.json.tmp" "$FD/delivery.json"
+  kill -TERM "$(wpid)"
+  gone || fail "a waiter or reviver still runs after lease expired: $(cat "$FD/waiter.log")"
+  [ "$(grep -c 'starts them again' "$FD/waiter.log")" = 1 ] || fail "--revive tried to restart after lease expired: $(cat "$FD/waiter.log")"
+  kill "$WC" 2>/dev/null; wait "$WC" 2>/dev/null
+  trap - EXIT
+}
+
+cases=(update stderr stalekill downkeep renew pitfalls resumed ack startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff scrubenv nativerevive)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

@@ -603,13 +603,23 @@ sleep() {
             common.locked(native._hook, "PreInvocation", "s1", "hello")
             self.assertEqual(native.current("s1")["activity"], 100)
             common.locked(native._hook, "PreInvocation", "s1", "new input")
-            self.assertIsNone(common.locked(native._poll, "s1", {}))
+            own = {}
+            self.assertIsNone(common.locked(native._poll, "s1", own))
             clock.return_value += 4 * 3600
+            # Bug caught: evaluate() expired healthy heartbeating leases after 4h of no user input.
             registration = Path(common.FD, "wait-consumer.json")
+            own["heartbeat"] = clock.return_value
             registration.write_text(json.dumps(dict(json.loads(registration.read_text()), heartbeat=clock.return_value)))
+            self.assertTrue(start.running("s1"))
+            self.assertEqual(native.run("tick", "s1"), 0)
+            self.assertEqual(native.current("s1")["state"], "ACTIVE")
+            self.assertIsNone(common.locked(native._poll, "s1", own))
+            # Once the consumer stops heartbeating (>= 60s), the 4h inactivity timeout expires the lease.
+            clock.return_value += 60
             self.assertFalse(start.running("s1"))
             self.assertEqual(native.run("tick", "s1"), 1)
             self.assertEqual(native.current("s1")["state"], "EXPIRED")
+            self.assertEqual(common.locked(native._poll, "s1", own), 0)
 
     def test_terminal_claim_lock(self):
         """An interactive wait must not acquire claim.lock while the terminal replaces its mark."""
