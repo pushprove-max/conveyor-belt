@@ -645,6 +645,10 @@ GZIP_LOCK = threading.Lock()
 HISTORY_LOCKS = {}
 HISTORY_DROPS = {}
 HISTORY_LOCK = threading.Lock()
+# ledger_key(): cached live-feed ledger key per served folder, keyed by stream.json's stat identity
+# (st_mtime_ns, st_size, st_ino): folder -> (sig, key).
+LEDGER_KEYS = {}
+LEDGER_LOCK = globals()['threading'].Lock()
 
 
 def accepts_gzip(header):
@@ -713,22 +717,60 @@ def drop_history_key(directory):
             pass
 
 
+def _parse_ledger_key(f):
+    """Extract the ledger key from an open stream.json file, or None when invalid."""
+    feed = json.load(f)
+    if not isinstance(feed.get('stream'), dict):
+        return None
+    key = [{'repo': r.get('repo'), 'h': (r.get('snap') or {}).get('historySum'), 'day': (r.get('snap') or {}).get('day')}
+           for r in feed['records']]
+    return key if all(isinstance(r['h'], str) for r in key) else None
+
+
 def ledger_key(directory):
     """dashboard.sh's ledger_key of the live feed (stream.json in the served folder), as a list: each record's repo,
-    snapshot historySum and day. None when the feed is not fresh (its stream_conv: the newer of stream.json and stream-alive.json is past STREAM_FRESH) or a record has no historySum."""
+    snapshot historySum and day. None when the feed is not fresh (its stream_conv: the newer of stream.json and stream-alive.json is past STREAM_FRESH) or a record has no historySum.
+    The extracted key is cached per served folder by stream.json's stat identity (mtime_ns, size, inode)."""
+    d = os.path.realpath(directory)
     path = os.path.join(directory, 'stream.json')
     try:
-        if time.time() - max([os.stat(p).st_mtime for p in (path, os.path.join(directory, 'stream-alive.json')) if os.path.exists(p)] or [0]) > STREAM_FRESH:
-            return None
-        with open(path, 'rb') as f:
-            feed = json.load(f)
-        if not isinstance(feed.get('stream'), dict):
-            return None
-        key = [{'repo': r.get('repo'), 'h': (r.get('snap') or {}).get('historySum'), 'day': (r.get('snap') or {}).get('day')}
-               for r in feed['records']]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        st = os.stat(path)
+    except OSError:
+        with LEDGER_LOCK:
+            LEDGER_KEYS.pop(d, None)
         return None
-    return key if all(isinstance(r['h'], str) for r in key) else None
+    alive = 0
+    try:
+        alive = os.stat(os.path.join(directory, 'stream-alive.json')).st_mtime
+    except OSError:
+        pass
+    if time.time() - max(st.st_mtime, alive) > STREAM_FRESH:
+        return None
+    sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+    with LEDGER_LOCK:
+        kept = LEDGER_KEYS.get(d)
+    if kept is not None and kept[0] == sig:
+        return [dict(r) for r in kept[1]]
+    try:
+        with open(path, 'rb') as f:
+            fst = os.fstat(f.fileno())
+            fsig = (fst.st_mtime_ns, fst.st_size, fst.st_ino)
+            if fsig != sig and time.time() - max(fst.st_mtime, alive) > STREAM_FRESH:
+                return None
+            with LEDGER_LOCK:
+                kept = LEDGER_KEYS.get(d)
+            if kept is not None and kept[0] == fsig:
+                return [dict(r) for r in kept[1]]
+            key = _parse_ledger_key(f)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        key = None
+    if key is None:
+        with LEDGER_LOCK:
+            LEDGER_KEYS.pop(d, None)
+        return None
+    with LEDGER_LOCK:
+        LEDGER_KEYS[d] = (fsig, key)
+    return [dict(r) for r in key]
 
 
 def kept_history(directory, inm=None, zipped=False):
