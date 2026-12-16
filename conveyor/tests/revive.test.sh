@@ -477,7 +477,7 @@ t_blocktwice() {
   local c=c20260101T000000-t-7 ev
   setup "[$(issue 7 2026-01-01)]"
   gonecard $c 7 1 "$(date)"; wtchange $c
-  ev=$(printf 'T=%q CASE=%q\ndeclare -gA EV_FD=()\n' "$T" "$CASE"; declare -f ev_pipe ev_signal ev_wait)
+  ev=$(printf 'T=%q CASE=%q\ndeclare -gA EV_FD=()\n' "$T" "$CASE"; declare -f p_devino p_fdis ev_pipe ev_open ev_signal ev_wait)
   printf '%s\n' "$ev" 'if mkdir "$STUB/comment.hold" 2>/dev/null; then : > "$STUB/incomment"; ev_signal at; ev_wait go 30 && : > "$STUB/heldok"; fi' > "$STUB/comment-cmd"
   fx_in 'p1="" p2="" released="" gofd=""
     ev_pipe go && exec {gofd}<> "$evp" || exit 1
