@@ -271,9 +271,9 @@
     Object.assign(li, { ctx, c, r, count });
     const key = c && r ? openOf({ repo: c.repo, card: c.card, round: r.round }) : '';
     const { head, judge } = parts(ctx, r, { zero: false, press: (label, ev) => {
-      // A chip sits on the fold's line: its press opens its list, never the fold. It opens or closes what this row shows
-      // (the chip's aria-expanded), not what the key holds: the same review's row in another panel (On the belt and
-      // Landed today) shares the key and can have changed it since this row was drawn.
+      // A chip sits on the fold's line: its press opens its list, never the fold. It toggles from what this row shows
+      // (the chip's aria-expanded), not from JUDGE_OPEN, so any other row sharing the same review key cannot invert
+      // this row's click after changing the map.
       ev.preventDefault();
       if (ev.currentTarget.getAttribute('aria-expanded') === 'true') JUDGE_OPEN.delete(key); else JUDGE_OPEN.set(key, label);
       showRow(li, true);

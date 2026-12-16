@@ -72,11 +72,13 @@ test('split: a mark holds through records of other writes until the rev its own 
   assert.equal(marks.size, 0, 'the mark outlived the record of its own write');
 });
 
-// Bug it catches (review E2): Dismiss, Keep, then another tab's Dismiss before a refresh: the old guess read the newer
-// dismissal (a record of another rev, where the Dismiss left it) as the Dismiss's write and kept the warning in the
-// table. From the rev of its own write on, the record is the store's.
-test('split: a record past the rev of the page\'s own write shows another tab\'s newer dismissal', () => {
+// Bug it catches (review E2): Dismiss (rev 2), Keep (rev 3), then another tab's Dismiss (rev 4) before a refresh.
+// Below after (rev 2, this page's own Dismiss), the Keep mark must hold (old split() dropped it because rev !== 1);
+// from after on (rev 4, another tab's newer dismissal), the mark drops and the store's dismissal wins.
+test('split: a Keep mark holds at the Dismiss rev before after, then yields to another tab\'s newer dismissal past after', () => {
   const marks = new Map([[key(A), { gone: false, rev: 1, after: 3 }]]);
+  assert.deepEqual(where({ items: [], dismissedItems: [{ ...A, why: 'first' }], rev: 2 }, marks), { shown: ['test-sleep'], gone: [] });
+  assert.equal(marks.size, 1);
   assert.deepEqual(where({ items: [], dismissedItems: [{ ...A, why: 'again' }], rev: 4 }, marks), { shown: [], gone: [['test-sleep', 'again']] });
   assert.equal(marks.size, 0);
 });

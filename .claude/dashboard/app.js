@@ -327,7 +327,7 @@
   }
   function stored() {
     let s;
-    try { s = JSON.parse(window.localStorage.getItem(STORE_KEY)); } catch (e) { s = null; }
+    try { s = JSON.parse(window.localStorage.getItem(STORE_KEY)); } catch { s = null; }
     return s && typeof s === 'object' ? s : {};
   }
   const prefsOf = (s) => ({ density: DENSITIES.includes(s.density) ? s.density : PREFS0.density, theme: THEMES.includes(s.theme) ? s.theme : PREFS0.theme,
@@ -355,12 +355,8 @@
   // The popover itself is drawn in parts/app-tabs.js.
   let tipAt = null;  // the item whose words are open
   // ---- one panel's frame (its tools, skeleton and states: parts/app-tabs.js) ----
-  function frame(mod) {
-    const id = mod.id, title = mod.title;
-    const el = h('section', 'panel');
-    el.id = `panel-${id}`; el.dataset.panel = id; el.dataset.state = 'loading'; el.dataset.tab = mod.tab;
-    el.setAttribute('aria-labelledby', `panel-${id}-title`);
-    const head = h('header', 'panel-head');
+  function frameHead(mod, el) {
+    const id = mod.id, title = mod.title, head = h('header', 'panel-head');
     // Not a <button>: Firefox does not start a drag from one. It takes the focus and the arrow keys all the same.
     const drag = h('span', 'tool drag');
     drag.setAttribute('role', 'button'); drag.tabIndex = 0; drag.setAttribute('draggable', 'true');
@@ -397,22 +393,9 @@
     const acts = h('span', 'panel-acts');
     acts.hidden = true;
     head.append(drag, heading, count, acts, bar);
-    const body = h('div', 'panel-body');
-    body.id = `panel-${id}-body`;
-    tools.collapse.setAttribute('aria-controls', body.id);
-    body.append(skeleton());
-    // The length: how many rows there are in all and the one control to show all, then the handle on the lower edge.
-    const foot = h('div', 'panel-foot'), rowsNote = h('span', 'panel-rows'), showAll = h('button', 'btn btn-quiet show-all');
-    rowsNote.setAttribute('aria-live', 'polite');
-    showAll.type = 'button';
-    foot.append(rowsNote, showAll);
-    foot.hidden = true;
-    const grip = h('div', 'panel-length');
-    grip.setAttribute('role', 'slider'); grip.tabIndex = 0; grip.setAttribute('aria-orientation', 'vertical');
-    grip.setAttribute('aria-label', `Length of ${title}: drag the edge, or press the up and down arrow keys`);
-    grip.title = `Length of ${title}: drag, or the up and down arrow keys`;
-    grip.hidden = true;
-    el.append(head, body, foot, grip);
+    return { head, heading, count, tools, acts };
+  }
+  function frameDrag(el, id) {
     // While a panel is dragged, the one under the pointer makes room at once; the order is saved on drop.
     el.addEventListener('dragover', (e) => {
       if (!dragging || dragging === id) return;
@@ -425,55 +408,10 @@
       if (rest.join() !== l.order.join()) flip(() => { l.order = rest; applyLayout(); });
     });
     el.addEventListener('drop', (e) => e.preventDefault());
-    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, nums: new Map() };
-    showAll.addEventListener('click', () => {
-      // Show fewer of a panel whose lists were shown whole (clipApply): each list of its rows back to its first page,
-      // the focus on the list's Show more.
-      if (showAll.dataset.lists) {
-        Array.from(body.querySelectorAll('.show-more[data-list]')).filter((b) => !inRow(p, b)).forEach((b) => keep('pages', keptScope(mod), b.dataset.list, undefined));
-        p.ctx.redraw();
-        const next = body.querySelector('.show-more:not([hidden]) [data-act="list-more"]');
-        if (next) DASH_FOCUS.focusInto(next); else DASH_FOCUS.focusQuiet(showAll);
-        return;
-      }
-      const all = showAll.textContent === 'Show all';
-      setLength(p, all ? 'all' : mod.rows, all ? `${title} shows all its rows` : `${title} shows its first ${mod.rows} rows`);
-      DASH_FOCUS.focusQuiet(showAll);
-    });
-    grip.addEventListener('keydown', (e) => lengthKey(p, e));
-    grip.addEventListener('pointerdown', (e) => lengthDrag(p, e));
-    watchPanel(p, head);
-    p.ctx = {
-      h, chip, submitter, icon, tip, unread, md: (...a) => app.md(...a),
-      // Call before a panel draws a part again; the function it returns puts the keyboard back on a name drawn anew
-      // (no scroll). Focus opens a lint command's tip, so a tip the reader had closed (Escape) is shut again.
-      focusKeeper: () => {
-        const open = !!app.tipAt && app.tipAt === doc.activeElement;
-        return (el) => { DASH_FOCUS.focusQuiet(el); if (!open) app.closeTip(); };
-      },
-      // The Board's two ways to focus (focus.js): focusQuiet for a draw, focusInto for a move the user asked for.
-      focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto,
-      get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap,money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
-      param, params, pickRepo, project, askRules: app.askRules, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id, set) => hrefWith(panelHref(id), set), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
-      pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a), carry: (...a) => app.carry(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
-      // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
-      // project's rows together then.
-      sorted: projectSort,
-      // only(): the project Show picks (?project=), or null when it picks none or one the host no longer has.
-      only: () => app.projectOnly(),
-      // picking(): true while this panel shows the project choice, not its data (Show at every project, a panel that
-      // holds one project): a panel's own draw (a timer, a reply that came back) draws nothing then.
-      picking: () => app.needsPick(mod),
-      // whole: whether this draw is to draw the panel whole (a new time format, project or model name), not only what
-      // changed in its part: a panel that keeps its rows as they were draws each again then. rev(): the live feed's rev
-      // of the part drawn now (equal revs: equal parts), or null for a part with none (data.js). unfiltered(): the data of that part before Show's filter (shownData), or null.
-      get whole() { return p.whole === true; }, unfiltered: () => (p.part && p.part.data && typeof p.part.data === 'object' ? p.part.data : null), rev: () => (typeof p.rev === 'string' ? p.rev : null),
-      // hours(): the Time set in Customize, 12-hour or 24-hour. updatedAt(): when the collector began the snapshot drawn
-      // now (ms by the page host's clock), or null.
-      hours: () => (prefs || prefsOf(stored())).time, updatedAt: () => updatedAt,
-      // Whether this page has the live feed open, when what it shows was published (ms, or null), and when the host was
-      // last heard from by the Board's live feed (alive.js's stream.heardAt, an ISO time, or null while no feed writes).
-      feed: () => ({ open: feedOpen, updatedAt, heardAt: alive && alive.stream && typeof alive.stream.heardAt === 'string' ? alive.stream.heardAt : null }),
+  }
+  function frameCtxActions(p, heading, acts) {
+    const mod = p.mod, title = mod.title;
+    return {
       // number(key, value, format): a figure that counts from the value this panel showed under that key last time.
       number: (key, value, fmt) => counter(p.nums, key, value, fmt),
       // headActs(...nodes): the panel's actions on its whole list, drawn in its heading; with none, the heading has none.
@@ -509,6 +447,83 @@
       // holdReload(key, on): while on, the page does not load a new version by itself (parts/app-feed.js newView).
       holdReload: (key, on) => app.holdReload(key, on),
     };
+  }
+  function frameCtx(p, heading, acts) {
+    const mod = p.mod;
+    return Object.assign({
+      h, chip, submitter, icon, tip, unread, md: (...a) => app.md(...a),
+      // Call before a panel draws a part again; the function it returns puts the keyboard back on a name drawn anew
+      // (no scroll). Focus opens a lint command's tip, so a tip the reader had closed (Escape) is shut again.
+      focusKeeper: () => {
+        const open = !!app.tipAt && app.tipAt === doc.activeElement;
+        return (el) => { DASH_FOCUS.focusQuiet(el); if (!open) app.closeTip(); };
+      },
+      // The Board's two ways to focus (focus.js): focusQuiet for a draw, focusInto for a move the user asked for.
+      focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto,
+      get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
+      param, params, pickRepo, project, askRules: app.askRules, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id, set) => hrefWith(panelHref(id), set), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
+      pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a), carry: (...a) => app.carry(...a), setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
+      // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
+      // project's rows together then.
+      sorted: projectSort,
+      // only(): the project Show picks (?project=), or null when it picks none or one the host no longer has.
+      only: () => app.projectOnly(),
+      // picking(): true while this panel shows the project choice, not its data (Show at every project, a panel that
+      // holds one project): a panel's own draw (a timer, a reply that came back) draws nothing then.
+      picking: () => app.needsPick(mod),
+      // whole: whether this draw is to draw the panel whole (a new time format, project or model name), not only what
+      // changed in its part: a panel that keeps its rows as they were draws each again then. rev(): the live feed's rev
+      // of the part drawn now (equal revs: equal parts), or null for a part with none (data.js). unfiltered(): the data of that part before Show's filter (shownData), or null.
+      get whole() { return p.whole === true; }, unfiltered: () => (p.part && p.part.data && typeof p.part.data === 'object' ? p.part.data : null), rev: () => (typeof p.rev === 'string' ? p.rev : null),
+      // hours(): the Time set in Customize, 12-hour or 24-hour. updatedAt(): when the collector began the snapshot drawn
+      // now (ms by the page host's clock), or null.
+      hours: () => (prefs || prefsOf(stored())).time, updatedAt: () => updatedAt,
+      // Whether this page has the live feed open, when what it shows was published (ms, or null), and when the host was
+      // last heard from by the Board's live feed (alive.js's stream.heardAt, an ISO time, or null while no feed writes).
+      feed: () => ({ open: feedOpen, updatedAt, heardAt: alive && alive.stream && typeof alive.stream.heardAt === 'string' ? alive.stream.heardAt : null }),
+    }, frameCtxActions(p, heading, acts));
+  }
+  function frame(mod) {
+    const id = mod.id, title = mod.title, el = h('section', 'panel');
+    el.id = `panel-${id}`; el.dataset.panel = id; el.dataset.state = 'loading'; el.dataset.tab = mod.tab;
+    el.setAttribute('aria-labelledby', `panel-${id}-title`);
+    const { head, heading, count, tools, acts } = frameHead(mod, el);
+    const body = h('div', 'panel-body');
+    body.id = `panel-${id}-body`;
+    tools.collapse.setAttribute('aria-controls', body.id);
+    body.append(skeleton());
+    // The length: how many rows there are in all and the one control to show all, then the handle on the lower edge.
+    const foot = h('div', 'panel-foot'), rowsNote = h('span', 'panel-rows'), showAll = h('button', 'btn btn-quiet show-all');
+    rowsNote.setAttribute('aria-live', 'polite');
+    showAll.type = 'button';
+    foot.append(rowsNote, showAll);
+    foot.hidden = true;
+    const grip = h('div', 'panel-length');
+    grip.setAttribute('role', 'slider'); grip.tabIndex = 0; grip.setAttribute('aria-orientation', 'vertical');
+    grip.setAttribute('aria-label', `Length of ${title}: drag the edge, or press the up and down arrow keys`);
+    grip.title = `Length of ${title}: drag, or the up and down arrow keys`;
+    grip.hidden = true;
+    el.append(head, body, foot, grip);
+    frameDrag(el, id);
+    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, nums: new Map() };
+    showAll.addEventListener('click', () => {
+      // Show fewer of a panel whose lists were shown whole (clipApply): each list of its rows back to its first page,
+      // the focus on the list's Show more.
+      if (showAll.dataset.lists) {
+        Array.from(body.querySelectorAll('.show-more[data-list]')).filter((b) => !inRow(p, b)).forEach((b) => keep('pages', keptScope(mod), b.dataset.list, undefined));
+        p.ctx.redraw();
+        const next = body.querySelector('.show-more:not([hidden]) [data-act="list-more"]');
+        if (next) DASH_FOCUS.focusInto(next); else DASH_FOCUS.focusQuiet(showAll);
+        return;
+      }
+      const all = showAll.textContent === 'Show all';
+      setLength(p, all ? 'all' : mod.rows, all ? `${title} shows all its rows` : `${title} shows its first ${mod.rows} rows`);
+      DASH_FOCUS.focusQuiet(showAll);
+    });
+    grip.addEventListener('keydown', (e) => lengthKey(p, e));
+    grip.addEventListener('pointerdown', (e) => lengthDrag(p, e));
+    watchPanel(p, head);
+    p.ctx = frameCtx(p, heading, acts);
     return p;
   }
   // Customize's sheet, opened and closed here; what it lists is drawn by drawCustomize() (parts/app-feed.js).
@@ -678,7 +693,7 @@
     readLayout();
     sendKeptTime();
     let kept = null;
-    try { kept = window.localStorage.getItem(TAB_KEY); } catch (e) { kept = null; }
+    try { kept = window.localStorage.getItem(TAB_KEY); } catch { kept = null; }
     tab = anchored() || tabFromAddress() || (TABS.some((x) => x[0] === kept) ? kept : 'overview');
     address(tab, false);
     grid.replaceChildren();

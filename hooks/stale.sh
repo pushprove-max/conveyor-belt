@@ -22,13 +22,11 @@ ver() {
   [[ $v =~ $dotted ]] && [ "$v" = "${1##*/}" ] && printf '%s\n' "$v"
 }
 loaded=$(ver "$root") || exit 0
-[ -n "$loaded" ] || exit 0
 newest=$loaded
 for d in "${root%/*}"/*/; do
   d=${d%/}
   [ "$d" != "$root" ] || continue
   v=$(ver "$d") || continue
-  [ -n "$v" ] || continue
   newest=$(printf '%s\n%s\n' "$newest" "$v" | sort -V | tail -n 1)
 done
 [ "$newest" != "$loaded" ] || exit 0

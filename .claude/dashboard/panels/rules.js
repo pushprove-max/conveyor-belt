@@ -104,7 +104,7 @@
   // healsbatchmax() (lib/heals.sh) reads it.
   const batchSize = (r) => { const n = r && typeof r === 'object' ? r.batchsize : null; return Number.isInteger(n) && n >= 1 && n <= 20 ? n : 10; };
   // The fixed choices of Batch card size, on the Rules tab and in the Presets editor, and the words of each.
-  const BATCH_SIZES = [1, 3, 5, 10], batchEntries = (n) => `${n} ${n === 1 ? 'entry' : 'entries'}`;
+  const BATCH_SIZES = [1, 3, 5, 10], batchEntries = (n) => plural(n, 'entry', 'entries');
   // The seven groups of the Rules panel, the setup's steps (rules-setup.js) and the Presets editor (rules-presets.js), in
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [

@@ -294,8 +294,9 @@
       harm: [harmsOf(m).length, 'seen in real logs'], unchanged: [m.es.filter((r) => TILES.unchanged(r, m)).length, 'the check says fixed; read these'] };
     Array.from(S.parts.tiles.children).forEach((t) => { const [n, sub] = said[t.dataset.tile]; S.ctx.setText(t.children[1], String(n)); S.ctx.setText(t.children[2], sub); });
   }
-  // Press a tile (or none): the rows show what it counts. A tile ends a pressed kind pill (and its kind), as a pill
-  // ends a pressed tile: one of them filters at a time, so each shows all it counts.
+  // Press a tile (or none): filter the rows to what it counts, still narrowed by any active search (and, for non-harm
+  // tiles, any kind chip). A tile clears a pressed kind pill (and its kind), as a pill clears a pressed tile, so the
+  // two do not stack.
   function pickTile(k) {
     S.tile = k;
     if (S.pill) { S.pill = null; S.kind = 'all'; }
@@ -366,8 +367,8 @@
     ctx.setText(foot, n >= READY ? '✓ Ready to batch' : `${READY - n} more to batch`);
     ctx.toggle(review, 'btn-primary', n >= READY);
   }
-  // Press a kind pill (or none): its kind is the kind chip's too; with none, every kind shows again. A pill ends a
-  // pressed tile, so the entries shown are all the entries the pill counts.
+  // Press a kind pill (or none): its kind is the kind chip's too; with none, every kind shows again. A pill clears a
+  // pressed tile so the two do not stack; shown() still applies any active search.
   function pickPill(p) {
     S.pill = p;
     if (p) S.tile = null;

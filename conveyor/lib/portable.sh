@@ -384,9 +384,10 @@ P_PSSECS='function pssecs(t,  d, i, k, f, s) { d = 0; if (i = index(t, "-")) { d
   k = split(t, f, ":"); s = 0; for (i = 1; i <= k; i++) s = s * 60 + f[i]; return s + d * 86400 }'
 # Each process under <pid> that runs <pid>'s own command line (a fork of it), has no child process and has used more
 # than <seconds> of processor time since it started: "<pid> TAB <age, s> TAB <processor time, s>", one a line by pid.
-# Such a fork waits on nothing it started, so its processor time is from a loop that polled with no pause (issue
-# 3162). The command lines are compared from their conveyor.sh on: a restart on new code (turnrestart(), lib/run.sh)
-# runs the loop from another install, and maybe another path of bash, while its old forks keep the old one. One ps.
+# This is a lifetime CPU heuristic for spotting a childless fork that may be stuck in bash (issue 3162); ps reports
+# only cumulative processor time and current children, not what used that time. The command lines are compared from
+# their conveyor.sh on: a restart on new code (turnrestart(), lib/run.sh) runs the loop from another install, and maybe
+# another path of bash, while its old forks keep the old one. One ps.
 p_spinforks() { # <pid> <seconds>
   LC_ALL=C ps -A -ww -o pid= -o ppid= -o etime= -o time= -o args= 2>/dev/null | awk -v r="$1" -v m="$2" "$P_PSSECS"'
     function run(c,  i) { i = index(c, "conveyor.sh"); return i ? substr(c, i) : c }

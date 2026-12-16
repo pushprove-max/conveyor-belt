@@ -6,7 +6,7 @@
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, act, cases, cssAt, settle, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, act, cases, cssAt, settle, recordFocus, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -203,11 +203,10 @@ test('Tests: a snapshot that drops the last selected file closes Bulk Optimize w
   act(tp(w), 'bulk-optimize').click();
   const modal = doc.querySelector('.tests-optimize-modal');
   assert.equal(modal.hidden, false, 'Optimize opens its preview');
-  const opener = act(tp(w), 'bulk-optimize'), own = w.HTMLElement.prototype.focus, calls = [];
-  w.HTMLElement.prototype.focus = function (...a) { calls.push([this, JSON.stringify(a)]); return own.apply(this, a); };
+  const opener = act(tp(w), 'bulk-optimize');
   const t = d.panels.tests.data.tests;
   t.files = t.files.filter((f) => f.file !== MERGE);
-  try { next(w, d); } finally { w.HTMLElement.prototype.focus = own; }
+  const calls = recordFocus(w, () => next(w, d));
   assert.equal(modal.hidden, true, 'the redraw closes the preview');
   assert.deepEqual(calls.filter(([el]) => el === opener).map(([, a]) => a), ['[{"preventScroll":true}]'], 'the focus goes back to Optimize with no scroll');
 });

@@ -320,7 +320,7 @@ The same second output starts with the rules on working with the owner. Every pr
 14. Each message to you starts with the outcome.
 15. The last message of a turn makes sense alone: it names the outcome, its effect and any decision it asks of you.
     A wake reply of "Idle" keeps its fixed form, for 14 and 15.
-16. A link to an issue, a pull request or a commit is copied from a command's output, never built by hand.
+16. The Foreman copies a link to an issue, a pull request or a commit from a command's output and never builds it by hand.
 
 In Claude Code, the Foreman uses the 1-hour prompt cache. `conveyor.sh foreman` starts its session with it. For a session in the main
 checkout, `/conveyor-belt:setup --foreman` sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to `1h` in the `env` of
