@@ -101,8 +101,9 @@ t_planrename() {
   printf '{"role":"user","text":"Original brief"}\n' > "$ST/plans/$PFID/messages.jsonl"
   printf -v name '🐈%.0s' {1..80}
   printf '  %s  ' "$name" | loop plan rename "$PFID" --rev "$rev" - || fail "80 characters refused"
-  loop plan list | jq -e --arg name "$name" --argjson rev "$rev" '.[0] | .name == $name and .title == "Original brief"
-    and .planRev == ($rev + 1) and .saved.review and .batchFresh' >/dev/null || fail "rename changed the brief or review"
+  loop plan list | jq -e --arg name "$name" --argjson rev "$rev" '.[0] | .name == $name and .title == "Plan"
+    and .planRev == ($rev + 1) and .saved.review and .batchFresh' >/dev/null \
+    && [ "$(jq -r .text "$ST/plans/$PFID/messages.jsonl")" = 'Original brief' ] || fail "rename changed the brief or review"
   cat "$f" > "$T/$CASE/before"
   printf 'new' | loop plan rename "$PFID" --rev "$rev" - && fail "stale rename accepted"
   for bad in "${name}a" $'line\n' $'a\tb' ' '; do

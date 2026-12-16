@@ -1066,7 +1066,8 @@ Plans:
   SHA-256 hash (`sha256`), size (`bytes`) and time (`at`). A tool call clears the preview and sets `bytes` to 0.
   A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
-  the first line of the first message you sent to the plan, 80 characters at most. If you rename the plan,
+  the leading `# ` heading of the saved plan draft, or the first line of the first message. Conveyor trims longer titles
+  on a word boundary with `…`, to 80 characters at most. If you rename the plan,
   `plan list` also returns `name`. The Board shows `name` in place of `title`. Its `ground` is the grounding
   state of the plan's runs: `running` from the start of a run until it has its read-only worktree and the plan has 1
   decision or more, then `complete`. It is `failed` when the worktree could not be made, or when a run ended and the

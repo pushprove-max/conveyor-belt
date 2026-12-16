@@ -855,7 +855,7 @@ Choose **Active**, **Archived** or **Trash**. The counts cover the whole project
 description or issue number. The most recently changed plan comes first. **Clear filters** clears the search and shows active plans.
 
 Each card shows the name, description, progress and time of the last change. It also shows the issue number
-and screenshot count when present. A plan with no name shows the first line of the brief or **Plan** and the id.
+and screenshot count when present. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
 Click **Open →** to read **Decisions** for free. **All Plans** keeps your search and filter.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 

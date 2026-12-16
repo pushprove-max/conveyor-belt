@@ -844,14 +844,29 @@ planshared() {
   [ -f "$e" ] || { echo false; return 0; }
   jq -Rs 'split("\n") | map(fromjson? | select(type == "object" and .kind == "start")) | last | .sharedAccount == true' "$e"
 }
-# <id>: the plan's title as JSON, the first line of the first user message of its talk (no CR of a CRLF ending),
-# PLANTITLE characters at most;
-# null when the talk has no user message. A line that is not JSON is skipped, as planshared() does.
+# <id>: the plan's automatic title as JSON, PLANTITLE characters at most: the leading `# ` H1 heading of
+# artifacts/decision/plan when saved, else the first line of the first user message of its talk (no CR of a CRLF
+# ending), trimmed on a word boundary with `…` (hard cut at PLANTITLE - 1 with `…` only for a single unbroken token
+# longer than PLANTITLE); null when neither exists. A line that is not JSON is skipped, as planshared() does.
 plantitle() {
-  local m=$PLANS/$1/messages.jsonl
+  local p=$PLANS/$1/artifacts/decision/plan m=$PLANS/$1/messages.jsonl h=''
+  local trim='def trimtitle: sub("^\\s+"; "") | sub("\\s+$"; "")
+    | if length <= $k then .
+      else .[0:$k] as $p
+        | (if ($p | test("\\s")) then ($p | sub("\\s+\\S*$"; "")) else "" end) as $w
+        | (if ($w | length) > 0 then $w else .[0:($k - 1)] end) + "…"
+      end;'
+  if [ -f "$p" ] && [ ! -L "$p" ] && [ -s "$p" ]; then
+    h=$(jq -Rs --argjson k "$PLANTITLE" "$trim"'
+      ltrimstr("\ufeff") | split("\n") | map(select(test("\\S"))) | .[0] // "" | rtrimstr("\r")
+      | if test("^#[ \t]+") then sub("^#[ \t]+"; "") | sub("(^|[ \t]+)#+[ \t]*$"; "") | trimtitle else "" end
+      | select(length > 0)' "$p") || return 1
+    [ -z "$h" ] || { printf '%s\n' "$h"; return 0; }
+  fi
   [ -f "$m" ] || { echo null; return 0; }
-  jq -Rn --argjson k "$PLANTITLE" 'first(inputs | fromjson? | select(type == "object" and .role == "user") | .text | strings) // null
-    | if . == null then . else split("\n")[0] | rtrimstr("\r") | .[0:$k] end' "$m"
+  jq -Rn --argjson k "$PLANTITLE" "$trim"'
+    first(inputs | fromjson? | select(type == "object" and .role == "user") | .text | strings) // null
+    | if . == null then . else split("\n")[0] | trimtitle end' "$m"
 }
 . "$HERE/lib/planedit.sh" || exit 1
 . "$HERE/lib/planlist.sh" || exit 1
