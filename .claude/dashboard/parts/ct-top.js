@@ -37,13 +37,24 @@
     const pastLeft = Array.from(right.children).some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left < left - 0.5; });
     return !pastLeft && right.scrollWidth <= right.clientWidth && !(word && word.scrollWidth > word.clientWidth);
   }
+  let was = null, dockWas = null, dockEnd = null;
+  function dockStateKey(key) {
+    const alerts = byId('alert-strip');
+    return JSON.stringify([key, document.documentElement.dataset.density || '', alerts && [alerts.hidden, alerts.innerHTML]]);
+  }
   // Under 560px the project picker is at the KPI row's end, and the Needs you dock is over the page (ct-shell.css):
   // the dock starts under the KPI row while that row is in view (--ct-kpi-end, the row's bottom in the window), so the
-  // picker stays in view and can be pressed with the dock open. Over 559px no rule reads it, so no box is read.
+  // picker stays in view and can be pressed with the dock open. Over 559px or while the dock is hidden no rule reads
+  // it, so no box is read and unchanged values are not written.
   function dockTop() {
     if (!narrow || !narrow(559)) return;
-    const strip = byId('kpi-strip');
-    if (strip) document.documentElement.style.setProperty('--ct-kpi-end', `${Math.max(0, Math.round(strip.getBoundingClientRect().bottom))}px`);
+    const dock = byId('action-dock'), strip = byId('kpi-strip');
+    if (!dock || dock.hidden || !strip) return;
+    if (was !== null) dockWas = dockStateKey(was);
+    const next = `${Math.max(0, Math.round(strip.getBoundingClientRect().bottom))}px`;
+    if (next === dockEnd) return;
+    dockEnd = next;
+    document.documentElement.style.setProperty('--ct-kpi-end', next);
   }
   // The cost and the feed's state (meta) in row 1 (host) when up, else in the KPI row (strip). Gives true when one moved.
   function costAndFeed(app, up, cost, meta, host, strip) {
@@ -77,13 +88,14 @@
     const status = byId('status'), at = byId('updated-at'), scope = byId('pill-scope');
     return JSON.stringify([up, window.innerWidth, cost && cost.textContent, status && status.textContent, at && at.textContent, byId('pill-pulse').textContent, byId('pill-needs').textContent, scope && [scope.hidden, scope.textContent]]);
   }
-  let was = null, dockWas = null;
   // The KPI row's bottom moves with what the row holds (moved, or a text or the width in key), the Density (the tiles'
   // padding, app-layout.js), the alert strip over it (#alert-strip: its lines and which of them show, a restart's note
-  // too) and the scroll (start): a draw that changed none of them reads no box (a Tests event on Live Floor).
+  // too) and the scroll (start): a draw that changed none of them reads no box (a Tests event on Live Floor), and a
+  // hidden dock reads no box and resets dockWas so reopening recomputes cleanly.
   function dockAfter(key, moved) {
-    const alerts = byId('alert-strip');
-    const dockKey = JSON.stringify([key, document.documentElement.dataset.density || '', alerts && [alerts.hidden, alerts.innerHTML]]);
+    const dock = byId('action-dock');
+    if (!dock || dock.hidden) { dockWas = null; return; }
+    const dockKey = dockStateKey(key);
     if (moved || dockKey !== dockWas) { dockWas = dockKey; dockTop(); }
   }
   function place(app) {
@@ -120,5 +132,5 @@
     window.addEventListener('scroll', dockTop, { passive: true });
     new window.MutationObserver(() => { if (place(app)) placed(); }).observe(host, { childList: true, subtree: true, characterData: true });
   }
-  window.CT_TOP = { place, start };
+  window.CT_TOP = { place, start, dockTop };
 })();

@@ -261,9 +261,9 @@
   function redrawAll() {
     panels.forEach((p) => { p.drawn = undefined; });
     if (app.last) idsOf(app.tab).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
-    // The tabs' marks too: they count the project in view (the Rules tab's mark of a project not set up).
-    drawTabs();
+    // The head before the tabs' marks: ct-shell draws after drawHead so machine head and overlays are current.
     drawHead();
+    drawTabs();
     arrangeSoon();
   }
   // ---- what the live feed's events leave out: another project's parts and the Self-heals list (GET part) ----
@@ -432,8 +432,8 @@
     const from = (id) => ids.some((x) => app.drawsFrom(id, x));  // drawn from one of the parts, or reads one
     panels.forEach((p, id) => { if (from(id)) p.drawn = undefined; });
     if (app.last) idsOf(app.tab).filter(from).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
-    drawTabs();
     drawHead();
+    drawTabs();
     arrangeSoon();
   }
   // Puts the answer to one ask into the parts the page holds; gives back what is wrong with it ('' when nothing).

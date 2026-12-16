@@ -70,7 +70,7 @@
   // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group (landedOpen: groupOf()).
   // approve: it waits for the owner's yes before its build, answered in Needs you.
   const KINDS = ['split', 'you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other', 'landedOpen'];
-  const S = { d: null, ctl: null, kept: new Map(), at: new Map(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, out: new Set(), keep: null, ctlAt: null, ctlHolds: false, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
+  const S = { d: null, ctl: null, kept: new Map(), at: new Map(), shown: new Set(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, out: new Set(), keep: null, ctlAt: null, ctlHolds: false, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
     groups: new Map(), filter: { text: '' }, text: null, unlabeled: new Set(), released: new Set(),
     dep: null, depText: '', depSaid: new Map(), idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
@@ -675,14 +675,20 @@
   function draw(only, rendered) {
     const fit = () => { if (!rendered) relength(); };
     if (!S.d || S.ctx.picking()) return;  // No S.d: no Board panel drawn yet (Health's push buttons, healthPair, arm and send all the same). Show at every project: the page shows the project choice, a timer or a reply draws no project over it
-    const h = S.ctx.h, motion = S.ctx.motion(), at = (id) => (!only || only === id ? elOf(id) : null);
-    const top = at(LOOP), pushes = at(PUSH), el = at(PART);
+    const h = S.ctx.h, motion = S.ctx.motion(), drawnIds = [], at = (id) => {
+      const p = !only || only === id ? S.at.get(id) : null;
+      if (p && !p.ctx.later()) { drawnIds.push(id); return p.el; }
+      if (!only || only === id) S.shown.delete(id);
+      return null;
+    };
+    const top = at(LOOP), pushes = at(PUSH), el = at(PART), by = { [LOOP]: top, [PUSH]: pushes, [PART]: el };
     // No record steered, and another record's check run to show: the empty Board, then the runs (in Push landed and
     // full test suite); another project on the host is picked in the machine head.
     // A panel is drawn anew only when its state changes (no project, or a project: the skeleton below); its rows are put in place (rows()).
     if (S.d.repo === null) {
       [top, pushes, el].forEach((x) => { if (x && drawnAs(x, noLoop(S.ctx, issues(S.d.repos).length > 1)) && x === pushes) x.append(h('div', 'board-check')); });
       if (pushes) rows(pushes.querySelector(':scope > .board-check'), checkTiles());
+      drawnIds.forEach((id) => S.shown.add(id));
       fit();
       return;
     }
@@ -698,7 +704,8 @@
     }
     [top, pushes].forEach((x) => { if (x) busyOff(x, '.board-top button, .board-top select, .board-pushes button'); });
     if (el) cards(el, motion);
-    const to = keep && at(keep.panel);
+    drawnIds.forEach((id) => S.shown.add(id));
+    const to = keep && by[keep.panel];
     if (to) {
       const again = focusTarget(to, keep);
       if (again && !again.disabled) S.ctx.focusQuiet(again);
@@ -838,20 +845,19 @@
   const idleOn = (drawn, view, key) => drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged.size || S.depSaid.size);
   // A snapshot begun before the floor (the last answer's time) with no answer out (render).
   const turnedAway = (read) => S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor;
-  const render = (id) => (el, d, ctx) => {
-    const drawn = !ctx.whole && S.at.has(id) && S.at.get(id).el === el && el.childElementCount > 0;  // it shows S.d already
-    S.at.set(id, { el, ctx });
-    listen(id, el, ctx);
+  // Updates S.d from part d without drawing DOM (shared by render() and folded() so cardFoot stays current while
+  // every Board panel is hidden under data-ct-off or collapsed).
+  function takePart(d, ctx, drawn) {
     const view = ctx.project(d), read = readOf(view, ctx), key = `${bareOf(d, typeof ctx.rev === 'function' ? ctx.rev() : null)}\n${agedMark(view, read, ctx, d)}`;
-    if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) { if (!(drawn && S.idle === d)) draw(id, true); return; }
+    if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) return { same: true, idle: drawn && S.idle === d };
     S.raw = [d, read, view.repo]; S.ctx = ctx; S.read = read;
-    if (idleOn(drawn, view, key)) { S.idle = d; return; }
-    S.idle = null; S.bare = key;
+    if (idleOn(drawn, view, key)) { S.idle = d; return { same: true, idle: true }; }
+    S.idle = null; S.bare = key; S.shown.clear();
     if (S.d && view.repo !== S.d.repo) switchTo(view.repo);
     else if (!S.d) firstKept(view.repo);
     d = view;
     retire(read);
-    if (turnedAway(read)) { S.turned = true; draw(undefined, true); return; }
+    if (turnedAway(read)) { S.turned = true; return { same: false, turned: true }; }
     // An answer to Pause, Resume or Stop (S.ctlHolds) shows until a snapshot begun at or after it
     // has its mode, or, after CTL_HOLD_MS, until one begun at or after it (a change made elsewhere). A part with no
     // readAt is read at the page's time, which the live feed can date after a record snapshot begun before the change:
@@ -860,8 +866,21 @@
     // begun at or after it, whatever mode either says: a pause or resume made on the build machine meanwhile shows at once.
     if (S.ctl && answerGone(d, read)) { if (S.ctlAt !== null) S.floor = S.ctlAt; S.ctl = null; S.ctlAt = null; S.moved.clear(); S.unlabeled.clear(); }
     S.d = d; S.turned = false;
+    return { same: false, turned: false };
+  }
+  const render = (id) => (el, d, ctx) => {
+    const drawn = !ctx.whole && S.shown.has(id) && S.at.has(id) && S.at.get(id).el === el && el.childElementCount > 0;  // it shows S.d already
+    S.at.set(id, { el, ctx });
+    listen(id, el, ctx);
+    const got = takePart(d, ctx, drawn);
+    if (got.same) { if (!got.idle) draw(id, true); return; }
     draw(undefined, true);
-    footChanged();
+    if (!got.turned) footChanged();
+  };
+  const folded = (id) => (d, ctx) => {
+    S.shown.delete(id);
+    const got = takePart(d, ctx, false);
+    if (!got.same && !got.turned) footChanged();
   };
   // What the parts of this file hold (parts/board-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use.
@@ -901,6 +920,7 @@
     empty(el, ctx) { el.append(noLoop(ctx)); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the Board panel', message)); },
     render: render(id),
+    folded: folded(id),
     // A part equal to the one drawn last, in a snapshot begun at another time (app.js draws no part twice), is weighed
     // like any other when an answer is still shown or a snapshot was turned away: cap 4 answered, a cap-3
     // snapshot begun before it, then a fresh one equal to that after cap was set back to 3 elsewhere shows 3, and the
@@ -913,6 +933,7 @@
     // Each second, whether or not a new snapshot came: a running check run's elapsed time and its running lanes'
     // times count on (a snapshot equal to the last one is not drawn again).
     tick(el, ctx) {
+      if (el.closest('[data-ct-off]')) return;
       el.querySelectorAll('.board-checkrun [data-from]').forEach((n) => {
         const text = ctx.took((Date.now() - Date.parse(n.dataset.from)) / 1000);
         if (n.textContent !== text) n.textContent = text;

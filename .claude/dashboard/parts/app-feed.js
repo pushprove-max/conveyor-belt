@@ -19,7 +19,7 @@
     setProject, setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when,
     withOlder } = app);
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
-  // stale: p was collapsed and not drawn (defer took its head's actions out), so even the same part draws it.
+  // stale: p was deferred while collapsed or hidden by data-ct-off (defer took its head's actions out), so even the same part draws it.
   function drawnFrom(p, part, stale) {
     // A panel with older entries asks for the history when it is time to read it again, and is drawn again only when a
     // newer history has come; not whole (ctx.whole), so a panel that draws its rows with ctx.list keeps the rows that
@@ -88,9 +88,10 @@
   // so one equal to a snapshot it turned away is still news to it). A panel that throws shows its own error and takes
   // no other panel with it. It does not cut the panel to its length: each caller runs arrange() or arrangeSoon() after
   // it, which cuts every panel of the tab in one read round and one write round (a cut here laid the page out once a panel).
-  // A collapsed panel (folded) is not drawn, its first draw and a part that cannot be read too: see defer. The expand
-  // draws it with its latest part (opening: applyLayout), even a part equal to the one it was drawn from last. While it
-  // draws, p.opening is true: a panel file that draws its other panels too (later) draws this one.
+  // A collapsed or data-ct-off panel (folded) is not drawn, its first draw and a part that cannot be read too: see
+  // defer. Expanding or showing it again draws it with its latest part (applyLayout, ct-shell.js), even a part equal to
+  // the one it was drawn from last. While it opens, p.opening is true: a panel file that draws its other panels too
+  // (later) draws this one.
   function draw(p, part, opening) {
     if (!opening && folded(p)) { defer(p, part); return; }
     p.opening = !!opening;
@@ -221,25 +222,30 @@
     const data = shownData(mod, withOlder(mod, part.data));
     return { pick: '', data, empty: mod.isEmpty(data) };
   }
-  // True when panel p is collapsed by its collapse control (its body hidden): its draw waits until it opens. A panel
-  // with no such control is always drawn.
-  function folded(p) {
-    return p.body.hidden && !!(p.tools && p.tools.collapse);
+  // True when panel p is hidden by a shell view (data-ct-off: parts/ct-shell.js).
+  function off(p) {
+    return p.el.hasAttribute('data-ct-off');
   }
-  // For a panel file that draws all its panels from one part at a draw of its own (Rules, Tests: ctx.later): true when
-  // panel p is collapsed and not opening, so that draw leaves it out. Not marked yet, it is marked dirty with the part
-  // drawn last (defer), so its expand draws it.
+  // True when panel p is hidden by a shell view (data-ct-off) or collapsed by its collapse control (its body hidden):
+  // its draw waits until it is shown and open. A panel with neither is always drawn.
+  function folded(p) {
+    return off(p) || (p.body.hidden && !!(p.tools && p.tools.collapse));
+  }
+  // For a panel file that draws all its panels from one part at a draw of its own (Board, Rules, Tests: ctx.later):
+  // true when panel p is collapsed or hidden by data-ct-off and not opening, so that draw leaves it out. Not marked yet,
+  // it is marked dirty with the part drawn last (defer), so expanding or showing it again draws it.
   function later(p) {
     if (p.opening || !folded(p)) return false;
     if (!p.dirty && app.last) defer(p, app.last.panels[partOf(p.mod.id)]);
     return true;
   }
-  // A collapsed panel given part: its body is not touched, its first draw and a part that cannot be read too. It is
-  // marked dirty and keeps part for its expand (p.later). Its head count follows part, as drawBody would count it.
-  // Its head's actions are taken out: drawn from an older part, they act on lines it no longer names (Declined's
-  // "Dismiss all (n)" armed at n); the expand draws them again. So is a project its title named (ctx.title): the
-  // project may have changed. Its fault is p.fault (panelFaults reads it in place of the state and the note it was
-  // drawn with), so Health still says a collapsed panel cannot be read. Its folded(data, ctx, body) gets its render's data.
+  // A collapsed or data-ct-off panel given part: its body is not touched, its first draw and a part that cannot be read
+  // too. It is marked dirty and keeps part until it opens or shows again (p.later). Its head count follows part, as
+  // drawBody would count it. Its head's actions are taken out: drawn from an older part, they act on lines it no longer
+  // names (Declined's "Dismiss all (n)" armed at n); reopening draws them again. So is a project its title named
+  // (ctx.title): the project may have changed. Its fault is p.fault (panelFaults reads it in place of the state and the
+  // note it was drawn with), so Health still says a deferred panel cannot be read. Its folded(data, ctx, body) gets its
+  // render's data.
   function defer(p, part) {
     const fault = partFault(part).state === 'error', was = p.dirty ? p.fault : (p.state === 'error' || !!p.note);
     p.dirty = true; p.later = part; p.fault = fault;
@@ -536,10 +542,10 @@
     });
     // A panel with a clock of its own moves with it (an equal part draws nothing). Health with no reading, or a failed
     // one, too: its tick starts Performance's live reads again (a collapse stops them; its expand draws nothing new).
-    // A collapsed panel whose folded() was fed by defer() without fault ticks too, even while p.state stays loading/empty.
+    // A collapsed or data-ct-off panel whose folded() was fed by defer() without fault ticks too, even while p.state stays loading/empty.
     panels.forEach((p, id) => {
       if ((p.state !== 'ready' && !(id === 'health' && ['empty', 'error'].includes(p.state)) && !(p.dirty && !p.fault && typeof p.mod.folded === 'function'))
-        || tabOf(id) !== app.tab || typeof p.mod.tick !== 'function') return;
+        || tabOf(id) !== app.tab || (off(p) && typeof p.mod.folded !== 'function') || typeof p.mod.tick !== 'function') return;
       try { p.mod.tick(p.body, p.ctx); } catch { /* the next part that differs draws the panel whole */ }
     });
     status();
@@ -551,7 +557,7 @@
   // next frame, so no scroll of the reader's own comes in between: [{ p, y }, ...]. A body whose new content is
   // shorter than the height it was cut to has less to scroll until arrange() cuts it again, so the browser cuts the
   // scroll short (got): cut keeps it, and putCut() puts it back after arrange(), unless the reader scrolled it since.
-  const shownPanels = () => Array.from(app.grid.children).filter((el) => !el.hidden && panels.has(el.dataset.panel)).map((el) => panels.get(el.dataset.panel));
+  const shownPanels = () => Array.from(app.grid.children).filter((el) => !el.hidden && !el.hasAttribute('data-ct-off') && panels.has(el.dataset.panel)).map((el) => panels.get(el.dataset.panel));
   const holdInner = () => (app.grid ? shownPanels().filter((p) => p.body.scrollTop > 0).map((p) => ({ p, y: p.body.scrollTop })) : []);
   let cut = [];
   function putInner(inner) {
@@ -600,8 +606,8 @@
       // them), not this snapshot's; the other tab's panels are drawn when it is opened.
       panels.forEach((p, id) => { if (tabOf(id) === app.tab) draw(p, app.last.panels[partOf(id)]); });
       putInner(inner);
-      drawTabs();
       drawHead();
+      drawTabs();
       if (holdArrange()) putCutSoon(); else { arrange(); putCut(); }
       status();
     });
@@ -663,7 +669,7 @@
   function headSoon() {
     if (headQueued) return;
     headQueued = true;
-    const run = () => { headQueued = false; drawTabs(); drawHead(); };
+    const run = () => { headQueued = false; drawHead(); drawTabs(); };
     if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run); else run();
   }
   // The feed opened or closed: the panel that says how live it is (Health, the one panel that reads ctx.feed()) is
@@ -681,7 +687,8 @@
     if (!app.loaded || !hp || kept) return;
     if (tabOf('health') !== app.tab) return;
     // While the page scrolls, drawn when the scroll ends (app-hold.js), with the part Health has then.
-    hold('feed:health', () => { draw(hp, app.last.panels[partOf('health')]); arrangeSoon(); });
+    // A Health panel hidden by data-ct-off (not collapsed) still draws so its Telemetry badge follows the feed state.
+    hold('feed:health', () => { draw(hp, app.last.panels[partOf('health')], off(hp) && !hp.body.hidden); arrangeSoon(); });
   }
   // The page shown again: drawn once from what it kept while hidden. Only a panel whose part changed while hidden is
   // drawn again (draw() leaves one with the part it drew as it is); a refresh skipped while hidden runs now, once.

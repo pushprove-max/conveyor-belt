@@ -415,7 +415,7 @@
       // number(key, value, format): a figure that counts from the value this panel showed under that key last time.
       number: (key, value, fmt) => counter(p.nums, key, value, fmt),
       // headActs(...nodes): the panel's actions on its whole list, drawn in its heading; with none, the heading has none.
-      // None, on a heading with none, writes nothing (a collapsed panel takes them out at each part: app-feed.js, defer).
+      // None, on a heading with none, writes nothing (a collapsed or data-ct-off panel takes them out at each part: app-feed.js, defer).
       headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
       title(text) { app.setText(heading, text || mod.title); },
@@ -428,8 +428,8 @@
       expand: (id) => app.expand(id),
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
       redraw() { app.hold(`redraw:${mod.id}`, () => { p.drawn = undefined; if (last) draw(p, last.panels[partOf(mod.id)]); arrangeSoon(); }); },
-      // later(): true when this panel is collapsed, so a panel file's draw of all its panels (Rules, Tests) leaves it
-      // out; it is drawn when it opens (app-feed.js, later).
+      // later(): true when this panel is collapsed or hidden by a shell view (data-ct-off), so a panel file's draw of
+      // all its panels (Board, Rules, Tests) leaves it out; it is drawn when it opens or shows again (app-feed.js, later).
       later: () => app.later(p),
       // more(key, items, show, size, kept, at): the shared long list (see more above, with kept and at), kept per panel and key. Its
       // step is the panel's length (mod.rows) unless size says another; the list is then the panel's one length control
@@ -609,10 +609,11 @@
   // A panel module: {id, title, size (small, wide or full), tab (a tab of TABS: the one tab it is drawn on), rows
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
   // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
-  // render, empty, error, isEmpty, and optionally count, tick, away() (called while the layout leaves it out of view:
-  // another tab's, hidden or collapsed; applyLayout), same and attention(data) (how many things on it need
-  // the owner: the count on its tab), and folded(data, ctx, body) (called in place of render while it is collapsed: defer()
-  // in parts/app-feed.js; it draws nothing in its body, but may keep state on it for tick, as Declined does), and projects (true: it lists rows of every project, each naming its repo, so
+  // render, empty, error, isEmpty, and optionally count, tick, away() (called while the layout or shell leaves it out
+  // of view: another tab's, hidden, collapsed or data-ct-off; applyLayout and ct-shell.js), same and attention(data)
+  // (how many things on it need the owner: the count on its tab), and folded(data, ctx, body) (called in place of render
+  // while it is collapsed or hidden by data-ct-off: defer() in parts/app-feed.js; it draws nothing in its body, but may
+  // keep state on it for tick or shared views, as Declined and Board do), and projects (true: it lists rows of every project, each naming its repo, so
   // the machine head's filter and sort apply to its part: shownData; 'each': it lists a row of each project itself,
   // which no filter cuts; with neither, it holds one project at a time: holdsOne), and declinedOf (the address parameter that cuts
   // it to the declined findings of one card: a review's declined count opens it there, judged()), and phoneFolded

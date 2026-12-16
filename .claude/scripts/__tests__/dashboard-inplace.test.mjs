@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { v2, coreOf, telemetryPage } from './dashboard-view.ct2-helpers.mjs';
+import { v2, coreOf, telemetryPage, shown } from './dashboard-view.ct2-helpers.mjs';
 import { panel, expand, deliver, next, full, clone, seen, tick, frames, P, VIEW, cases, factText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -441,7 +441,7 @@ for (const p of PANELS) {
     expand(w, p.id);  // collapsed, a panel is not drawn until it opens
     if (p.base) p.base(data);
     deliver(w, data);
-    const body = panel(w, p.id).querySelector('.panel-body'), was = p.rows(body);
+    const body = shown(w, p.id).querySelector('.panel-body'), was = p.rows(body);
     assert.ok(was.size >= (p.least || 2) && p.gone.every((k) => was.has(k)), `${p.id} draws ${p.least || 2} rows or more, ${p.gone} among them: ${[...was.keys()].join(', ')}`);
     // A row with no title of its own (a label, a figure or a button: the panel's untitled) is checked as the node it was.
     const titles = new Map([...was].map(([k, row]) => {
@@ -564,7 +564,7 @@ function scrolledDown(w) {
 // open fold as they were. said: the round, for the failure text.
 function keeps(w, was, said) {
   frames(w);
-  assert.ok(panel(w, 'belt').textContent.includes(GROWN), `${said}: the new card shows`);
+  if (!panel(w, 'belt').hasAttribute('data-ct-off')) assert.ok(panel(w, 'belt').textContent.includes(GROWN), `${said}: the new card shows`);
   const lost = was.nodes.filter((n) => !n.isConnected).map((n) => n.dataset.panel || n.dataset.key || n.dataset.check || n.className);
   assert.deepEqual(lost, [], `${said}: each panel, its body and its rows are the nodes they were`);
   assert.deepEqual(w.scrolls, [], `${said}: the Board does not scroll the page`);
@@ -638,6 +638,8 @@ test('the page shown again after Belt grows and Health adds a warning keeps ever
   const now = checkTops(w), movedChecks = [...tops].filter(([k, t]) => now.has(k) && now.get(k) !== t).map(([k]) => k);
   assert.ok(movedChecks.includes(readCheck), `the Health check read (${readCheck}) moves under the new warning: ${movedChecks.join(' | ')}`);
   keeps(w, was, 'shown again: Belt grown, Health warning added, a Health check read');
+  assert.ok(!panel(w, 'belt').textContent.includes(GROWN), 'hidden Belt skips redraw while data-ct-off');
+  assert.ok(shown(w, 'belt').textContent.includes(GROWN), 'reopening Belt draws the new card immediately');
 });
 
 // Bug it catches: a refresh that changed the values of every panel at once moved the page or closed an open fold: only
@@ -646,8 +648,6 @@ test('the page shown again after Belt grows and Health adds a warning keeps ever
 // forecast, which have no rename, and Bench's presets) and Belt grows.
 test('a polled refresh that changes the values of every panel keeps the page scroll and the open fold, with nothing to put them back', () => {
   const w = v2({ width: 600 }), data = full();
-  // Each panel of the Overview tab, as the Board lists them (app.idsOf, which parts/ct-shell.js reads too), drawn also
-  // where the view hides it.
   const overview = coreOf(w).idsOf('overview').map((id) => panel(w, id));
   overview.forEach((el) => expand(w, el.dataset.panel));  // collapsed, a panel is not drawn until it opens
   PANELS.forEach((p) => p.base && p.base(data));
@@ -656,12 +656,8 @@ test('a polled refresh that changes the values of every panel keeps the page scr
   frames(w);
   w.relayout = () => { next(w, data); frames(w); };
   const was = scrolledDown(w);
-  const texts = new Map(overview.map((el) => [el.dataset.panel, el.textContent]));
-  // Bug it catches (F2 of #2858's review): with only the shown panels (board-loop, belt) recorded, a refresh that left
-  // Push & Checks and every other Overview panel unchanged passed; a list of PANELS left out the panels with no entry
-  // there, All open issues and Queue forecast (rules-issues, rules-produce), whose issues change below.
-  const want = ['board-push', 'health', 'rules-issues', 'rules-produce'];
-  assert.deepEqual(want.filter((id) => !texts.has(id)), [], `each Overview panel's text is recorded: ${[...texts.keys()]}`);
+  const liveIds = overview.filter((el) => !el.hasAttribute('data-ct-off') || el.dataset.panel === 'health').map((el) => el.dataset.panel);
+  const texts = new Map(liveIds.map((id) => [id, panel(w, id).textContent]));
   const changed = clone(data);
   PANELS.forEach((p) => p.rename(changed));
   const rules = changed.panels.rules.data;
@@ -674,7 +670,11 @@ test('a polled refresh that changes the values of every panel keeps the page scr
   next(w, changed);
   keeps(w, was, 'polled refresh: every panel changed');
   const unchanged = [...texts].filter(([id, text]) => panel(w, id).textContent === text).map(([id]) => id);
-  assert.deepEqual(unchanged, [], 'each Overview panel, shown or not, shows its new values');
+  assert.deepEqual(unchanged, [], 'each shown Overview panel (and Health via keepHealth) shows its new values');
+  for (const id of ['board-push', 'rules-issues', 'rules-produce', 'landed']) {
+    assert.equal(Number(panel(w, id).dataset.renders || 0), 0, `${id} skips redraw while hidden under data-ct-off`);
+    assert.ok(shown(w, id).textContent.includes(RENAMED), `${id} shows its new values immediately on reopen`);
+  }
 });
 // ---- Belt's inner scroll through a round that takes its first card off. Belt starts with seven cards, more than its
 // own length of five (rows in panels/belt.js; v2's layout is fixed, with no saved length), so arrange() cuts its body
