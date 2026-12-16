@@ -184,8 +184,8 @@
   // The curtain view of pair g: the After image over the Before one, shown left of the place the Curtain slider (a
   // range of 0 to 100) gives, with a line at that place, an After chip at the left and a Before chip at the right. The
   // two images share one grid cell, so the taller one sets the height, and each is cut to its own side of that place:
-  // at 100% only After shows, at 0% only Before, whatever their sizes. The cuts are set with CSSOM, as the page allows
-  // no inline style.
+  // at 100% only After shows, at 0% only Before, whatever their sizes. The cuts are set with CSSOM (no style
+  // attribute), so they also work under pulse.html's `style-src 'self'` CSP.
   function curtainOf(h, g, srcOf) {
     const stage = h('div', 'shot-stage'), under = h('img'), back = h('div', 'shot-clip'), clip = h('div', 'shot-clip'), over = h('img'), line = h('div', 'shot-line'), range = h('input');
     under.src = srcOf(g.before.file); under.alt = `Before: ${g.before.caption}`;

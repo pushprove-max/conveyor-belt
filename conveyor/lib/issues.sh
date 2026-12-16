@@ -255,7 +255,7 @@ startagain() { # <open issues, a json list>
     startonce "$n" && s=$(startnow "$s" "$n") || continue
     [ -n "${tried[$s]+1}" ] || { echo "$EPOCHSECONDS" > "$ST/startcheck"; if startcheck "$s"; then tried[$s]=1; else tried[$s]=''; fi; }
     ok=${tried[$s]}; [ -n "$ok" ] || continue
-    echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: $([[ $n =~ ^[0-9]+$ ]] && echo "issue #$n" || echo "card $n"), whose card's session did not reach its model (its CLI stopped before any work, or the model API refused each try), is put back"
+    echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: $([[ $n =~ ^[0-9]+$ ]] && echo "issue #$n" || echo "card $n"), whose card stopped before any work or when the model API refused each try, is put back"
     { locked retry "$n"; stdbkeeps; } || true
   done < <(jq -rs --slurpfile open <(printf '%s' "$1") --argjson p "$API_PAUSE" '$open[0] as $open | def open: all(.step != "landed" and .step != "pushed" and .step != "closed");
     map(select(.step != "push")) | group_by(.issue)[]
@@ -804,7 +804,7 @@ openissues() { # <json fields> [gh issue list arguments]
   [ -z "$GITHUB" ] || { [ -s "$GITHUB/issues" ] && cat "$GITHUB/issues"; return; }  # the snapshot's fields, as `github` kept them
   # The field is cut out of the list in the shell (no tr, grep and paste start for it).
   [[ ,$f, != *,authorAssociation,* ]] || { a=1; f=,$f,; while [[ $f == *,authorAssociation,* ]]; do f=${f/,authorAssociation,/,}; done; f=${f#,}; f=${f%,}; }
-  while :; do t=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate') || return 1; h=$(head -c 64 "$CONTROL.heldat" 2>/dev/null); if [ -z "${CONVEYOR_NOW:-}" ] && [ "$h" = "$t" ]; then sleep "$(jq -rn 'now as $n | ($n | floor) + 1 - $n')" || return 1; continue; fi # t: when the read began, h: the hold stamp then
+  while :; do t=$(clock) || return 1; h=$(head -c 64 "$CONTROL.heldat" 2>/dev/null); if [ -z "${CONVEYOR_NOW:-}" ] && [ "$h" = "$t" ]; then sleep "$(jq -rn 'now as $n | ($n | floor) + 1 - $n')" || return 1; continue; fi # t: when the read began, h: the hold stamp then
     out=$(ghissues open "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; } # every page (ghissues(), lib/grow.sh)
     [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
   if [ -n "${a:-}" ]; then

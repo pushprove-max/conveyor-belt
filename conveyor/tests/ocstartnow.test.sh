@@ -115,9 +115,9 @@ t_ocstartnowissue() {
 }
 
 # Bug it catches: startagain() read only the issues of the open GitHub list, so a main-red fix card (issue 0) whose
-# session never reached its model (a fix the API refused at each try, its spent's start the fix seat, as apitries()
-# writes it) stayed blocked once a check session on that seat started. The main-red card is put back by its id; the
-# Tests page card of issue 0 beside it, which startonce() never lets through, is not.
+# fix the API refused at each try (its spent's start the fix seat, as apitries() writes it) stayed blocked once a check
+# session on that seat started. The main-red card is put back by its id; the Tests page card of issue 0 beside it,
+# which startonce() never lets through, is not.
 t_ocstartnowmainred() {
   setup '[]'
   jq -cn '{start: {seat: "fix", cli: "claude", model: "m"}} as $s | (now - 3600 | todate) as $t

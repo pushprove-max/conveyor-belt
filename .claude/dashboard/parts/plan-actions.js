@@ -3,14 +3,6 @@
 (() => {
   'use strict';
   const CT = () => window.CT_SHELL;
-  function reviewText({ round, bad, left }, saved) {
-    if (bad || left) return 'Unreadable';
-    if (!round) return 'No round';
-    const count = window.PLAN_REVIEW.blockers(round);
-    const status = round.state !== 'done' ? round.state[0].toUpperCase() + round.state.slice(1)
-      : window.PLAN_REVIEW.staleOf(round, false, saved) ? 'Stale' : '';
-    return status && !count ? status : `${status ? status + ' · ' : ''}${count} P0`;
-  }
   // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent and planusd (its cap):
   // "$1.25 / $5.00"; "not priced" when spent is not a number, "no plan open" with no plan in view.
   function spendOf(ctx, plan, sep = ' / ') {
@@ -145,5 +137,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendOf, reviewText };
+  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendOf };
 })();

@@ -462,7 +462,7 @@ def _resumed(x):
 
 def stepline(x, pt):
     x = firstused(x)
-    sec = x.get("sec") if _step(x) in CALLS else fromdate(x.get("time")) - fromdate(pt)
+    sec = x.get("sec") if _step(x) == "warm" else fromdate(x.get("time")) - fromdate(pt)
     out = {"step": _step(x), "time": x.get("time"), "sec": sec, "tokens": x.get("tokens"), "usage": x.get("usage")}
     if truth(x.get("model")):
         out["model"] = x["model"]

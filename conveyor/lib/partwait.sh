@@ -473,10 +473,11 @@ partdone() { # <card id> [moved]
 # refused; 1 when a record does not read or is not written. Nothing changes then.
 # Why the entry of <card>, the card of an entry of TACARDS, may no longer change: "has landed", "is in flight (its last
 # step is <step>): ...", "was closed as already done on main", or nothing for a card given back (no line in the card
-# records), blocked or shut by the owner. Fails when its lines do not read. Its callers change the entry under
-# TACARDS.lock, which a pick holds too: partamendon() and carddecideon() (lib/testcardact.sh).
-tcfixed() { # <card>
-  cardall "$1" | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(select(.card == $c)) as $l
+# records), blocked or shut by the owner. Reads cardall() unless its caller passes already-read lines as $2. Fails when
+# its lines do not read. Its callers change the entry under TACARDS.lock, which a pick holds too: partamendon() and
+# carddecideon() (lib/testcardact.sh).
+tcfixed() { # <card> [lines]
+  { if [ $# -ge 2 ]; then printf '%s\n' "$2"; else cardall "$1"; fi; } | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(select(.card == $c)) as $l
     | ([$l[] | select(.step | IN("landed", "pushed", "closed", "blocked"))] | last) as $end
     | if $l == [] then ""
       elif any($l[]; .step | IN("landed", "pushed")) then "has landed"

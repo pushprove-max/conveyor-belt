@@ -282,7 +282,7 @@ carddecideno() { # <card id of a card with no GitHub issue> <decision>, under th
   if [ "$(tcentry "$1" "$rec")" = null ]; then
     l=$(cardall "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
     if jq -se 'map(select(.step == "picked")) | first | .issue == 0 and (.branch | type) == "string" and .branch != ""' <<<"$l" >/dev/null 2>&1; then
-      why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
+      why=$(tcfixed "$1" "$l") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
       [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
       cardjoin "$1" "$l" decided || return
     fi
@@ -377,19 +377,20 @@ decideissuekept() { # <card id> <"<issue> <newest card>" the first check printed
 }
 
 carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
-  local rec ent why at
+  local rec ent why at lines
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
   ent=$(tcentry "$1" "$rec") || return 1
   # An entry the engine trimmed (tcput(), lib/testaction.sh) after its card landed: its card lines name the state. An id
   # with no entry and no card lines, live, ended (cardall()) or given back (retried), is no card id, as for a card of a
   # GitHub issue (decideissueok()). Bug: such an id was said to be in no entry of the record. The live and ended lines
-  # are carddecideno()'s l when it read them (set: it found no entry either), under the records' lock it still holds.
+  # are carddecideno()'s l when it read them (set: it found no entry either), under the records' lock it still holds,
+  # and are passed to tcfixed() so cardall() is not read twice.
   if [ "$ent" = null ]; then
-    why=$({ if [ -n "${l+x}" ]; then printf '%s' "$l"; else cardall "$1"; fi && stdb ask retriedcard "$1"; }) \
-      || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
-    [ -n "$why" ] || { echo "conveyor: $1 is no card id; nothing changed" >&2; return 2; }
-    why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
+    if [ -n "${l+x}" ]; then lines=$l; else lines=$(cardall "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }; fi
+    why=$(stdb ask retriedcard "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
+    [ -n "$lines" ] || [ -n "$why" ] || { echo "conveyor: $1 is no card id; nothing changed" >&2; return 2; }
+    why=$(tcfixed "$1" "$lines") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi
   carddecideentry "$1" "$ent" || return

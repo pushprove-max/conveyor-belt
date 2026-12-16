@@ -72,7 +72,6 @@
   }
   // Finding f's disposition as the plan list gives it; null while it is open (`plan decide ... open` sets it to null).
   const dispOf = (f) => f.disposition || null;
-  const blockers = (r) => r.state === 'done' ? r.findings.filter((f) => f.severity === 'P0' && !dispOf(f)).length : r.previousP0 || 0;
   function evidence(q, issues) {
     if (q.artifact !== 'decision/batch') return q.artifact || `${q.file}:${q.line}`;
     const matches = issues.filter((x) => x.body.includes(q.anchor) || x.title.includes(q.anchor));
@@ -83,15 +82,12 @@
   // decided, so `plan decide --round --decided` (prvdecide(), lib/planreview.sh) refuses it once another round is the
   // latest (whose same id is another finding) or once another disposition of f was written since the Board read it. A
   // stale round takes none; a decline needs a reason with some text; a decided finding is opened (Reopen) before it
-  // takes another, and only a decided one is opened. A round takes one accept: `plan decide` marks the round stale on
-  // its first accept and then refuses any more.
+  // takes another, and only a decided one is opened.
   function decideOf(r, f, how, reason) {
     if (!r || r.stale) return { cannot: `Review round ${r ? r.n : ''} is stale: it takes no more dispositions.` };
     if (how === 'open' && !f.disposition) return { cannot: `${f.id} is open already.` };
     if (how !== 'open' && !Object.hasOwn(WORDS, how)) return { cannot: `No disposition ${how}.` };
     if (how !== 'open' && f.disposition) return { cannot: `${f.id} is ${WORDS[f.disposition.state]} already: Reopen it first.` };
-    const other = how === 'accept' ? (r.findings || []).find((g) => g.id !== f.id && g.disposition && g.disposition.state === 'accept') : null;
-    if (other) return { cannot: `${other.id} is accepted already: a round takes one accept, as an accept marks the review stale.` };
     const why = String(reason || '').trim();
     if (how === 'decline' && !why) return { cannot: 'Enter a reason to decline' };
     if (how === 'decline' && [...why].length > 20000) return { cannot: 'Use at most 20000 characters for the reason.' };
@@ -277,6 +273,6 @@
     }
     return results;
   }
-  window.PLAN_REVIEW = { capOf, roundOf, dispOf, decideOf, staleOf, linksOf, liveNames, blockers, evidence,
+  window.PLAN_REVIEW = { capOf, roundOf, dispOf, decideOf, staleOf, linksOf, liveNames, evidence,
     reviewerOf, tasksOf, draftWhy, reviewWhy, draftAction, summaryOf, statusEl, el };
 })();

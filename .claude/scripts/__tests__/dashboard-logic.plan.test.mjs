@@ -185,15 +185,6 @@ test('plan review: a quote\'s artifact name links only on a round of the plan\'s
   assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], RV.liveNames(names, r, 3)).decisions), ['D-02'], 'the round of planRev now does');
 });
 
-// Bug it catches: a second finding accepted in a round: the first accept `plan decide` records marks the round stale,
-// so it refuses the second; the Board must not send it, even from a list that gives the accept with no stale mark.
-test('plan review: a round takes one accept', () => {
-  const r = { n: 1, stale: false, findings: [{ id: 'F1', disposition: { state: 'accept', reason: '' }, decided: 1 }, { id: 'F2', disposition: null }] };
-  assert.match(RV.decideOf(r, r.findings[1], 'accept').cannot, /F1 is accepted already/);
-  assert.ok(RV.decideOf(r, r.findings[1], 'defer').body, 'another disposition is still taken');
-  assert.ok(RV.decideOf({ ...r, findings: [{ id: 'F1', disposition: null }, r.findings[1]] }, r.findings[1], 'accept').body, 'F1 reopened: F2 may be accepted in its place');
-});
-
 test('planRecords keeps the full issue body for preview even when only the title matches', () => {
   const body = 'Scan only new commits.\n\nKeep the cache.';
   assert.equal(CT.planRecords([{ number: 7, title: 'Slow scan', body }], 'slow')[0].body, body);
@@ -274,21 +265,6 @@ test('Brief omits the cap but keeps the same unpriced text as the plan header', 
   const { spendOf } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
   assert.equal(spendOf({ money }, { spent: 0, planusd: 5 }, ''), '$0.00');
   assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
-});
-
-test('Review counts only open P0s in completed rounds and never reports zero for an unreadable round', () => {
-  const label = (findings) => ctx.window.PLAN_ACTIONS.reviewText(RV.roundOf({
-    round: { round: 1, state: 'done', seats: [], key: { planRev: 1 }, findings },
-  }), { review: true });
-  const f = { id: 'F1', seat: 1, severity: 'P0', title: 'Lost change' };
-  assert.equal(label([f, { ...f, id: 'F2', severity: 'P1' }, { ...f, id: 'F3', disposition: { state: 'decline', reason: 'Covered' } }]), '1 P0');
-  assert.equal(label([{ ...f, disposition: { state: 'defer' } }]), '0 P0');
-  assert.equal(RV.blockers({ state: 'done', findings: [{ ...f, disposition: { state: 'accept' } }] }), 0);
-  assert.equal(RV.blockers({ state: 'running', findings: [f] }), 0);
-  // A stopped retry hid the last completed round's blockers in the stepper.
-  const stopped = { round: 2, state: 'stopped', seats: [], key: { planRev: 1 }, previousP0: 2 };
-  assert.equal(ctx.window.PLAN_ACTIONS.reviewText(RV.roundOf({ round: stopped })), 'Stopped · 2 P0');
-  assert.equal(label([null]), 'Unreadable');
 });
 
 test('the document must count open findings of every severity and never report unread findings as clean', () => {

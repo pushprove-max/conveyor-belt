@@ -378,6 +378,30 @@ class Rows(unittest.TestCase):
         got = [[r.get(k) for k in four] for r in json.loads(recs)[0]["records"] if r["name"].startswith("warm")]
         self.assertEqual(got, want, "track.jq's warm records")
 
+    def test_judge_stepline_uses_elapsed_sec_and_keeps_ran(self):
+        """Self-heals entry h332f235ac785: stepline() keeps a judge step's own seconds in ran (which Metrics reads via
+        .ran // .sec) rather than overriding its raw sec; a warm step with no sec still keeps sec None. rowsview.py and
+        rows.jq agree."""
+        metrics = importlib.import_module("pylib.snapshot.metrics")
+        lines = [line("picked", time="2026-11-01T00:00:00Z", title="t"),
+                 line("build", time="2026-11-01T00:01:00Z", sec=40),
+                 line("judge", time="2026-11-01T00:01:50Z", of="review", model="m", sec=7, usage={"output": 1}),
+                 line("review", time="2026-11-01T00:02:00Z", result="GO", sec=55),
+                 line("warm", time="2026-11-01T00:02:30Z", model="w", usage={"output": 1})]
+        data = "\n".join(lines) + "\n"
+        code, out, err = run("rows", *ROWARGS, data=data)
+        self.assertEqual((code, err), (0, ""))
+        py_steps = json.loads(out)[0]["steps"]
+        jq_out = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0],
+                                 *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                   for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                                input=data, capture_output=True, text=True, check=True).stdout
+        jq_steps = json.loads(jq_out)[0]["steps"]
+        self.assertEqual(py_steps, jq_steps, "rowsview.py and rows.jq steps differ")
+        self.assertEqual([[s["step"], s["sec"], s.get("ran")] for s in py_steps],
+                         [["build", 60, 40], ["judge", 50, 7], ["review", 60, 55], ["warm", None, None]])
+        self.assertEqual([metrics.timeline(s)["sec"] for s in py_steps], [40, 7, 55, None])
+
     def test_judge_bar_ends_at_judged_at_in_the_python_snapshot(self):
         """Bug caught: the Python snapshot (this rows view, then snapshot/track.py) drew a judge whose call ended at :45
         (judgedAt) and whose line was written at :50, after the declined list's lock, as ending at :50: rowsview.py
