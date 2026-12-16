@@ -342,10 +342,23 @@ donewhen() { # <worktree> <issue json> [<the reply, in place of the last session
   k=$(jq -c --rawfile r <(if [ $# -gt 2 ]; then printf '%s\n' "$3"; else lastreply "$1.out" whole; fi) \
     --argjson m "$m" --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN" <<<"$2") || { echo "the Done-when jq: exit $?" >&2; return 1; }
   [ -n "$k" ] || return 0
+  local dp q
   while IFS=$'\t' read -r n p; do
-    [[ /$p/ != */../* ]] && { [ -e "$1/$p" ] || { [[ $p != */* ]] && git -C "$1" ls-files | awk -F/ -v p="$p" '$NF == p {f = 1} END {exit !f}'; }; } || miss=$(jq -c --argjson n "$n" --arg p "$p" '. + [{n: $n, p: $p}]' <<<"$miss")
+    if [[ /$p/ != */../* ]] && { [ -e "$1/$p" ] || { [[ $p != */* ]] && git -C "$1" ls-files | awk -F/ -v p="$p" '$NF == p {f = 1} END {exit !f}'; }; }; then
+      if [ -n "${DWDROPPED:-}" ]; then
+        q=$p; while [[ $q == ./* ]]; do q=${q#./}; done
+        while IFS= read -r dp; do
+          [ -n "$dp" ] || continue
+          if [ "$dp" = "$q" ] || { [[ $q != */* ]] && [ "${dp##*/}" = "$q" ]; }; then
+            miss=$(jq -c --argjson n "$n" --arg p "$p" '. + [{n: $n, p: $p, moved: true}]' <<<"$miss"); break
+          fi
+        done <<<"$DWDROPPED"
+      fi
+    else
+      miss=$(jq -c --argjson n "$n" --arg p "$p" '. + [{n: $n, p: $p}]' <<<"$miss")
+    fi
   done < <(jq -r '.paths[] | "\(.n)\t\(.p)"' <<<"$k")
-  miss=$(jq -c 'unique_by([.n, .p])[] | "D\(.n): names \(.p), which is not in this worktree"' <<<"$miss" | jq -sc .)
+  miss=$(jq -c 'unique_by([.n, .p])[] | "D\(.n): names \(.p), \(if .moved then "which this split moved out of the change" else "which is not in this worktree" end)"' <<<"$miss" | jq -sc .)
   # A met item whose cited paths hold no test file of this worktree, while the change has a code file (a changed file
   # that is no test file, not under docs/ and not a .md file), is a note for the review alone: "D<n> cites no test
   # file." Never a block, as an item about docs or settings is still met; a withdrawn item gets none. A test file is one the test commands select

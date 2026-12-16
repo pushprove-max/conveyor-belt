@@ -126,10 +126,11 @@ planrunusd() {
 . "$HERE/lib/planrename.sh" || exit 1
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
 # here (hostclis(), MISSING); a Claude or Codex model in modelsallowed(); an OpenCode one opencode:<provider>/<model>; an
-# Antigravity one an agy slug; the effort one that model takes (modeleffs(): an Antigravity model's are those the
-# host's report lists it with, else EFFORTS), as `control <seat>` checks a seat: agy's list asked afresh
-# (climodels()), as a report not yet read lists no Antigravity model and lets each effort through, and not written
-# to the report, which is the belt's; a list that cannot be read refuses the plan (bug: each effort went through).
+# Antigravity one an agy slug listed by `agy models`; the effort one that model takes (modeleffs(): an Antigravity
+# model's are those the host's report lists it with, else EFFORTS), as `control <seat>` checks a seat: agy's list asked
+# afresh (climodels()), as a report not yet read lists no Antigravity model and lets each effort through, and not
+# written to the report, which is the belt's; a list that cannot be read or does not list the model refuses the plan
+# (bug: each effort went through).
 # A Claude plan runs on an account free of the cards' guard, else on the cards' own while the guard lets them go on
 # (planacct()); PLANSHARED is set (1) for the cards' own, read by plango() for the start event.
 planseat() {
@@ -146,6 +147,8 @@ planseat() {
   if [ "$1" = antigravity ]; then
     x=$(climodels antigravity) || { plandie "agy's list of models could not be read, so the efforts $2 takes are not known; nothing started"; return; }
     hc=$(jq -c --argjson l "$x" '.antigravity = $l' <<<"$hc") || return 1
+    jq -en --arg m "$2" --argjson e "$EFFORTS" --argjson h "$hc" "$OKMODELS"'$m | agyhas($e; $h)' >/dev/null \
+      || { plandie "agy does not list model $2: start a new plan on a model \`agy models\` lists; nothing started"; return; }
   fi
   x=$(jq -rn --argjson h "$hc" --arg c "$1" --arg m "$2" "$MISSING"'{model: $m, agent: $c} | missing($h) // empty') || return 1
   [ -z "$x" ] || { plandie "$x; nothing started"; return; }

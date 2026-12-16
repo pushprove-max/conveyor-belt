@@ -634,6 +634,22 @@ bugunlock() { # <worktree> <numbered() lines>
   [ "$n" != 0 ] || return 0
   if [ "$t" = 0 ]; then rm -f "$f"; else printf '%s\n' "${k[@]}" > "$f"; fi
 }
+# Re-locks proved test files that bugunlock() unlocked for a lint fix when that fix left them unchanged (their blob
+# hash still matches <worktree>.bugproved, bugcase.sh bugkeep()), so a later fix session cannot edit them unchallenged.
+bugrelock() { # <worktree> <saved lock content>
+  local w=$1 f h cur='' keep=()
+  local -A curm=() prov=()
+  [ -n "${2:-}" ] && [ -s "$w.bugproved" ] && ! git -C "$w" ls-files --error-unmatch -- "$BUGLOCK" >/dev/null 2>&1 || return 0
+  [ ! -f "$w/$BUGLOCK" ] || cur=$(<"$w/$BUGLOCK")
+  while IFS= read -r f || [ -n "$f" ]; do [ -z "$f" ] || curm[x$f]=1; done <<<"$cur"
+  while IFS=$'\t' read -r h f || [ -n "$h$f" ]; do [ -z "$f" ] || prov[x$f]=$h; done < "$w.bugproved"
+  while IFS= read -r f || [ -n "$f" ]; do
+    [ -n "$f" ] && [ "$f" != "$BUGLOCK" ] || continue
+    if [ -n "${curm[x$f]:-}" ]; then keep+=("$f")
+    elif [ -n "${prov[x$f]:-}" ] && [ -f "$w/$f" ] && [ "$(git -C "$w" hash-object -- "$f" 2>/dev/null)" = "${prov[x$f]}" ]; then keep+=("$f"); fi
+  done <<<"$2"
+  [ ${#keep[@]} = 0 ] || buglock "$w" "${keep[@]}"
+}
 # A locked test leaves the lock, too, when the owner's answer names it: a card that took up the kept work of blocked card
 # <from> (card.sh resumeplan()) reads the owner's decisions kept since <from> blocked (its last blocked line in the
 # retried records, as prior() reads them). They are the quoted lines under each DECIDEAT heading of that time or later in

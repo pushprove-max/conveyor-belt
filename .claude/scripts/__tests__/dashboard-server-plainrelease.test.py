@@ -89,6 +89,13 @@ class PlainRelease(unittest.TestCase):
             out = dh.ctl(act('merge-pr', '5'), self.ct)
         self.assertEqual(out.status, 504, f'pre_merge_stall: POST /control merge-pr 5 answered {out!r}')
 
+    def test_release_skip_sets_board_wait_bound(self):
+        # Bug it catches (self-heals he52cc4a0b527): release-run skip now waits until completion by default, so the
+        # Board must pass CONVEYOR_RELSKIP_WAIT=30 to stay inside control_timeout('release-run').
+        script = dh.ds.control_script('release-run', ['skip', '1.2.3'], '/eng', 'alice', '/main')
+        self.assertIn('CONVEYOR_RELSKIP_WAIT=30 ', script, f'release-run skip script lacked wait bound: {script!r}')
+        self.assertIn('release-run skip 1.2.3', script, f'release-run skip script wrong: {script!r}')
+
 
 if __name__ == '__main__':
     unittest.main()

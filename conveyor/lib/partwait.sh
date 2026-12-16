@@ -138,22 +138,23 @@ tcretry() { TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$1" > /dev/null 2>&1 && echo 
 # its own to carry the line, so it waits on each open issue and each card not landed its parent's lines name, as the parent would. They are read
 # at each pick, so a line the owner adds to the parent after the follow-up was filed holds it. An open parent's body is
 # the one the pick's open issues have; a closed one's is asked of GitHub. Prints the record, each such entry with pdeps
-# (those lines), or with punread true (it waits) when its parent's lines are anything but text; no other entry has
+# (those lines), or with punread "bad" (invalid `Depends on:` line) or punread true (unreadable) when its parent's lines are anything but text; no other entry has
 # either. Each entry of the record comes out once, in its place: testpick() saves the record it prints and picks by
 # index, so a dropped entry would be lost for good. Fails when one would not.
 tcparents() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
   local s rc
-  s=$(parentlines "$@"); rc=$? # 3: a question of GitHub got no answer, its parents read as unread (parentbodies())
+  s=$(parentlines "$@" bad); rc=$? # 3: a question of GitHub got no answer, its parents read as unread (parentbodies())
   [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
-  jq -c --argjson s "$s" "$PARENTDEPS"'. as $r | parentdeps($s; if type == "string" then {pdeps: .} else {punread: true} end)
+  jq -c --argjson s "$s" "$PARENTDEPS"'. as $r | parentdeps($s; if type == "string" then {pdeps: .} elif . == false then {punread: "bad"} else {punread: true} end)
     | if length == ($r | length) then . else error("the record of cards lost an entry") end' <<<"$1"
 }
-# Of the record tcparents() printed, the `Depends on:` lines of each parent read (pdeps), {"<parent>": <lines>}, in
+# Of the record tcparents() printed, the `Depends on:` lines of each parent read (pdeps), {"<parent>": <lines>}, and
+# false for a parent whose body was read and held an invalid `Depends on:` line (punread "bad"), in
 # PICKPARENTS (lib/paths.sh), for the idle turn's check (pickfar(), lib/turns.sh): a closed parent's lines are asked
-# of GitHub at the pick alone, so no pick input holds them. A parent whose lines were not read is left out. A file
+# of GitHub at the pick alone, so no pick input holds them. A parent whose lines could not be read is left out. A file
 # that cannot be written is left as it was: pickfar() reads a parent it lacks as maybe waiting.
 tcparentskeep() { # <tcparents()'s record>
-  { jq -c '[.[] | select(.pdeps | strings) | {key: (.parent | tostring), value: .pdeps}] | from_entries' <<<"$1" > "$PICKPARENTS.new" \
+  { jq -c '[.[] | if (.pdeps | type) == "string" then {key: (.parent | tostring), value: .pdeps} elif .punread == "bad" then {key: (.parent | tostring), value: false} else empty end] | from_entries' <<<"$1" > "$PICKPARENTS.new" \
     && mv -f "$PICKPARENTS.new" "$PICKPARENTS"; } 2>/dev/null || rm -f "$PICKPARENTS.new"
 }
 # parentdeps($s; f): the record's cards with their parent's lines: each entry without pdeps and punread, and a review
@@ -222,10 +223,11 @@ closedissues() { # <the issue numbers, one a line> <the open issues read this tu
   return 0
 }
 # The parent lines tcparents() reads, as {"<parent>": "<its Depends on: lines>"}, for the parent of each review follow-up
-# not held whose card has not landed; null for a parent whose body cannot be read, or that has a `Depends on:` line
-# that is not a list of #N nor one card id (cardbaddeps, DEPS in lib/prompts.sh, as the issue pick refuses it), each said
-# on stderr naming the line. A parent's card id line holds its follow-ups until that card lands, as a line added after
-# the parent was picked is not one its own pick waited on. Fails when the record or the card lines cannot be read.
+# not held whose card has not landed; null for a parent whose body cannot be read, and false (when the fourth argument
+# is bad, as tcparents() passes) or null (otherwise) for a parent that has a `Depends on:` line that is not a list of #N
+# nor one card id (cardbaddeps, DEPS in lib/prompts.sh, as the issue pick refuses it), each said on stderr naming the
+# line. A parent's card id line holds its follow-ups until that card lands, as a line added after the parent was picked
+# is not one its own pick waited on. Fails when the record or the card lines cannot be read.
 # The bodies of the parents not in the open issues, asked in one GraphQL question for each 100 of them, not one
 # `gh issue view` each: about 60 parents read each minute in each project spent the account's hourly GraphQL limit
 # (2026-11-30). A parent the answer lacks (deleted, or the question failed) keeps no body, so it is said unread below.
@@ -250,7 +252,7 @@ parentbodies() { # <the bodies so far, {"<n>": "<body>"}> <the issue fields of o
   fi
   printf '%s\n' "$1"; return 1
 }
-parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
+parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line> [bad]
   local ps p out r='{}' qs='' n=0 miss=''
   ps=$(printf '%s\n%s\n' "$1" "$3" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
     | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
@@ -266,11 +268,11 @@ parentlines() { # <the record's cards json> <the open issues json> <the card lin
   [ -z "$qs" ] || r=$(parentbodies "$r" "$qs") || miss=1
   # The whole answer in one jq run (#2563): each stderr line on a line of its own (a body's line has no newline), then
   # the answer, last. The open issues and the bodies go on its input, as Linux refuses an argument over 128 KiB.
-  out=$(printf '%s\n%s\n' "$2" "$r" | jq -nr --argjson ps "$ps" "$DEPS"'input as $o | input as $r
+  out=$(printf '%s\n%s\n' "$2" "$r" | jq -nr --argjson ps "$ps" --argjson bad "$([ "${4:-}" = bad ] && echo true || echo false)" "$DEPS"'input as $o | input as $r
     | [$ps[] | . as $p | (first($o[] | select(.number == $p) | {body: (.body // "")}) // ($r[$p | tostring] | strings | {body: .}) // null) as $j
       | if $j == null then {p: $p, say: "conveyor: the Depends on: lines of #\($p) could not be read; its review follow-ups wait"}
         else ($j | cardbaddeps | badrule) as $b
-        | if $b != null then {p: $p, say: "conveyor: #\($p) has \($b); its review follow-ups wait"}
+        | if $b != null then {p: $p, line: (if $bad then false else null end), say: "conveyor: #\($p) has \($b); its review follow-ups wait"}
           else {p: $p, line: ([$j.body | splits("\r?\n") | select(test("^\\s*Depends on:"))] | join("\n"))} end end]
     | {lines: (map({key: (.p | tostring), value: .line}) | from_entries), say: [.[].say | strings]} | (.say[]), (.lines | tojson)') || return 1
   [ "${out%$'\n'*}" = "$out" ] || printf '%s\n' "${out%$'\n'*}" >&2

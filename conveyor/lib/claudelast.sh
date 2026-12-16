@@ -305,7 +305,7 @@ warmping() { # <worktree>
     why="the route has changed since the session ran: a ping on the new one would not keep its cache"
   elif ! jq -e --argjson t "$rt" '.sysRulesHash == $t.sysRulesHash' "$1.claudelast" >/dev/null; then
     why="the system rules changed since the session ran. A ping would miss its cache"
-  else ( cd "$1" && PROXY_ROLE=builder PROXY_NOW=$pn proxyenv && acctrun "$a" || exit 1; claudedyn; s=(); ! j=$(jq -ce 'objects | .disableAllHooks = true | .permissions = ((.permissions // {}) | objects | {deny: (.deny // []), ask: (.ask // [])})' "$1.settings" 2>/dev/null) || s=(--settings "$j")
+  else ( cd "$1" && PROXY_ROLE=builder PROXY_NOW=$pn proxyenv "$(jq -ce '.route' <<<"$rt")" && acctrun "$a" || exit 1; claudedyn; s=(); ! j=$(jq -ce 'objects | .disableAllHooks = true | .permissions = ((.permissions // {}) | objects | {deny: (.deny // []), ask: (.ask // [])})' "$1.settings" 2>/dev/null) || s=(--settings "$j")
     sa=(); [ -z "$mc" ] || sa=(--mcp-config "$mc") # the Serena the session had (serenaargs(), lib/serena.sh: SERENA_A), from its record
     [ -z "$eff" ] || sa+=(--effort "$eff")
     [ -z "$SYSRULES" ] || sa+=(--append-system-prompt "$SYSRULES")

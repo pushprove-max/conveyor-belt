@@ -874,7 +874,7 @@ can make the issue and still not answer. When the command printed `Card queued w
 it stopped, the card is in the record and has no issue: the command ends with success and tells the Foreman not to
 order the card again. When any other `foreman.sh ask` command is stopped at its time limit, it prints
 `foreman: <command> was stopped at its <n>-second limit` on stderr and ends with the exit of the stop. The time limit
-is the `ASK_LIMIT` environment value.
+is the `ASK_LIMIT` environment value; `release-run skip` runs with no time limit and waits for the release to finish.
 **Review follow-ups** and **Split parts** are
 for the cards that Conveyor files itself, so the Foreman does nothing for them; see
 [Cards with no GitHub issue](cards.md#cards-with-no-github-issue).

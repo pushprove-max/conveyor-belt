@@ -7,8 +7,8 @@
 # finding the gate fails again, such as a complexity finding on a line the change made or a finding on a line it did
 # not touch (issue 2813). Given lintrun's <output file>, it writes each reported finding to
 # <worktree>.briefs/lint.found, one line {n, file, code, text, at}, at being base's line of a finding on a line no hunk
-# of the change holds (lintratchet), else null, and each finding that base has too on such a line (its old), in the
-# same form, to <worktree>.briefs/lint.old; with none, it removes those files.
+# of the change holds (lintratchet), else null, and each finding that base has too (both untouched lines and
+# range-matched complexity hunks, its old), in the same form, to <worktree>.briefs/lint.old; with none, it removes those files.
 lintfound() { # <worktree> [<lintrun's output file>]
   local f=$1.briefs/lint.found
   rm -f "$f" "${f%.*}.old" || return 1

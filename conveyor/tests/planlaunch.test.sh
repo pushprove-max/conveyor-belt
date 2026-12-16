@@ -119,3 +119,21 @@ t_planagynolist() {
   [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
     || fail "a start at max with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
 }
+
+# Self-heals entry h33bf9ed999e2. Bug it catches: when `agy models` succeeds but no longer lists the plan's model,
+# modeleffs() fell back to all Antigravity efforts, letting plan step and plan resume start on the dropped model.
+t_planagydropped() {
+  local id out rc
+  pl_setup
+  id=$(loop plan start --cli antigravity --model gemini-4-neon --effort high "$STUB/pl-msg") || fail "plan start on agy failed"
+  pl_wait "$id" 'done'
+  echo 'gemini-4-carbon-high  Gemini 4 Carbon (high)' > "$STUB/pl-agymodels"
+  out=$(loop plan step "$id" "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
+    || fail "plan step on a dropped agy model was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
+  jq '.state = "stopped"' "$ST/plans/$id/plan.json" > "$ST/plans/$id/plan.json.new" \
+    && mv "$ST/plans/$id/plan.json.new" "$ST/plans/$id/plan.json" || fail "plan state"
+  out=$(loop plan resume "$id" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
+    || fail "plan resume on a dropped agy model was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
+}

@@ -722,8 +722,10 @@ done'''
     if action == 'release-run':
         # Release: the owner's yes to release-prep, then release, which run on the host after the answer; prep: release-prep
         # alone (Draft notes, Run suite); or Stop. A release over a red suite (anyway) or with no suite run (skip) is logged
-        # under the Board user who confirmed it.
-        return f'{conv} release-run {" ".join(q(x) for x in args)}' + (f' --by {q(f"Board user {user}")}' if args[:1] in (['anyway'], ['skip']) else '')
+        # under the Board user who confirmed it; skip bounds its wait so the Board request never times out on a slow release.
+        return (('CONVEYOR_RELSKIP_WAIT=30 ' if args[:1] == ['skip'] else '')
+                + f'{conv} release-run {" ".join(q(x) for x in args)}'
+                + (f' --by {q(f"Board user {user}")}' if args[:1] in (['anyway'], ['skip']) else ''))
     if action in ('test-settings', 'prices', 'split-limits'):
         # The record's pack (.conveyor/project.json of its main), changed by the engine's own command, which checks it.
         return '%s %s %s' % (conv, action, ' '.join(q(x) for x in args))

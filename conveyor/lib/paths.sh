@@ -459,17 +459,21 @@ EFFORTS='{"claude":["low","medium","high","xhigh","max"],"codex":["minimal","low
 # host's report $h (hostclis()): an Antigravity model's are those that `agy models` lists a slug for, its name with no
 # effort at its end then -<effort> (gemini-4-neon-high takes low and xhigh when gemini-4-neon-low and
 # gemini-4-neon-xhigh are listed), as agy refuses an effort its model has not; one with none listed, and a model of
-# another CLI, takes its CLI's EFFORTS.
-# shellcheck disable=SC2034 # read by lib/control.sh and lib/pick.sh, which conveyor.sh sources beside this file
+# another CLI, takes its CLI's EFFORTS. agyhas($e; $h) is true when $h lists that Antigravity model directly, without
+# its effort suffix, or with any effort slug of EFFORTS (agyeffs($e; $h)).
+# shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/planrun.sh, which conveyor.sh sources beside this file
 OKMODELS='def okmodels($s): def oc: startswith("opencode:"); . as $a | ($a.antigravity // [] | map(strings | select(test("^[A-Za-z0-9][A-Za-z0-9._:-]*$")))) as $agy | if $s == "builder" then {claude: ($a.claude // [] | map(strings)), opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/]+/.")))),
     codex: ($a["codex-builder"] // [] | map(strings)), antigravity: $agy}
   else {codex: ($a.codex // [] | map(strings | select(oc | not))), claude: ($a["claude-reviewer"] // [] | map(strings | select(oc | not))),
     opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/[:space:]]+/[^[:space:]]+$")))), antigravity: $agy} end;
   def seed($s): {model: ([okmodels($s)[][]] | first), effort: "medium"};
   def priced($pr): $pr[.] // $pr[sub("^opencode:"; "")] // $pr[sub("^(?<m>(gemini|claude)-.+)-(low|medium|high|xhigh|max)$"; "\(.m)")];
+  def agybase($e): sub("-(\($e.antigravity | join("|")))$"; "");
+  def agylist($h): (($h | objects | .antigravity) // [] | arrays);
+  def agyeffs($e; $h): agybase($e) as $s | agylist($h) as $l | [$e.antigravity[] | select(("\($s)-\(.)") as $x | $l | index([$x]) != null)];
+  def agyhas($e; $h): . as $m | agybase($e) as $s | agylist($h) as $l | ($l | index([$m]) != null) or ($l | index([$s]) != null) or (agyeffs($e; $h) | length > 0);
   def modeleffs($g; $e; $h): if $g != "antigravity" then $e[$g]
-    else $e.antigravity as $all | sub("-(\($all | join("|")))$"; "") as $s | (($h | objects | .antigravity) // [] | arrays) as $l
-      | [$all[] | select(("\($s)-\(.)") as $x | $l | index([$x]) != null)] | if . == [] then $all else . end end;'
+    else agyeffs($e; $h) | if . == [] then $e.antigravity else . end end;'
 # The models.allowed of a pack that sets none (modelsallowed()): Claude's are this list, as Claude Code reports no
 # list of the models an account can use; Codex's are the ones Codex reports (climodels()), none when it is not
 # installed, and these only when an installed Codex has reported none. A pack that sets a codex list with a model in it

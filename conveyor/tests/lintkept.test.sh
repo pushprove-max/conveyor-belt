@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
 
 # Bug it catches: block() kept a <worktree>.linted that a session wrote (a subshell stands in for the session's own
 # process), so a retry that lands on the owner's yes let its review gate take that pass, and ran no linter. A card built
@@ -47,4 +48,43 @@ t_lintfixpassed() {
     lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$? runs=$LR"; lintstands "$FXWT" "$l" && lintedown "$FXWT" && echo stands'
   grep -qx 'rc=2 runs=2' "$T/$CASE/run.out" && grep -qx stands "$T/$CASE/run.out" \
     || fail "the review gate's pass after its fix session did not stand (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$FXWT.linted" 2>&1)"
+}
+
+# Self-heals entry h746b073d0cae. Bug it catches: lintgate() unlocked a proved test file that held a lint finding, and
+# when the lint fix cleared the finding by editing another file without touching the test, the test stayed unlocked in
+# .claude/bugfix-lock for later fix sessions.
+t_lintunlockkept() {
+  ckpt after_build
+  tune '.lint = {commands: [{files: ["*"], run: "true"}]}'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'echo "test" > "$FXWT/a.test.sh" && buglock "$FXWT" a.test.sh && bugkeep "$FXWT" a.test.sh || exit 7
+    LR=0
+    lintrun() { LR=$((LR + 1)); LINT_WHY=""; : > "$4"; [ "$LR" = 1 ] || return 0
+      echo "{\"n\": 1, \"run\": \"true\", \"result\": \"findings\", \"sec\": 0, \"triggered\": false, \"reported\": [{\"file\": \"a.test.sh\", \"line\": 1, \"text\": \"W1\"}]}" > "$4"; return 1; }
+    session() { echo fixed >> "$FXWT/code.txt"; printf "{}\n"; }
+    checkedgate() { grep -qx "a.test.sh" "$FXWT/$BUGLOCK" && echo "locked-at-checkedgate" || echo "unlocked-at-checkedgate"; return 0; }
+    lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"
+    grep -qx "a.test.sh" "$FXWT/$BUGLOCK" && echo "locked-after" || echo "unlocked-after"'
+  grep -qx 'locked-at-checkedgate' "$T/$CASE/run.out" && grep -qx 'locked-after' "$T/$CASE/run.out" \
+    || fail "an untouched proved test stayed unlocked after a lint fix edited another file (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h02bd2aad2eff. Bug it catches: lintratchet() kept only kind "line" matches in lint.old, leaving out
+# complexity findings on changed hunks matched to main via kind "range". Restoring both headers and fixing the first
+# finding then made `conveyor.sh lint` fail on the unchanged second finding because lint.old had no entry for it.
+t_lintoldrange() {
+  lintsetup
+  lintcmds '[{"files": ["*.c"], "complexity": ["C901"], "run": "$L {files}"}]'
+  lintwt a.c "$(printf 'fn1()\nBIG 20\nend1\nfn2()\nBIG 20\nend2')"
+  # Change both headers (lines 1-2 and 4-5) so both complexity findings are kind "range"; make fn1 a new extra BIG so
+  # the gate reports one finding (at null) and matches the other (line 5 in base) via range.
+  printf 'fn1( )\nBIG 70\nBIG 70\nend1\nfn2( )\nBIG 20\nend2\n' > "$W/a.c"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'lintratchet "'"$W"'" "$(git -C "'"$W"'" rev-parse HEAD)" c7 > "'"$T/$CASE/out"'" || exit 4
+    jq -se ".[0].reported | length == 1" "'"$T/$CASE/out"'" >/dev/null || exit 5
+    lintfound "'"$W"'" "'"$T/$CASE/out"'" || exit 6
+    printf "fn1()\nBIG 20\nend1\nfn2()\nBIG 20\nend2\n" > "'"$W"'/a.c"
+    echo "ok" >> "'"$W"'/a.c"
+    lintreport "'"$W"'" "$(git -C "'"$W"'" rev-parse HEAD)"'
+  [ "$RC" = 0 ] || fail "conveyor.sh lint failed on the unchanged range-matched complexity finding after the reported one was fixed (exit $RC): $(cat "$T/$CASE/run.out") | old=$(cat "$W.briefs/lint.old" 2>&1)"
 }

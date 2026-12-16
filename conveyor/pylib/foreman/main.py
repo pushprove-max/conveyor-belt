@@ -588,7 +588,8 @@ def member(repo, *, require_record=False):
 
 
 def ask_cmd(args):
-    """foreman.sh ask <repo> <command> [<argument>...]: the command, by common_filing.ask, of this Foreman's record."""
+    """foreman.sh ask <repo> <command> [<argument>...]: the command, by common_filing.ask, of this Foreman's record
+    (`release-run skip` runs with no ask time limit, matching actions.py, so it waits for the release to finish)."""
     repo, rest = args[0], args[1:]
     main = member(repo)
     if not main:
@@ -617,6 +618,10 @@ def ask_cmd(args):
             _err(f"foreman: ask: planissues: the mockup {rest[3]} is not a file that can be read: nothing filed")
             return 1
         return common_filing.ask(repo, main, *rest[:3], "-", *rest[4:], envs={"ASK_IN": rest[3]})[0]
+    # `release-run skip` waits for the detached release to finish, so run it with no ask time limit (matching actions.py)
+    # instead of stopping at the 45-second default ASK_LIMIT.
+    if rest[:2] == ["release-run", "skip"]:
+        return common.ask(repo, main, *rest, limit=None, err=common.INHERIT, inherit=True)[0]
     return common_filing.ask(repo, main, *rest)[0]
 
 

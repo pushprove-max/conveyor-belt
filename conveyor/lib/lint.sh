@@ -388,8 +388,8 @@ lintsyncrm() { # <base worktree> <path>
 
 # The ratchet: lintcheck's lines for <worktree>'s tree, the change being from <base>, each with `reported`, the
 # findings that are the change's (none unless the result is findings), each with `at`, base's line of one on a line
-# no hunk holds (baseat(), LINTJQ), else null; with `old`, the findings on lines no hunk holds that base has too, so
-# not the change's, each {file, code, text, at}; its sec counting its base run too:
+# no hunk holds (baseat(), LINTJQ), else null; with `old`, the findings that base has too (both untouched lines and
+# range-matched complexity hunks), so not the change's, each {file, code, text, at} with base's matched line as `at`; its sec counting its base run too:
 # - every finding of a `ratchet: false` command;
 # - a finding on a line the change added or changed (every line of a file base lacks), but a `complexity` finding on
 #   such a line of a file base has, which is the change's only when base's lines its hunk replaced lack the same one;
@@ -451,8 +451,8 @@ lintratchet() { # <worktree> <base> <card>
           if $f.kind == "card" then .rep += [$f]
           else . as $s | (first(range(0; $b | length) as $i | $b[$i] | select(($s.used["\($i)"] | not) and .file == $f.base and .code == $f.code
               and (if $f.kind == "line" then .line == $f.at else $f.from <= .line and .line < $f.to end) and nt($cx) == ($f | nt($cx))) | $i) // null) as $k
-            | if $k == null then .rep += [$f] else .used["\($k)"] = true | .old += [$f] end end) end) as $r
-      | .reported = ($r.rep | keepat) | .old = [($r.old // [])[] | select(.kind == "line") | {file, code, text, at}] | .findings |= strip' <<<"$c" || { bad=1; break; }
+            | if $k == null then .rep += [$f] else .used["\($k)"] = true | .old += [$f + {at: $b[$k].line}] end end) end) as $r
+      | .reported = ($r.rep | keepat) | .old = [($r.old // [])[] | select(.at != null and .at >= 1) | {file, code, text, at}] | .findings |= strip' <<<"$c" || { bad=1; break; }
   done <<<"$out"
   [ -z "$made" ] || lintbasegone "$1" "$bw"
   rm -rf "$t"
@@ -710,7 +710,7 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # Each run of either gate leaves its reported findings in <worktree>.briefs/lint.found (lintfound), or none, so that
 # `conveyor.sh lint` in a later session, and the Stop hook that runs it (lintstop.sh), fail each one still there.
 lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch> [land]
-  local c=$1 n=$2 wt=$3 land=${7:-} l base o rc k t p=''
+  local c=$1 n=$2 wt=$3 land=${7:-} l base o rc k t p='' bl=''
   lintrule || return 0
   packget lint l || { block "$c" "$n" "$wt" "lint: the engine could not read the pack's lint field, so nothing landed"; return 1; }
   [ -n "$l" ] || return 0
@@ -737,10 +737,12 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   else locked giveway "$c" "$wt" fix; fi
   began "$c" "$n" fix
   # A proved test file that holds a finding leaves the bug-card lock, as for an accepted review finding at it
-  # (bugunlock(), lib/bugproof.sh): else the fix session cannot change it. The proof check runs again before the next
-  # review or landing (bugreproof(), lib/bugcase.sh).
+  # (bugunlock(), lib/bugproof.sh): else the fix session cannot change it. Proved test files the lint fix did not
+  # edit are re-locked before checkedgate() (bugrelock()), and edited ones are re-proved before review or landing.
+  [ ! -f "$wt/$BUGLOCK" ] || git -C "$wt" ls-files --error-unmatch -- "$BUGLOCK" >/dev/null 2>&1 || bl=$(<"$wt/$BUGLOCK")
   bugunlock "$wt" "$(jq -c '.reported[]? | {at: "\(.file):\(.line)"}' "$o" 2>/dev/null)"
   redbrief "$c" "$n" "$6"; t=${LINTFIX//'<n>'/$k}$'\n'$t; t=$(WARMRESUME=1 session "$wt" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { rm -f "$o"; block "$c" "$n" "$wt" "fix: $t"; return 1; }
+  [ -z "$bl" ] || bugrelock "$wt" "$bl"
   # lfix is the lint fix's own change, kept before donewhen.sh checked() can run a Done-when or project-check fix session: a
   # change one of those makes is another session's, and gets a new fix at the next landing gate.
   [ -z "$land" ] || { git -C "$wt" add -A 2>/dev/null; lfix=$(cardpatch "$wt") || lfix=''; }

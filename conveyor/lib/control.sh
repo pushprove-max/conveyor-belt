@@ -1103,11 +1103,25 @@ subroles() { routesnow | jq -r '(.subscription.roles // ["builder", "reviewer"])
 # key (NOKEY): with none, Claude Code sends the machine's own login, which a proxy that needs no key does not take,
 # and which on the fallback is the one that failed. The API (kind api, not the fallback) with no key is given none.
 NOKEY=no-key
-proxyenv() {
-  local p b t v r ts=''; proxypack; r=$(proxyroute)
-  [ "$r" != subscription ] || { unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; return 0; }
-  [ "$r" = proxy ] || return 0
-  p=$(claudeproxy); b=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$p"); ! t=$(proxytoolsearch "$p") || ts=1
+# Optional <route json> (cltools()'s .route: "", "subscription", or a claudeProxy object) applies that route snapshot
+# directly instead of re-reading $HOST/$PACK, so builder() and warmping() run on the exact route cltools() checked.
+proxyenv() { # [<route json>]
+  local p b t v r ts='' kind
+  if [ $# -gt 0 ]; then
+    kind=$(jq -r 'if . == "" then "none" elif . == "subscription" then . elif type == "object" then "proxy" else "bad" end' <<<"$1" 2>/dev/null) || return 1
+    case $kind in
+      none) return 0 ;;
+      subscription) unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; return 0 ;;
+      proxy) r=proxy p=$1 ;;
+      *) return 1 ;;
+    esac
+  else
+    proxypack; r=$(proxyroute)
+    [ "$r" != subscription ] || { unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; return 0; }
+    [ "$r" = proxy ] || return 0
+    p=$(claudeproxy)
+  fi
+  b=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$p"); ! t=$(proxytoolsearch "$p") || ts=1
   routekey "$p"; v=$KEY_V
   [ -n "$v" ] || { [ -z "${PROXY_NOW:-}" ] && [ "$(jq -r .kind <<<"$p")" = api ]; } || v=$NOKEY
   unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY
