@@ -152,20 +152,25 @@ RELFIRSTLAYOUT='- Begin with the line "# VERSION", then one sentence that says w
 - Plain-English bullets, each about one thing a user can do or see.'
 RELFIRSTSAY='Say nothing the README and the docs do not say.'
 RELFIRST=$RELFIRSTHEAD$'\n'$RELFIRSTLAYOUT' '$RELFIRSTSAY$'\n'$RELRULES$'\n'$RELANSWER
+# Byte length of $1 in REPLY (LC_ALL=C counts bytes, not UTF-8 characters).
+relbytes() { local LC_ALL=C; REPLY=${#1}; }
 # The notes draft (<file>), written by a model (askmodel) from the issues the commits since <last tag> up to <commit>
 # name ("(#N)" at a subject's end, or a "Closes #N" line: their titles and bodies, as gh reads them) and those commits'
 # subjects, merges left out, each with its trailing (#N) taken off. An issue gh cannot read is left out, with a
 # warning; its commit's subject is still given. Each issue is given with its number and each subject with its commit's
-# short hash, which the model names after each line (RELNOTES). An answer most of whose lines name no source is asked for once more with its sources (relsources(), lib/relsrc.sh), and
+# short hash, which the model names after each line (RELNOTES); per-issue body excerpts shrink (4000 -> 1500 -> 600 ->
+# 200 -> 0 characters) when needed to keep the prompt at or below RELNOTES_MAX (default 140000 bytes) while keeping
+# every issue number, title and commit subject intact. An answer most of whose lines name no source is asked for once more with its sources (relsources(), lib/relsrc.sh), and
 # the draft is then traced to them (reltrace()), checked by the style check (relfix()) and by the tests of
 # docs/releases/<version>.md on <commit> (reltested()); each answer is kept in <version>.raw.md beside <file> (relraw()). With no last tag (the first release): from <commit>'s README and docs alone (relfirst()), no commit or issue, and no trace.
 # Prints the trace's and the style check's words; fails, with why on stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is the first nonblank line of the model's raw answer, its first 200 characters, read before reltrace() replaces that answer), the draft cannot be traced, or a test still fails on it (reltested()).
 # With the pack's release.notesStyle (relstyle(), lib/relstyle.sh): the prompt gives the style file's text in place of
 # its layout lines, and the style checks let a ### heading pass (relnotesck()).
 relnotes() { # <version> <last tag, or empty> <commit> <file>
-  local subj ns iss p nums hs t first s secs headings
+  local subj ns iss p nums hs t first s secs headings max=${RELNOTES_MAX:-140000} lim body try REPLY
   if [ -z "$2" ]; then p=$(relfirst "$1" "$3") || { echo "$p"; return 1; }; relask "$p" "$4" || return 1; t=$(relfix "$3" "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
     printf '%s%s' "$t" "$p"; relheadsrefuse "$3" "$4" "$1"; return; fi
+  [[ $max =~ ^[1-9][0-9]*$ ]] || { echo "invalid RELNOTES_MAX: $max"; return 1; }
   subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \(#[0-9]+\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
     && hs=$(git log --no-merges --format=%H "$2..$3") || { echo "the commits could not be read"; return 1; }
   nums=$(grep -oE '(\(#[0-9]+\)$|^Closes #[0-9]+)' <<<"$ns" | grep -oE '[0-9]+' | sort -un)
@@ -181,8 +186,14 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
     p=${p/HEADINGS/$headings}
   fi
   [ -z "$secs" ] || p+=$'\n\n# The README sections\n\n'$(sed 's/^/- /' <<<"$secs")
-  p+=$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
-    + "\n# The commit subjects\n\n" + $s' <<<"$iss") || { echo "the issues could not be read"; return 1; }
+  for lim in 4000 1500 600 200 0; do
+    body=$(jq -r --argjson n "$lim" --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")" + (if $n > 0 then "\n\n\((.body // "")[0:$n])\n" else "\n" end)) | join("\n"))
+      + "\n# The commit subjects\n\n" + $s' <<<"$iss") || { echo "the issues could not be read"; return 1; }
+    try=$p$'\n\n'$body
+    relbytes "$try"
+    [ "$REPLY" -le "$max" ] && break
+  done
+  p=$try
   relask "$p" "$4.raw" || return 1; relraw "$4" "$4.raw" 'the draft'; relsources "$4" "$p"
   first=$(grep -m 1 -v '^[[:space:]]*$' "$4.raw" | cut -c 1-200) # read before reltrace() replaces the raw answer with its kept lines
   t=$(reltrace "$4.raw" "$4" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$t"; return 1; }; jq -e 'length > 0' "${4%.md}.sources.json" > /dev/null || { rm -f "$4.raw"; echo "the model gave no notes: $first"; return 1; }
@@ -204,17 +215,21 @@ relissues() { # <the issue numbers, one a line>
 # {number, title, body}) and commits (<commit hashes>, one a line) since <last tag>, and written to <file>. Each line
 # that is not blank or a heading must end with its sources in square brackets (RELNOTES): an issue of <issues> (#N) or
 # a commit's hash (7 to 40 of its first hex digits). A source in the range is not enough: the model is given each line
-# with its sources' text (an issue's title and body, a commit's message) and names the lines they do not support
-# (RELTRACE), as 1.8.0's draft named a doctor check beside an issue that made no such check. A line with no source in
-# the range, or one its sources do not support, is left out: it may state a change no commit made, and so is a "##" heading left with no line under it. <file> is <raw> with
+# with its sources' text (up to 4,000 characters per issue body or commit message) and names the lines they do not
+# support (RELTRACE), as 1.8.0's draft named a doctor check beside an issue that made no such check. Checks split
+# across relask() chunks of at most RELTRACE_MAX bytes (default 80000; an oversized single line runs in its own chunk).
+# A line with no source in the range, or one its sources do not support, is left out: it may state a change no commit made, and so is a "##" heading left with no line under it. <file> is <raw> with
 # those lines left out and the brackets taken off; <raw> is left with the lines kept and their brackets, line for line
 # with <file>, for the style rewrite (relfix()). The sources of each line kept go to <file>'s side file,
 # <version>.sources.json beside it, a JSON array of {"line", "issues", "commits"}, for the Foreman; it is never part
 # of the notes. Prints nothing when every line is kept; else " The draft leaves out the lines no issue or commit since
 # <last tag> supports: <line>; <line>." Fails, with why on stdout, when the model's check gives no answer it can read or a file cannot be written.
 reltrace() { # <raw> <file> <issues> <commit hashes> <last tag>
-  local raw=$1 f=$2 line tags t c j n i=0 ask='' ans txt iss com out='' keep='' src='[]' gone=()
-  local -a n_bare n_tagged n_ok n_issues n_commits
+  local raw=$1 f=$2 line tags t c j n i=0 msg ans txt iss com out='' keep='' src='[]' gone=()
+  local max=${RELTRACE_MAX:-80000} hdr=$RELTRACE$'\n\n' hlen chunk='' clen=0 blk blen REPLY
+  local -a n_bare n_tagged n_ok n_issues n_commits chunks=()
+  [[ $max =~ ^[1-9][0-9]*$ ]] || { echo "invalid RELTRACE_MAX: $max"; return 1; }
+  relbytes "$hdr"; hlen=$REPLY
   while IFS= read -r line || [ -n "$line" ]; do
     i=$((i + 1)); n_bare[i]=$line n_tagged[i]=$line n_ok[i]=text
     if [ -z "${line//[[:space:]]/}" ] || [[ $line == '#'* ]]; then continue; fi
@@ -224,21 +239,29 @@ reltrace() { # <raw> <file> <issues> <commit hashes> <last tag>
       if [[ $t =~ ^#([0-9]+)$ ]] && n=$((10#${BASH_REMATCH[1]})) && j=$(jq -ce --argjson n "$n" '.[] | select(.number == $n)' <<<"$3" 2>/dev/null); then
         iss+=$n$'\n' txt+=$(jq -r '"### Issue #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])"' <<<"$j")$'\n\n'
       elif [[ $t =~ ^[0-9a-f]{7,40}$ ]] && c=$(grep -m 1 "^$t" <<<"$4"); then
-        com+=$c$'\n' txt+="### Commit ${c:0:12}"$'\n\n'$(git log -1 --format=%B "$c")$'\n\n'
+        msg=$(git log -1 --format=%B "$c")
+        com+=$c$'\n' txt+="### Commit ${c:0:12}"$'\n\n'${msg:0:4000}$'\n\n'
       fi
     done
     [ -n "$iss$com" ] || continue
     n_ok[i]=traced n_issues[i]=$iss n_commits[i]=$com
-    ask+="## Line $i: ${n_bare[i]}"$'\n\n'$txt
+    blk="## Line $i: ${n_bare[i]}"$'\n\n'$txt
+    relbytes "$blk"; blen=$REPLY
+    if [ -n "$chunk" ] && [ $((hlen + clen + blen)) -gt "$max" ]; then
+      chunks+=("$chunk"); chunk=$blk clen=$blen
+    else
+      chunk+=$blk clen=$((clen + blen))
+    fi
   done < "$raw"
-  if [ -n "$ask" ]; then
-    ans=$(relask "$RELTRACE"$'\n\n'"$ask" "$raw.check") || { rm -f "$raw.check"; echo "the draft could not be checked against its sources: $ans"; return 1; }
+  [ -z "$chunk" ] || chunks+=("$chunk")
+  for chunk in "${chunks[@]}"; do
+    ans=$(relask "$hdr$chunk" "$raw.check") || { rm -f "$raw.check"; echo "the draft could not be checked against its sources: $ans"; return 1; }
     ans=$(tr -d ' \t\r' < "$raw.check" | grep -v '^$'); rm -f "$raw.check"
     if [ "${ans,,}" != none ]; then
       ! grep -qvxE '[0-9]+' <<<"$ans" || { echo "the draft's check against its sources named no line numbers: $(head -n 1 <<<"$ans")"; return 1; }
       for n in $ans; do n=$((10#$n)); [ "${n_ok[n]:-}" != traced ] || n_ok[n]=unsupported; done
     fi
-  fi
+  done
   for ((n = i, c = 0; n >= 1; n--)); do case ${n_ok[n]} in traced) c=1 ;; text) [[ ${n_bare[n]} != '#'* ]] || { [ "$c" = 1 ] || [[ ${n_bare[n]} != '##'* ]] || n_ok[n]=empty; c=0; } ;; esac; done # c: a line under it is kept
   for ((n = 1; n <= i; n++)); do
     case ${n_ok[n]} in

@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the pack's release.notesStyle (relstyle(), lib/relstyle.sh), a file with a project's own layout of its
 # release notes, which the notes draft (relnotes(), commands/release-prep.sh) and the style checks of release-prep and
-# release follow (#3170). Its fixtures are release.sh's relsetup and cutsetup.
+# release follow (#3170), plus reltrace() source-check chunking and relnotes() prompt bounds (#3596). Its fixtures are
+# release.sh's relsetup and cutsetup.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -167,4 +168,119 @@ t_relstyleversionword() {
   grep -qx good "$T/$CASE/run.out" || fail "# Release 1.1.0 for 11.1.0 was refused on the file's # Release VERSION for 11.1.0: $(cat "$T/$CASE/run.out")"
   grep -qx bad "$T/$CASE/run.out" && grep -qF 'Compatible with 1.1.0' "$T/$CASE/run.out" && grep -qF 'Built for 1.1.0' "$T/$CASE/run.out" \
     || fail "# Compatible with 1.1.0 or # Built for 1.1.0 passed on the file's # Compatible with Ubuntu or # Built for WIN_11: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug (#3596): reltrace() concatenated uncapped commit messages and every traced line into one relask() prompt, exceeding
+# CLI message caps on large releases. Direct calls check: (1) a >4,000-char commit message is capped at 4,000 chars and
+# fits in 1 call under the default RELTRACE_MAX; (2) a small RELTRACE_MAX splits across multiple relask() calls (each
+# prompt <= RELTRACE_MAX) and drops unsupported lines reported in both early and later chunks (plus any emptied heading).
+t_reltracechunk() {
+  setup '[]'
+  local long sha short iss raw=$T/$CASE/raw.md out=$T/$CASE/notes.md pad
+  long="COMMIT-HEAD $(printf '%3988s' '' | tr ' ' x)COMMIT-TAIL-MARK"
+  git -C "$R" commit -q --allow-empty -m "$long" || fail "commit could not be made"
+  sha=$(git -C "$R" rev-parse HEAD) short=${sha:0:7}
+  pad=$(printf '%400s' '' | tr ' ' b)
+  iss=$(jq -cn --arg p "$pad" '[{number:10,title:"Ten",body:$p},{number:11,title:"Eleven",body:$p},{number:12,title:"Twelve",body:$p},{number:13,title:"Thirteen",body:$p}]')
+  printf '# 1.2.0\n\n## Cards\n\n- Commit change. [%s]\n- Kept line. [#10]\n' "$short" > "$raw"
+  printf '%s' "$iss" > "$T/$CASE/iss.json"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relask() { local k; k=$(( $(cat "'"$T/$CASE"'/one.n" 2>/dev/null || echo 0) + 1 )); echo "$k" > "'"$T/$CASE"'/one.n"; printf "%s" "$1" > "'"$T/$CASE"'/one.$k"; printf "none\n" > "$2"; }
+    cd "'"$R"'" && reltrace "'"$raw"'" "'"$out"'" "$(cat "'"$T/$CASE"'/iss.json")" "'"$sha"'" v1.0.0'
+  [ "$RC" = 0 ] || fail "single-chunk reltrace failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  [ -f "$T/$CASE/one.1" ] && [ ! -e "$T/$CASE/one.2" ] || fail "under default RELTRACE_MAX reltrace did not make 1 call: $(ls "$T/$CASE"/one.* 2>&1)"
+  grep -qF 'COMMIT-HEAD' "$T/$CASE/one.1" && ! grep -qF 'COMMIT-TAIL-MARK' "$T/$CASE/one.1" \
+    || fail "commit message in reltrace prompt was not capped at 4,000 chars"
+  printf '# 1.2.0\n\n## Cards\n\n- Early kept. [#10]\n- Early bad BAD-EARLY. [#11]\n- Mid kept. [#12]\n- Late bad BAD-LATE. [#13]\n\n## Empty\n\n- Only bad BAD-EMPTY. [#12]\n' > "$raw"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relask() {
+      local k r; k=$(( $(cat "'"$T/$CASE"'/chunk.n" 2>/dev/null || echo 0) + 1 )); echo "$k" > "'"$T/$CASE"'/chunk.n"
+      printf "%s" "$1" > "'"$T/$CASE"'/chunk.$k"
+      r=$(grep -F "BAD-" <<<"$1" | sed -nE "s/^## Line ([0-9]+): .*/\\1/p")
+      printf "%s\n" "${r:-none}" > "$2"
+    }
+    cd "'"$R"'" && RELTRACE_MAX=1500 reltrace "'"$raw"'" "'"$out"'" "$(cat "'"$T/$CASE"'/iss.json")" "'"$sha"'" v1.0.0'
+  [ "$RC" = 0 ] || fail "chunked reltrace failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  [ -f "$T/$CASE/chunk.2" ] || fail "reltrace with RELTRACE_MAX=1500 did not split across multiple calls"
+  grep -qF 'BAD-EARLY' "$T/$CASE/chunk.1" && ! grep -qF 'BAD-LATE' "$T/$CASE/chunk.1" \
+    || fail "expected BAD-EARLY in chunk.1 and BAD-LATE in a later chunk"
+  local cf sz
+  for cf in "$T/$CASE"/chunk.[0-9]*; do
+    sz=$(wc -c < "$cf")
+    [ "$sz" -le 1500 ] || fail "chunk $cf exceeded RELTRACE_MAX=1500 ($sz bytes)"
+  done
+  grep -qxF -- '- Early kept.' "$out" && grep -qxF -- '- Mid kept.' "$out" \
+    || fail "kept lines missing after chunked reltrace: $(cat "$out")"
+  ! grep -qF 'BAD-' "$out" && ! grep -qF '## Empty' "$out" \
+    || fail "unsupported lines or emptied heading stayed after chunked reltrace: $(cat "$out")"
+  [ "$(jq -rc '[.[].line] | join("|")' "${out%.md}.sources.json")" = '- Early kept.|- Mid kept.' ] \
+    || fail "sources.json mismatch after chunked reltrace: $(cat "${out%.md}.sources.json")"
+}
+
+# Bug (#3596): a single line block larger than RELTRACE_MAX must still be sent in its own chunk without hanging.
+t_reltraceoversize() {
+  setup '[]'
+  local big iss raw=$T/$CASE/raw.md out=$T/$CASE/notes.md
+  big=$(printf '%2500s' '' | tr ' ' z)
+  iss=$(jq -cn --arg b "$big" '[{number:10,title:"Small1",body:"ok"},{number:11,title:"Huge",body:$b},{number:12,title:"Small2",body:"ok"}]')
+  printf '%s' "$iss" > "$T/$CASE/iss.json"
+  printf '# 1.2.0\n\n## Cards\n\n- Small first. [#10]\n- Oversize bad OVERSIZE-BAD. [#11]\n- Small last. [#12]\n' > "$raw"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relask() {
+      local k r; k=$(( $(cat "'"$T/$CASE"'/ov.n" 2>/dev/null || echo 0) + 1 )); echo "$k" > "'"$T/$CASE"'/ov.n"
+      printf "%s" "$1" > "'"$T/$CASE"'/ov.$k"
+      r=$(grep -F "OVERSIZE-BAD" <<<"$1" | sed -nE "s/^## Line ([0-9]+): .*/\\1/p")
+      printf "%s\n" "${r:-none}" > "$2"
+    }
+    cd "'"$R"'" && RELTRACE_MAX=800 reltrace "'"$raw"'" "'"$out"'" "$(cat "'"$T/$CASE"'/iss.json")" "" v1.0.0'
+  [ "$RC" = 0 ] || fail "oversize reltrace failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  [ -f "$T/$CASE/ov.1" ] && [ -f "$T/$CASE/ov.2" ] && [ -f "$T/$CASE/ov.3" ] && [ ! -e "$T/$CASE/ov.4" ] \
+    || fail "expected 3 chunks (before, oversized alone, after): $(ls "$T/$CASE"/ov.* 2>&1)"
+  grep -qF 'OVERSIZE-BAD' "$T/$CASE/ov.2" && ! grep -qF 'Small first' "$T/$CASE/ov.2" && ! grep -qF 'Small last' "$T/$CASE/ov.2" \
+    || fail "oversized line was not sent in its own chunk"
+  grep -qxF -- '- Small first.' "$out" && grep -qxF -- '- Small last.' "$out" && ! grep -qF 'OVERSIZE-BAD' "$out" \
+    || fail "oversized line verdict was not applied: $(cat "$out")"
+}
+
+# Bug (#3596): relnotes() built one prompt with up to 4,000 chars per issue body without bounding total prompt size,
+# risking CLI truncation on large releases. Direct calls with small RELNOTES_MAX verify the prompt stays <= RELNOTES_MAX
+# while keeping every issue number, title and commit subject intact (both partial shrink and zero-body floor).
+t_relnotesbound() {
+  setup '[]'
+  local body out=$T/$CASE/notes.md sz
+  body="BODY-START $(printf '%3000s' '' | tr ' ' w) BODY-END"
+  jq -cn --arg b "$body" '[{number:10,title:"Alpha feature",body:$b},{number:11,title:"Beta fix",body:$b},{number:12,title:"Gamma speedup",body:$b}]' > "$STUB/closed-issues.json"
+  git -C "$R" tag v1.0.0 \
+    && git -C "$R" commit -q --allow-empty -m 'feat: alpha change (#10)' \
+    && git -C "$R" commit -q --allow-empty -m $'fix: beta change\n\nCloses #11' \
+    && git -C "$R" commit -q --allow-empty -m 'feat: gamma change (#12)' || fail "fixture commits failed"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/relstyle.sh"
+    eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relask() { printf "%s" "$1" > "'"$T/$CASE"'/prompt-mid"; return 1; }
+    cd "'"$R"'" && RELNOTES_MAX=3500 relnotes 1.1.0 v1.0.0 HEAD "'"$out"'"'
+  [ -f "$T/$CASE/prompt-mid" ] || fail "relnotes did not reach relask (rc $RC): $(cat "$T/$CASE/run.out")"
+  sz=$(wc -c < "$T/$CASE/prompt-mid")
+  [ "$sz" -le 3500 ] || fail "relnotes prompt exceeded RELNOTES_MAX=3500 ($sz bytes)"
+  grep -qF '## #10: Alpha feature' "$T/$CASE/prompt-mid" && grep -qF '## #11: Beta fix' "$T/$CASE/prompt-mid" \
+    && grep -qF '## #12: Gamma speedup' "$T/$CASE/prompt-mid" && grep -qF 'feat: alpha change' "$T/$CASE/prompt-mid" \
+    && grep -qF 'fix: beta change' "$T/$CASE/prompt-mid" && grep -qF 'feat: gamma change' "$T/$CASE/prompt-mid" \
+    && grep -qF 'BODY-START' "$T/$CASE/prompt-mid" && ! grep -qF 'BODY-END' "$T/$CASE/prompt-mid" \
+    || fail "shrunk relnotes prompt lost issues/subjects or did not trim bodies: $(cat "$T/$CASE/prompt-mid")"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/relstyle.sh"
+    eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
+    relask() { printf "%s" "$1" > "'"$T/$CASE"'/prompt-zero"; return 1; }
+    cd "'"$R"'" && RELNOTES_MAX=1800 relnotes 1.1.0 v1.0.0 HEAD "'"$out"'"'
+  [ -f "$T/$CASE/prompt-zero" ] || fail "relnotes did not reach relask at zero-body bound (rc $RC): $(cat "$T/$CASE/run.out")"
+  sz=$(wc -c < "$T/$CASE/prompt-zero")
+  [ "$sz" -le 1800 ] || fail "relnotes prompt exceeded RELNOTES_MAX=1800 ($sz bytes)"
+  grep -qF '## #10: Alpha feature' "$T/$CASE/prompt-zero" && grep -qF '## #11: Beta fix' "$T/$CASE/prompt-zero" \
+    && grep -qF '## #12: Gamma speedup' "$T/$CASE/prompt-zero" && grep -qF 'feat: alpha change' "$T/$CASE/prompt-zero" \
+    && grep -qF 'fix: beta change' "$T/$CASE/prompt-zero" && grep -qF 'feat: gamma change' "$T/$CASE/prompt-zero" \
+    && ! grep -qF 'BODY-START' "$T/$CASE/prompt-zero" \
+    || fail "zero-body relnotes prompt lost issues/subjects or kept body text"
 }
