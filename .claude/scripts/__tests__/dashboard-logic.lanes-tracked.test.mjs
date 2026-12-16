@@ -19,3 +19,11 @@ test('commandOf: a new file alone keeps land and reset; a tracked change hides t
   assert.equal(commandOf('Fast lane', fast({ tracked: 0, landing: { state: 'landed' } })), RESET, 'reset hidden by a new file');
   assert.equal(commandOf('Fast lane', fast({ tracked: 1 })), null, 'land offered with a tracked change');
 });
+
+// Bug it catches (h82a61f550031): an untracked or ignored file that main tracks blocks `lane fast reset`'s
+// `checkout --no-overwrite-ignore -B`, so the Board offered a reset command that fails; land still runs.
+test('commandOf: resetBlocked hides reset while keeping land', () => {
+  assert.equal(commandOf('Fast lane', fast({ tracked: 0, resetBlocked: true, landing: { state: 'landed' } })), null, 'reset offered when an untracked file blocks checkout');
+  assert.equal(commandOf('Fast lane', fast({ tracked: 0, resetBlocked: false, landing: { state: 'landed' } })), RESET, 'reset hidden when no untracked file collides with main');
+  assert.equal(commandOf('Fast lane', fast({ tracked: 0, resetBlocked: true, landing: { state: 'none' } })), LAND, 'land hidden by a reset-only collision');
+});

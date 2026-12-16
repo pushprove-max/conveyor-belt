@@ -276,7 +276,17 @@
     if (hadTop && !card.contains(document.activeElement)) { const sel = tabs.querySelector('[aria-selected="true"]'); ctx.focusQuiet(sel); }
     const panel = el.querySelector('.insp-body');
     // Reviews keeps each review's block (its folds, Reviewed lines among them, stay open): drawReviews.
+    // Steps & Timeline patches its track and timeline in place (ctx.patch), so step transitions keep the container.
     if (S.tab === 'reviews') drawReviews(ctx, c, panel);
+    else if (S.tab === 'steps') {
+      const live = panel.dataset.tab === 'steps' ? panel.querySelector(':scope > details.track-detail') : null;
+      const inPlace = Boolean(live && live.dataset.card === c.card && typeof ctx.patch === 'function');
+      if (panel.dataset.tab !== 'steps') panel.replaceChildren();
+      const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel);
+      const out = steps(ctx, c, inPlace);
+      if (inPlace) ctx.patch(panel, out); else panel.replaceChildren(...out);
+      keep(); back();
+    }
     else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); back(); }
     panel.dataset.tab = S.tab;
     const foot = el.querySelector('.sheet-foot');
@@ -310,9 +320,12 @@
     return steps(ctx, c);
   }
   // Steps & Timeline: the step track, then every recorded step open (its lint and test folds, wait · run).
-  function steps(ctx, c) {
+  // patching: the panel is patched in place, so pass was only across a retry (different card id); same-card refreshes
+  // let ctx.patch morph the live timeline without detaching kept inner nodes.
+  function steps(ctx, c, patching = false) {
     const h = ctx.h, t = c.track && typeof c.track === 'object' ? c.track : null, ol = h('ol', 'track6');
-    const was = S.el.querySelector('.insp-body > details.track-detail');
+    const live = S.el.querySelector('.insp-body > details.track-detail');
+    const was = patching && live && live.dataset.card === c.card ? null : live;
     const shownTrack = ctx.track(ol, t, c.testSkip);
     const det = ctx.trackDetail(t, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip, { usd: c.usd, done: c.done && c.done.usd });
     det.open = true;
@@ -389,12 +402,11 @@
   // page reads that part, both tabs say so (.board-reading). On Done when the check's line is open, and its items read,
   // until the owner closes it while the Inspector is on this card (S.dwShut); on the Board's rows it keeps its own state.
   // Its first draw of a view (S.dwFresh) reads again items whose read failed, a read of the Board's rows too.
-  // The Done when tab's fold for cardFoot (null on another tab); it uses up S.dwFresh, so only the first draw reads again.
+  // The Done when tab's fold for cardFoot (null on another tab); S.dwFresh is cleared in own() only once .board-donewhen
+  // is drawn, so waiting for another project's Board part (.board-reading) does not spend the retry before the fold exists.
   function dwFold(tab) {
     if (tab !== 'donewhen') return null;
-    const fold = { open: () => !S.dwShut, set: (o) => { S.dwShut = !o; }, fresh: S.dwFresh };
-    S.dwFresh = false;
-    return fold;
+    return { open: () => !S.dwShut, set: (o) => { S.dwShut = !o; }, fresh: S.dwFresh };
   }
   function own(ctx, c, tab) {
     const h = ctx.h, holder = h('div');
@@ -403,7 +415,7 @@
     const foot = holder.querySelector(':scope > .board-foot'), dw = foot && foot.querySelector(':scope > .board-donewhen');
     const reading = foot && foot.querySelector(':scope > .board-reading');
     if (tab === 'donewhen') {
-      if (dw) return [dw];
+      if (dw) { S.dwFresh = false; return [dw]; }
       const d = R().doneCount(c.doneWhen);
       return [h('p', 'board-from', d ? `Done when: ${d.replace('/', ' of ')} met.` : 'No Done-when check of this card is on record yet.'), ...(reading ? [reading] : [])];
     }

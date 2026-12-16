@@ -300,10 +300,12 @@
     det.hidden = !ol.children.length && !before.length;
     det.open = Boolean(was && was.open);
     det.dataset.form = form();
-    det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed, testSkip, cost);
+    det.drawn = drawnOf(t, earlier, testSkip, det.dataset.form);
+    det.redraw = (live = det) => trackDetail(t, card, live, earlier, repoUrl, repo, filed, testSkip, cost);
     // Closed, a card's own timeline (not an earlier attempt's line in it) is what its shell takes back (FILLED).
+    // Reading det.drawn keeps the key current after ctx.patch morphs the open timeline in place.
     det.addEventListener('toggle', () => {
-      if (!det.open && !det.classList.contains('tl-earlier')) keepFilled(det, card, drawnOf(t, earlier, testSkip, det.dataset.form));
+      if (!det.open && !det.classList.contains('tl-earlier') && det.drawn) keepFilled(det, det.dataset.card, det.drawn);
     });
     return det;
   }
@@ -533,16 +535,22 @@
     });
     said();
     // Each second: the running bar grows, to the axis's end at most, and the texts count on; no node moves (a node
-    // moved under the reader moves the page).
+    // moved under the reader moves the page). live lets a kept node morphed by ctx.patch retime its own children.
     if (open) {
-      det.retime = () => {
-        bars.filter(barRunning).forEach((b) => {
+      det.retime = (live = det) => {
+        const tot = live.querySelector(':scope > p.tl-total'), items = live.querySelector(':scope > ol.timeline')?.children;
+        if (!tot || !items) return;
+        bars.forEach((b, i) => {
+          if (!barRunning(b) || !items[i]) return;
+          const li = items[i], dur = li.querySelector(':scope > .tl-dur'), bar = li.querySelector(':scope > .tl-lane > .tl-bar'), tipEl = li.querySelector(':scope > .tl-tip');
+          if (!dur || !bar || !tipEl) return;
+          Object.assign(b, { dur, bar, tip: tipEl });
           measureBar(b, t);
           b.width = Math.min(100 - b.left, share(b.secs * 1000));
           b.bar.style.width = `${b.width.toFixed(2)}%`;
           barWords(b);
         });
-        said();
+        totalSaid(tot, { bars, from, timed, open, wait, cost, t });
       };
     }
   }
@@ -564,9 +572,8 @@
     const prior = Array.isArray(earlier) && earlier.some((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object');
     det.hidden = !stepsOf(t).some((s) => s.name !== 'queued') && !prior;
     if (typeof newest === 'function') {
-      let filled = null;
       det.addEventListener('toggle', () => {
-        if (!det.open) { if (filled) keepFilled(det, card, filled); return; }
+        if (!det.open) { if (det.drawn) keepFilled(det, det.dataset.card, det.drawn); return; }
         if (det.querySelector(':scope > ol.timeline')) return;
         const c = newest(det), drawn = drawnOf(c.track, c.earlier, c.testSkip, form()), kept = typeof card === 'string' ? FILLED.get(card) : null;
         const back = !!kept && kept.parts.every((n) => !n.isConnected);
@@ -576,7 +583,7 @@
           full.open = true;
           refill(det, full);
         }
-        filled = drawn;
+        det.drawn = drawn;
         keepFilled(det, card, drawn);
       });
     }
@@ -651,7 +658,8 @@
       if (s.failures.timeout && typeof s.failures.timeout === 'object') timeout = s.failures.timeout;
       fails = s.failures;
     });
-    const n = (/\bthe changed tests failed again after their (\d+) fix rounds?\b/.exec(full.split('\n')[0]) || [])[1];
+    const m = /\bthe changed tests failed again (?:after their (\d+) fix rounds?|the same way as before an earlier test-fix round[^(\n]*,\s*after (\d+) fix rounds?)\b/.exec(full.split('\n')[0]);
+    const n = m ? m[1] || m[2] : undefined;
     return { names, timeout, fails, rounds: n ? ` after ${n} fix round${n === '1' ? '' : 's'}` : '', fixes: n ? Number(n) : 0 };
   }
   // The sentence of a card whose push was refused (failure): the check that failed, else the reason's first sentence.

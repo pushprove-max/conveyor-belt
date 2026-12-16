@@ -294,8 +294,14 @@
     place(box, nodes, movable(box, nodes));
     return box;
   }
+  // Copy live JS callbacks and state carried on a timeline node (trackDetail / trackShell) when morphing in place.
+  function syncProps(o, f) {
+    if (f.drawn !== undefined) o.drawn = f.drawn; else if (o.drawn !== undefined) delete o.drawn;
+    if (f.retime !== undefined) o.retime = () => f.retime(o); else if (o.retime !== undefined) delete o.retime;
+    if (f.redraw !== undefined) o.redraw = () => f.redraw(o); else if (o.redraw !== undefined) delete o.redraw;
+  }
   // The row n (kept by ctx.list) shows its fresh copy f: its attributes, then its parts (patch).
-  function patchRow(n, f) { attrs(n, f); return patch(n, Array.from(f.childNodes)); }
+  function patchRow(n, f) { attrs(n, f); syncProps(n, f); return patch(n, Array.from(f.childNodes)); }
   // n, on the page, shows f (patchRow) after its draw: a fold filled on its first open (trackShell). The parts that
   // hold n, n too, keep how they were drawn (made, by mark) with f in place of n, so a row kept by renew whose card did
   // not change stays as it is at the next redraw, with the focus in it.
@@ -429,6 +435,7 @@
       return false;
     }
     attrs(o, f);
+    syncProps(o, f);
     place(o, Array.from(f.childNodes), pool);
     return true;
   }

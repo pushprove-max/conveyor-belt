@@ -170,11 +170,12 @@
   // A number counts from the value this panel showed last to the new one.
   // done(), when given, runs once the figure shows its new value.
   function tween(el, from, to, fmt, done) {
-    const raf = window.requestAnimationFrame;
+    const raf = window.requestAnimationFrame, id = (el.tweenId = (el.tweenId || 0) + 1);
     if (!motion() || typeof raf !== 'function') { el.textContent = fmt(to); if (done) done(); return; }
     const t0 = now();
     el.textContent = fmt(from);
     const step = () => {
+      if (el.tweenId !== id) return;
       const t = Math.min(1, (now() - t0) / MOTION_MS), e = 1 - (1 - t) * (1 - t);
       el.textContent = fmt(t === 1 ? to : from + (to - from) * e);
       if (t < 1) raf(step); else if (done) done();
@@ -183,11 +184,17 @@
   }
   // A figure that counts from the value shown last under its key (in nums) to the new one; a figure not known is said.
   // done(), when given, runs once a counting figure has reached its new value; one that counts is tweening (ctx.patch).
-  function counter(nums, key, value, fmt, done) {
-    const el = h('span', 'num'), prev = nums.get(key), f = fmt || String;
+  // into, when given, updates that existing node in place instead of making a new span.
+  function counter(nums, key, value, fmt, done, into) {
+    const el = into || h('span', 'num'), prev = nums.get(key), f = fmt || String;
     nums.set(key, value);
-    if (typeof value !== 'number') { el.textContent = f(value); el.classList.add('unknown'); } else if (typeof prev !== 'number' || prev === value) el.textContent = f(value);
-    else { el.tweening = true; tween(el, prev, value, f, done); }
+    el.classList.toggle('unknown', typeof value !== 'number');
+    if (typeof value !== 'number' || typeof prev !== 'number' || prev === value) {
+      el.tweenId = (el.tweenId || 0) + 1;
+      el.tweening = false;
+      const text = f(value);
+      if (el.textContent !== text) el.textContent = text;
+    } else { el.tweening = true; tween(el, prev, value, f, done); }
     return el;
   }
   // kept: the box this list drew before (a panel that keeps its nodes through a refresh, panels/board.js), or null. A
@@ -412,8 +419,8 @@
   function frameCtxActions(p, heading, acts) {
     const mod = p.mod, title = mod.title;
     return {
-      // number(key, value, format): a figure that counts from the value this panel showed under that key last time.
-      number: (key, value, fmt) => counter(p.nums, key, value, fmt),
+      // number(key, value, format, into): a figure that counts from the value this panel showed under that key last time.
+      number: (key, value, fmt, into) => counter(p.nums, key, value, fmt, undefined, into),
       // headActs(...nodes): the panel's actions on its whole list, drawn in its heading; with none, the heading has none.
       // None, on a heading with none, writes nothing (a collapsed or data-ct-off panel takes them out at each part: app-feed.js, defer).
       headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },

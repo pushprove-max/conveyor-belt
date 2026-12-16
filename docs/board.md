@@ -1453,7 +1453,7 @@ The Board records each successful action in the ruling log.
   Under the counts is the command for the lane now,
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
-  `land` or `reset` command: commit the change first. A new file alone does not stop them. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
+  `land` or `reset` command: commit the change first. A new file alone does not stop `land`, and stops `reset` only when `main` tracks that path. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
   The landing of the Fast lane shows the card that lands it, and code in its reason shows as code. While its card is
   in review, the measure **Review** shows the round, such as "1 of 3", with a bar. A landing that waits for your yes
   shows its reason in a reason block under its chip.
@@ -2341,8 +2341,9 @@ issue. Conveyor releases the issue and builds it at the first pick with room for
 a free slot under **Cards at once**, or else a slot beyond it. Only a few **Start now** cards run beyond **Cards at
 once** at a time. When that many already run and no slot under **Cards at once** is free, the issue waits for a slot to free. The line above the Held and Queue
 columns says this rule. It does not promise a pick, because the Board cannot see each slot that is in use. When the
-Board shows that many **Start now** cards beyond **Cards at once**, the line also says what frees room: a free slot
-under **Cards at once**, for example after you raise it, or a card that ends. The
+Board shows that many **Start now** cards beyond **Cards at once**, the line also says that the issue starts in queue
+order and what frees room: fewer running cards than **Cards at once** (for example after you raise it or enough cards
+end), or one of those **Start now** cards ending. The
 umbrella of a split has no **Start now**. An issue that waits on
 an open issue in its `Depends on:` lines has none either, unless `control force` sent it past them. When Conveyor
 refuses the issue, the line above the Held and Queue columns shows its message. **Pause all projects**, a paused or

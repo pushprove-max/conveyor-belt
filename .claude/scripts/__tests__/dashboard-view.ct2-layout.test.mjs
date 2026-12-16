@@ -529,6 +529,30 @@ test('Landed Today: a timeline closed before its push result opens again with th
   assert.equal(setupFold(again).open, true, `the Setup fold the owner opened stays open: ${again.outerHTML.slice(0, 600)}`);
 });
 
+// Bug it catches (h38c88bf69990): Landed today morphed an open timeline in place on a Time change (12h -> 24h), so
+// trackShell's close handler saved the 24-hour steps under its stale 12-hour filled key; switching back to 12h and
+// reopening matched that key and showed 24-hour step times.
+test('Landed Today: a timeline switched to 24-hour while open, closed, and reopened in 12-hour shows 12-hour times', () => {
+  const w = v2({ query: '?tab=overview&view=landed', open: ['landed'] }), first = landedSnap([...SETUP_RECS, 'landing']), card = first.panels.landed.data.cards[0].card;
+  deliver(w, first);
+  const det = () => shown(w, 'landed').querySelector(`details.track-detail[data-card="${card}"]`);
+  const steps = (d) => d.querySelector(':scope > ol.timeline').textContent;
+  const pickTime = (v) => {
+    const t = $(w, `#customize input[name="choice-time"][value="${v}"]`);
+    t.checked = true;
+    t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  };
+  assert.match(steps(openEvery(w, det())), / [AP]M\b/, 'drawn first in 12-hour Time');
+  $(w, '#customize-open').click();
+  pickTime('24-hour');
+  assert.doesNotMatch(steps(det()), / [AP]M\b/, 'morphed in place to 24-hour Time while open');
+  det().open = false;
+  det().dispatchEvent(new w.Event('toggle'));
+  pickTime('12-hour');
+  const again = openEvery(w, det());
+  assert.match(steps(again), / [AP]M\b/, `reopened in 12-hour Time, its step times must be 12-hour: ${steps(again).slice(0, 300)}`);
+});
+
 test('Needs you: a closed timeline that another card\'s change redraws opens again with the folds the owner opened in it', () => {
   const w = v2();
   deliver(w, blockedSnap(SETUP_RECS));

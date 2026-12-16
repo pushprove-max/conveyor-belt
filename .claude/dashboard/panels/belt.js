@@ -355,23 +355,28 @@
         const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model, c.repo)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || window.BELT_RULES.idleWords(c);
         // The meta line, each piece kept as its node while what it shows is as it was (pieces): when the card was picked
         // up and its overall time, the step's pill (in the bad colour after a failed push), the time in this step while
-        // a step runs (runs), the project, the model and the cost. The dollars are drawn again only when they changed
-        // (so they count on from the figure shown); the tokens' number is set in place below. As parts (ctx.text): the
+        // a step runs (runs), the project, the model and the cost. Both the dollars and the tokens are updated in place
+        // below so a new cost keeps .live-cost and its token tile. As parts (ctx.text): the
         // dollars the measure Cost so far, the tokens a count tile, left out until a token is read.
         const since = (t && t.since) || c.stepAt;
         const metas = [['times', [c.start, c.pickedAt, c.totalSec, c.priorSec, c.earlier], () => times(c, ctx)],
           ['pill', [what, Boolean(t && t.reason)], () => stepPill(ctx, c, what, null, null)]];
         if (runs(c, t) && since) metas.push(['since', since, () => ctx.since(since, ' in this step')]);
         metas.push(['repo', c.repo, () => ctx.tag(c.repo)], ['model', model, () => h('span', null, model)],
-          ['cost', [c.card, c.reading, c.atEnd, c.usd, c.estimate === true], () => {
+          ['cost', [c.card, c.reading, c.atEnd], () => {
             const s = h('span', 'live-cost');
-            if (c.reading) s.append(ctx.text.measure('Cost so far', ctx.number(`usd:${c.card}`, c.usd, (v) => ctx.money(v, c.estimate === true))), ctx.text.count('', 'tokens'));
+            if (c.reading) s.append(ctx.text.measure('Cost so far', h('span', 'num')), ctx.text.count('', 'tokens'));
             else s.append(c.atEnd === true ? 'cost shown when the step ends' : 'no reading yet');
             return s;
           }]);
         pieces(meta, metas, again);
         const cost = meta.lastChild;
         if (c.reading) {
+          const usdKey = JSON.stringify([c.usd, c.estimate === true]);
+          if (cost.usdKey !== usdKey) {
+            cost.usdKey = usdKey;
+            ctx.number(`usd:${c.card}`, c.usd, (v) => ctx.money(v, c.estimate === true), cost.firstChild.lastChild.firstChild);
+          }
           const tile = cost.lastChild, n = tok !== null ? count(tok) : '';
           tile.hidden = tok === null;
           if (tile.firstChild.textContent !== n) { tile.firstChild.textContent = n; tile.classList.toggle('fact-zero', tok === 0); }

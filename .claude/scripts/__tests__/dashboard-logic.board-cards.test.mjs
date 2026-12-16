@@ -15,7 +15,7 @@ const el = () => ({ kids: [], dataset: {}, append(...x) { this.kids.push(...x); 
 // issueRef reads "#N" and "tools #7"; it cannot read "tools #0" (GitHub has no issue 0), as parts/app-facts.js.
 const ctx = {
   h: el,
-  chip: (text) => ({ chip: text }),
+  chip: (text, tone) => ({ chip: text, tone }),
   issueLink: (x) => ({ link: x.name || `#${x.issue}` }),
   depRef: (n) => `#${n}`,
   text: {
@@ -41,14 +41,14 @@ test('waitingChip: an issue reference it cannot read is its text, a card id a ca
   assert.deepEqual(JSON.parse(JSON.stringify(names)), ['tools #0', { named: 'card', text: card }, { link: 'tools #7' }]);
 });
 
-// Bug it catches (review): the snapshot's filing states "waiting for a fresh issue list" and "waiting for its
-// follow-ups to land" (snapshot/cards.py FILEDREAD, FILEDWAIT) were drawn as a "waiting for" chip and a card named
-// "a fresh issue list". Words that are no name are the state's own chip.
-test('waitingChip: a waiting state of words, not names, is its own chip and no card', () => {
+// Bug it catches (review, hbe95290f4b8c): the snapshot's filing states "waiting for a fresh issue list" and "waiting
+// for its follow-ups to land" (snapshot/cards.py FILEDREAD, FILEDWAIT) were drawn as a "waiting for" chip and a card,
+// and then fell through to partChip() with no warning tone. They must draw as one yellow ('warn') chip, never a card.
+test('waitingChip: a waiting state of words, not names, is its own yellow warning chip and no card', () => {
   for (const state of ['waiting for a fresh issue list', 'waiting for its follow-ups to land']) {
     const c = waitingChip([7], 'https://github.com/o/r/issues/1', [{ issue: 7, state }]);
     const seven = c.kids.find((x) => x && x.list).list[0];
-    assert.deepEqual(JSON.parse(JSON.stringify(seven.kids.slice(1))), [' ', { part: { state } }], state);
+    assert.deepEqual(JSON.parse(JSON.stringify(seven.kids.slice(1))), [' ', { chip: state, tone: 'warn' }], state);
   }
 });
 
@@ -104,15 +104,16 @@ test('pickState: a Run with limits the snapshot did not judge is resuming, not r
   assert.equal(picking(d, { mode: 'run', guard: 50, rules: { dayusd: 50 } }).pickState().st, 'paused by daily limit', 'the same limits keep the engine state');
 });
 
-// Bug it catches: with nowMax Start now cards beyond the cap, Start now said the issue waits for a free slot under the
-// cap, while nowroom() (lib/control.sh) starts it at the next pick under a cap Rules raised since the snapshot (five
-// cards, the cap raised from two to six). The line says that a free slot now starts it at the next pick, and the
-// other way it starts.
-test('nowSaid: with nowMax Start now cards beyond the cap, the line never says the issue waits', () => {
+// Bug it catches (h8e5427ff03e0, h9e679f854002): with nowMax Start now cards beyond the cap, Start now promised that
+// the next pick or the first regular card ending would start the issue, while nowroom() (lib/control.sh) counts every
+// running card against Cards at once and pick.sh takes Start now issues in queue order. The line states queue order
+// and the slot rule without promising a pick.
+test('nowSaid: with nowMax Start now cards beyond the cap, the line states queue order and the slot rule without promising a pick', () => {
   const now = { beyond: 'control now' }, d = { repo: 'r', loop: true, state: 'running', control: { mode: 'run' }, nowMax: 3, guard: null };
   const full = picking({ ...d, building: [{}, {}, now, now], review: [now] }, null).nowSaid('7');
-  assert.match(full, /When a slot under the cap is free now, as after you raise Cards at once, that is the next pick\./);
-  assert.match(full, /Else it starts beyond the cap at the first pick after one of those cards ends\.$/);
+  assert.match(full, /^#7 starts in queue order when a pick has room for it\. 3 Start now cards already run beyond the cap, the most Conveyor runs there\./);
+  assert.match(full, /Room is a free slot under Cards at once \(fewer running cards than Cards at once, as after you raise Cards at once or enough cards end\), or a slot beyond the cap after one of those Start now cards ends\./);
+  assert.doesNotMatch(full, /next pick|pick after it|card under the cap ends first|waits for/, `full: ${full}`);
 });
 
 // Bug it catches: Start now promised "the next pick" when nowroom() (lib/control.sh) could still hold the issue: a

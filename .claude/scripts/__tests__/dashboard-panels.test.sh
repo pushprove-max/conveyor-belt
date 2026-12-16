@@ -388,4 +388,23 @@ q '[.panels.rules.data.suiteDefaults, .panels.rules.data.others.p1.suiteDefaults
   "$(jq -cn --argjson d "$SD0" '[$d, ($d + {size: "8x16"}), $d]')" \
   "suiteDefaults must fall back to control-defaults.json suiteMachine and drop empty or non-string snapshot values"
 
+# Bug it catches (h82a61f550031): dashboard.sh lane() reported tracked: 0 when an untracked file in the lane collided
+# with a path tracked on main, so Lanes offered `lane fast reset` even though checkout -B refuses to overwrite it.
+LDIR=$T/lane-reset-blocked
+git init -q -b main "$LDIR/main"
+git -C "$LDIR/main" config user.name test && git -C "$LDIR/main" config user.email test@example.com
+echo base > "$LDIR/main/base.txt" && git -C "$LDIR/main" add base.txt && git -C "$LDIR/main" commit -qm base
+git -C "$LDIR/main" worktree add -q -b fast-lane "$LDIR/fast"
+echo lane > "$LDIR/fast/lane.txt" && git -C "$LDIR/fast" add lane.txt && git -C "$LDIR/fast" commit -qm lane
+echo main-notes > "$LDIR/main/notes.md" && git -C "$LDIR/main" add notes.md && git -C "$LDIR/main" commit -qm notes
+lane_of() {
+  bash -c 'set -uo pipefail; eval "$(sed "/^case \"\${1:-}\" in/,\$d" "$0")"; LANE_ACTIVE=""; LANE_RUNS="{}"; NOW=1796817600; ACTIVE=900; lane "$1"' "$HERE/dashboard.sh" "$1"
+}
+echo unrelated > "$LDIR/fast/other.md"
+[ "$(lane_of "$LDIR/fast" | jq -c '[.tracked, .resetBlocked]')" = '[0,false]' ] \
+  || fail "unrelated untracked file must not mark resetBlocked: $(lane_of "$LDIR/fast")"
+echo colliding > "$LDIR/fast/notes.md"
+[ "$(lane_of "$LDIR/fast" | jq -c '[.tracked, .resetBlocked]')" = '[0,true]' ] \
+  || fail "untracked notes.md tracked on main must mark resetBlocked true: $(lane_of "$LDIR/fast")"
+
 echo "dashboard-panels: ok"

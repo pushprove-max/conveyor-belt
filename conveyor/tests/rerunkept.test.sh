@@ -168,8 +168,8 @@ t_rerunretry() {
   # loop: the block is a card's whole path through its test runs and fix, whose passes block() keeps with the patch
   loop run 1 > /dev/null || fail "run exited non-zero"
   [ "$(st 'select(.step == "blocked") | .issue')" = 7 ] && [ "$(ran 4)" = flaky ] \
-    && [[ $(st 'select(.step == "blocked") | .reason') == *"failed again $(testrepeatwhy)"* ]] \
-    || fail "#7 did not block on the repeat of its failure after its one fix round that changed nothing: $(st '"\(.step) \(.result)"' | tr '\n' ,)"
+    && [[ $(st 'select(.step == "blocked") | .reason') == *"failed again $(testrepeatwhy 1)"* ]] \
+    || fail "#7 did not block on the repeat of its failure after its one fix round that changed nothing: $(st '"\(.step) \(.result)"' | tr '\n' ,); reason=$(st 'select(.step == "blocked") | .reason')"
   blocked=$(st 'select(.step == "blocked") | .card'); h=$(git -C "$R" rev-parse HEAD)
   echo z > "$R/z.txt"; git -C "$R" add z.txt; git -C "$R" commit -qm "main moves"
   loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"

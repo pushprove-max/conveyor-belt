@@ -218,7 +218,7 @@ hiddenfailed() {
     keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "a hidden test still failed after the $tfix test-fix rounds; nothing landed."$'\n'"$says"; return
   fi
   if testsigseen "$wt" "${HIDDENSIG:-null}"; then
-    keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "a hidden test failed again $(testrepeatwhy); nothing landed."$'\n'"$says"; return
+    keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "a hidden test failed again $(testrepeatwhy "${tfix:-}"); nothing landed."$'\n'"$says"; return
   fi
   tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; testsigkeep "$wt" "${HIDDENSIG:-null}" || :
   redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt"$'\n\n'"$says" fix testFix "$says" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
