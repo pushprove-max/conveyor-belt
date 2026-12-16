@@ -303,8 +303,10 @@ button, input { font: inherit; color: inherit; }
 .plan-canvas, .subbar-inner { width: 100%; max-width: 1080px; margin: 0 auto; }
 .plan-studio .onboard-line { margin: 0; }
 .plan-studio .subbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 9px 0; }
-.subbar-inner, .plan-tools, .inline-seat-bar, .subtabs, .run-banner { display: flex; align-items: center; flex-wrap: wrap; }
+.subbar-inner, .subbar-nav, .plan-tools, .inline-seat-bar, .subtabs, .run-banner { display: flex; align-items: center; flex-wrap: wrap; }
 .subbar-inner { justify-content: space-between; gap: 12px; }
+.subbar-nav { gap: 10px; min-width: 0; }
+.subbar-target { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subtabs { gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 9px; border: 1px solid var(--border); }
 .subtab { border: 0; background: transparent; padding: 5px 13px; border-radius: 7px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); cursor: pointer; }
 @media (max-width: 959px) {

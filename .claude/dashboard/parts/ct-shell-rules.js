@@ -376,6 +376,39 @@
     rows.sort((a, b) => b.time - a.time || a.p.id.localeCompare(b.p.id));
     return { counts, rows };
   }
+  function planEmptyState(state, counts) {
+    const s = obj(state) || {}, c = obj(counts) || {};
+    const q = typeof s.q === 'string' ? s.q.trim() : '';
+    if (q) return { heading: 'No matching plans', body: 'Try another search.', action: { id: 'plan-clear', label: 'Clear search', kind: 'clear' } };
+    if (s.filter === 'Archived') return { heading: 'No archived plans', body: 'Plans you archive appear here.', action: null };
+    if (s.filter === 'Trash') return { heading: 'Trash is empty', body: 'Plans you delete appear here.', action: null };
+    const archived = Number(c.Archived) || 0;
+    if (archived) return { heading: 'No active plans yet', body: 'Start a new plan above, or view archived plans.', action: { id: 'plan-view-archived', label: 'View Archived', kind: 'archived' } };
+    if (Number(c.Active) || Number(c.Trash)) return { heading: 'No active plans yet', body: 'Start a new plan above, or check Trash.', action: null };
+    return { heading: 'No saved plans yet', body: 'Start with a plan brief above.', action: null };
+  }
+  function planDraftState(dr) {
+    const hasBrief = typeof dr?.brief === 'string' && dr.brief.trim().length > 0;
+    const hasIdea = typeof dr?.idea === 'string' && dr.idea.trim().length > 0;
+    const hasIssue = typeof dr?.record === 'string' && dr.record.trim().length > 0;
+    const shotCount = Array.isArray(dr?.shots) ? dr.shots.length : 0;
+    return { hasBrief, hasIdea, hasIssue, shotCount, hasDraft: hasBrief || hasIdea || hasIssue || shotCount > 0, needsConfirm: hasBrief || hasIdea || shotCount > 0 };
+  }
+  function planStartGate(dr, opts) {
+    const { selected, blocked, running } = obj(opts) || {};
+    const d = obj(dr) || {}, issue = d.source === 'issue';
+    const reading = Array.isArray(d.shots) && d.shots.some((shot) => !shot?.src);
+    if (running) return { disabled: true, title: 'A run of this plan is in flight' };
+    if (blocked || d.busy || reading) return { disabled: true, title: '' };
+    if (!issue && !planDraftState(d).hasBrief) return { disabled: true, title: 'Write a plan brief before starting.' };
+    if (issue && !selected) return { disabled: true, title: 'Pick a GitHub issue before starting.' };
+    return { disabled: false, title: '' };
+  }
+  function planShortTitle(title, max = 32) {
+    const text = typeof title === 'string' ? title.trim() : '';
+    const chars = Array.from(text);
+    return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : text;
+  }
   // A GitHub issue adds its number before the brief. A new idea needs only the brief.
   const PLAN_SOURCES = Object.freeze([['prompt', 'New Idea', null], ['issue', 'GitHub issue', 'open issue']]);
   // The model family of seat ({cli, model}), by the rule of the mockup's M539-549: by its model's name (claude, gpt,
@@ -465,7 +498,7 @@
   // Refuse a blank idea, a missing source record, an overlong message or an invalid planner seat.
   function planStartBody(draft, role) {
     const d = obj(draft) || {}, { src, rec, brief, message, length } = planStartText(d);
-    if (!src[2] && !brief) return { error: 'Write a brief before you start a plan.' };
+    if (!src[2] && !brief) return { error: 'Write a plan brief before you start a plan.' };
     if (src[2] && !/^#[1-9]\d{0,9}$/.test(rec)) return { error: `Name the ${src[1]} before you start a plan.` };
     const over = length - PLAN_MESSAGE_MAX;
     if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
@@ -568,6 +601,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
+    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
     planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, activeTestFile, historicalTestFile };
 })();

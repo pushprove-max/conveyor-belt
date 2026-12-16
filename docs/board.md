@@ -852,32 +852,36 @@ hides it there. When you leave **Plan**, the dock is open or closed again as it 
 
 **Plan** opens on **All Plans**. If you have several projects, pick one above the draft. This changes only Plan.
 Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id,
-description or issue number. The most recently changed plan comes first. **Clear filters** clears the search and shows active plans.
+description or issue number. The most recently changed plan comes first. When a search matches no plans,
+**Clear search** clears the search box. When **Active** is empty while **Archived** or **Trash** holds plans,
+the list shows **No active plans yet** and offers **View Archived** when archived plans exist. Empty **Archived**
+and **Trash** lists show **No archived plans** and **Trash is empty**.
 
 Each card shows the name, description, progress and time of the last change. It also shows the issue number
 and screenshot count when present. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
 Click **Open →** to read **Decisions** for free. **All Plans** keeps your search and filter.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
-On a plan card, click **Edit** to change the title or description. Enter 1 to 80 characters on one line for the title.
-Click **Save Changes** or **Cancel**. In an open plan, use **Rename** and **Save name**.
+On a plan card, click **Rename** to change the title or description. Enter 1 to 80 characters on one line for the title.
+Click **Save Changes** or **Cancel**. In an open plan, click **Rename** and **Save name**.
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
 
-After the planner replies, click **Clone** to add a copy to **Active**. Wait for any run, review or filing to
+After the planner replies, click **Duplicate** on a card to add a copy to **Active**. Wait for any run, review or filing to
 finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
 The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
 Drafts, reviews and issues stay with the original.
-If the Board loses the reply from **Clone**, it reads the plan list again and tells you to check **Saved plans** before cloning again.
-If it loses the reply from **Duplicate**, it reads the plan list again and keeps **Duplicate** and the name field off. It also tells you to check **Saved plans** before duplicating again.
+If the Board loses the reply from **Duplicate** on a card, it reads the plan list again and tells you to check **Saved plans** before duplicating again.
+If it loses the reply from the open-plan **Duplicate** dialog, it reads the plan list again and keeps **Duplicate** and the name field off. It also tells you to check **Saved plans** before duplicating again.
 
-**Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**.
+**Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**. Both actions appear on plan cards and in the open plan header.
 **Delete** moves a plan to **Trash**. In an open plan, confirm with **Move to Trash**.
-After you archive or delete a card, you have 5 seconds to click **Undo**.
+After you archive a plan, or delete a plan from its card, you have 5 seconds to click **Undo**.
 In **Trash**, click **Restore** to return the plan to its previous list.
 **Delete Forever** removes the plan and its screenshots permanently.
 
-Use **+ Start New Plan** above the saved plans. **Discard draft** clears the form.
+Use **+ Start New Plan** above the saved plans. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
+When you have text or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
 If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
 
@@ -886,22 +890,24 @@ Click **Plan** to read the saved draft. Before filing starts, tell the planner w
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Saving marks any prior review stale, and review remains optional.
-These tabs keep the last plan you opened. Before you open one, they use a running plan or the first active plan.
+When a plan is targeted, its short title appears beside the **Decisions** and **Plan** tabs.
+Before you open a plan, those tabs target only an active plan: a running active plan first, else the first active plan.
+After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **All Plans** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
 The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far and the cap.
 
-In **New Idea**, write what you want to build. To start from an open issue, click **Load GitHub Issue**.
+In **New Idea**, write a plan brief. **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
 The list shows each open issue's number, labels and title. Search by number, title or label.
 **Refresh Issues** reads the open issues from GitHub again.
 Pick an issue to read its text. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
 Add notes if needed, then click **Refine #3341 →** (for issue 3341) to open Decisions.
-The brief or notes can have up to 20,000 characters including the source line.
+The plan brief or notes can have up to 20,000 characters including the source line.
 
-On **All Plans**, click **+ Attach Image** to add a screenshot to the brief.
+On **All Plans**, click **+ Attach Image** to add a screenshot to the plan brief.
 You can also drop screenshots on the form or paste them anywhere on **All Plans** with **⌘V** or **Ctrl+V**.
 You can attach up to eight PNG, JPEG or WebP images of up to 5 MiB each. Click a thumbnail to enlarge it.
-Click **×** to remove it. **All Plans** keeps the draft. **Discard draft** clears the brief and images.
+Click **×** to remove it. **All Plans** keeps the draft. **Discard draft** clears the plan brief and images after you confirm, and keeps your Planner choice and loaded issues.
 
 The **Planner** menus use the builder's lists from the **Models** page.
 For Claude and Codex, you must pick a listed model. If the saved model leaves the list, the seat shows
@@ -915,10 +921,10 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 
 The build machine sets the spending cap. Late costs can exceed it.
 
-Check the Planner and the screenshots. Click **Start Planning →** to send the brief and images and start a paid run.
+Check the Planner and the screenshots. Click **Start Planning →** to send the plan brief and images and start a paid run.
 
-The Board refuses a blank brief, a source with no record, or a brief over the limit. The refusal tells you how many
-characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text.
+The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
+characters to cut. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
 The Board opens **Decisions** when it reads the new plan. **All Plans** returns to the list.
 At the cap, **New plan** opens the project's draft.
 

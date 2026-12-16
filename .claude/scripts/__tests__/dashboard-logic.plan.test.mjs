@@ -266,13 +266,63 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-actions.js',
 
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-state.js', import.meta.url), 'utf8'), ctx);
 
-test('All Plans keeps the selected plan across reordering but never targets a trashed plan', () => {
+test('All Plans keeps the selected plan across reordering, skips unopened archived plans, and never targets trash', () => {
   const { selected } = ctx.window.PLAN_STATE;
   const first = { id: 'a' }, running = { id: 'b', state: 'running' };
+  const archived = { id: 'c', archivedAt: 'today', state: 'running' };
   assert.equal(selected({}, [first, running]), running);
   assert.equal(selected({ last: 'a' }, [running, first]), first);
   assert.equal(selected({ last: 'b' }, [{ ...running, deletedAt: 'today' }, first]), first);
+  // Bug it catches (#3601 D2): 0 active plans and >=1 archived plan auto-bound Decisions/Plan tabs to an unopened archived plan.
+  assert.equal(selected({}, [archived]), undefined);
+  assert.equal(selected({ last: 'c' }, [archived]), archived, 'an explicitly opened archived plan stays selected');
+  assert.equal(selected({ last: 'c' }, [{ ...archived, deletedAt: 'today' }]), undefined);
   assert.equal(selected({}, null), undefined);
+});
+
+// Bug it catches (#3601 D1): empty Active tab with Archived or Trash plans showed "No matching plans" and a no-op Clear filters button.
+test('planEmptyState distinguishes search misses, empty Active with other statuses, empty Archived, and empty Trash', () => {
+  assert.deepEqual(plain(CT.planEmptyState({ filter: 'Active', q: '' }, { Active: 0, Archived: 0, Trash: 0 })),
+    { heading: 'No saved plans yet', body: 'Start with a plan brief above.', action: null });
+  const onlyArchived = plain(CT.planEmptyState({ filter: 'Active', q: '' }, { Active: 0, Archived: 2, Trash: 0 }));
+  assert.equal(onlyArchived.heading, 'No active plans yet');
+  assert.deepEqual(onlyArchived.action, { id: 'plan-view-archived', label: 'View Archived', kind: 'archived' });
+  const onlyTrash = plain(CT.planEmptyState({ filter: 'Active', q: '' }, { Active: 0, Archived: 0, Trash: 1 }));
+  assert.equal(onlyTrash.heading, 'No active plans yet');
+  assert.equal(onlyTrash.action, null);
+  assert.equal(CT.planEmptyState({ filter: 'Archived', q: '' }, { Active: 1, Archived: 0, Trash: 0 }).heading, 'No archived plans');
+  assert.equal(CT.planEmptyState({ filter: 'Archived', q: '' }, { Active: 1, Archived: 0, Trash: 0 }).action, null);
+  assert.equal(CT.planEmptyState({ filter: 'Trash', q: '' }, { Active: 1, Archived: 0, Trash: 0 }).heading, 'Trash is empty');
+  const searchMiss = plain(CT.planEmptyState({ filter: 'Active', q: 'missing' }, { Active: 2, Archived: 0, Trash: 0 }));
+  assert.equal(searchMiss.heading, 'No matching plans');
+  assert.deepEqual(searchMiss.action, { id: 'plan-clear', label: 'Clear search', kind: 'clear' });
+});
+
+// Bug it catches (#3601 D3, D4): Discard draft was enabled when empty and wiped dr.planner and dr.issues; Start Planning stayed enabled on blank New Idea briefs.
+test('planDraftState, discardDraft, planStartGate, and planShortTitle enforce draft guards and keep planner and issues', () => {
+  const { discardDraft } = ctx.window.PLAN_STATE;
+  assert.deepEqual(plain(CT.planDraftState({ source: 'prompt', brief: '   ', idea: '', record: '', shots: [] })),
+    { hasBrief: false, hasIdea: false, hasIssue: false, shotCount: 0, hasDraft: false, needsConfirm: false });
+  assert.equal(CT.planDraftState({ record: '#42', brief: '', shots: [] }).hasDraft, true);
+  assert.equal(CT.planDraftState({ record: '#42', brief: '', shots: [] }).needsConfirm, false);
+  assert.equal(CT.planDraftState({ brief: 'Add filter', shots: [] }).needsConfirm, true);
+  assert.equal(CT.planDraftState({ brief: '', shots: [{ name: 'a.png', src: 'data:...' }] }).needsConfirm, true);
+  const planner = { cli: 'codex', model: 'gpt-6.2-sol', effort: 'low' };
+  const issues = { loading: false, rows: [{ number: 12, title: 'Fix empty state' }] };
+  const dr = { source: 'issue', record: '#12', brief: 'Refine this', idea: 'Old idea', issueQuery: 'empty', shots: [{ name: 'a.png' }], shotError: 'err', discardConfirm: true, planner, issues };
+  discardDraft(dr);
+  assert.deepEqual(plain({ source: dr.source, record: dr.record, brief: dr.brief, idea: dr.idea, issueQuery: dr.issueQuery, shots: dr.shots, shotError: dr.shotError, discardConfirm: dr.discardConfirm }),
+    { source: 'prompt', record: '', brief: '', idea: '', issueQuery: '', shots: [], shotError: '', discardConfirm: false });
+  assert.equal(dr.planner, planner, 'discard keeps selected planner seat');
+  assert.equal(dr.issues, issues, 'discard keeps cached GitHub issues');
+  assert.equal(CT.planStartGate({ source: 'prompt', brief: '  ', shots: [] }).disabled, true);
+  assert.match(CT.planStartGate({ source: 'prompt', brief: '  ', shots: [] }).title, /plan brief/i);
+  assert.equal(CT.planStartGate({ source: 'prompt', brief: 'Build queue', shots: [] }).disabled, false);
+  assert.equal(CT.planStartGate({ source: 'prompt', brief: 'Build queue', shots: [] }, { running: true }).title, 'A run of this plan is in flight');
+  assert.equal(CT.planStartGate({ source: 'issue', record: '#12', brief: '', shots: [] }, { selected: true }).disabled, false);
+  assert.equal(CT.planStartGate({ source: 'issue', record: '', brief: '', shots: [] }, { selected: false }).disabled, true);
+  assert.equal(CT.planShortTitle('Short title', 20), 'Short title');
+  assert.equal(CT.planShortTitle('a'.repeat(10) + '🐈'.repeat(5), 12), 'a'.repeat(10) + '🐈…');
 });
 
 test('Brief omits the cap but keeps the same unpriced text as the plan header', () => {

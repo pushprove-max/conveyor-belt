@@ -11,7 +11,7 @@
     if (r.readOnly) box.append(h('p', 'board-from', 'Read only. An admin can change plans.'));
   }
   function lockRun(root) {
-    root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-copy-"], [id^="plan-delete-"],
+    root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-copy-"], [id^="plan-archive-"], [id^="plan-unarchive-"], [id^="plan-delete-"],
       #plan-start, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom, .plan-stage button:disabled`).forEach((b) => {
       b.disabled = true;
       b.title = 'A run of this plan is in flight';
@@ -55,7 +55,7 @@
   }
   function actions(row, api, p) {
     row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
-      api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
+      api.archive(p), api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
     if (api.inFlight(p)) lockRun(row);
   }
   function editForm(h, api, p, edit, off, cancel, save) {
@@ -111,12 +111,12 @@
       action('restore', 'Restore');
       action('purge', 'Delete Forever');
     } else {
-      action('edit', 'Edit', () => {
+      action('edit', 'Rename', () => {
         state.edits.set(p.id, { rev: p.planRev, name: title, description: p.description || '' });
         api.refresh();
         ctx.focusQuiet(document.getElementById(`plan-name-${p.id}`));
       });
-      action('copy', 'Clone', () => change(p, 'copy', { name: window.CT_SHELL.planCopyName(title) }));
+      action('copy', 'Duplicate', () => change(p, 'copy', { name: window.CT_SHELL.planCopyName(title) }));
       if (p.archivedAt) action('unarchive', 'Unarchive');
       else action('archive', 'Archive');
       action('delete', 'Delete');
@@ -156,21 +156,36 @@
   }
   function emptyList(h, ctx, api, state, counts) {
     const blank = h('div', 'plan-list-status');
-    if (!counts.Active && !counts.Archived && !counts.Trash && state.filter === 'Active' && !state.q.trim()) {
-      blank.append(h('h2', null, 'No saved plans yet'), h('p', 'board-from', 'Start with a brief above.'));
-    } else {
-      blank.append(h('h2', null, state.filter === 'Trash' && !counts.Trash ? 'Trash is empty' : 'No matching plans'),
-        h('p', 'board-from', 'Try another filter.'), api.button(h, 'Clear filters', 'btn', 'plan-clear', false, () => {
+    const info = window.CT_SHELL.planEmptyState(state, counts);
+    blank.append(h('h2', null, info.heading), h('p', 'board-from', info.body));
+    if (info.action) {
+      blank.append(api.button(h, info.action.label, 'btn', info.action.id, false, () => {
+        if (info.action.kind === 'clear') {
           state.q = '';
-          state.filter = 'Active';
           api.refresh();
           ctx.focusQuiet(document.getElementById('plan-query'));
-        }));
+        } else {
+          state.filter = 'Archived';
+          api.refresh();
+          ctx.focusQuiet(document.getElementById('plan-filter-Archived'));
+        }
+      }));
     }
     return blank;
   }
+  function undoToast(h, ctx, api, r, draft, p, act) {
+    if (act !== 'archive' && act !== 'delete') return;
+    // Only undo this write. A later read can already hold someone else's change.
+    const changed = r.list.find((x) => x.id === p.id && x.planRev === p.planRev + 1);
+    if (r.failed || !changed) return;
+    const archive = act === 'archive', title = window.PLAN_ACTIONS.titleOf(p);
+    const message = archive ? `Archived "${title}"` : `Moved "${title}" to Trash`;
+    window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), message, '', new Set(), 'title'), 'ok', () => {
+      changePlan(h, ctx, api, r, draft, changed, archive ? 'unarchive' : 'restore');
+    }, 5000);
+  }
   async function changePlan(h, ctx, api, r, draft, p, act, fields) {
-    const state = draft.list;
+    const state = draft.list ??= { q: '', filter: 'Active', edits: new Map() };
     if (draft.busy || r.failed || r.readOnly) {
       window.CT_OVERLAYS.toast('Cannot change this plan now. Check the plan list.', 'bad');
       return;
@@ -184,21 +199,13 @@
       draft.listNotice = null;
       state.edits.delete(p.id);
       if (act === 'copy') Object.assign(state, { filter: 'Active', q: '' });
+      if (draft.screen !== 'work' && draft.last === p.id && (act === 'archive' || act === 'delete' || act === 'purge')) draft.last = null;
       await api.reread(api.repo);
-      if (act === 'archive' || act === 'delete') {
-        // Only undo this write. A later read can already hold someone else's change.
-        const changed = r.list.find((x) => x.id === p.id && x.planRev === p.planRev + 1);
-        if (r.failed || !changed) return;
-        const archive = act === 'archive', title = window.PLAN_ACTIONS.titleOf(p);
-        const message = archive ? `Archived "${title}"` : `Moved "${title}" to Trash`;
-        window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), message, '', new Set(), 'title'), 'ok', () => {
-          changePlan(h, ctx, api, r, draft, changed, archive ? 'unarchive' : 'restore');
-        }, 5000);
-      }
+      undoToast(h, ctx, api, r, draft, p, act);
     } catch (err) {
       const lost = isLostReply(err);
       if (lost) await api.reread(api.repo);
-      const msg = copyFailMsg(err, lost, act === 'copy' ? 'cloning' : '');
+      const msg = copyFailMsg(err, lost, act === 'copy' ? 'duplicating' : '');
       window.CT_OVERLAYS.toast(ctx.text.fill(h('span'), msg, '', new Set(), 'reason'), 'bad');
     } finally {
       draft.busy = false;
@@ -277,5 +284,5 @@
     else dialog.open = true;
     ctx.focusQuiet(named ? field : cancel);
   }
-  window.PLAN_LIST = { actions, confirm, renderList, lock, lockRun, picker };
+  window.PLAN_LIST = { actions, changePlan, confirm, renderList, lock, lockRun, picker };
 })();

@@ -42,9 +42,12 @@ test('a live mockup must count up without a refresh and block conflicting action
     assert.equal(b.title, locked ? 'A run of this plan is in flight' : '', selector);
   };
   const controls = (locked) => {
-    for (const act of ['rename', 'copy', 'delete']) check(`#plan-${act}-${PLAN.id}`, locked);
+    for (const act of ['rename', 'copy', 'archive', 'delete']) check(`#plan-${act}-${PLAN.id}`, locked);
     check('#plan-dec-custom', locked);
     $(w, '#plan-back').click();
+    const brief = $(w, '#plan-brief');
+    brief.value = 'Check run lock';
+    brief.dispatchEvent(new w.Event('input', { bubbles: true }));
     check('#plan-start', locked);
   };
   controls(true);

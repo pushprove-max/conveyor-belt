@@ -5,7 +5,7 @@
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
   const FAST_MS = 2000, SLOW_MS = 30000;  // the page's own timer reads it this often while something runs (CT_SHELL.planBusy), else
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
-  const { draftOf, readOf, fresh } = window.PLAN_STATE;
+  const { draftOf, readOf, discardDraft } = window.PLAN_STATE;
   let view = null;
   const CT = () => window.CT_SHELL;
   const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the workspace shows
@@ -156,6 +156,7 @@
   // An edit of the draft: the action armed on what it was, and the answer to the last one, go.
   function edited() {
     const dr = draftOf(view.repo);
+    dr.discardConfirm = false;
     if (!dr.armed && !dr.note) return;
     dr.armed = null; dr.note = null; rebar();
   }
@@ -557,7 +558,7 @@
   }
   function screen(name, id = null, stage) {
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, reviewOpen: false, note: null, missing: null, listNotice: null });
+    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null });
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
@@ -651,6 +652,63 @@
       if (!gate?.ok) drop(`File is no longer armed: ${gate?.why || 'No plan open.'}`);
     }
   }
+  function discardDialog(h, dr, runDiscard) {
+    const info = CT().planDraftState(dr);
+    const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+    const heading = h('h2', null, 'Discard draft');
+    heading.id = 'plan-discard-heading';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const close = () => {
+      dr.discardConfirm = false;
+      paint();
+      view.ctx.focusQuiet(document.getElementById('plan-discard') || document.getElementById('plan-brief'));
+    };
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      close();
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
+    });
+    const parts = [];
+    if (info.hasBrief || info.hasIdea) parts.push('the plan brief');
+    if (info.hasIssue) parts.push(`issue ${dr.record}`);
+    if (info.shotCount) parts.push(`${info.shotCount} screenshot${info.shotCount === 1 ? '' : 's'}`);
+    const what = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] || 'this draft';
+    const actions = h('div', 'plan-name-actions');
+    actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close),
+      button(h, 'Discard draft', 'btn btn-final', 'plan-discard-confirm', false, runDiscard));
+    head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
+    dialog.append(head, h('div', 'plan-bar plan-delete-info',
+      `Clear ${what}. Your Planner selection and loaded GitHub issues stay intact.`), actions);
+    return dialog;
+  }
+  function listFormEl(h, ctx, repo, dr, r, seat) {
+    const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
+    header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or rename, duplicate, archive, and manage saved plans.'));
+    if (view.repos.length > 1) header.append(window.PLAN_LIST.picker(h, view, select));
+    const runDiscard = () => {
+      discardDraft(dr);
+      screen('list');
+    };
+    const discard = button(h, 'Discard draft', 'btn', 'plan-discard', Boolean(dr.busy || !CT().planDraftState(dr).hasDraft), () => {
+      if (CT().planDraftState(dr).needsConfirm) {
+        dr.discardConfirm = true;
+        paint();
+        view.ctx.focusQuiet(document.getElementById('plan-cancel'));
+        return;
+      }
+      runDiscard();
+    });
+    const running = plansIn(r).some(inFlight);
+    form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues, bindPaste,
+      blocked: !r.list || r.failed || r.readOnly, running, button, paint, edited, start, refresh: () => redraw(repo) }));
+    if (dr.discardConfirm) form.append(discardDialog(h, dr, runDiscard));
+    if (running) window.PLAN_LIST.lockRun(form);
+    return form;
+  }
   function studioEl(ctx, repo, dr, r, plan) {
     const h = ctx.h;
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
@@ -660,28 +718,24 @@
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
       (event) => window.PLAN_LIST.confirm(h, ctx, button, repo, dr, p, reread, event.currentTarget, act, openPlan));
+    api.archive = (p) => {
+      const act = p.archivedAt ? 'unarchive' : 'archive';
+      const off = Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (p.filing && p.filing.state !== 'done'));
+      return button(h, p.archivedAt ? 'Unarchive' : 'Archive', 'btn btn-quiet', `plan-${act}-${p.id}`, off,
+        () => window.PLAN_LIST.changePlan(h, ctx, api, r, dr, p, act));
+    };
     const current = dr.screen === 'work' ? plan : null;
     const selected = current || (!dr.wait && window.PLAN_STATE.selected(dr, r.list));
     const seat = current ? dr.reseat[current.id] || current : plannerSeat(dr);
     const planner = plannerEl(h, ctx, dr, seat, current?.id);
-    studio.append(window.PLAN_STATE.subbar(h, dr, selected, planner, button, screen), canvas);
+    studio.append(window.PLAN_STATE.subbar(h, ctx, dr, selected, planner, button, screen), canvas);
     const stop = (p, s) => {
       dr.armed = { act: 'stop', id: p.id, rev: CT().planRevOf(r.list, p.id), label: `Stop plan ${p.id}, ${s.what}`, body: { ...s.body, rev: p.planRev } };
       confirm();
     };
     canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop }));
     if (dr.screen !== 'work') {
-      const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
-      header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or edit, clone, archive, and manage saved plans.'));
-      if (view.repos.length > 1) header.append(window.PLAN_LIST.picker(h, view, select));
-      const discard = button(h, 'Discard draft', 'btn', 'plan-discard', dr.busy, () => {
-        Object.assign(dr, fresh, { shots: [], shotError: '' });
-        screen('list');
-      });
-      form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues, bindPaste,
-        blocked: !r.list || r.failed || r.readOnly, button, paint, edited, start, refresh: () => redraw(repo) }));
-      if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
-      canvas.append(form, window.PLAN_LIST.renderList(h, ctx, r, api, dr));
+      canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
       canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api), work(h, ctx, plan, r, stop));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
@@ -728,7 +782,7 @@
     const host = window.DASH_APP.partData('health')?.host;
     const machine = host?.local ? 'local' : host?.name;
     const same = view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d;
-    if (view && !same) draftOf(view.repo).armed = null;
+    if (view && !same) Object.assign(draftOf(view.repo), { armed: null, discardConfirm: false });
     const prevRepo = view ? view.repo : null;
     const drawnRepos = same ? view.drawnRepos : null;
     view = { el, ctx, repo, d, global, repos, machine, drawnRepos, choose: (name) => show(el, data, ctx, name) };

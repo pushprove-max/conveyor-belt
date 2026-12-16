@@ -169,12 +169,13 @@ const type = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(
 const choose = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('change', { bubbles: true })); };
 const barText = (w) => $(w, '#plan-bar').textContent;
 
-// Bug it catches: a brief of spaces sent to the planner (a paid run on no task), or armed for confirmation.
-test('Start plan refuses a blank brief: the bar says why and nothing is armed or sent', async () => {
+// Bug it catches: a brief of spaces left Start Planning enabled or sent a paid run on no task.
+test('Start plan disables on a blank brief and nothing is armed or sent', async () => {
   const w = await page('?tab=plan');
   type(w, '#plan-brief', '   \n ');
+  assert.equal($(w, '#plan-start').disabled, true, 'blank brief disables Start Planning');
+  assert.match($(w, '#plan-start').title, /Write a plan brief before starting/);
   $(w, '#plan-start').click();
-  assert.match(barText(w), /Write a brief before you start a plan/);
   assert.ok(!$(w, '#plan-confirm'), 'no confirmation is armed');
   assert.deepEqual(w.planPosts, []);
 });
@@ -412,6 +413,8 @@ test('Back keeps the source and brief while Discard clears them without sending 
   assert.equal($(w, '#gh-sel-title').textContent, 'Keep the queue filter');
   assert.equal($(w, '#gh-refine-note').value, '🧰 fix');
   $(w, '#plan-discard').click();
+  assert.ok($(w, 'dialog.plan-confirm[open]'));
+  $(w, '#plan-discard-confirm').click();
   assert.equal($(w, '#plan-brief').value, '');
   assert.equal($(w, '#composer-issue-pane'), null);
   assert.deepEqual(w.planPosts, []);
@@ -650,4 +653,129 @@ test('the workspace shows the plan in view\'s spend of its cap, and the new spen
   assert.equal(value(), '$2.50 / $5.00', 'the next list read shows the new spend');
   await read(null);
   assert.equal(value(), 'not priced');
+});
+
+// Bug it catches (#3601 D1, D2): 0 active plans + 1 archived plan showed "No matching plans" with a no-op Clear filters
+// button and silently enabled Decisions/Plan top tabs bound to the unopened archived plan.
+test('All Plans with 0 active and 1 archived plan shows No active plans yet and keeps top tabs unbound until opened', async () => {
+  const archived = { ...PLAN, id: 'aaaaaaaaaaaa', title: 'Archived roadmap plan', archivedAt: PLAN.updated };
+  const w = v2({ query: '?tab=plan' });
+  w.plansReply = () => reply([archived])();
+  deliver(w, full());
+  await settle(); await settle();
+  assert.equal($(w, '.plan-list-status h2').textContent, 'No active plans yet');
+  assert.equal($(w, '#plan-clear'), null, 'no no-op Clear filters button on empty Active');
+  assert.equal($(w, '#plan-view-archived').textContent, 'View Archived');
+  assert.equal($(w, '#plan-stage-2').disabled, true, 'Decisions tab must not silently bind to an unopened archived plan');
+  assert.equal($(w, '#plan-document').disabled, true, 'Plan tab must not silently bind to an unopened archived plan');
+  assert.equal($(w, '#plan-subbar-target'), null);
+  $(w, '#plan-view-archived').click();
+  assert.equal($(w, '#plan-filter-Archived').getAttribute('aria-pressed'), 'true');
+  assert.equal($(w, `#plan-title-${archived.id}`).textContent, 'Archived roadmap plan');
+  // Explicitly opening the archived plan binds top tabs and displays its short title.
+  $(w, `#plan-resume-${archived.id}`).click();
+  assert.equal($(w, '#plan-subbar-target').textContent, 'Archived roadmap plan');
+  $(w, '#plan-back').click();
+  assert.equal($(w, '#plan-stage-2').disabled, false, 'explicitly opened archived plan stays targeted on All Plans');
+  assert.equal($(w, '#plan-subbar-target').textContent, 'Archived roadmap plan');
+});
+
+// Bug it catches (#3601 D3): Discard draft was enabled when empty, discarded without confirmation when text or
+// screenshots existed, and reset Planner CLI/model/effort and cached GitHub issues.
+test('Discard draft disables when empty, confirms on non-empty input/screenshots, and keeps Planner and GitHub issues', async () => {
+  const w = await page('?tab=plan');
+  let issueFetches = 0;
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url === 'api/plans/issues?repo=sample') issueFetches += 1;
+    return baseFetch(url, opt);
+  };
+  assert.equal($(w, '#plan-discard').disabled, true, 'Discard draft is disabled when empty');
+  choose(w, '#plan-planner-cli', 'codex');
+  choose(w, '#plan-planner-model', 'gpt-6.2-sol');
+  choose(w, '#plan-planner-effort', 'low');
+  $(w, '#plan-src-issue').click();
+  await settle();
+  assert.equal(issueFetches, 1);
+  assert.equal($(w, '#plan-discard').disabled, true, 'switching tabs with no selection keeps Discard disabled');
+  $(w, '[data-gh="3341"]').click();
+  assert.equal($(w, '#plan-discard').disabled, false, 'selecting an issue enables Discard draft');
+  type(w, '#gh-refine-note', 'Clarify error states');
+  // First click opens confirm dialog without discarding yet.
+  $(w, '#plan-discard').click();
+  assert.ok($(w, 'dialog.plan-confirm[open]'), 'non-empty input requires discard confirmation');
+  assert.equal($(w, '#gh-refine-note').value, 'Clarify error states');
+  // Background refresh keeps the discard confirmation open.
+  advance(w, 30000); await settle(); await settle();
+  assert.ok($(w, 'dialog.plan-confirm[open]'), 'discard confirmation survives refresh');
+  // Cancel keeps draft intact.
+  $(w, '#plan-cancel').click();
+  assert.equal($(w, 'dialog.plan-confirm'), null);
+  assert.equal($(w, '#gh-refine-note').value, 'Clarify error states');
+  // Confirm discards draft while keeping Planner selection and cached GitHub issues.
+  $(w, '#plan-discard').click();
+  $(w, '#plan-discard-confirm').click();
+  assert.equal($(w, '#plan-brief').value, '');
+  assert.equal($(w, '#plan-discard').disabled, true);
+  assert.equal($(w, '#plan-planner-cli').value, 'codex', 'Planner CLI preserved on discard');
+  assert.equal($(w, '#plan-planner-model').value, 'gpt-6.2-sol', 'Planner model preserved on discard');
+  assert.equal($(w, '#plan-planner-effort').value, 'low', 'Planner effort preserved on discard');
+  $(w, '#plan-src-issue').click();
+  assert.equal(issueFetches, 1, 'cached GitHub issues reused without re-fetching after discard');
+  assert.ok($(w, '[data-gh="3341"]'), 'cached GitHub issues remain visible');
+  // Attaching a screenshot with an empty brief also enables Discard draft and requires confirmation.
+  $(w, '#plan-src-prompt').click();
+  const file = new w.File(['shot'], 'shot.png', { type: 'image/png' });
+  const paste = new w.Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, 'clipboardData', { value: { files: [file] } });
+  w.document.dispatchEvent(paste);
+  await settle(); await settle();
+  assert.equal($(w, '#plan-discard').disabled, false, 'attached screenshot enables Discard draft');
+  $(w, '#plan-discard').click();
+  assert.ok($(w, 'dialog.plan-confirm[open]'), 'attached screenshot requires discard confirmation');
+  $(w, '#plan-discard-confirm').click();
+  assert.equal($(w, '.plan-thumb'), null);
+  assert.equal($(w, '#plan-discard').disabled, true);
+});
+
+// Bug it catches (#3601 D4): Start Planning stayed enabled on blank New Idea briefs, and Saved Plan cards used
+// Edit/Clone while the open-plan header used Rename/Duplicate and lacked Archive/Unarchive.
+test('Start Planning disables on blank New Idea brief and Saved Plan cards match open-plan header actions', async () => {
+  const plans = { sample: [{ ...PLAN, title: 'Board filters' }] };
+  const w = v2({ query: '?tab=plan' }), fetch = w.fetch, posts = [];
+  w.plansReply = () => reply(plans.sample)();
+  w.fetch = (url, opt) => {
+    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    const body = JSON.parse(opt.body);
+    posts.push([url, body]);
+    if (url.endsWith('/archive')) plans.sample = [{ ...plans.sample[0], planRev: body.rev + 1, archivedAt: PLAN.updated }];
+    if (url.endsWith('/unarchive')) plans.sample = [{ ...plans.sample[0], planRev: body.rev + 1, archivedAt: null }];
+    return Promise.resolve({ ok: true, status: 200, text: async () => '' });
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  assert.equal($(w, '#plan-brief').getAttribute('aria-label'), 'Plan brief');
+  assert.match($(w, '#plan-brief').placeholder, /plan brief/i);
+  assert.equal($(w, '#plan-start').disabled, true, 'Start Planning disabled while New Idea brief is blank');
+  assert.match($(w, '#plan-start').title, /plan brief/i);
+  type(w, '#plan-brief', '   \n ');
+  assert.equal($(w, '#plan-start').disabled, true, 'whitespace-only brief keeps Start Planning disabled');
+  type(w, '#plan-brief', 'Unify empty states');
+  assert.equal($(w, '#plan-start').disabled, false, 'typing a brief enables Start Planning');
+  const cardActs = [...$(w, '.saved-card .card-icon-acts').querySelectorAll('button')].map((b) => b.textContent);
+  assert.deepEqual(cardActs, ['Rename', 'Duplicate', 'Archive', 'Delete']);
+  $(w, `#plan-resume-${PLAN.id}`).click();
+  const headerActs = [...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent);
+  assert.deepEqual(headerActs, ['Rename', 'Duplicate', 'Archive', 'Delete']);
+  // Archive and Unarchive work directly from the open-plan header.
+  $(w, `#plan-archive-${PLAN.id}`).click();
+  await settle(); await settle();
+  assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/archive`, { repo: 'sample', rev: 1 }]]);
+  assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
+    ['Rename', 'Duplicate', 'Unarchive', 'Delete']);
+  $(w, `#plan-unarchive-${PLAN.id}`).click();
+  await settle(); await settle();
+  assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/unarchive`, { repo: 'sample', rev: 2 }]]);
+  assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
+    ['Rename', 'Duplicate', 'Archive', 'Delete']);
 });
