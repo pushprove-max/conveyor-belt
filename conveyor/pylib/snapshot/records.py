@@ -24,7 +24,7 @@ import time
 from .. import locks, state, tables
 from ..control import core
 from . import testhist
-from .cards import landstate, readat
+from .cards import readat
 from .facts import readjson, readtext
 from .jqv import fromdate_or, todate, unique
 from .jqv import loads as jload
@@ -479,8 +479,14 @@ def landedtsv(f):
 
 
 def filingissues(cards):
-    """The issues whose newest card still files its follow-ups (filingissues(), landstate()): its filing state is "now"."""
-    return [o["n"] for o in landstate(loads(cards)) if o.get("filing") == "now"]
+    """The issues whose card still files its follow-ups (filingissues()): their last landed, filed or blocked line is a
+    landed line with filing."""
+    last = {}
+    for o in loads(cards):
+        i = o.get("issue")
+        if isinstance(i, int) and not isinstance(i, bool) and o.get("step") in ("landed", "filed", "blocked"):
+            last[i] = o.get("step") == "landed" and o.get("filing") is True
+    return [i for i, f in last.items() if f]
 
 
 def adoptnow(f, c, issues, err, fresh=False, orderfresh=False):

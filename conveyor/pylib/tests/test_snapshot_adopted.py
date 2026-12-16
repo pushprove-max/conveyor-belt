@@ -69,9 +69,10 @@ class AdoptedHeld(unittest.TestCase):
                 json.dump({"cards": [{"id": "c20261201T000001-t-0", "card": None, "parent": 20}]}, fh)
             self.assertEqual(records.adoptnow(F(), dict(c), [issue(21)], io.StringIO())["order"], [20], "while it waits")
 
-    def test_pin_filing_newest_card(self):
-        # Bug caught: filingissues() combined lines across all cards of one issue instead of delegating to landstate(),
-        # so an older card's late blocked line dropped #20's pin and a newer picked card of #22 kept #22's pin.
+    def test_pin_filing_per_issue(self):
+        # Bug caught: filingissues() delegated to landstate() on each issue's newest card instead of keeping the last
+        # landed, filed or blocked line per issue, so adoptnow() kept #20 (last such line is c1-20 blocked) and dropped
+        # #22 (last such line is c1-22 landed with filing).
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
 
@@ -94,7 +95,7 @@ class AdoptedHeld(unittest.TestCase):
         ]]
         c = dict(record([], []), order=[20, 22])
         with mock.patch.object(records, "ask", lambda st, qs: (lines,)):
-            self.assertEqual(records.adoptnow(F(), dict(c), [issue(21)], io.StringIO())["order"], [20])
+            self.assertEqual(records.adoptnow(F(), dict(c), [issue(21)], io.StringIO())["order"], [22])
 
     def test_empty_list_drops_none(self):
         # Bug caught: with no open issue read, every number would count as closed and leave held.

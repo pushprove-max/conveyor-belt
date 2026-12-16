@@ -3012,18 +3012,17 @@ landedissues() {
   { recs > "$d/rec" && linesum "$d/rec" "$STATE.landed" "$d/l" "$LANDEDLINE" && cat "$d/l" && landedtsv; } || rc=1
   rm -rf "$d"; return "$rc"
 }
-# What filingissues reads of each line of the card records (landstate(), lib/prompts.sh): the card, issue, step and
-# filing mark of each line with a numeric issue, so landstate() tracks each issue's newest card without parsing the
-# whole history on every read.
-FILINGLINE='fromjson? | objects | select((.issue | type) == "number") | {card, issue, step} + (if .step == "landed" and .filing == true then {filing: true} else {} end)'
-# The issues whose newest card still files its follow-ups, a JSON list: landstate() (DEPS, lib/prompts.sh) gives its
-# filing state as "now" (a landed line with filing, and no filed or blocked line of that card after it). Read from a
-# running summary beside the records ($STATE.filing), as landedissues reads.
+# What filingissues reads of each line of the card records: the issue of a landed, filed or blocked line, and whether
+# it is a landed line with filing (cardland(), lib/cardland.sh: its follow-ups are filed after it).
+FILINGLINE='fromjson? | objects | select((.issue | type) == "number" and (.step | IN("landed", "filed", "blocked"))) | [.issue, (.step == "landed" and .filing == true)]'
+# The issues whose card still files its follow-ups, a JSON list: their last landed, filed or blocked line is a landed
+# line with filing. A filed line ends it, and a blocked one too (its filing failed, and what it filed was withdrawn:
+# landfail(), lib/cardland.sh). Read from a running summary beside the records ($STATE.filing), as landedissues reads.
 filingissues() {
-  local d rc=0 q=$DEPS'[landstate(.) | to_entries[] | select(.value.filing == "now") | .key | tonumber]'
-  if [ -n "${DRYPICK:-}" ]; then jq -cR "$FILINGLINE" "$READ" | jq -cs "$q"; return; fi
+  local d rc=0 last='reduce .[] as [$i, $f] ({}; .[$i | tostring] = $f) | [to_entries[] | select(.value) | .key | tonumber]'
+  if [ -n "${DRYPICK:-}" ]; then jq -cR "$FILINGLINE" "$READ" | jq -cs "$last"; return; fi
   d=$(mktemp -d) || return 1
-  { recs > "$d/rec" && linesum "$d/rec" "$STATE.filing" "$d/l" "$FILINGLINE" && jq -cs "$q" "$d/l"; } || rc=1
+  { recs > "$d/rec" && linesum "$d/rec" "$STATE.filing" "$d/l" "$FILINGLINE" && jq -cs "$last" "$d/l"; } || rc=1
   rm -rf "$d"; return "$rc"
 }
 # The issue of each line of the landed list, one a line.

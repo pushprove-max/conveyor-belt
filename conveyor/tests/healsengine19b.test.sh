@@ -78,9 +78,9 @@ t_h19bpickrestore() {
     || fail "pickedput of #5 with the records not writable did not put #5 back in now with its nowAt 1 (want [[5,6],{\"6\":2,\"5\":1}]): $(cat "$ST/control.json" "$T/$CASE/run.out")"
 }
 
-# Bug it catches: filingissues() combined lines across all cards of an issue instead of using landstate() on the newest
-# card, so a late blocked line of an older card cleared a newer filing card's pin, and a newer picked card kept an older
-# card's filing pin.
+# Bug it catches: filingissues() read only each issue's newest card through landstate() instead of the issue's last
+# landed, filed or blocked line, so adopt kept #20 (whose last such line is c1-20's blocked) and dropped #22 (whose
+# last such line is c1-22's landed with filing).
 t_h19bpinfilingcards() {
   setup "$(jq -cs . <(issue 21 2026-01-01 P2))"
   printf '%s\n' \
@@ -93,8 +93,8 @@ t_h19bpinfilingcards() {
   jq -c '.order = [20, 22]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record"
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'i=$(cat "$STUB/issues.json"); lockedfor "the test adopt" adopt "$i" || exit 9; jq -c .order "$CONTROL"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[20]' ] \
-    || fail "adopt did not keep #20's pin (newest card c2-20 filing) and drop #22's (newest card c2-22 picked) (rc $RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[22]' ] \
+    || fail "adopt did not drop #20 (last landed/filed/blocked is c1-20 blocked) and keep #22 (last is c1-22 landed with filing) (rc $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: sourcing lib/fileeach.sh without lib/slots.sh (as commands/tests-reset.sh does) left closefds
