@@ -44,8 +44,8 @@ test('Board: a card moved by an answer that came while another project was shown
 // empty line in place of the failure kept for that panel.
 test('Board: a Pause failure that comes while the panel is loading shows when the panel is drawn again', async () => {
   const d = full();
-  const w = v2({ query: '?tab=overview&view=board&project=sample' }); next(w, d);
-  const loop = panel(w, 'board-loop');
+  const w = v2({ query: '?tab=overview&view=active&project=sample' }); next(w, d);
+  const loop = shown(w, 'board-loop');
   let answer;
   w.reply = new Promise((r) => { answer = r; });
   act(loop, 'pause').click(); await settle();
@@ -82,13 +82,14 @@ test('Board: each seat that Apply sends answers in the Board, also after a click
   act(bcard(w, 20), 'seats-apply').click();
   const done = { ok: true, status: 200, text: () => Promise.resolve('done') };
   w.reply = done;
-  const other = panel(w, 'board-loop').querySelector('.board-note');
+  const other = shown(w, 'board-loop').querySelector('.board-note');
   other.dispatchEvent(new w.Event('click', { bubbles: true }));
   answer(done);
   for (let i = 0; i < 8; i++) await settle();
   assert.equal(w.posts.filter((p) => p.url === 'control').length, 4, 'the pick and three seats were sent');
-  assert.match(note(w), /^Done\./);
   assert.equal(other.textContent, '');
+  shown(w, 'board');
+  assert.match(note(w), /^Done\./);
 });
 
 // Bug it catches: a control record answered on Rules before the Board had a part (the Rules tab's snapshot holds the
@@ -109,8 +110,8 @@ test('Health: a Push landed armed in Push and tests ends the arming Health\'s Pu
   const d = full(), landed = [{ card: 'c5-7', issue: 7 }], fullTest = { command: true, why: null, running: null, last: null };
   Object.assign(d.panels.board.data, { unpushed: landed, fullTest });
   Object.assign(d.panels.health.data.records[0], { unpushed: landed, fullTest });
-  const w = v2({ query: '?tab=overview&view=push' }); next(w, d);
-  const healthNow = () => panel(w, 'health').querySelector('button[data-act="push-now"]');
+  const w = v2({ query: '?tab=overview&view=health' }); next(w, d);
+  const healthNow = () => shown(w, 'health').querySelector('button[data-act="push-now"]');
   healthNow().click();
   assert.equal(healthNow().dataset.armed, '', 'Health armed by its first click');
   act(shown(w, 'board-push'), 'push-landed').click();

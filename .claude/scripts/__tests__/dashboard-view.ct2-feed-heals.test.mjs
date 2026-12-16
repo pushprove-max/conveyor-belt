@@ -68,7 +68,7 @@ test('a panel kept through a read error takes a new Time into its time tooltips'
 test('an empty panel keeps what it shows through a read error, under a note', () => {
   const d = full(), id = 'landed';
   d.panels.landed.data.cards = [];
-  const { w, es } = fed({}, d);
+  const { w, es } = fed({ query: '?tab=overview&view=landed' }, d);
   expand(w, id);
   assert.equal(panel(w, id).dataset.state, 'empty', 'Landed with no card is in state empty');
   const shown = panel(w, id).querySelector('.panel-body').textContent;
@@ -95,8 +95,11 @@ test('a snapshot equal to the last, or the page shown again, writes no aria-busy
 // Bug it catches: opening a collapsed panel that holds a read error cleared its fault before its new state was set,
 // so Health drew once without its restart row and once more to put it back.
 test('opening a collapsed panel with a read error draws Health no more times', () => {
-  const { w, es } = fed();
-  assert.equal(panel(w, 'landed').dataset.collapsed, 'true', 'Landed starts collapsed on Overview');
+  // Reduced motion: collapsing Landed hides its body at once before the first snapshot, keeping it collapsed on its view.
+  const w = v2({ query: '?tab=overview&view=landed', feed: true, reducedMotion: true }), es = w.sources[0];
+  panel(w, 'landed').querySelector('.tool.collapse').click();
+  es.readyState = 1; es.emit('open'); snap(w, full()); frames(w);
+  assert.equal(panel(w, 'landed').dataset.collapsed, 'true', 'Landed is collapsed on its view');
   es.emit('panel', panelEvent('landed', failedPart));
   frames(w);
   const h0 = renders(w, 'health');
@@ -104,6 +107,7 @@ test('opening a collapsed panel with a read error draws Health no more times', (
   frames(w);
   assert.equal(panel(w, 'landed').dataset.state, 'error');
   assert.equal(renders(w, 'health'), h0, 'Landed opened with the same error: Health is not drawn again');
+  assert.equal(coreOf(w).panels.get('health').dirty, false, 'Landed opened with the same error: Health is not marked dirty');
 });
 
 // Bug it catches: the draw key held the count of snapshots, so the feed reconnected to the same server (same run, same

@@ -11,7 +11,7 @@ const test = cases(import.meta.url);
 // Bug it catches: the form's list of the other open issues carries their titles, so a renamed issue changed the form
 // and renew put the whole form in anew: a new field, with the caret moved to the end of the text being typed.
 test('an open Depends on… keeps its field, text and caret when another open issue is renamed', () => {
-  const w = v2({}), data = full(), iss = (issue, title) => ({ issue, title, url: `${P}/${issue}`, dependsOn: [] });
+  const w = v2({ query: '?tab=overview&view=board' }), data = full(), iss = (issue, title) => ({ issue, title, url: `${P}/${issue}`, dependsOn: [] });
   data.panels.board.data.open = { count: 3, split: { queued: 3, you: 0, labelOrRule: 0, landed: 0, belt: 0 }, held: [],
     issues: [iss(20, 'Next up'), iss(21, 'Later'), iss(22, 'Last')] };
   expand(w, 'board');
@@ -141,7 +141,7 @@ test('glide() batches all card geometry reads before any style writes across one
 // Bug it catches: batching glide() or precomputing card places breaks card DOM order, keyboard focus, Select mode
 // checkboxes/bar, open Held folds, or scroll position across live queue reorders.
 test('live queue reorders keep card movement, focus, selection, open folds and scroll position', () => {
-  const w = v2({ rects: true }), data = full();
+  const w = v2({ query: '?tab=overview&view=board', rects: true }), data = full();
   expand(w, 'board');
   deliver(w, data);
   const p = panel(w, 'board'), body = p.querySelector('.panel-body');

@@ -841,8 +841,8 @@
       if (part) mergeFree(S.merged, repo, part.landingPr, readOf(part, S.ctx));
     }
   };
-  // A part that differs from the one drawn only in readAt (key: its text with no readAt) while nothing waits on that time (render).
-  const idleOn = (drawn, view, key) => drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged.size || S.depSaid.size);
+  // A part that differs from the one already held only in readAt (key: its text with no readAt) while nothing waits on that time (takePart).
+  const idleOn = (view, key) => Boolean(S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged.size || S.depSaid.size));
   // A snapshot begun before the floor (the last answer's time) with no answer out (render).
   const turnedAway = (read) => S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor;
   // Updates S.d from part d without drawing DOM (shared by render() and folded() so cardFoot stays current while
@@ -851,7 +851,7 @@
     const view = ctx.project(d), read = readOf(view, ctx), key = `${bareOf(d, typeof ctx.rev === 'function' ? ctx.rev() : null)}\n${agedMark(view, read, ctx, d)}`;
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) return { same: true, idle: drawn && S.idle === d };
     S.raw = [d, read, view.repo]; S.ctx = ctx; S.read = read;
-    if (idleOn(drawn, view, key)) { S.idle = d; return { same: true, idle: true }; }
+    if (idleOn(view, key)) { S.idle = d; return { same: true, idle: drawn }; }
     S.idle = null; S.bare = key; S.shown.clear();
     if (S.d && view.repo !== S.d.repo) switchTo(view.repo);
     else if (!S.d) firstKept(view.repo);
