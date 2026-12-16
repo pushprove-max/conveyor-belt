@@ -53,7 +53,7 @@ t_nogo() {
   # Bugs: the dashboard's row has no issue title, or no token split to price a step with: the build, the test run
   # before the review (pretest(), lib/cardland.sh), the review and, last, the Test step, in that order.
   [ "$(st 'select(.step == "picked") | .title')" = "title 7" ] || fail "the picked line lacks the issue title"
-  [ "$(st 'select(.usage) | .usage | map(tostring) | join(" ")' | sed -n '1,3p;$p' | tr '\n' ,)" = "10 20 0 999 5,0 0 0 0 0,40 60 7,0 0 0 0 0," ] \
+  [ "$(st 'select(.usage) | .usage | map(tostring) | join(" ")' | sed -n '1,3p;$p' | tr '\n' ,)" = "10 20 0 999 5,0 0 0 0 0,40 0 60 7,0 0 0 0 0," ] \
     || fail "token split: $(st 'select(.usage) | [.step, .usage] | tojson')"
   [ "$(wc -c < "$STUB/brief")" -gt 300000 ] && grep -q 'END$' "$STUB/brief" || fail "issue body cut from the brief"
   grep -q '"r-1"' "$STUB/brief" && ! grep -q '"r-2"' "$STUB/brief" || fail "brief rulings are not the billing ones"
