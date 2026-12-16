@@ -116,6 +116,72 @@ t_landturncc() {
   [ "$(turnruns)" = "lint fitted,check fitted,cc fitted," ] && [ "$(landfits c7)" = "fit ok clean," ] || fail "B's checks in the turn, or its records: $(turnruns) $(landfits c7)"
 }
 
+# Bug it catches: a product check (.checks) failing on the fitted tree in landturn() let B land, left the landing turn
+# held, or ran project checks after the failure; and on a tmain retry (cardtest() -> cardlanding()), a product-check
+# failure blocked the card instead of converting into a failed test result.
+t_landturncheck() {
+  local tail
+  # shellcheck disable=SC2016 # expanded by the check and in fx_in's shell
+  turnland 'exit 0' '[ ! -e b.txt ] || { echo "product check failed on main"; exit 1; }' '.' '' \
+    'echo "turnran $(tr "\n" , < "$STUB/ran")"
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; settle() { return 0; }
+    testrulespass() { :; }; mutsession() { printf "%s" "$7"; }; checked() { return 0; }
+    session() { echo "{}"; }; block() { echo "blocked: $4"; go=end; }
+    issue="{\"number\":7,\"title\":\"title 7\",\"body\":\"\",\"labels\":[]}" sprompt="Build the issue."
+    tmain=1 tfix="" fixed=0 voids=0 repaired="" docpass="" mk="" tbefore="" from="" lintfixed=""
+    go=end; cardlanding; echo "retry $go ready=$([ -e "$FXWT.ready" ] && echo yes || echo no)"'
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = "c7 again: a check failed on its change fitted onto main in its landing turn; nothing was landed" ] \
+    && ! grep -qx 'turn held' "$T/$CASE/run.out" || fail "B was not refused and its turn released on a failed product check: $(cat "$T/$CASE/run.out")"
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = six ] && [ "$(git -C "$R" show main:b.txt)" = eight ] \
+    || fail "main was not preserved after the product check failed in the landing turn: $(git -C "$R" log --oneline)"
+  [ "$(landfits c7)" = "fit ok clean," ] || fail "B's records do not hold its fit alone with no land refused line: $(landfits c7)"
+  grep -qx 'turnran lint fitted,check fitted,' "$T/$CASE/run.out" \
+    || fail "turnchecks() did not stop at the failed product check before project checks: $(cat "$T/$CASE/run.out")"
+  [ "$(turnruns)" = "lint fitted,check fitted,check fitted," ] || fail "B's checks in the turn and tmain retry: $(turnruns)"
+  grep -qx 'retry next ready=no' "$T/$CASE/run.out" && ! grep -q '^blocked:' "$T/$CASE/run.out" \
+    || fail "tmain retry did not convert the product-check failure into a failed test result: $(cat "$T/$CASE/run.out")"
+  tail=$(st 'select(.card == "c7" and .step == "test") | .tail')
+  [ "$(st 'select(.card == "c7" and .step == "test") | "\(.result) \(.reason)"' | paste -sd,)" = "fail exit 1" ] \
+    && [[ $tail == *"a product check failed on the change of c7 on main as it is now:"* ]] \
+    && [[ $tail == *"product check failed on main"* ]] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "blocked")')" ] \
+    || fail "tmain retry did not record a failed test line with the product-check output: $(st 'select(.card == "c7")')"
+}
+
+# Bug it catches: when cardtest() returned trc=1 on a tmain=1 product-check failure before setting own, cardlanding()
+# entered cardfailed() with own unset under set -u (nounset), crashing with an unbound-variable error instead of setting
+# own='' and routing into fix handling.
+t_landturntmain() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_wt 'echo seven >> a.txt' a.txt $'one\ntwo'
+  printf '%s\n' 'echo "product check failed on tmain"; exit 1' > "$STUB/check" || fail "the stub check"
+  tune --arg k "$STUB/check" '.checks = [$k]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    set -u; unset own
+    c=c7 n=7 wt=$FXWT br="" issue="{\"number\":7,\"title\":\"title 7\",\"body\":\"\",\"labels\":[]}" sprompt="Build the issue."
+    tmain=1 tfix="" fixed=0 voids=0 repaired="" docpass="" mk="" tbefore="" from="" lintfixed="" parsecheck=""
+    echo "{\"pid\":$BASHPID,\"paths\":[\"a.txt\"],\"held\":true}" > "$FXWT.claim" && echo "{\"issue\":7,\"msg\":\"title 7 (#7)\",\"extra\":{}}" > "$FXWT.ready" || exit 3
+    settle() { return 0; }; redbrief() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }
+    carriedrec() { echo "carriedrec called" >&2; exit 7; }
+    testrulespass() { :; }; mutsession() { printf "%s" "$7"; }; checked() { return 0; }
+    session() { printf "%s %s\n" "$3" "$4" > "$STUB/fixcall"; printf "%s\n" "$2" > "$STUB/fixprompt"; echo "{}"; }
+    block() { echo "blocked: $4"; go=end; }
+    go=end; cardlanding; echo "after go=$go tmain=$tmain tfix=$tfix fixed=$fixed"'
+  [ "$RC" = 0 ] && ! grep -qi 'unbound variable' "$T/$CASE/run.out" \
+    || fail "tmain=1 retry crashed under set -u (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -qx 'after go=next tmain= tfix=1 fixed=1' "$T/$CASE/run.out" && ! grep -q '^blocked:' "$T/$CASE/run.out" \
+    || fail "tmain=1 retry did not route into fix handling: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/fixcall" 2>&1)" = "fix testFix" ] \
+    && grep -q 'a product check failed on the change of c7 on main as it is now:' "$STUB/fixprompt" \
+    && grep -q 'product check failed on tmain' "$STUB/fixprompt" \
+    || fail "fix session did not get the testFix seat and product-check failure output: $(cat "$STUB/fixcall" 2>&1)"
+  jq -e '.away == true and .fixing == true' "$FXWT.claim" > /dev/null 2>&1 \
+    && [ "$(st 'select(.card == "c7" and .step == "start" and .of == "fix") | .of' | paste -sd,)" = fix ] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "blocked")')" ] \
+    || fail "card did not give way and start its fix step: $(cat "$FXWT.claim" 2>&1); $(st 'select(.card == "c7")')"
+}
+
 # D3. Bug it catches: a change whose fit onto main gives another patch-id landed in the turn with no test run. A has
 # added B's line 7 to a.txt already, so B's change on main is only its c.txt. land() refuses it as a conflict (its
 # three-way merge does not leave the card's own change): no turn and no check in a turn. Its fit (landconflict(), as
