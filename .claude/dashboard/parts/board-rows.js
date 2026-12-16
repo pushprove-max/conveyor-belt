@@ -105,30 +105,54 @@
     });
   }
   const MOTION_MS = 260;
-  // Each card's box and its place: its column and its index among that column's cards. A card glides only when its
-  // place changed; one pushed down by the row that filters or the counts growing above it does not.
-  const placeOf = (c) => { const col = c.closest('.board-col'); return col ? `${col.dataset.col}:${Array.from(col.querySelectorAll('.bcard')).indexOf(c)}` : ''; };
-  // The box and place of each card under el before a draw, by issue (none with no motion).
+  // Each card under el with its place (its column and its index among that column's cards), worked out in one pass
+  // without per-card sibling scans. A card glides only when its place changed; one pushed down by the row that filters
+  // or the counts growing above it does not.
+  function places(el) {
+    const seen = new Map();
+    return Array.from(el.querySelectorAll('.bcard'), (c) => {
+      const col = c.closest('.board-col');
+      if (!col) return [c, ''];
+      const i = seen.get(col) || 0;
+      seen.set(col, i + 1);
+      return [c, `${col.dataset.col}:${i}`];
+    });
+  }
+  // The box and place of each card under el before a draw, by its key (none with no motion).
   function boxes(el, motion) {
     const before = new Map();
-    if (motion) el.querySelectorAll('.bcard').forEach((c) => before.set(c.dataset.issue, { box: c.getBoundingClientRect(), place: placeOf(c) }));
+    if (motion) places(el).forEach(([c, place]) => before.set(keyOf(c), { box: c.getBoundingClientRect(), place }));
     return before;
   }
   // After the draw, a card whose place changed glides from its old box; a card that came is marked new (enter).
+  // Every position read runs before any style or class write, then one layout barrier commits every start transform
+  // before the transitions are set.
+  let glideRun = 0;
+  const glideTag = new WeakMap();
   function glide(el, before, enter) {
-    el.querySelectorAll('.bcard').forEach((c) => {
-      const was = before.get(c.dataset.issue);
-      if (!was) { if (enter) c.classList.add('enter'); return; }
-      if (was.place === placeOf(c)) return;
+    if (!before.size && !enter) return;
+    const entered = [], moved = [];
+    places(el).forEach(([c, place]) => {
+      const was = before.get(keyOf(c));
+      if (!was) { if (enter) entered.push(c); return; }
+      if (was.place === place) return;
       const a = was.box, b = c.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
-      if (!dx && !dy) return;
+      if (dx || dy) moved.push({ c, dx, dy });
+    });
+    entered.forEach((c) => c.classList.add('enter'));
+    if (!moved.length) return;
+    const run = ++glideRun;
+    moved.forEach(({ c, dx, dy }) => {
+      glideTag.set(c, run);
       c.style.transition = 'none';
       c.style.transform = `translate(${dx}px, ${dy}px)`;
-      void c.offsetWidth;  // the start position is laid out before the glide is set
+    });
+    void el.offsetWidth;  // one layout commits every start position before the glide is set
+    moved.forEach(({ c }) => {
       c.style.transition = `transform ${MOTION_MS}ms cubic-bezier(.2,.7,.2,1)`;
       c.style.transform = '';
-      window.setTimeout(() => { c.style.transition = ''; }, MOTION_MS + 20);
     });
+    window.setTimeout(() => { moved.forEach(({ c }) => { if (glideTag.get(c) === run) c.style.transition = ''; }); }, MOTION_MS + 20);
   }
   // The Undo of a change to the pins was that pinned or moved the pins moved (panels/board.js withPins and place),
   // worked out when it is clicked from the newest pins (DASH_APP.control.back), so a pin All open issues set since
