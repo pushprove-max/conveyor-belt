@@ -376,4 +376,16 @@ parts '{"limit": null}' "$BATCH_SNAP"
 q '.panels.tests.data.healsBatched' '{"h111111111111":"c-batch-1","d222222222222":42,"h333333333333":"c-batch-2"}' \
   "tests panel must expose healsBatched from selfheals.batched, docs.batched and fixed-batch dropped entries"
 
+# Bug it catches: panels() omitted the control-defaults.json suiteMachine fallback or failed to drop empty and
+# non-string values from snapshot suiteDefaults, so older or malformed snapshots lost defaults or leaked bad entries.
+SD0=$(jq -ce '.defaults.suiteMachine | objects | select(length > 0)' "$SOURCE/conveyor/lib/control-defaults.json") \
+  || fail "control-defaults.json missing defaults.suiteMachine"
+parts '{"limit": null}' \
+  "$(snap)" \
+  "$(snap '{"suiteDefaults": {"size": "8x16", "idleStop": "", "dir": 123, "extra": null, "flag": true}}')" \
+  "$(snap '{"suiteDefaults": ["bad"]}')"
+q '[.panels.rules.data.suiteDefaults, .panels.rules.data.others.p1.suiteDefaults, .panels.rules.data.others.p2.suiteDefaults]' \
+  "$(jq -cn --argjson d "$SD0" '[$d, ($d + {size: "8x16"}), $d]')" \
+  "suiteDefaults must fall back to control-defaults.json suiteMachine and drop empty or non-string snapshot values"
+
 echo "dashboard-panels: ok"
