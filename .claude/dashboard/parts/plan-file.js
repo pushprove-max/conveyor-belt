@@ -209,23 +209,6 @@
       if (!seen.has(s)) { seen.add(s); labels.push(s); }
     }
   }
-  // Non-blank trimmed lines outside top-level fenced code blocks: delegates to window.PLAN_MD.unfencedLines when
-  // parts/plan-md.js is loaded (all Board pages), and keeps a standalone fallback when plan-file.js is loaded on its own.
-  function unfencedLines(body) {
-    if (window.PLAN_MD?.unfencedLines) return window.PLAN_MD.unfencedLines(body);
-    const lines = body.replace(/\r\n?/g, '\n').split('\n'), out = [];
-    for (let i = 0; i < lines.length; i++) {
-      const m = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[i]);
-      if (m) {
-        const close = new RegExp(`^ {0,3}${m[1][0] === '`' ? '`' : '~'}{${m[1].length},}[ \\t]*$`);
-        while (++i < lines.length && !close.test(lines[i]));
-        continue;
-      }
-      const line = lines[i].trim();
-      if (line) out.push(line);
-    }
-    return out;
-  }
   // Extract a task's summary sentence and label pills from an issue body, skipping fenced blocks, headings and
   // metadata headers (`Labels:`, `Depends on:`, `Plan:`, etc.). Prefers `Benefit:`, then the first prose line under
   // `## Cause` or `## What to build`, then the first remaining prose line, then `Guards:`.
@@ -233,7 +216,7 @@
     if (typeof body !== 'string' || !body.trim()) return { summary: '', labels: [] };
     const labels = [], seen = new Set();
     let benefit = '', guards = '', section = '', first = '', inTarget = false;
-    for (const line of unfencedLines(body)) {
+    for (const line of window.PLAN_MD.unfencedLines(body)) {
       if (/^#{1,6}(?:[ \t]|$)/.test(line)) { inTarget = TASK_HEAD.test(line); continue; }
       const lm = /^Labels:[ \t]*(.*)$/i.exec(line);
       if (lm) { addLabels(lm[1], seen, labels); continue; }

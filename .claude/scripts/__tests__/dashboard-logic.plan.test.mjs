@@ -243,9 +243,10 @@ test('Next Decision includes saved questions and stops at the Plan instead of wr
   assert.equal(D.nextOf(list, list[2]), undefined);
 });
 
-// Stage 5's rules (parts/plan-file.js, window.PLAN_FILE), loaded on their own: they reach no page until el() draws.
-// controlRows reads a mockup's labels with the browser's HTML parser, here jsdom's.
+// Stage 5's rules (parts/plan-file.js, window.PLAN_FILE) with parts/plan-md.js for unfencedLines (matching DASH_PARTS):
+// they reach no page until el() draws. controlRows reads a mockup's labels with the browser's HTML parser, here jsdom's.
 const pfCtx = { window: { CT_SHELL: CT, DOMParser: new JSDOM('').window.DOMParser } };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-md.js', import.meta.url), 'utf8'), pfCtx);
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
 const PF = pfCtx.window.PLAN_FILE;
 
@@ -563,6 +564,29 @@ test('plan file taskSummaryOf: extracts labels and skips metadata lines to pick 
     { summary: 'Real cause.', labels: [] }, 'ignores fenced metadata');
   assert.deepEqual(plain(PF.taskSummaryOf('')), { summary: '', labels: [] });
   assert.deepEqual(plain(PF.taskSummaryOf(null)), { summary: '', labels: [] });
+});
+
+// Bug it catches: plan-file.js kept a copied fence reader fallback when window.PLAN_MD was absent, so tests loading
+// plan-file.js without plan-md.js tested the copy instead of window.PLAN_MD.unfencedLines.
+test('plan file taskSummaryOf: delegates to PLAN_MD.unfencedLines with no fallback copy', () => {
+  const sample = '## Cause\n```md\nLabels: fake\nBenefit: fake\n```\nReal cause.';
+  const realMd = pfCtx.window.PLAN_MD;
+  assert.equal(typeof realMd?.unfencedLines, 'function', 'pfCtx loads parts/plan-md.js');
+  let calls = 0;
+  const orig = realMd.unfencedLines;
+  realMd.unfencedLines = (s) => { calls++; return orig(s); };
+  try {
+    assert.deepEqual(plain(PF.taskSummaryOf(sample)), { summary: 'Real cause.', labels: [] });
+    assert.equal(calls, 1, 'taskSummaryOf delegates to window.PLAN_MD.unfencedLines');
+  } finally {
+    realMd.unfencedLines = orig;
+  }
+  pfCtx.window.PLAN_MD = undefined;
+  try {
+    assert.throws(() => PF.taskSummaryOf(sample), { name: 'TypeError' }, 'no standalone fence fallback when PLAN_MD is missing');
+  } finally {
+    pfCtx.window.PLAN_MD = realMd;
+  }
 });
 
 // Bug it catches (#3602): el() rendered the Mockup controls disclosure even on plans with no mockup, no UI issues,
