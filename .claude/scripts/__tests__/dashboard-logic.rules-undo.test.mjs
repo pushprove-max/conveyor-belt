@@ -23,9 +23,11 @@ const stamps = (ns, at) => Object.fromEntries(ns.map((n) => [n, at]));
 const plain = (v) => JSON.parse(JSON.stringify(v));  // the vm's arrays as this realm's
 const T1 = '2026-01-02T03:04:05Z', T2 = '2026-01-02T03:04:09Z', T3 = '2026-01-02T03:04:12Z';
 // The produce part, its run() caught: the steps Order first sends and the Undo it keeps; RELEASE_MAX 50, as the page's.
+const MOVES_ROWCOPY = { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] };
 function produce(rec, sent) {
+  const { keptPhrase } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S: {} });
   return part('rules-produce', ['parts/app-followups.js', 'parts/rules-produce.js'])({ RELEASE_MAX: 50,
-    S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`, say: () => {},
+    S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`, keptPhrase, say: () => {},
     run: (steps, what, done, back) => Object.assign(sent, { steps, what, back }) });
 }
 // Order first of 51 held issues: the host's answers to its two releases, and the holds of the Undo it keeps.
@@ -116,4 +118,20 @@ test('keptWhat: Last change here of an Undo of Order first names only the issues
   assert.equal(keptWhat('held 2 issues again', back, ['7', '8']), 'held no issue again: #7, #8 were held or queued again after Order first');
   assert.equal(keptWhat('undid: pinned order #7', [['order-back', ['[]', '["7"]']], ['hold-back', [T1, '7']]], ['7']), 'undid: pinned order #7; #7 was held or queued again after Order first');
   assert.equal(keptWhat('held #7 again', [['hold-back', [T1, '7']]], []), 'held #7 again');
+});
+
+// Bug it catches: rules-moves.js hardcoded suite-machine defaults instead of reading suiteDefaults from the snapshot
+// (control-defaults.json).
+test('guessed suite-machine: reads size, idleStop and dir defaults from S.d.suiteDefaults', () => {
+  const S = { d: { suiteDefaults: { size: '8x16', idleStop: '30m', dir: '~/custom-suite' } } };
+  const c = { suiteMachine: { kind: 'local' } };
+  const { guessed } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S });
+  assert.deepEqual(plain(guessed(c, 'suite-machine', ['ssh', 'ci@box.example.com'])[0].suiteMachine),
+    { kind: 'ssh', target: 'ci@box.example.com', dir: '~/custom-suite' });
+  assert.deepEqual(plain(guessed(c, 'suite-machine', ['ssh', 'ci@box.example.com', '--dir', '/srv/s'])[0].suiteMachine),
+    { kind: 'ssh', target: 'ci@box.example.com', dir: '/srv/s' });
+  assert.deepEqual(plain(guessed(c, 'suite-machine', ['devbox'])[0].suiteMachine),
+    { kind: 'devbox', size: '8x16', idleStop: '30m' });
+  assert.deepEqual(plain(guessed(c, 'suite-machine', ['devbox', '--box', 'hand-made'])[0].suiteMachine),
+    { kind: 'devbox', size: '8x16', idleStop: '30m', box: 'hand-made' });
 });

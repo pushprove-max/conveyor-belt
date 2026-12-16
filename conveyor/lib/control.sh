@@ -83,6 +83,9 @@ CTL_K=()
 CTL0=$(jq -c . "$CODE/lib/control-defaults.json" 2>/dev/null) || CTL0=
 MODELDEFAULTS=$(jq -c '.defaults' <<<"$CTL0")
 CTL0=$(jq -c 'del(.defaults)' <<<"$CTL0")
+SUITESIZE='' SUITEIDLE='' SUITEDIR=''
+# Suite-machine defaults from control-defaults.json (defaults.suiteMachine), shared with the Board via the snapshot.
+{ IFS= read -r SUITESIZE; IFS= read -r SUITEIDLE; IFS= read -r SUITEDIR; } < <(jq -r '.suiteMachine | (.size // ""), (.idleStop // ""), (.dir // "")' <<<"$MODELDEFAULTS" 2>/dev/null) || :
 ctl() { local CTL_V; ctlread || return 1; printf '%s\n' "$CTL_V"; }
 ctlread() { # sets CTL_V to the control record, as ctl prints it
   local t a=''
@@ -1682,8 +1685,8 @@ pickcall() { # <issue json> <control record> [<seats' models>]
 # The tag of this project's devbox suite machine, which `control suite-machine devbox` leases it under and a preset's
 # apply writes (lib/preset.sh): a box leased for one project is never another's.
 suitetag() { printf 'conveyor-suite-%s\n' "${REPO//[^A-Za-z0-9._-]/-}"; }
-# How long a devbox suite machine idles before it stops itself, as `control suite-machine devbox` and `preset save` set it.
-SUITEIDLE=15m
+# How long a devbox suite machine idles before it stops itself (SUITEIDLE), its default size (SUITESIZE) and ssh folder
+# (SUITEDIR) are read above from control-defaults.json (defaults.suiteMachine).
 # suitekeep($o): the devbox suite machine given with the setupAt of the record's machine $o when it is the same box: the
 # same tag and box, and with no box named the same size (a named box has its own size; a new box, or a new size of a
 # tagged box, is a new box). `control suite-machine devbox` and a preset's apply (lib/preset.sh) keep it so.
@@ -1950,7 +1953,7 @@ control() { # [action [arguments]]
       elif [ "${1:-}" = devbox ]; then
         # --setup-at <time>: the Board's Undo puts back the setupAt of the box the record had before this machine was chosen, and
         # needs the --size beside it. --box <name>: a devbox the account already has, used as it is (no devbox is acquired).
-        x=4x8 es='' bx='' sz=''
+        x=$SUITESIZE es='' bx='' sz=''
         shift
         while [ $# -gt 0 ]; do
           [ $# -ge 2 ] || { bad; return; }
@@ -1969,7 +1972,7 @@ control() { # [action [arguments]]
         [[ $2 =~ ^[A-Za-z0-9._][A-Za-z0-9._@-]*$ ]] || { echo "conveyor: control suite-machine: \"$2\" is not an ssh target (user@host or a host); nothing changed" >&2; return 2; }
         [ $# = 2 ] || { [[ $4 =~ ^(~$|~/|/) ]] && [[ $4 != *$'\n'* ]]; } || { echo "conveyor: control suite-machine: \"$4\" is not ~, a folder under ~/ or a full path; nothing changed" >&2; return 2; }
         # jq reads a --dir among its arguments as its own option: the folder alone is given.
-        set -- ssh "$2" "${4:-}"; f='.suiteMachine = {kind: "ssh", target: $v[1], dir: (if $v[2] == "" then "~/conveyor-suite" else $v[2] end)}'
+        set -- ssh "$2" "${4:-$SUITEDIR}"; f='.suiteMachine = {kind: "ssh", target: $v[1], dir: $v[2]}'
       else bad; return; fi ;;
     # hold: each issue named held, and its released entry taken out, unless a split holds it as its umbrella
     # (CONVEYOR_HOLDBY=split: splitcheck(), lib/slices.sh, and revive(), lib/run.sh): the entry keeps the sum of the

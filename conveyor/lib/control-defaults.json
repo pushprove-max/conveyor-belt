@@ -8,7 +8,8 @@
       "fix.second": "claude-opus-5-5"
     },
     "research": {"model": "claude-fable-5-2", "effort": "medium"},
-    "foremanSubagent": "claude-sonnet-5-5"
+    "foremanSubagent": "claude-sonnet-5-5",
+    "suiteMachine": {"size": "4x8", "idleStop": "15m", "dir": "~/conveyor-suite"}
   },
   "mode": "run",
   "cap": 6,

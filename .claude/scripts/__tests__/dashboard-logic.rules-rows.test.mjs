@@ -41,3 +41,12 @@ test('setCount: the rules and sections shown, and the project', () => {
   assert.equal(api.setCount([1], null), '1 rule · 1 section');
   assert.equal(api.setCount([], 'o/r'), '0 rules · 0 sections · o/r');
 });
+
+// Bug it catches: each section heading's rule count lived in a DOM query inside index() instead of a data-only rule.
+test('setCounts: each section count and the card head count from shown flags', () => {
+  const one = api.setCounts([{ shown: true, rows: [true, false, true] }, { shown: false, rows: [false] }, { shown: true, rows: [true] }], 'o/r');
+  assert.deepEqual(structuredClone(one), { sections: ['2', '0', '1'], head: '3 rules · 2 sections · o/r' });
+  const none = api.setCounts([{ shown: false, rows: [false, false] }], null);
+  assert.deepEqual(structuredClone(none), { sections: ['0'], head: '0 rules · 0 sections' });
+  assert.deepEqual(structuredClone(api.setCounts([], 'o/r')), { sections: [], head: '0 rules · 0 sections · o/r' });
+});

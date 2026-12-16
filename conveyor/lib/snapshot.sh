@@ -217,6 +217,8 @@
 #   when the pack cannot be read.
 # presets: the Rules presets of the machine, as `conveyor.sh preset list` gives them (presetlist(), lib/preset.sh):
 #   {file, unread, presets, skipped, here}; null when they cannot be read.
+# suiteDefaults: the suite-machine defaults from control-defaults.json (defaults.suiteMachine: {size, idleStop, dir});
+#   null when they cannot be read.
 # packPrMerge: the pack's push.prMerge (button, release or idle), the rule Merge PR while the control record's prMerge
 #   is null; null when the pack cannot be read.
 # standing: the pack's auto.standing, the standing kinds of routine yes that are on (lib/standing.sh), for the Rules

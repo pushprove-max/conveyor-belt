@@ -127,6 +127,9 @@ class Assemble(unittest.TestCase):
         # The card commands come from the open card's lines through assemble's acts input: given {} it shows [].
         self.assertEqual((r["selfheals"]["entries"], r["belt"][0]["acts"], r["prices"]["overrides"], bool(r["prices"]["builtIn"])),
                          ([], ["shut"], {}, True))
+        # Suite-machine defaults flow from control-defaults.json through assemble -> snapmain for the Board.
+        with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
+            self.assertEqual(r["suiteDefaults"], json.load(f)["defaults"]["suiteMachine"])
 
     def test_guard_windows_do_not_split_jitter_or_charge_restart_gaps(self):
         os.environ.pop("CONVEYOR_STDB_MEM", None)

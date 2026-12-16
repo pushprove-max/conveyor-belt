@@ -637,21 +637,18 @@
     const h = S.ctx.h, box2 = h('div', 'tests-rule'), name = x.name;
     box2.dataset.rule = name;
     box2.append(h('p', 'board-label', `Rule: ${name}`));
-    // The measure saved, before a snapshot names it too, as its field shows it (setting()).
-    const measure = shown(`rule:measure:${name}`);
-    // The engine skips a rule of the measure budget (testrules.sh), which the pack file may still hold.
-    if (measure === 'budget') { box2.append(h('p', 'board-from', 'Ignored: no test file has a CPU budget, so this rule files no issue. Remove it, or set another measure, with conveyor.sh testrules on the build machine.')); return box2; }
+    // What the saved measure means (before a snapshot names it too, as its field shows it): parts/tests-runs.js.
+    const rule = window.DASH_TESTS_RULES.autoRuleFields(shown(`rule:measure:${name}`));
+    if (rule.ignored) { box2.append(h('p', 'board-from', rule.note)); return box2; }
     const fld =(k, words, help, o) => box2.append(row(`rule-${k}`, words, help, null, ...setting(`rule:${k}:${name}`, Object.assign({ act: `rule-${k}`, label: `${words} of rule ${name}`,
       send: (v) => rulesCmd(['set', name, k, v]), said: (v) => `rule ${name}: ${k} now ${v}` }, o))));
     fld('on', 'On', 'On: this rule files issues. Off: it files none.', { choices: ONOFF, check: () => null });
     fld('measure', 'Measure', 'What the rule measures in the test runs of each file.', { choices: MEASURES, check: () => null });
-    // A count rule (flaky, failed) matches at its limit and does not use runs in a row (testrulesmatches()).
-    const count = measure === 'flaky' || measure === 'failed';
-    fld('limit', 'Limit (times, or a count)', count ? 'A file matches when its count in those days is 1 or more and is this limit or more.' : 'A file matches when its measure is over this limit.', { type: 'number', check: checkBy(LIMIT, 'The limit is a number of 0 or more, as 1 or 1.5.') });
-    fld('runs', 'Runs in a row', count ? 'This rule does not use this setting.' : 'A file matches only when its last runs, this many, are all over the limit.', { type: 'number', check: checkBy(WHOLE1, 'Runs in a row is a whole number of 1 or more.') });
+    fld('limit', 'Limit (times, or a count)', rule.limitHelp, { type: 'number', check: checkBy(LIMIT, 'The limit is a number of 0 or more, as 1 or 1.5.') });
+    fld('runs', 'Runs in a row', rule.runsHelp, { type: 'number', check: checkBy(WHOLE1, 'Runs in a row is a whole number of 1 or more.') });
     fld('minRuns', 'Least runs on record', 'The rule does not look at a file with fewer runs on record.', { type: 'number', check: checkBy(WHOLE0, 'Least runs on record is a whole number of 0 or more.') });
-    if (count) fld('days', 'Days', 'The rule counts the test steps of this many past days.', { type: 'number', check: checkBy(WHOLE1, 'Days is a whole number of 1 or more.') });
-    if (measure === 'clock') fld('minClock', 'Least clock s of a run', 'A file matches only when each of those runs took at least this many clock seconds.', { type: 'number', check: checkBy(LIMIT, 'Least clock s is a number of 0 or more.') });
+    if (rule.count) fld('days', 'Days', 'The rule counts the test steps of this many past days.', { type: 'number', check: checkBy(WHOLE1, 'Days is a whole number of 1 or more.') });
+    if (rule.minClock) fld('minClock', 'Least clock s of a run', 'A file matches only when each of those runs took at least this many clock seconds.', { type: 'number', check: checkBy(LIMIT, 'Least clock s is a number of 0 or more.') });
     return box2;
   }
   // What auto-file did (autofile), from the rules' record r.

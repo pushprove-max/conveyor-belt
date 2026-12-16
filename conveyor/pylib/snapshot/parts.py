@@ -520,6 +520,15 @@ def reviewset(f):
     return {"max": mx, "min": mn, "minorStop": ms}
 
 
+def suitedefaults(f):
+    """The suite-machine defaults from control-defaults.json (defaults.suiteMachine); None when unread or invalid."""
+    raw = readjson(os.path.join(f.code, "lib", "control-defaults.json"))
+    d = raw.get("defaults", {}).get("suiteMachine") if isinstance(raw, dict) and isinstance(raw.get("defaults"), dict) else None
+    if not isinstance(d, dict) or not all(isinstance(d.get(k), str) and d.get(k) for k in ("size", "idleStop", "dir")):
+        return None
+    return {k: d[k] for k in ("size", "idleStop", "dir")}
+
+
 def keptpart(f, name, key, make):
     """snappart(): the part kept under key in STATE's snapparts folder, else make() written there; None when make
     gives none."""

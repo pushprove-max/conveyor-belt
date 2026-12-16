@@ -220,7 +220,7 @@
     S.ctx.focusInto(Array.from(root().querySelectorAll('.sh-sheet [data-focus]')).find((x) => x.dataset.focus === `keep:${key}`));
   }
   function sheetEntries(v) {
-    const { sh, docs } = v, side = h('div', 'sh-list sh-sheet-entries'), top = h('div', 'sh-sheet-top');
+    const { sh, docs } = v, what = docs ? 'the card' : 'the batch', side = h('div', 'sh-list sh-sheet-entries'), top = h('div', 'sh-sheet-top');
     const all = h('button', 'btn btn-quiet', 'Keep all'), more = h('button', 'btn btn-quiet', 'Add from other areas');
     all.type = 'button'; all.dataset.act = 'sheet-keep-all'; all.dataset.focus = 'keep-all';
     // The sheet is written in place, so each control that it keeps reads the sheet as it is now (sheetModel), not v.
@@ -232,7 +232,7 @@
     v.rs.forEach((r) => {
       const on = sh.keep.has(r.key), li = h('li', `sh-row sh-sheet-row${on ? '' : ' is-out'}`), box = h('input', 'sh-check'), main = h('div', 'sh-row-main');
       li.dataset.key = r.key;
-      box.type = 'checkbox'; box.checked = on; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in the batch: ${r.title}`);
+      box.type = 'checkbox'; box.checked = on; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in ${what}: ${r.title}`);
       box.addEventListener('change', () => { if (box.checked) sh.keep.add(r.key); else sh.keep.delete(r.key); remember(sh); drawSheet(); });
       const t = h('p', 'sh-open');
       t.append(h('code', 'sh-key', r.e.id), pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e));
@@ -256,7 +256,7 @@
         const li = h('li', 'sh-row sh-doc'), main = h('div', 'sh-row-main'), b = h('button', 'btn btn-quiet', 'Add');
         li.dataset.key = r.key;
         main.append(said(h('span', 'sh-row-title'), r.title, r.e), h('p', 'sh-row-meta', r.e.area || 'No area'));
-        b.type = 'button'; b.dataset.act = 'sheet-add'; b.setAttribute('aria-label', `Add to the batch: ${r.title}`);
+        b.type = 'button'; b.dataset.act = 'sheet-add'; b.setAttribute('aria-label', `Add to ${what}: ${r.title}`);
         b.addEventListener('click', () => addEntry(sh, r.key));
         li.append(main, b);
         add.append(li);
@@ -400,7 +400,7 @@
   }
   // The list read again (x, from a snapshot begun after the filing got no answer), for the kept entries of v: one a
   // batch card holds now, or that a batch card that ended took to the dropped record, was filed (in that card: now.held,
-  // listNow()); one still on the list was not. All filed: as a
+  // listNow()); one still on the list is not marked filed (its GitHub issue can still exist, below). All filed: as a
   // filing that answered. Some: the sheet keeps the others. None left: not known whether a GitHub issue was made. No such list: not known.
   // An entry still on the list can be one whose GitHub issue the build machine made before it stopped, not yet marked
   // (healsbatchone(), conveyor/lib/heals.sh): the note says to look for that issue (lookFirst) both when none left

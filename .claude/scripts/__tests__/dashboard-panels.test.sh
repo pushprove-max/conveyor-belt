@@ -266,4 +266,21 @@ q '[.panels.needs.data.cards.blocked[] | [.card, .fromRecords, (.part // null)]]
   '[["c-rn",true,{"n":2,"of":2}],["c-belt",true,{"n":1,"of":2}],["c-grown",true,{"n":3,"of":3,"grown":true}],["c-q",true,{"n":2,"of":2}]]' \
   "fromRecords blocked split parts must carry part from recordsNow or kept belt/queue"
 
+# Bug it catches: Landed today and Board landed rows lacked sliced (from def sliced) and Rules lacked suiteDefaults.
+SLICED_SNAP=$(snap '{
+  "suiteDefaults": {"size": "4x8", "idleStop": "15m", "dir": "~/conveyor-suite"},
+  "landed": [
+    {"card": "c20261209T114000-p0-10", "issue": 10, "title": "filed", "step": "closed", "time": "2026-12-09T11:45:00Z", "split": {"result": "split", "filed": [11]}},
+    {"card": "c20261209T113000-p0-12", "issue": 12, "title": "cards", "step": "closed", "time": "2026-12-09T11:35:00Z", "split": {"result": "split", "cards": ["c-1"]}},
+    {"card": "c20261209T112000-p0-13", "issue": 13, "title": "none", "step": "closed", "time": "2026-12-09T11:25:00Z", "split": {"result": "split", "filed": []}}
+  ]
+}')
+parts '{"limit": null}' "$SLICED_SNAP"
+SLICED_FULL=$(panels) || fail "panels failed for sliced/suiteDefaults check"
+SLICED_HIST=$(panels history) || fail "panels history failed for sliced check"
+[ "$(jq -c '[(.panels.landed.data.cards | map(.sliced)), (.panels.board.data.landed | map(.sliced)), .panels.rules.data.suiteDefaults]' <<<"$SLICED_FULL")" = '[[true,true,false],[true,true,false],{"size":"4x8","idleStop":"15m","dir":"~/conveyor-suite"}]' ] \
+  || fail "panels missing sliced or suiteDefaults: $(jq -c '{landed: (.panels.landed.data.cards | map(.sliced)), board: (.panels.board.data.landed | map(.sliced)), sd: .panels.rules.data.suiteDefaults}' <<<"$SLICED_FULL")"
+[ "$(jq -c '.panels.landed.data.cards | map(.sliced)' <<<"$SLICED_HIST")" = '[true,true,false]' ] \
+  || fail "panels history missing sliced: $(jq -c '.panels.landed.data.cards' <<<"$SLICED_HIST")"
+
 echo "dashboard-panels: ok"

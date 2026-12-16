@@ -10,26 +10,25 @@
 (() => {
   'use strict';
   const SAID = new Map(), BUSY = new Set(), DONE = new Map();
-  // The host's answer to the last click of a button of key (a row's own name), or null.
-  const said = (key) => SAID.get(key) || null;
-  // A button that sends action with args for repo; key names its row, where the answer shows; while its post is out,
-  // each button of key is greyed. no: the words that start a refusal; on success the row shows the host's answer.
-  // of: the data the action acts on, as a string (Record test times: the plan); after a success each button of key
-  // stays greyed while it is drawn for the same of, so a second press does not send the step done and replace Done
-  // with its refusal. A Health read with other data makes it work again.
-  function stepButton(ctx, key, text, act, action, args, repo, no = 'Not done', of = null) {
-    const b = ctx.h('button', 'btn btn-quiet', text);
-    b.type = 'button'; b.dataset.act = act; b.disabled = BUSY.has(key) || (of !== null && DONE.get(key) === of);
+  // The host's answer to the last click of Record test times for repo, or null.
+  const timesSaid = (repo) => SAID.get(repo) || null;
+  // The Record test times button for repo: sends `test-settings record-times` on a click, then draws Health again with
+  // the answer (timesSaid). plan: the serialized plan the row is drawn for; after a success the button stays greyed
+  // while it is drawn for the same plan, so a second press does not send the step done and replace Done with its
+  // refusal. A Health read with another plan makes it work again.
+  function recordTimesButton(ctx, repo, plan) {
+    const b = ctx.h('button', 'btn btn-quiet', 'Record test times');
+    b.type = 'button'; b.dataset.act = 'record-times'; b.disabled = BUSY.has(repo) || DONE.get(repo) === plan;
     b.addEventListener('click', () => {
-      if (BUSY.has(key) || (of !== null && DONE.get(key) === of)) return;
-      BUSY.add(key); b.disabled = true; SAID.delete(key); DONE.delete(key);
-      ctx.post('control', { action, args, repo })
+      if (BUSY.has(repo) || DONE.get(repo) === plan) return;
+      BUSY.add(repo); b.disabled = true; SAID.delete(repo); DONE.delete(repo);
+      ctx.post('control', { action: 'test-settings', args: ['record-times'], repo })
         .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]))
         .catch(() => [false, 'the Board did not answer'])
         .then(([ok, s]) => {
-          BUSY.delete(key);
-          if (ok && of !== null) DONE.set(key, of);
-          SAID.set(key, ok ? `Done: ${s}` : `${no}:${ctx.refusal(s).replace(/\.$/, '')}.`);
+          BUSY.delete(repo);
+          if (ok) DONE.set(repo, plan);
+          SAID.set(repo, ok ? `Done: ${s}` : `Not recorded:${ctx.refusal(s).replace(/\.$/, '')}.`);
           ctx.redraw();
         });
     });
@@ -43,5 +42,5 @@
     const on = pair.filter((b) => b && b.dataset && b.dataset.guard && !b.disabled && PUSH_NAMES[b.dataset.act]).map((b) => PUSH_NAMES[b.dataset.act]);
     return on.length ? `click ${on.join(' or ')}, then click again` : 'use Push landed or Push now when the row no longer says why they cannot work';
   }
-  window.DASH_APP.part('health-steps', () => ({ said, stepButton, pushHow }));
+  window.DASH_APP.part('health-steps', () => ({ timesSaid, recordTimesButton, pushHow }));
 })();

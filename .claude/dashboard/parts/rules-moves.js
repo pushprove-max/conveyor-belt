@@ -134,13 +134,16 @@
     const a = list(args);
     return own(WORDS, action) ? WORDS[action](a, action) : action;
   }
+  // Issues that another save held or queued again after Order first, in words: shared by keptWhat() (Last change here)
+  // and orderBack() (the Undo line, parts/rules-produce.js).
+  const keptPhrase = (ns) => `${ns.map((n) => `#${n}`).join(', ')} ${ns.length === 1 ? 'was' : 'were'} held or queued again after Order first`;
   // The words of an Undo of Order first for Last change here once the host answered (run(), panels/rules.js): what,
   // those worked out before the answer; steps, the Undo's steps as sent to run(); kept, the issues the host did not
   // hold again (orderBack(), parts/rules-produce.js): each was held or queued again since, in another tab, and the
   // answer does not say which, so the words name both. An Undo that is one hold-back names only the issues held again.
   function keptWhat(what, steps, kept) {
     if (!kept.length) return what;
-    const stayed = `${kept.map((n) => `#${n}`).join(', ')} ${kept.length === 1 ? 'was' : 'were'} held or queued again after Order first`;
+    const stayed = keptPhrase(kept);
     if (steps.length !== 1 || steps[0][0] !== 'hold-back') return `${what}; ${stayed}`;
     const [t, ...ns] = list(steps[0][1]), back = ns.filter((n) => !kept.includes(n));
     return back.length ? `${words('hold-back', [t, ...back])}; ${stayed}` : `held no issue again: ${stayed}`;
@@ -171,10 +174,12 @@
     'build-prompt': (r, action, a) => { r.buildPrompt = a[0]; return [r, action]; },
     'suite-machine': (r, action, a) => {
       const was = r.suiteMachine && typeof r.suiteMachine === 'object' ? r.suiteMachine : {};
+      // Suite-machine defaults from control-defaults.json via the snapshot (S.d.suiteDefaults).
+      const sd = S.d && S.d.suiteDefaults && typeof S.d.suiteDefaults === 'object' ? S.d.suiteDefaults : {};
       // An Undo of a devbox change sends the set-up time it had (--setup-at): the row drawn before the answer keeps it.
       const at = (k) => (a.includes(k) ? a[a.indexOf(k) + 1] : undefined);
-      r.suiteMachine = a[0] === 'ssh' ? { kind: 'ssh', target: a[1], dir: a[3] || '~/conveyor-suite' }
-        : a[0] === 'devbox' ? { kind: 'devbox', size: a[2] || '4x8', tag: was.kind === 'devbox' ? was.tag : undefined, idleStop: '15m', box: at('--box'), setupAt: at('--setup-at') } : { kind: 'local' };
+      r.suiteMachine = a[0] === 'ssh' ? { kind: 'ssh', target: a[1], dir: at('--dir') || sd.dir }
+        : a[0] === 'devbox' ? { kind: 'devbox', size: at('--size') || sd.size, tag: was.kind === 'devbox' ? was.tag : undefined, idleStop: sd.idleStop, box: at('--box'), setupAt: at('--setup-at') } : { kind: 'local' };
       return [r, 'suite'];
     },
     judge: (r, action, a) => {
@@ -642,7 +647,7 @@
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS, healsOf, healsChoices, seatMenus, seatEfforts } = shared);
     // The change's words name each row by its one name (ROWCOPY, panels/rules.js).
     ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
-    return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptWhat, guessed, tabLine, post, send, undoSkips,
+    return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
       held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
   });

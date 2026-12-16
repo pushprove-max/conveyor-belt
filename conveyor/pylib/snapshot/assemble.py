@@ -461,7 +461,7 @@ def inputs(f, err):
             "wait": wait + 300, "nobenefit": f.nobenefit, "area": area, "settings": hostcli.modelsettings(host),
             "accts": cards.accounts(f.host), "ga": hostcli.guardaccts(host), "pla": f.text("push.landAs"),
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "rr": parts.reports(f), "psp": parts.splitset(f), "prv": parts.reviewset(f),
-            "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
+            "pst": parts.presetlist(f), "sd": parts.suitedefaults(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
             "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
             "guardWindows": guardwindows(k.readings, k.samples, k.guardlog, lines, every),

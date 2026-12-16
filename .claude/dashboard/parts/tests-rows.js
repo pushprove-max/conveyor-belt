@@ -283,7 +283,7 @@
   function more(f, readOnly = false) {
     if (tabOf(f.file) === 'timeline') readOlder(f);
     const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file), all = events(f), opt = optRuns(f), any = anyIssueUrl([f]);
-    // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts all but the tiles in the row: noteEl; ct-shell.css),
+    // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts all but the failure note in the row: noteEl; ct-shell.css),
     // less the Wall only reason when the diagnosis (stateOf) shows it (a wholeOnly file's state is the whole-suite
     // sentence, so its notes keep that reason), the rest of its actions, the editors picked, the tiles, its failures,
     // its Debug run and the 3 latest events. Historical deleted files render read-only without actions, editors or debuggers.

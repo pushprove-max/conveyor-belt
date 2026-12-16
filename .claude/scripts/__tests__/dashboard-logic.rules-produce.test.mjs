@@ -41,15 +41,17 @@ test('nextPlan: a card pinned before a waiting pinned issue comes before that is
 // Order first (bulk('order'), parts/rules-produce.js) run through its part, with run() caught: the steps it sends and
 // the Undo it keeps. RELEASE_MAX 50, as the page's (panels/rules.js).
 function orderFirst(issues) {
-  let factory = null;
-  const c = vm.createContext({ DASH_APP: { part: (name, f) => { if (name === 'rules-produce') factory = f; } } });
+  const factories = {};
+  const c = vm.createContext({ DASH_APP: { part: (name, f) => { factories[name] = f; } } });
   c.window = c;
   vm.runInContext(read('parts/app-followups.js'), c);
+  vm.runInContext(read('parts/rules-moves.js'), c);
   vm.runInContext(read('parts/rules-produce.js'), c);
   const sent = {}, rec = { mode: 'run', order: [], held: issues.map(Number) };
   const list = (v) => (Array.isArray(v) ? v : []);
-  const { bulk, orderBack } = factory({ RELEASE_MAX: 50, S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`,
-    say: () => {}, run: (steps, what, done, back) => Object.assign(sent, { steps, back }) });
+  const { keptPhrase } = factories['rules-moves']({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list, S: {} });
+  const { bulk, orderBack } = factories['rules-produce']({ RELEASE_MAX: 50, S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`,
+    keptPhrase, say: () => {}, run: (steps, what, done, back) => Object.assign(sent, { steps, back }) });
   if (issues.length) bulk('order', issues.map((n) => ({ issue: Number(n), plainHold: true })));
   return Object.assign(sent, { orderBack });
 }

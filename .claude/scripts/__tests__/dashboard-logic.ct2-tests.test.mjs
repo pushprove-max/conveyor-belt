@@ -67,3 +67,28 @@ test('runner: only a file whose wholeOnly is true', () => {
   assert.equal(R({ ...f, wholeOnly: true }), true);
   for (const x of [f, { ...f, wholeOnly: false }, { ...f, wholeOnly: 'true' }, null, undefined]) assert.equal(R(x), false, JSON.stringify(x));
 });
+
+// Bug it catches: autoRule() decided budget-ignored, count (flaky/failed) and clock (minClock) inside the DOM renderer
+// with no data-only rule or unit test.
+test('autoRuleFields: budget is ignored, flaky/failed are count rules, clock adds minClock, others are ratio rules', () => {
+  const F = (m) => ({ ...ctx.window.DASH_TESTS_RULES.autoRuleFields(m) });
+  const bud = F('budget');
+  assert.equal(bud.ignored, true);
+  assert.equal(bud.count, false);
+  assert.equal(bud.minClock, false);
+  assert.match(bud.note, /^Ignored: no test file has a CPU budget/);
+  for (const m of ['flaky', 'failed']) {
+    const r = F(m);
+    assert.deepEqual([r.ignored, r.count, r.minClock], [false, true, false], m);
+    assert.match(r.limitHelp, /count in those days/);
+    assert.equal(r.runsHelp, 'This rule does not use this setting.');
+  }
+  const clk = F('clock');
+  assert.deepEqual([clk.ignored, clk.count, clk.minClock], [false, false, true]);
+  assert.match(clk.limitHelp, /over this limit/);
+  assert.match(clk.runsHelp, /last runs/);
+  for (const m of ['slower', '', null, undefined]) {
+    const r = F(m);
+    assert.deepEqual([r.ignored, r.count, r.minClock], [false, false, false], String(m));
+  }
+});

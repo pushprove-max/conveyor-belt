@@ -245,7 +245,7 @@ window.DASH_APP.panel({
           : 'Add them to the test command: the section "Test file times" in conveyor/README.md tells how.');
         check(`Test times${of}`, ctx.chip('Not recorded', 'warn'),
           `the last ${r.untimed === 1 ? 'card test run' : `${r.untimed} card test runs`} recorded no test times${rp ? `; the test command runs ${rp.runner}, and Conveyor cannot read its output` : ''}`,
-          steps.said(`times:${r.repo}`)).next = [words, ' ', steps.stepButton(ctx, `times:${r.repo}`, 'Record test times', 'record-times', 'test-settings', ['record-times'], r.repo, 'Not recorded',
+          steps.timesSaid(r.repo)).next = [words, ' ', steps.recordTimesButton(ctx, r.repo,
             JSON.stringify(r.timesPlan ?? null))];  // the plan alone: another untimed run does not make it a new plan
       }
       // The cards the rule Split large issues checked (split: {kept, wouldSplit, split}; conveyor/lib/views.sh SPLITM):

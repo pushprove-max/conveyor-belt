@@ -797,12 +797,22 @@
     const none = el.querySelector('.rules-none'), typed = S.ruleFind.trim();
     if (none) { none.hidden = any; none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.'; }
     lanesIndex(el);  // then Rules › Lanes, or the Lanes row in short (parts/rules-lanes.js); then the heads' counts (the mockup's) of the rows shown: each card its rules, each group its rules, cards and project
-    el.querySelectorAll('.rules-set > .rules-group').forEach((g) => { g.querySelector(':scope > .rules-group-count').textContent = String(g.querySelectorAll('.rules-row:not([hidden])').length); });
-    el.querySelectorAll('.rules-set').forEach((set) => { set.querySelector(':scope > .rules-set-count').textContent = setCount(Array.from(set.querySelectorAll(':scope > .rules-group:not([hidden])'), (g) => g.querySelectorAll('.rules-row:not([hidden])').length), S.d.repo); });
+    el.querySelectorAll('.rules-set').forEach((set) => {
+      const gs = Array.from(set.querySelectorAll(':scope > .rules-group'));
+      const c = setCounts(gs.map((g) => ({ shown: !g.hidden, rows: Array.from(g.querySelectorAll('.rules-row'), (r) => !r.hidden) })), S.d.repo);
+      gs.forEach((g, i) => { g.querySelector(':scope > .rules-group-count').textContent = c.sections[i]; });
+      set.querySelector(':scope > .rules-set-count').textContent = c.head;
+    });
     return el;
   }
   // A card's head count: its rules shown (groups: the count of each section shown), its sections shown and the project.
   const setCount = (groups, repo) => [plural(groups.reduce((a, n) => a + n, 0), 'rule', 'rules'), plural(groups.length, 'section', 'sections'), repo].filter(Boolean).join(' · ');
+  // Counts for a card of rules and each of its sections (index()): groups is [{ shown, rows }], each boolean in rows
+  // whether that rule row is shown. Returns { sections: string[], head: string }.
+  function setCounts(groups, repo) {
+    const counts = groups.map((g) => g.rows.filter(Boolean).length);
+    return { sections: counts.map(String), head: setCount(counts.filter((_, i) => groups[i].shown), repo) };
+  }
   window.DASH_APP.part('rules-rows', function (shared) {
     ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
@@ -810,8 +820,8 @@
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
-    // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault
-    // and setCount: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).
-    return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl, effortDefault, setCount, guard5hChoices };
+    // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
+    // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).
+    return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl, effortDefault, setCount, setCounts, guard5hChoices };
   });
 })();

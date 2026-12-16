@@ -147,7 +147,7 @@
 #           without it), packPick (the models Pick settings may give each seat, each with its effort range, and the
 #           efforts each program takes; null from a snapshot without it), packSplit (the four limits of Split large
 #           issues in force, each {n, from, default}; null from a snapshot without it), healsModels (the default model of each Self-heals step, selfheals.stepModels; null from a snapshot without it), presets (the machine's Rules presets and
-#           this record's preset in force, as `conveyor.sh preset list` gives them; null from a snapshot without them), held, queue (each with its areas), skipped and waits (the snapshot's queue.waiting and, after it,
+#           this record's preset in force, as `conveyor.sh preset list` gives them; null from a snapshot without them), suiteDefaults (the suite-machine defaults from control-defaults.json, {size, idleStop, dir}; null from a snapshot without them), held, queue (each with its areas), skipped and waits (the snapshot's queue.waiting and, after it,
 #           the held, skipped or yes-gated issues that wait too (keptWaits), each with waitsFor; each null,
 #           with issuesError, when GitHub did not list the issues), cards (the snapshot's queue.cards, the waiting cards
 #           with no GitHub issue; null when their record was not read), red (the snapshot's queue.red: the main-red fix
@@ -246,7 +246,10 @@ PANELS_HISTORY_DEFS_JQ='
         | (if $at == null then null else [($at - $nowt) / 3600, 0] | max end) as $h
         | {ptsPerHour: ($p * 10000 | round / 10000), projectedPct: (if $h == null then null else [$u + $p * $h, 100] | min | . * 10 | round / 10 end),
            hoursToReset: (if $h == null then null else $h * 1000 | round / 1000 end)} end;
-  def landed_cards($R): $R // [] | map(. as $r | .snap.landed[] | tag($r) | skips($r) | . + {tookSec: took}) | sort_by(.time) | reverse;
+  # sliced: the card has filed the slices of its split, as GitHub issues (split.filed) or as cards with no GitHub
+  # issue (split.cards, with filed []), as halt() and Landed today read them.
+  def sliced: any(.split | objects | (.filed, .cards); type == "array" and length > 0);
+  def landed_cards($R): $R // [] | map(. as $r | .snap.landed[] | tag($r) | skips($r) | . + {tookSec: took, sliced: sliced}) | sort_by(.time) | reverse;
   def panel_landed($R; $cerr; $landed): if $R == null then {error: $cerr, data: null} else {error: null, data: {day: $R[0].snap.day, cards: $landed,
     count: ([$R[].snap.landedCount] | if all(.[]; type == "number") then add // 0 else null end), byRepo: ($R | map({key: .repo, value: {count: (.snap.landedCount | numbers // null)}}) | from_entries)}} end;
   # Declined: the declined list of every record (lines: the declined of its snapshot; rest: its declinedRest; none from an
@@ -429,9 +432,6 @@ PANELS_JQ="$PANELS_HISTORY_DEFS_JQ"'
   # A card in building or review carries followup (a review follow-up, with or without a GitHub issue: the belt of
   # the snapshot), and one in building whether it landed: the Board counts the follow-up cards on the belt from them
   # (parts/board-followups.js).
-  # sliced: the card has filed the slices of its split, as GitHub issues (split.filed) or as cards with no GitHub
-  # issue (split.cards, with filed []), as halt() reads them.
-  def sliced: any(.split | objects | (.filed, .cards); type == "array" and length > 0);
   def stays: .landed == true or (.done.step | IN("file", "land"))
     or any(.track.detail[]?; .name == "follow-ups filed" and .state == "done")
     or sliced or .track.grown != null;
@@ -452,7 +452,7 @@ PANELS_JQ="$PANELS_HISTORY_DEFS_JQ"'
        # Its track and reviews too: the card leads with why it failed (the tests that failed, the NO-GO reviews), as in Needs you, and the note of the Foreman on it (foreman: {note, ask, since}, conveyor.sh snapshot), none on a card given back (given).
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, reason, tail, since,
          foreman: (if given($r) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, start: (.start // null), tookSec: took, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
+       landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, start: (.start // null), tookSec: took, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), sliced: sliced, seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
        unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), sha: (.sha // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
@@ -464,7 +464,7 @@ PANELS_JQ="$PANELS_HISTORY_DEFS_JQ"'
   # machine only from a record on the same one). packReviews and reviewStops only when the snapshot has them (none: an older engine).
   def rulesOf($r): $r.snap as $s
     | {repo: $r.repo, repoUrl: ($r.repoUrl // null), host: ($conv.host // null), state: $s.health.state, control: $s.control, cap: $s.health.builderCap, guard: $s.health.guard,
-       modelSettings: ($s.modelSettings // null), researchReports: ($s.researchReports // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), healsModels: ($s.selfheals.stepModels // null), presets: ($s.presets // null), limit: limitOf($s),
+       modelSettings: ($s.modelSettings // null), researchReports: ($s.researchReports // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), healsModels: ($s.selfheals.stepModels // null), presets: ($s.presets // null), suiteDefaults: ($s.suiteDefaults | objects // null), limit: limitOf($s),
        held: ($s.queue.holding | if . == null then null else few($r) end),
        queue: ($s.queue.order | if . == null then null else few($r) end),
        skipped: ($s.queue.skipped | if . == null then null else few($r) end),

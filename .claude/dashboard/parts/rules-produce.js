@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let RELEASE_MAX, DEPENDS_MAX, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
-    moveOf, moveNote, say, run, send, guarded, button, HELD, IFILTERS, draw, relength;
+    moveOf, moveNote, keptPhrase, say, run, send, guarded, button, HELD, IFILTERS, draw, relength;
 
   // ---- right: what the rules produce, as the snapshot says ----
   function stat(key, value, label) {
@@ -577,7 +577,7 @@
           if (stay.length) {
             const it = stay.length === 1 ? 'it' : 'them';
             kept.push(...stay);
-            notes.push(`Done. ${stay.map((n) => `#${n}`).join(', ')} ${stay.length === 1 ? 'was' : 'were'} held or queued again after Order first, so Undo did not change ${it}.`);
+            notes.push(`Done. ${keptPhrase(stay)}, so Undo did not change ${it}.`);
           }
           return null;
         }]);
@@ -621,7 +621,7 @@
   }
   window.DASH_APP.part('rules-produce', function (shared) {
     ({ RELEASE_MAX, DEPENDS_MAX, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
-      moveOf, moveNote, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
+      moveOf, moveNote, keptPhrase, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
     return { produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
       bulk, orderBack, orderUndoOld, issueRow };
   });

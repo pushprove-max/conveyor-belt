@@ -335,7 +335,7 @@
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
   // built from the pins shown: while a change from the Board to the same project is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
   function run(steps, what, done, undo, to, again, told) {
-    const notes = [], kept = [], asked = steps;  // an Undo of Order first: which issues its holds left queued (orderBack), the line when all are done
+    const notes = [], kept = [], asked = steps;  // an Undo of Order first: which issues its holds skipped because another save held or queued them again (orderBack), the line when all are done
     if (!(steps = orderBack(steps, notes, kept))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     const repo = to || S.d.repo;
     if (S.out.has(repo) || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone

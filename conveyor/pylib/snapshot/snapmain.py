@@ -67,7 +67,7 @@ def out(i):
          "drift": i["dr"], "flaky": i["fl"], "belt": belt(s), "queue": q, "open": openpart(s), "control": ctl, "modelSettings": i["settings"], "researchReports": i["rr"],
          "accounts": i["accts"], "limits": i["ga"],
          "inFlight": cards.inflight(s.c),
-         "areaPrefix": i["area"], "packLandAs": None if i["pla"] == "" else i["pla"], "presets": i["pst"],
+         "areaPrefix": i["area"], "packLandAs": None if i["pla"] == "" else i["pla"], "presets": i["pst"], "suiteDefaults": i["sd"],
          "packPrMerge": None if i["ppm"] == "" else i["ppm"], "packPick": packpick(i["pef"], i["efforts"]), "packSplit": i["psp"], "packReviews": i["prv"],
          "waitWake": i["ww"], "forecast": s.forecast(), "awaitingDeploy": None if built is None else [{**e, **s.byof(e)} for e in built],
          "landed": landedpart(s), "landedCount": sum(1 for c in week(s) if day(c["x"]["endAt"]) == i["day"]), "branches": branches(s),
