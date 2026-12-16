@@ -251,10 +251,14 @@ RETIRED_PAGES = ('account.html',)
 
 def retired_page(handler):
     """Whether the file the handler's request would serve (translate_path) is one of RETIRED_PAGES in its served
-    folder. The files are compared, not the address's text, so another spelling of the path (`//account.html`,
-    `/./account.html`, `/%61ccount.html`) is a retired page too."""
+    folder. Checks the translated relative path case-insensitively first to skip filesystem probes for other paths
+    (so symlinks or hard links under another name are intentionally not refused), then confirms with isfile/samefile
+    so alternate URL spellings (`//account.html`, `/./account.html`, `/%61ccount.html`) and case variants of the same
+    file match."""
     # os is the base part's, run in this namespace: globals() names it where a linter reads this file alone.
     p_, target = globals()['os'].path, handler.translate_path(handler.path)
+    if p_.relpath(target, handler.directory).lower() not in {name.lower() for name in RETIRED_PAGES}:
+        return False
     pages = (p_.join(handler.directory, name) for name in RETIRED_PAGES)
     return p_.isfile(target) and any(p_.isfile(p) and p_.samefile(target, p) for p in pages)
 

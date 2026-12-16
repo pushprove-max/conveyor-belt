@@ -5,10 +5,13 @@ through dashboard_server.py's handler in this process (dashboard_handlers.py). E
 would run (the conveyor.sh stub records it), and that a refused request runs nothing. A Self-heals row of the Rules
 tab's Models & AI (heals <step> <model> [<effort>] | default) runs `conveyor.sh control heals`. BoardServer holds the
 page server's fixes of the Board's self-heals findings."""
+import base64
 import gzip
+import io
 import json
 import math
 import os
+import subprocess
 import threading
 import time
 import unittest
@@ -351,6 +354,122 @@ class BoardServer(unittest.TestCase):
                                  f'POST /control pattern-scan {k} {v!r} answered {r!r}')
         r = dh.ctl(act('pattern-scan-dismiss', '0123456789ab', 'p1', '--why', 'two\nlines'), self.jar)
         self.assertEqual((r.status, r.text.startswith('--why ')), (400, True), f'POST /control pattern-scan-dismiss with a --why of two lines answered {r!r}')
+
+    def test_cache_control_header_is_not_duplicated(self):
+        # Bug it catches (#3545): end_headers() appended Cache-Control: no-cache unconditionally, so /shot and
+        # no-store routes emitted two conflicting Cache-Control headers instead of one matching their policy.
+        shot_url = f'/shot?repo=sample&card=c20261210T100000-sample-1&file={"a" * 40}.png'
+        png = b'\x89PNG\r\n\x1a\n'
+        ok_shot = subprocess.CompletedProcess([], 0, base64.b64encode(png).decode(), '')
+        with mock.patch.object(dh.ds, 'run_script', return_value=ok_shot):
+            shot = dh.get(shot_url, self.jar)
+        self.assertEqual((shot.status, shot.body, shot.headers.get_all('Cache-Control'), shot.headers.get('Vary'), shot.headers.get('X-Content-Type-Options')),
+                         (200, png, ['private, max-age=3600'], 'Accept-Encoding', 'nosniff'), f'GET {shot_url} answered {shot!r}')
+
+        data = {'updatedAt': '2026-12-08T00:00:00Z', 'panels': {}}
+        parts = {'declined': {'error': None, 'data': {'heals': []}}}
+        with mock.patch.object(dh.ds, 'FEED', [_Feed(data)]), mock.patch.object(dh.ds, 'part_of', lambda p, r, t: parts):
+            part = dh.get('/part?repo=sample&tab=heals', self.jar)
+        self.assertEqual((part.status, part.headers.get_all('Cache-Control'), part.headers.get('Vary')),
+                         (200, ['no-store'], 'Accept-Encoding'), f'GET /part answered {part!r}')
+
+        with mock.patch.object(dh.ds.Handler, 'dash_read', lambda *_a, **_k: (200, b'{"items":[]}')):
+            work = dh.get('/work', self.jar)
+        self.assertEqual((work.status, work.headers.get_all('Cache-Control'), work.headers.get('Vary')),
+                         (200, ['no-store'], 'Accept-Encoding'), f'GET /work answered {work!r}')
+
+        for path, jar, want in (('/open.json', self.jar, 200), ('/me', self.jar, 200), ('/', None, 302)):
+            with self.subTest(path=path):
+                r = dh.get(path, jar)
+                self.assertEqual((r.status, r.headers.get_all('Cache-Control'), r.headers.get('Vary')),
+                                 (want, ['no-cache'], 'Accept-Encoding'), f'GET {path} answered {r!r}')
+
+        # Persistent HTTP/1.1 connection: an explicit Cache-Control on one reply must not suppress no-cache on the next.
+        dh.write(os.path.join(dh.OUT, 'keep.txt'), 'ok')
+        cookie = self.jar.header()
+        raw = (f'GET {shot_url} HTTP/1.1\r\nHost: {dh.H}\r\nCookie: {cookie}\r\n\r\n'
+               f'GET /keep.txt HTTP/1.1\r\nHost: {dh.H}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n').encode()
+        h = dh.ds.Handler.__new__(dh.ds.Handler)
+        h.server, h.client_address, h.directory, h.request = dh.SERVER, ('127.0.0.1', 50000), dh.OUT, None
+        h.rfile, h.wfile, h.close_connection = io.BytesIO(raw), io.BytesIO(), True
+        with mock.patch.object(dh.ds, 'run_script', return_value=ok_shot):
+            h.handle()
+        wire = dh._Sock(h.wfile.getvalue())
+        r1 = dh.http.client.HTTPResponse(wire, method='GET')
+        r1.begin()
+        r1.read()
+        r2 = dh.http.client.HTTPResponse(dh._Sock(h.wfile.getvalue()[wire.data.find(b'HTTP/1.1', 1):]), method='GET')
+        r2.begin()
+        r2.read()
+        self.assertEqual((r1.status, r1.msg.get_all('Cache-Control'), r2.status, r2.msg.get_all('Cache-Control')),
+                         (200, ['private, max-age=3600'], 200, ['no-cache']), 'two keep-alive replies: /shot then /keep.txt')
+
+    def test_static_file_serving_uses_one_stat_probe(self):
+        # Bug it catches (#3545): static file serving probed the same path repeatedly (os.path.isdir, os.stat,
+        # os.path.isfile, retired_page, super().send_head) instead of reusing a single stat result.
+        payload = b'console.log("conveyor");\n'
+        target = os.path.join(dh.OUT, 'probe.js')
+        dh.write(target, payload.decode())
+        real_stat = os.stat
+        seen = []
+
+        def counting_stat(p, *a, **k):
+            if isinstance(p, (str, bytes, os.PathLike)):
+                sp = os.fspath(p)
+                if isinstance(sp, str) and (sp == dh.OUT or sp.startswith(dh.OUT + os.sep)):
+                    seen.append(sp)
+            return real_stat(p, *a, **k)
+
+        def ask(path, headers=(), method='GET'):
+            seen.clear()
+            with mock.patch.object(os, 'stat', counting_stat):
+                return dh.get(path, self.jar, method=method, headers=headers), list(seen)
+
+        plain, s_plain = ask('/probe.js')
+        self.assertEqual((plain.status, plain.body, plain.headers.get('Content-Encoding'), plain.headers.get_all('Cache-Control'),
+                          plain.headers.get('Vary'), len(s_plain)),
+                         (200, payload, None, ['no-cache'], 'Accept-Encoding', 1), f'plain GET /probe.js stats={s_plain}')
+        plain_tag, lm = plain.headers.get('ETag'), plain.headers.get('Last-Modified')
+        self.assertTrue(plain_tag and lm)
+
+        gz, s_gz = ask('/probe.js', headers=[('Accept-Encoding', 'gzip')])
+        self.assertEqual((gz.status, gzip.decompress(gz.body), gz.headers.get('Content-Encoding'), gz.headers.get_all('Cache-Control'),
+                          gz.headers.get('Vary'), len(s_gz)),
+                         (200, payload, 'gzip', ['no-cache'], 'Accept-Encoding', 1), f'gzip GET /probe.js stats={s_gz}')
+        gz_tag = gz.headers.get('ETag')
+        self.assertTrue(gz_tag and gz_tag != plain_tag)
+
+        not_mod_plain, s_304p = ask('/probe.js', headers=[('If-None-Match', plain_tag)])
+        self.assertEqual((not_mod_plain.status, not_mod_plain.body, not_mod_plain.headers.get('ETag'),
+                          not_mod_plain.headers.get_all('Cache-Control'), len(s_304p)),
+                         (304, b'', plain_tag, ['no-cache'], 1), f'304 plain If-None-Match stats={s_304p}')
+
+        not_mod_gz, s_304g = ask('/probe.js', headers=[('Accept-Encoding', 'gzip'), ('If-None-Match', gz_tag)])
+        self.assertEqual((not_mod_gz.status, not_mod_gz.body, not_mod_gz.headers.get('ETag'),
+                          not_mod_gz.headers.get_all('Cache-Control'), len(s_304g)),
+                         (304, b'', gz_tag, ['no-cache'], 1), f'304 gzip If-None-Match stats={s_304g}')
+
+        ims_plain, s_imsp = ask('/probe.js', headers=[('If-Modified-Since', lm)])
+        self.assertEqual((ims_plain.status, ims_plain.body, ims_plain.headers.get_all('Cache-Control'), len(s_imsp)),
+                         (304, b'', ['no-cache'], 1), f'304 plain If-Modified-Since stats={s_imsp}')
+
+        ims_gz, s_imsg = ask('/probe.js', headers=[('Accept-Encoding', 'gzip'), ('If-Modified-Since', lm)])
+        self.assertEqual((ims_gz.status, ims_gz.body, ims_gz.headers.get_all('Cache-Control'), len(s_imsg)),
+                         (304, b'', ['no-cache'], 1), f'304 gzip If-Modified-Since stats={s_imsg}')
+
+        head, s_head = ask('/probe.js', method='HEAD')
+        self.assertEqual((head.status, head.body, head.headers.get('Content-Length'), len(s_head)),
+                         (200, b'', str(len(payload)), 1), f'HEAD /probe.js stats={s_head}')
+
+        # Path confinement stays intact: traversal outside served dir resolves inside OUT and 404s with one stat.
+        dh.write(os.path.join(dh.TOP, 'outside.txt'), 'secret')
+        esc, s_esc = ask('/../outside.txt')
+        self.assertEqual((esc.status, b'secret' in esc.body, len(s_esc)), (404, False, 1), f'traversal GET /../outside.txt stats={s_esc}')
+
+        # Retired page stays 404 even under alternate URL spellings.
+        dh.write(os.path.join(dh.OUT, 'account.html'), 'old')
+        for retired in ('/account.html', '//account.html', '/./account.html', '/%61ccount.html'):
+            self.assertEqual(dh.get(retired, self.jar).status, 404, f'retired page {retired}')
 
 
 if __name__ == '__main__':
