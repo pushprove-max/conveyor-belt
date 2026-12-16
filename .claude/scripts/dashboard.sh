@@ -56,19 +56,21 @@ HOST_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 # This machine's primary checkout: CONVEYOR_MAIN, which a Board installed outside any checkout is given (--install
 # keeps it in the job); else this script's git common dir, so a worktree's copy and main's read the same checkout
 # (twin of paths.sh's PP_MAIN). Never the host file's `main`: that is the Conveyor host's checkout, on another machine
-# when the Board runs on the Mac.
-if [ -n "${CONVEYOR_MAIN:-}" ]; then PP_MAIN=$CONVEYOR_MAIN
-else
+# when the Board runs on the Mac. Resolved on first use so subcommands that need no checkout skip git.
+PP_MAIN=${CONVEYOR_MAIN:-}
+HERE_IN_GIT=''
+ensure_main() {
+  [ -z "$PP_MAIN" ] || return 0
   PP_MAIN=$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || PP_MAIN=''
   case $PP_MAIN in
-    */.git) PP_MAIN=${PP_MAIN%/.git} ;;
+    */.git) PP_MAIN=${PP_MAIN%/.git}; HERE_IN_GIT=1 ;;
     *) echo "dashboard: cannot resolve the primary checkout from $HERE (git common dir: ${PP_MAIN:-none}); set CONVEYOR_MAIN" >&2; exit 1 ;;
   esac
-fi
+}
 # The worktrees folder whose sessions count in this project's cost (limit): CONVEYOR_WORKSPACES, else the parent of
 # main's linked worktree Fast-lane, else of its first linked worktree; empty when there is none or two Fast-lane
 # folders disagree. The lanes are not read from it: lanes() reads each record's from the host file. Twin of
-# pp_workspaces_dir in .githooks/lib-workspaces.sh: a change to one is made to both.
+# pp_workspaces_dir in .githooks/lib-workspaces.sh: a change to one is made to both. Deferred to limit().
 workspaces_dir() {
   if [ -n "${CONVEYOR_WORKSPACES:-}" ]; then printf '%s\n' "$CONVEYOR_WORKSPACES"; return 0; fi
   local line wt first='' lane='' main=1
@@ -85,10 +87,21 @@ workspaces_dir() {
   [ -n "$wt" ] || return 1
   printf '%s\n' "$wt"
 }
-PP_WORKSPACES=$(workspaces_dir) || PP_WORKSPACES=''
+PP_WORKSPACES=${CONVEYOR_WORKSPACES:-}
+PP_WORKSPACES_SET=${CONVEYOR_WORKSPACES:+1}
+ensure_workspaces() {
+  [ -z "$PP_WORKSPACES_SET" ] || return 0
+  PP_WORKSPACES=$(workspaces_dir) || PP_WORKSPACES=''
+  PP_WORKSPACES_SET=1
+}
 # The scratch folder dashboard_limit.py counts closing review copies in: one per primary checkout, so one project's
-# closing-review spend is its own; a project may set its own.
-PP_SCRATCH=${CONVEYOR_SCRATCH:-${TMPDIR:-/tmp}/conveyor/scratch/$(printf '%s' "$PP_MAIN" | tr -c 'A-Za-z0-9' '-')}
+# closing-review spend is its own; a project may set its own. Deferred to limit().
+PP_SCRATCH=${CONVEYOR_SCRATCH:-}
+ensure_scratch() {
+  [ -z "$PP_SCRATCH" ] || return 0
+  local LC_ALL=C
+  PP_SCRATCH=${TMPDIR:-/tmp}/conveyor/scratch/${PP_MAIN//[^A-Za-z0-9]/-}
+}
 # CONVEYOR_HOST_OS drives either branch in a test (twin of host-services.sh's hs_os).
 host_os() { printf '%s' "${CONVEYOR_HOST_OS:-$(uname -s)}"; }
 # The & is escaped: from Bash 5.2 a bare & in the replacement is the match.
@@ -97,36 +110,62 @@ xml() { local s=${1//&/\&amp;}; s=${s//</\&lt;}; printf '%s' "${s//>/\&gt;}"; }
 NAME=dashboard # closure: load
 # The Board's folder: dashboard/ in the state folder of the primary checkout, as `conveyor.sh state-dir` names it
 # (the engine beside this Board's files). A state folder that cannot be named (a host file that cannot be read)
-# stops the Board, as it stops the engine.
+# stops the Board, as it stops the engine. Resolved on first use so --check, --uninstall and --restart skip state-dir.
 OUT=${CONVEYOR_DASHBOARD_DIR:-}
-if [ -z "$OUT" ]; then
-  OUT=$(CONVEYOR_MAIN=$PP_MAIN bash "${HERE%/*/*}/conveyor/conveyor.sh" state-dir) && [ -n "$OUT" ] \
-    || { echo "dashboard: the state folder cannot be named; set CONVEYOR_DASHBOARD_DIR" >&2; exit 1; }
-  OUT=$OUT/dashboard
-fi
-CACHE=$OUT/cache
+CACHE=${OUT:+$OUT/cache}
+ensure_out() {
+  if [ -z "$OUT" ]; then
+    OUT=$(CONVEYOR_MAIN=$PP_MAIN bash "${HERE%/*/*}/conveyor/conveyor.sh" state-dir) && [ -n "$OUT" ] \
+      || { echo "dashboard: the state folder cannot be named; set CONVEYOR_DASHBOARD_DIR" >&2; exit 1; }
+    OUT=$OUT/dashboard
+  fi
+  CACHE=$OUT/cache
+}
 # Each Claude account's usage reads and 429 deadline (dashboard_limit.py fetch and accounts): the machine's one folder,
 # which the engine's guard and the Foreman's watcher use too, so no reader asks inside a wait another one was given.
 ACCTS=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/accounts
 # The Board's files the job runs and the page it copies: a Board in a git checkout takes the primary checkout's when
 # that checkout carries the Board (a worktree's copy goes when the worktree does); a release install, a git clone or
-# not, whose project carries no Board, and one outside any checkout, take their own.
-if git -C "$HERE" rev-parse --git-dir >/dev/null 2>&1 && [ -d "$PP_MAIN/.claude/dashboard" ]; then BOARD=$PP_MAIN/.claude
-else BOARD=${HERE%/*}; fi
-VIEW_SRC=$BOARD/dashboard
+# not, whose project carries no Board, and one outside any checkout, take their own. Resolved on first use.
+BOARD='' VIEW_SRC=''
+ensure_board() {
+  [ -z "$BOARD" ] || return 0
+  ensure_main
+  if [ "${HERE%/*}" != "$PP_MAIN/.claude" ] && [ -d "$PP_MAIN/.claude/dashboard" ]; then
+    if [ -z "$HERE_IN_GIT" ]; then
+      git -C "$HERE" rev-parse --git-dir >/dev/null 2>&1 && HERE_IN_GIT=1 || HERE_IN_GIT=0
+    fi
+    if [ "$HERE_IN_GIT" = 1 ]; then BOARD=$PP_MAIN/.claude; else BOARD=${HERE%/*}; fi
+  else
+    BOARD=${HERE%/*}
+  fi
+  VIEW_SRC=$BOARD/dashboard
+}
 TTL=300          # the usage read: asked again once its copy is this old, so a 60 s collection stays under its rate limit
 CYCLE_LIMIT=900  # --loop kills a cycle running longer (a hung read)
 SSH_LIMIT=60     # the one ssh command; a snapshot lists GitHub's open issues, which takes seconds
 ACTIVE=600       # a lane's session whose record moved in this many seconds is working (whole minutes: find -mmin)
 HISTORY_TTL=60   # --history with no live feed (so no ledger key) gives the copy it built while it is this young
+PUBLISH_LOCK_WAIT=10 # s to wait for another publish holding $CACHE/.publish.lock
 PORT=${CONVEYOR_DASHBOARD_PORT:-8790}
-RUN='' PUB='' SRV='' ALV='' STM='' LCK=''
+RUN='' PUB='' SRV='' ALV='' STM='' LCK_FD=''
+publish_unlock() {
+  [ -n "${LCK_FD:-}" ] || return 0
+  { exec {LCK_FD}>&-; } 2>/dev/null || true
+  LCK_FD=''
+}
+cleanup() {
+  local p
+  rm -rf "${RUN:-}" "${PUB:-}"
+  publish_unlock
+  for p in "$SRV" "$ALV" "$STM"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done
+}
 # The heartbeat, the page server and the live feed end with the loop, or the page would read a stopped collector as
 # alive. A build's lock of data.js goes with it.
-trap 'rm -rf "${RUN:-}" "${PUB:-}" ${LCK:+"$LCK"}; for p in "$SRV" "$ALV" "$STM"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done' EXIT
+trap cleanup EXIT
 trap 'exit 143' TERM
 
-iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+iso() { TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T\n' "$1"; }
 
 # cached <key> <cmd>... -- the command's JSON, re-read once the copy is TTL old. Only a read that works and parses
 # as JSON replaces the copy; a failed one keeps it. $RUN/st-<key> says which the caller got: fresh, stale (the last
@@ -320,6 +359,8 @@ accounts() {
       error: (if $st == "fresh" then null elif $st == "stale" then "the accounts on the host were not read again (\($why)); showing the last read" else "the accounts on the host were not read: \($why)" end)}}'
 }
 limit() {
+  ensure_workspaces
+  ensure_scratch
   local st have now_in_use out acc cx=${CODEX_HOME:-$HOME/.codex}/sessions
   have=$(jq -r '.account.folder // empty' "$CACHE/claude-usage" 2>/dev/null)
   now_in_use=$(python3 "$HERE/dashboard_limit.py" account | jq -r .folder)
@@ -341,8 +382,20 @@ limit() {
 }
 
 # latest_cwd <record> -- the folder a Claude session's record says it works in now: the cwd of the last of its lines
-# that carry one, each such line read, so one long message cannot hide it.
-latest_cwd() { grep -F '"cwd":' "$1" 2>/dev/null | jq -rR 'fromjson? | .cwd? | strings | select(test("\n") | not)' 2>/dev/null | tail -n 1; }
+# that carry one, reading backward in growing tail chunks before falling back to a full-file scan so distant or
+# boundary-straddling lines are never missed.
+latest_cwd() {
+  local f=$1 size chunk out
+  local jqf='reduce (inputs | fromjson? | objects | .cwd? | strings | select(length > 0 and (contains("\n") | not))) as $c (null; $c) | strings'
+  [ -r "$f" ] || return 0
+  size=$(stat -Lc %s -- "$f" 2>/dev/null) && [ "$size" -gt 0 ] 2>/dev/null || return 0
+  for chunk in 65536 262144 1048576; do
+    [ "$size" -gt "$chunk" ] || break
+    out=$(tail -c "$chunk" -- "$f" 2>/dev/null | tail -n +2 | grep -aF '"cwd":' | jq -rRn "$jqf" 2>/dev/null) || out=''
+    [ -z "$out" ] || { printf '%s\n' "$out"; return 0; }
+  done
+  grep -aF '"cwd":' -- "$f" 2>/dev/null | jq -rRn "$jqf" 2>/dev/null || true
+}
 
 # One lane's worktree on this machine: {present, branch, ahead, subject, first, dirty, tracked, run}. ahead is the commits it
 # has that main does not, subject the newest of them and first the oldest (the title Conveyor gives a card of a
@@ -582,16 +635,19 @@ foreman_notes() { local f=$CACHE/foreman-notes.json new
 # shellcheck source=conveyor/lib/ghremote.sh
 . "${HERE%/*/*}/conveyor/lib/ghremote.sh" || exit 1
 
-# publish_lock -- one build of data.js at a time: the cycle's and the feed's (--publish). A lock older than a minute
-# is a build that was killed, and is taken over. The lock goes with this process (the EXIT trap) or with publish.
+# publish_lock -- one build of data.js at a time: the cycle's and the feed's (--publish). Uses a bounded flock on a
+# persistent lock file under $CACHE so waiters never spin, the inode is never unlinked while contended, and a killed
+# holder releases the lock immediately through the kernel. The lock is released by publish_unlock (publish / EXIT trap).
 publish_lock() {
-  local i
-  for i in $(seq 100); do
-    mkdir "$OUT/.publish.lock" 2>/dev/null && { LCK=$OUT/.publish.lock; return 0; }
-    [ $(( $(date +%s) - $(stat -c %Y "$OUT/.publish.lock" 2>/dev/null || date +%s) )) -lt 60 ] || rmdir "$OUT/.publish.lock" 2>/dev/null
-    sleep 0.1
-  done
-  echo "dashboard: another build of data.js holds $OUT/.publish.lock" >&2; return 1
+  mkdir -p "$CACHE" || return 1
+  local f=$CACHE/.publish.lock rc=0
+  { exec {LCK_FD}>>"$f"; } 2>/dev/null || { echo "dashboard: could not open $f" >&2; return 1; }
+  flock -w "$PUBLISH_LOCK_WAIT" "$LCK_FD" || rc=$?
+  if [ "$rc" -eq 0 ]; then return 0; fi
+  publish_unlock
+  if [ "$rc" -eq 127 ]; then echo "dashboard: flock is required to lock $f" >&2
+  else echo "dashboard: another build of data.js holds $f" >&2; fi
+  return 1
 }
 # --history: the Landed, Metrics, Cost and Declined parts as data.js has them, but built from every entry: each
 # record's `conveyor.sh history` (the lists whole, of which its snapshot holds the newest) laid into its record; its
@@ -765,28 +821,58 @@ copy_view() {
 # checksum of the installed page files, as copy_view last worked it out ($OUT/.view; null before it has, which the
 # page does not compare): a page left open reloads when it changes. No page file is read here. `stream` is the live feed's stream-alive.json ({heardAt, host}) while under STREAM_FRESH s old, else null: the page counts the stream's age from it. `idleSec` is IDLE_CYCLE while idle (dashboard_service.sh), else null: the page's Stale waits that much longer.
 alive() {
-  local at age=null view=null stream=null  # snapshotAgeSec: how old the published data.js is, null before the first
-  at=$(stat -c %Y "$OUT/data.js" 2>/dev/null) && age=$(( $(date +%s) - at ))
-  view=$(cat "$OUT/.view" 2>/dev/null) && [[ $view =~ ^[0-9]+$ ]] && view="\"$view\"" || view=null
-  at=$(stat -c %Y "$OUT/stream-alive.json" 2>/dev/null) && [ $(( $(date +%s) - at )) -le "$STREAM_FRESH" ] && stream=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["heardAt", "host"] and all(.[]; type == "string" or . == null))' "$OUT/stream-alive.json" 2>/dev/null) || stream=null
-  printf 'window.DASH_ALIVE = {"at":"%s","view":%s,"snapshotAgeSec":%s,"stream":%s,"idleSec":%s,%s};\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$view" "$age" "$stream" "$(idle && echo "$IDLE_CYCLE" || echo null)" \
-    "$(cat "$OUT/.cycle" 2>/dev/null || echo '"cycleStartedAt":null,"lastCycleSec":null')" > "$OUT/.alive.js.$BASHPID" \
+  local now=$EPOCHSECONDS now_iso age=null view=null stream=null idle_sec=null
+  local cycle='"cycleStartedAt":null,"lastCycleSec":null'
+  local data_at='' stream_at='' st_line st_m st_p st_files=()
+  [ ! -e "$OUT/data.js" ] || st_files+=("$OUT/data.js")
+  [ ! -e "$OUT/stream-alive.json" ] || st_files+=("$OUT/stream-alive.json")
+  if [ "${#st_files[@]}" -gt 0 ]; then
+    while IFS= read -r st_line; do
+      st_m=${st_line%% *}; st_p=${st_line#* }
+      if [ "$st_p" = "$OUT/data.js" ]; then data_at=$st_m
+      elif [ "$st_p" = "$OUT/stream-alive.json" ]; then stream_at=$st_m
+      fi
+    done < <(stat -c '%Y %n' -- "${st_files[@]}" 2>/dev/null)
+  fi
+  if [[ $data_at =~ ^[0-9]+$ ]]; then age=$((now - data_at)); fi
+  if [ -f "$OUT/.view" ] && [ -r "$OUT/.view" ]; then
+    IFS= read -r -d '' view < "$OUT/.view" || true
+    while [[ $view == *$'\n' ]]; do view=${view%$'\n'}; done
+    if [[ $view =~ ^[0-9]+$ ]]; then view="\"$view\""; else view=null; fi
+  fi
+  if [[ $stream_at =~ ^[0-9]+$ ]] && [ $((now - stream_at)) -le "$STREAM_FRESH" ]; then
+    stream=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["heardAt", "host"] and all(.[]; type == "string" or . == null))' "$OUT/stream-alive.json" 2>/dev/null) || stream=null
+  fi
+  if idle; then idle_sec=$IDLE_CYCLE; fi
+  if [ -f "$OUT/.cycle" ] && [ -r "$OUT/.cycle" ]; then
+    IFS= read -r -d '' cycle < "$OUT/.cycle" || true
+    while [[ $cycle == *$'\n' ]]; do cycle=${cycle%$'\n'}; done
+    [ -n "$cycle" ] || cycle='"cycleStartedAt":null,"lastCycleSec":null'
+  fi
+  TZ=UTC printf -v now_iso '%(%Y-%m-%dT%H:%M:%SZ)T' "$now"
+  printf 'window.DASH_ALIVE = {"at":"%s","view":%s,"snapshotAgeSec":%s,"stream":%s,"idleSec":%s,%s};\n' \
+    "$now_iso" "$view" "$age" "$stream" "$idle_sec" "$cycle" > "$OUT/.alive.js.$BASHPID" \
     && mv -f "$OUT/.alive.js.$BASHPID" "$OUT/alive.js"
 }
 # cycle <start-epoch> <seconds|null> -- stamp the cycle for alive.js; written whole, so alive never reads half.
 cycle() {
-  printf '"cycleStartedAt":"%s","lastCycleSec":%s' "$(iso "$1")" "$2" > "$OUT/.cycle.tmp" && mv -f "$OUT/.cycle.tmp" "$OUT/.cycle"
+  local at
+  TZ=UTC printf -v at '%(%Y-%m-%dT%H:%M:%SZ)T' "$1"
+  printf '"cycleStartedAt":"%s","lastCycleSec":%s' "$at" "$2" > "$OUT/.cycle.tmp" && mv -f "$OUT/.cycle.tmp" "$OUT/.cycle"
   alive
 }
 
 case "${1:-}" in
-  --install) install || { echo "dashboard: install FAILED" >&2; exit 1; }
+  --install) ensure_board; ensure_out
+             install || { echo "dashboard: install FAILED" >&2; exit 1; }
              echo "dashboard installed; open $OUT/index.html, or https://<this host>.local:$PORT/ from the LAN"; exit 0 ;;
   --uninstall) uninstall; echo "dashboard uninstalled"; exit 0 ;;
   --restart) restart; exit $? ;;
-  --update) mkdir -p "$OUT" || exit 1
+  --update) ensure_board; ensure_out
+            mkdir -p "$OUT" || exit 1
             update || exit 1 ;;
-  --loop) mkdir -p "$OUT" || exit 1
+  --loop) ensure_board; ensure_out
+          mkdir -p "$OUT" || exit 1
           rm -f "$OUT/.cycle"
           # Every 15 s while this loop lives; a cycle's start and end also write it at once.
           { while kill -0 $$ 2>/dev/null; do alive; sleep 15; done; } & ALV=$!
@@ -802,7 +888,7 @@ case "${1:-}" in
             [ -n "$STM" ] && kill -0 "$STM" 2>/dev/null \
               || { rm -f "$OUT"/.stream.json.*; python3 "$HERE/dashboard_stream.py" "$OUT" "$PP_MAIN" >/dev/null & STM=$!; }
             copy_view || echo "dashboard: page refresh FAILED; the page keeps the last copy" >&2
-            t0=$(date +%s); cycle "$t0" "$last"
+            t0=$EPOCHSECONDS; cycle "$t0" "$last"
             # The cycle is this script run once more, so a hung read can be killed from outside. TERM first,
             # KILL 10 s later; a KILLed cycle runs no exit trap, so its temporary files are cleared here.
             timeout -k 10 "$CYCLE_LIMIT" "$BASH" "$HERE/$NAME.sh"; rc=$?
@@ -810,7 +896,7 @@ case "${1:-}" in
               echo "$(date +%FT%T) dashboard: cycle killed after $CYCLE_LIMIT s; data.js keeps the last snapshot" >&2
               rm -rf "$OUT"/.run.* "$OUT"/.data.js.*
             fi
-            last=$(( $(date +%s) - t0 )); cycle "$t0" "$last"
+            last=$((EPOCHSECONDS - t0)); cycle "$t0" "$last"
             [ "$last" -le 60 ] || echo "$(date +%FT%T) dashboard: cycle took $last s" >&2
             # The shared installs follow main's lockfiles here, between cycles, where sync-install.sh is installed (a
             # release folder has none). A wait repeats every cycle, so only a changed line is logged.
@@ -819,32 +905,43 @@ case "${1:-}" in
             si_last=$si
             timeout -k 10 "$CYCLE_LIMIT" "$BASH" "$HERE/$NAME.sh" --update
             pause; done ;;  # 60 s, 600 s while the live feed says idle (dashboard_service.sh)
-  --publish) mkdir -p "$CACHE" || exit 1
+  --publish) ensure_board; ensure_out
+             mkdir -p "$CACHE" || exit 1
              republish || { echo "dashboard: publishing the live feed FAILED; data.js keeps the last snapshot" >&2; exit 1; } ;;
-  --history) mkdir -p "$CACHE" || exit 1
+  --history) ensure_board; ensure_out
+             mkdir -p "$CACHE" || exit 1
              history || exit 1 ;;
-  --work) mkdir -p "$OUT" || exit 1
+  --work) ensure_main; ensure_out
+          mkdir -p "$OUT" || exit 1
           work || exit 1 ;;
-  --tuning) mkdir -p "$OUT" || exit 1; tuning "${@:2}" || exit ;;
-  --perf) mkdir -p "$OUT" || exit 1; perf "${@:2}" || exit ;;
+  --tuning) ensure_main; ensure_out
+            mkdir -p "$OUT" || exit 1; tuning "${@:2}" || exit ;;
+  --perf) ensure_main; ensure_out
+          mkdir -p "$OUT" || exit 1; perf "${@:2}" || exit ;;
   --bench) [ $# = 2 ] || [ $# = 3 ] || { echo "usage: dashboard.sh --bench <repo> [<run>]" >&2; exit 2; }
+           ensure_main; ensure_out
            mkdir -p "$OUT" || exit 1
            bench "$2" "${3:-}" || exit 1 ;;
   --older) [ $# = 3 ] || { echo "usage: dashboard.sh --older <repo> <test file>" >&2; exit 2; }
+           ensure_main; ensure_out
            mkdir -p "$OUT" || exit 1
            older "$2" "$3" || exit 1 ;;
   --donewhen|--excerpts|--reviews) [ $# = 3 ] || { echo "usage: dashboard.sh $1 <repo> <card id>" >&2; exit 2; }
+              ensure_main; ensure_out
               mkdir -p "$OUT" || exit 1
               case $1 in --donewhen) set -- donewhen 'Done-when detail' items "$2" "$3" ;; --excerpts) set -- excerpts 'reviewed lines' excerpts "$2" "$3" ;; *) set -- reviews reviews reviews "$2" "$3" ;; esac
               detail "$@" || exit 1 ;;
   --shot) [ $# = 4 ] || { echo "usage: dashboard.sh --shot <repo> <card> <file>" >&2; exit 2; }
+          ensure_main; ensure_out
           mkdir -p "$OUT" || exit 1
           shot "$2" "$3" "$4" || exit 1 ;;
   --debug) [ $# = 3 ] || { echo "usage: dashboard.sh --debug <repo> <round>" >&2; exit 2; }
+           ensure_main; ensure_out
            mkdir -p "$OUT" || exit 1
            detail debug 'debug run' debuggers "$2" "$3" || exit 1 ;;
-  --check) check || exit 1 ;;
-  "") mkdir -p "$OUT" || exit 1
+  --check) ensure_main; check || exit 1 ;;
+  "") ensure_board; ensure_out
+      mkdir -p "$OUT" || exit 1
       render || { echo "dashboard: collection FAILED; data.js keeps the last snapshot" >&2; exit 1; } ;;
   *) echo "usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--reviews <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]" >&2; exit 2 ;;
 esac

@@ -882,6 +882,116 @@ rc=0; err=$(PPL="$T/bad.jsonl" dec digest 2026-01-01 --no-picks 2>&1 >/dev/null)
 [ "$rc" -eq 1 ] && grep -qF "malformed ledger (line 2)" <<<"$err" || fail "malformed ledger (--no-picks) gave rc=$rc err=$err"
 ) & started digest
 
+# --- #3553: deferred workspace discovery, backward chunked latest_cwd() with fallback, bounded flock publish_lock(),
+# and subprocess-trimmed alive() ---
+( fresh collector
+stub git "printf '%s\n' \"\$*\" >> '$T/git-calls'; exec $(printf %q "$(type -P git)") \"\$@\""
+dcall() { local script=$1 body=$2; shift 2; timeout "$(loadlimit 20)" bash -c 'source <(sed "/^case \"\${1:-}\" in/,\$d" "$0"); '"$body" "$script" "$@"; }
+drun() { env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_WORKSPACES -u CONVEYOR_SCRATCH -u CODEX_HOME HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 60)" bash "$DASH" "$@"; }
+mkstream() { jq -cn --arg h "$1" --argjson s "$(snap)" --arg at "$NOWISO" '{host: $h, reachable: true, error: null, records: [{repo: "sample", snap: $s, steered: true, repoUrl: null, lastPushAt: null}], stream: {live: true, heardAt: $at, since: null, error: null}}'; }
+# Bug caught (#3553): eager startup ran `git worktree list` and `state-dir` even for --work, --publish and --check,
+# and broke hostfile precedence or explicit overrides.
+jq -cn '{groups: [], other: []}' > "$T/ssh-out"
+: > "$T/git-calls"
+drun --work >/dev/null || fail "--work failed without CONVEYOR_WORKSPACES"
+mkstream devbox > "$OUT/stream.json"
+drun --publish || fail "--publish failed without CONVEYOR_WORKSPACES"
+# --check with XDG hostfile overriding $MAIN/conveyor/host.json and no CONVEYOR_DASHBOARD_DIR skips state-dir & worktree scan.
+mkdir -p "$T/xdg/conveyor"
+jq -cn '{host: "xdgbox", ssh: "user@xdgbox", main: "/srv/main", records: [{repo: "sample", main: "/srv/main"}]}' > "$T/xdg/conveyor/host.json"
+printf '%s\n%s\n%s\n@@end\n' "$(snap)" "$P_URL" 0 > "$T/ssh-out"
+chk=$(OUT='' XDG_CONFIG_HOME="$T/xdg" drun --check) || fail "--check with XDG hostfile failed"
+[[ $chk == *"xdgbox"*"user@xdgbox"* ]] || fail "--check did not preserve XDG hostfile precedence: $chk"
+! grep -qF "worktree list" "$T/git-calls" || fail "non-limit commands ran git worktree list eagerly: $(cat "$T/git-calls")"
+
+# Deferred limit() discovery: discovers Fast-lane parent when unset, honors CONVEYOR_WORKSPACES/CONVEYOR_SCRATCH overrides when set.
+g worktree add -q --detach "$T/wt-base/Fast-lane"
+stub python3 'if [ "${1-}" = "'"$SOURCE"'/.claude/scripts/dashboard_limit.py" ] && [ "${2-}" = build ]; then
+  printf "%s\t%s\n" "${PP_SCRATCH:-}" "${10-}" > "'"$T"'/limit-args"; echo "{}"; exit 0
+fi
+case "${1-}" in */dashboard_limit.py) exit 1 ;; esac; exec '"$(printf %q "$REALPY")"' "$@"'
+quiet
+: > "$T/git-calls"
+drun || fail "collect without overrides failed"
+grep -qF "worktree list" "$T/git-calls" || fail "collect with unset CONVEYOR_WORKSPACES did not resolve worktrees in limit()"
+[ "$(cat "$T/limit-args")" = "${TMPDIR:-/tmp}/conveyor/scratch/${MAIN//[^A-Za-z0-9]/-}"$'\t'"$T/wt-base" ] \
+  || fail "deferred workspace/scratch discovery gave wrong paths: $(cat "$T/limit-args")"
+: > "$T/git-calls"
+run CONVEYOR_WORKSPACES="$T/ov-ws" CONVEYOR_SCRATCH="$T/ov-scr"
+! grep -qF "worktree list" "$T/git-calls" || fail "collect with explicit CONVEYOR_WORKSPACES still ran git worktree list"
+[ "$(cat "$T/limit-args")" = "$T/ov-scr"$'\t'"$T/ov-ws" ] || fail "explicit overrides lost: $(cat "$T/limit-args")"
+
+# Worktree layout vs installed-plugin layout: worktree copy uses primary checkout's BOARD/VIEW_SRC; non-git install keeps its own.
+mkdir -p "$MAIN/.claude/dashboard" "$T/wt-base/Fast-lane/.claude/scripts" "$T/inst/.claude/scripts" "$T/inst/conveyor/lib" "$T/wt-base/Fast-lane/conveyor/lib"
+for d in "$T/wt-base/Fast-lane" "$T/inst"; do
+  cp "$SOURCE/.claude/scripts/dashboard.sh" "$SOURCE/.claude/scripts/dashboard_panels.sh" "$SOURCE/.claude/scripts/dashboard_service.sh" "$d/.claude/scripts/"
+  cp "$SOURCE/conveyor/lib/ghremote.sh" "$d/conveyor/lib/"
+done
+wt_res=$(unset CONVEYOR_MAIN; CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$T/wt-base/Fast-lane/.claude/scripts/dashboard.sh" 'ensure_board; printf "%s\t%s\t%s\n" "$PP_MAIN" "$BOARD" "$VIEW_SRC"')
+[ "$wt_res" = "$MAIN"$'\t'"$MAIN/.claude"$'\t'"$MAIN/.claude/dashboard" ] || fail "worktree board resolution mismatch: $wt_res"
+inst_res=$(CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$T/inst/.claude/scripts/dashboard.sh" 'ensure_board; printf "%s\t%s\n" "$BOARD" "$VIEW_SRC"')
+[ "$inst_res" = "$T/inst/.claude"$'\t'"$T/inst/.claude/dashboard" ] || fail "installed-plugin layout took checkout BOARD: $inst_res"
+
+# Bug caught (#3553): latest_cwd() scanned whole transcripts from byte 0; naive tail slicing can miss boundary-straddling or distant cwds.
+"$REALPY" - "$T" <<'PY'
+import json, os, sys
+t, pad = sys.argv[1], '{"type":"progress","msg":"' + ('x' * 980) + '"}\n'
+straddle = json.dumps({"cwd": "/straddle", "pad": "y" * 3000}) + '\n'
+for name, body in [
+    ('tail.jsonl', '{"cwd":"/early"}\n' + pad * 80 + '{"cwd":"/tail-dir"}\n{"cwd":123}\n{"cwd":"bad\\nline"}\n{"text":"\\"cwd\\":\\"/fake\\""}\n'),
+    ('straddle.jsonl', '{"cwd":"/older"}\n' + pad * 20 + straddle + pad * 64),
+    ('distant.jsonl', '{"cwd":"/distant"}\n' + pad * 1150 + '{"cwd":"bad\\nline"}\n'),
+    ('empty.jsonl', ''),
+]:
+    open(os.path.join(t, name), 'w').write(body)
+PY
+stub grep "printf '%s\n' \"\$*\" >> '$T/grep-calls'; exec $(printf %q "$(type -P grep)") \"\$@\""
+: > "$T/grep-calls"
+cwd_out=$(PATH="$BIN:$PATH" CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" \
+  'printf "%s\t%s\t%s\t%s\t%s\n" "$(latest_cwd "$1/tail.jsonl")" "$(latest_cwd "$1/straddle.jsonl")" "$(latest_cwd "$1/distant.jsonl")" "$(latest_cwd "$1/empty.jsonl")" "$(latest_cwd "$1/missing.jsonl")"' "$T")
+rm -f "$BIN/grep"
+[ "$cwd_out" = $'/tail-dir\t/straddle\t/distant\t\t' ] || fail "latest_cwd tail/straddle/distant/empty mismatch: $cwd_out"
+! grep -qF "tail.jsonl" "$T/grep-calls" || fail "latest_cwd scanned tail.jsonl whole instead of reading tail chunks"
+grep -qF "distant.jsonl" "$T/grep-calls" || fail "latest_cwd did not fall back to full-file scan for distant.jsonl"
+
+# Bug caught (#3553): publish_lock() spun with mkdir+sleep 0.1 and stale rmdir; bounded flock must fail without
+# writing data.js when held past timeout, wait for a holder to update stream.json and unlock, and release in publish_unlock().
+mkfifo "$T/lck.ready" "$T/lck.go" "$T/lck.enter"
+( exec {hfd}>>"$OUT/cache/.publish.lock"; flock -x "$hfd"; echo ok > "$T/lck.ready"; read -r _ < "$T/lck.go"; exec {hfd}>&- ) &
+HPID=$!
+trap 'kill "${HPID:-}" "${PPID_PUB:-}" 2>/dev/null || true' EXIT
+read -r _ < "$T/lck.ready"
+rm -f "$OUT/data.js"
+rc=0
+lerr=$(CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'PUBLISH_LOCK_WAIT=1; ensure_board; republish' 2>&1) || rc=$?
+[ "$rc" -eq 1 ] && [ ! -e "$OUT/data.js" ] && [[ $lerr == *".publish.lock"* ]] || fail "contended republish did not fail bounded without writing data.js: rc=$rc err=$lerr"
+stub flock "rf=$(printf %q "$(type -P flock)"); if \"\$rf\" -n \"\${@: -1}\" 2>/dev/null; then exit 98; fi; echo in > '$T/lck.enter'; exec \"\$rf\" \"\$@\""
+drun --publish &
+PPID_PUB=$!
+exec {efd}<>"$T/lck.enter"; read -t 15 -r _ <&"$efd" || fail "--publish did not enter publish_lock"; exec {efd}>&-
+mkstream after-unlock > "$OUT/stream.json.new" && mv -f "$OUT/stream.json.new" "$OUT/stream.json"
+echo go > "$T/lck.go"
+wait "$HPID" || fail "lock holder failed"
+wait "$PPID_PUB" || fail "--publish failed after lock release"
+rm -f "$BIN/flock"
+grep -qF '"host":"after-unlock"' "$OUT/data.js" || fail "--publish read stream.json before lock release"
+CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'publish_lock && ! flock -n "$CACHE/.publish.lock" true && publish_unlock && flock -n "$CACHE/.publish.lock" true' || fail "publish_lock/publish_unlock did not hold and release $CACHE/.publish.lock"
+
+# Bug caught (#3553): alive() forked cat/date/subshells every 15 s; verify valid DASH_ALIVE JSON with failing cat and date stubs.
+stub cat 'exit 99'
+stub date 'exit 99'
+printf '12345\n' > "$OUT/.view"
+printf '"cycleStartedAt":"2026-01-01T00:00:00Z","lastCycleSec":4' > "$OUT/.cycle"
+printf '{"heardAt":"2026-01-01T00:00:00Z","host":"devbox"}\n' > "$OUT/stream-alive.json"
+printf '{"idle":true,"since":"2026-01-01T00:00:00Z"}\n' > "$OUT/idle.json"
+PATH="$BIN:$PATH" CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$DASH" 'alive' || fail "alive() forked cat or date or failed"
+rm -f "$BIN/cat" "$BIN/date"
+sed -e '1s/^window\.DASH_ALIVE = //' -e '$s/;$//' "$OUT/alive.js" | jq -e '
+  (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")) and .view == "12345" and (.snapshotAgeSec | type == "number")
+  and .stream == {heardAt: "2026-01-01T00:00:00Z", host: "devbox"} and .idleSec == 600 and .lastCycleSec == 4' >/dev/null \
+  || fail "alive.js shape wrong: $(cat "$OUT/alive.js" 2>&1)"
+) & started collector
+
 # Every part ended and passed; a part that failed stopped at its FAIL line, above.
 bad=()
 for p in "${PARTS[@]}"; do wait "${p#*:}" || bad+=("${p%%:*}"); done

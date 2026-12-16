@@ -781,7 +781,8 @@ publish() {
   printf ';\n' >> "$PUB"
   chmod 644 "$PUB" && mv -f "$PUB" "$OUT/data.js" || return 1
   chmod 644 "$RUN/limit.out" && mv -f "$RUN/limit.out" "$OUT/limit.json" || return 1
-  rm -rf "$RUN" ${LCK:+"$LCK"}; RUN='' PUB='' LCK=''
+  rm -rf "$RUN"; RUN='' PUB=''
+  publish_unlock
 }
 
 # --publish: data.js again from the live feed's stream.json and the parts the last cycle kept. When neither stream.json
