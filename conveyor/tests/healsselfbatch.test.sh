@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh" # sbsetup()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # nicards: the record of the cards with no GitHub issue
 
@@ -21,12 +22,6 @@ sbentries() {
     jq -cn --arg i "h-$i" --arg a "$1" --arg e "$2" --arg f "[P2] src/f$i.sh:3 fault $i. Proof: p" \
       '{id: $i, card: "c0-1", issue: 1, repo: "r", area: $a, finding: $f, why: "w", effect: $e, from: "review", time: (now | todate)}'
   done >> "$ST/selfheals.jsonl"
-}
-# sbsetup <control rules...>: a fresh main with no issue, the rules set, and card c0-1 landed. The batch cards are
-# cards with no GitHub issue (followupissues off), so they are read from the Tests page's record.
-sbsetup() {
-  setup '[]'; landed 1 >> "$ST/cards.jsonl"
-  loop control rules followupissues=off "$@" >/dev/null || fail "control rules did not take followupissues=off $*"
 }
 # The Self-heals batch cards filed, as [title, held, the number of entries it holds].
 sbcards() {

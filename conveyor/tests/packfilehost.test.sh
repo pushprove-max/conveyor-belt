@@ -34,8 +34,7 @@ t_filecpuside() {
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
-SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/packrunners.sh" # packcopy()
 
 # Main ($R) with this checkout's one-file runner as test.fileCommand, the host file <host json>, and card c7's worktree
 # with conveyor/tests/s.test.sh, an engine case file (share_casefile(): the runner's way of running the file that
@@ -43,12 +42,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # that list, as a card's test step runs it, with <path> leading PATH: its exit in RC, voidrun() of it in
 # $T/$CASE/void, and the run's logs (testlogs()) in $T/$CASE/log.
 hostrun() { # <host json> <path>
-  local p
   setup '[]'
   # The fixture's main ignores conveyor/ (its state folder): these are added with -f, as the engine's files are tracked.
-  for p in .conveyor/test-file.sh .conveyor/test-share.sh; do
-    mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied into main"
-  done
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
   tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
   mkdir -p "$R/conveyor/tests" "$XDG_CONFIG_HOME/conveyor" && printf '%s\n' "$1" > "$XDG_CONFIG_HOME/conveyor/host.json" \
     && printf "touch '%s'\n" "$T/$CASE/ran" > "$R/conveyor/tests/s.test.sh" && git -C "$R" add -f conveyor/tests/s.test.sh \
@@ -97,11 +93,9 @@ t_hostnostart() {
 # though releasing that share could not make enough room. Also verifies it still waits when releasing the share WOULD
 # leave enough room (9,000 MB free).
 t_hostsharewait() {
-  local b=$T/$CASE/bin sd=$T/$CASE/shares hold='' p
+  local b=$T/$CASE/bin sd=$T/$CASE/shares hold=''
   setup '[]'
-  for p in .conveyor/test-file.sh .conveyor/test-share.sh conveyor/lib/slots.sh conveyor/lib/portable.sh; do
-    mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied"
-  done
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh conveyor/lib/slots.sh conveyor/lib/portable.sh
   tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
   mkdir -p "$b" "$sd" "$R/conveyor/tests" "$XDG_CONFIG_HOME/conveyor" \
     && printf '%s\n' '{"testTmpMB": 4096, "testTmpWaitSec": 0}' > "$XDG_CONFIG_HOME/conveyor/host.json" \

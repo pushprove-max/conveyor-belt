@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 
 # Bug it catches: between #20's landed line with filing and its filed line, no entry of TACARDS names its review
 # follow-up yet, so an adopt then (a turn, or a Board refresh) saved the control record without the pin of #20, and the
@@ -16,7 +17,7 @@
 t_h19bpinfiling() {
   setup "$(jq -cs . <(issue 21 2026-01-01 P2))"
   landed 20 | jq -c '.filing = true' >> "$ST/cards.jsonl"
-  jq -c '.order = [20]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
+  ctlset '.order = [20]'
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'i=$(cat "$STUB/issues.json"); lockedfor "the test adopt" adopt "$i" || exit 9; jq -c "{filing: .order}" "$CONTROL"
     append "{\"card\":\"c0-20\",\"issue\":20,\"step\":\"filed\",\"followups\":[]}" || exit 9
@@ -32,7 +33,7 @@ t_h19bpinfiling() {
 # far issue lookup runs in the foreground.
 t_h19bnowshare() {
   setup "$(jq -cs '.[0].body = "Depends on: other/repo#3, other/repo#4" | .' <(issue 6 2026-01-01 P2))"
-  jq -c '.now = [7]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
+  ctlset '.now = [7]'
   for i in 1 2 3; do
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
   done
@@ -53,7 +54,7 @@ t_h19bnowshare() {
 # gh issue list is called once.
 t_h19bnowdeadline() {
   setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 6 2026-01-01 P2))"
-  jq -c '.now = [7]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
+  ctlset '.now = [7]'
   for i in 1 2 3; do
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
   done
@@ -83,7 +84,7 @@ t_umbrellanowshare() {
   printf '3 6\n4 8\n' > "$STUB/subs"
   jq -cs '.[1].parts = [{ref: "#8", number: 8, open: false}]' <(issue 3 2026-01-01) <(issue 4 2026-01-02) > "$STUB/kept.json"
   { landed 5; jq -cn '{card: "c1-3", issue: 3, step: "split", time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: {verdict: "split", why: "two parts", filed: [5]}}'; } >> "$ST/cards.jsonl"
-  jq -c '.now = [99]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
+  ctlset '.now = [99]'
   for i in 1 2 3; do
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
   done
@@ -107,7 +108,7 @@ t_umbrellanowshare() {
 # and an empty fresh list drops remaining pins too.
 t_h19badoptpinclosed() {
   setup "$(jq -cs . <(issue 1 2026-01-01 P1))"
-  jq -c '.order = [1, 2]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
+  ctlset '.order = [1, 2]'
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'seen=$(ctl); i=$(cat "$STUB/issues.json")
     lockedfor "test adopt 1" adopt "$i" "$seen" || exit 9; jq -c "{closed: .order}" "$CONTROL"
@@ -123,8 +124,7 @@ t_h19badoptpinclosed() {
 # Here the records cannot be written: #5 is back in now with its nowAt 1, and #6 keeps its own.
 t_h19bpickrestore() {
   setup '[]'
-  jq -c '.now = [5, 6] | .nowAsked = 2 | .nowAt = {"5": 1, "6": 2}' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" \
-    || fail "the control record could not be written"
+  ctlset '.now = [5, 6] | .nowAsked = 2 | .nowAt = {"5": 1, "6": 2}'
   touch "$ST/cards.jsonl" && chmod a-w "$ST/cards.jsonl" || fail "the card records could not be made read-only"
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'pickedput "{\"card\":\"c5-5\",\"issue\":5,\"step\":\"picked\"}" 5 c5-5; echo "rc=$?"'
@@ -145,7 +145,7 @@ t_h19bpinfilingcards() {
     '{"card":"c1-20","issue":20,"step":"blocked","time":"2026-11-01T00:03:00Z","result":"blocked"}' \
     '{"card":"c1-22","issue":22,"step":"landed","time":"2026-11-01T00:00:00Z","result":"ok","filing":true}' \
     '{"card":"c2-22","issue":22,"step":"picked","time":"2026-11-01T00:01:00Z","result":"ok"}' >> "$ST/cards.jsonl"
-  jq -c '.order = [20, 22]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record"
+  ctlset '.order = [20, 22]'
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'i=$(cat "$STUB/issues.json"); lockedfor "the test adopt" adopt "$i" || exit 9; jq -c .order "$CONTROL"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[22]' ] \

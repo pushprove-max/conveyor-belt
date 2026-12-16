@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 
 # A retry with no next card held review entries forever, even after the issue closed on GitHub.
 t_healsbatchretryclosed() {
@@ -131,11 +132,4 @@ t_healsbatchcountsnap() {
 # kept off this file on a pass the cache held from a faster run, and t_healsbatchcount's clock was never read again.
 # The real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc
 # (cachehits(), as the cache gives one): it runs the file, saying why, and writes no pass or off line to keep it off.
-t_healsbatchcountnocache() {
-  local f=conveyor/tests/healsbatchcount.test.sh w=$T/$CASE/wt
-  setup '[]'
-  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; cachehits() { printf "%s\tabc\n" '"$f"'; }; TEST_FILES='"$f"' cacheoff '"$(printf %q "$w")"
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" ] \
-    && ! grep -q "$f" "$w.rerun" 2>/dev/null \
-    || fail "cacheoff with this repository's pack and a kept pass of $f did not run it as noCache (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$w.rerun" 2>/dev/null)"
-}
+t_healsbatchcountnocache() { nocachecheck conveyor/tests/healsbatchcount.test.sh; }

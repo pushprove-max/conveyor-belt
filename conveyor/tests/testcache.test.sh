@@ -44,7 +44,7 @@ t_cacheoffpicked() {
     || fail "cacheoff with no TEST_FILES did not keep off the unchanged pass of b.test.sh: $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
 
-# The run before the push of c2 (pushtests()) runs lib/cart.test.js, the file linked to the landings, and $TESTCACHE
+# The run before the push of c2 (pushtests()) selects lib/cart.test.js, the file linked to the landings, and $TESTCACHE
 # also holds a pass of lib/other.test.js, which no landing links. Bug it catches: pushtests() looked up every row of
 # $TESTCACHE, so each push hashed the inputs of every file ever kept, not only of the files it was to run. The
 # lookup must hash lib/cart.test.js's row and not lib/other.test.js's. The row of lib/cart.test.js holds its hash on

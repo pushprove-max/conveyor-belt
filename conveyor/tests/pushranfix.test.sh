@@ -5,7 +5,8 @@
 # test file (pushbatchtests all) no longer holds main's commit once the owner picks the linked files (checkheld()); the
 # fix card of a failed run before the push is named by health and pushed at once past the batch rule (pushfixowed(),
 # redheld()); a push the rule Push when a card lands refused as it started is tried again at once once the rule is on
-# (pushended()); the run that looks for the landing that broke a file is untraced (pushtests(), lib/pushrun.sh). The fixtures are pushtests.test.sh's (pushfix, pushnow, PUSHTURN, STUBPUSH), in helpers/pushtests.sh.
+# (pushended()); the run that looks for the landing that broke a file is untraced, and a failed run records its file's
+# output excerpt (pushtests(), lib/pushrun.sh). The fixtures are pushtests.test.sh's (pushfix, pushnow, PUSHTURN, STUBPUSH), in helpers/pushtests.sh.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -106,4 +107,18 @@ t_pushsearchnotrace() {
     || fail "the run at c1 ($c1) that looked for the landing that broke lib/cart.test.js was traced (want CONVEYOR_TEST_NOTRACE 1): $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
   grep -qxF "$c0 lib/cart.test.js 1" "$STUB/ran" \
     || fail "the probe at c0 ($c0), the commit before the oldest landing, was traced or not run (want CONVEYOR_TEST_NOTRACE 1): $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+}
+
+# Bug it catches: the run before a push (pushtests(), lib/pushrun.sh) that failed a test file wrote its push record
+# with no excerpt, so the Foreman's push blocked wake and `foreman status` had none of the file's output to show, as
+# they have for a failed pre-push hook (hookexcerpt()). lib/cart.test.js fails on main, printing why: the record's
+# excerpt is that output under the file's `== ` line.
+t_pushtestsexcerpt() {
+  pushfix true
+  # shellcheck disable=SC2016 # expanded by the stand-in runner
+  printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1" || { echo "cart.js does not hold good"; exit 1; }' > "$STUB/one"
+  pushnow
+  [ "$(jq -r 'select(.step == "push" and .result == "fail" and .kind == "check") | .excerpt' "$ST/cards.jsonl" 2>/dev/null)" \
+    = "$(printf '%s\n' '== lib/cart.test.js' 'cart.js does not hold good')" ] \
+    || fail "the push record of the failed run before the push has no excerpt of lib/cart.test.js's output: $(grep '"step":"push"' "$ST/cards.jsonl") $(cat "$T/$CASE/push.out")"
 }

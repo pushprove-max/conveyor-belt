@@ -139,7 +139,7 @@ t_pickplancommit() {
 t_pickplanbackparents() {
   local a=c20261101T000000-main-0 out y o
   setup "[]"
-  printf 'Fix it.\n\nDepends on: %s\n' "$a" > "$STUB/body.7" && printf 'Fix it.\n' > "$STUB/body.8" && mkdir -p "$ST/testactions" && jq -n --arg a "$a" '{cards: [
+  jq -cn --arg a "$a" '[{number: 7, body: "Fix it.\n\nDepends on: \($a)\n"}, {number: 8, body: "Fix it.\n"}]' > "$STUB/closed-issues.json" && mkdir -p "$ST/testactions" && jq -n --arg a "$a" '{cards: [
     {id: $a, title: "a", body: "Do a.", time: "2026-10-31T00:00:00Z", card: $a, label: "Card"},
     {id: "cX", title: "x", body: "Do x.", time: "2026-11-01T00:00:00Z", card: null, label: "Review follow-up of #7", parent: 7},
     {id: "cZ", title: "z", body: "Do z.", time: "2026-11-03T00:00:00Z", card: null, label: "Review follow-up of #8", parent: 8},
@@ -286,7 +286,7 @@ t_pickplanheld() {
 # runs during the plan's GitHub read: no card of cU is picked.
 t_pickplansplitpart() {
   setup '[]'
-  printf 'Fix it.\n' > "$STUB/body.7" && mkdir -p "$ST/testactions" && jq -n '{cards: [
+  printf '%s\n' '[{"number": 7, "body": "Fix it.\n"}]' > "$STUB/closed-issues.json" && mkdir -p "$ST/testactions" && jq -n '{cards: [
     {id: "cF", title: "f", body: "Depends on: other/repo#5", time: "2026-11-01T00:00:00Z", card: null, label: "Card"},
     {id: "cP", title: "p", body: "Do p.", time: "2026-11-01T00:00:01Z", card: null, label: "Split part of #7", held: true},
     {id: "cU", title: "u", body: "Fix u.", time: "2026-11-01T00:00:02Z", card: null, label: "Review follow-up of #7", parent: 7}]}' > "$ST/testactions/cards.json" \

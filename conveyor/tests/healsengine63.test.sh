@@ -68,7 +68,7 @@ t_h63nowparent() {
   setup "[$(issue 5 2026-01-01)]"
   mkdir -p "$ST/testactions"
   echo '{}' > "$ST/pickparents"
-  echo 'Depends on: #5' > "$STUB/body.7"
+  printf '%s\n' '[{"number": 7, "body": "Depends on: #5\n"}]' > "$STUB/closed-issues.json"
   jq -cn --arg id "$id" '{cards: [{id: $id, card: null, held: true, parent: 7, label: "Review follow-up of #7",
     title: "f", body: "", time: "2026-12-01T00:00:01Z", labels: []}]}' > "$ST/testactions/cards.json" || fail "the record of cards"
   out=$(loop control now "$id" 2>&1) && fail "control now $id accepted a follow-up waiting on #5"

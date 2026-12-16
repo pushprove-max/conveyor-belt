@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline(), usdcard(), usdsession()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 
 # Bug it catches: dayspent() chose the day's lines and wrote its reading to the turn's file (DAYSPENT) after it priced
 # them, so pricing that ran past midnight gave yesterday's sum today's file time, and every other project's
@@ -17,6 +18,8 @@
 # real clock, a later day: the file must not keep that day's reading. A second call on the real clock, $2 spent today,
 # must still write its reading, which the other projects read (a fix that never writes passes the first check alone).
 # The real clock is read: the line of today is dated by it, so any day after 2026-11-01 gives the same result.
+# noCache: true (this file's test.files entry, .conveyor/project.json): dayspent() compares the file's real OS mtime
+# against today, so t_h25dayturn() reads the real clock and a kept pass must not hide a clock-dependent failure.
 # Bug it catches: the second call read today in UTC, so a run across UTC midnight left c0-b (dated at setup) out of
 # today and printed 0. It runs in the time zone where the line's time is noon, 11 hours or more from a midnight.
 t_h25dayturn() {
@@ -35,6 +38,10 @@ t_h25dayturn() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'9.1\nlate: \n2\ntoday: 2' ] \
     || fail "dayspent at 23:59:59 of 2026-11-01, written on a later day, did not print \$9.10 or left that day's reading in the turn's file, or the reading of today (\$2) was not written (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cacheoff(), lib/testcache.sh)
+# could reuse a kept pass without running t_h25dayturn() against the real clock.
+t_h25nocache() { nocachecheck conveyor/tests/healsengine25.test.sh; }
 
 # Bug it catches: usdleft() raised the cap of a retry to one cent when the tries before it had spent all of USDBASE,
 # so a build the API refused after it spent the $2 left ran again (four more tries) past the dollar limit; and it

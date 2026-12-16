@@ -21,12 +21,12 @@ wrstub() { # <the review's lines, one a line>
   printf '%s\n' "reviewed() { echo x >> \"\$STUB/wr.calls\"; printf '%s\n' \"\$2\" > \"\$STUB/wr.brief\"; printf '%s\n' $1 > \"\$1.review\"; echo '{\"model\":\"m\",\"sec\":1}'; }"
 }
 # Parts #8 and #9 landed on main, #9 first in the same second (its line first: the brief keeps that order, not the
-# numbers'), each with its body on GitHub (the gh stub's body.<n>).
+# numbers'), each with its body on GitHub (the gh stub's closed-issues.json).
 wrparts() {
   local h; h=$(git -C "$R" rev-parse HEAD) || fail "main's head could not be read"
   jq -cn --arg h "$h" '{card: "c2-9", issue: 9, step: "landed", time: "2026-12-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $h, reason: "", product: false},
     {card: "c3-8", issue: 8, step: "landed", time: "2026-12-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $h, reason: "", product: false}' >> "$ST/cards.jsonl"
-  echo 'PART-BODY of 8' > "$STUB/body.8"; echo 'PART-BODY of 9' > "$STUB/body.9"
+  printf '%s\n' '[{"number": 8, "body": "PART-BODY of 8\n"}, {"number": 9, "body": "PART-BODY of 9\n"}]' > "$STUB/closed-issues.json"
 }
 
 # Issue 3214, D1 and D3. Bug it catches: the parent closed when its last part landed, and no review read the parts
@@ -58,7 +58,7 @@ t_wholereviewkept() {
     umbrellas '$WR7'"
   [ "$(wc -l < "$STUB/wr.calls")" = 1 ] && ! grep -qx 7 "$STUB/closed" 2>/dev/null \
     || fail "a second turn ran the review again or closed #7 while its follow-up $fu is open (calls: $(cat "$STUB/wr.calls")): $(cat "$T/$CASE/run.out")"
-  echo "[{\"number\": ${fu#\#}}]" > "$STUB/closed-issues.json"
+  jq -c --argjson n "${fu#\#}" '. + [{number: $n}]' "$STUB/closed-issues.json" > "$STUB/closed.new" && mv "$STUB/closed.new" "$STUB/closed-issues.json"
   fx_in "$(wrstub '"VERDICT: GO"')
     umbrellas '$WR7'"
   [ "$(wc -l < "$STUB/wr.calls")" = 1 ] && grep -qx 7 "$STUB/closed" 2>/dev/null \

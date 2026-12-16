@@ -20,6 +20,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 
 # pfix's landing c1 (issue 1) pushed through main's pre-push hook, which fails the check typecheck-web (no test file):
 # the real push (pnow) holds it as a failed check. Sets base and l1.
@@ -339,7 +340,8 @@ t_pushblockblockedred() {
   pfix
   jq -cn --arg s "$l1" '{reds: [{sha: $s, cases: [{case: "lib/a.test.sh: adds", file: "lib/a.test.sh", by: "c9", files: ["lib/a.test.sh"], last: ""}], card: "cx"}]}' > "$ST/mainred.json"
   jq -cn '{card: "cx", issue: 0, step: "picked", time: "2026-11-18T10:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", mainRed: "x"}, {card: "cx", issue: 0, step: "blocked", time: "2026-11-18T10:02:00Z", tokens: {claude: 0, codex: 0}, result: "failed", sha: "", reason: "tests failed"}' >> "$ST/cards.jsonl"
-  # at is signalled again as pushred ends: one that never reaches redswapped() fails at once (no swapped mark), not at timeout.
+  # redswapped() writes swapped before signalling at, and at is signalled again as pushred ends: a pushred that never
+  # reaches redswapped() wakes ev_wait at once and fails on the missing swapped mark, not at ev_wait's timeout.
   { ( eng "eval \"\$(declare -f line | sed '1s/^line /swapline /')\"; line() { [ \"\${FUNCNAME[1]}\" != redswapped ] || { : > \"\$T/\$CASE/swapped\" && ev_signal at && ev_wait go; }; swapline \"\$@\"; }; pushred $l1 typecheck-web c1 1" ) > "$T/$CASE/red.out" 2>&1; ev_signal at; } & p=$!
   ev_wait at && [ -e "$T/$CASE/swapped" ] || fail "pushred $l1 typecheck-web c1 1 did not close cx: $(cat "$T/$CASE/red.out")"; ( eng 'locked retry cx' ) > "$T/$CASE/retry.out" 2>&1 & r=$!
   wait_until 'lockwaits "$r" || ! kill -0 "$r" 2>/dev/null'; ev_signal go; wait "$p"; wait "$r"
@@ -459,14 +461,7 @@ t_pushrednochangelimit() {
 # kept off this file on a pass the cache held from a faster run, and t_pushrednochangelimit's clock was never read
 # again. The real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc
 # (cachehits(), as the cache gives one): it runs the file, saying why, and writes no pass or off line to keep it off.
-t_pushblockfixnocache() {
-  local f=conveyor/tests/pushblockfix.test.sh w=$T/$CASE/wt
-  setup '[]'
-  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; cachehits() { printf "%s\tabc\n" '"$f"'; }; TEST_FILES='"$f"' cacheoff '"$(printf %q "$w")"
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" ] \
-    && ! grep -q "$f" "$w.rerun" 2>/dev/null \
-    || fail "cacheoff with this repository's pack and a kept pass of $f did not run it as noCache (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$w.rerun" 2>/dev/null)"
-}
+t_pushblockfixnocache() { nocachecheck conveyor/tests/pushblockfix.test.sh; }
 # Bug it catches: a dry run of the push that failed with no hook failing (the second push URL holds a LANDING commit
 # main lacks, so it refuses the push and git gives the hook no line for it) was read as the check failing, with no
 # failing test, or as it passing. The card is blocked saying the dry run failed with no hook failing, and is not closed.
@@ -583,18 +578,4 @@ t_pushredlatereplaced() {
     '[{"card": "cnew1", "step": "picked"}]'
   out=$(eng "$PUSHLATE"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
   pushlatekept "nochange on cfix (no change; cases fail on main, held by cnew1 on the belt: redreplaced())" "$out"
-}
-
-# Bug it catches: the run before a push (pushtests(), lib/pushrun.sh) that failed a test file wrote its push record
-# with no excerpt, so the Foreman's push blocked wake and `foreman status` had none of the file's output to show, as
-# they have for a failed pre-push hook (hookexcerpt()). lib/cart.test.js fails on main, printing why: the record's
-# excerpt is that output under the file's `== ` line.
-t_pushtestsexcerpt() {
-  pushfix true
-  # shellcheck disable=SC2016 # expanded by the stand-in runner
-  printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1" || { echo "cart.js does not hold good"; exit 1; }' > "$STUB/one"
-  pushnow
-  [ "$(jq -r 'select(.step == "push" and .result == "fail" and .kind == "check") | .excerpt' "$ST/cards.jsonl" 2>/dev/null)" \
-    = "$(printf '%s\n' '== lib/cart.test.js' 'cart.js does not hold good')" ] \
-    || fail "the push record of the failed run before the push has no excerpt of lib/cart.test.js's output: $(grep '"step":"push"' "$ST/cards.jsonl") $(cat "$T/$CASE/push.out")"
 }

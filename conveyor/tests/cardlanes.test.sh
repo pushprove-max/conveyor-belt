@@ -110,7 +110,7 @@ t_capkeep() {
   [ "$(jq -c '[.cap, (.lanes | length)]' "$ST/control.json")" = '[null,6]' ] || fail "cap off keep with open lanes did not cut them to six: $(jq -c '[.cap, .lanes]' "$ST/control.json")"
   loop control lanes '[]' > /dev/null && loop control cap 3 keep > /dev/null || fail "control cap 3 keep with no lanes listed was refused"
   # Bug it catches: a check that read .lanes with no default failed on a new project's record, whose defaults have no lanes key.
-  jq -c 'del(.lanes)' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the lanes key could not be taken out"
+  ctlset 'del(.lanes)'
   out=$(loop control cap off keep 2>&1) && [ "$(jq -c '[.cap, has("lanes")]' "$ST/control.json")" = '[null,false]' ] \
     || fail "control cap off keep on a control record with no lanes key was refused, or wrote lanes: $out $(cat "$ST/control.json")"
 }
@@ -130,7 +130,7 @@ t_lanesfrom() {
   loop control lanes '[[],[],["red"]]' from '[["issue"],[],["red"]]' > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[[],[],["red"]]' ] \
     || fail "control lanes '[[],[],[\"red\"]]' from the lanes held did not write them: $(jq -c .lanes "$ST/control.json")"
   # A record that lists no lanes holds [] (all open).
-  jq 'del(.lanes)' "$ST/control.json" > "$T/$CASE/c" && mv "$T/$CASE/c" "$ST/control.json"
+  ctlset 'del(.lanes)'
   loop control lanes '[["test"]]' from '[]' > /dev/null && [ "$(jq -c .lanes "$ST/control.json")" = '[["test"]]' ] \
     || fail "control lanes '[[\"test\"]]' from '[]' over a record with no lanes did not write them: $(jq -c .lanes "$ST/control.json")"
   out=$(loop control lanes '[[]]' from '[["nope"]]' 2>&1); [ $? = 2 ] || fail "control lanes '[[]]' from '[[\"nope\"]]' was not refused: $out"

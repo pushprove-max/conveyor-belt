@@ -55,7 +55,7 @@ t_pickturnlanes() {
 t_pickturnended() {
   local a=c20261101T000000-main-0 out
   setup '[]'
-  printf 'Fix it.\n' > "$STUB/body.7" && mkdir -p "$ST/testactions" && jq -n --arg a "$a" '{cards: [
+  printf '%s\n' '[{"number": 7, "body": "Fix it.\n"}]' > "$STUB/closed-issues.json" && mkdir -p "$ST/testactions" && jq -n --arg a "$a" '{cards: [
     {id: "cF", title: "f", body: "Depends on: other/repo#5", time: "2026-11-01T00:00:00Z", card: null, label: "Card"},
     {id: "cP", title: "p", body: "Do p.", time: "2026-11-01T00:00:01Z", card: $a, was: ["c20261031T000000-main-0"], label: "Split part of #7"},
     {id: "cU", title: "u", body: "Fix u.", time: "2026-11-01T00:00:02Z", card: null, label: "Review follow-up of #7", parent: 7}]}' > "$ST/testactions/cards.json" \
