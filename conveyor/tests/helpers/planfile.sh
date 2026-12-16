@@ -1,22 +1,28 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of planfile.test.sh, the filing of a plan, and of its sibling plan tests (pf_setup, pf_bodies,
-# pf_batch, pf_plain, pf_round, pf_nowrite, pf_journal): each file that uses them sources this file.
+# Case helpers of planfile.test.sh, the filing of a plan, and of its sibling plan tests (pf_setup, pf_setup_plain,
+# pf_bodies, pf_put, pf_batch_write, pf_batch_put, pf_batch, pf_plain, pf_round, pf_nowrite, pf_journal): each file
+# that uses them sources this file.
 # shellcheck disable=SC2034 # PFID and the PFB bodies are read by the case file that sources this file
 
-# The setup of a filing case: a fresh main with no issue (setup), and a clean copy of the immutable baseline plan
-# template PFID (plan.json at planRev 4, decision/plan, mockup/ui, decision/batch, round 1 with no finding, and
-# plan.md, ui.html, b2, b3, batch.json), built once per test run through template() with real `loop plan artifact`
-# and `prvmanifest()`. Neither live worktrees nor filing journals are shared or cached.
-pf_setup() {
+# <template name> <make function>: a fresh main with no issue (setup), and a clean copy of an immutable baseline plan
+# template PFID built once per test run through template() with real `loop plan artifact` and `prvmanifest()`. Neither
+# live worktrees nor filing journals are shared or cached.
+pf_copy() {
   setup '[]'
   PFID=0123456789ab
   pf_vars
-  template planfile pf_make || fail "the planfile template could not be made"
+  template "$1" "$2" || fail "the $1 template could not be made"
   rm -rf "$ST/plans/$PFID" && mkdir -p "$ST/plans" && chmod 700 "$ST/plans" \
-    && cp -a "$FIXTURE.planfile/plans/$PFID" "$ST/plans/$PFID" \
-    && cp -a "$FIXTURE.planfile/case/." "$T/$CASE/" \
-    || fail "the planfile template could not be copied"
+    && cp -a "$FIXTURE.$1/plans/$PFID" "$ST/plans/$PFID" \
+    && cp -a "$FIXTURE.$1/case/." "$T/$CASE/" \
+    || fail "the $1 template could not be copied"
 }
+# The setup of a filing case (plan.json at planRev 4, decision/plan, mockup/ui, decision/batch, round 1 with no
+# finding, and plan.md, ui.html, b2, b3, batch.json).
+pf_setup() { pf_copy planfile pf_make; }
+# The setup of a plain-plan filing case (pf_setup's artifacts plus decision/plain, decision/batch with no mockup,
+# round 1 with no finding, and plain.md alongside plan.md, ui.html, b2, b3, batch.json).
+pf_setup_plain() { pf_copy planfile_plain pf_make_plain; }
 # <folder>: builds the immutable baseline plan fixture once per test run into <folder>/plans and <folder>/case,
 # using real `loop plan artifact` and `prvmanifest()`, then discards the temporary workspace.
 pf_make() (
@@ -29,14 +35,33 @@ pf_make() (
     state: "done", run: 1, pid: null, pstart: null, created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", reason: null}' > "$ST/plans/$PFID/plan.json" \
     || fail "the plan could not be written"
   pf_bodies
+  pf_batch_write "$PFB2" "$PFB3"
   loop plan artifact "$PFID" decision plan "$T/$CASE/plan.md" > /dev/null \
     && loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null \
+    && loop plan artifact "$PFID" decision batch "$T/$CASE/batch.json" > /dev/null \
     || fail "the plan's artifacts could not be stored"
-  pf_batch "$PFB2" "$PFB3"
+  pf_round '[]'
   mkdir -p "$1/plans" "$1/case" && chmod 700 "$1/plans" \
     && cp -a "$ST/plans/$PFID" "$1/plans/$PFID" && rm -rf "$1/plans/$PFID/lock" "$1/plans/$PFID/filing" \
     && cp -a "$T/$CASE/plan.md" "$T/$CASE/ui.html" "$T/$CASE/b2" "$T/$CASE/b3" "$T/$CASE/batch.json" "$1/case/" \
     && rm -rf "$1/_build" || fail "the planfile template could not be kept"
+)
+# <folder>: builds the immutable plain-plan fixture once per test run into <folder>/plans and <folder>/case,
+# starting from the baseline planfile template and storing decision/plain and the plain batch with real
+# `loop plan artifact` and `prvmanifest()`, then discards the temporary workspace.
+pf_make_plain() (
+  T=${1%/*} CASE=${1##*/}/_build
+  export XDG_CONFIG_HOME=$1/_build/config
+  unset GH_REPO CONVEYOR_NOW
+  pf_setup
+  pf_plain
+  pf_batch_write "$PFB2" "$PFB3N" 'del(.mockup) | .plan = "plain"'
+  loop plan artifact "$PFID" decision batch "$T/$CASE/batch.json" > /dev/null || fail "the plain batch could not be stored"
+  pf_round '[]'
+  mkdir -p "$1/plans" "$1/case" && chmod 700 "$1/plans" \
+    && cp -a "$ST/plans/$PFID" "$1/plans/$PFID" && rm -rf "$1/plans/$PFID/lock" "$1/plans/$PFID/filing" \
+    && cp -a "$T/$CASE/plan.md" "$T/$CASE/plain.md" "$T/$CASE/ui.html" "$T/$CASE/b2" "$T/$CASE/b3" "$T/$CASE/batch.json" "$1/case/" \
+    && rm -rf "$1/_build" || fail "the plain planfile template could not be kept"
 )
 # Baseline issue bodies PFB1 (the umbrella), PFB2, PFB3 (a UI child of lines M1-5 of the mockup) and PFB3N.
 pf_vars() {
@@ -61,11 +86,24 @@ pf_batch_write() {
     {title: "Plan batch store", body: $b2}, {title: "Start button", body: $b3}]} | '"${3:-.}" > "$T/$CASE/batch.json" \
     || fail "the batch could not be written"
 }
+# <decision|mockup> <name> <file>: store an artifact of PFID through fx_in and the engine's real prvartifact().
+pf_put() {
+  local cmd
+  # shellcheck disable=SC2016 # expanded in fx_in
+  printf -v cmd '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && prvartifact %q %q %q %q' "$PFID" "$1" "$2" "$3"
+  fx_in "$cmd"
+  [ "$RC" = 0 ] || fail "the $1 $2 could not be stored (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# <body 2> <body 3> [<jq filter>]: write and store PFID's decision batch through the engine's real prvartifact()
+# without rewriting review round 1 (use when the case does not assert .saved.review; prvgate() checks only open P0s).
+pf_batch_put() {
+  pf_batch_write "$@"
+  pf_put decision batch "$T/$CASE/batch.json"
+}
 # <body 2> <body 3> [<jq filter>]: the plan's batch, @1 with PFB1, given to the filter (each value it makes written, a
 # line each), stored as its decision batch, then a review round of the plan as it is now (pf_round).
 pf_batch() {
-  pf_batch_write "$@"
-  loop plan artifact "$PFID" decision batch "$T/$CASE/batch.json" > /dev/null || fail "the batch could not be stored"
+  pf_batch_put "$@"
   pf_round '[]'
 }
 # The decision plain: the plan's items with no mockup named, for a batch with no mockup (pf_batch's filter
