@@ -751,3 +751,108 @@ test('an in-flight draft run shows drafting status in the banner and tasks, sepa
   assert.equal($(w, '.plan-bar-run'), null);
   assert.equal(spend(), '$1.38 / $5.00', 'settled draft spend is not double-counted');
 });
+
+// Bug it catches (#3611): Copy Markdown and Download .md stayed enabled or lacked explanatory tooltips when no saved Markdown was loaded.
+test('Copy Markdown and Download .md disable with tooltips when no saved Markdown is loaded', async () => {
+  const noDraft = await page({ ...PLAN, batch: null, batchFresh: false });
+  assert.equal($(noDraft, '#plan-md-copy').disabled, true);
+  assert.equal($(noDraft, '#plan-md-download').disabled, true);
+  assert.equal($(noDraft, '#plan-md-copy').title, 'No saved plan Markdown is loaded.');
+  assert.equal($(noDraft, '#plan-md-download').title, 'No saved plan Markdown is loaded.');
+});
+
+// Bug it catches (#3611): PLAN_LIST.lockRun clobbered the missing-Markdown tooltip on disabled Copy Markdown and Download .md buttons during an in-flight run.
+test('in-flight run lock preserves the missing-Markdown tooltip on Copy Markdown and Download .md', async () => {
+  const inFlight = await page({ ...PLAN, batch: null, batchFresh: false, state: 'running', live: { kind: 'draft', run: 2 } });
+  assert.equal($(inFlight, '#plan-md-copy').disabled, true);
+  assert.equal($(inFlight, '#plan-md-download').disabled, true);
+  assert.equal($(inFlight, '#plan-md-copy').title, 'No saved plan Markdown is loaded.', 'lockRun must not clobber missing-Markdown tooltip');
+  assert.equal($(inFlight, '#plan-md-download').title, 'No saved plan Markdown is loaded.', 'lockRun must not clobber missing-Markdown tooltip');
+});
+
+// Bug it catches (#3611): Copy Markdown and Download .md locked out in read-only mode, fetched /draft twice,
+// lost their 2-second confirmation/error across polling redraws, or leaked Blob object URLs on Download .md.
+test('Copy Markdown and Download .md work in read-only mode across redraws and revoke Blob URLs', async () => {
+  const plan = { ...PLAN, name: 'Wide Editor / Copy: Plan?', batchFresh: true };
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  let resolveDraft;
+  w.plansReply = () => ({ ok: true, status: 200, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: async () => [plan] });
+  w.fetch = (url, opt) => {
+    if (url === `api/plans/${ID}/draft?repo=sample`) {
+      w.draftReads = (w.draftReads || 0) + 1;
+      return new Promise((res) => { resolveDraft = res; });
+    }
+    return origFetch(url, opt);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-document').click();
+  assert.equal($(w, '#plan-md-copy').disabled, true);
+  assert.equal($(w, '#plan-md-copy').title, 'Reading the saved draft…');
+  assert.equal($(w, '#plan-rv-draft').disabled, true, 'read-only lock disables write actions');
+
+  resolveDraft({ ok: true, status: 200, json: async () => ({ rev: plan.planRev, markdown: '# Saved\n',
+    issues: batch(WORDS).map(({ title, body }) => ({ title, body })), mockup: 'v1' }) });
+  await settle();
+  assert.equal(w.draftReads, 1, 'header actions reuse readSource without an extra /draft fetch');
+  assert.equal($(w, '#plan-md-copy').disabled, false, 'read-only mode keeps Copy Markdown enabled');
+  assert.equal($(w, '#plan-md-download').disabled, false, 'read-only mode keeps Download .md enabled');
+  assert.equal($(w, '#plan-edit').disabled, true, 'read-only mode keeps Edit draft disabled');
+
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: async (s) => copied.push(s) } });
+  advance(w, 29000);
+  const asksBefore = w.plansAsks.length;
+  $(w, '#plan-md-copy').click();
+  await settle();
+  assert.deepEqual(copied, ['# Saved\n']);
+  assert.equal($(w, '#plan-md-copy').textContent, '✓ Copied');
+
+  // Polling redraw at +1 s must preserve the 2-second confirmation; expiry at +2 s restores the label.
+  advance(w, 1000);
+  await settle(); await settle();
+  assert.equal(w.plansAsks.length, asksBefore + 1, 'polling refresh ran during confirmation window');
+  assert.equal($(w, '#plan-md-copy').textContent, '✓ Copied');
+  assert.equal($(w, '#plan-md-copy').disabled, false);
+  advance(w, 1000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  // Clipboard rejection and missing clipboard both surface inline error feedback for 2 seconds.
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } });
+  $(w, '#plan-md-copy').click();
+  await settle();
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy failed');
+  assert.match($(w, '#plan-md-copy').title, /Could not copy Markdown/);
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+  $(w, '#plan-md-copy').click();
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy unavailable');
+  assert.match($(w, '#plan-md-copy').title, /not available/);
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  // Download .md creates a text/markdown;charset=utf-8 Blob URL, clicks a sanitized .md anchor, removes it, and revokes the URL.
+  const events = [], origCreate = w.URL.createObjectURL, origRevoke = w.URL.revokeObjectURL, origClick = w.HTMLAnchorElement.prototype.click;
+  let createdBlob = null, clicked = null;
+  w.URL.createObjectURL = (blob) => { createdBlob = blob; events.push('create'); return 'blob:plan-md-1'; };
+  w.URL.revokeObjectURL = (url) => { events.push(`revoke:${url}`); };
+  w.HTMLAnchorElement.prototype.click = function () {
+    clicked = { href: this.getAttribute('href'), download: this.download, connected: this.isConnected };
+    events.push('click');
+  };
+  try {
+    $(w, '#plan-md-download').click();
+  } finally {
+    w.URL.createObjectURL = origCreate;
+    w.URL.revokeObjectURL = origRevoke;
+    w.HTMLAnchorElement.prototype.click = origClick;
+  }
+  assert.equal(createdBlob.type, 'text/markdown;charset=utf-8');
+  assert.equal(await createdBlob.text(), '# Saved\n');
+  assert.deepEqual(clicked, { href: 'blob:plan-md-1', download: 'wide-editor-copy-plan.md', connected: true });
+  assert.deepEqual(events, ['create', 'click', 'revoke:blob:plan-md-1']);
+  assert.equal(w.document.querySelector('a[download]'), null, 'temporary download anchor is removed');
+});

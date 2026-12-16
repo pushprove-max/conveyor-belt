@@ -12,7 +12,7 @@
   }
   function lockRun(root) {
     root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-copy-"], [id^="plan-archive-"], [id^="plan-unarchive-"], [id^="plan-delete-"],
-      #plan-start, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom, .plan-stage button:disabled`).forEach((b) => {
+      #plan-start, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom, .plan-stage button:disabled:not(#plan-md-copy):not(#plan-md-download)`).forEach((b) => {
       b.disabled = true;
       b.title = 'A run of this plan is in flight';
     });
@@ -21,7 +21,7 @@
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea').forEach((b) => {
-      if (!b.matches('#plan-cancel, #plan-review-close, .plan-dec-row, #plan-dec-next')) b.disabled = true;
+      if (!b.matches('#plan-cancel, #plan-review-close, .plan-dec-row, #plan-dec-next, #plan-md-copy, #plan-md-download')) b.disabled = true;
     });
     studio.prepend(box);
   }

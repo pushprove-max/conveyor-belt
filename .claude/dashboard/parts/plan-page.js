@@ -801,18 +801,20 @@
   const armedSnap = (a) => (a && typeof a === 'object'
     ? [a.act, a.id ?? null, a.rev ?? null, a.words ?? null, a.label ?? null, a.title ?? null, Boolean(a.choices), a.body ?? null] : null);
   const noteSnap = (n) => (n && typeof n === 'object' ? [n.word ?? null, n.tone ?? null, n.text ?? null] : null);
-  function fileSnap(st) {
+  function fileSnap(st, plan, now) {
     if (!st) return null;
     const pre = st.pre ? [st.pre.rev, st.pre.key ?? null, st.pre.ok ?? null, st.pre.text ?? null] : null;
     const read = st.read ? [st.read.rev, st.read.frozen, Boolean(st.read.source), st.read.message || ''] : null;
-    return [pre, st.yes || null, read];
+    const ms = window.PLAN_FILE?.copyMarkdownState?.(plan, st.read, st.copy, now);
+    const copy = ms ? [ms.disabled, ms.label, ms.title] : null;
+    return [pre, st.yes || null, read, copy];
   }
-  function workSnap(dr, plan, mockup = null) {
+  function workSnap(dr, plan, mockup = null, now = Date.now()) {
     const id = plan?.id, stage = id ? (dr.sections?.[id] ?? 2) : null, dec = id ? dr.dec?.[id] : null;
     const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale) };
     if (!id) return base;
     if (!isDocStage(stage)) return { ...base, active: dec?.active || '' };
-    return { ...base, reviewOpen: Boolean(dr.reviewOpen), reviewSeat: dr.reviewOpen ? (dr.reviewSeats?.[id] || null) : null, file: fileSnap(dr.file?.[id]), mockup };
+    return { ...base, reviewOpen: Boolean(dr.reviewOpen), reviewSeat: dr.reviewOpen ? (dr.reviewSeats?.[id] || null) : null, file: fileSnap(dr.file?.[id], plan, now), mockup };
   }
   function issuesSnap(dr) {
     if (dr.source !== 'issue' || !dr.issues) return null;
@@ -846,15 +848,15 @@
       repo: state.repo || '', repos: Array.isArray(state.repos) ? state.repos : [], theme: state.theme || '',
       rules: rulesSnap(state.d, dr.reviewOpen), read: readSnap(r), scr,
       draft: draftSnap(dr, current, current || selected),
-      body: scr === 'work' ? workSnap(dr, plan, state.mockup ?? null) : listSnap(dr, r, selected),
+      body: scr === 'work' ? workSnap(dr, plan, state.mockup ?? null, state.now ?? Date.now()) : listSnap(dr, r, selected),
     };
   }
   const renderKey = (state = {}) => JSON.stringify(renderParts(state));
   const selectedOf = (dr, r, plan) => (dr.screen === 'work' ? plan : null) || (!dr.wait && window.PLAN_STATE.selected(dr, r.list)) || null;
-  function partsOf(repo, dr, r, plan, selected) {
+  function partsOf(repo, dr, r, plan, selected, now) {
     const mockup = dr.screen === 'work' && plan && isDocStage(dr.sections?.[plan.id])
       ? (window.PLAN_FILE?.docState?.(repo, plan) ?? null) : null;
-    return renderParts({ repo, repos: view.repos, d: view.d, dr, r, plan, selected, mockup, theme: window.PLAN_DEC?.previewTheme?.() || '' });
+    return renderParts({ repo, repos: view.repos, d: view.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
   }
   // The workspace drawn again from the draft and the plan list: the focus stays on the control it was on.
   function paint() {
@@ -867,8 +869,8 @@
       dr.armed = null;
     }
     view.drawnRepos = JSON.stringify(view.repos);
-    const selected = selectedOf(dr, r, plan);
-    if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected))) {
+    const selected = selectedOf(dr, r, plan), now = Date.now();
+    if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
       return patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r) });
     }
     const savedFocus = patch.captureFocus(el);
@@ -887,7 +889,7 @@
     restoreIssues();
     if (same) comparison.scrollLeft = left;
     patch.restoreFocus(ctx, el, savedFocus);
-    const afterParts = partsOf(repo, dr, r, plan, selected);
+    const afterParts = partsOf(repo, dr, r, plan, selected, now);
     view.renderParts = afterParts;
     view.renderSig = JSON.stringify(afterParts);
     view.liveSig = patch.liveSigOf(selected);

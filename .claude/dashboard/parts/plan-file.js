@@ -796,15 +796,95 @@
       : g.ok || g.preflight ? HELD_FILE_TIP : `${g.why} ${HELD_FILE_TIP}`;
     return btn;
   }
+  const COPY_MS = 2000;
+  const COPY_MISS = 'No saved plan Markdown is loaded.';
+  const COPY_STATUS = {
+    ok: { label: '✓ Copied', title: '' },
+    unavailable: { label: 'Copy unavailable', title: 'Clipboard access is not available in this browser.' },
+    error: { label: 'Copy failed', title: 'Could not copy Markdown to the clipboard.' },
+  };
+  function readMarkdown(plan, r) {
+    if (!plan || !Number.isInteger(plan.planRev) || !r) return { md: null, title: COPY_MISS };
+    if (r.rev !== undefined && r.rev !== plan.planRev) return { md: null, title: COPY_MISS };
+    if (!r.source) return { md: null, title: typeof r.message === 'string' && r.message.trim() ? r.message : COPY_MISS };
+    const src = obj(r.source);
+    if (!src || src.rev !== plan.planRev) return { md: null, title: COPY_MISS };
+    if (src.markdown === null) return { md: null, title: 'This batch names another plan file, so no saved plan Markdown is loaded.' };
+    if (typeof src.markdown === 'string' && src.markdown.trim()) return { md: src.markdown, title: '' };
+    return { md: null, title: COPY_MISS };
+  }
+  // Button state for Copy Markdown and Download .md: enabled only when read holds saved Markdown for p's current
+  // planRev. Inline copy confirmation or error persists for COPY_MS across polling redraws on the same planRev.
+  function copyMarkdownState(p, read, copy, now = Date.now()) {
+    const plan = obj(p), { md, title } = readMarkdown(plan, obj(read));
+    if (!md) return { disabled: true, label: 'Copy Markdown', title, markdown: null };
+    const c = obj(copy), active = Boolean(c && (c.rev === undefined || c.rev === plan.planRev) && Number.isFinite(c.until) && now < c.until);
+    const shown = active && Object.hasOwn(COPY_STATUS, c.status) ? COPY_STATUS[c.status] : null;
+    return { disabled: false, ...(shown || { label: 'Copy Markdown', title: '' }), markdown: md };
+  }
+  const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64).replace(/-+$/, '');
+  function markdownFilename(p) {
+    if (!obj(p)) return 'plan.md';
+    const title = slug(window.PLAN_ACTIONS.nameOf(p)), id = slug(p.id);
+    return `${title || (id ? `plan-${id}` : 'plan')}.md`;
+  }
+  function setCopyState(api, st, rev, status) {
+    const entry = { rev, status, until: Date.now() + COPY_MS };
+    const onDoc = () => api.dr.screen === 'work' && api.dr.open === api.plan.id && api.dr.sections[api.plan.id] === 'document';
+    st.copy = entry;
+    if (st.copyTimer) window.clearTimeout(st.copyTimer);
+    st.copyTimer = window.setTimeout(() => {
+      if (st.copy !== entry) return;
+      st.copyTimer = null;
+      if (onDoc()) api.paint();
+    }, COPY_MS);
+    if (onDoc()) api.paint();
+  }
+  function copyMarkdown(api, st, rev, text) {
+    const clip = window.navigator?.clipboard;
+    if (!clip || typeof clip.writeText !== 'function') {
+      setCopyState(api, st, rev, 'unavailable');
+      return;
+    }
+    Promise.resolve().then(() => clip.writeText(text)).then(
+      () => setCopyState(api, st, rev, 'ok'),
+      () => setCopyState(api, st, rev, 'error'),
+    );
+  }
+  function downloadMarkdown(h, p, markdown) {
+    if (!window.URL || typeof window.URL.createObjectURL !== 'function' || typeof window.Blob !== 'function') return;
+    const url = window.URL.createObjectURL(new window.Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
+    const a = h('a');
+    a.href = url;
+    a.download = markdownFilename(p);
+    document.body.append(a);
+    try {
+      a.click();
+    } finally {
+      a.remove();
+      if (typeof window.URL.revokeObjectURL === 'function') window.URL.revokeObjectURL(url);
+    }
+  }
+  function markdownActions(h, api, st, read) {
+    const p = api.plan, ms = copyMarkdownState(p, read, st.copy, Date.now());
+    const copyBtn = api.button(h, ms.label, 'btn btn-quiet', 'plan-md-copy', ms.disabled,
+      () => copyMarkdown(api, st, p.planRev, ms.markdown));
+    copyBtn.setAttribute('aria-live', 'polite');
+    if (ms.title) copyBtn.title = ms.title;
+    const dlBtn = api.button(h, 'Download .md', 'btn btn-quiet', 'plan-md-download', ms.disabled,
+      () => downloadMarkdown(h, p, ms.markdown));
+    if (ms.disabled && ms.title) dlBtn.title = ms.title;
+    return [copyBtn, dlBtn];
+  }
   function docActions(h, ctx, api, draft, list, g, filing, ps, refused) {
-    const p = api.plan, actions = h('div', 'plan-bar-row');
+    const p = api.plan, st = stateOf(api.dr, p.id), read = list.length ? readSource(api, st, list.length) : null, actions = h('div', 'plan-bar-row');
     actions.append(api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
       Boolean(draft.why), () => api.draft(p)));
     if (draft.primary && draft.why) actions.append(fill(ctx, h('small', 'board-from'), draft.why));
     const reviewWhy = window.PLAN_REVIEW.reviewDrawerWhy(p);
     const review = api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', Boolean(reviewWhy), api.review);
     if (reviewWhy) review.title = reviewWhy;
-    actions.append(review);
+    actions.append(review, ...markdownActions(h, api, st, read));
     if (p.issueNum) {
       actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
         api.busy || !list.length || !p.batchFresh, api.update));
@@ -856,7 +936,8 @@
     const g = gate(p, st), result = currentPreflight(p, st.pre), ps = preflightSummary(p, b, result, st.yes);
     const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
-    section.append(documentEl(h, ctx, api, list, g, filing, ps, refused, draft));
+    const read = list.length ? readSource(api, st, list.length) : null;
+    section.append(documentEl(h, ctx, api, list, g, filing, ps, refused, draft, read, st));
     if (p.batch == null && !p.filing) return section;
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
     const revChip = ctx.chip(`rev ${p.planRev}`, 'info');
@@ -874,7 +955,6 @@
     const multiDeps = batchHasDepRefs(list);
     if (filing) box.append(receiptEl(h, ctx, api, filing, list, multiDeps));
     if (list.length) {
-      const read = readSource(api, st, list.length);
       section.append(planSource(h, ctx, api, read));
       list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1], list.length > 1, multiDeps)));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
@@ -887,5 +967,5 @@
     section.append(box);
     return section;
   }
-  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, el };
+  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, copyMarkdownState, markdownFilename, el };
 })();

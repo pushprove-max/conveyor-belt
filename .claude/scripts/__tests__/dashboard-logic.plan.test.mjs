@@ -269,6 +269,7 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', imp
   { window: { DASH_APP: { core: (fn) => { ctx.window.DASH_APP.text = fn(textApp).findingText; } }, sessionStorage: { getItem: () => null, setItem() {} } } });
 Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-actions.js', import.meta.url), 'utf8'), ctx);
+pfCtx.window.PLAN_ACTIONS = ctx.window.PLAN_ACTIONS;
 
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-state.js', import.meta.url), 'utf8'), ctx);
 
@@ -834,4 +835,43 @@ test('plan actions spendTip: explains budget cap behavior under cap, at cap, unp
   assert.match(spendTip({ money }, { spent: 5, planusd: 5 }), /\$5\.00.*reached.*new plan/i);
   assert.match(spendTip({ money }, { spent: null, planusd: 5 }), /not priced.*\$5\.00/i);
   assert.match(spendTip({ money }, { spent: 1, planusd: 0 }), /No budget cap/i);
+});
+
+// Bug it catches (#3611): Copy Markdown enabled without loaded rev-matched Markdown, dropped its 2-second confirmation
+// or error state on redraws, failed to expire at 2 seconds or on rev change, or produced unsanitized .md filenames.
+test('plan file copyMarkdownState and markdownFilename: gate missing/stale Markdown, hold 2 s status, and sanitize filenames', () => {
+  const p = { id: '0123456789ab', planRev: 3, name: 'Wide Editor / Copy: Plan?' };
+  const ready = { rev: 3, source: { rev: 3, markdown: '# Plan\n' } };
+  assert.deepEqual(plain(PF.copyMarkdownState(null, ready, null, 1000)),
+    { disabled: true, label: 'Copy Markdown', title: 'No saved plan Markdown is loaded.', markdown: null });
+  assert.equal(PF.copyMarkdownState({ id: p.id }, { source: { markdown: '# Plan' } }, null, 1000).disabled, true);
+  assert.deepEqual(plain(PF.copyMarkdownState(p, null, null, 1000)),
+    { disabled: true, label: 'Copy Markdown', title: 'No saved plan Markdown is loaded.', markdown: null });
+  assert.equal(PF.copyMarkdownState(p, { rev: 3, message: 'Reading the saved draft…' }, null, 1000).title, 'Reading the saved draft…');
+  assert.equal(PF.copyMarkdownState(p, { rev: 3, message: 'Could not read this revision. Reload the page to try again.' }, null, 1000).disabled, true);
+  assert.equal(PF.copyMarkdownState(p, { rev: 2, source: { rev: 2, markdown: '# Old' } }, null, 1000).disabled, true);
+  assert.equal(PF.copyMarkdownState(p, { rev: 3, source: { rev: 2, markdown: '# Old' } }, null, 1000).title, 'No saved plan Markdown is loaded.');
+  assert.match(PF.copyMarkdownState(p, { rev: 3, source: { rev: 3, markdown: null } }, null, 1000).title, /another plan file/);
+  assert.equal(PF.copyMarkdownState(p, { rev: 3, source: { rev: 3, markdown: '  \n' } }, null, 1000).disabled, true);
+
+  assert.deepEqual(plain(PF.copyMarkdownState(p, ready, null, 1000)),
+    { disabled: false, label: 'Copy Markdown', title: '', markdown: '# Plan\n' });
+  assert.deepEqual(plain(PF.copyMarkdownState(p, ready, { rev: 3, status: 'ok', until: 3000 }, 2999)),
+    { disabled: false, label: '✓ Copied', title: '', markdown: '# Plan\n' });
+  assert.equal(PF.copyMarkdownState(p, ready, { rev: 3, status: 'ok', until: 3000 }, 3000).label, 'Copy Markdown', 'expires at exact boundary');
+  assert.equal(PF.copyMarkdownState(p, ready, { rev: 2, status: 'ok', until: 3000 }, 1500).label, 'Copy Markdown', 'ignores prior planRev copy state');
+  assert.equal(PF.copyMarkdownState(p, ready, { rev: 3, status: 'constructor', until: 3000 }, 1500).label, 'Copy Markdown', 'ignores inherited status keys');
+  assert.deepEqual(plain(PF.copyMarkdownState(p, ready, { rev: 3, status: 'unavailable', until: 3000 }, 1500)),
+    { disabled: false, label: 'Copy unavailable', title: 'Clipboard access is not available in this browser.', markdown: '# Plan\n' });
+  assert.deepEqual(plain(PF.copyMarkdownState(p, ready, { rev: 3, status: 'error', until: 3000 }, 1500)),
+    { disabled: false, label: 'Copy failed', title: 'Could not copy Markdown to the clipboard.', markdown: '# Plan\n' });
+
+  assert.equal(PF.markdownFilename(p), 'wide-editor-copy-plan.md');
+  assert.equal(PF.markdownFilename({ id: p.id, name: '../etc/passwd' }), 'etc-passwd.md');
+  assert.equal(PF.markdownFilename({ id: p.id, title: 'Fallback Title!' }), 'fallback-title.md');
+  assert.equal(PF.markdownFilename({ id: p.id, name: '   ???   ' }), 'plan-0123456789ab.md');
+  assert.equal(PF.markdownFilename({ id: p.id }), 'plan-0123456789ab.md');
+  assert.equal(PF.markdownFilename({ id: '///' }), 'plan.md');
+  assert.equal(PF.markdownFilename(null), 'plan.md');
+  assert.equal(PF.markdownFilename({ id: p.id, name: `${'a'.repeat(63)} tail` }), `${'a'.repeat(63)}.md`, 'caps at 64 chars with no trailing hyphen');
 });
