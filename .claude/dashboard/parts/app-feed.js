@@ -173,6 +173,7 @@
       // for each new snapshot (its read time differs), it would take the keyboard focus off the button that has it.
       const shown = state === 'ready' ? shownOf(mod, part) : { pick: '', data: null, empty: false };
       p.part = part;  // ctx.unfiltered(): the part drawn, before the machine head's filter cuts it
+      p.draws += 1;  // counts body draws (unlike keptThrough), so ct-shell detects redrawAll() of the same part object
       if (shown.pick) return drawPick(p, shown.pick);
       p.pick = '';
       // Waiting for the part the snapshot left out (GET part): the loading state; an ask that failed, its error.
@@ -532,8 +533,10 @@
     });
     // A panel with a clock of its own moves with it (an equal part draws nothing). Health with no reading, or a failed
     // one, too: its tick starts Performance's live reads again (a collapse stops them; its expand draws nothing new).
+    // A collapsed panel whose folded() was fed by defer() without fault ticks too, even while p.state stays loading/empty.
     panels.forEach((p, id) => {
-      if ((p.state !== 'ready' && !(id === 'health' && ['empty', 'error'].includes(p.state))) || tabOf(id) !== app.tab || typeof p.mod.tick !== 'function') return;
+      if ((p.state !== 'ready' && !(id === 'health' && ['empty', 'error'].includes(p.state)) && !(p.dirty && !p.fault && typeof p.mod.folded === 'function'))
+        || tabOf(id) !== app.tab || typeof p.mod.tick !== 'function') return;
       try { p.mod.tick(p.body, p.ctx); } catch { /* the next part that differs draws the panel whole */ }
     });
     status();

@@ -214,7 +214,12 @@
 
 # Shared jq helpers and the four historical panels (landed, metrics, cost, declined), used by both PANELS_HISTORY_JQ
 # (--history) and PANELS_JQ (full builds) so their shapes and figures never diverge.
-PANELS_HISTORY_DEFS_JQ='
+# healof: the one definition of a self-heals entry's way of healing (HEALOFJQ, conveyor/lib/heals.sh), read straight
+# from its source so a kept pre-update snapshot without heal gets the same kind the next snapshot gives.
+HEALOFJQ=$(awk "/^HEALOFJQ='/ { on = 1 } on { print; if (/end;'\$/) exit }" "${HERE%/*/*}/conveyor/lib/heals.sh") || return 1
+HEALOFJQ=${HEALOFJQ#HEALOFJQ=\'}; HEALOFJQ=${HEALOFJQ%\'}
+[[ $HEALOFJQ == "def healof:"*"end;" ]] || { echo "dashboard: HEALOFJQ not found in ${HERE%/*/*}/conveyor/lib/heals.sh" >&2; return 1; }
+PANELS_HISTORY_DEFS_JQ="$HEALOFJQ"'
   def total: if length == 0 then 0 elif any(. == null) then null else add * 10000 | round / 10000 end;
   # A project'"'"'s GOs of first reviews, whole: its cost.firstGoCount, or from an older snapshot its share (to 3 places) of firstGoOf rounded whole (0.14 of 559 is 78); null with none.
   def gocount: if (.firstGoOf | type) == "number" and .firstGoOf > 0 and (.firstGo | type) == "number" then (.firstGoCount | numbers) // (.firstGo * .firstGoOf | round) else null end;
@@ -257,15 +262,15 @@ PANELS_HISTORY_DEFS_JQ='
   def panel_declined($R; $cerr): if $R == null then {error: $cerr, data: null} else {error: null, data: ({lines: "declined", rest: "declinedRest"} | map_values(. as $k
        | $R | map(. as $r | .snap[$k] | arrays | .[] | objects | tag($r)
        | {repo, repoUrl: ($r.repoUrl // null), id, time, card, issue, name: (.name // null), url, finding, by, why, built: (.built // null), dismissed: (.dismissed // null), round: (.round // null), findings: (.findings // null), review: (.review | strings // null)}) | sort_by(.time) | reverse))
-       # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries keep heal (healof).
+       # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries fill heal via healof (HEALOFJQ).
        # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
        # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
        + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), readAt: ($r.readAt // null), sorted: (.sorted // null), areas: (.areas // []),
            days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null),
-           entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
+           entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: healof,
              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
            batched: (.batched | objects // {}),
-           docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], batched: {}, entries: []},
+           docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: healof}]}) // {areas: [], batched: {}, entries: []},
            dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}]}]}} end;
   def panel_cost($R; $cerr; $lim): if $R == null and $lim.limit == null then {error: "Nothing could be read. Cards: \($cerr). Usage: \($lim.error).", data: null}
      else {error: null, data: {

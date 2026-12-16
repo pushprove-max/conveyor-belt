@@ -4,7 +4,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, settle, act, panel, cases, TA, T0, record, clone } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { pick } = TA;
@@ -103,4 +103,93 @@ test('Presets shares ROWKEYS_EXTRA for drift marks and ROWCOPY for cap, push and
     const eWhat = panel(w, 'rules-presets').querySelector(`.pre-detail .rules-row[data-rule="${k}"] .rules-what`).textContent;
     assert.equal(eWhat, rWhat, `${k} description in Presets editor diverged from Rules ROWCOPY`);
   }
+});
+
+// Shared fixture for Presets on this machine with sample + widgetshop (Solo, Bug bash, Tight).
+function twoPresets() {
+  const d = full(), r = d.panels.rules.data;
+  r.repos = ['sample', 'widgetshop'];
+  r.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [
+    { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card.', builtin: false, set: { cap: 1 } },
+    { id: 'bash', name: 'Bug bash', from: null, version: 1, what: 'Many cards.', builtin: false, set: { cap: 8 } },
+    { id: 'tight', name: 'Tight', from: null, version: 1, what: 'Two cards.', builtin: false, set: { cap: 2 } }] };
+  r.others = { widgetshop: { ...clone(r), repo: 'widgetshop', repos: undefined, others: undefined } };
+  r.others.widgetshop.control.preset = { id: 'solo', version: 1, set: { cap: 1 }, at: '2026-11-09T16:00:00Z' };
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  d.panels.machine.data.projects.push({ ...clone(d.panels.machine.data.projects[0]), repo: 'widgetshop' });
+  return d;
+}
+
+// Bug it catches (ha4ea5ea27946): heardOver dropped the confirmed preset when an older snapshot read before the answer
+// differed from x.over (e.g. a CLI `control cap 2` read before Change preset applied Bug bash).
+test('Presets on this machine: an older snapshot with a CLI cap change predating Change preset keeps Bug bash', async () => {
+  const d = twoPresets(), w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  const row = () => panel(w, 'rules-presets').querySelector('.pre-projects tr[data-repo="widgetshop"]');
+  const cur = () => row().children[1].textContent;
+  pick(act(row(), 'preset-to-widgetshop'), 'bash');
+  w.reply = record({ cap: 8, preset: { id: 'bash', version: 1, set: { cap: 8 }, at: '2026-11-09T17:00:00Z' } }, T0);
+  act(row(), 'preset-change-widgetshop').click();
+  await settle(); await settle(); await settle();
+  assert.equal(cur(), 'Bug bash');
+  // Snapshot read BEFORE the Change preset reply (T0 - 10s), carrying an earlier CLI cap=2 while still Solo.
+  const older = clone(d);
+  older.updatedAt = iso(T0 - 10000);
+  older.panels.rules.data.others.widgetshop.control.cap = 2;
+  next(w, older); await settle();
+  assert.equal(cur(), 'Bug bash', 'older snapshot with cap=2 predating the answer reverted Bug bash to Solo');
+});
+
+// Bug it catches (h63c0d394f3c3): applying two presets in a row before the first snapshot arrives caused the in-flight
+// snapshot of the first apply (read before the second reply) to differ from x.over and revert the second preset.
+test('Presets on this machine: an in-flight snapshot of an earlier preset apply does not revert a second preset apply', async () => {
+  const d = twoPresets(), w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  const row = () => panel(w, 'rules-presets').querySelector('.pre-projects tr[data-repo="widgetshop"]');
+  const cur = () => row().children[1].textContent;
+  const bashRec = { cap: 8, preset: { id: 'bash', version: 1, set: { cap: 8 }, at: '2026-11-09T17:00:00Z' } };
+  const tightRec = { cap: 2, preset: { id: 'tight', version: 1, set: { cap: 2 }, at: '2026-11-09T17:01:00Z' } };
+  pick(act(row(), 'preset-to-widgetshop'), 'bash');
+  w.reply = record(bashRec, T0);
+  act(row(), 'preset-change-widgetshop').click();
+  await settle(); await settle(); await settle();
+  assert.equal(cur(), 'Bug bash');
+  pick(act(row(), 'preset-to-widgetshop'), 'tight');
+  w.reply = record(tightRec, T0 + 5000);
+  act(row(), 'preset-change-widgetshop').click();
+  await settle(); await settle(); await settle();
+  assert.equal(cur(), 'Tight');
+  // Snapshot of the first apply (Bug bash), read at T0 + 2s (before Tight's reply at T0 + 5s).
+  const firstSnap = clone(d);
+  firstSnap.updatedAt = iso(T0 + 2000);
+  Object.assign(firstSnap.panels.rules.data.others.widgetshop.control, bashRec);
+  next(w, firstSnap); await settle();
+  assert.equal(cur(), 'Tight', 'in-flight snapshot of the first apply reverted the newer second preset');
+});
+
+// Bugs it catches (hb0461b50a62e, h8cbb66d89966): applying Bug bash to a project not yet opened in this tab left
+// S.kept without an entry for it, so selecting that project in Show before its next snapshot reverted both its Preset
+// cell and Preset in use to Solo.
+test('Presets on this machine: switching to a never-opened project after Change preset keeps the confirmed preset', async () => {
+  const d = twoPresets(), w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  const row = (r = 'widgetshop') => panel(w, 'rules-presets').querySelector(`.pre-projects tr[data-repo="${r}"]`);
+  const cur = (r = 'widgetshop') => row(r).children[1].textContent;
+  const inUse = () => panel(w, 'rules-presets').querySelector('.pre-bar .chip').textContent;
+  pick(act(row(), 'preset-to-widgetshop'), 'bash');
+  w.reply = record({ cap: 8, preset: { id: 'bash', version: 1, set: { cap: 8 }, at: '2026-11-09T17:00:00Z' } }, T0);
+  act(row(), 'preset-change-widgetshop').click();
+  await settle(); await settle(); await settle();
+  assert.equal(cur(), 'Bug bash');
+  // Select widgetshop in Show before its next snapshot arrives.
+  showAt(w, 'widgetshop');
+  await settle();
+  assert.equal(cur('widgetshop'), 'Bug bash', 'widgetshop Preset cell reverted to Solo after switching to widgetshop');
+  assert.equal(inUse(), 'Bug bash', 'Preset in use reverted to Solo after switching to widgetshop');
+  // A snapshot read after the answer replaces it (e.g. CLI preset undo restored Solo).
+  const after = clone(d);
+  after.updatedAt = iso(T0 + 60000);
+  next(w, after); await settle();
+  assert.equal(cur('widgetshop'), 'Solo');
+  assert.equal(inUse(), 'Solo');
 });

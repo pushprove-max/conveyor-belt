@@ -320,13 +320,40 @@
     say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : undefined);
     return Promise.resolve(false);
   };
+  // Keeps an answered record for repo (the shown project or another, creating its S.kept entry if not yet opened in
+  // this tab). When an answer has no time, records the snapshot's replaced keys in was so switching to repo before the
+  // next snapshot keeps the answer.
+  const keptOf = (repo) => {
+    if (!S.kept.has(repo)) S.kept.set(repo, { ctl: null, ctlAt: null, was: {}, guessed: false, floor: null, refused: null });
+    return S.kept.get(repo);
+  };
+  const snapCtl = (repo) => {
+    const part = (S.raw && S.raw[0]) || S.d;
+    const v = part && (repo === part.repo ? part : part.others && part.others[repo]);
+    return v && v.control && typeof v.control === 'object' ? v.control : null;
+  };
+  const keepRec = (repo, rec, at) => {
+    const dst = S.d && repo === S.d.repo ? S : keptOf(repo), ts = Number.isFinite(at) ? at : null;
+    if (ts === null) {
+      const prev = dst.ctl || snapCtl(repo);
+      if (prev && typeof prev === 'object') {
+        new Set(Object.keys(prev).concat(Object.keys(rec))).forEach((k) => {
+          if (!same(prev[k], rec[k]) && !(k in dst.was)) dst.was[k] = prev[k];
+        });
+        Object.keys(dst.was).forEach((k) => { if (same(rec[k], dst.was[k])) delete dst.was[k]; });
+      }
+    }
+    Object.assign(dst, { ctl: rec, ctlAt: ts });
+  };
   // A record the Board was answered with stands as this panel's own answer (render), in its project's state, unless a
   // guess of this panel is out. One that moved a pin takes an Undo sending a whole order off the note and Last change here.
   const hear = (repo, rec, at) => {
     if (window.DASH_APP.control.stale(S.said && S.said.undo, repo, rec)) say(S.said.text, null, S.said.where, S.said.repo);
     const all = lastAll(); if (all[repo] && all[repo].undo && window.DASH_APP.control.stale(all[repo], repo, rec)) { all[repo] = Object.assign({}, all[repo], { undo: null }); lastPut(all); }
-    if (!S.d || S.guessed) return;
-    if (repo === S.d.repo) { Object.assign(S, { ctl: rec, ctlAt: at }); draw(); } else if (S.kept.has(repo)) Object.assign(S.kept.get(repo), { ctl: rec, ctlAt: at });
+    const dst = S.d && (repo === S.d.repo ? S : S.kept.get(repo));
+    if (!S.d || (dst && dst.guessed)) return;
+    keepRec(repo, rec, at);
+    if (repo === S.d.repo) draw();
   };
   window.DASH_APP.control.hear(hear);
   // Actions to the page's host, one after another and one batch at a time for each project (as the Board's): while
@@ -426,7 +453,8 @@
           Object.keys(at.was).forEach((k) => { if (same(now[k], at.was[k])) delete at.was[k]; });
         }
         // The host's record, else the guess: it stands until a snapshot begun at or after the answer (render).
-        if (res.rec || guess) put(Object.assign(res.rec ? { ctl: res.rec } : {}, { ctlAt: res.rec ? res.at : null }));
+        if (res.rec) keepRec(repo, res.rec, res.at);
+        else if (guess) put({ ctlAt: null });
         if (res.rec) { left = res.rec; window.DASH_APP.control.answered(hear, repo, res.rec, res.at); }
         return next();
       }, (e) => { moves({ error: `${MOVES[action]}: the host did not answer.` }); back('the host did not answer', null); throw e; });

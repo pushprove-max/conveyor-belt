@@ -102,34 +102,39 @@ test('healsOf: a saved model the pack no longer allows the step\'s seat runs on 
 // heals.fix.estimate. Each is null ("no estimate for this model") until a run on those models is done, whose usd an
 // entry counts then; a done run on other models (the defaults, before the change) gives no price for the new ones.
 test('estimate: the default price only with every step at its default; with another model none until a run on it is done', () => {
-  const now = { first: 'gpt-5.5-mini', second: 'claude-sonnet-5-5' }, models = { first: { model: 'gpt-5.5-mini', entries: 4 }, second: { model: 'claude-sonnet-5-5' } };
+  const now = { first: 'gpt-5.5-mini', second: 'claude-sonnet-5-5' }, models = { first: { model: 'gpt-5.5-mini', effort: 'medium', entries: 4 }, second: { model: 'claude-sonnet-5-5', effort: 'medium' } };
   assert.equal(estimate(null, 10, true, now), ESTIMATE * 10);
   assert.equal(estimate(null, 10, false, now), null);
   assert.equal(estimate({ state: 'running', usd: 1, models }, 10, false, now), null);
   assert.equal(estimate({ state: 'done', usd: 0.4, models }, 10, false, now), 1);
-  const old = { state: 'done', usd: 0.4, models: { first: { model: 'claude-haiku-5-5', entries: 4 }, second: { model: 'claude-sonnet-5-5' } } };
+  const old = { state: 'done', usd: 0.4, models: { first: { model: 'claude-haiku-5-5', effort: 'medium', entries: 4 }, second: { model: 'claude-sonnet-5-5', effort: 'medium' } } };
   assert.equal(estimate(old, 10, false, now), null);
   // Back at the default after a run on another model: the default price, not that run's.
   assert.equal(estimate({ state: 'done', usd: 0.4, models }, 10, true, { first: 'claude-haiku-5-5', second: 'claude-sonnet-5-5' }), ESTIMATE * 10);
   const part = { estimate: 0.1 }, fnow = { fixer: 'opencode:p/m', judge: 'claude-haiku-5-5', second: 'claude-opus-5-5' };
   assert.equal(fix.estimate(part, 3, true, null), 0.1 * 3);
   assert.equal(fix.estimate(part, 3, false, null, fnow), null);
-  const run = { state: 'done', usd: 0.5, models: fnow, entries: [{ id: 'a' }, { id: 'b' }] };
+  const run = { state: 'done', usd: 0.5, models: fnow, efforts: { fixer: '', judge: 'medium', second: 'medium' }, entries: [{ id: 'a' }, { id: 'b' }] };
   assert.equal(fix.estimate(part, 3, false, run, fnow), 0.75);
   assert.equal(fix.estimate(part, 3, false, { ...run, state: 'stopped' }, fnow), null);
   assert.equal(fix.estimate(part, 3, false, { ...run, models: { ...fnow, fixer: 'claude-haiku-5-5' } }, fnow), null);
 });
 
-// Bug it catches: the price compared the readers' models alone, so after `control heals check.second <model> high`
-// (or a fix step's effort) the Board gave the last run's medium-effort price, not "no estimate for this model". A
-// record from before efforts were kept ran at the default effort.
-test('estimate: a done run gives no price for the same models at another effort', () => {
+// Bug it catches (hc1ae1ef24bda): effortOf mapped missing effort to null (same as medium), so pre-upgrade check and
+// fix records that did not record effort (and could have run at high) matched a medium/default reader and reused the
+// old price instead of falling back to the default estimate or no estimate.
+test('estimate: a done run gives no price for another effort or when the record did not record effort', () => {
   const models = { first: { model: 'claude-haiku-5-5', entries: 4 }, second: { model: 'claude-sonnet-5-5' } };
+  const med = { first: 'claude-haiku-5-5', second: 'claude-sonnet-5-5', efforts: { first: null, second: 'medium' } };
   const high = { first: 'claude-haiku-5-5', second: 'claude-sonnet-5-5', efforts: { first: null, second: 'high' } };
-  assert.equal(estimate({ state: 'done', usd: 0.4, models }, 10, false, high), null, 'a record with no effort ran at medium');
+  assert.equal(estimate({ state: 'done', usd: 0.4, models }, 10, true, med), ESTIMATE * 10, 'pre-upgrade check with no recorded effort falls back to default estimate');
+  assert.equal(estimate({ state: 'done', usd: 0.4, models }, 10, false, high), null, 'pre-upgrade check with no recorded effort gives no price for high');
   const ranHigh = { first: { ...models.first, effort: 'medium' }, second: { ...models.second, effort: 'high' } };
   assert.equal(estimate({ state: 'done', usd: 0.4, models: ranHigh }, 10, false, high), 1, 'a run at high prices the next one at high');
+  assert.equal(estimate({ state: 'done', usd: 0.4, models: ranHigh }, 10, true, med), ESTIMATE * 10, 'a run at high does not price a run at medium');
   const fnow = { fixer: 'claude-haiku-5-5', judge: 'claude-haiku-5-5', second: 'claude-opus-5-5' }, part = { estimate: 0.1 };
+  const legacyFix = { state: 'done', usd: 0.5, models: fnow, entries: [{ id: 'a' }, { id: 'b' }] };
+  assert.equal(fix.estimate(part, 3, false, legacyFix, { ...fnow, efforts: { fixer: null, judge: null, second: 'medium' } }), null, 'pre-upgrade fix with no recorded efforts gives no price');
   const run = { state: 'done', usd: 0.5, models: fnow, efforts: { fixer: 'medium', judge: 'medium', second: 'medium' }, entries: [{ id: 'a' }, { id: 'b' }] };
   assert.equal(fix.estimate(part, 3, false, run, { ...fnow, efforts: { second: 'high' } }), null);
   assert.equal(fix.estimate(part, 3, false, { ...run, efforts: { ...run.efforts, second: 'high' } }, { ...fnow, efforts: { second: 'high' } }), 0.75);

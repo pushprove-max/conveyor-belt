@@ -605,6 +605,14 @@
   }
 
   function patternsPart() {
+    // Sync open/closed choices from live drawers before building copies: a browser queues toggle as a task, so a
+    // snapshot redraw arriving right after a click would otherwise overwrite the live drawer's open attribute.
+    if (S.el) {
+      S.el.querySelectorAll('details.tests-patterns-drawer').forEach((w) => {
+        if (w.dataset.shut) { if (w.open) S.psShut.delete(w.dataset.shut); else S.psShut.add(w.dataset.shut); }
+        else if (w.dataset.fold) { if (w.open) S.psFold.add(w.dataset.fold); else S.psFold.delete(w.dataset.fold); }
+      });
+    }
     const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), s = sent(a), shut = closedPart(), early = earlierPart(l);
     el.append(h('h3', 'board-head', 'Commit patterns'), ...facts(), ...form());
     if (a) el.append(runBox(a));

@@ -503,7 +503,7 @@
     grip.hidden = true;
     el.append(head, body, foot, grip);
     frameDrag(el, id);
-    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, nums: new Map() };
+    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, draws: 0, nums: new Map() };
     showAll.addEventListener('click', () => {
       // Show fewer of a panel whose lists were shown whole (clipApply): each list of its rows back to its first page,
       // the focus on the list's Show more.

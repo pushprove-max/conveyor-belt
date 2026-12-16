@@ -310,4 +310,30 @@ SLICED_HIST=$(panels history) || fail "panels history failed for sliced check"
 [ "$(jq -c '.panels.landed.data.cards | map(.sliced)' <<<"$SLICED_HIST")" = '[true,true,false]' ] \
   || fail "panels history missing sliced: $(jq -c '.panels.landed.data.cards' <<<"$SLICED_HIST")"
 
+# Bug it catches (haa1244d4784e): a kept pre-update snapshot without heal on selfheals entries left heal null instead
+# of applying healof from HEALOFJQ, so the Board showed "kind not read" for "the next turn picks it up".
+HEAL_SNAP=$(snap '{
+  "selfheals": {
+    "areas": [{"area": "area:engine", "count": 3}],
+    "entries": [
+      {"id": "legacy1", "time": "'"$AT"'", "card": "c1", "issue": 1, "area": "area:engine", "finding": "[P1] a.sh:1 missed", "effect": "self-heals", "why": "the next turn picks it up"},
+      {"id": "explicit1", "time": "'"$AT"'", "card": "c2", "issue": 2, "area": "area:engine", "finding": "[P1] a.sh:2 slow", "effect": "self-heals", "heal": "wait", "why": "the next turn picks it up"},
+      {"id": "unknown1", "time": "'"$AT"'", "card": "c3", "issue": 3, "area": "area:engine", "finding": "[P1] a.sh:3 odd", "effect": "self-heals", "why": "no known words"}
+    ],
+    "docs": {"areas": [], "batched": {}, "entries": [
+      {"id": "doc1", "time": "'"$AT"'", "card": "c4", "issue": 4, "area": "area:docs", "finding": "[P2] docs/a.md:1 drift", "effect": "self-heals", "why": "readme comment drift"}
+    ]},
+    "dropped": []
+  }
+}')
+parts '{"limit": null}' "$HEAL_SNAP"
+HEAL_FULL=$(panels) || fail "panels failed for kept selfheals healof check"
+HEAL_HIST=$(panels history) || fail "panels history failed for kept selfheals healof check"
+HEAL_EXP='[["again","wait",null],["docs"]]'
+for mode in full history; do
+  out=$([ "$mode" = full ] && printf '%s' "$HEAL_FULL" || printf '%s' "$HEAL_HIST")
+  got=$(jq -c '.panels.declined.data.heals[0] | [(.entries | map(.heal)), (.docs.entries | map(.heal))]' <<<"$out")
+  [ "$got" = "$HEAL_EXP" ] || fail "panels ($mode) healof on kept selfheals gave $got, not $HEAL_EXP"
+done
+
 echo "dashboard-panels: ok"

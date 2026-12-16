@@ -431,3 +431,31 @@ test('File Explorer: debounces rapid search redraws while preserving focus, care
   advance(w, 300);
   assert.equal(draws(), 1, 'cancelled debounce timer does not redraw again after snapshot refresh');
 });
+
+// Bug it catches (h0f79d5298ef1): closing the latest scan drawer while a Tests snapshot arrives for the same scan
+// before the queued toggle event runs caused drawer() to see S.psShut empty and restore open via rules-place.js.
+test('Commit patterns: closing the scan drawer before toggle fires survives an immediate snapshot redraw', async () => {
+  const d = snap();
+  d.panels.tests.data.tests.patternScan = {
+    latest: { id: 'scan-1', start: new Date(T0 - 3600000).toISOString(), end: new Date(T0 - 3500000).toISOString(), patterns: [], cards: [] },
+  };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const dr = () => tp(w).querySelector('.tests-patterns-drawer');
+  assert.equal(dr() && dr().open, true, 'latest scan starts open');
+  // Close synchronously without awaiting settle() so the queued toggle task has not run yet.
+  dr().open = false;
+  // Snapshot for the same scan (with updated Tests part data so drawTests runs) arrives before toggle dispatches.
+  const d2 = snap();
+  d2.panels.tests.data.tests.totals = { steps: { count: 9, waitSec: 1, runSec: 2 } };
+  d2.panels.tests.data.tests.patternScan = {
+    latest: { id: 'scan-1', start: new Date(T0 - 3600000).toISOString(), end: new Date(T0 - 3500000).toISOString(), patterns: [], cards: [] },
+  };
+  next(w, d2);
+  assert.equal(dr().open, false, 'snapshot redraw before toggle reopened the drawer');
+  await settle();
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  await settle();
+  w.document.querySelector('#subribbon [data-sub="patterns"]').click();
+  await settle();
+  assert.equal(dr().open, false, 'drawer reopened after File Explorer and back because toggle saw it reopened');
+});

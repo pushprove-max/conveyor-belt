@@ -86,16 +86,18 @@
     return open('first') !== null && open('second') !== null ? `${open('first')} ${n.first} · ${open('second')} ${n.second}` : '';
   }
   const readBy = (c, n) => (byOf(c) === 'second' ? `${n.first}, then ${n.second}` : n.first);
-  // An effort as the price reads it: null for the default (medium, none named, or a record from before efforts were kept).
+  // An effort as the price reads it: null for the default (medium or empty string), else the effort string.
   const effortOf = (e) => (typeof e === 'string' && e && e !== 'medium' ? e : null);
+  // Whether a run's recorded effort (ran) matches the effort now: a pre-upgrade record that did not record effort
+  // (not a string) could have run at any effort and never matches.
+  const sameEffort = (ran, now) => typeof ran === 'string' && effortOf(ran) === effortOf(now);
   // What a check of n entries costs, in usd: the last done check's (rec) usd for each entry it read, when its readers
-  // ran on the models and efforts a check runs on now (now: {first, second, efforts: {first, second}}; a record that
-  // keeps no model ran at the default); else ESTIMATE an entry while both readers are at the default (dflt), else
-  // null: the Board has no estimate for that model.
+  // ran on the models and recorded efforts a check runs on now (now: {first, second, efforts: {first, second}}); else
+  // ESTIMATE an entry while both readers are at the default (dflt), else null: the Board has no estimate for that model.
   function estimate(rec, n, dflt, now) {
     const m = ranOn(rec), ms = obj(rec && rec.models), at = obj(now && now.efforts);
     const same = (m.first || m.second ? !!now && m.first === now.first && m.second === now.second : dflt)
-      && ['first', 'second'].every((k) => effortOf(obj(ms[k]).effort) === effortOf(at[k]));
+      && ['first', 'second'].every((k) => sameEffort(obj(ms[k]).effort, at[k]));
     const per = same && rec && rec.state === 'done' && num(rec.usd) !== null && read(rec) ? rec.usd / read(rec) : dflt ? ESTIMATE : null;
     return per === null ? null : per * n;
   }
@@ -242,6 +244,6 @@
   window.DASH_APP.part('heals-check', (shared) => {
     ({ S, h, said, plural, patch, send, audit, num, seats } = shared);
     // post, day, STATE, short, modelOf, atDefault, seats: Fix comments' too (parts/heals-fix.js)
-    return { seats, atDefault, namesOf, checkNamesOf, button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, docsOf, stepOf, splitOf, readBy, estimate, effortOf, ESTIMATE };
+    return { seats, atDefault, namesOf, checkNamesOf, button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, docsOf, stepOf, splitOf, readBy, estimate, effortOf, sameEffort, ESTIMATE };
   });
 })();

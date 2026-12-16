@@ -177,7 +177,7 @@
   // is the one the host last answered with (heard()) while the snapshot still holds the record it was answered over.
   const partNow = () => (S.raw && S.raw[0]) || S.d;
   const othersOf = (part) => (part.others && typeof part.others === 'object' ? part.others : {});
-  const viewOf = (part, r) => { const v = r === part.repo ? part : othersOf(part)[r]; return v && typeof v === 'object' ? v : null; };
+  const viewOf = (part, r) => { if (!part) return null; const v = r === part.repo ? part : othersOf(part)[r]; return v && typeof v === 'object' ? v : null; };
   const snapRec = (part, r) => { const v = viewOf(part, r); return v && v.control && typeof v.control === 'object' ? v.control : null; };
   function projects() {
     const part = partNow(), o = othersOf(part);
@@ -188,19 +188,23 @@
     return out.filter(([r]) => typeof r === 'string');
   }
   const ctlNow = () => S.ctl || (S.d.control && typeof S.d.control === 'object' ? S.d.control : null);
-  // The records the host answered with for a project not on screen (a Change preset there, its Undo, a save from
-  // another panel): HEARD, {repo: {rec, at: the answer's time, over: the snapshot's record of it then}}. A snapshot
-  // read at or after the answer (readOf(), as the shown project's answer gives way: render() in panels/rules.js), or
-  // one with another record, is newer, and drops it: a later change by the command (preset undo) then shows.
+  // The records the host answered with (a Change preset, its Undo, a save from another panel): HEARD, {repo: {rec,
+  // at: the answer's time, over: the snapshot's record of it then}}. When both the answer and the snapshot have a read
+  // time (readOf()), a snapshot read before the answer keeps the answer even if its record differs from over (an
+  // earlier CLI change or an earlier apply in flight), and one read at or after the answer drops it (a later CLI
+  // preset undo then shows). Without both times, a snapshot with another record than over drops it.
   const HEARD = new Map();
   function heard(repo, rec, at) {
-    if (!S.d || repo === S.d.repo || !rec || typeof rec !== 'object') return;
-    HEARD.set(repo, { rec, at: Number.isFinite(at) ? at : null, over: snapRec(partNow(), repo) });
+    if (!S.d || !rec || typeof rec !== 'object') return;
+    const ts = Number.isFinite(at) ? at : null, over = snapRec(partNow(), repo);
+    if (ts === null && same(rec, over)) { HEARD.delete(repo); return; }
+    HEARD.set(repo, { rec, at: ts, over });
   }
   // Project r's record as part (a snapshot, read as ctx says) and HEARD show it.
   function heardOver(r, part, ctx) {
     const x = HEARD.get(r), snap = snapRec(part, r), read = ctx ? readOf(viewOf(part, r), ctx) : null;
-    if (x && same(x.over, snap) && !(x.at !== null && Number.isFinite(read) && read >= x.at)) return x.rec;
+    const stale = x && (x.at !== null && Number.isFinite(read) ? read < x.at : same(x.over, snap));
+    if (stale) return x.rec;
     HEARD.delete(r);
     return snap;
   }

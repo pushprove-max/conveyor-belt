@@ -63,17 +63,17 @@
   }
   // The Tests panel draws the parts of the Tests view in view (CT.testsParts; parts/tests-rows.js reads the view from
   // the page's root): it is drawn again when they change. A view that does not show the panel (Diff Scan) is kept
-  // too, as a snapshot there draws every part: the return to a Tests view draws the panel again when the body shows
-  // other parts. testsWas: the parts of the view in view at the last call; testsBody: the parts the body showed then;
-  // testsPart: the part it was drawn from then (p.part, set by each draw of its body: app-feed.js drawBody).
-  let testsWas = null, testsBody = null, testsPart;
+  // too, as a snapshot or redrawAll() there draws every part: the return to a Tests view draws the panel again when
+  // the body shows other parts. testsWas: the parts of the view in view at the last call; testsBody: the parts the
+  // body showed then; testsDraws: p.draws after that draw (incremented by drawBody, not keptThrough).
+  let testsWas = null, testsBody = null, testsDraws = 0;
   function testsView() {
     const now = CT.testsParts(cur.dest, cur.sub), p = app.panels.get('tests'), was = testsWas;
     testsWas = now;
     if (!p || !p.ctx) return;
-    // A draw since the last call drew the body under the view then (was); with none, the body is the one it was.
-    const body = p.part !== testsPart ? was : testsBody;
-    testsBody = body; testsPart = p.part;
+    // A body draw since the last call drew the body under the view then (was); with none, the body is the one it was.
+    const body = p.draws !== testsDraws ? was : testsBody;
+    testsBody = body; testsDraws = p.draws;
     // The return to Suite reset from another destination draws it again too, though the body shows its parts: that
     // open asks for a new report (parts/tests-reset.js ask()).
     if (!now || (now === body && !(was !== now && now.includes('reset')))) return;
@@ -81,7 +81,7 @@
     // error it is, not kept again under this view.
     if (p.note) p.state = 'error';
     p.ctx.redraw();
-    testsBody = now; testsPart = p.part;
+    testsBody = now; testsDraws = p.draws;
   }
   // The Health panel shows the tab of the view in view (CT.healthTab; parts/health-tuning.js reads the view from the
   // page's root): it is drawn again when that tab changes, so Performance's live reads stop when its view is left.
