@@ -15,8 +15,8 @@
 // is read once it drew it; the snapshot's api object answers the page's GET reads of the Board's host (snapshotOf(),
 // as {"api/plans": [<a plan>]} for the Plan page with one plan). With no --data, the page is read as it loads, with
 // the local files it asks for: a data.js beside it too, which it then draws. The Board's page (one that loads app.js, boardPage()) is then refused with
-// exit 2 (load(); inert() with --inert), as with no snapshot it draws whatever data.js lies beside it, or only its
-// loading view with none: not data the card chose.
+// exit 2 (load(); inert() with --inert), as with no snapshot it draws whatever data.js lies beside it, or the
+// data-load error in each panel shown with none: not data the card chose.
 // --mockup-click <label> and --page-click <label> (each any number of times, after the two pages, as --data is) click
 // in that page, in their order, the button, link or tab whose text is label, as the list prints it after the kind
 // (a done Plan stage button also by its tick: "✓ Review plan"), once the page drew and each after the last click drew (click()): a view that a page opens on a click alone (the
@@ -221,9 +221,9 @@ export function address(arg) {
 }
 
 // boardPage(html): true when the page is the Board's page: it loads app.js (`<script src="app.js">`, or `./app.js`),
-// which reads data.js. Opened from disk with no snapshot, that page draws whatever data.js lies beside it, or only its
-// loading view with none, so
-// main() (its page's load() or inert(), noBoard()) and conveyor.sh shots refuse it with no --data.
+// which reads data.js. Opened from disk with no snapshot, that page draws whatever data.js lies beside it, or the
+// data-load error in each panel shown with none, so main() (its page's load() or inert(), noBoard()) refuses it with
+// no --data, and conveyor.sh shots refuses it with no --data and no data.js beside it.
 export function boardPage(html) {
   return /<script[^>]*src=["']?(\.\/)?app\.js["' >]/.test(html);
 }
@@ -506,12 +506,12 @@ export function drawn(arg, wait = DATA_WAIT_MS, clicks = []) {
   if (!ok) throw new Error('its run gave no drawn page for each view');
   return list;
 }
-// shotViews(arg, clicks): {views, note}, the views of mockup argument arg that conveyor.sh shots pictures: drawn()'s,
-// with an empty note. Without jsdom only a static mockup with no clicks can use the file as read.
-export function shotViews(arg, clicks = []) {
+// shotViews(arg): {views, note}, the views of mockup argument arg that conveyor.sh shots pictures: drawn()'s,
+// with an empty note. Without jsdom only a static mockup can use the file as read.
+export function shotViews(arg) {
   let found = true;
   try { createRequire(import.meta.url).resolve('jsdom'); } catch { found = false; }
-  if (found || clicks.length) return { views: drawn(arg, DATA_WAIT_MS, clicks), note: '' };
+  if (found) return { views: drawn(arg, DATA_WAIT_MS), note: '' };
   const html = readCapped(address(arg).file);
   if (/<script[\s/>]|<[a-z][^<>]*[\s/]on\w+\s*=/i.test(html)) throw new Error('jsdom is required to draw a scripted mockup');
   return {
@@ -535,7 +535,8 @@ function runChild(arg, wait, mode, clicks) {
 }
 
 // noBoard(arg, html): throws, with board set on the error, when html (of page argument arg) is the Board's page
-// (boardPage()), which with no snapshot draws whatever data.js lies beside it, or only its loading view with none.
+// (boardPage()), which with no snapshot draws whatever data.js lies beside it, or the data-load error in each panel
+// shown with none.
 function noBoard(arg, html) {
   if (boardPage(html)) {
     throw Object.assign(new Error(`${arg} is the Board's page, which with no --data <snapshot.json> draws whatever data.js lies beside it, or none`), { board: true });

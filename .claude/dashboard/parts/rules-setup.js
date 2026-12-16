@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg;
+    lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg;
   let shared0;  // the shared parts themselves, for what a later part adds (leaveSetup: parts/rules-studio.js)
 
   // ---- the setup of a repository not yet onboarded ----
@@ -187,15 +187,9 @@
     }
     return o;
   }
-  // The review rules' rows (Most and Least reviews per card, Minor findings end the reviews): a record holds each only
-  // once it is set (control-defaults.json has none: the pack's value counts), so the rows name no data-keys and are
-  // asked whatever the record holds; their keys are read here.
-  const REVIEW_ROWS = ['reviewsmax', 'reviewsmin', 'minorstop'];
-  // The keys of rule k in a record: its row's (ROWKEYS), Lanes' own, a review rule's, Build prompt's, and the Judge's
-  // with its always-accepted kinds. Build prompt's row names no data-keys: control-defaults.json has no buildPrompt (a
-  // record without it reads as full), and a row with keys is asked only when the record holds one (onbAsked).
-  const keysOf = (k) => (k === 'lanes' ? ['lanes', 'laneLend'] : REVIEW_ROWS.includes(k) ? [`rules.${k}`] : k === 'build-prompt' ? ['buildPrompt']
-    : (ROWKEYS[k] || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []));
+  // The keys of rule k in a record: its row's (ROWKEYS and ROWKEYS_EXTRA, rules-moves.js), and the Judge's with its
+  // always-accepted kinds.
+  const keysOf = (k) => ((ROWKEYS_EXTRA && ROWKEYS_EXTRA[k]) || (ROWKEYS && ROWKEYS[k]) || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []);
   // The rows whose Pack's setting a preset can choose: their record field is the row's one key (ROWKEYS).
   const PACK_ROWS = ['land-as', 'pr-merge'];
   const valOf = (o, x) => (x.startsWith('rules.') ? o.rules[x.slice(6)] : o[x]);
@@ -798,7 +792,7 @@
   }
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg } = shared);
+      lock, say, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg } = shared);
     shared0 = shared;
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap
     // and onbCopyPick for their test (dashboard-logic.rules-prices.test.mjs).

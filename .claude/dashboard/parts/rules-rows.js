@@ -324,7 +324,7 @@
     const h = S.ctx.h;
     const capSet = num(c.cap), capNow = capOf(d, c);
     const back = capSet !== null ? String(capSet) : 'off', capTo = (to) => capSend(c, back, to); // its Undo puts back the lanes it drops too
-    el.append(row('cap', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count',
+    el.append(row('cap', ...ROWCOPY.cap,
       stepper('cards at once', String(capNow), () => capTo(String(capNow - 1)), () => capTo(String(capNow + 1)), capNow > 1, capNow < 100),
       h('span', 'board-from', capSet !== null ? 'set here' : 'the default'),
       capSet !== null ? button('Default', 'btn-quiet', 'cap-off', 'Cards at once: back to the default', () => capTo('off')) : null));
@@ -436,12 +436,12 @@
 
     // Auto-push landed cards: On pushes each card once it lands; Off (the default, control-defaults.json) lands only, and what landed waits for
     // Push landed on the Board.
-    const pushOn = r.push !== false, pushKnown = typeof r.push === 'boolean';
-    const pOn = choice('On', 'push-on', 'Auto-push landed cards: on', pushOn, () => { if (!pushOn) send('rules', ['push=on'], null, ['rules', ['push=off']]); });
-    const pOff = choice('Off', 'push-off', 'Auto-push landed cards: off', !pushOn, () => { if (pushOn) send('rules', ['push=off'], null, ['rules', ['push=on']]); });
+    const pushOn = r.push !== false, pushKnown = typeof r.push === 'boolean', pushName = ROWCOPY.push[0];
+    const pOn = choice('On', 'push-on', `${pushName}: on`, pushOn, () => { if (!pushOn) send('rules', ['push=on'], null, ['rules', ['push=off']]); });
+    const pOff = choice('Off', 'push-off', `${pushName}: off`, !pushOn, () => { if (pushOn) send('rules', ['push=off'], null, ['rules', ['push=on']]); });
     pOn.disabled = pOff.disabled = !pushKnown;
-    el.append(row('push', 'Auto-push landed cards', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Batch pushes after combined tests is On',
-      seg('Auto-push landed cards', pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Overview tab pushes them') : newer(pushKnown)));
+    el.append(row('push', ...ROWCOPY.push,
+      seg(pushName, pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Overview tab pushes them') : newer(pushKnown)));
   }
   function rulesLand(el, c) {
     const h = S.ctx.h;
@@ -509,14 +509,14 @@
     // Split large issues: On (the default) files the slices as follow-ups and holds the issue as their umbrella; Shadow
     // records what the Judge would split a large issue into, and builds it whole; Off checks nothing. An engine whose
     // record has no rules.split is sent none of them. Undo sends the setting it had.
-    const splitAt = ['off', 'shadow', 'on'].includes(r.split) ? r.split : null;
+    const splitAt = ['off', 'shadow', 'on'].includes(r.split) ? r.split : null, splitName = ROWCOPY.split[0];
     const splitTo = (v, label) => {
-      const b = choice(label, `split-${v}`, `Split large issues: ${label.toLowerCase()}`, splitAt === v, () => { if (splitAt !== v) send('rules', [`split=${v}`], null, ['rules', [`split=${splitAt}`]]); });
+      const b = choice(label, `split-${v}`, `${splitName}: ${label.toLowerCase()}`, splitAt === v, () => { if (splitAt !== v) send('rules', [`split=${v}`], null, ['rules', [`split=${splitAt}`]]); });
       b.disabled = splitAt === null;
       return b;
     };
-    el.append(row('split', 'Split large issues', 'the Judge reads a large issue before its build and says whether to build it as 2 or 3 follow-ups',
-      seg('Split large issues', splitTo('off', 'Off'), splitTo('shadow', 'Shadow'), splitTo('on', 'On')),
+    el.append(row('split', ...ROWCOPY.split,
+      seg(splitName, splitTo('off', 'Off'), splitTo('shadow', 'Shadow'), splitTo('on', 'On')),
       splitAt === null ? newer(false) : splitAt === 'shadow' ? h('span', 'board-from rules-off', 'shadow: the verdict is recorded, and the issue is built whole')
         : splitAt === 'off' ? offLine(false, 'no issue is checked') : null));
   }

@@ -130,13 +130,13 @@ test('shotViews runs a mockup that reaches no node built-in through a host funct
   sock.on('message', () => { hits += 1; });
   await new Promise((res) => sock.bind(0, '127.0.0.1', res));
   try {
-    fs.writeFileSync(path.join(dir, 'mock.html'), `<!DOCTYPE html><html><body><h1>none</h1><button onclick="document.querySelector('h1').textContent = 'clicked'">Go</button><script>
+    fs.writeFileSync(path.join(dir, 'mock.html'), `<!DOCTYPE html><html><body><h1>none</h1><button role="tab" onclick="document.querySelector('h1').textContent = 'clicked'">Go</button><script>
 let host;
 try { host = setTimeout.constructor('return process')(); } catch {}
 document.querySelector('h1').textContent = host ? 'exposed' : 'refused';
 if (host) host.getBuiltinModule('node:dgram').createSocket('udp4').send('hi', ${sock.address().port}, '127.0.0.1');
 </script></body></html>`);
-    const { views } = shotViews(path.join(dir, 'mock.html'), ['Go']);
+    const { views } = shotViews(path.join(dir, 'mock.html'));
     assert.deepEqual(views.map((v) => heading(v.html)), ['refused', 'clicked']);
     // The run is synchronous: a datagram it sent waits in the socket's buffer until this turn of the loop.
     await new Promise((res) => setImmediate(res));
@@ -145,8 +145,8 @@ if (host) host.getBuiltinModule('node:dgram').createSocket('udp4').send('hi', ${
 });
 
 // Bug it catches (E2 of #3266's second follow-up): in a plugin copy that cannot load jsdom, shots exited 1 with no
-// picture, as the child that draws the mockup needs jsdom. With no label, shotViews() gives a static file as
-// read, which shots shows with its scripts off, and a note; with a label it still fails, as no click can be made.
+// picture, as the child that draws the mockup needs jsdom. shotViews() gives a static file as read, which shots shows
+// with its scripts off, and a note; a scripted mockup still fails, as its scripts cannot run.
 test('shotViews in a copy with no jsdom gives the mockup file as read and a note', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nojsdom-'));
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -164,7 +164,8 @@ test('shotViews in a copy with no jsdom gives the mockup file as read and a note
     const { views, note } = copied(path.join(dir, 'mock.html'));
     assert.deepEqual(views, [{ clicks: [], html }]);
     assert.match(note, /^jsdom cannot be loaded beside mockup-diff\.mjs, so the mockup is pictured as its file is, with its scripts off/);
-    assert.throws(() => copied(path.join(dir, 'mock.html'), ['Open example']), { message: /^its scripts failed: / });
+    fs.writeFileSync(path.join(dir, 'scripted.html'), '<button onclick="x()">Go</button>');
+    assert.throws(() => copied(path.join(dir, 'scripted.html')), { message: 'jsdom is required to draw a scripted mockup' });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

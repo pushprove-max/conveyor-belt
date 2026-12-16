@@ -370,6 +370,11 @@
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
     releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'),
   };
+  // Rows whose record keys exist only once set (control-defaults.json has none, so ROWKEYS leaves them out for
+  // data-keys): Lanes, the three review rows (REVIEW_ROWS) and Build prompt. Shared by rules-presets.js and rules-setup.js.
+  const REVIEW_ROWS = ['reviewsmax', 'reviewsmin', 'minorstop'];
+  const ROWKEYS_EXTRA = Object.assign({ lanes: ['lanes', 'laneLend'], 'build-prompt': ['buildPrompt'] },
+    Object.fromEntries(REVIEW_ROWS.map((k) => [k, R(k)])));
   // The search words of a row (by its rule) that its name, help and choices do not say: row() puts them on the row it
   // draws, as its data-find, and Search rules reads them (index(), rules-rows.js).
   const ROWFIND = {
@@ -648,7 +653,7 @@
     // The change's words name each row by its one name (ROWCOPY, panels/rules.js).
     ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,
-      undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
+      undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, row, wouldSkip, skipWords, fieldLabel, areaWould,
       held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
   });
 })();

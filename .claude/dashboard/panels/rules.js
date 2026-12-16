@@ -99,7 +99,10 @@
     // What each batch rule does says the Batch card size in force, n (batchSize).
     harmbatch: ['Auto-file harm batches', (n) => `The loop files a harm batch card of up to ${n} parked harm entries for each area of the Self-heals list with no open harm batch card.`],
     healbatch: ['Auto-file self-heals batches', (n) => `The loop files a Self-heals batch card of up to ${n} self-heals entries for each area of the Self-heals list with no open Self-heals batch card.`],
-    'fix-session': ['Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt."] };
+    'fix-session': ['Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt."],
+    cap: ['Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count'],
+    push: ['Auto-push landed cards', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Batch pushes after combined tests is On'],
+    split: ['Split large issues', 'the Judge reads a large issue before its build and says whether to build it as 2 or 3 follow-ups'] };
   // Batch card size in force, of the record's rules r: rules.batchsize, a whole number from 1 to 20, else 10, as
   // healsbatchmax() (lib/heals.sh) reads it.
   const batchSize = (r) => { const n = r && typeof r === 'object' ? r.batchsize : null; return Number.isInteger(n) && n >= 1 && n <= 20 ? n : 10; };
