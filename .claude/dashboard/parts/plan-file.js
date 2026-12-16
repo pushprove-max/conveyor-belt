@@ -80,26 +80,71 @@
     if (typeof yes === 'string') return { need: yes === text ? 'yes' : 'changed', text };
     return { need: 'ask', text };
   }
-  // Each state of issue x apart, a [word, tone] each: Created, Held, Visible change, Benefit and Mockup registration,
-  // from the journal's issue j (none before a filing) and yes, your yes to its wording. Only ready (the filing held it,
-  // its built label off) says an issue is held: a filed one may not be held yet (one recorded by --found, or whose hold
-  // failed), so while ready is false its hold is not confirmed.
-  function statesOf(x, j, yes) {
-    const created = !j || j.state === 'pending' ? ['Not created yet', null] : j.state === 'filed' ? [`Created #${j.number}`, 'ok']
-      : j.state === 'ambiguous' ? ['Created? Look on GitHub', 'bad'] : ['Not created', 'warn'];
-    const held = j && j.state === 'filed' ? (j.ready ? ['Held', 'ok'] : ['Hold not confirmed yet', 'warn']) : ['Held once created', null];
+  const HELD_TIP = 'Filed on GitHub in held state so Conveyor does not start building until you release it in Queue.';
+  const HELD_FILE_TIP = 'Creates GitHub issues in held state so Conveyor does not start building until you release them in Queue.';
+  const DEP_TIP = 'Depends on lines replace @k with the GitHub issue number once @k is filed.';
+  const DEP_REF = /^Depends on:.*[:,\s]@\d+\b/i;
+  const hasDepRefs = (body) => typeof body === 'string' && window.PLAN_MD.unfencedLines(body).some((line) => DEP_REF.test(line));
+  const batchHasDepRefs = (list) => list.length > 1 && list.some((x) => hasDepRefs(x.body));
+  const issueRef = (at, multiDeps) => (multiDeps ? `@${at}` : `Issue ${at}`);
+  function issueChipOf(x, multiHasDeps) {
+    if (x.role === 'Issue') return { text: `Issue ${x.at}`, title: '' };
+    if (!multiHasDeps) return { text: `Issue ${x.at} · ${x.role}`, title: '' };
+    return { text: `${x.pos} · ${x.role}`, title: `Issue ${x.at} (${x.role}). Referenced as ${x.pos} in Depends on lines until filed.` };
+  }
+  const CREATED_BADGE = {
+    ambiguous: { text: 'Created? Look on GitHub', tone: 'bad', title: 'GitHub did not return an issue link. Check GitHub before continuing.' },
+    unfiled: { text: 'Not created', tone: 'warn', title: 'Filing stopped before this GitHub issue was created.' },
+  };
+  const VISIBLE_BADGE = {
+    none: { text: 'No visible change', tone: null, title: 'Checks whether this issue needs owner approval for customer-facing visible-change wording. None is required here.' },
+    yes: { text: 'Visible wording approved', tone: 'ok', title: 'You approved the customer-facing visible-change wording for this issue.' },
+    changed: { text: 'Wording changed: approve it again', tone: 'bad', title: 'The visible-change wording changed since your last approval. Review and approve it again.' },
+    ask: { text: 'Visible change needs your yes', tone: 'warn', title: 'This issue includes customer-facing visible-change wording that needs your approval before filing.' },
+  };
+  const BENEFIT_BADGE = {
+    hold: { text: 'Benefit hold: no live benefit', tone: 'warn', title: 'Benefit is marked as not yet live. Filing still works, and the issue stays held.' },
+    missing: { text: 'No Benefit line', tone: 'bad', title: 'The issue is missing a Benefit line. Preflight requires one before filing.' },
+    ok: { text: 'Benefit stated', tone: 'ok', title: 'The issue states its user or operator benefit.' },
+  };
+  // Each state of issue x apart, a {text, tone, title} each: Created, Held, Attachment, Visible change, Benefit and
+  // Mockup registration, from the journal's issue j (none before a filing) and yes, your yes to its wording. Only ready
+  // (the filing held it, its built label off) says an issue is held: a filed one may not be held yet (one recorded by
+  // --found, or whose hold failed), so while ready is false its hold is not confirmed.
+  function issueBadgeCopy(x, j, yes) {
+    const filed = j?.state === 'filed';
+    const created = !j || j.state === 'pending'
+      ? { text: 'Not created yet', tone: null, title: 'No GitHub issue has been created for this task yet.' }
+      : filed
+        ? { text: `Created #${j.number}`, tone: 'ok', title: `Filed on GitHub as issue #${j.number}.` }
+        : CREATED_BADGE[j.state];
+    const held = filed
+      ? (j.ready
+        ? { text: 'Held', tone: 'ok', title: 'Held on GitHub so Conveyor waits until you release it in Queue.' }
+        : { text: 'Hold not confirmed yet', tone: 'warn', title: 'Issue was filed, but Conveyor has not confirmed its held state yet.' })
+      : { text: 'Held once created', tone: null, title: HELD_TIP };
     const v = visibleNeed(x, yes);
-    const visible = { none: ['No visible change', null], yes: ['Visible wording approved', 'ok'],
-      changed: ['Wording changed: approve it again', 'bad'], ask: ['Visible change needs your yes', 'warn'] }[v.need];
-    const benefit = { hold: ['Benefit hold: no live benefit', 'warn'], missing: ['No Benefit line', 'bad'], ok: ['Benefit stated', 'ok'] }[x.benefit];
+    const visible = VISIBLE_BADGE[v.need];
+    const benefit = BENEFIT_BADGE[x.benefit];
     const ui = j ? j.ui : x.ui;
-    const mockup = !ui ? ['No mockup lines', null] : j && j.mockup ? ['Mockup registered', 'ok'] : [j ? 'Mockup to register' : `Mockup ${x.batchMockup} to register`, 'info'];
-    const attached = j?.attached ? ['Attached to @1', 'ok'] : ['Not attached yet', null];
+    const mockName = x.batchMockup ? `mockup "${x.batchMockup}"` : 'the plan mockup';
+    const mockup = !ui
+      ? { text: 'No mockup lines', tone: null, title: 'This issue has no Mockup lines reference.' }
+      : j && j.mockup
+        ? { text: 'Mockup registered', tone: 'ok', title: 'The plan mockup is registered on this filed issue.' }
+        : filed
+          ? { text: 'Mockup not registered yet', tone: 'warn', title: `Issue was filed, but ${mockName} is not registered on it yet. Continue filing to register it.` }
+          : { text: 'Mockup attached', tone: 'info', title: `Will register ${mockName} on GitHub when filed.` };
+    const attached = j?.attached
+      ? { text: 'Attached to parent', tone: 'ok', title: 'Attached as a GitHub sub-issue of the parent issue.' }
+      : filed
+        ? { text: 'Not attached yet', tone: 'warn', title: 'Issue was filed, but it is not attached as a GitHub sub-issue of the parent issue yet. Continue filing to attach it.' }
+        : { text: 'Not attached yet', tone: null, title: 'Will attach as a GitHub sub-issue of the parent issue once filed.' };
     return { created, held, attached, visible, benefit, mockup, need: v.need, text: v.text };
   }
   // A disposition or new round can change the filing gate without advancing planRev.
   const preKey = (p) => JSON.stringify([p.planRev, p.round, p.saved?.review, p.decisions, p.mockups, p.batch, p.batchFresh]);
-  const currentPreflight = (p, pre) => pre && pre.key === preKey(p) ? pre : null;
+  const currentPreflight = (p, pre) => pre && pre.key === preKey(p) && typeof pre.ok === 'boolean' ? pre : null;
   const CHANGED = 'The plan or review changed. Run preflight again.';
   // Per plan, pre holds the preflight result {rev, key, ok, text}, just {rev} for a superseded pass,
   // or null. The yes map holds the approved text for each issue by index.
@@ -111,15 +156,49 @@
   // The words of the count of batch b (batchOf's): many(n) of its issues, or none for a refused batch, whose count is
   // not known (bug: it showed as a batch of 0 issues).
   const counted = (b, many, none) => (b.refused ? none : many(b.list.length));
-  function continueGate(filing, answer, no) {
+  function continueGate(filing, answer, no, multiDeps) {
     const a = filing?.issues.find((j) => j.state === 'ambiguous');
     if (answer?.resolution && (filing?.state !== 'stopped' || answer.journalSha !== filing.digest ||
       a?.at !== answer.at)) return no('The filing changed. Check GitHub again.');
     if (filing.state === 'done') return no('The batch is filed.');
     if (filing.state === 'filing' && !filing.ended) return no('A filing of the batch runs now.');
-    if (a && !answer?.resolution) return no(`The filing stopped: say what GitHub holds for @${a.at} first, as below.`);
+    if (a && !answer?.resolution) return no(`The filing stopped: say what GitHub holds for ${issueRef(a.at, multiDeps)} first, as below.`);
     const left = filing.issues.filter((j) => j.state !== 'filed').length;
     return { ok: true, why: '', label: 'Continue filing', count: `${left} of ${filing.issues.length} ${filing.issues.length === 1 ? 'issue' : 'issues'} left to file` };
+  }
+  function preflightParts(list, yes) {
+    const n = list.length, parts = [n ? `${n} ${n === 1 ? 'issue' : 'issues'} valid` : 'Batch format valid'];
+    const holds = list.filter((x) => x.benefit === 'hold').length;
+    const missing = list.filter((x) => x.benefit === 'missing').length;
+    if (n > 0 && !missing) parts.push(holds ? (n === 1 ? 'benefit on hold' : `${holds} benefit ${holds === 1 ? 'hold' : 'holds'}`) : 'benefit stated');
+    const vis = list.filter((x) => x.seen === 'change');
+    if (!vis.length) parts.push('no visible-change approval needed');
+    else {
+      const pending = vis.filter((x) => visibleNeed(x, yes?.[x.at]).need !== 'yes').length;
+      parts.push(pending ? `${pending} visible ${pending === 1 ? 'change' : 'changes'} awaiting approval` : 'visible wording approved');
+    }
+    parts.push(n === 1 ? 'held on create' : 'all held on create');
+    return parts.join(' · ');
+  }
+  // Summarizes the current preflight result (already filtered by currentPreflight) for plan p and its batch b (from batchOf).
+  function preflightSummary(p, b, pre, yes) {
+    if (p.filing) {
+      const done = p.filing.state === 'done';
+      return { state: 'filed', passed: false, label: 'Run preflight', pill: '', tone: null, summary: '',
+        title: done ? 'This batch is already filed.' : 'Filing has already started.' };
+    }
+    if (!pre) {
+      return { state: 'idle', passed: false, label: 'Run preflight', pill: '', tone: null, summary: '',
+        title: b.refused ? 'Run preflight to see why the batch validator refused this batch.'
+          : 'Check batch format, Benefit lines, mockup references, and dependencies without creating GitHub issues.' };
+    }
+    if (!pre.ok) {
+      return { state: 'failed', passed: false, label: 'Run preflight', pill: 'Preflight failed', tone: 'bad', summary: '',
+        title: 'The last preflight refused this batch. Fix the refusal and run Preflight again.' };
+    }
+    return { state: 'passed', passed: true, label: '✓ Preflight passed', pill: 'Preflight passed', tone: 'ok',
+      summary: preflightParts(b.list, yes),
+      title: 'Preflight checked batch format, Benefit lines, mockup references, and dependencies. No GitHub issues were created.' };
   }
   // Whether File may be armed on plan p now, why not, and its button's words.
   function gate(p, st, answer) {
@@ -129,17 +208,18 @@
     if (refused) return no(REFUSED);
     if (journalError) return no(journalError);
     if (error || !list.length) return no('The plan has no batch the Board can read: store one as its decision batch.');
-    if (filing || answer?.resolution) return continueGate(filing, answer, no);
+    const multiDeps = batchHasDepRefs(list);
+    if (filing || answer?.resolution) return continueGate(filing, answer, no, multiDeps);
     const check = (why) => ({ ...no(why), preflight: true });
     if (!st.pre || st.pre.rev !== p.planRev) return check(`${list.length === 1 ? label : 'File Held Issues'} runs Preflight on rev ${p.planRev} first.`);
     if (st.pre.key !== preKey(p)) return check(CHANGED);
     if (!st.pre.ok) return check('The preflight refused the batch: fix it, then run Preflight again.');
     const ask = list.find((x) => !['none', 'yes'].includes(visibleNeed(x, st.yes[x.at]).need));
-    if (ask) return no(`Approve the visible change of ${ask.pos} first.`);
+    if (ask) return no(`Approve the visible change of ${issueRef(ask.at, multiDeps)} first.`);
     return { ok: true, why: '', label, count: list.length === 1 ? '1 standalone issue' : `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
   }
   // What to do after a filing that stopped or whose command ended, a line each; none for a journal that did neither.
-  function recovery(p, filing) {
+  function recovery(p, filing, multiDeps = batchHasDepRefs(batchOf(p).list)) {
     if (filing && filing.ended) {
       return ['The filing command ended before the filing did.',
         `Go on with the filing below, or run \`conveyor.sh plan file ${p.id}\`. If it was asking GitHub to create an issue when it ended, the filing stops and asks you to look for that issue on GitHub first.`];
@@ -148,17 +228,17 @@
     const a = filing.issues.find((j) => j.state === 'ambiguous'), out = [];
     if (filing.reason) out.push(`The filing stopped: ${filing.reason}`);
     if (a) {
-      out.push(`@${a.at}, "${a.title}", may be on GitHub: its create was asked and gave no link. Look for it on GitHub.`);
+      out.push(`${issueRef(a.at, multiDeps)}, "${a.title}", may be on GitHub: its create was asked and gave no link. Look for it on GitHub.`);
       if (!filing.repo || !filing.digest) out.push(`If it is there, run \`conveyor.sh plan file ${p.id} --found <its link>\`. If it is not, run \`conveyor.sh plan file ${p.id} --not-filed\`.`);
     } else out.push(`Go on with the filing below, or run \`conveyor.sh plan file ${p.id}\`: it goes on from the first step not done.`);
     return out;
   }
   // A journal issue as one line of the receipt.
-  function record(j) {
+  function record(j, multiDeps) {
     const said = { filed: `filed ${j.url || `#${j.number}`}`, ambiguous: 'ambiguous: may be on GitHub', unfiled: 'not filed', pending: 'pending' }[j.state];
-    const more = j.state !== 'filed' ? [] : [j.ready ? 'held' : 'hold not confirmed yet', j.attached === null ? '' : j.attached ? 'attached to @1' : 'not attached yet',
+    const more = j.state !== 'filed' ? [] : [j.ready ? 'held' : 'hold not confirmed yet', j.attached === null ? '' : j.attached ? 'attached to parent' : 'not attached yet',
       j.ui ? (j.mockup ? 'mockup registered' : 'mockup not registered yet') : ''].filter(Boolean);
-    return [`@${j.at}`, [said].concat(more).join(' · ')];
+    return [issueRef(j.at, multiDeps), [said].concat(more).join(' · ')];
   }
   const fill = (ctx, el, s) => ctx.text.fill(el, s, '', new Set(), 'why');
   function sourceOf(p, data, n) {
@@ -230,10 +310,11 @@
     }
     return { summary: benefit || section || first || guards, labels };
   }
-  function disclosure(h, label, body, key) {
-    const d = h('details', 'plan-file-md');
+  function disclosure(h, label, body, key, tip) {
+    const d = h('details', 'plan-file-md'), summary = h('summary', null, label);
     d.dataset.markdown = key;
-    d.append(h('summary', null, label), h('pre', 'plan-file-body', body));
+    if (tip) summary.title = tip;
+    d.append(summary, h('pre', 'plan-file-body', body));
     return d;
   }
   async function saveDraft(ctx, api, edit, box, error, close) {
@@ -416,17 +497,18 @@
     }
     return card;
   }
-  function issueEl(h, ctx, x, j, st, api, raw) {
-    const s = statesOf(x, j, st.yes[x.at]), card = h('article', `plan-file-issue${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
+  function issueEl(h, ctx, x, j, st, api, raw, multi, multiDeps) {
+    const s = issueBadgeCopy(x, j, st.yes[x.at]), card = h('article', `plan-file-issue${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
     card.dataset.at = String(x.at);
-    top.append(ctx.chip(`${x.pos} · ${x.role}`, 'info'));
-    top.append(fill(ctx, h('strong', 'plan-file-title'), x.title));
+    const id = issueChipOf(x, multiDeps), idChip = ctx.chip(id.text, 'info');
+    if (id.title) idChip.title = id.title;
+    top.append(idChip, fill(ctx, h('strong', 'plan-file-title'), x.title));
     const states = h('div', 'plan-bar-row plan-file-states');
-    [['created', 'Created'], ['held', 'Held'], ['attached', 'Attachment'], ['visible', 'Visible change'], ['benefit', 'Benefit'], ['mockup', 'Mockup registration']].forEach(([k, label]) => {
+    ['created', 'held', 'attached', 'visible', 'benefit', 'mockup'].forEach((k) => {
       if (k === 'attached' && (!j || j.attached === null)) return;
-      const c = ctx.chip('', s[k][1]);
-      fill(ctx, c.lastChild, s[k][0]);
-      c.dataset.state = k; c.title = label;
+      const c = ctx.chip('', s[k].tone);
+      fill(ctx, c.lastChild, s[k].text);
+      c.dataset.state = k; c.title = s[k].title;
       states.append(c);
     });
     card.append(top, states);
@@ -436,9 +518,9 @@
         api.button(h, 'Approve wording', 'btn btn-sm', `plan-file-yes-${x.at}`, api.busy, () => api.approve(x.at, s.text)));
       card.append(v);
     }
-    card.append(disclosure(h, 'Issue body (as filed)', x.body, x.pos));
+    card.append(disclosure(h, 'Issue body (as filed)', x.body, x.pos, multi && hasDepRefs(x.body) ? DEP_TIP : ''));
     if (raw && bodyDiffers(x.body, raw.body)) {
-      card.append(disclosure(h, 'Draft source Markdown (differs from filed body)', raw.body, `source-${x.at}`));
+      card.append(disclosure(h, 'Draft source Markdown (differs from filed body)', raw.body, `source-${x.at}`, multi && hasDepRefs(raw.body) ? DEP_TIP : ''));
     }
     if (j?.state === 'filed' && j.ready && issueNumber(j.url) === String(j.number)) {
       const link = h('a', 'btn btn-quiet', `View #${j.number}`);
@@ -450,8 +532,8 @@
     return card;
   }
   const issueNumber = (url) => /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/issues\/([1-9]\d*)$/.exec(url)?.[1];
-  function resolveEl(h, ctx, api, filing, x) {
-    const { repo, digest } = filing, row = h('div', 'plan-bar-row');
+  function resolveEl(h, ctx, api, filing, x, multiDeps) {
+    const { repo, digest } = filing, row = h('div', 'plan-bar-row'), ref = issueRef(x.at, multiDeps);
     const answer = { journalSha: digest, at: x.at };
     function match() {
       const box = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
@@ -461,15 +543,15 @@
       label.append(input);
       error.setAttribute('role', 'alert');
       const close = () => { box.remove(); ctx.focusQuiet(document.getElementById('plan-found')); };
-      box.setAttribute('aria-label', `Match ${x.pos}`);
-      head.append(h('h2', 'grow', `Match ${x.pos}`), api.button(h, 'Close', 'btn btn-quiet', 'plan-match-close', false, close));
+      box.setAttribute('aria-label', `Match ${ref}`);
+      head.append(h('h2', 'grow', `Match ${ref}`), api.button(h, 'Close', 'btn btn-quiet', 'plan-match-close', false, close));
       box.append(head, label, error, api.button(h, 'Check link', 'btn btn-primary', 'plan-check-link', false, () => {
         const url = input.value.trim(), n = issueNumber(url);
         if (!n || url.length > 2048 || url !== `${repo}/issues/${n}` || filing.issues.some((j) => String(j.number) === n)) {
           return fill(ctx, error, `Use the link of another issue in ${repo}.`);
         }
         close();
-        api.resolve({ ...answer, resolution: 'found', url }, `Claim issue #${n} for ${x.pos} after verification. Finish the remaining work.`);
+        api.resolve({ ...answer, resolution: 'found', url }, `Claim issue #${n} for ${ref} after verification. Finish the remaining work.`);
       }));
       box.addEventListener('cancel', close);
       document.body.append(box);
@@ -479,23 +561,23 @@
     }
     row.append(api.button(h, 'Found issue', 'btn', 'plan-found', api.busy, match),
       api.button(h, 'Checked · no issue', 'btn btn-primary', 'plan-absent', api.busy, () =>
-        api.resolve({ ...answer, resolution: 'absent' }, `You checked GitHub and found no ${x.pos}. Create it now. Finish the remaining work.`)));
+        api.resolve({ ...answer, resolution: 'absent' }, `You checked GitHub and found no ${ref}. Create it now. Finish the remaining work.`)));
     return row;
   }
   // The filing journal of plan p: what to do next, then an issue a line.
-  function receiptEl(h, ctx, api, filing, list) {
+  function receiptEl(h, ctx, api, filing, list, multiDeps) {
     const p = api.plan;
     const stop = filing.state === 'stopped' || filing.ended, r = h('div', `why-block plan-file-receipt${stop ? ' plan-file-stopped' : ''}`);
     r.dataset.by = stop ? 'code' : 'owner';
     r.append(h('strong', 'why-label', `Filing journal (${filing.ended ? 'its command ended' : filing.state})`));
-    recovery(p, filing).forEach((l) => r.append(fill(ctx, h('span', 'why-line plan-file-step'), l)));
+    recovery(p, filing, multiDeps).forEach((l) => r.append(fill(ctx, h('span', 'why-line plan-file-step'), l)));
     const a = filing.issues.find((j) => j.state === 'ambiguous');
     if (filing.state === 'stopped' && a && filing.repo && filing.digest) {
       const x = list[a.at - 1];
       r.append(fill(ctx, h('strong'), `Check the title and body in ${filing.repo} before you continue.`),
-        fill(ctx, h('span'), x.title), h('pre', 'plan-file-body', x.body), resolveEl(h, ctx, api, filing, x));
+        fill(ctx, h('span'), x.title), h('pre', 'plan-file-body', x.body), resolveEl(h, ctx, api, filing, x, multiDeps));
     }
-    filing.issues.forEach((j) => { const [at, said] = record(j), row = h('span', 'why-line plan-file-record'); row.dataset.at = String(j.at); row.append(h('strong', null, `${at} `), fill(ctx, h('span'), said)); r.append(row); });
+    filing.issues.forEach((j) => { const [at, said] = record(j, multiDeps), row = h('span', 'why-line plan-file-record'); row.dataset.at = String(j.at); row.append(h('strong', null, `${at} `), fill(ctx, h('span'), said)); r.append(row); });
     return r;
   }
   // What a redraw of root must keep of the issues drawn in it: the preview's scroll and each open Markdown body, by
@@ -552,11 +634,11 @@
   // HTML parser (labelOf): so its text on later lines and a select's option are read whole, and no other part of the
   // mockup (a comment, a script, a tag left open, such as an <iframe> named in a script comment) can change it. A
   // control in a script's template string is read the same way: its label is then the text it holds in the source.
-  function controlRows(html, list) {
+  function controlRows(html, list, multiDeps = batchHasDepRefs(list)) {
     const src = String(html), lines = src.split('\n');
     const bad = [], ranges = list.map((x) => {
       const r = x.ui ? x.mockupRanges : [];
-      if (typeof r === 'string') bad.push(`The filing will refuse ${x.pos}: ${r}`);
+      if (typeof r === 'string') bad.push(`The filing will refuse ${issueRef(x.at, multiDeps)}: ${r}`);
       return Array.isArray(r) ? r : [];
     });
     const rows = [];
@@ -573,7 +655,7 @@
         const box = t ? new window.DOMParser().parseFromString(`<template>${src.slice(start, stop)}</template>`, 'text/html').querySelector('template') : null;
         const el = box && box.content.firstElementChild;
         rows.push({ line, tag, label: el ? labelOf(el) : '',
-          ats: list.filter((x, k) => ranges[k].some(([a, b]) => a <= line && line <= b)).map((x) => x.pos) });
+          ats: list.filter((x, k) => ranges[k].some(([a, b]) => a <= line && line <= b)).map((x) => issueRef(x.at, multiDeps)) });
       }
       off += l.length + 1;
     });
@@ -647,16 +729,18 @@
   // The Mockup control map of plan p and its batch b (batchOf's), built like decisionsEl: a row a control line of the
   // mockup version mapOf picks, its source as readDoc reads it (once a version; api.paint draws it once
   // read). Each refusal shows through the shared text part, so a value in backticks is a code span.
-  function controlsEl(h, ctx, api, b) {
+  function controlsEl(h, ctx, api, b, multiDeps) {
     const p = api.plan, card = h('div', 'why-block plan-file-controls'), m = mapOf(versionsOf(p).list, b);
     const bad = (s) => { const c = ctx.chip('', 'bad'); fill(ctx, c.lastChild, s); return c; };
-    card.append(h('strong', 'why-label', 'Mockup control map (verified MOCKUPCTL)'));
+    const heading = h('strong', 'why-label', 'Mockup control map');
+    heading.title = 'Interactive controls found in the saved mockup source and which issue covers each line.';
+    card.append(heading);
     if (m.why) { card.append(bad(m.why)); return card; }
     if (!m.v) { card.append(h('span', 'why-line board-from', 'The plan has no mockup.')); return card; }
     const doc = readDoc(api.repo, p, m.v, api.paint);
     if (doc.failed) { card.append(bad(`The mockup could not be read: ${doc.failed}`)); return card; }
     if (typeof doc.text !== 'string') { card.append(h('span', 'why-line board-from', 'Reading the mockup')); return card; }
-    const rs = controlRows(doc.text, b.list);
+    const rs = controlRows(doc.text, b.list, multiDeps);
     rs.bad.forEach((s) => card.append(bad(s)));
     const { rows } = rs;
     if (rows.length === 0 && rs.bad.length === 0) {
@@ -696,10 +780,24 @@
     if (summary) row.append(fill(ctx, h('div'), summary));
     return row;
   }
-  function documentEl(h, ctx, api, list, g, filing) {
-    const p = api.plan, section = h('section', 'plan-doc'), head = h('header', 'plan-doc-head');
-    const title = h('div'), label = h('div', 'eyebrow', 'Implementation Plan'), actions = h('div', 'plan-bar-row');
-    const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing);
+  function preflightBtn(h, api, ps, id, disabled) {
+    const btn = api.button(h, ps.label, ps.passed ? 'btn plan-preflight-btn is-passed' : 'btn plan-preflight-btn', id, disabled, api.preflight);
+    btn.title = ps.title;
+    return btn;
+  }
+  function preflightLine(g, ps) {
+    if (ps.passed) return g.why ? `${g.why} ${ps.summary}.` : ps.summary;
+    return g.why;
+  }
+  function fileBtnEl(h, api, list, g, filing) {
+    const label = filing || list.length === 1 ? g.label : 'File Held Issues';
+    const btn = api.button(h, label, 'btn btn-ok', 'plan-file', api.busy || !(g.ok || g.preflight), () => api.file(g.preflight));
+    btn.title = filing ? (g.why || 'Continue filing the remaining held issues on GitHub.')
+      : g.ok || g.preflight ? HELD_FILE_TIP : `${g.why} ${HELD_FILE_TIP}`;
+    return btn;
+  }
+  function docActions(h, ctx, api, draft, list, g, filing, ps, refused) {
+    const p = api.plan, actions = h('div', 'plan-bar-row');
     actions.append(api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
       Boolean(draft.why), () => api.draft(p)));
     if (draft.primary && draft.why) actions.append(fill(ctx, h('small', 'board-from'), draft.why));
@@ -708,17 +806,31 @@
     if (reviewWhy) review.title = reviewWhy;
     actions.append(review);
     if (p.issueNum) {
-      label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
       actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
         api.busy || !list.length || !p.batchFresh, api.update));
     }
-    if (!draft.primary) actions.append(api.button(h, filing || list.length === 1 ? g.label : 'File Held Issues', 'btn btn-ok', 'plan-file',
-      api.busy || !(g.ok || g.preflight), () => api.file(g.preflight)));
+    if (!draft.primary) {
+      if (ps.state === 'failed') actions.append(ctx.chip(ps.pill, ps.tone));
+      actions.append(preflightBtn(h, api, ps, 'plan-preflight', api.busy || !(list.length || refused) || Boolean(filing)));
+      actions.append(fileBtnEl(h, api, list, g, filing));
+    }
+    return { actions, review };
+  }
+  function documentEl(h, ctx, api, list, g, filing, ps, refused, draft) {
+    const p = api.plan, section = h('section', 'plan-doc'), head = h('header', 'plan-doc-head');
+    const title = h('div'), label = h('div', 'eyebrow', 'Implementation Plan');
+    if (p.issueNum) label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
+    const { actions, review } = docActions(h, ctx, api, draft, list, g, filing, ps, refused);
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     const planner = [p.cli, p.model].filter(Boolean).join(' · ');
     if (planner) title.append(fill(ctx, h('span', 'plan-credit'), `Planned with ${planner}${p.effort ? ' (' + p.effort + ')' : ''}`));
     head.append(title, actions);
     section.append(head);
+    if (!draft.primary && !filing && ps.passed) {
+      const bar = h('div', 'plan-preflight-summary');
+      bar.append(ctx.chip(ps.pill, ps.tone), fill(ctx, h('span'), preflightLine(g, ps)));
+      section.append(bar);
+    }
     const status = window.PLAN_REVIEW.statusEl(h, ctx, api, review);
     if (status) section.append(status);
     const shots = Array.isArray(p.shots) ? p.shots.filter((x) => x?.id && x.name) : [];
@@ -736,35 +848,39 @@
   function el(h, ctx, api) {
     const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
     const box = h('section', 'plan-stage plan-file plan-file-preview'), head = h('div', 'plan-bar-row');
-    const g = gate(p, st), section = h('section', 'plan-stage');
+    const g = gate(p, st), result = currentPreflight(p, st.pre), ps = preflightSummary(p, b, result, st.yes);
+    const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
-    section.append(documentEl(h, ctx, api, list, g, filing));
+    section.append(documentEl(h, ctx, api, list, g, filing, ps, refused, draft));
     if (p.batch == null && !p.filing) return section;
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
-    head.append(h('h2', 'board-head', 'Issues'), ctx.chip(`rev ${p.planRev}`, 'info'));
+    const revChip = ctx.chip(`rev ${p.planRev}`, 'info');
+    revChip.title = `Revision ${p.planRev} of this plan`;
+    head.append(h('h2', 'board-head', 'Issues'), revChip);
     box.append(head);
     [error, f.error].filter(Boolean).forEach((e) => box.append(ctx.chip(e, 'bad')));
-    const result = currentPreflight(p, st.pre);
     if (result && !result.ok && !filing) box.append(refusalEl(h, ctx, api, result.text));
     const pre = h('div', 'plan-file-pre');
-    pre.append(api.button(h, result?.ok ? '✓ Preflight passed' : 'Run preflight', 'btn', 'plan-preflight',
-      api.busy || !(list.length || refused) || Boolean(filing), api.preflight));
-    if (g.why || !filing) pre.append(h('small', 'board-from', g.why || 'Ready. All issues will stay held.'));
+    pre.append(preflightBtn(h, api, ps, draft.primary ? 'plan-preflight' : 'plan-preflight-preview',
+      api.busy || !(list.length || refused) || Boolean(filing)));
+    const line = preflightLine(g, ps);
+    if (line) pre.append(fill(ctx, h('small', 'board-from'), line));
     box.append(pre);
-    if (filing) box.append(receiptEl(h, ctx, api, filing, list));
+    const multiDeps = batchHasDepRefs(list);
+    if (filing) box.append(receiptEl(h, ctx, api, filing, list, multiDeps));
     if (list.length) {
       const read = readSource(api, st, list.length);
       section.append(planSource(h, ctx, api, read));
-      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1])));
+      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1], list.length > 1, multiDeps)));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
     if (showControls(versionsOf(p).list, b)) {
       const details = h('details');
       details.dataset.markdown = 'controls';
-      details.append(h('summary', null, 'Mockup controls'), controlsEl(h, ctx, api, b));
+      details.append(h('summary', null, 'Mockup controls'), controlsEl(h, ctx, api, b, multiDeps));
       box.append(details);
     }
     section.append(box);
     return section;
   }
-  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, preKey, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, el };
+  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, el };
 })();

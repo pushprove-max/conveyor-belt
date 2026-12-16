@@ -895,7 +895,7 @@ Before you open a plan, those tabs target only an active plan: a running active 
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **All Plans** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
-The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far and the cap.
+The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far and the cap. Point to **Plan spend** to see when the cap stops new paid runs.
 
 In **New Idea**, write a plan brief. **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
 The list shows each open issue's number, labels and title. Search by number, title or label.
@@ -1029,18 +1029,21 @@ cannot confirm write access after a refresh. To address an accepted finding befo
 **Revise plan** or **Edit draft**.
 After you change the draft, run the review again before you decide on another finding.
 
-For one standalone issue, the Board shows **@1 · Issue**. Click **File 1 held issue**.
-For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part.
+For one standalone issue, the Board shows **Issue 1**. Click **File 1 held issue**.
+For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part, and shows `@k` labels and dependency tooltips only when the batch uses `@k` references in `Depends on:` lines.
 Click **File Held Issues** for that batch.
+Point to the filing button, the revision chip or an issue badge (**Held once created**, **No visible change**, **Mockup attached**) to read what each means.
 Each issue card has one **Issue body (as filed)** disclosure.
 A second **Draft source Markdown (differs from filed body)** disclosure appears only when the saved draft differs from the filed body beyond whitespace and the `Plan:` footer.
-**Mockup controls** appears when the plan has a mockup, UI issues or a mockup refusal. When a mockup has no interactive controls, it states that none were detected.
+**Mockup controls** shows the **Mockup control map** when the plan has a mockup, UI issues or a mockup refusal. When a mockup has no interactive controls, it states that none were detected.
 
+**Run preflight** sits beside the filing button at the top of the Plan document and stays in sync with the Issues section below.
 Conveyor runs preflight unless the current plan and review have already passed.
+When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.
 If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,
 click **Approve wording** for each change you agree with. Then click the filing button again.
 Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
-Conveyor keeps the issues on hold. If filing stops, check the receipts and click **Continue filing**.
+Conveyor keeps the issues on hold until you release them in Queue. If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show

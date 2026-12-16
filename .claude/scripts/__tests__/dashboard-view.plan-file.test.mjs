@@ -53,10 +53,13 @@ async function page(plan) {
 test('a standalone draft opens filing confirmation without a parent chip or umbrella', async () => {
   const w = await page({ ...PLAN, batchFresh: true, batch: [item(1, 'Plan batch store', B3)] });
   const card = $(w, '.plan-file-issue');
-  assert.match(card.textContent, /@1 · Issue/);
+  assert.match(card.textContent, /Issue 1/);
+  assert.doesNotMatch(card.textContent, /@1/);
+  assert.equal(card.querySelector('details.plan-file-md > summary').title, '');
   assert.ok(!card.classList.contains('plan-file-umbrella'));
   const file = $(w, '#plan-file');
   assert.equal(file.textContent, 'File 1 held issue');
+  assert.match(file.title, /held.*Queue/i);
   file.click();
   await settle(); await settle();
   assert.equal(w.planPosts[0].url, `api/plans/${ID}/preflight`);
@@ -344,7 +347,7 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
   press('File Held Issues');
   await settle(); await settle();
   assert.equal($(w, '#plan-confirm'), null);
-  assert.match($(w, '.plan-file-pre').textContent, /Approve the visible change of @2 first/);
+  assert.match($(w, '.plan-file-pre').textContent, /Approve the visible change of Issue 2 first/);
   assert.ok($(w, '#plan-file').disabled);
   $(w, '#plan-file-yes-2').click();
   press('File Held Issues');
@@ -609,4 +612,117 @@ test('delayed mockup source read repaints the Mockup control map after draft rea
   resolveMockup();
   await settle(); await settle();
   assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/, 'filing-only view repaints when mockup read completes');
+});
+
+// Bug it catches (#3607): Plan document hid Preflight away from File without green success styling or check breakdown,
+// showed raw MOCKUPCTL/rev/mockup jargon without tooltips, and leaked @k jargon onto non-dependency disclosures.
+test('Plan clarifies badges with tooltips, removes MOCKUPCTL, and unifies green Preflight status beside File', async () => {
+  const sha = 'b'.repeat(64);
+  const items = batch(WORDS).map((x) => ({ ...x, batchMockup: 'decisions', batchMockupSha: sha }));
+  items[2] = { ...items[2], body: items[2].body + '\nDepends on: @2' };
+  const plan = { ...PLAN, batchFresh: true, mockups: [{ name: 'decisions', sha256: sha }], batch: items };
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css');
+  w.document.head.append(st);
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [plan] });
+  w.draftReply = () => ({
+    rev: plan.planRev,
+    markdown: '# Plan',
+    mockup: 'decisions',
+    issues: items.map(({ title, body }) => ({ title, body })),
+  });
+  w.fetch = (url, opt) => {
+    if (url.startsWith('plan/mockup?')) {
+      return Promise.resolve({ ok: true, status: 200, headers: new w.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<button>Save</button>' });
+    }
+    if (opt && /^api\/plans\//.test(url)) {
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'OK' });
+    }
+    return origFetch(url, opt);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+
+  // Plain-English tooltips on Plan spend, File button, rev chip, badges, and Mockup control map.
+  assert.match($(w, '.plan-tools .fact-measure').title, /\$5\.00.*stop/i);
+  const headPre = $(w, '.plan-doc-head #plan-preflight');
+  const headFile = $(w, '.plan-doc-head #plan-file');
+  assert.ok(headPre && headFile, 'Preflight sits beside File in the Plan document header');
+  assert.equal(headPre.nextElementSibling, headFile);
+  assert.match(headFile.title, /held.*Queue/i);
+  assert.equal(w.document.querySelectorAll('#plan-preflight').length, 1, 'unique #plan-preflight ID');
+  const revChip = $(w, '#plan-file-preview .chip-info');
+  assert.equal(revChip.title, 'Revision 3 of this plan');
+  const controls = $(w, '.plan-file-controls');
+  assert.equal(controls.querySelector('.why-label').textContent, 'Mockup control map');
+  assert.doesNotMatch(controls.textContent, /MOCKUPCTL/);
+
+  // Multi-issue batch with Depends on: @2 keeps @k tooltips only on dependency disclosures and clarifies badges.
+  const cards = w.document.querySelectorAll('.plan-file-issue');
+  assert.match(cards[0].querySelector('.chip-info').textContent, /@1 · Parent/);
+  assert.equal(cards[0].querySelector('details.plan-file-md > summary').title, '');
+  assert.match(cards[2].querySelector('details.plan-file-md > summary').title, /@k/);
+  assert.equal(cards[1].querySelector('[data-state="mockup"]').textContent, 'Mockup attached');
+  assert.match(cards[1].querySelector('[data-state="mockup"]').title, /decisions/);
+  assert.doesNotMatch(cards[1].textContent, /Mockup decisions to register/);
+  assert.match(cards[0].querySelector('[data-state="held"]').title, /held.*Queue/i);
+  assert.match(cards[0].querySelector('[data-state="visible"]').title, /visible-change wording/i);
+
+  // Clicking Preflight turns it green (.is-passed) with inline check breakdown in header and preview.
+  const idleBg = w.getComputedStyle(headPre).backgroundColor;
+  headPre.click();
+  await settle(); await settle();
+  const passedBtn = $(w, '.plan-doc-head #plan-preflight');
+  assert.equal(passedBtn.textContent, '✓ Preflight passed');
+  assert.ok(passedBtn.classList.contains('is-passed'));
+  const passedStyle = w.getComputedStyle(passedBtn);
+  assert.notEqual(passedStyle.backgroundColor, idleBg);
+  assert.equal(passedStyle.backgroundColor, 'rgb(224, 243, 232)');
+  assert.equal(passedStyle.borderColor, 'rgb(21, 128, 61)');
+  assert.equal(passedStyle.color, 'rgb(14, 101, 55)');
+  assert.match($(w, '.plan-preflight-summary').textContent, /3 issues valid · 1 benefit hold · 1 visible change awaiting approval · all held on create/);
+  const previewBtn = $(w, '#plan-preflight-preview');
+  assert.equal(previewBtn.textContent, '✓ Preflight passed');
+  assert.ok(previewBtn.classList.contains('is-passed'));
+  $(w, '#plan-file-yes-2').click();
+  assert.match($(w, '.plan-preflight-summary').textContent, /visible wording approved/);
+  assert.match($(w, '.plan-file-pre').textContent, /3 issues valid · 1 benefit hold · visible wording approved · all held on create/);
+});
+
+// Bug it catches (E1-E7 of #3607): a stopped filing with a filed UI child showed "Mockup attached" / "once filed",
+// single-issue UI plans showed "@1" in the Mockup control map, and dependency-free Match dialogs showed "Match @k".
+test('Plan uses filed mockup/attach badges on stopped filings and avoids @k in control map and Match dialog without deps', async () => {
+  const sha = 'c'.repeat(64);
+  const oneUi = item(1, 'Single UI', B2(WORDS), { ui: true, mockupLines: 'Mockup lines: M1-1', mockupRanges: [[1, 1]], batchMockup: 'decisions', batchMockupSha: sha });
+  const w1 = v2({ query: '?tab=plan' }), origFetch = w1.fetch;
+  w1.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...PLAN, batchFresh: true, mockups: [{ name: 'decisions', sha256: sha }], batch: [oneUi] }] });
+  w1.draftReply = () => ({ rev: PLAN.planRev, markdown: '# One', mockup: 'decisions', issues: [{ title: oneUi.title, body: oneUi.body }] });
+  w1.fetch = (url, opt) => (url.startsWith('plan/mockup?')
+    ? Promise.resolve({ ok: true, status: 200, headers: new w1.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<button>Save</button>' })
+    : origFetch(url, opt));
+  deliver(w1, full());
+  await settle(); await settle();
+  $(w1, '.saved-card .btn-primary').click();
+  $(w1, '#plan-document').click();
+  await settle(); await settle();
+  assert.equal($(w1, '.plan-file-ctl .chip-info').textContent, 'Issue 1');
+  assert.doesNotMatch($(w1, '.plan-file-controls').textContent, /@1/);
+
+  const issues = PLAN.batch.map((x) => issue(x.at, x.title));
+  Object.assign(issues[0], { state: 'filed', number: 201, url: 'https://github.com/o/r/issues/201', ready: true });
+  Object.assign(issues[1], { state: 'filed', number: 202, url: 'https://github.com/o/r/issues/202', ready: false, attached: false, ui: true, mockup: false });
+  Object.assign(issues[2], { state: 'ambiguous' });
+  const w2 = await page({ ...PLAN, filing: { state: 'stopped', reason: 'timeout', running: false, repo: 'https://github.com/o/r', digest: sha, issues } });
+  const cards = w2.document.querySelectorAll('.plan-file-issue');
+  assert.equal(cards[1].querySelector('[data-state="mockup"]').textContent, 'Mockup not registered yet');
+  assert.match(cards[1].querySelector('[data-state="mockup"]').title, /was filed.*not registered/i);
+  assert.equal(cards[1].querySelector('[data-state="attached"]').textContent, 'Not attached yet');
+  assert.match(cards[1].querySelector('[data-state="attached"]').title, /was filed.*not attached/i);
+  $(w2, '#plan-found').click();
+  assert.equal($(w2, 'dialog.plan-confirm h2').textContent, 'Match Issue 3');
+  assert.equal($(w2, 'dialog.plan-confirm').getAttribute('aria-label'), 'Match Issue 3');
 });

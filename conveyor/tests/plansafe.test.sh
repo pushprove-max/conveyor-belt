@@ -95,7 +95,7 @@ t_mockupdiffplanmockup() {
     echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2
     return 0
   fi
-  # Open lands on Decisions. Choose Plan to check that only the batch version has a control on M2 for the @2 chip.
+  # Open lands on Decisions. Choose Plan to check that only the batch version has a control on M2 for the Issue 2 chip.
   jq -n --rawfile source "$mock" '
     ("a" * 64) as $a | ("b" * 64) as $b |
     {panels: {rules: {error: null, data: {repo: "sample", repos: ["sample"]}}},
@@ -122,15 +122,15 @@ t_mockupdiffplanmockup() {
       await frame(window);
       const page = items(window.document);
       assert.ok(expected.some(x => x.kind === "button" && x.text === "Save mockup"));
-      for (const list of [expected, page]) assert.ok(list.some(x => x.kind === "chip" && x.text === "@2"));
+      for (const list of [expected, page]) assert.ok(list.some(x => x.kind === "chip" && x.text === "Issue 2"));
       const diff = compare(expected, page);
-      assert.ok(diff.length && !diff.includes("only in mockup: chip @2"));
+      assert.ok(diff.length && !diff.includes("only in mockup: chip Issue 2"));
       // A saved version without a source map must give Stage 5 a 404, not throw on the missing map.
       delete api["plan/mockup"];
       const missing = await window.fetch("/plan/mockup?source=1&sha256=" + "a".repeat(64));
       assert.equal(missing.status, 404);
     } finally { window.close(); }
-  ' "$mock" "$md" "$b?tab=plan" "$d/snap.json" || fail "missing control map chip @2 from the v1 plan/mockup source at M2"
+  ' "$mock" "$md" "$b?tab=plan" "$d/snap.json" || fail "missing control map chip Issue 2 from the v1 plan/mockup source at M2"
 }
 
 # Returning from a saved plan must show the inline composer without a third click.

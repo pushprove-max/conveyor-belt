@@ -441,10 +441,16 @@ test('plan file controlRows: each issue that holds a line, a refused range line 
     '<script>v.innerHTML = "<div class=\'x\' role="tab">" + n + "</div>"</script>'].join('\n');
   const no = 'conveyor: planissues: issue 3: "Mockup lines: L2": "L2" is not M<a>-<b> or M<a>; nothing filed';
   const r = plain(PF.controlRows(html, [x(1, [[3, 3]]), x(2, [[3, 4], [7, 7]]), x(3, no), x(4, null)]));
-  assert.deepEqual(r.rows, [{ line: 2, tag: 'button', label: 'Go now', ats: [] }, { line: 3, tag: 'nav', label: '', ats: ['@1', '@2'] },
-    { line: 4, tag: 'h2', label: 'Title', ats: ['@2'] }, { line: 5, tag: 'button', label: 'Stop', ats: [] },
-    { line: 7, tag: 'select', label: 'My issues', ats: ['@2'] }, { line: 8, tag: 'div', label: '" + n + "', ats: [] }]);
-  assert.deepEqual(r.bad, [`The filing will refuse @3: ${no}`]);
+  assert.deepEqual(r.rows, [{ line: 2, tag: 'button', label: 'Go now', ats: [] }, { line: 3, tag: 'nav', label: '', ats: ['Issue 1', 'Issue 2'] },
+    { line: 4, tag: 'h2', label: 'Title', ats: ['Issue 2'] }, { line: 5, tag: 'button', label: 'Stop', ats: [] },
+    { line: 7, tag: 'select', label: 'My issues', ats: ['Issue 2'] }, { line: 8, tag: 'div', label: '" + n + "', ats: [] }]);
+  assert.deepEqual(r.bad, [`The filing will refuse Issue 3: ${no}`]);
+  // Bug it catches (E2-E4 of #3607): control map chips and refusal lines kept raw @k outside batches with @k dependencies.
+  const dep = plain(PF.controlRows(html, [x(1, [[3, 3]]), { ...x(2, [[3, 4]]), body: 'Depends on: @1\nMockup lines: M3-4' }, x(3, no)]));
+  assert.deepEqual(dep.rows[1].ats, ['@1', '@2']);
+  assert.deepEqual(dep.bad, [`The filing will refuse @3: ${no}`]);
+  const one = plain(PF.controlRows('<button>Go</button>', [x(1, [[1, 1]])]));
+  assert.deepEqual(one.rows[0].ats, ['Issue 1']);
 });
 
 // Bug it catches: the map read each label from the whole mockup parsed as one page, so an <iframe> named in a script's
@@ -699,4 +705,108 @@ test('PLAN_PAGE.renderKey: stable across idle/live ticks and spend updates, dist
   assert.equal(renderKey({ ...listBase, dr: { ...listBase.dr, brief: 'Typing a brief' } }), kList, 'typing brief keeps list structural key');
   assert.equal(renderKey({ ...listBase, r: { list: [plan, { ...p2, live: { ...live, usd: 0.99 } }] } }), kList, 'second plan live usd tick keeps list structural key');
   assert.notEqual(renderKey({ ...listBase, r: { list: [plan, { ...p2, planRev: 2 }] } }), kList, 'second plan rev change updates list structural key');
+});
+
+// Bug it catches (#3607, E1, E5): unfiled issue chips showed cryptic "Mockup decisions to register", filed UI/child
+// issues with unregistered mockups or unattached sub-issues showed unfiled copy ("Mockup attached" / "once filed"),
+// and gate() leaked @k on dependency-free batches.
+test('plan file issueBadgeCopy and gate: separates unfiled vs filed mockup/attach badges and omits @k without dependencies', () => {
+  const x = (more) => ({ at: 1, pos: '@1', role: 'Issue', title: 'T', body: 'B', ui: true, mockupLines: 'Mockup lines: M1-2',
+    mockupRanges: [[1, 2]], batchMockup: 'decisions', seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+  const unfiled = plain(PF.issueBadgeCopy(x(), null, undefined));
+  assert.equal(unfiled.mockup.text, 'Mockup attached');
+  assert.equal(unfiled.mockup.tone, 'info');
+  assert.match(unfiled.mockup.title, /mockup "decisions".*when filed/i);
+  assert.equal(unfiled.held.text, 'Held once created');
+  assert.match(unfiled.held.title, /held.*Queue/i);
+  assert.equal(unfiled.visible.text, 'No visible change');
+  assert.match(unfiled.visible.title, /visible-change wording/i);
+  const filedPending = plain(PF.issueBadgeCopy(x(),
+    { state: 'filed', number: 41, ready: false, attached: false, ui: true, mockup: false }, undefined));
+  assert.equal(filedPending.mockup.text, 'Mockup not registered yet');
+  assert.equal(filedPending.mockup.tone, 'warn');
+  assert.match(filedPending.mockup.title, /was filed.*not registered/i);
+  assert.equal(filedPending.attached.text, 'Not attached yet');
+  assert.equal(filedPending.attached.tone, 'warn');
+  assert.match(filedPending.attached.title, /was filed.*not attached/i);
+  const filed = plain(PF.issueBadgeCopy(x({ seen: 'change', section: 'New button.' }),
+    { state: 'filed', number: 42, ready: true, attached: true, ui: true, mockup: true }, 'New button.'));
+  assert.equal(filed.created.text, 'Created #42');
+  assert.equal(filed.held.text, 'Held');
+  assert.equal(filed.attached.text, 'Attached to parent');
+  assert.equal(filed.visible.text, 'Visible wording approved');
+  assert.equal(filed.mockup.text, 'Mockup registered');
+  const singleAsk = { id: '0123456789ab', planRev: 1, batch: [x({ seen: 'change', section: 'A button.' })], filing: null };
+  const g = PF.gate(singleAsk, { pre: { rev: 1, key: PF.preKey(singleAsk), ok: true }, yes: {} });
+  assert.equal(g.why, 'Approve the visible change of Issue 1 first.');
+  const multiNoDeps = { id: '0123456789ab', planRev: 1, batch: [x({ at: 1 }), x({ at: 2, seen: 'change', section: 'A button.' })], filing: null };
+  assert.equal(PF.gate(multiNoDeps, { pre: { rev: 1, key: PF.preKey(multiNoDeps), ok: true }, yes: {} }).why,
+    'Approve the visible change of Issue 2 first.');
+  const multiWithDeps = { id: '0123456789ab', planRev: 1,
+    batch: [x({ at: 1 }), x({ at: 2, body: 'Depends on: @1', seen: 'change', section: 'A button.' })], filing: null };
+  assert.equal(PF.gate(multiWithDeps, { pre: { rev: 1, key: PF.preKey(multiWithDeps), ok: true }, yes: {} }).why,
+    'Approve the visible change of @2 first.');
+});
+
+// Bug it catches (#3607): single-issue plans and dependency-free batches exposed raw @1 / @k notation, or matched @1
+// inside fenced code blocks.
+test('plan file issueChipOf and hasDepRefs: omits @k jargon on single-issue and dependency-free batches', () => {
+  assert.deepEqual(plain(PF.issueChipOf({ at: 1, pos: '@1', role: 'Issue' }, true)), { text: 'Issue 1', title: '' });
+  assert.deepEqual(plain(PF.issueChipOf({ at: 1, pos: '@1', role: 'Parent' }, false)), { text: 'Issue 1 · Parent', title: '' });
+  const multiDep = plain(PF.issueChipOf({ at: 2, pos: '@2', role: 'Child' }, true));
+  assert.equal(multiDep.text, '@2 · Child');
+  assert.match(multiDep.title, /@2.*Depends on/);
+  assert.equal(PF.hasDepRefs('Depends on: @1'), true);
+  assert.equal(PF.hasDepRefs('Depends on: #42'), false);
+  assert.equal(PF.hasDepRefs('```md\nDepends on: @1\n```'), false);
+  assert.equal(PF.hasDepRefs(''), false);
+  assert.equal(PF.hasDepRefs(null), false);
+});
+
+// Bug it catches (#3607): passed preflight showed only "Ready. All issues will stay held." without a check breakdown,
+// or treated stale/superseded preflight results as passed.
+test('plan file currentPreflight and preflightSummary: summarizes passed checks and rejects stale or superseded results', () => {
+  const mk = (at, more) => ({ at, title: `T${at}`, body: 'B', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+  const single = { id: '0123456789ab', planRev: 3, batch: [mk(1)], filing: null };
+  const singleBatch = PF.batchOf(single);
+  const idle = plain(PF.preflightSummary(single, singleBatch, null, {}));
+  assert.equal(idle.state, 'idle');
+  assert.equal(idle.passed, false);
+  assert.equal(idle.label, 'Run preflight');
+  assert.equal(idle.pill, '');
+  const key = PF.preKey(single);
+  assert.equal(PF.currentPreflight(single, { rev: 3, key: 'stale', ok: true }), null);
+  assert.equal(PF.currentPreflight(single, { rev: 2, key: PF.preKey({ ...single, planRev: 2 }), ok: true }), null);
+  assert.equal(PF.currentPreflight(single, { rev: 3 }), null);
+  const curOk = PF.currentPreflight(single, { rev: 3, key, ok: true, text: 'OK' });
+  const passedSingle = plain(PF.preflightSummary(single, singleBatch, curOk, {}));
+  assert.equal(passedSingle.state, 'passed');
+  assert.equal(passedSingle.passed, true);
+  assert.equal(passedSingle.label, '✓ Preflight passed');
+  assert.equal(passedSingle.summary, '1 issue valid · benefit stated · no visible-change approval needed · held on create');
+  const curFail = PF.currentPreflight(single, { rev: 3, key, ok: false, text: 'bad' });
+  const failed = plain(PF.preflightSummary(single, singleBatch, curFail, {}));
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.pill, 'Preflight failed');
+  assert.equal(failed.tone, 'bad');
+  assert.equal(failed.summary, '');
+  const multi = { id: '0123456789ab', planRev: 4, batch: [mk(1), mk(2, { seen: 'change', section: 'Shows pill.' }), mk(3, { benefit: 'hold' })], filing: null };
+  const multiBatch = PF.batchOf(multi);
+  const mCur = PF.currentPreflight(multi, { rev: 4, key: PF.preKey(multi), ok: true });
+  const awaiting = plain(PF.preflightSummary(multi, multiBatch, mCur, {}));
+  assert.equal(awaiting.summary, '3 issues valid · 1 benefit hold · 1 visible change awaiting approval · all held on create');
+  const approved = plain(PF.preflightSummary(multi, multiBatch, mCur, { 2: 'Shows pill.' }));
+  assert.equal(approved.summary, '3 issues valid · 1 benefit hold · visible wording approved · all held on create');
+  assert.equal(PF.preflightSummary({ ...single, filing: { state: 'done', issues: [] } }, singleBatch, curOk, {}).state, 'filed');
+});
+
+// Bug it catches (#3607): Plan spend ($X.XX / $5.00) had no tooltip explaining budget cap behavior matching planAtCap.
+test('plan actions spendTip: explains budget cap behavior under cap, at cap, unpriced, and uncapped', () => {
+  const { spendTip } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
+  assert.equal(spendTip({ money }, null), '');
+  assert.match(spendTip({ money }, { spent: 0.12, planusd: 5 }), /\$5\.00.*stop/i);
+  assert.match(spendTip({ money }, { spent: 5, planusd: 5 }), /\$5\.00.*reached.*new plan/i);
+  assert.match(spendTip({ money }, { spent: null, planusd: 5 }), /not priced.*\$5\.00/i);
+  assert.match(spendTip({ money }, { spent: 1, planusd: 0 }), /No budget cap/i);
 });

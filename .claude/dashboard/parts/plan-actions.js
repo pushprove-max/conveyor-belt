@@ -10,6 +10,16 @@
     if (!Number.isFinite(plan.spent)) return 'not priced';
     return ctx.money(plan.spent) + (sep ? sep + ctx.money(plan.planusd) : '');
   }
+  // Plain-English tooltip for the Plan spend cap, matching CT().planAtCap(plan).
+  function spendTip(ctx, plan) {
+    if (!plan) return '';
+    const hasCap = Number.isFinite(plan.planusd) && plan.planusd > 0;
+    if (CT().planAtCap(plan)) return `Plan budget cap (${ctx.money(plan.planusd)}) reached. New paid runs stop until you start a new plan.`;
+    if (!hasCap) return 'Total spend on this plan. No budget cap is set.';
+    const cap = ctx.money(plan.planusd);
+    if (!Number.isFinite(plan.spent)) return `Plan spend is not priced yet. New paid runs stop when spend reaches the ${cap} cap.`;
+    return `Plan budget cap (${cap}). New paid runs stop when spend reaches the cap. Late costs from a running turn can exceed it.`;
+  }
   const BRIEF_PREVIEW_MAX = 140;
   function briefPreview(text, max = BRIEF_PREVIEW_MAX, textApi = window.DASH_APP?.text) {
     if (typeof text !== 'string') return '';
@@ -48,7 +58,10 @@
     if (plan.issueNum) row.append(h('span', 'issue-pill', `Refining #${plan.issueNum}`));
     if (api.seatWords(plan)) row.append(ctx.chip(api.seatWords(plan), 'info'));
     window.PLAN_LIST.actions(row, api, plan);
-    sec.append(ctx.text.measure('Plan spend', spendOf(ctx, plan)));
+    const spend = ctx.text.measure('Plan spend', spendOf(ctx, plan));
+    const tip = spendTip(ctx, plan);
+    if (tip) spend.title = tip;
+    sec.append(spend);
     return sec;
   }
   const nameOf = (plan) => [plan.name, plan.title].find((v) => typeof v === 'string' && v.trim());
@@ -178,5 +191,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendOf, briefPreview };
+  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendOf, spendTip, briefPreview };
 })();
