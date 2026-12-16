@@ -38,7 +38,7 @@
 # `Visible change approved:` line is no yes to the benefit, and the rule "visible changes need the owner's yes" does
 # not turn it off. Such an issue gets the rule NOBENEFIT, as the run names it; the Board shows it as a rule of
 # Conveyor's own (snapshot.sh), not one of Rules.
-NOBENEFIT='no live benefit: a "Benefit:" or "Guards:" line says "Not measured" or "No live case"; the owner releases it with a "Benefit approved:" line in a comment, the label benefit-approved, or a "Benefit approved:" line in the issue text when no version of the text that another account saved has a line whose letters start with "Benefit" and that is no "Benefit:" line (an approval line, a quote, a heading or a typo of one)'
+NOBENEFIT='no live benefit: a "Benefit:" or "Guards:" line says "Not measured" or "No live case"; the owner releases it with a "Benefit approved:" line in a comment, the label benefit-approved, or a "Benefit approved:" line in the issue text when no version of the text that another account saved has a line whose letters start with "Benefit" and that is no "Benefit: " line with whitespace after the colon (an approval line, a quote, a heading, a "Benefit:" line without a space after the colon, or a typo of one)'
 # A run limited by --only that finds nothing to pick hears `wait` when an issue of its list is held, waits or
 # waits for approval before its build (or for the owner's yes on its benefit, NOBENEFIT), and is not excluded or
 # stuck: the run goes on polling for

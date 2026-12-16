@@ -406,8 +406,8 @@ issue names a path in `pipelineFiles`, and of a retried card. The size is that o
 `CONVEYOR_PLAN_REQUIRED=0`, so the guard is off: the build of a small card on its first try, every fix, test fix
 and rebase session, and the repair after a weak mutation score. The guard changes no tool of the session. Each new
 build session starts with no plan, and so does a try that starts again from nothing after an API refusal or a stall:
-Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses each Edit,
-Write and MultiEdit call until the session writes its plan to the file `plan` in the card's briefs folder. The plan
+Conveyor removes the plan of an earlier session or try. A session that Conveyor resumes keeps its plan. When it is on, it refuses other Edit,
+Write and MultiEdit calls until a complete plan is in the file `plan` in the card's briefs folder. The plan
 must have a `## Cause` or `## Design` section, a `## Invariants` section and a `## Tests` section. A heading can
 also have a number before its name or a colon after it, such as `## 1. Design` or `## Cause:`. Each section must
 hold at least 20 characters of real text, with spaces not counted: a line that starts with a placeholder such as `TODO` or `TBD` does not
@@ -517,7 +517,8 @@ the Done-when check for the issue as it is now, or that earlier reply fails the 
 session left, or names a file that is no longer in the worktree.
 
 A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
-card going. When every case passes that run, the card ends as `closed` with no session.
+card going. When every case passes that run and main did not move while they ran, the card ends as `closed` with no
+session (if main moved meanwhile, the card does not close and blocks).
 If a case then fails on the same commit, Conveyor opens a new fix card. Other cases that fail on that commit
 join the open card.
 

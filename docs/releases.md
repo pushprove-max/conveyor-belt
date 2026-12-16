@@ -423,7 +423,7 @@ itself, one time. The kind of new run comes from the kind of failed run:
 The record of the run says `full: true` for a full `release-run`. A record with no `full` gets `release-run prep`. With Land as `pr` and the rule Merge PR set to `button` or
 `idle`, step 4 tests `main` on GitHub, so this waits until the pull request is merged. While a `conveyor.sh
 machine-restart` waits, this waits too, and starts after the restart. The record of the new run says `by: "fixes landed"`. The run uses the passes of the earlier suite, as step 4 does. A
-fix card that was closed with no landed card stops this. Then run the same kind of run again yourself: the watcher's
+fix card that was closed with no landed card stops this, and the Foreman's wake names its issue or card id. Then run the same kind of run again yourself: the watcher's
 line names it, `release-run <version>` or `release-run prep <version>`.
 
 A landed fix card's commit can be missing from the commit that step 4 tests for a short time: the push to GitHub has

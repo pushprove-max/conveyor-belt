@@ -759,7 +759,7 @@ psdismiss() { # dismiss <id> <pattern id> --why <reason>
 # pattern: [{id, landedSha, before, after, outcome, estimate}], of a pattern a scan counted (it has before, and an
 # outcome: a timed-out one's before and after are null) with estimate null, or of a pattern kept with only the old rates
 # a week (baselinePerWeek and afterPerWeek numbers, no before) with before, after and outcome null and estimate
-# {baselinePerWeek, afterPerWeek}}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each null.
+# {baselinePerWeek, afterPerWeek}}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each store key is null (`running` and `latest` still come from the scan records).
 # The records are each $TESTACTS/*.json but the store: when one of them does not read, none do, as in testacts().
 pssnap() {
   local s=null w h m n=null a=[] r=null p i hs=null dead=() fs=()

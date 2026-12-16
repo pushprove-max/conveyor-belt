@@ -146,8 +146,9 @@ cacheoff() { # <worktree>
 # of the run that passed it, a first run before its run again or a run before the review among them), never the ready head, which a rebuild
 # of only documentation sets with no run (tested() in settle() or cardlanding()), nor its units, which can hold passes of files this run did not
 # select (<worktree>.rerun: an earlier run's list); no why when the pass names no file. Its slotWait is the step's wait for test slots
-# (TEST_STEPWAIT, stepwait() below), its mutation check's among them (mutstep(), lib/mutate.sh), and its slotWaitAt
-# when they were (TEST_STEPWAITAT), and its runEnd when its runs ended (TEST_STEPEND), as testrec() writes them.
+# (TEST_STEPWAIT, stepwait() below; not the pause before a mutation check, which mutstep() in lib/mutate.sh adds only to
+# sec, slotWaitAt and waits), and its slotWaitAt when those waits and any pause before a mutation check were
+# (TEST_STEPWAITAT), and its runEnd when its runs ended (TEST_STEPEND), as testrec() writes them.
 reusedrec() { # <worktree> <sec>
   local b
   b=$(jq -cn --argjson s "$2" --arg sw "${TEST_STEPWAIT:-}" --arg swa "${TEST_STEPWAITAT:-}" --arg re "${TEST_STEPEND:-}" "$SLOTWAITAT"'

@@ -349,7 +349,7 @@ def pins(x, iss):
 
 
 def tcrule(x, lb, d):
-    """rule: the area label never built, "follow-ups", or the `Depends on:` line that is no list of #N."""
+    """rule: the area label never built, "follow-ups", or a `Depends on:` line that is neither one card id nor a list of #N."""
     never = unique([y for y in each(lb) if y in each(alt(g(d["rules"], "never"), []))])
     fu = "follow-ups" if g(d["rules"], "followups") is False and d["fu"] in each(lb) else None
     return alt(alt(never[0] if never else None, fu), badrule(x.get("body")))

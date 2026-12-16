@@ -215,8 +215,9 @@ def stepline($pt): firstused | {step, time, sec: (if .step | IN("judge", "warm")
       # when it wrote any. A Claude judge keeps no transcript (--no-session-persistence), so its line is their one record.
       # alsoUsed: the usage an earlier try on another model counted (BOTHTRIES, APIFOLD), priced at its own model.
       # wait: a test line's seconds of waiting for test slots (testrec(), lib/testrun.sh), part of its sec but no
-      # running time (rates(), jq/metrics.jq): its slotWait, the step's over all its runs, else (a line from before
-      # slotWait) its last run's wait; waitAt: when that wait was, its slotWaitAt ([[<from>, <to>], ...]), none on a line
+      # running time (rates(), jq/metrics.jq): its slotWait, the step's over all its runs (excluding any pause between
+      # the runs and a mutation check), else (a line from before slotWait) its last run's wait; waitAt: when those
+      # waits and any pause before a mutation check were, its slotWaitAt ([[<from>, <to>], ...]), none on a line
       # from before it, whose wait rates() takes as the step's first seconds; runEnd: when its runs ended, its runEnd,
       # none on a line from before it, whose seconds rates() places back from its time.
       # resumedFix, resumeLost: a fix line's, true only (session1(), lib/session.sh): resumeroll() (jq/metrics.jq) counts

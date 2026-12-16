@@ -41,7 +41,9 @@
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
   including cards outside `now`. When all slots are full, the `now` card takes a slot beyond the cap, and the
   Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
-  most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked or when it closes. A
+  most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked, or when a list of open
+  issues that the loop reads after the issue's latest `control now` no longer shows it (this cleanup runs even when all
+  3 extra slots are full). A
   paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
@@ -537,12 +539,14 @@ Tests:
   step is on: cards do not run it, and the rules for fewer tests are off", or "No Spine is set: a card chooses its
   test files". When the Spine is set and `pipelineFiles` is empty, it adds "The Spine is set, but pipelineFiles names
   no core path: the rules for fewer tests are off". When the total is over 120 seconds and the rule Skip the Test step
-  is off, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no file. `conveyor doctor` shows the same two lines about the rules
+  is off, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no project or pack file (if the
+  state files or cards folder do not exist yet, it initializes them empty). `conveyor doctor` shows the same two lines about the rules
   for fewer tests as warnings.
 - `tests spine core` shows the core paths of the Card Spine. It prints each path in `pipelineFiles` with the word
   `pipelineFiles` beside it. Then it prints each glob in `areas` whose rule file has the line `Core: yes` in its
   first 10 lines, with that rule file beside it. When no path is core, it prints "No core path: pipelineFiles is
-  empty, and no area rule file has the line Core: yes". It changes no file.
+  empty, and no area rule file has the line Core: yes". It changes no project or pack file (if the state files or cards
+  folder do not exist yet, it initializes them empty).
 - `tests spine add <test file>...` adds each file to the Card Spine and to `pipelineFiles`. It refuses a path that git
   does not track, a file that is not in the newest commit of the default branch, or a file that is not a test file by
   your test patterns. It names the path and changes nothing.
@@ -647,8 +651,9 @@ Tests:
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when no scan has set the store's `watermarkSha` yet) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
-  At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
-  (`conveyor/README.md`, Test actions).
+  At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
+  a suite plan or a pattern scan (use `testaction suite-plan stop <id>` or `testaction pattern-scan stop <id>` for those;
+  `conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card

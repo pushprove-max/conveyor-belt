@@ -576,7 +576,8 @@ seconds again:
   request that holds each fix is merged, the wake names it and says that release-prep starts again at the loop's next
   look at its fixes. When no loop runs, it also tells you to start the loop. When the fixes are in more than one
   landing pull request, the wake names the last one merged.
-- A fix card of a failed release suite was closed with no landed card: the wake names the issue. The release then
+- A fix card of a failed release suite was closed with no landed card: the wake names the issue (or card id when the fix
+  card has no GitHub issue). The release then
   waits for the Foreman, because release-prep does not start again by itself.
 - A card that waits for main to change, or waits on another card, for the minutes of the pack setting
   `foreman.waitWake` (in `.conveyor/project.json`): the wake names the card and what it waits on. A wait on another
@@ -675,8 +676,9 @@ either: see [Filing a plan](#filing-a-plan). Before it files, it can check the f
 file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
 `<!--`, `<details>`, or a tag alone on its line), or a code fence in a quote (a `>` line that opens a fence). The command and the filing hook refuse such a
-body and name the line. Put that text in backticks or take it out. But a fenced `## Done when` heading before the
-section counts as a second `Done when` heading. A code block in the `## Done when` section that changes its items is
+body and name the line. Put that text in backticks or take it out. A fenced `## Done when` heading before the
+section is refused as a second `Done when` heading when it changes the items read (if its items match the real
+section's, it passes). A code block in the `## Done when` section that changes its items is
 refused too, and the refusal names the line: a `#` or `##` line in it before a bullet, or a bullet in it at the indent of the section's own bullets. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
@@ -1215,7 +1217,8 @@ asks the host about the record over ssh. Open decisions for that record come fro
   this decision again with no recommended step, when it cannot tell if an older engine acted on your answer. Auto
   does not decide that one: it stays under "Waiting for the owner". A card that stops for your yes to a lint
   policy change or a visible change: the recommended step is "Approve and retry", which approves the card as
-  **Approve** on the Board does (on its GitHub issue, when it has one) and gives it back. Auto leaves any of them under
+  **Approve** on the Board does (on its GitHub issue, when it has one) and gives it back (except a fast-lane landing
+  whose kept branch is lane-held: auto cannot give it back, and it stays held for the owner). Auto leaves any of them under
   "Waiting for the owner" when its text holds a word of `auto.reserved`, such as `delete`. A main-red fix card is not
   a decision, so auto does not touch it.
 - Auto goes on deciding on the build machine (the host that has the card record) while your machine is off or the

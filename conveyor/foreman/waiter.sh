@@ -125,7 +125,7 @@ if [ "$MODE" = --pending ]; then
   exit 0
 fi
 # A mark an older engine's claim wrote has no file in marks.sh's MARKS, so shim.sh ends this session's --check hooks
-# once a run on this engine exited 0 (shim.sh, checked): this run (its Stop hook's at the latest) writes it.
+# once a run on any engine with marks.sh exited 0 (shim.sh, checked, saved per session): this run (its Stop hook's at the latest) writes it.
 [ -z "$SID" ] || [ "$(marked)" != "$SID" ] || { f=$(markfile "$SID") && [ ! -e "$f" ] && markindex "$SID"; } || :
 # TPATH: the session's transcript, as the hook's input names it (a waiter that moved to a new install passes it on).
 # KEY: the stop this Stop hook runs at (stop_key), kept by a waiter that moved to a new install. Other hooks read none:

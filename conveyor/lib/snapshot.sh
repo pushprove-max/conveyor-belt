@@ -170,7 +170,7 @@
 #   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
 #   "owner/repo#N" and card ids (a slice whose split note names a card with a plan no split line records waits on its
 #   parent, as testpick() holds it, SPLITUNREC in lib/grow.sh; a review follow-up's include the split parts of its issue in flight or ready, splitwait(), lib/partwait.sh, and those its parent issue's `Depends on:` lines name, and
-#   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is not a list of #N, the
+#   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is neither a list of #N nor a valid card id, the
 #   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, or its `Depends on:` line that is neither one card id nor a list of #N (cardbaddeps, badrule: DEPS, lib/prompts.sh), as the pick holds it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
 #   part of an issue not the owner's; fileChanged, only on a held review follow-up whose first `Where:` file has a
@@ -288,8 +288,9 @@
 #   landed commit, names it while the push is in no pushed line yet). It holds the newest PUSHKEEP of them, by the push, and past them each card of the open one (so /units draws every card its header counts): the watcher looks once a minute, and reads
 #   HISTORY for an awaited issue that is in neither this list nor metrics.cards.
 # The lists that grow with every card that lands are cut to their newest SNAPKEEP, so a snapshot read every second
-# stays the same size however many cards land (README.md says its bound): landed, metrics.cards, cost.cards,
-# cost.unpriced (newest step first; steps of one time in their order) and declinedRest (and pushedCards, above). Each list whole is in HISTORY, written by every snapshot as it
+# stays bounded for those lists (README.md describes the cuts): landed, metrics.cards, cost.cards,
+# cost.unpriced (newest step first; steps of one time in their order) and declinedRest (pushedCards is cut to PUSHKEEP,
+# except cards pushed into the open landing pull request, which stay past the cut until that PR merges or closes). Each list whole is in HISTORY, written by every snapshot as it
 # ends; `conveyor.sh history` prints it, and the Board reads it when a panel that shows them opens. historySum: the
 #   cksum of that history as written, less every waitMaxSec and runSec in metrics.cards (thisRun's too), which grow
 #   with the clock while a card is blocked or open, less metrics.origins, which moves with the clock too, and less day,
@@ -305,7 +306,8 @@
 # testSkip: the rule Skip the Test step (rules.testskip of the control record, testskip(), lib/testrun.sh), true or
 #   false; null when the control record cannot be read. /units leaves out the Test column of a project with it true.
 # flaky: the cases of the flaky-test record (lib/flaky.sh) with entries in the last FLAKY_DAYS days to the health
-#   record's time, or marked off by an older entry the record keeps (FLAKY_KEEP, as flakyoff() reads them all), most
+#   record's time, or kept off (by an older entry FLAKY_KEEP keeps, or by an open flaky issue even after all entries
+#   age out, as flakyoff() reads them all), most
 #   entries first: case, count (the entries in those FLAKY_DAYS days), cards (how many of those a card's test step
 #   added, with its card and no note, on or after the Test history start (testsFrom): the Health panel's Fix failures
 #   shows only then, as only such a step is a failure the Tests page can fix; a push's, a nightly run's or a Board

@@ -245,7 +245,8 @@ records each test file's clock seconds after each card test run. When the comman
 `npm test` that runs `node --test`, jest, mocha or go test, setup has Conveyor ask the runner for one at each card
 test run and each full test suite run, and your test command stays as it is. cargo test needs no report: its usual output gives the times. When
 Conveyor cannot ask for a report, for example for jest followed by another command, setup writes the runner and the
-report option that would give one (`option`). The Board's Health shows "Test times: Not recorded" with that option. Add the option to your test command and run setup
+report option that would give one (`option`). The Board's Health shows "Test times: Not recorded" with the **Record test
+times** action when the engine supplies a plan (or with that option when no plan is supplied). Add the option to your test command and run setup
 again. For a runner that setup does not know, set `test.report` yourself, for example
 `{"runner": "make test", "format": "junit", "path": "reports"}` for JUnit XML files in the folder `reports`. The
 section "Test file times" in `conveyor/README.md` lists each runner, its report option and its format.
@@ -555,8 +556,10 @@ While a release run of any project of the service is in progress, `install-servi
 the service again, because the restart would stop the run. They print the `install-service` command to run when the run ends, and they exit with an
 error. Setup then writes no new field in the pack.
 
-To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project starts a new
-card, and the cards in flight go on to their end. When no project has a card running, the command restarts the
+To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project running an engine
+that reads the restart marker starts a new card, and the cards in flight go on to their end (a project pinned to an
+older engine that ignores the marker can still start cards during the wait, and the command counts and waits for them
+too). When no project has a card running, the command restarts the
 service once (`systemctl --user restart` on Linux, `launchctl kickstart` on macOS), and each project picks cards
 again. A loop with cards counts until it stops, under its old name, also after you remove its project's record from
 the host file, rename the record, or give its name to a different checkout. A loop with no cards does not hold the

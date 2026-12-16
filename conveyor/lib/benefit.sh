@@ -10,8 +10,9 @@
 # An approval line (benefitapproval): a line that starts `Benefit approved:` and a space, then text that is not only
 # spaces, of at most 500 characters. The owner (who): the account gh is signed in as (GitHub's viewer, the account the
 # Foreman writes with), the repository's owner and each login of the pack's owners list (PACKOWNERS).
-# benefitlike: a line whose letters, in lower case, start with `benefit`, other than a `Benefit:` line: an approval
-# line, one with a typo in it (`Benefit aproved:`), a quote of one or a heading. Another account's such line in any
+# benefitlike: a line whose letters, in lower case, start with `benefit`, other than a `Benefit: ` line with whitespace
+# after the colon: an approval line, one with a typo in it (`Benefit aproved:`), a `Benefit:` line without a space after
+# the colon, a quote of one or a heading. Another account's such line in any
 # version of the text means the owner's line can be a fix of it, so the text gives no yes.
 # $fe (benefitfences()): each text that has an approval line, with its lines as benefitmarked() marks them (a line in a
 # code fence starts \001 or \002, so it is no approval line). Only an approval line with no mark gives a yes: an

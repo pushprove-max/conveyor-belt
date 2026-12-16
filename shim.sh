@@ -31,7 +31,8 @@ top=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-topleve
 # else the one the session's file in the machine's index of marked sessions names (MARKS in conveyor/foreman/marks.sh;
 # the claim writes it before the mark): a session with no file is marked in no folder. The hook ends as waiter.sh
 # would end at once: the session has no file and is no launcher's (CONVEYOR_FOREMAN), once the engine the project runs
-# is found, has marks.sh and that engine's waiter.sh checked the session since its last claim on an older engine
+# is found, has marks.sh and waiter.sh of an engine with marks.sh checked the session (saved per session, not per
+# engine) since its last claim on an older engine
 # (noindex, below: an older engine writes no index, so its waiter.sh decides); the folder has no mark (session)
 # while the session is no launcher's; its mark names no session or another; or a waiter holds waiter.lock and the
 # session's process waiter.pid names is alive. Anything else (an input that does not start with its session_id, a lock

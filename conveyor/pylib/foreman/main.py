@@ -76,14 +76,15 @@ filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): 
   before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. The
   filing command is read by an allowlist (pylib/foreman/filing_cause.py filing_read): one plain `gh
   issue create ... --body-file <path>` or `foreman.sh ask <project> testissue ...`; any other (a pipe, a command list,
-  a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. A fix
+  a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. An
+  unfenced `Plan:` line in the body is refused next (PLAN_LINE); a fix
   issue (a `## What happens now` section or a `bug` label) with no `## Cause` section is refused next
   (issue_no_cause); an issue with a `## What to build` section and no `## Design` section is refused next
   (issue_no_design), then an issue whose `## Done when` section asks a doc or the brief for a flat rule (no, never,
   only, every, all, nothing, none, always) with no `Exceptions:` line in its `## Design` section
   (issue_no_exceptions), and after that an issue with no line `Benefit: <text>` or `Guards: <text>`
-  (issue_no_benefit), and last an issue with no `## Done when` section that holds a `- <text>` bullet
-  (issue_no_donewhen).
+  (issue_no_benefit), then an issue with no `## Done when` section that holds a `- <text>` bullet
+  (issue_no_donewhen), and last an issue whose mockup `## Controls` or `## Data` checks fail (issue_no_actions).
   filing, before the command runs, marks the record the command files in and no other project's (filing-target.sh
   targets, pylib/foreman/filing_target.py: the record of its -R or --repo repository, else of the checkout the hook
   input's cwd is in; a command whose project cannot be read is refused, however many records the host file has)

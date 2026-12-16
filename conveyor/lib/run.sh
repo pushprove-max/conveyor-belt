@@ -928,7 +928,7 @@ run() { # [max-cards] [serve]
   # A push record a loop killed during its push left stays, for health to show it stale, until the next push writes its own (pushended(), lib/push.sh).
   codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   locked nightlyask || : # one Needs you note when the nightly run is off in a record from before the rule (lib/control.sh)
-  # A wake (wakeloop(), lib/control.sh, on a hold, a release, an order, a filing, a card's end (cardrun()) or a ready card queued (tcadd())) is URG: it kills the turn's timer, as the turn's own end does,
+  # A wake (wakeloop(), lib/control.sh, on control hold/release/now/order/resume/adopt/start/cap/guard/guard-5h/dep-guard/force/rules/unpin, preset apply/undo, an unheld retry, a filing, a card's end (cardrun()), a ready card queued (tcadd()), a card entering land (capmark()), or a card waiting for cap room (caphold()/capask())) is URG: it kills the turn's timer, as the turn's own end does,
   # and counts itself in nudged, which turnwait() and turnpicks() read. A trapped signal also cuts short a `wait` this shell runs, so no wait of
   # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
   trap 'nudged=$((${nudged:-0} + 1)); [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG

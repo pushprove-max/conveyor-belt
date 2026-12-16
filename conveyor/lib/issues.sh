@@ -161,7 +161,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
     echo "conveyor: its next card starts from the kept patch $ends only if it now applies to main; if not, it is built from nothing: the issue's section of what customers or staff will see changed since that patch was reviewed"; return 0
   fi
-  echo "conveyor: its next card starts from the kept patch $ends: applied if it still applies to main; if not, merged onto main three ways (a card that would land with no review gets one review of the merged change, and no session), and brought onto main by a session when that merge leaves a conflict"
+  echo "conveyor: its next card starts from the kept patch $ends: applied if it still applies to main; if not, merged onto main three ways (a card that would land with no review gets one review of the merged change, and no session), and brought onto main by a session when that merge fails or leaves a conflict"
 }
 # Under the lock, at a turn of the loop that found a blocked card's issue closed: a blocked card whose issue is closed
 # (among the issue numbers given), for whatever reason, is done waiting on the owner. It ends with a closed line whose

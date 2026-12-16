@@ -494,8 +494,8 @@
           dimN(m.rebuilds, 'rebuilds'), dimN(m.retries, 'retries'), dimM('Depth', int(m.depth)), dimN(m.followups, 'follow-ups')];
         // A step line's dollars, with how they were priced, or why it is not priced.
         const stepCost = (st) => (num(st.usd) ? `${ctx.money(st.usd, Boolean(st.estimate))}${st.override === true ? ' (priced from your override)' : ''}${st.estimate ? ` (an estimate: ${st.estimate})` : ''}` : `not priced: ${st.unpriced || 'no reason given'}`);
-        // A step line's session's own account: a reading it did not give is "—"; a review has no API seconds,
-        // refusals, cache hits or models of its own to give, so those are left out for it.
+        // A step line's session's own account: a reading it did not give is "—"; for a review, Metrics leaves out API
+        // seconds, refusals, cache hits (even though REVIEWREAD records cacheHit) and models.
         const stepStats = (st) => {
           if (!st.stats || typeof st.stats !== 'object') return [];
           const ss = st.stats, isReview = st.step === 'review', parts = [];

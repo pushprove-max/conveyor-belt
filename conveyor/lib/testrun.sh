@@ -277,8 +277,8 @@ testrec() { # <worktree> <exit> <seconds>
 # line of the card before it, and no list kept on the HEAD it runs on: a retried card's list on a main that moved
 # since is a first run too) or a merge in doubt (<worktree>.whole, written by card() and settle(), or rerunsince()'s
 # 2); the full test suite and the whole test on main (test.full, test.main) keep no list and run whole. Any other is
-# refused: its list goes (no pass of a list it cannot compare is kept, #2892) and the card's whole selection
-# runs, and TEST_REFUSED, "refused full run: <why>", goes on its test line as refused (testrec()), which health lists
+# refused: its kept rerun list goes (no pass of a list it cannot compare is kept, #2892) and the card's selection
+# runs (still excluding flaky cases via flakyoff() and valid test-cache hits via cacheoff()), and TEST_REFUSED, "refused full run: <why>", goes on its test line as refused (testrec()), which health lists
 # for the Foreman's watcher (views.sh).
 # The field test.fileCommand runs one test file: the run (filecmd()) gives it each file its list names `fail`, each
 # in a process of its own. A card never runs the suite command (test.command) to run tests (runfiles() runs it only to list the
@@ -397,7 +397,7 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     # A card's run that would run its whole selection, and is none of a first run, a merge in doubt or the full test
     # suite (the owner, 2026-11-14): refused, and says why on its line. Its list goes as any list rerunsince() could
     # not compare does (below, #2892): a pass it kept would not hold on code it cannot compare, so the card's
-    # selection (TEST_FILES) runs on the tree now.
+    # selection (TEST_FILES) runs on the tree now (still excluding flaky cases and valid test-cache hits).
     if [ $r = 1 ] && [ -n "$p" ] && [ -z "$mw" ] && { { [ -n "$ob" ] && [ "$ob" = "$b" ]; } || testedbefore "$1"; }; then
       TEST_REFUSED="refused full run: $RERUN_WHY"
     fi

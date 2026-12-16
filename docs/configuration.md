@@ -11,7 +11,10 @@ mode and the engine the project runs (`plugin`, [Setup](setup.md#following-relea
 `conveyor/schema/pack.schema.json` describes every field. Every card reads the plugin's rules in
 `conveyor/rules/card-core.md`, with the self-check a session does before it ends
 ([Build](cards.md#build)). When `.conveyor/card-rules.md` is present, every card also reads the project's own rules
-from it, after the plugin's rules.
+from it, after the plugin's rules. When the pack defines `areas` (mapping path globs to area rule files), a card also
+gets each area rule file whose glob matches a path named in the issue's title or body, either as written or by its
+trailing path segments (when the path's first folder is not at the repository root and the full path exists in the
+checkout), in the pack's order and each file once.
 
 If an upgrade or another card adds a field to both the pack and its schema, a card already running ignores
 that field. It still checks the fields it knows and rejects names that neither schema lists.
@@ -460,7 +463,7 @@ If the change adds or changes no test file, the card runs 5 of the test files li
   example, a change to `src/cart/total.js` runs the test file of `total` in `src/cart/`, not one in another folder.
 
 With or without a test file in the change, the card also runs each test file that `.conveyor/test-links.json` links
-to a changed file. It runs each such file whole, also when the changed file is a test file of which the change
+to a changed file. A link with no `#<case>` runs that file whole, also when the changed file is a test file of which the change
 touches only one case: that change can make another test file run in full. A link can also name one case of a test file, as
 `"<test file>#<case>"`, with a case name of letters, digits, `_` and `-`. The card then runs only that case of the
 file, together with the cases of the file that the card changes. If another link names the same file without a case,
@@ -980,15 +983,16 @@ issue has no issue limit.
 At a limit, Conveyor does not start the session. It blocks the card and keeps its work as a patch. The issue limit is
 checked first. The reason names the limit and what was spent, for example `stopped at the dollar limit of the card: it
 spent $12 of $10`. Conveyor does not end a step that runs, so a card can pass a limit by one step. A Claude Code
-build, fix or rebase session is the exception when its `claude` takes `--max-budget-usd`: Conveyor gives it the
-smaller of the dollars the card has left under `cardusd` and the dollars its issue has left under `issueusd` (or under
-the raised limit of its issue), and Claude Code stops the session at that amount. With less than $1 left under either
-limit, Conveyor does not start the session and blocks the card, as at the limit. The reason says what is left, for
+build, fix or rebase session is the exception when its `claude` takes `--max-budget-usd` and at least one limit is on
+(not `off`): Conveyor gives it the smaller of the dollars the card has left under `cardusd` and the dollars its issue
+has left under `issueusd` (or under the raised limit of its issue), counting only the limits that are not `off`, and
+Claude Code stops the session at that amount. With less than $1 left under any active limit, Conveyor does not start the
+session and blocks the card, as at the limit. The reason says what is left, for
 example `stopped at the dollar limit of the card: it has $0.20 of $10 left, less than the $1 a session needs`. When
 the model API refuses a try and Conveyor tries again, the next try gets that amount less what the refused tries spent,
 never more. A build that ends with no reply and no change is resumed one time only, with that same amount. If the
 resumed build also ends with no reply and no change, the card is blocked. A main-red fix card is the exception: its
-cases run again on main, and when they all pass, the card closes as not needed. When the earlier tries left
+cases run again on main, and when they all pass and main did not move while they ran, the card closes as not needed. When the earlier tries left
 less than one cent of that amount, Conveyor does not try again: the card is blocked, and the reason says
 `its tries spent all that its dollar limit left`. To let the card go on,
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is

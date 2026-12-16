@@ -1237,8 +1237,10 @@ The Board records each successful action in the ruling log.
   a large view. In it, click **Curtain slider** to show the After image over the Before image, and move the slider to
   change how much of each shows. Click **Side by side** to go back, and **Done** to close the view. The view closes
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
-  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The images stay on the machines of the Board and Conveyor. Conveyor does not take
-  screenshots of the change, so a project without them shows none.
+  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The
+  images stay on the machines of the Board and Conveyor. When `review.screenshots` sets a `command`, Conveyor runs it to
+  take screenshots (and with `before: true`, runs it on the base commit for Before images); without a `command`,
+  Conveyor only keeps screenshots written by the project's own run, so a project without them shows none.
 - **Held Intake.** Each held card with no GitHub issue adds one to **Needs you**. Its row shows the title,
   where the card came from and why it waits. Click **Release** to queue it or **Shut** to drop it.
   For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
@@ -3849,8 +3851,9 @@ With no entry, the tab says what the list is for.
   file change?** (for each fixed entry). When it is done, four tiles give the result: **Fixed on main, dropped**,
   **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
   left the list since or went to a batch card) and **Unsure**. Under
-  them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry. Haiku and Sonnet are the
-  default readers: the texts name the models that this check ran on, also when you set other models since. A check
+  them, the entries that the first and second readers read with their cost, and the cost for each entry. The engine's
+  default readers are set in `control-defaults.json` (falling back to another allowed Claude model when the pack omits
+  one): the texts name the models that this check ran on, also when you set other models since. A check
   that does not record its models names them "the first reader" and "the second reader".
 - **Fix comments with <fixer>** box: under the check's box, after a run started. It shows the state, main's commit
   ("main" and the commit) and the cost (so far, while it runs). While the run is on, or when it failed, four step
