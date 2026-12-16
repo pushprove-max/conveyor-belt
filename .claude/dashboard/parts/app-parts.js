@@ -158,8 +158,10 @@
   const CONTROLS = 'a[href], button, input, textarea, select, details, summary';
   // The parts renew puts in place a level down, not anew whole: a row's head (.row-main), and a Board card's open
   // Depends on… form (.board-deps), whose list of the other issues' titles changes when one is renamed: drawn anew
-  // whole, its field would be a new node and lose the caret of the text being typed.
-  const INNER = '.row-main, .board-deps';
+  // whole, its field would be a new node and lose the caret of the text being typed. A blocked card's fold
+  // (.block-more) holds its output (details.output, added after mark() by outputOf()): renewing its children keeps the
+  // fold and output in place when a filled-then-closed timeline shell differs on refresh.
+  const INNER = '.row-main, .board-deps, .block-more';
   const plain = (c) => {
     [c, ...c.querySelectorAll('time, details')].forEach((x) => {
       if (x.tagName === 'TIME') { x.textContent = ''; x.removeAttribute('title'); } else if (x.tagName === 'DETAILS') x.removeAttribute('open');

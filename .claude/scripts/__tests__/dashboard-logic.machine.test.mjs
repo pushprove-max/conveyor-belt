@@ -28,3 +28,11 @@ test('meterOver: a saved limit above the pause mark drops the pause colour of th
   assert.equal(R().meterOver(LIMIT, { usd: 520, was: 500 }, 500, 520), true, '$500 is over the pause at $468');
   assert.equal(R().meterOver('running', null, 500, 500), false);
 });
+
+// Self-heals entry h1e701f512853. Bug it catches: meterOver() compared exact >= set * 0.9, where 13 * 0.9 is
+// 11.700000000000001 in IEEE 754 float, clearing the pause colour at $11.70 exact spend on a $13 limit while the
+// engine (records.sh daywhy() / healthin.py machinedaywhy(), exact * 100 >= set * 90 - 1e-6) stays paused.
+test('meterOver: exact pause marks like $11.70 on a $13 limit keep the warning colour after Save', () => {
+  assert.equal(R().meterOver(LIMIT, { usd: 13, was: 12 }, 11.7, 13), true, '$11.70 is at the 90% pause mark of $13');
+  assert.equal(R().meterOver(LIMIT, { usd: 13, was: 12 }, 11.69, 13), false, '$11.69 is under the 90% pause mark of $13');
+});

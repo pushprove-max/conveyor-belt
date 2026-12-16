@@ -193,3 +193,28 @@ test('Presets on this machine: switching to a never-opened project after Change 
   assert.equal(cur('widgetshop'), 'Solo');
   assert.equal(inUse(), 'Solo');
 });
+
+// Self-heals entry h60af7ac2b48b. Bug it catches: saving or deleting a preset redrew the Presets panel locally without
+// updating its header count (putCount()), so the panel header stayed at the old count until the next snapshot.
+test('Presets panel header count updates immediately after saving and deleting a preset', async () => {
+  const d = full();
+  d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [
+    { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card.', builtin: false, set: { cap: 1 } }] };
+  const w = v2({ query: '?tab=rules&view=presets&repo=sample' });
+  deliver(w, d);
+  const count = () => w.document.querySelector('#panel-rules-presets > .panel-head > .panel-count').textContent;
+  assert.equal(count(), '1', 'initial header count matches the 1 preset');
+  act(panel(w, 'rules-presets'), 'preset-new').click();
+  const name = act(panel(w, 'rules-presets'), 'preset-name');
+  name.value = 'Fast';
+  name.dispatchEvent(new w.Event('input'));
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ id: 'fast', name: 'Fast', from: null, version: 1, what: '', builtin: false, set: { cap: 2 } })) };
+  act(panel(w, 'rules-presets'), 'preset-save').click();
+  await settle(); await settle(); await settle();
+  assert.equal(count(), '2', 'header count must update to 2 immediately after saving a new preset');
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('deleted') };
+  act(panel(w, 'rules-presets'), 'preset-delete-card-fast').click();
+  act(panel(w, 'rules-presets'), 'preset-delete-card-fast').click();
+  await settle(); await settle(); await settle();
+  assert.equal(count(), '1', 'header count must update back to 1 immediately after deleting a preset');
+});

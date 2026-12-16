@@ -861,7 +861,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { goTo, drawCustomize, refit, tick, draw, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
+    return { goTo, drawCustomize, refit, tick, draw, putCount, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
       shownAgain, follow, refresh, watchView, watchMotion, overlay, helpLines, holdReload };
   });
 })();

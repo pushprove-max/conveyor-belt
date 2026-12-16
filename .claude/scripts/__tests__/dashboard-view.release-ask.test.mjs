@@ -68,3 +68,49 @@ test('Release: Release without tests stays off while its request is out, after a
   await settle(); await settle();
   assert.equal(act(p(), 'release-skip').disabled, false, 'skip answered: Release without tests is on again');
 });
+
+// Self-heals entry h6696492645fb. Bug it catches: arming Release anyway, scrolling to hold a closing: true update,
+// then clicking Release anyway flushed the held redraw in app-hold.js's click capture handler (removing the button),
+// but twice()'s click handler did not check isConnected and still sent `anyway`.
+test('Release: a held redraw that removes an armed Release anyway on click capture stops it from sending', async () => {
+  const d = full(), r = d.panels.release.data.records[0], T = '2026-12-01T10:00:00Z';
+  Object.assign(r.release, { written: ['1.3.0'], drafts: [] });
+  r.suites = [{ kind: 'release', step: 'release-prep', version: '1.3.0', since: T, ended: T, state: 'failed', sha: r.release.head, machine: null,
+    files: { failed: ['a.test.sh'] }, cases: ['a.test.sh: one case'] }];
+  const w = telemetryPage('release');
+  deliver(w, d);
+  const p = () => w.document.getElementById('panel-release');
+  const any = act(p(), 'release-anyway');
+  any.click();  // first click arms Release anyway
+  assert.equal(any.getAttribute('aria-pressed'), 'true', 'Release anyway must be armed');
+  w.dispatchEvent(new w.Event('scroll'));
+  const d2 = full();
+  Object.assign(d2.panels.release.data.records[0].release, { written: ['1.3.0'], drafts: [] });
+  d2.panels.release.data.records[0].suites = [{ ...r.suites[0], closing: true }];
+  next(w, d2);  // held while scrolling
+  assert.equal(any.isConnected, true, 'redraw is held while scrolling');
+  any.click();  // capture listener flushes held redraw, removing `any` before its click listener runs
+  await settle(); await settle();
+  assert.equal(any.isConnected, false, 'held redraw removed Release anyway during capture');
+  assert.deepEqual(w.posts, [], 'detached Release anyway must not send an anyway request');
+});
+
+// Bug it catches (review E1): while a Release reuses the suite that release-prep passed (open run with suiteResult
+// copied from prep), Full suite must stay marked done while still keeping its Test files measure bar and "Runs its
+// test files" mode line (docs/board.md).
+test('Release: an open Release reusing a passed suite marks Full suite done and keeps its Test files bar and mode line', () => {
+  const d = full(), r = d.panels.release.data.records[0], T = '2026-12-01T10:00:00Z';
+  Object.assign(r.release, { written: ['1.3.0'], drafts: [] });
+  r.suites = [{ kind: 'release', step: 'release', version: '1.3.0', since: T, ended: null, state: 'running',
+    sha: r.release.head, mode: 'parallel', machine: null, suiteResult: 'passed',
+    files: { done: 10, of: 10, failed: [] }, cases: [] }];
+  const w = telemetryPage('release');
+  deliver(w, d);
+  const s2 = w.document.querySelector('#panel-release [data-step="full-suite"]');
+  assert.equal(s2.dataset.state, 'done', 'Full suite step must be marked done once suiteResult is passed');
+  const prog = s2.querySelector('[data-figure="progress"]');
+  assert.ok(prog, 'Test files progress measure must stay shown while Release reuses the passed suite');
+  assert.ok(prog.querySelector('.fact-bar'), 'Test files measure must keep its progress bar');
+  assert.equal(s2.querySelector('[data-figure="suite-mode"]')?.textContent, 'Runs its test files in parallel',
+    'mode line must stay "Runs its test files" while the open Release reuses the suite');
+});

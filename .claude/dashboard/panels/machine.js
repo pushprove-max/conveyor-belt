@@ -39,7 +39,7 @@
   // conveyor/lib/records.sh), never the figure drawn, which holds the steps priced as an estimate too. With no exact
   // figure (an older snapshot), the snapshot's state.
   const meterOver = (state, sent, exact, set) => state === LIMIT
-    && (!sent || !num(exact) || !num(set) || exact >= set * PAUSE_AT);
+    && (!sent || !num(exact) || !num(set) || exact * 100 >= set * (PAUSE_AT * 100) - 1e-6);
   window.DASH_MACHINE_RULES = { limitedRepos, meterOver, PAUSE_AT };
 
   // Its rules as the Board's facts (ctx.text): the priorities it builds and the labels it never builds as measures,

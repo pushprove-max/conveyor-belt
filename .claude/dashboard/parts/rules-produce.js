@@ -4,8 +4,9 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let RELEASE_MAX, DEPENDS_MAX, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
+  let RELEASE_MAX, DEPENDS_MAX, PART, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
     moveOf, moveNote, keptPhrase, say, run, send, guarded, button, HELD, IFILTERS, draw, relength;
+  const ORDER_MAX = 500;  // the issues one order takes (dashboard_server.py)
 
   // ---- right: what the rules produce, as the snapshot says ----
   function stat(key, value, label) {
@@ -619,10 +620,90 @@
     if (m) { if (!m.error) li.classList.add('is-pending'); li.append(moveNote(m)); }
     return li;
   }
+  function issueTools(all, v) {
+    const h = S.ctx.h, labels = Array.from(new Set(all.flatMap((x) => list(x.labels)))).sort(), areas = labels.filter(isArea);
+    const tools = h('div', 'rules-held-tools');
+    const search = h('input', 'field rules-search');
+    search.type = 'search'; search.placeholder = 'Search number or title'; search.dataset.act = 'iq'; search.value = v.q;
+    search.setAttribute('aria-label', 'Search the open issues by number or title');
+    search.addEventListener('input', () => {
+      const was = filtersOf(S.ctx);
+      S.ctx.params({ iq: search.value });
+      S.shown.forEach((f, id) => { if (f === was) S.shown.set(id, filtersOf(S.ctx)); });
+      // Drawn again in place: not el, which a later draw leaves off the page.
+      draw(`${PART}-issues`);
+      const again = document.querySelector('#rules-issues [data-act="iq"]');
+      if (again && again !== document.activeElement) S.ctx.focusQuiet(again);
+      relength();
+    });
+    const sel = (act, name, opts, cur) => {
+      const s = h('select', 'field board-select');
+      s.dataset.act = act; s.setAttribute('aria-label', name);
+      opts.forEach(([value, text]) => { const o = h('option', null, text); o.value = value; o.selected = value === cur; s.append(o); });
+      s.addEventListener('change', () => { S.ctx.params(act === 'isort' ? { isort: s.value, idir: null } : { [act]: s.value }); draw(); relength(); });
+      return s;
+    };
+    tools.append(search,
+      sel('istate', 'Filter the open issues by state', [['', 'Any state']].concat(STATES), v.state),
+      sel('iprio', 'Filter the open issues by priority', [['', 'Any priority'], ['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3']], v.pri),
+      sel('iarea', 'Filter the open issues by area', [['', 'Any area']].concat(areas.map((a) => [a, areaName(a)])), v.area),
+      sel('ilabel', 'Filter the open issues by label', [['', 'Any label']].concat(labels.map((l) => [l, l])), v.label),
+      sel('iby', 'Filter the open issues by who opened them', IBY, v.by),
+      sel('isort', 'Sort the open issues by', ISORTS, v.sort),
+      sel('idir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir));
+    return tools;
+  }
+  // The picked rows (those still open) and what each action would take: its count is on its button.
+  function issueActs(all, shown) {
+    const h = S.ctx.h, picked = all.filter((x) => S.picked.has(x.issue));
+    const acts = h('div', 'rules-ask-acts rules-issue-acts');
+    const allBox = h('input'), allLab = h('label', 'rules-check');
+    allBox.type = 'checkbox'; allBox.dataset.act = 'pick-all';
+    allBox.checked = shown.length > 0 && shown.every((x) => S.picked.has(x.issue));
+    allBox.setAttribute('aria-label', `Select the ${plural(shown.length, 'issue', 'issues')} shown`);
+    allBox.addEventListener('change', () => { shown.forEach((x) => { if (allBox.checked) S.picked.add(x.issue); else S.picked.delete(x.issue); }); draw(); });
+    allLab.append(allBox, h('span', null, `Select all shown (${shown.length})`));
+    acts.append(allLab, h('span', 'board-from', `${picked.length} selected`), ...(all.length ? [h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.')] : []));  // help: open issues only
+    // Held by you is the record's hold, whatever state shows first (a blocked or building issue may be held too). A
+    // split umbrella is never queued (openIssues, split), and `control release` keeps its hold (splitholds(), lib/control.sh).
+    const group = {
+      hold: picked.filter((x) => !x.mine), release: picked.filter((x) => x.mine && !x.split),
+      order: picked.filter((x) => x.state !== 'building'), retry: picked.filter((x) => x.state === 'blocked'),
+    };
+    [['hold', 'Hold', 'Hold'], ['release', 'Queue', 'Queue'], ['order', 'Order first', 'Pin first in the order'], ['retry', 'Retry', 'Retry the blocked card of']].forEach(([a, word, say2]) => {
+      const n = group[a].length, label = `${say2} ${plural(n, 'issue', 'issues')}`;
+      // A retry costs a new build of each: a second click. The guard is keyed on the cards it retries, so a click armed
+      // for one selection does not confirm another.
+      const b = a === 'retry' ? guarded(`bulk-retry:${group.retry.map((x) => x.issue).join(',')}`, 'spend', `${word} ${n}`, `Click again to retry ${n}`, `bulk-${a}`, label, () => bulk(a, group[a]))
+        : button(`${word} ${n}`, 'btn-quiet', `bulk-${a}`, label, () => bulk(a, group[a]));
+      // One order takes ORDER_MAX issues, the pins already there among them: a longer one is not offered.
+      const over = a === 'order' && pinnedFirst(group.order.map((x) => String(x.issue))).length > ORDER_MAX;
+      b.disabled = n === 0 || over;
+      if (over) b.title = `One order takes ${ORDER_MAX} issues, the pins already there among them`;
+      acts.append(b);
+    });
+    return acts;
+  }
+  function issuesSection() {
+    const h = S.ctx.h, el = h('section', 'rules-issues'), all = openIssues();
+    el.id = 'rules-issues';
+    if (all === null) {
+      el.append(h('h3', 'board-head', 'Open issues'), h('p', 'warn-note', S.d.issuesError || 'GitHub did not list the open issues.'));
+      return el;
+    }
+    const shown = shownIssues(all);
+    el.append(h('h3', 'board-head', `Open issues · ${all.length}`), issueTools(all, issueChoice()), issueActs(all, shown));
+    const ul = h('ul', 'rules-issue-list');
+    ul.setAttribute('aria-label', 'Open issues');
+    shown.forEach((x) => ul.append(issueRow(x)));
+    el.append(ul);
+    if (!shown.length) el.append(h('p', 'board-empty', all.length ? 'No open issue matches.' : 'No open issue.'));
+    return el;
+  }
   window.DASH_APP.part('rules-produce', function (shared) {
-    ({ RELEASE_MAX, DEPENDS_MAX, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
+    ({ RELEASE_MAX, DEPENDS_MAX, PART, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
       moveOf, moveNote, keptPhrase, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
     return { produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
-      bulk, orderBack, orderUndoOld, issueRow };
+      bulk, orderBack, orderUndoOld, issueRow, issuesSection };
   });
 })();

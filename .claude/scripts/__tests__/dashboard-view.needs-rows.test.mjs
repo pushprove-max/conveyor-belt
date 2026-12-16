@@ -275,3 +275,27 @@ test('Needs you: an empty panel drawn again keeps the focus in the fix cards it 
   assert.ok(body(w).querySelector('.behind'), 'the new part was drawn');
   assert.equal(w.document.activeElement, line().querySelectorAll('a')[3], 'the focus left the fourth fix card');
 });
+
+// Self-heals entry hd61f5a57dfc7. Bug it catches: opening and closing a blocked card's step timeline left a filled
+// timeline inside details.block-more while a Foreman-note refresh built a fresh row with an empty trackShell; because
+// .block-more was not in INNER, renew() replaced the whole fold and detached details.output, dropping focus off Copy.
+test('Blocked row: a Foreman note refresh keeps focus on Copy after the step timeline was opened and closed', () => {
+  const withNoteAndSteps = (note) => {
+    const d = withOutput(note);
+    d.panels.needs.data.cards.blocked[0].track = { ...trackOf('++!...', ''), at: null,
+      records: [{ name: 'building', state: 'done', sec: 60, at: iso(T0 - 1800000) }] };
+    return d;
+  };
+  const w = needsPage();
+  deliver(w, withNoteAndSteps('looking at the logs'));
+  const more = body(w).querySelector('li[data-key="blocked:c2-13"] > details.block-more');
+  more.open = true;
+  openEvery(w, timeline(w));
+  close(w, timeline(w));
+  const copy = body(w).querySelector('li[data-key="blocked:c2-13"] details.output button');
+  copy.focus();
+  assert.equal(w.document.activeElement, copy);
+  next(w, withNoteAndSteps('fix card filed'));
+  assert.equal(body(w).querySelector('li[data-key="blocked:c2-13"] details.output button'), copy, 'the output stays in place');
+  assert.equal(w.document.activeElement, copy, 'Copy keeps focus across a Foreman note refresh after timeline open/close');
+});

@@ -41,3 +41,16 @@ test('stateOf: an open run whose suite has its result is not "Suite running"', (
 test('stateOf: a release-prep whose record says drafting says "Drafting notes", though main lists the notes file', () => {
   assert.deepEqual(said(rel({ drafting: true })), { chip: 'Drafting notes', suite: false, doing: 'drafts the notes' });
 });
+
+// Self-heals entry he950180148d6. Bug it catches: once suiteResult is set on an open run with no coverage mark (while
+// release-prep posts its status to GitHub, or while release tags/publishes after its own suite), ran makes s.suite
+// false so Full suite drew as todo instead of done (or failed).
+test('stateOf: openSuiteState marks Full suite done or failed after suiteResult is set without a coverage mark', () => {
+  const ran = { sha: HEAD, machine: { kind: 'local' }, suiteStarted: T, suiteResult: 'passed', state: 'passed' };
+  assert.equal(stateOf(true, rel(ran), '1.3.0', M, null).openSuiteState, 'done', 'release-prep posting status after passed suite');
+  assert.equal(stateOf(true, rel({ ...ran, step: 'release' }), '1.3.0', M, null).openSuiteState, 'done', 'release publishing after passed suite');
+  assert.equal(stateOf(true, rel({ ...ran, suiteResult: 'failed', state: 'failed' }), '1.3.0', M, null).openSuiteState, 'failed', 'open run after failed suite');
+  assert.equal(stateOf(true, rel({ ...ran, coverage: 'running' }), '1.3.0', M, null).openSuiteState, 'now', 'passed suite making coverage map');
+  assert.equal(stateOf(true, rel({ sha: HEAD, suiteStarted: T }), '1.3.0', M, null).openSuiteState, 'now', 'suite currently running');
+  assert.equal(stateOf(true, rel({}), '1.3.0', M, null).openSuiteState, 'todo', 'before suite starts');
+});

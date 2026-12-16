@@ -56,7 +56,7 @@
   // visits: the tab changes since the page opened; a panel kept off the page while another tab showed reads it to
   // tell a return to its tab from a refresh (parts/tests-reset.js).
   let visits = 0;
-  let layouts = {}, prefs = null, tab = 'overview', grid = null, loaded = false, failedLoads = 0, updatedAt = null, alive = null, aliveSeenAt = 0, aliveOld = false, view = null, dragging = null;
+  let layouts = {}, prefs = null, tab = 'overview', grid = null, loaded = false, failedLoads = 0, updatedAt = null, alive = null, aliveSeenAt = 0, aliveOld = false, aliveHeard = { at: null, seen: 0 }, view = null, dragging = null;
   let arranging = false, queued = false;
   // The live feed: the page server's /events. While it is open each change comes as it happens, one panel at a
   // time, and data.js is not read; while it is not, data.js is read every REFRESH_MS as before.
@@ -289,8 +289,10 @@
       if (named !== null) b.setAttribute('aria-label', named);
     };
     b.setAttribute('aria-pressed', 'false');
-    b.addEventListener('click', () => {
-      if (b.disabled) return;
+    // carry() (parts/app-parts.js) can move this listener onto a kept button o whose copy is b, so check
+    // e.currentTarget.isConnected (the button on the page) rather than b.isConnected.
+    b.addEventListener('click', (e) => {
+      if (b.disabled || !e.currentTarget.isConnected) { if (!e.currentTarget.isConnected && timer !== null) reset(); return; }
       if (timer === null) {
         const now = Date.now(), set = Number(b.dataset.armEnd), end = set > now && set <= now + ARM_MS ? set : now + ARM_MS;
         if (typeof ask === 'string') b.textContent = ask; else b.replaceChildren(ask.cloneNode(true)); b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; b.dataset.armEnd = String(end);
@@ -417,6 +419,8 @@
       headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
       title(text) { app.setText(heading, text || mod.title); },
+      // count(n): the panel's header count (null: none), for a local redraw that changes it (app-feed.js, putCount).
+      count(n) { app.putCount(p, n); },
       // relength(): the panel's rows changed without a new part (a group opened, a draw of its own): its help lines are put at
       // their places again (helpLines, parts/app-feed.js), and its length is worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
       relength() { app.helpLines(p, p.state); clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
@@ -477,8 +481,12 @@
       // now (ms by the page host's clock), or null.
       hours: () => (prefs || prefsOf(stored())).time, updatedAt: () => updatedAt,
       // Whether this page has the live feed open, when what it shows was published (ms, or null), and when the host was
-      // last heard from by the Board's live feed (alive.js's stream.heardAt, an ISO time, or null while no feed writes).
-      feed: () => ({ open: feedOpen, updatedAt, heardAt: alive && alive.stream && typeof alive.stream.heardAt === 'string' ? alive.stream.heardAt : null }),
+      // last heard from by the Board's live feed (alive.js's stream.heardAt, an ISO time, or null while no feed writes),
+      // plus the newest heartbeat this page saw while alive.js had one (lastHeardAt, lastHeardSeen) so Health keeps it
+      // even if alive.js dropped it before Health opened.
+      feed: () => ({ open: feedOpen, updatedAt,
+        heardAt: alive && alive.stream && typeof alive.stream.heardAt === 'string' ? alive.stream.heardAt : null,
+        lastHeardAt: aliveHeard.at, lastHeardSeen: aliveHeard.seen }),
     }, frameCtxActions(p, heading, acts));
   }
   function frame(mod) {
@@ -748,7 +756,12 @@
   Object.defineProperty(app, 'failedLoads', { get: () => failedLoads, set: (v) => { failedLoads = v; } });
   Object.defineProperty(app, 'headView', { get: () => headView, set: (v) => { headView = v; } });
   Object.defineProperty(app, 'updatedAt', { get: () => updatedAt, set: (v) => { updatedAt = v; } });
-  Object.defineProperty(app, 'alive', { get: () => alive, set: (v) => { alive = v; } });
+  Object.defineProperty(app, 'alive', { get: () => alive, set: (v) => {
+    alive = v;
+    const beat = v && v.stream && typeof v.stream.heardAt === 'string' ? v.stream.heardAt : null;
+    const ms = beat === null ? NaN : Date.parse(beat);
+    if (!Number.isNaN(ms) && !(Date.parse(aliveHeard.at) >= ms)) aliveHeard = { at: beat, seen: now() };
+  } });
   Object.defineProperty(app, 'aliveSeenAt', { get: () => aliveSeenAt, set: (v) => { aliveSeenAt = v; } });
   Object.defineProperty(app, 'aliveOld', { get: () => aliveOld, set: (v) => { aliveOld = v; } });
   Object.defineProperty(app, 'feedOpen', { get: () => feedOpen, set: (v) => { feedOpen = v; } });
@@ -782,14 +795,18 @@
   // project, an order or an unpin from another for that project waits: both would start from the same pins. A change
   // out for another project holds none (each project has its own pins). stale(f, repo, rec): f, an Undo marked
   // with the pins it was made for (an older Board kept one as the last change), no longer holds with rec's pins. back: parts/app-pins.js.
-  const ctlHear = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);
+  const ctlHear = new Set(), ctlIdle = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);
   const ctlOut = new Map();  // project: how many changes to it are out
   const control = {
     stale(f, repo, rec) { return Boolean(f) && f.repo === repo && Object.prototype.hasOwnProperty.call(f, 'pins') && f.pins !== pinsText(rec); },
     hear(fn) { ctlHear.add(fn); },
+    idle(fn) { ctlIdle.add(fn); },
     // holds: the answer is to Pause, Resume or Stop (the Board's hear()).
     answered(from, repo, rec, at, holds) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at, holds === true); }); },
-    sending(by, repo) { const n = (ctlOut.get(repo) || 0) + by; if (n > 0) ctlOut.set(repo, n); else ctlOut.delete(repo); },
+    sending(by, repo) {
+      const n = (ctlOut.get(repo) || 0) + by;
+      if (n > 0) ctlOut.set(repo, n); else { ctlOut.delete(repo); if (by < 0) ctlIdle.forEach((f) => f(repo)); }
+    },
     out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
   window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, partData: (id) => app.partData(id), get overlay() { return overlay; },

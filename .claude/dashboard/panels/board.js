@@ -219,10 +219,19 @@
     drawNotes();
   }
   // A change refused while another is out: its Wait keeps the Undo that line had, as nothing was undone.
-  const wait = () => {
-    const u = S.said && S.said.where === S.from ? S.said.undo : null;
-    say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : undefined);
+  const wait = (repo = S.d && S.d.repo) => {
+    const same = S.said && S.said.where === S.from;
+    const u = same ? S.said.undo : null, was = same ? (S.said.waiting ? S.said.was : S.said.text) : '';
+    const prev = S.said;
+    say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : repo);
+    if (S.said !== prev) Object.assign(S.said, { waiting: repo, was });
     return Promise.resolve(false);
+  };
+  const clearWait = (repo) => {
+    if (!S.said || S.said.waiting !== repo || S.out.has(repo) || window.DASH_APP.control.out(repo)) return;
+    const { undo, was, where, repo: r } = S.said;
+    if (undo) say(was || '', undo, where, r);
+    else { S.said = null; drawNotes(); }
   };
   // The parts of the line of the panel with that id: S.said when it is that panel's, else none.
   function saidParts(id) {
@@ -247,7 +256,7 @@
     // Every action names the project it is for: the one on screen when it was asked for, or the card's own (Needs
     // you). An answer that comes after another project was picked is that project's record: it is not shown.
     const to = repo || S.d.repo;
-    if (S.out.has(to) || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out(to))) return wait();
+    if (S.out.has(to) || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out(to))) return wait(to);
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
     const where = from || S.from, tell = (text, u) => say(text, u, where, to);
     // A refusal that comes after another project was picked names the project it is for, as the line shows over that one.
@@ -300,8 +309,9 @@
     else S.kept.set(repo, { floor: null, ctl: rec, ctlAt: ms, ctlHolds: holds === true });
   };
   // One heard before the Board has a part (another tab's snapshot holds none) is kept too: render takes it at the first draw.
-  const hear = (repo, rec, ms, holds) => { if (S.d && repo === S.d.repo) { heard(rec, ms, holds); draw(); } else keepFor(repo, rec, ms, holds); };
+  const hear = (repo, rec, ms, holds) => { clearWait(repo); if (S.d && repo === S.d.repo) { heard(rec, ms, holds); draw(); } else keepFor(repo, rec, ms, holds); };
   window.DASH_APP.control.hear(hear);
+  window.DASH_APP.control.idle(clearWait);
 
   // ---- moving cards between Held and Queue ----
   // Hold and Queue undo each other.

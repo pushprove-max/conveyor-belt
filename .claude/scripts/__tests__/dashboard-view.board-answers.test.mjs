@@ -94,3 +94,20 @@ test('Board: a change out for one project does not hold an action in another', a
   act(bcard(w, 20), 'hold').click(); await settle();
   assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.repo]), [['hold', 'sample'], ['hold', 'widgetshop']]);
 });
+
+// Self-heals entry h5e3f485c4a98. Bug it catches: clicking a Board pin action (Move up) while a Rules change is
+// Sending showed "Wait: the build machine did not answer the last change yet.", and when Rules answered,
+// board.js hear() redrew the Board without clearing the Wait message.
+test('Board: Wait shown while a Rules change is Sending clears once Rules answers', async () => {
+  const d = full();
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  w.DASH_APP.control.sending(1, 'sample');
+  act(bcard(w, 21), 'up').click(); await settle();
+  const note = () => shown(w, 'board').querySelector('.board-note');
+  assert.match(note().textContent, /^Wait:/, 'Board shows Wait while Rules change is out');
+  w.DASH_APP.control.answered(null, 'sample', { ...d.panels.board.data.control, order: [20] }, T0 + 1000, false);
+  w.DASH_APP.control.sending(-1, 'sample');
+  await settle();
+  assert.doesNotMatch(note().textContent, /^Wait:/, 'Wait message must clear once Rules answers');
+});
