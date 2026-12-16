@@ -207,6 +207,22 @@ out+=$(CONVEYOR_NOW=$((at + 601)) run "$(line PostToolUse)" "$(input "$c" '{hook
 [ "$(cat "$T/start")" = queue ] || fail "an older engine's refused filing 601 s old kept start held, as x2's filing 300 s later made its file young; command: $c; output: $out; in: $(cat "$XDG_CONFIG_HOME/conveyor/filing/in"); calls: $(cat "$T/calls")"
 }
 
+# Self-heals entry hb46a1151133c. Bug caught: a pinned older engine writes $SF/in without keep_mtime(), so once this
+# engine saw a refused 3-field row at at+100 (mtime at) and the pinned engine later ran a filing at at+300 (resetting
+# $SF/in's mtime to at+300), ends() read only the new mtime at at+601 and left start Held.
+t_refusedlegacypinned() {
+CASE=refusedlegacypinned; case_ refusedlegacypinned
+local c='gh issue create -R example/alpha --title example --body-file body.md' in=$XDG_CONFIG_HOME/conveyor/filing/in at
+at=$(($(date +%s) - 601)); BASE=$at refused 100 legacy
+[ "$(cat "$T/start")" = held ] || fail "an older engine's filing 100 s old did not keep start held; output: $out; calls: $(cat "$T/calls")"
+# Pinned older engine starts and ends another filing at at+300 without keep_mtime(), advancing $SF/in's mtime.
+touch -d "@$((at + 300))" "$in" || fail "could not advance mtime of $in"
+out=$(CONVEYOR_NOW=$((at + 601)) run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "x3"}')" 2>>"$T/err")
+out+=$(CONVEYOR_NOW=$((at + 601)) run "$(line PostToolUse)" "$(input "$c" '{hook_event_name: "PostToolUse", tool_use_id: "x3"}')" 2>>"$T/err")
+[ "$(cat "$T/start")" = queue ] || fail "an older engine's refused filing 601 s old kept start held after a pinned engine reset mtime at +300; command: $c; output: $out; in: $(cat "$in"); calls: $(cat "$T/calls")"
+[ ! -e "$XDG_CONFIG_HOME/conveyor/filing/seen" ] || fail "seen sidecar was not cleaned up once no legacy row remained"
+}
+
 # A session no longer in the filing role still ends its own filing in flight: filed finds the call's line in $SF/in by
 # its first 3 fields, the 4th being its time; an exact match of the whole line would miss it and keep start held.
 t_filedmoved() {
@@ -393,7 +409,7 @@ passes "$gh/gaindw.md" "a Done-when bullet whose word again holds the data name 
 passes "$gh/loadonly.md" "page load only on each bullet ($(cat "$o/loadonly.md"))"
 }
 
-cases=(quiet interactive files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions data refresh)
+cases=(quiet interactive files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset refusedlegacypinned filedmoved plangateoff actions data refresh)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

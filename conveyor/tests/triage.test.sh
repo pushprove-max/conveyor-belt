@@ -30,6 +30,17 @@ t_reservededit() {
   jq -e --arg term "$term" '.auto.reserved == ([range(99) | tostring] + [$term])' "$pack" >/dev/null || fail "wrong keywords at limit"
 }
 
+# Applying the Add limit to removal strands longer keywords already in the pack.
+t_reservedremove() {
+  setup '[]'
+  local term
+  printf -v term '%080d' 1
+  tune --arg term "$term" '.auto.reserved = [$term, ($term + "!")]' || fail "seed stored keywords"
+  loop auto reserved remove "$term!" || fail "could not remove stored 81-character keyword"
+  jq -e --arg term "$term" '.auto.reserved == [$term]' "$R/.conveyor/project.json" >/dev/null \
+    || fail "expected only the 80-character keyword to remain"
+}
+
 # A kept read must not repeat a first retry, bypass a guard or keep stale auto settings.
 t_snaptriage() {
   setup '[]'

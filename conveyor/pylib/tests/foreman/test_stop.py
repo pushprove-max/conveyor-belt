@@ -274,12 +274,13 @@ class HostDown(unittest.TestCase):
         # Bug caught: a fix that read any kept snapshot would drop a card that blocked after the snapshot was saved.
         self.assertIn(LINE, self.run_at(False))
 
-    def stop_reason(self, r, item, waked=True, rec=None):
+    def stop_reason(self, r, item, waked=True, rec=None, ask=None, act=None):
         """The reason the reply Stop hook gives for "Idle" to the wake watch_conveyor.wake() makes of one blocked item
         of record r, with #7 still blocked and its block already in conveyor-reported.txt; "" when the stop passes.
         With waked False no wake was put: the owner's prompt opens the turn, and only `foreman status` names #7, blocked
         10 minutes before now (it names a card blocked 2 minutes or more). With rec, #7 is blocked in the health of
-        record rec, and mine is read from the host file, not given."""
+        record rec, and mine is read from the host file, not given. With ask, the turn asks the owner that question via
+        AskUserQuestion before replying Idle; with act, a standing act with that answer is logged after the block."""
         card = "c20261201T000000-acme-7"
         for name, value in ((("mine", [(r, "")]),) if rec is None else ()) + (
                             ("blocked_now", {rec or r: [{"ref": "#7", "card": card, "since": "2026-12-01T00:00:00Z",
@@ -289,9 +290,20 @@ class HostDown(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         wake = watch_conveyor.wake([f"{r}\tblocked:{card}\tblocked\t#7\t{item}"]) if waked else ""
+        mid = ""
+        if ask:
+            mid = (json.dumps({"type": "assistant", "message": {"content": [
+                       {"type": "tool_use", "id": "tu1", "name": "AskUserQuestion",
+                        "input": {"questions": [{"question": ask}]}}]}}) + "\n"
+                   + json.dumps({"type": "user", "message": {"content": [
+                       {"type": "tool_result", "tool_use_id": "tu1", "is_error": False, "content": "ok"}]}}) + "\n")
+        if act:
+            with open(f"{self.t}/rulings.jsonl", "w", encoding="utf-8") as f:
+                f.write(json.dumps({"source": "standing", "answer": act, "utc": "2026-12-01T00:01:00Z"}) + "\n")
         for name, text in (("last-wake.txt", wake), ("conveyor-reported.txt", f"{r}/blocked:{card}\n" if waked else ""),
                            ("t.jsonl", json.dumps({"type": "user", "isMeta": waked, "uuid": "u1",
                                                    "message": {"content": wake or "status?"}}) + "\n"
+                            + mid
                             + json.dumps({"type": "assistant", "message": {"content": [{"type": "text",
                                                                                          "text": "Idle"}]}}) + "\n")):
             with open(f"{self.t}/{name}", "w", encoding="utf-8") as f:
@@ -353,6 +365,34 @@ class HostDown(unittest.TestCase):
         self.assertIn("Work: not yet reported: blocked #7",
                       self.stop_reason("Alpha: Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed",
                                        rec="Work"))
+
+    def test_a_checkout_name_holding_asks_phrase_is_not_listed_as_asks(self):
+        # Self-heals entry hed527f47c3e9. Bug caught: unreported() split keep into blocked and asks by substring
+        # (": not yet reported: asks " in x), so a checkout named "Alpha: not yet reported: asks Work" with a blocked
+        # card #7 was listed in both refusal messages and asked the Foreman to handle a decision that does not exist.
+        r = "Alpha: not yet reported: asks Work"
+        reason = self.stop_reason(r, "#7 is blocked since 2026-12-01T00:00:00Z: tests failed")
+        self.assertIn(f"A blocked card is not yet reported: {r}: not yet reported: blocked #7", reason)
+        self.assertNotIn("A card that asks the owner a decision is not yet reported:", reason)
+
+    def test_a_question_or_act_naming_the_aliased_wake_project_clears_the_card(self):
+        # Self-heals entry h549a93062f1a. Bug caught: wake_lines() rewrote a folder-aliased wake ("Alpha: Desk") to
+        # the registered record name ("Work"), and Cards.cleared() passed only "Work" to names(), so an AskUserQuestion
+        # or standing act naming "Alpha: Desk #7" (the name the relayed wake showed) failed to clear the card.
+        m = self.t + "/Alpha: Desk"
+        os.makedirs(m)
+        os.symlink(m, self.t + "/work")
+        with open(self.t + "/host.json", "w", encoding="utf-8") as f:
+            f.write(json.dumps({"records": [{"repo": "Work", "main": self.t + "/work"}]}))
+        for name, value in (("mine", MINE), ("HOSTF", self.t + "/host.json"), ("CONVEYOR_MAIN", m)):
+            p = mock.patch.object(common, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        item = "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"
+        self.assertEqual(self.stop_reason("Alpha: Desk", item, rec="Work",
+                                          ask="Should I retry Alpha: Desk #7?"), "")
+        self.assertEqual(self.stop_reason("Alpha: Desk", item, rec="Work",
+                                          act="Retried Alpha: Desk #7"), "")
 
     def test_a_records_read_is_dated_by_its_recordsreadat_to_the_millisecond(self):
         # Bug caught (E1): the status's records read was dated by snapshotAt + snapshotAge, up to 999 ms early, as

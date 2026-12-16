@@ -511,18 +511,19 @@ t_packnobrowser() {
 # The command filecmd() makes, run by the Test step's own testonce() with no factor given (CONVEYOR_LOAD_FACTOR unset,
 # so loadlive() is 1), with loadfactor() reading $d/factor (1 at the start): each file raises it as it begins. A stub of
 # loadfactor(), not of p_load: the run's lib/slots.sh loads lib/portable.sh again, over a p_load of the case's.
-# a.test.sh (2 s line, factor 3: 6 s) runs 3 s and passes; b.test.sh (1 s line, factor 2: 2 s) runs on and is
-# stopped at 2 s, its line naming that limit and factor. Real seconds: the files must run past the limit their line gives.
+# a.test.sh (2 s line, factor 3: 6 s) runs 3 s and passes; b.test.sh (1 s line, factor 3: 3 s) runs on and is
+# stopped at 3 s, its line naming that limit and factor. Both write the same factor atomically so parallel runs cannot
+# overwrite each other's value (self-heals entry h67d82180aec5). Real seconds: the files must run past their line's limit.
 t_packfilegrowlimit() {
   local d=$T/$CASE
   setup '[]'
   mkdir -p "$d/wt" "$d/wt.testlog" && echo 1 > "$d/factor" || fail "the run's folders could not be made"
-  printf '# timeout: 2\necho 3 > %q; sleep 3\n' "$d/factor" > "$d/wt/a.test.sh" || fail "a.test.sh could not be made" # sleep: it must run past its line's limit, as a slowed file does
-  printf '# timeout: 1\necho 2 > %q; sleep 30\n' "$d/factor" > "$d/wt/b.test.sh" || fail "b.test.sh could not be made" # sleep: it runs on until its grown limit stops it
+  printf '# timeout: 2\nprintf "3\\n" > %q.$$ && mv -f %q.$$ %q; sleep 3\n' "$d/f" "$d/f" "$d/factor" > "$d/wt/a.test.sh" || fail "a.test.sh could not be made" # sleep: it must run past its line's limit, as a slowed file does
+  printf '# timeout: 1\nprintf "3\\n" > %q.$$ && mv -f %q.$$ %q; sleep 30\n' "$d/f" "$d/f" "$d/factor" > "$d/wt/b.test.sh" || fail "b.test.sh could not be made" # sleep: it runs on until its grown limit stops it
   fx_in "unset CONVEYOR_LOAD_FACTOR; loadfactor() { cat '$d/factor'; }; cmd=\$(filecmd bash files) && TEST_FILES=\$'a.test.sh\nb.test.sh' && testonce '$d/wt' \"\$cmd\""
   grep -qxF -- '-- ok a.test.sh' "$d/wt.testlog/files" \
-    && grep -qxF 'conveyor: b.test.sh timed out: it ran past its time limit, 2 s, and it was stopped there; the limit is its # timeout: line'"'"'s 1 s times the load factor 2, read as the file ran' "$d/wt.test" \
-    || fail "with the load raised as each file ran, a.test.sh (3 s, line 2 s) was stopped, or b.test.sh was not stopped at 2 s: $(cat "$d/wt.test" "$d/wt.testlog/files" 2>&1)"
+    && grep -qxF 'conveyor: b.test.sh timed out: it ran past its time limit, 3 s, and it was stopped there; the limit is its # timeout: line'"'"'s 1 s times the load factor 3, read as the file ran' "$d/wt.test" \
+    || fail "with the load raised as each file ran, a.test.sh (3 s, line 2 s) was stopped, or b.test.sh was not stopped at 3 s: $(cat "$d/wt.test" "$d/wt.testlog/files" 2>&1)"
 }
 # Bug it catches (#3145), on a pool worker's file (CONVEYOR_TEST_POOLCMD, fp_one): its deadline, the line's 2 s times
 # the factor 1 of the run's start, ended its worker though the load rose to a factor of 3 as the file ran 3 s. Run by

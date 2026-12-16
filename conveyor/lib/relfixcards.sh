@@ -73,7 +73,7 @@ relfixheld() { # <issues json> <relfixkept()'s list>
 # nothing, when the record is not such a run or names no failed file, or the open fix cards cannot be read; fails after
 # the others when a card could not be filed.
 relfixcards() { # <version>
-  local v=$1 r sha k fx todo own c f e ents='' b t body out n rc=0
+  local v=$1 r sha k fx todo own c f e ents='' b t body cfd cpid l n rc=0
   r=$(jq -ce --arg v "$v" 'objects | select(.kind == "release" and .version == $v and .state == "failed" and (.ended | type) == "string")' "$CARDS/release/run.json" 2>/dev/null) \
     || { echo "conveyor: release-run fixcards: $CARDS/release/run.json is not the record of a failed run of $v that has ended: no card filed" >&2; return 1; }
   jq -e '(.files.failed | type) == "array" and all(.files.failed[]; type == "string" and test("^[^\n]+$"))
@@ -108,12 +108,20 @@ relfixcards() { # <version>
       + ([.cases[] | "File: \(.file)\nFailure: \(.line)"] | join("\n\n"))
       + "\n\n## Cause\nNot found yet. The failure lines above show where each file failed. The files are of one area (\(.area)): look first for a cause they share.\n\n## Done when\n"
       + ([.cases[] | "- \(.file) passes in the release suite (test.full), and a test covers the cause of its failure."] | join("\n"))' <<<"$b")
-    out=$(bash "$HERE/conveyor.sh" card --release "$v" "$t" "$body" < /dev/null) || { rc=1; echo "conveyor: release-run fixcards: the card \"$t\" could not be filed" >&2; }
-    [ -z "$out" ] || printf '%s\n' "$out"
-    n=$(grep -oE '/issues/[0-9]+$' <<<"$out" | tail -n 1); n=${n##*/}
-    [ -z "$n" ] || { k=$(jq -c --argjson n "$n" '. + [$n]' <<<"$k") && jq -n --arg v "$v" --arg e "$(jq -r .ended <<<"$r")" --argjson k "$k" '{version: $v, ended: $e, issues: $k}' > "$CARDS/release/fixcards.json.new" \
-      && mv -f "$CARDS/release/fixcards.json.new" "$CARDS/release/fixcards.json"; } \
-      || echo "conveyor: release-run fixcards: #$n is filed, but $CARDS/release/fixcards.json could not be written: a run again before GitHub's search finds #$n files its files again" >&2
+    # Stream card --release line by line so the URL cardnew() prints before tahold() is saved to fixcards.json and
+    # printed at once, before a slow hold or label update can hit the Foreman's ask timeout.
+    exec {cfd}< <(bash "$HERE/conveyor.sh" card --release "$v" "$t" "$body" < /dev/null); cpid=$!
+    while IFS= read -r l <&"$cfd" || [ -n "$l" ]; do
+      if [[ $l =~ /issues/([0-9]+)$ ]]; then
+        n=${BASH_REMATCH[1]}
+        { k=$(jq -c --argjson n "$n" '(. + [$n]) | unique' <<<"$k") && jq -n --arg v "$v" --arg e "$(jq -r .ended <<<"$r")" --argjson k "$k" '{version: $v, ended: $e, issues: $k}' > "$CARDS/release/fixcards.json.new" \
+          && mv -f "$CARDS/release/fixcards.json.new" "$CARDS/release/fixcards.json"; } \
+          || echo "conveyor: release-run fixcards: #$n is filed, but $CARDS/release/fixcards.json could not be written: a run again before GitHub's search finds #$n files its files again" >&2
+      fi
+      printf '%s\n' "$l"
+    done
+    exec {cfd}<&-
+    wait "$cpid" || { rc=1; echo "conveyor: release-run fixcards: the card \"$t\" could not be filed" >&2; }
   done < <(areabatch <(printf '%s' "$ents"))
   return $rc
 }

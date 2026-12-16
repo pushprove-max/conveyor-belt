@@ -117,3 +117,30 @@ t_relfixcardshow() {
   out=$(loop auto standing release-check how 2>&1) || fail "auto standing release-check how failed: $out"
   [[ $out == *'run `release-run fixcards <version>`'*'bundled by area'* ]] || fail "the release-check rule does not send the Foreman to release-run fixcards: $out"
 }
+# Self-heals entry he87bff7b69d6. Bug it catches: relfixcards() captured `card --release` with `$(...)`, so a stop
+# (the Foreman's 45 s ask limit) while tahold() ran its label edit lost the issue number that cardnew() already printed
+# before tahold(), and an immediate retry before GitHub's search indexed the issue filed a duplicate.
+t_relfixcardstimeout() {
+  local d=$T/$CASE run=$T/$CASE/cards/release/run.json p fd url
+  setup '[]'
+  tune '.labels.areaPaths = {paths: {"x/": "area:x"}, other: "area:other"}'
+  mkdir -p "${run%/*}" && mkfifo "$d/out" || fail "the run folder or FIFO could not be made"
+  jq -n --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0", state: "failed", ended: "2026-11-30T10:00:00Z", sha: $s,
+    files: {failed: ["x/a1.test.sh"]}}' > "$run"
+  # stub: pause tahold()'s `gh issue edit` after cardnew() printed the new issue's URL, simulating a slow label update.
+  printf '%s\n' "printf '%s\\n' \"\$n\" > $(printf %q "$d/editing"); exec sleep 30" > "$STUB/edit-cmd" # sleep: pauses edit until the case sends TERM
+  set -m # a group of its own, as timeout runs `foreman.sh ask`
+  loop release-run fixcards 1.1.0 > "$d/out" 2> "$d/err" & p=$!
+  set +m
+  exec {fd}< "$d/out"
+  read -r -t "$(loadlimit 5 20)" url <&"$fd"; exec {fd}<&-
+  kill -TERM -- "-$p" 2>/dev/null; wait "$p" 2>/dev/null
+  [[ $url == */issues/* ]] || fail "relfixcards() did not print and record the new issue before tahold() ended (edit: $(cat "$d/editing" 2>/dev/null), err: $(cat "$d/err" 2>/dev/null))"
+  # Immediate retry before GitHub's search finds the issue, while relissue() can read it by number.
+  rm -f "$STUB/edit-cmd" && touch "$STUB/list-filed"
+  # stub: gh issue list leaves out the newly filed issue, as GitHub's search does before indexing it.
+  echo 'issues() { jq -cs ".[0]" "$STUB/issues.json"; }' > "$STUB/list-cmd"
+  loop release-run fixcards 1.1.0 > "$d/out2" 2>&1 || fail "the retry failed: $(cat "$d/out2")"
+  [ "$(jq -sc length "$STUB/filed")" = 1 ] && grep -qF 'x/a1.test.sh is named by an open fix card of 1.1.0' "$d/out2" \
+    || fail "an immediate retry after a timeout during tahold() filed a duplicate: $(cat "$STUB/filed" "$d/out2")"
+}
