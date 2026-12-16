@@ -326,6 +326,17 @@ button, input { font: inherit; color: inherit; }
 .inline-seat-bar select.field:disabled { opacity: .55; cursor: not-allowed; }
 .plan-canvas > .run-banner:first-child { margin-top: calc(-1 * var(--sp-2)); }
 .run-banner { padding: 9px 14px; border-radius: 10px; background: var(--info-bg); border: 1px solid var(--accent); gap: 10px; font-size: var(--fs-sm); }
+.plan-activity-inline { font-weight: 500; }
+.plan-notify-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.plan-notify-toggle input { margin: 0; }
+.plan-activity { flex: 1 0 100%; border-top: 1px solid var(--border); padding-top: 8px; margin-top: 2px; font-size: var(--fs-xs); }
+.plan-activity-toggle { cursor: pointer; font-weight: 700; color: var(--text); user-select: none; }
+.plan-activity-body { margin-top: 6px; }
+.plan-activity-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+.plan-activity-item { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.plan-activity-detail { min-width: 0; overflow-wrap: anywhere; }
+.plan-activity-time { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+.plan-activity-empty { margin: 0; color: var(--muted); }
 .plan-spinner { width: 15px; height: 15px; border-radius: 50%; border: 2.5px solid var(--border); border-top-color: var(--accent); flex: none; }
 .plan-tools { justify-content: space-between; gap: 6px var(--sp-3); }
 .plan-tools.plan-starting { flex-direction: column; align-items: flex-start; }

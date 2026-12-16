@@ -397,3 +397,81 @@ t_plangroundlive() {
   exec {g}>&-
   pl_wait "$id" stopped
 }
+# Issue 3610. Bug it catches: planlive() omitted live.activity for start, chat and draft runs, dropped early reads once
+# tool_result output exceeded 256 KB, diverged from pylib.planreads (dropping Codex shell reads like sed/rg or counting
+# non-read/failed commands), or leaked raw tool outputs/secrets/worktree paths or unbounded entries.
+t_planliveactivity() {
+  local id d fd wt out pad
+  pl_setup_nohost
+  mkfifo "$STUB/pl-stream" || fail "stream fifo"
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start"
+  d=$ST/plans/$id/runs
+  wt=$T/$CASE/cards/plans/$id.1
+  exec {fd}>"$STUB/pl-stream"
+  # Before any CLI output arrives, start exposes bounded default activity.
+  wait_until "[ -f '$d/1.out' ]" || fail "run 1 out never created"
+  loop plan list | jq -e '.[0].live | .kind == "start" and .activity == {phase:"starting", reads:0, recent:[]}' >/dev/null \
+    || fail "wrong initial start activity: $(loop plan list)"
+  # Stream 4 completed Read calls + 1 Grep + 1 failed Read + 1 non-read Bash, with >256 KB tool_result padding after t1.
+  pad=$(head -c 280000 /dev/zero | tr '\0' 'x')
+  {
+    printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{\"file_path\":\"$wt/a.txt\"}}]}}"
+    printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"RAW_SECRET_BODY %s"}]}}\n' "$pad"
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Grep","input":{"pattern":"one"}}]}}'
+    printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"a.txt:1:one"}]}}'
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t3","name":"Read","input":{"file_path":".gitignore"}}]}}'
+    printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t3","content":"ok"}]}}'
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t4","name":"Read","input":{"file_path":"a.test.sh"}}]}}'
+    printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t4","content":"ok"}]}}'
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t5","name":"Read","input":{"file_path":"a.txt"}}]}}'
+    printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t5","is_error":true,"content":"denied"}]}}'
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t6","name":"Bash","input":{"command":"curl -H \"Authorization: Bearer secret123\" API_KEY=topsecret ghp_secretTOKEN1234"}}]}}'
+    printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t6","content":"ok"}]}}'
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t7","name":"Read","input":{"file_path":".conveyor/test-links.json"}}]}}'
+    printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t7","content":"ok"}]}}'
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"analyzing"}]}}'
+    printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Preparing decisions.\n```json\n{\"hidden\":\"code\"}\n```"}]}}'
+  } >&"$fd"
+  wait_until "grep -q 'Preparing decisions' '$d/1.out'" || fail "streamed events never reached 1.out"
+  out=$(loop plan list) || fail "plan list failed during start"
+  jq -e --arg wt "$wt" '.[0].live.activity |
+    .phase == "writing" and .reads == 5 and (.recent | length == 5) and all(.recent[]; length <= 80)
+    and (.recent[-1] == "Preparing decisions.")
+    and any(.recent[]; . == "Reading .conveyor/test-links.json")
+    and any(.recent[]; contains("[redacted]"))
+    and (tostring | (contains($wt) or contains("RAW_SECRET_BODY") or contains("secret123") or contains("topsecret") or contains("ghp_secretTOKEN1234") or contains("hidden")) | not)' \
+    <<<"$out" >/dev/null || fail "unexpected start live.activity: $out"
+  exec {fd}>&-
+  pl_wait "$id" 'done'
+  # Chat run: Codex shell reads (sed, rg) and Antigravity RUNNING->DONE reads count via pylib.planreads; ls and failed commands do not.
+  mkfifo "$STUB/pl-stream-2" || fail "second fifo"
+  rm -f "$STUB/pl-stream" && mv "$STUB/pl-stream-2" "$STUB/pl-stream"
+  loop plan step "$id" "$STUB/pl-msg" || fail "plan step"
+  exec {fd}>"$STUB/pl-stream"
+  wait_until "[ -f '$d/2.out' ]" || fail "run 2 out never created"
+  {
+    printf '%s\n' '{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"sed -n 1,80p a.txt"}}'
+    printf '%s\n' '{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"sed -n 1,80p a.txt","aggregated_output":"SECRET_OUT","exit_code":0}}'
+    printf '%s\n' '{"type":"item.started","item":{"id":"c2","type":"command_execution","command":"rg one ."}}'
+    printf '%s\n' '{"type":"item.completed","item":{"id":"c2","type":"command_execution","command":"rg one .","exit_code":0}}'
+    printf '%s\n' '{"type":"item.completed","item":{"id":"c3","type":"command_execution","command":"ls -la","exit_code":0}}'
+    printf '%s\n' '{"type":"item.completed","item":{"id":"c4","type":"command_execution","command":"cat a.txt","exit_code":1}}'
+    printf '%s\n' '{"event":"step_update","step_update":{"step_index":1,"state":"RUNNING","step_type":"tool","tool_name":"read_file","args":{"Path":"./a.txt"}}}'
+    printf '%s\n' '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file"}}'
+  } >&"$fd"
+  wait_until "grep -q 'step_index' '$d/2.out'" || fail "run 2 events never reached 2.out"
+  out=$(loop plan list) || fail "plan list failed during chat"
+  jq -e '.[0].live | .kind == "chat" and .activity.phase == "reading" and .activity.reads == 3
+    and .activity.recent == ["Running sed -n 1,80p a.txt", "Running rg one .", "Running ls -la", "Running cat a.txt", "Reading a.txt"]
+    and (.activity | tostring | contains("SECRET_OUT") | not)' <<<"$out" >/dev/null \
+    || fail "wrong chat live.activity or read count: $out"
+  # Explicit draft kind with symlink .out must refuse the symlink and return safe default activity.
+  jq '.kind = "draft"' "$ST/plans/$id/plan.json" > "$T/$CASE/p.json" && mv "$T/$CASE/p.json" "$ST/plans/$id/plan.json"
+  printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"a.txt"}}]}}' > "$T/$CASE/target"
+  ln -sf "$T/$CASE/target" "$d/2.out"
+  loop plan list | jq -e '.[0].live | .kind == "draft" and .activity == {phase:"starting", reads:0, recent:[]}' >/dev/null \
+    || fail "symlink .out was read for draft live.activity: $(loop plan list)"
+  rm -f "$d/2.out"
+  exec {fd}>&-
+  pl_wait "$id" 'done'
+}

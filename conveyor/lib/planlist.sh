@@ -52,9 +52,22 @@ planidle() {
 plantrash() {
   planidle "$1" && plansave "$1" ".deletedAt = $2"
 }
+# <out file> <worktree prefix>: bounded live activity {phase, reads, recent} (at most 5 short strings, <=80 chars each)
+# read strictly read-only from runs/<n>.out for start, chat and draft runs through pylib.planreads (the same project
+# read counter mockup runs use). Ignores symlinks and tool outputs, strips the worktree prefix, and redacts secrets.
+planactivity() {
+  local o=$1 wt=${2:-}
+  if [ ! -f "$o" ] || [ -L "$o" ] || [ ! -s "$o" ]; then
+    echo '{"phase":"starting","reads":0,"recent":[]}'
+    return 0
+  fi
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.planreads --activity "$o" "$wt" 2>/dev/null \
+    || echo '{"phase":"starting","reads":0,"recent":[]}'
+}
 # Read the runner from the same plan and round that planlist returns. A dead runner still needs a stop or retry.
 planlive() {
-  local r pid ps n kind cli model effort seat o mt u alive=false usd=null paid=null preview='{}'
+  local r pid ps n kind cli model effort seat o mt u alive=false usd=null paid=null preview='{}' activity='null'
   r=$(jq -cs 'if .[5].state == "running" then .[5] |
       {run: .round, kind: "review", startedAt: .created, pid, pstart} + ([.seats[]? | select(.role == "judge")][0] // {})
     elif .[0].state == "running" then .[0] |
@@ -74,6 +87,10 @@ planlive() {
       (.sha256 | test("^[0-9a-f]{64}$")) and (.at | type == "string")
        then {preview: {seq, sha256, bytes, at}} else {} end)' \
       "${o%.out}.preview.json" 2>/dev/null) || preview='{}'
+  elif [[ $kind = start || $kind = chat || $kind = draft ]]; then
+    local wt=''
+    [ -z "${CARDS:-}" ] || wt=$CARDS/plans/$1.$n
+    activity=$(planactivity "$o" "$wt")
   fi
   if [ "$kind" = review ]; then
     # Blind reviewers post spend before the judge runs. Only the judge streams to a visible file.
@@ -90,8 +107,10 @@ planlive() {
   local streams=false
   if [[ $cli = claude || $cli = antigravity || ( $cli = codex && -f ${o%.out}.streams ) ]]; then streams=true; fi
   jq -c --argjson streams "$streams" --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" --argjson paid "$paid" \
-    --argjson preview "$preview" '{live: ({run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)}
-      + (if .kind == "mockup" then {streams: $streams, activity: {reads: 0, files: []}} + $preview else {} end))}' <<<"$r"
+    --argjson preview "$preview" --argjson activity "$activity" '{live: ({run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)}
+      + (if .kind == "mockup" then {streams: $streams, activity: {reads: 0, files: []}} + $preview
+         elif $activity != null then {activity: $activity}
+         else {} end))}' <<<"$r"
 }
 # List active plans by default. With --all, include plans in Trash.
 # Return one JSON array, newest first, each record with spent (planspent()), saved (plansaved()),

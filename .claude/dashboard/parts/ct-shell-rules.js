@@ -658,6 +658,127 @@
     const sec = Math.max(0, Math.floor((now - at) / 1000));
     return output ? `${sec} s ago` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
   }
+  const PLAN_PHASE_LABEL = { reading: 'Reading files', thinking: 'Thinking', writing: 'Writing answer' };
+  const planReadCount = (n) => (Number.isInteger(n) && n > 0 ? `${n} ${n === 1 ? 'read' : 'reads'}` : '');
+  // Short inline activity line from live.activity ({phase, reads, recent} for start/chat/draft or {reads, files} for mockup).
+  function planActivitySummary(live) {
+    const a = obj(live) && obj(live.activity) ? live.activity : null;
+    if (!a) return '';
+    const count = planReadCount(a.reads);
+    if (Array.isArray(a.recent)) {
+      const recent = a.recent.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
+      const latest = recent.length ? recent[recent.length - 1] : '';
+      if (latest) return count ? `${latest} · ${count}` : latest;
+      const phase = typeof a.phase === 'string' ? PLAN_PHASE_LABEL[a.phase] || '' : '';
+      if (phase) return count ? `${phase} · ${count}` : phase;
+      return count;
+    }
+    if (Array.isArray(a.files)) {
+      const files = a.files.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
+      const latest = files.length ? `Reading ${files[files.length - 1]}` : '';
+      if (latest) return count ? `${latest} · ${count}` : latest;
+      return count;
+    }
+    return count;
+  }
+  function planEventItem(e) {
+    if (!obj(e)) return null;
+    const time = typeof e.time === 'string' ? e.time : '';
+    if (e.kind === 'start') {
+      const seat = [e.cli, e.model, e.effort].filter((x) => typeof x === 'string' && x).join(' · ');
+      const detail = e.sharedAccount ? (seat ? `${seat} · shared account` : 'shared account') : seat;
+      return { kind: 'start', label: 'Start', detail: detail || 'Run started', time };
+    }
+    if (e.kind === 'saved') {
+      const art = typeof e.artifact === 'string' && e.artifact.trim() ? e.artifact.trim() : 'artifact';
+      return { kind: 'saved', label: 'Saved', detail: art, time };
+    }
+    if (e.kind === 'note' && typeof e.text === 'string' && e.text.trim()) {
+      return { kind: 'note', label: e.level === 'error' ? 'Warning' : 'Note', detail: e.text.trim(), time };
+    }
+    return null;
+  }
+  function planLiveActivityRows(live) {
+    const a = obj(live) && obj(live.activity) ? live.activity : null;
+    if (!a) return [];
+    if (Array.isArray(a.recent)) {
+      return a.recent.slice(-5).filter((s) => typeof s === 'string' && s.trim())
+        .map((s) => ({ kind: 'activity', label: 'Activity', detail: s.trim(), time: '' }));
+    }
+    if (Array.isArray(a.files)) {
+      return a.files.slice(-5).filter((f) => typeof f === 'string' && f.trim())
+        .map((f) => ({ kind: 'activity', label: 'Read', detail: `Reading ${f.trim()}`, time: '' }));
+    }
+    return [];
+  }
+  // Bounded activity rows ({kind, label, detail, time}) for the collapsible Activity drawer, combining
+  // retained events.jsonl items (start, saved, note) with live.activity recent steps or files.
+  function planActivityItems(live, events) {
+    const out = Array.isArray(events) ? events.map(planEventItem).filter(Boolean) : [];
+    out.push(...planLiveActivityRows(live));
+    return out.length > 20 ? out.slice(-20) : out;
+  }
+  const planTitleForNotice = (next, prev) => [next?.name, next?.title, prev?.name, prev?.title]
+    .find((v) => typeof v === 'string' && v.trim())?.trim() || `Plan ${next.id}`;
+  const planHasPlannerRun = (p) => p.state === 'running' || (obj(p.live) && p.live.kind !== 'review');
+  const PLAN_READY_TEXT = { draft: 'draft ready', mockup: 'mockup ready' };
+  function planCompletedKind(prev, next) {
+    const run = Number.isInteger(next.run) && next.run > 0 ? next.run : 0;
+    if (planIsDraftRun(prev.live, prev) || (run > 0 && next.draftRun === run)) return 'draft';
+    if (prev.live?.kind === 'mockup' || (run > 0 && next.mockupRun === run)) return 'mockup';
+    return prev.live?.kind || prev.kind || 'chat';
+  }
+  function planCompletedRun(prev, next, title) {
+    if (!planHasPlannerRun(prev) || planHasPlannerRun(next) || next.state === 'stopped') return null;
+    const kind = planCompletedKind(prev, next);
+    const done = next.state === 'done';
+    const suffix = done ? (PLAN_READY_TEXT[kind] || 'decisions ready') : `run ${next.state || 'ended'}`;
+    return {
+      id: next.id,
+      run: Number.isInteger(next.run) ? next.run : (prev.run || 0),
+      kind,
+      state: next.state || '',
+      title,
+      tone: done ? 'ok' : next.state === 'timed out' ? 'warn' : 'bad',
+      message: `Plan "${title}" ${suffix}`,
+      stage: kind === 'draft' || kind === 'mockup' ? 'document' : 2,
+    };
+  }
+  function planCompletedReview(prev, next, title) {
+    if (!obj(prev.round) || prev.round.state !== 'running') return null;
+    const nextRev = obj(next.round) ? next.round : null;
+    if (!nextRev || nextRev.state === 'running' || nextRev.state === 'stopped') return null;
+    const done = nextRev.state === 'done';
+    return {
+      id: next.id,
+      run: Number.isInteger(nextRev.round) ? nextRev.round : (prev.round.round || 0),
+      kind: 'review',
+      state: nextRev.state || '',
+      title,
+      tone: done ? 'ok' : 'bad',
+      message: `Plan "${title}" ${done ? 'review ready' : `review ${nextRev.state || 'ended'}`}`,
+      stage: 'document',
+    };
+  }
+  // Detect plans whose planner run or review round transitioned from running to idle between list polls.
+  // Skips manual stops and trashed plans. Returns [{id, run, kind, state, title, tone, message, stage}].
+  function planCompletedRuns(prevList, nextList) {
+    if (!Array.isArray(prevList) || !Array.isArray(nextList)) return [];
+    const byId = new Map();
+    for (const p of prevList) if (obj(p) && typeof p.id === 'string' && p.id) byId.set(p.id, p);
+    const out = [];
+    for (const next of nextList) {
+      if (!obj(next) || typeof next.id !== 'string' || !next.id || next.deletedAt) continue;
+      const prev = byId.get(next.id);
+      if (!prev) continue;
+      const title = planTitleForNotice(next, prev);
+      const runDone = planCompletedRun(prev, next, title);
+      if (runDone) out.push(runDone);
+      const revDone = planCompletedReview(prev, next, title);
+      if (revDone) out.push(revDone);
+    }
+    return out;
+  }
   const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
   const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (Copy)';
   // Whether Plan renders its own project picker: only with 2+ Plan repos when the shell's single-project steering bar
@@ -690,5 +811,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
-    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
+    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();

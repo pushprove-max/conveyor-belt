@@ -1548,3 +1548,183 @@ test('Decisions support Cmd/Ctrl+Enter customize, guarded ArrowLeft/ArrowRight s
   key(w, 'Escape');
   assert.equal($(w, '#keys').hidden, true);
 });
+
+// Bug it catches (#3610): running start/chat/draft plans showed no inline activity or collapsible event log, or
+// 2-second live polls closed the open Activity drawer, lost focus, or reset the scrolling list back to the top.
+test('running plan shows inline activity summary and collapsible Activity drawer that stays open and holds scroll across live polls', async () => {
+  const t0 = new Date(Date.now() - 8000).toISOString();
+  const makeRun = (activity, usd = 0.14) => ({
+    ...RUNNING,
+    live: { kind: 'start', run: 2, startedAt: t0, alive: true, lastOutputAt: new Date(Date.now() - 1000).toISOString(), usd, activity },
+  });
+  const w = await onPlan([makeRun({ phase: 'reading', reads: 4, recent: ['Searching planlive', 'Reading .claude/dashboard/parts/plan-file.js'] })]);
+  assert.match($(w, '.run-banner').textContent, /Reading \.claude\/dashboard\/parts\/plan-file\.js · 4 reads/);
+  assert.equal($(w, '.run-banner button').textContent, 'Stop', 'Stop remains the first button in the run banner');
+
+  // Open the collapsible Activity drawer and verify log events + activity items render without remounting on poll.
+  const details = $(w, '.run-banner .plan-activity');
+  assert.ok(details, 'Activity disclosure renders inside run banner');
+  assert.equal(details.open, false, 'Activity disclosure starts collapsed');
+  details.open = true;
+  details.dispatchEvent(new w.Event('toggle'));
+
+  const manySaved = Array.from({ length: 16 }, (_, i) => ({ run: 2, kind: 'saved', time: t0, artifact: `decision/D-${i + 1}` }));
+  w.logReply = {
+    events: [
+      { run: 2, kind: 'start', time: t0, cli: 'claude', model: 'claude-opus-5-5', effort: 'high' },
+      ...manySaved,
+      { run: 2, kind: 'note', time: t0, level: 'error', text: 'Skipped malformed block' },
+    ],
+    cursor: 18,
+    more: false,
+  };
+  w.listNow = [makeRun({ phase: 'writing', reads: 12, recent: ['Reading .claude/dashboard/parts/plan-actions.js', 'Writing decisions.'] }, 0.28)];
+  const studio = $(w, '.plan-studio');
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.plan-studio'), studio, 'live activity update patches in place');
+  assert.equal($(w, '.run-banner .plan-activity'), details, 'Activity disclosure stays mounted');
+  assert.equal(details.open, true, 'Activity disclosure stays open across live polls');
+  assert.match($(w, '.run-banner').textContent, /Writing decisions\. · 12 reads/);
+  const actText = details.textContent;
+  assert.match(actText, /claude · claude-opus-5-5 · high/);
+  assert.match(actText, /decision\/D-16/);
+  assert.match(actText, /Skipped malformed block/);
+  assert.match(actText, /Reading \.claude\/dashboard\/parts\/plan-actions\.js/);
+
+  // Scroll the 20-item Activity list and verify both a 2-second live poll and a structural redraw keep scrollTop.
+  const list = $(w, '.run-banner .plan-activity-list');
+  assert.equal(list.querySelectorAll('.plan-activity-item').length, 20);
+  list.scrollTop = 120;
+  w.logReply = { events: [], cursor: 18, more: false };
+  w.listNow = [makeRun({ phase: 'writing', reads: 13, recent: ['Reading .claude/dashboard/parts/plan-actions.js', 'Writing decisions.', 'Checking options.'] }, 0.31)];
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.run-banner .plan-activity-list'), list, 'Activity list node stays mounted across live polls');
+  assert.equal(list.scrollTop, 120, 'Activity list keeps scroll position across live polls');
+  w.listNow = [{ ...w.listNow[0], planRev: 2 }];
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.run-banner .plan-activity-list').scrollTop, 120, 'Activity list keeps scroll position across structural redraw');
+});
+
+// Bug it catches (#3610): finishing a run while on another Board tab or with the page hidden fired no completion
+// toast or opted-in browser Notification, crashed when Notification was denied or unavailable, or failed to restart
+// list polling after hiding and returning on another Board tab for a plan watched from the Plans list (no readLog).
+test('run completion fires toast with Open action and opt-in browser Notification across tabs and hidden fallback', async () => {
+  const t0 = new Date(Date.now() - 5000).toISOString();
+  const runningDraft = {
+    ...RUNNING,
+    name: 'Activity feed',
+    draftRun: 2,
+    live: { kind: 'chat', run: 2, startedAt: t0, alive: true, lastOutputAt: t0, usd: 0.2, activity: { phase: 'reading', reads: 3, recent: ['Reading plan-actions.js'] } },
+  };
+  const w = await onPlan([runningDraft]);
+  const calls = [];
+  function FakeNotification(title, opts) {
+    calls.push({ title, opts });
+    this.close = () => {};
+  }
+  FakeNotification.permission = 'granted';
+  FakeNotification.requestPermission = () => Promise.resolve('granted');
+  w.Notification = FakeNotification;
+
+  const toggle = $(w, '#plan-notify-toggle');
+  assert.ok(toggle, 'Notify when done toggle renders on active run');
+  assert.equal(toggle.checked, false);
+  toggle.checked = true;
+  toggle.dispatchEvent(new w.Event('change', { bubbles: true }));
+
+  // Switch to another Board tab (Live Floor) while the draft run is active.
+  $(w, '[data-nav="live"]').click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live');
+
+  // Run finishes while viewing Live Floor.
+  const finishedDraft = {
+    ...runningDraft,
+    state: 'done',
+    planRev: 2,
+    live: null,
+    batch: [{ at: 1, title: 'Task 1', body: 'Body', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }],
+    batchFresh: true,
+  };
+  w.listNow = [finishedDraft];
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 2, more: false };
+  advance(w, 2000);
+  await settle(); await settle(); await settle();
+
+  const toast = $(w, '.toast-stack .toast');
+  assert.ok(toast, 'completion toast appears even while on another Board tab');
+  assert.match(toast.textContent, /Plan "Activity feed" draft ready/);
+  const openBtn = toast.querySelector('button');
+  assert.equal(openBtn.textContent, 'Open');
+  assert.equal(calls.length, 1, 'opted-in browser Notification fired once');
+  assert.equal(calls[0].title, 'Plan "Activity feed" draft ready');
+
+  // Clicking Open switches back to Plan and opens the finished draft stage.
+  openBtn.click();
+  await settle(); await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'plan');
+  assert.ok($(w, '#plan-document-view'), 'Open jumps to 3. Draft & Review for a finished draft');
+
+  // Plans list (unopened plan, so readLog does not follow it): switching to Live, hiding and showing the browser tab
+  // must restart the list poll so the completion toast still fires when the plan later ends.
+  const bgRun = { ...runningDraft, id: '112233445566', name: 'Background run', draftRun: null };
+  const wList = v2({ query: '?tab=plan' });
+  wList.listNow = [bgRun];
+  wList.plansReply = () => reply(wList.listNow)();
+  deliver(wList, full());
+  await settle(); await settle();
+  assert.deepEqual(wList.logAsks || [], [], 'Plans list does not start readLog for an unopened running plan');
+  $(wList, '[data-nav="live"]').click();
+  await settle();
+  seen(wList, false);
+  seen(wList, true);
+  await settle(); await settle();
+  wList.listNow = [{ ...bgRun, state: 'done', planRev: 2, live: null }];
+  advance(wList, 2000);
+  await settle(); await settle();
+  assert.match($(wList, '.toast-stack .toast')?.textContent || '', /Plan "Background run" decisions ready/,
+    'list poll restarted after hidden->visible on another Board tab');
+
+  // Plans list (unopened plan, no readLog) with Notify when done checked: browser Notification fires even while hidden,
+  // and polling stops once the run finishes.
+  const hidRun = { ...runningDraft, id: '665544332211', name: 'Hidden list run', draftRun: null };
+  const wHid = v2({ query: '?tab=plan' });
+  const hidCalls = [];
+  function HidNotification(title, opts) { hidCalls.push({ title, opts }); this.close = () => {}; }
+  HidNotification.permission = 'granted';
+  wHid.Notification = HidNotification;
+  wHid.listNow = [hidRun];
+  wHid.plansReply = () => reply(wHid.listNow)();
+  deliver(wHid, full());
+  await settle(); await settle();
+  assert.deepEqual(wHid.logAsks || [], [], 'Plans list does not start readLog before hiding');
+  const tHid = $(wHid, '#plan-notify-toggle');
+  tHid.checked = true;
+  tHid.dispatchEvent(new wHid.Event('change', { bubbles: true }));
+  seen(wHid, false);
+  wHid.listNow = [{ ...hidRun, state: 'done', planRev: 2, live: null }];
+  advance(wHid, 2000);
+  await settle(); await settle();
+  assert.equal(hidCalls.length, 1, 'opted-in Notification fires while page is hidden for an unopened running plan');
+  assert.equal(hidCalls[0].title, 'Plan "Hidden list run" decisions ready');
+  const readsAfterDone = reads(wHid);
+  advance(wHid, 6000);
+  await settle(); await settle();
+  assert.equal(reads(wHid), readsAfterDone, 'hidden polling stops once no plan is active');
+
+  // Denied / unavailable Notification must fall back silently to the in-Board toast when hidden.
+  const w2 = await onPlan([{ ...runningDraft, id: 'fedcba987654', name: 'Hidden run', draftRun: null }]);
+  w2.Notification = undefined;
+  const t2 = $(w2, '#plan-notify-toggle');
+  t2.checked = true;
+  t2.dispatchEvent(new w2.Event('change', { bubbles: true }));
+  w2.listNow = [{ ...runningDraft, id: 'fedcba987654', name: 'Hidden run', draftRun: null, state: 'done', planRev: 2, live: null }];
+  w2.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 2, more: false };
+  seen(w2, false);
+  advance(w2, 2000);
+  await settle(); await settle(); await settle();
+  assert.match($(w2, '.toast-stack .toast').textContent, /Plan "Hidden run" decisions ready/);
+});

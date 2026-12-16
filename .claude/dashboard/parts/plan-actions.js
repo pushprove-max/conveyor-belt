@@ -216,23 +216,138 @@
     box.hidden = !box.childElementCount;
     return box;
   }
+  const MAX_LIVE_EVENTS = 50;
+  function keepEvents(dr, live, mine) {
+    if (!dr || !live || !Array.isArray(mine) || !mine.length) return false;
+    dr.liveEvents ||= {};
+    const cur = dr.liveEvents[live.id];
+    const bucket = cur && cur.run === live.run ? cur : { run: live.run, items: [] };
+    let changed = false;
+    for (const e of mine) {
+      if (!e || typeof e !== 'object') continue;
+      if (e.kind !== 'start' && e.kind !== 'saved' && e.kind !== 'note') continue;
+      bucket.items.push(e);
+      changed = true;
+    }
+    if (bucket.items.length > MAX_LIVE_EVENTS) bucket.items.splice(0, bucket.items.length - MAX_LIVE_EVENTS);
+    dr.liveEvents[live.id] = bucket;
+    return changed;
+  }
+  const ACTIVITY_TONE = { start: 'info', saved: 'ok', note: 'warn', activity: 'quiet' };
+  function activityEl(h, ctx, plan, live, dr) {
+    const bucket = dr.liveEvents?.[plan.id];
+    const events = bucket && bucket.run === live.run ? bucket.items : [];
+    const items = CT().planActivityItems(live, events);
+    const details = h('details', 'plan-activity');
+    details.open = Boolean(dr.activityOpen?.[plan.id]);
+    details.addEventListener('toggle', () => { (dr.activityOpen ||= {})[plan.id] = details.open; });
+    const summary = h('summary', 'plan-activity-toggle', items.length ? `Activity (${items.length})` : 'Activity');
+    const body = h('div', 'plan-activity-body');
+    if (!items.length) {
+      body.append(h('p', 'plan-activity-empty', 'Waiting for planner activity…'));
+    } else {
+      const list = h('ul', 'plan-activity-list');
+      list.dataset.activityKey = `${plan.id}:${live.run}`;
+      for (const item of items) {
+        const li = h('li', 'plan-activity-item');
+        li.append(ctx.chip(item.label, ACTIVITY_TONE[item.kind] || 'quiet'),
+          ctx.text.fill(h('span', 'plan-activity-detail'), item.detail, '', new Set(), 'why'));
+        const at = item.time ? ctx.parse(item.time) : null;
+        if (at !== null) {
+          const t = h('time', 'plan-activity-time', ctx.stamp(at, { seconds: true }));
+          t.dateTime = item.time;
+          li.append(t);
+        }
+        list.append(li);
+      }
+      body.append(list);
+    }
+    details.append(summary, body);
+    return details;
+  }
+  function notifyToggleEl(h, dr, s, api) {
+    const label = h('label', 'plan-notify-toggle');
+    const input = h('input');
+    input.type = 'checkbox';
+    input.id = s.body.round ? 'plan-notify-review-toggle' : 'plan-notify-toggle';
+    input.checked = Boolean(dr.notifyWhenDone);
+    input.addEventListener('change', () => api.toggleNotify(input.checked));
+    label.append(input, ' Notify when done');
+    return label;
+  }
+  function discardDialog(h, dr, runDiscard, button, paint, ctx) {
+    const info = CT().planDraftState(dr);
+    const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+    const heading = h('h2', null, 'Discard draft');
+    heading.id = 'plan-discard-heading';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const close = () => {
+      dr.discardConfirm = false;
+      paint();
+      ctx.focusQuiet(document.getElementById('plan-discard') || document.getElementById('plan-brief'));
+    };
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      close();
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
+    });
+    const parts = [];
+    if (info.hasBrief || info.hasIdea) parts.push('the plan brief');
+    if (info.hasIssue) parts.push(`issue ${dr.record}`);
+    if (info.shotCount) parts.push(`${info.shotCount} screenshot${info.shotCount === 1 ? '' : 's'}`);
+    const what = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] || 'this draft';
+    const actions = h('div', 'plan-name-actions');
+    actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close),
+      button(h, 'Discard draft', 'btn btn-final', 'plan-discard-confirm', false, runDiscard));
+    head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
+    dialog.append(head, h('div', 'plan-bar plan-delete-info',
+      `Clear ${what}. Your Planner selection and loaded GitHub issues stay intact.`), actions);
+    return dialog;
+  }
+  function bannerText(h, ctx, plan, dr, s, match) {
+    const live = plan.live;
+    const text = match ? progress(h, ctx, live, plan) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`);
+    if (match && !dr.open) text.prepend(ctx.text.fill(h('strong'), titleOf(plan), '', new Set(), 'title'), ' · ');
+    const seat = [[plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? `(${plan.effort})` : ''].filter(Boolean).join(' ');
+    if (s.body.run && seat) text.append(' · ', seat);
+    const summary = match && s.body.run ? CT().planActivitySummary(live) : '';
+    if (summary) text.append(' · ', ctx.text.fill(h('span', 'plan-activity-inline'), summary, '', new Set(), 'why'));
+    return text;
+  }
+  function bannerAction(h, plan, dr, r, s, api) {
+    const off = Boolean(dr.busy || r.failed || r.readOnly);
+    const refused = dr.refusedRetry?.[plan.id];
+    const actBtn = dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, refused ? { id: plan.id, run: refused } : null)
+      ? api.button(h, 'Retry last turn', 'btn', 'plan-rerun-' + plan.id, off,
+        () => api.armOn('resume', plan, 'Run the last turn of plan ' + plan.id + ' again'))
+      : api.button(h, 'Stop', 'btn btn-sm', s.id, off, () => api.stop(plan, s));
+    actBtn.setAttribute('aria-description', s.what + ' of ' + plan.id);
+    return actBtn;
+  }
   function banners(h, ctx, plan, dr, r, api) {
     return CT().planStops(plan).map((s) => {
       const row = h('div', 'run-banner plan-bar-run'), spinner = h('span', 'plan-spinner');
       spinner.setAttribute('aria-hidden', 'true');
       const live = plan.live, match = live && live.run === (live.kind === 'review' ? s.body.round : s.body.run);
-      const text = match ? progress(h, ctx, live, plan) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`);
-      if (match && !dr.open) text.prepend(ctx.text.fill(h('strong'), titleOf(plan), '', new Set(), 'title'), ' · ');
-      row.append(spinner, text);
-      const off = Boolean(dr.busy || r.failed || r.readOnly);
-      const refused = dr.refusedRetry?.[plan.id];
-      if (dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, refused ? { id: plan.id, run: refused } : null)) {
-        row.append(api.button(h, 'Retry last turn', 'btn', 'plan-rerun-' + plan.id, off,
-          () => api.armOn('resume', plan, 'Run the last turn of plan ' + plan.id + ' again')));
-      } else row.append(api.button(h, 'Stop', 'btn btn-sm', s.id, off, () => api.stop(plan, s)));
-      row.lastChild.setAttribute('aria-description', s.what + ' of ' + plan.id);
+      const text = bannerText(h, ctx, plan, dr, s, match);
+      const seat = [[plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? `(${plan.effort})` : ''].filter(Boolean).join(' ');
+      if (s.body.run && seat) {
+        const nodes = [...text.childNodes];
+        const idx = nodes.findIndex((n) => n.nodeType === 3 && (n.nodeValue === seat || n.nodeValue === ` · ${seat}`));
+        if (idx >= 0) {
+          if (nodes[idx].nodeValue === seat && idx > 0 && nodes[idx - 1].nodeType === 3 && nodes[idx - 1].nodeValue === ' · ') nodes[idx - 1].remove();
+          nodes[idx].remove();
+        }
+      }
+      row.append(spinner, text, bannerAction(h, plan, dr, r, s, api));
+      if (match && typeof api.toggleNotify === 'function') row.append(notifyToggleEl(h, dr, s, api));
+      if (match && s.body.run) row.append(activityEl(h, ctx, plan, live, dr));
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, spendAmount, spendOf, spendTip, briefPreview };
+  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, spendAmount, spendOf, spendTip, briefPreview, keepEvents, discardDialog };
 })();

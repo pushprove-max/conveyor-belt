@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
+# unit: conveyor/pylib/planreads.py
 """A partial page must neither expose unfinished markup nor swallow the final answer."""
 import hashlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from pylib import planpreview as preview
+from pylib import planreads
 
 PAGE = '<html>\n<style>b{color:red}</style><body><p title=">">é</p>'
 
@@ -71,3 +74,34 @@ class Preview(unittest.TestCase):
                 run.event({"type": "user", "message": {"content": [result]}})
             meta = json.loads(Path(d, "2.preview.json").read_bytes())
             self.assertEqual(meta["activity"], {"reads": 6, "files": list("12345")})
+
+    def test_activity_counts_shell_and_step_reads_consistently_with_reads(self):
+        # Bug it catches: E5 — Codex shell reads (sed/cat/rg) and Antigravity RUNNING->DONE reads were missed when
+        # live activity counted only Read/read_file/view_file instead of reusing planreads.Reads.
+        with tempfile.TemporaryDirectory() as d:
+            wt = Path(d, "wt")
+            wt.mkdir()
+            (wt / "a.txt").write_text("one\n", encoding="utf-8")
+            out = Path(d, "1.out")
+            lines = [
+                {"type": "item.started", "item": {"id": "c1", "type": "command_execution", "command": "sed -n 1,80p a.txt"}},
+                {"type": "item.completed", "item": {"id": "c1", "type": "command_execution", "command": "sed -n 1,80p a.txt", "exit_code": 0}},
+                {"type": "item.completed", "item": {"id": "c2", "type": "command_execution", "command": "/bin/bash -lc \"cd /tmp && cat a.txt\"", "exit_code": 0}},
+                {"type": "item.completed", "item": {"id": "c3", "type": "command_execution", "command": "ls -la", "exit_code": 0}},
+                {"type": "tool_use", "part": {"id": "o1", "tool": "bash", "state": {"status": "completed", "input": {"command": "cat a.txt"}}}},
+                {"event": "step_update", "step_update": {"step_index": 1, "state": "RUNNING", "step_type": "tool", "tool_name": "read_file", "args": {"Path": "a.txt"}}},
+                {"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "tool", "tool_name": "read_file"}},
+            ]
+            out.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+            got = planreads.activity(str(out), str(wt))
+            self.assertEqual(got["phase"], "reading")
+            self.assertEqual(got["reads"], 3)
+            self.assertEqual(len(got["recent"]), 5)
+            self.assertTrue(all(len(s) <= 80 for s in got["recent"]))
+            # Symlink, directory and missing paths safely return default activity.
+            link = Path(d, "link.out")
+            os.symlink(out, link)
+            empty = {"phase": "starting", "reads": 0, "recent": []}
+            self.assertEqual(planreads.activity(str(link), str(wt)), empty)
+            self.assertEqual(planreads.activity(str(wt), str(wt)), empty)
+            self.assertEqual(planreads.activity(str(Path(d, "missing.out")), str(wt)), empty)

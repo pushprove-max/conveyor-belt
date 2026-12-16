@@ -1112,3 +1112,60 @@ test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / stepDecision: clas
   assert.equal(stepDecision(null, 'D-01', 1), null);
   assert.equal(stepDecision(list, 'D-01', 0), null);
 });
+
+// Bug it catches (#3610): start/chat/draft runs lacked a pure activity formatter and event-list builder, and
+// live->idle completion transitions (including draftRun on chat kind, review rounds, and excluding stops/trash) were undetected.
+test('planActivitySummary, planActivityItems and planCompletedRuns format live activity and detect completion transitions', () => {
+  // planActivitySummary: start/chat/draft shape and mockup shape, plus empty/malformed inputs.
+  assert.equal(CT.planActivitySummary(null), '');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'starting', reads: 0, recent: [] } }), '');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'reading', reads: 1, recent: ['Reading a.js'] } }), 'Reading a.js · 1 read');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'reading', reads: 12, recent: ['Searching foo', 'Reading plan-file.js'] } }),
+    'Reading plan-file.js · 12 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'thinking', reads: 3, recent: [] } }), 'Thinking · 3 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 0, recent: [] } }), 'Writing answer');
+  assert.equal(CT.planActivitySummary({ activity: { reads: 2, files: ['a.txt', 'b.txt'] } }), 'Reading b.txt · 2 reads');
+  assert.equal(CT.planActivitySummary({ activity: { reads: 0, files: [] } }), '');
+
+  // planActivityItems: merges start/saved/note events with recent activity, skips text/end, bounds list.
+  const events = [
+    { run: 2, kind: 'start', time: '2026-12-16T10:00:00Z', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', sharedAccount: true },
+    { run: 2, kind: 'text', time: '2026-12-16T10:00:05Z', text: 'huge markdown body ignored' },
+    { run: 2, kind: 'saved', time: '2026-12-16T10:00:10Z', artifact: 'decision/D-01' },
+    { run: 2, kind: 'note', time: '2026-12-16T10:00:12Z', level: 'error', text: 'Skipped invalid block' },
+    { run: 2, kind: 'end', time: '2026-12-16T10:00:15Z', state: 'done' },
+  ];
+  const items = plain(CT.planActivityItems({ activity: { phase: 'reading', reads: 2, recent: ['Reading plan-file.js'] } }, events));
+  assert.deepEqual(items.map((x) => [x.kind, x.label, x.detail]), [
+    ['start', 'Start', 'claude · claude-opus-5-5 · high · shared account'],
+    ['saved', 'Saved', 'decision/D-01'],
+    ['note', 'Warning', 'Skipped invalid block'],
+    ['activity', 'Activity', 'Reading plan-file.js'],
+  ]);
+  const many = Array.from({ length: 30 }, (_, i) => ({ kind: 'saved', artifact: `decision/D-${i}` }));
+  assert.equal(CT.planActivityItems({ activity: { recent: ['Step A'] } }, many).length, 20, 'capped to 20 entries');
+
+  // planCompletedRuns: detects start/chat/draft/mockup/review completions, ignores manual stops, trash, and unchanged plans.
+  const base = { id: '0123456789ab', name: 'Live feed', run: 2, state: 'running', live: { kind: 'start', run: 2 } };
+  const draftPrev = { id: 'fedcba987654', title: 'Draft plan', run: 3, draftRun: 3, state: 'running', live: { kind: 'chat', run: 3 } };
+  const stopPrev = { id: 'aaaaaaaaaaaa', title: 'Stopped', run: 1, state: 'running', live: { kind: 'chat', run: 1 } };
+  const revPrev = { id: 'bbbbbbbbbbbb', title: 'Reviewed', run: 1, state: 'done', round: { round: 2, state: 'running' } };
+  const trashPrev = { id: 'cccccccccccc', title: 'Trashed', run: 1, state: 'running', live: { kind: 'start', run: 1 } };
+  const doneList = [
+    { ...base, state: 'done', live: null },
+    { ...draftPrev, state: 'done', live: null },
+    { ...stopPrev, state: 'stopped', live: null },
+    { ...revPrev, round: { round: 2, state: 'done' } },
+    { ...trashPrev, state: 'done', live: null, deletedAt: '2026-12-16T10:05:00Z' },
+  ];
+  assert.deepEqual(plain(CT.planCompletedRuns([base, draftPrev, stopPrev, revPrev, trashPrev], doneList)), [
+    { id: base.id, run: 2, kind: 'start', state: 'done', title: 'Live feed', tone: 'ok', message: 'Plan "Live feed" decisions ready', stage: 2 },
+    { id: draftPrev.id, run: 3, kind: 'draft', state: 'done', title: 'Draft plan', tone: 'ok', message: 'Plan "Draft plan" draft ready', stage: 'document' },
+    { id: revPrev.id, run: 2, kind: 'review', state: 'done', title: 'Reviewed', tone: 'ok', message: 'Plan "Reviewed" review ready', stage: 'document' },
+  ]);
+  assert.deepEqual(plain(CT.planCompletedRuns([base], [{ ...base, state: 'failed', live: null }])), [
+    { id: base.id, run: 2, kind: 'start', state: 'failed', title: 'Live feed', tone: 'bad', message: 'Plan "Live feed" run failed', stage: 2 },
+  ]);
+  assert.deepEqual(plain(CT.planCompletedRuns(null, doneList)), []);
+  assert.deepEqual(plain(CT.planCompletedRuns([], [])), []);
+});

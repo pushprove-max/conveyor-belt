@@ -28,11 +28,13 @@
         if (!res.ok) throw new Error(String(await res.text()).trim() || `the server answered ${res.status}`);
         const list = await res.json();
         if (!Array.isArray(list) || list.some((p) => !p || typeof p.id !== 'string' || !p.id)) throw new Error('Invalid plan list');
+        const prevList = r.list;
         r.readOnly = res.headers?.get('X-Plan-Access') !== 'write';
         r.list = list;
         r.failed = null;
         const dr = draftOf(repo);
         if (dr.wait && r.list.some((x) => x && x.id === dr.wait)) { dr.wait = null; dr.waitBrief = ''; }  // the started plan is read: no more wait
+        notifyCompleted(repo, prevList, list);
       }).catch((e) => { r.failed = (e && e.message) || String(e); })
       .finally(() => { r.at = Date.now(); });
   }
@@ -59,6 +61,13 @@
     const dest = document.documentElement.dataset.ctDest;
     return Boolean(view && view.el.isConnected && !document.hidden && !(dest && dest !== 'plan'));
   };
+  // Keep polling away from Plan while a plan, review or filing runs, on another visible tab or while hidden with Notify when done checked.
+  const watchAway = () => {
+    const dest = document.documentElement.dataset.ctDest;
+    return Boolean(view && (view.el.isConnected || (dest && dest !== 'plan'))
+      && (!document.hidden || draftOf(view.repo).notifyWhenDone)
+      && (draftOf(view.repo).filingPending || CT().planBusy(readOf(view.repo).list)));
+  };
   let paste;
   function bindPaste(handler) {
     if (paste) document.removeEventListener('paste', paste);
@@ -73,27 +82,63 @@
   }
   // The timer set again: the list of the project in view read FAST_MS after the last read ended while something of it
   // runs, else SLOW_MS after. A
-  // read in flight is not started again: its end sets the timer (load()). Out of view, the timer stops.
+  // read in flight is not started again: its end sets the timer (load()). Out of view, the timer stops unless a run is live on another visible tab.
   function tick() {
     halt();
-    if (!inView() || typeof window.fetch !== 'function') return;
+    if ((!inView() && !watchAway()) || typeof window.fetch !== 'function') return;
     const g = gen, { repo } = view, r = readOf(repo);
     const every = draftOf(repo).filingPending || CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
     ticking = true;
     timer = window.setTimeout(() => {
       if (g !== gen) return;
       timer = null;
-      if (!inView() || view.repo !== repo || Date.now() - r.at < every) return tick();
+      if ((!inView() && !watchAway()) || view.repo !== repo || Date.now() - r.at < every) return tick();
       if (!r.busy) { r.at = 0; load(repo); }
     }, Math.max(0, every - (Date.now() - r.at)));
   }
-  // Plan left, or the document hidden: the timer stops. Plan in view again: one read now, whose end sets the timer.
+  // Plan left, or the document hidden: stop unless watchAway() keeps polling. Back in view or watching away again: read now so the timer restarts.
   function seenAgain() {
     bindPaste(paste);
-    if (!inView()) return halt();
+    if (!inView() && !watchAway()) return halt();
     if (ticking) return;
     const r = readOf(view.repo);
     if (!r.busy) { r.at = 0; load(view.repo); }
+  }
+  function openCompleted(repo, item) {
+    if (!view) return;
+    if (view.repo !== repo && typeof view.choose === 'function') view.choose(repo);
+    if (document.documentElement.dataset.ctDest && document.documentElement.dataset.ctDest !== 'plan') view.ctx.setTab('plan', true);
+    if (view.repo === repo) screen('work', item.id, item.stage);
+  }
+  function toggleNotify(on) {
+    const dr = draftOf(view.repo);
+    dr.notifyWhenDone = Boolean(on);
+    if (dr.notifyWhenDone && typeof window.Notification === 'function'
+      && window.Notification.permission === 'default'
+      && typeof window.Notification.requestPermission === 'function') {
+      try { Promise.resolve(window.Notification.requestPermission()).catch(() => {}); } catch { /* silent fallback */ }
+    }
+    paint();
+  }
+  function notifyCompleted(repo, prevList, nextList) {
+    const done = CT().planCompletedRuns(prevList, nextList);
+    if (!done.length || !view) return;
+    const dr = draftOf(repo), seen = (dr.notified ||= new Set()), { ctx } = view, h = ctx.h;
+    for (const item of done) {
+      const key = `${item.id}:${item.kind}:${item.run}:${item.state}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (window.CT_OVERLAYS && typeof window.CT_OVERLAYS.toast === 'function') {
+        const label = ctx.text.fill(h('span'), item.message, '', new Set(), 'title');
+        window.CT_OVERLAYS.toast(label, item.tone, () => openCompleted(repo, item), 8000, 'Open');
+      }
+      if (dr.notifyWhenDone && typeof window.Notification === 'function' && window.Notification.permission === 'granted') {
+        try {
+          const n = new window.Notification(item.message, { body: `${repo} · ${item.title}`, tag: `plan-${item.id}-${item.kind}-${item.run}` });
+          n.onclick = () => { openCompleted(repo, item); n.close?.(); };
+        } catch { /* fall back silently to the in-Board toast */ }
+      }
+    }
   }
   document.addEventListener('visibilitychange', seenAgain);
   if (typeof window.MutationObserver === 'function') new window.MutationObserver(seenAgain).observe(document.documentElement, { attributes: true, attributeFilter: ['data-ct-dest'] });
@@ -345,10 +390,11 @@
   // Why a planner turn cannot be sent to plan p now (draft dr), else null.
   const turnCannot = (p, dr) => (!p ? 'Start or resume a plan first: a question goes to its planner.'
     : dr.live ? 'The planner is still writing its answer: wait for it, or stop it.' : null);
-  // Follow the run for account warnings and refresh the list as soon as the run ends.
+  // Follow the run for account warnings, live activity events and refresh the list as soon as the run ends.
   function follow(repo, id, n) {
     const dr = draftOf(repo);
     if (!dr.cursor) dr.cursor = {};
+    if (dr.liveEvents?.[id]?.run !== n) (dr.liveEvents ||= {})[id] = { run: n, items: [] };
     dr.live = { id, run: n, cursor: dr.cursor[id] || 0 };
     readLog(repo, dr.live);
   }
@@ -386,13 +432,14 @@
         const cleared = dr.note?.forLog === live;
         if (cleared) dr.note = null;
         const was = started(dr, live, mine);
+        const evChanged = window.PLAN_ACTIONS.keepEvents(dr, live, mine);
         const end = mine.find((e) => e.kind === 'end');
         if (end) {
           (dr.ran = dr.ran || {})[live.id] = live.run;
           return stop(end.state === 'done' ? null : `The run ended ${typeof end.state === 'string' ? end.state : 'with no answer'}${typeof end.reason === 'string' && end.reason ? `: ${end.reason}` : ''}.`);
         }
         window.setTimeout(() => readLog(repo, live), j.more ? 0 : LOG_MS);
-        if (cleared || was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo);
+        if (cleared || evChanged || was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo);
       })
       .catch((e) => {
         if (!reading()) return;
@@ -709,39 +756,6 @@
       if (!gate?.ok) drop(`File is no longer armed: ${gate?.why || 'No plan open.'}`);
     }
   }
-  function discardDialog(h, dr, runDiscard) {
-    const info = CT().planDraftState(dr);
-    const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
-    const heading = h('h2', null, 'Discard draft');
-    heading.id = 'plan-discard-heading';
-    dialog.setAttribute('aria-labelledby', heading.id);
-    const close = () => {
-      dr.discardConfirm = false;
-      paint();
-      view.ctx.focusQuiet(document.getElementById('plan-discard') || document.getElementById('plan-brief'));
-    };
-    dialog.addEventListener('cancel', (event) => {
-      event.preventDefault();
-      close();
-    });
-    dialog.addEventListener('click', (event) => {
-      if (event.target !== dialog) return;
-      const { left, right, top, bottom } = dialog.getBoundingClientRect();
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
-    });
-    const parts = [];
-    if (info.hasBrief || info.hasIdea) parts.push('the plan brief');
-    if (info.hasIssue) parts.push(`issue ${dr.record}`);
-    if (info.shotCount) parts.push(`${info.shotCount} screenshot${info.shotCount === 1 ? '' : 's'}`);
-    const what = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] || 'this draft';
-    const actions = h('div', 'plan-name-actions');
-    actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close),
-      button(h, 'Discard draft', 'btn btn-final', 'plan-discard-confirm', false, runDiscard));
-    head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
-    dialog.append(head, h('div', 'plan-bar plan-delete-info',
-      `Clear ${what}. Your Planner selection and loaded GitHub issues stay intact.`), actions);
-    return dialog;
-  }
   function listFormEl(h, ctx, repo, dr, r, seat) {
     const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
     header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or rename, duplicate, archive, and manage saved plans.'));
@@ -763,7 +777,7 @@
     const running = plansIn(r).some(inFlight);
     form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues, bindPaste,
       blocked: !r.list || r.failed || r.readOnly, running, button, paint, edited, start, refresh: () => redraw(repo) }));
-    if (dr.discardConfirm) form.append(discardDialog(h, dr, runDiscard));
+    if (dr.discardConfirm) form.append(window.PLAN_ACTIONS.discardDialog(h, dr, runDiscard, button, paint, ctx));
     if (running) window.PLAN_LIST.lockRun(form);
     return form;
   }
@@ -792,7 +806,7 @@
     const planner = plannerEl(h, ctx, dr, seat, current?.id);
     studio.append(window.PLAN_STATE.subbar(h, ctx, dr, selected, planner, button, screen), canvas);
     const stop = stopFor(dr, r);
-    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop }));
+    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, toggleNotify }));
     if (dr.screen !== 'work') {
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
@@ -888,12 +902,12 @@
     view.drawnLocalPicker = view.localPicker;
     const selected = selectedOf(dr, r, plan), now = Date.now();
     if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
-      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r) });
+      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r), toggleNotify });
       scrollBar(dr);
       return;
     }
     const savedFocus = patch.captureFocus(el);
-    const restoreIssues = window.PLAN_FILE.hold(el);
+    const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el);
     bindPaste(null);
     const studio = studioEl(ctx, repo, dr, r, plan);
     const previous = el.querySelector('[data-choice]'), comparison = studio.querySelector('[data-choice]');
@@ -905,14 +919,14 @@
       if (dialog.showModal) dialog.showModal();
       else dialog.open = true;
     }
-    restoreIssues();
+    restoreIssues(); restoreActivity();
     if (same) comparison.scrollLeft = left;
     patch.restoreFocus(ctx, el, savedFocus);
     scrollBar(dr);
     const afterParts = partsOf(repo, dr, r, plan, selected, now);
     view.renderParts = afterParts;
     view.renderSig = JSON.stringify(afterParts);
-    view.liveSig = patch.liveSigOf(selected);
+    view.liveSig = patch.liveSigOf(selected, dr);
   }
   function sameView(el, repo, global, machine, d) {
     return Boolean(view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d);

@@ -3,21 +3,67 @@
 // It loads before plan-page.js (panels/index.js DASH_PARTS), which reads window.PLAN_PATCH at each draw.
 (() => {
   'use strict';
-  function liveSigOf(plan) {
+  function liveEventsSig(plan, dr, run) {
+    const ev = plan?.id && dr?.liveEvents?.[plan.id];
+    const items = ev && ev.run === run && Array.isArray(ev.items) ? ev.items : null;
+    return [items ? items.length : 0, items?.length ? items[items.length - 1] : null];
+  }
+  function liveSigOf(plan, dr) {
     const l = plan?.live;
     if (!l || typeof l !== 'object') return '';
-    return JSON.stringify([l.kind || '', l.run ?? null, l.startedAt || '', l.alive ?? null, l.lastOutputAt || '', Number.isFinite(l.usd) ? l.usd : null]);
+    return JSON.stringify([l.kind || '', l.run ?? null, l.startedAt || '', l.alive ?? null, l.lastOutputAt || '',
+      Number.isFinite(l.usd) ? l.usd : null, l.activity || null, ...liveEventsSig(plan, dr, l.run),
+      Boolean(dr?.notifyWhenDone)]);
   }
   const sameButton = (a, b) => Boolean(a && b) && a.id === b.id && a.textContent === b.textContent
     && a.disabled === b.disabled && a.getAttribute('aria-description') === b.getAttribute('aria-description');
+  function patchNotifyToggle(row, nextRow) {
+    const cn = row.querySelector('.plan-notify-toggle'), nn = nextRow.querySelector('.plan-notify-toggle');
+    if (cn && nn) {
+      const cIn = cn.querySelector('input'), nIn = nn.querySelector('input');
+      if (cIn && nIn) { cIn.checked = nIn.checked; cIn.disabled = nIn.disabled; }
+    } else if (!cn && nn) row.append(nn);
+    else if (cn && !nn) cn.remove();
+  }
+  function holdActivity(root) {
+    const list = root.querySelector('.plan-activity-list');
+    if (!list || !list.dataset.activityKey) return () => {};
+    const key = list.dataset.activityKey, top = list.scrollTop;
+    const atBottom = list.scrollHeight > list.clientHeight && top + list.clientHeight >= list.scrollHeight - 4;
+    return () => {
+      const next = root.querySelector('.plan-activity-list');
+      if (!next || next.dataset.activityKey !== key) return;
+      next.scrollTop = atBottom ? next.scrollHeight : top;
+    };
+  }
+  function patchActivity(row, nextRow) {
+    const ca = row.querySelector('.plan-activity'), na = nextRow.querySelector('.plan-activity');
+    if (ca && na) {
+      const cs = ca.querySelector(':scope > summary'), ns = na.querySelector(':scope > summary');
+      if (cs && ns && cs.textContent !== ns.textContent) cs.replaceChildren(...ns.childNodes);
+      const cl = ca.querySelector('.plan-activity-body'), nl = na.querySelector('.plan-activity-body');
+      if (cl && nl) {
+        const curList = cl.querySelector('.plan-activity-list'), nextList = nl.querySelector('.plan-activity-list');
+        if (curList && nextList && curList.dataset.activityKey === nextList.dataset.activityKey) {
+          const top = curList.scrollTop;
+          const atBottom = curList.scrollHeight > curList.clientHeight && top + curList.clientHeight >= curList.scrollHeight - 4;
+          curList.replaceChildren(...nextList.childNodes);
+          curList.scrollTop = atBottom ? curList.scrollHeight : top;
+        } else cl.replaceWith(nl);
+      }
+    } else if (!ca && na) row.append(na);
+    else if (ca && !na) ca.remove();
+  }
   function patchBanners(el, ctx, selected, dr, r, bannerApi) {
     const canvas = el.querySelector('.plan-canvas');
     if (!canvas) return;
     const cur = Array.from(canvas.querySelectorAll(':scope > .run-banner'));
     const next = window.PLAN_ACTIONS.banners(ctx.h, ctx, selected, dr, r, bannerApi);
     if (cur.length !== next.length) {
+      const restore = holdActivity(canvas);
       cur.forEach((n) => n.remove());
       canvas.prepend(...next);
+      restore();
       return;
     }
     cur.forEach((row, i) => {
@@ -29,6 +75,8 @@
         cb.replaceWith(nb);
         if (focused) ctx.focusQuiet(nb);
       }
+      patchNotifyToggle(row, next[i]);
+      patchActivity(row, next[i]);
     });
   }
   function patchLive(view, dr, r, plan, selected, bannerApi) {
@@ -38,7 +86,7 @@
       const nextSpend = window.PLAN_ACTIONS.spendOf(ctx, plan);
       if (spend.textContent !== nextSpend) spend.textContent = nextSpend;
     }
-    const nextLive = liveSigOf(selected);
+    const nextLive = liveSigOf(selected, dr);
     if (nextLive !== view.liveSig) {
       patchBanners(el, ctx, selected, dr, r, bannerApi);
       const revTime = el.querySelector('#plan-review-elapsed');
@@ -133,5 +181,5 @@
       b.setSelectionRange(saved.caret[1], saved.caret[2], saved.caret[3]);
     }
   }
-  window.PLAN_PATCH = { liveSigOf, patchLive, patchDecisionsInPlace, captureFocus, restoreFocus };
+  window.PLAN_PATCH = { liveSigOf, patchLive, patchDecisionsInPlace, holdActivity, captureFocus, restoreFocus };
 })();

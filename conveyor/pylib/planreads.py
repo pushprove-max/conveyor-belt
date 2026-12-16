@@ -1,17 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Project reads shared by the live mockup and the final source check."""
+"""Project reads and live activity shared by mockup checks and plan list."""
 import itertools
 import json
+import os
 import pathlib
 import re
 import shlex
+import stat
 import sys
+
+_WS = re.compile(r"[\r\n\t]+")
+_SPACES = re.compile(r"  +")
+_REDACT = (
+    (re.compile(r"(?i)\bbearer[ \t]+\S+"), "Bearer [redacted]"),
+    (re.compile(r"(?i)\b[A-Za-z0-9_]*(?:token|api[_-]?key|secret|password|passwd|authorization)[ \t]*[:=][ \t]*\S+"), "[redacted]"),
+    (re.compile(r"(?i)--(?:token|api-key|secret|password)[ \t]+\S+"), "--[redacted]"),
+    (re.compile(r"\b(?:gh[psou]_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{16})\b"), "[redacted]"),
+)
+_LEAD_SKIP = re.compile(r"^(?:\{|\[|<|---)")
+_LEAD_TRIM = re.compile(r"^[#*>\s-]+")
 
 
 class Reads:
     def __init__(self, checkout):
         self.root = pathlib.Path(checkout).resolve()
         self.pending = {}
+        self.step_args = {}
 
     def inside(self, name, search=False):
         if not isinstance(name, str) or not name or "\0" in name:
@@ -72,6 +86,18 @@ class Reads:
             paths.extend(files)
         return paths or None
 
+    def _step_tool(self, step):
+        if not isinstance(step, dict) or step.get("step_type") != "tool":
+            return None
+        idx = step.get("step_index")
+        args = step.get("args")
+        if step.get("state") != "DONE":
+            if step.get("state") in ("RUNNING", "ACTIVE") and idx is not None and isinstance(args, dict) and args:
+                self.step_args[idx] = args
+            return None
+        saved = self.step_args.pop(idx, None) if idx is not None else None
+        return {"name": step["tool_name"], "args": args if isinstance(args, dict) and args else saved}
+
     def tool(self, event):
         kind = event.get("type")
         if kind == "item.completed":
@@ -80,10 +106,9 @@ class Reads:
                 return self.shell(item.get("command") or "")
             return None
         if event.get("event") == "step_update":
-            step = event["step_update"]
-            if step.get("step_type") != "tool" or step.get("state") != "DONE":
+            event = self._step_tool(event["step_update"])
+            if event is None:
                 return None
-            event = {"name": step["tool_name"], "args": step.get("args")}
         elif kind != "tool_use":
             return None
         part = event.get("part") or event
@@ -136,16 +161,218 @@ class Reads:
         return False
 
 
-if __name__ == "__main__":
-    check = Reads(sys.argv[1])
-    text = sys.stdin.read()
-    flags = re.IGNORECASE | re.DOTALL
-    if not re.search(r"(?:<!doctype html|<html).*</html>", text, flags):
-        print("[]")  # planfinish reports the missing document
-    elif not check.reads(sys.argv[2]):
-        print("the mockup turn read no file of the project")
+def _clean(text, prefixes):
+    s = _SPACES.sub(" ", _WS.sub(" ", str(text))).strip()
+    for wt in prefixes:
+        if s == wt:
+            s = "."
+        else:
+            s = s.replace(wt + "/", "")
+    s = s.removeprefix("./")
+    for pat, repl in _REDACT:
+        s = pat.sub(repl, s)
+    return s[:79] + "…" if len(s) > 80 else s
+
+
+def _pick(inp, keys):
+    if not isinstance(inp, dict):
+        return ""
+    for k in keys:
+        v = inp.get(k)
+        if isinstance(v, str) and v:
+            return v
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return str(v)
+    return ""
+
+
+def _toollabel(name, inp, prefixes):
+    n = str(name).lower()
+    if n in ("read", "read_file", "view_file"):
+        t = _clean(_pick(inp, ("file_path", "filePath", "AbsolutePath", "Path", "path")), prefixes)
+        label = "Reading " + t if t else "Reading files"
+    elif n in ("grep", "grep_search", "glob", "find_by_name"):
+        t = _clean(_pick(inp, ("pattern", "Pattern", "Query", "path", "SearchPath")), prefixes)
+        label = "Searching " + t if t else "Searching files"
+    elif n in ("bash", "shell", "run_command"):
+        t = _clean(_pick(inp, ("command", "CommandLine")), prefixes)
+        label = "Running " + t if t else "Running command"
+    elif n in ("list_dir", "ls"):
+        t = _clean(_pick(inp, ("DirectoryPath", "path", "Path")), prefixes)
+        label = "Listing " + t if t else "Listing files"
     else:
-        match = re.match(r"\s*<!--\s*From:\s*((?:(?!-->).)*)-->\s*(?=<!doctype html|<html)", text, flags)
-        names = [s.strip() for s in match[1].split(",")] if match else []
-        paths = list(dict.fromkeys(s for s in names if s != "nearest page" and not s.startswith("/") and check.inside(s)))
-        print(json.dumps(paths) if paths else "the mockup names no file it started from")
+        t = _clean(_pick(inp, ("file_path", "filePath", "AbsolutePath", "Path", "path", "pattern", "url")), prefixes)
+        base = _clean(name, prefixes)
+        label = f"{base}: {t}" if t else base
+    return label[:79] + "…" if len(label) > 80 else label
+
+
+def _statusline(txt, prefixes):
+    if not isinstance(txt, str) or not txt:
+        return ""
+    for raw in txt.split("```", 1)[0].splitlines():
+        line = raw.strip()
+        if line and not _LEAD_SKIP.match(line):
+            return _clean(_LEAD_TRIM.sub("", line), prefixes)
+    return ""
+
+
+def _wt_prefixes(checkout):
+    prefixes = []
+    if not checkout:
+        return prefixes
+    raw = checkout.rstrip("/")
+    if raw:
+        prefixes.append(raw)
+    try:
+        resolved = str(pathlib.Path(checkout).resolve()).rstrip("/")
+        if resolved and resolved not in prefixes:
+            prefixes.append(resolved)
+    except (OSError, RuntimeError):
+        pass
+    prefixes.sort(key=len, reverse=True)
+    return prefixes
+
+
+class _Activity:
+    def __init__(self, checkout):
+        self.prefixes = _wt_prefixes(checkout)
+        self.reader = Reads(checkout) if checkout and os.path.isdir(checkout) else None
+        self.phase = "starting"
+        self.reads = 0
+        self.recent = []
+        self.seen = set()
+
+    def push(self, item):
+        if not item or (self.recent and self.recent[-1] == item):
+            return
+        self.recent.append(item)
+        if len(self.recent) > 5:
+            del self.recent[:-5]
+
+    def addtool(self, tid, name, inp):
+        self.phase = "reading"
+        if isinstance(tid, str) and tid:
+            if tid in self.seen:
+                return
+            self.seen.add(tid)
+        self.push(_toollabel(name, inp, self.prefixes))
+
+    def _assistant(self, msg):
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            return
+        for b in content:
+            if not isinstance(b, dict):
+                continue
+            bt = b.get("type")
+            if bt == "tool_use":
+                self.addtool(b.get("id"), b.get("name") or "tool", b.get("input"))
+            elif bt == "thinking":
+                self.phase = "thinking"
+            elif bt == "text":
+                self.phase = "writing"
+                self.push(_statusline(b.get("text"), self.prefixes))
+
+    def _codex(self, item):
+        if not isinstance(item, dict):
+            return
+        it = item.get("type")
+        if it == "command_execution":
+            self.addtool(item.get("id"), "bash", {"command": item.get("command") or ""})
+        elif it == "reasoning":
+            self.phase = "thinking"
+        elif it == "agent_message":
+            self.phase = "writing"
+            self.push(_statusline(item.get("text"), self.prefixes))
+
+    def _step(self, step):
+        if not isinstance(step, dict):
+            return
+        st = step.get("step_type")
+        if st == "tool":
+            idx = step.get("step_index")
+            sid = f"agy:{idx}" if idx is not None else ""
+            self.addtool(sid, step.get("tool_name") or "tool", step.get("args"))
+        elif st == "agent_response":
+            self.phase = "writing"
+            if step.get("state") == "DONE":
+                self.push(_statusline(step.get("text_delta"), self.prefixes))
+
+    def _opencode(self, kind, part):
+        if not isinstance(part, dict):
+            return
+        if kind == "tool_use":
+            st = part.get("state") if isinstance(part.get("state"), dict) else {}
+            inp = st["input"] if "input" in st else part.get("input")
+            self.addtool(part.get("id"), part.get("tool") or "tool", inp)
+        else:
+            self.phase = "writing"
+            self.push(_statusline(part.get("text"), self.prefixes))
+
+    def feed(self, event):
+        if self.reader is not None:
+            for _ in self.reader.completed(event):
+                self.reads += 1
+        kind = event.get("type")
+        if kind == "assistant":
+            self._assistant(event.get("message"))
+        elif kind in ("item.started", "item.completed"):
+            self._codex(event.get("item"))
+        elif kind in ("tool_use", "text"):
+            self._opencode(kind, event.get("part"))
+        elif kind == "reasoning":
+            self.phase = "thinking"
+        elif event.get("event") == "step_update":
+            self._step(event.get("step_update"))
+
+
+def activity(output, checkout=""):
+    """Bounded live activity {phase, reads, recent} from runs/<n>.out using Reads as the single read counter."""
+    default = {"phase": "starting", "reads": 0, "recent": []}
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(output, flags)
+    except OSError:
+        return default
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return default
+    except OSError:
+        os.close(fd)
+        return default
+
+    state = _Activity(checkout)
+    try:
+        with os.fdopen(fd, "rb") as stream:
+            for raw_line in stream:
+                if not raw_line.strip():
+                    continue
+                try:
+                    event = json.loads(raw_line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    state.feed(event)
+    except OSError:
+        return default
+    return {"phase": state.phase, "reads": state.reads, "recent": state.recent}
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--activity":
+        print(json.dumps(activity(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else ""), ensure_ascii=False, separators=(",", ":")))
+    else:
+        check = Reads(sys.argv[1])
+        text = sys.stdin.read()
+        flags = re.IGNORECASE | re.DOTALL
+        if not re.search(r"(?:<!doctype html|<html).*</html>", text, flags):
+            print("[]")  # planfinish reports the missing document
+        elif not check.reads(sys.argv[2]):
+            print("the mockup turn read no file of the project")
+        else:
+            match = re.match(r"\s*<!--\s*From:\s*((?:(?!-->).)*)-->\s*(?=<!doctype html|<html)", text, flags)
+            names = [s.strip() for s in match[1].split(",")] if match else []
+            paths = list(dict.fromkeys(s for s in names if s != "nearest page" and not s.startswith("/") and check.inside(s)))
+            print(json.dumps(paths) if paths else "the mockup names no file it started from")

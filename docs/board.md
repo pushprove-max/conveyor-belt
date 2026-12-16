@@ -936,8 +936,12 @@ At the cap, **New plan** opens the project's draft.
 Status notices above the workspace match their tone: green for success, amber for warnings and red for errors. Click **Close** to dismiss a notice when no action is running. When an error notice appears off-screen, the Board scrolls it into view.
 
 The running bar tells you what the run makes, when it started and how long it has run. The time
-updates each second. For a live process, the bar shows when it last wrote output and
-the cost so far if known. You can switch views while you wait.
+updates each second. For a live process, the bar shows when it last wrote output,
+the cost so far if known, and the latest planner activity with the read count.
+Open **Activity** in the running bar to inspect recent start events, file reads or tool calls, saved artifacts and warnings while the planner works.
+Check **Notify when done** to opt into browser notifications when the browser grants permission. If browser notifications are unavailable or denied, the Board falls back to its own toast.
+You can switch views while you wait. When a run finishes, the Board shows a completion toast with **Open** to jump straight to the plan, even from another tab or sub-view.
+During a `start`, `chat` or `draft` run, `plan list` reports the current phase, read count and up to five recent activity lines in `live.activity`.
 During a mockup run, `plan list` gives the number of successful project reads in `live.activity.reads`.
 `live.activity.files` lists the last five file paths from the root of the checkout.
 `live.streams` tells you whether the planner can show a live preview.
@@ -961,7 +965,8 @@ so it cannot stop a replacement. If the Board loses the reply, check the plan be
 
 A small ring beside the status text marks a running plan. The ring stays still.
 While you can see the Plan page, it reads the plan list again by itself. It reads the list every 2 seconds while a
-plan, a review or a filing runs, and every 30 seconds when nothing runs. It also reads the list when a run ends, so
+plan, a review or a filing runs, and every 30 seconds when nothing runs. While a run is active, it also keeps checking
+if you switch to another Board tab, or while the tab is hidden with **Notify when done** checked, so completion alerts can appear. It reads the list when a run ends, so
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
 
 In **2. Decisions**, click a question to open it. A check mark means you picked an option.
