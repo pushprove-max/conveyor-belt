@@ -46,6 +46,23 @@ t_mutreplyerror() {
     || fail "the fix round's attempts entry took the failed resume's error, not the fix's reply: $(cat "$ST/attempts/7.jsonl" "$T/$CASE/run.out" 2>&1)"
 }
 
+# Self-heals entry he2523e569e96. Bug it catches (cardfix(), lib/card.sh): when a fix edits files and ends with an empty
+# reply (no .mutreply written) and its mutation resume fails with a provider error in <worktree>.out, cardfix() fell
+# back to lastreply(<worktree>.out) and recorded the provider error as the fix's approach instead of leaving it empty.
+t_mutreplyempty() {
+  judging "[$(issue 7 2026-01-01)]" off
+  printf '%s\n' '[P1] a.txt:1 the line is wrong. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  printf '%s\n' 'echo two >> a.txt' 'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
+    "! grep -q '^# The mutation check of your changed test files failed' \"\$STUB/brief\" || { jq -cn '{type: \"result\", is_error: true, result: \"Weekly limit reached.\"}'; exit 1; }" \
+    "jq -cn '{type: \"result\", is_error: false, result: \"\", usage: {input_tokens: 10, output_tokens: 5}}'; exit 0" > "$STUB/build" # stub: a fix with an empty reply whose mutation resume fails with a provider error
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  jpasses 1 'mutin() { return 0; }; mutgate() { MUTWHY="a mutant of a.txt lived"; MUTLINE="[]"; return 1; }'
+  grep -q '^# The mutation check of your changed test files failed' "$STUB/brief" 2>/dev/null \
+    || fail "no mutation resume ran after the fix: $(cat "$T/$CASE/run.out")"
+  jq -se 'map(select(.kind == "fix")) | length == 1 and .[0].approach == ""' "$ST/attempts/7.jsonl" >/dev/null 2>&1 \
+    || fail "the fix round's attempts entry recorded the failed resume's error instead of empty approach: $(cat "$ST/attempts/7.jsonl" "$T/$CASE/run.out" 2>&1)"
+}
+
 # Bug it catches: a test fix's (or build's) mutation resume wrote <worktree>.mutreply, which only cardfix() removed,
 # so it stayed beside the card after the card ended. mutsession() as a Test-step fix runs it (cardland(),
 # lib/cardland.sh), the check failing once, then the card's end (tidy(), which clean() and a landing run).

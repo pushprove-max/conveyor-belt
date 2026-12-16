@@ -26,7 +26,15 @@ lines=$(awk 'END { print NR }' "$out")
 # Lines 1 to h whole while they fit OB_HEAD (at least line 1), lines b to the end while they fit OB_TAIL; each line
 # needs at least one character, so the last OB_TAIL lines held in the ring are enough for the tail.
 LC_ALL=C awk -v W="$OB_LINE" -v HB="$OB_HEAD" -v TB="$OB_TAIL" '
-  { s = substr($0, 1, W); c = s; gsub(/[\200-\277]/, "", c); len[NR] = length(c) + 1; if (NR <= HB) head[NR] = s; ring[NR % TB] = s }
+  function cut(s, w,    c, l, p, k) {
+    l = length(s); p = 0; k = 0
+    while (k < w && p < l) {
+      c = substr(s, p + 1, w - k); p += length(c); gsub(/[\200-\277]/, "", c); k += length(c)
+    }
+    while (p < l && substr(s, p + 1, 1) ~ /[\200-\277]/) p++
+    clen = k; return substr(s, 1, p)
+  }
+  { s = cut($0, W); len[NR] = clen + 1; if (NR <= HB) head[NR] = s; ring[NR % TB] = s }
   END {
     h = 0; used = 0
     while (h < NR && (h == 0 || used + len[h + 1] <= HB)) { h++; used += len[h] }

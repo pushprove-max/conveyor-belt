@@ -421,11 +421,12 @@ t_ghwrite() {
   # backslash: one at its end continues the line, and bash joins the next line's words (an expansion, a field) to it,
   # which the scan, a line at a time, does not see. A comment line calls nothing.
   local rest='api[[:space:]]+("repos/[^[:space:]"]*"|repos/[^[:space:]"$`\\]*)([[:space:]]+2>(&1|/dev/null))?[[:space:]]*(\)|$)'
+  local rl='api[[:space:]]+(-i[[:space:]]+)?rate_limit([[:space:]]+2>(&1|/dev/null))?([[:space:]]+<[[:space:]]*/dev/null)?[[:space:]]*(\)|$)'
   local cl='^[^:]*:[0-9]+:[[:space:]]*#' # a comment line, as grep -nH prints it: <file>:<line>: then #
   flagged() {
     grep -nHE "$w" "$1"
     if grep -qE "${g}api" "$1"; then
-      grep -nHE "${g}api" "$1" | grep -vE "$cl|${g}api[[:space:]]+(-i[[:space:]]+)?graphql|$g$rest" || :
+      grep -nHE "${g}api" "$1" | grep -vE "$cl|${g}api[[:space:]]+(-i[[:space:]]+)?graphql|$g$rest|$g$rl" || :
       grep -nHE "${g}api.*(-X|--method)|mutation|${g}api.*${g}api" "$1" | grep -vE "$cl" || :
     fi
   }
@@ -447,11 +448,13 @@ t_ghwrite() {
   for x in 'gh --repo owner/repo issue comment 7 --body x' 'gh -R o/r pr edit 1' 'gh --repo o/r api repos/o/r/issues -f title=x' \
     'gh api repos/o/r/issues --input body.json' 'out=$(gh api repos/o/r/pulls 2>&1) && gh api repos/o/r/issues -f title=x' \
     'gh api repos/o/r/x$X' 'gh api repos/o/r/x`y`' 'gh api "repos/o/r/x"$X' $'gh api repos/o/r/x\\\n$X' \
+    'gh api -i rate_limit -f x=1' \
     "gh api graphql -f query='mutation { closeIssue(input: {issueId: \"x\"}) { clientMutationId } }'"; do
     printf '%s\n' "$x" > "$f"; [ -n "$(flagged "$f")" ] || fail "the guard misses: $x"
   done
   for x in "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { issue(number: 7) { id } } }'" \
     "o=\$(gh api -i graphql -f query='{rateLimit{resetAt}}' 2>/dev/null < /dev/null) || :" \
+    "o=\$(gh api -i rate_limit 2>/dev/null < /dev/null) || :" \
     'out=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&state=open" 2>&1) \' \
     '# the headers of one `gh api -i` call' '  # gh api reads the mutation check'"'"'s copy'; do
     printf '%s\n' "$x" > "$f"; [ -z "$(flagged "$f")" ] || fail "the guard flags a read: $x"

@@ -618,7 +618,7 @@ mergeone() { # <who> [<n> [<zone>]]
   # A read or merge GitHub's limit refused says first when the limit resets, in <zone>, the Board's (`conveyor.sh pr
   # merge --time`), as the owner can do nothing until then (ghresetsay(), lib/ghlimit.sh).
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
-    || { ! ghlimited "$out" || ! w=$(ghresetsay "${3:-}") || out="$w: $out"
+    || { ! ghlimited "$out" || ! w=$(ghresetsay "${3:-}" rest) || out="$w: $out"
       echo "conveyor: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
   # With <n> (the Board's and the pane's Merge name the pull request their confirm showed), only that one is merged:
   # one opened after the confirm was drawn is not, nor is another one's merge said as done.

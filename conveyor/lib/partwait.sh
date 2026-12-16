@@ -229,20 +229,26 @@ closedissues() { # <the issue numbers, one a line> <the open issues read this tu
 # The bodies of the parents not in the open issues, asked in one GraphQL question for each 100 of them, not one
 # `gh issue view` each: about 60 parents read each minute in each project spent the account's hourly GraphQL limit
 # (2026-11-30). A parent the answer lacks (deleted, or the question failed) keeps no body, so it is said unread below.
-# parentbodies() fails, printing the bodies so far, when the question got no whole answer, and parentlines() then
-# prints its lines all the same and exits 3: the pick reads them as before (tcparents()), and a keeper of the last good
-# answer (queuedfarkeep(), lib/snapshot.sh) keeps it. A whole answer has a repository object, and each error in it, and
-# each issue it gives as null, is GitHub's NOT_FOUND of one issue (deleted, or a pull request): any other error (a
-# resource limit, a timeout) leaves an issue unresolved, so the answer is partial. Bug: a failed or partial question
-# gave {"9":null} with exit 0, which replaced the kept cardparents, and its changed sum built an idle belt again.
+# parentbodies() fails, printing the bodies so far merged with any string bodies that arrived in this batch, when the
+# question got no whole answer, and parentlines() then prints its lines all the same and exits 3: the pick reads the
+# arrived parents (tcparents()), and a keeper of the last good answer (queuedfarkeep(), lib/snapshot.sh) keeps it. A
+# whole answer has a repository object, and each error in it, and each issue it gives as null, is GitHub's NOT_FOUND of
+# one issue (deleted, or a pull request): any other error (a resource limit, a timeout) leaves an issue unresolved, so
+# the answer is partial. Bugs: a failed or partial question gave {"9":null} with exit 0, which replaced the kept
+# cardparents; dropping arrived bodies on a partial question held follow-ups whose parent bodies arrived in that batch.
 parentbodies() { # <the bodies so far, {"<n>": "<body>"}> <the issue fields of one question>
-  local a
+  local a m
   a=$(issuesask "$2")
-  jq -ce --argjson s "$1" '(.data.repository | objects) as $a
+  if m=$(jq -cr --argjson s "$1" '(.data.repository | objects) as $a
     | (.errors // [] | arrays) as $er | [$er[] | select(.type == "NOT_FOUND") | .path | arrays | select(length == 2 and .[0] == "repository") | .[1]] as $nf
-    | if ($er | all(.type == "NOT_FOUND")) and ($a | to_entries | all(.value != null or (.key | IN($nf[])))) then $s + ($a | with_entries(select(.value.body | strings) | {key: (.key | ltrimstr("i")), value: .value.body}))
-      else error("partial") end' <<<"${a:-null}" 2>/dev/null \
-    || { printf '%s\n' "$1"; return 1; }
+    | (if ($er | all(.type == "NOT_FOUND")) and ($a | to_entries | all(.value != null or (.key | IN($nf[])))) then "ok" else "partial" end),
+      ($s + ($a | with_entries(select((.value | objects | .body) | strings) | {key: (.key | ltrimstr("i")), value: .value.body})) | tojson)' <<<"${a:-null}" 2>/dev/null) \
+    && [ -n "$m" ]; then
+    printf '%s\n' "${m#*$'\n'}"
+    [ "${m%%$'\n'*}" = ok ]
+    return
+  fi
+  printf '%s\n' "$1"; return 1
 }
 parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
   local ps p out r='{}' qs='' n=0 miss=''

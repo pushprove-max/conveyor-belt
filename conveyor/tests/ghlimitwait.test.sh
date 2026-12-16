@@ -53,3 +53,33 @@ EOF
   [ "$u" -ge 100 ] && [ "$u" -le 120 ] \
     || fail "after Retry-After: 120 on refused gh issue view and 4000 calls left on reset query, the pick waits $u seconds, not 120: $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry h836ce4d3fa83. Bug it catches (mergeone(), lib/push.sh; ghreset(), lib/ghlimit.sh): when GitHub's
+# REST quota was exhausted (reset 30 minutes away) while GraphQL still had calls left, the REST pull-request read failed
+# and ghresetsay() queried GraphQL, reporting a reset 1 minute away instead of the REST reset time.
+t_ghlimitrestmerge() {
+  local b=$T/$CASE/bin rest_at gql_at want
+  setup '[]'
+  mkdir -p "$b" || fail "the stub folder could not be made"
+  rest_at=$((EPOCHSECONDS + 1800)) gql_at=$((EPOCHSECONDS + 60))
+  want=$(export TZ=UTC; jq -nr --argjson t "$rest_at" '$t | strflocaltime("%H:%M")')
+  # stub: REST pulls fails with API rate limit, graphql has 4000 calls left, and rate_limit gives REST core remaining 0 and reset 30 min away
+  cat > "$b/gh" <<EOF
+#!/bin/sh
+if [ "\$1" = api ] && [ "\$2" = -i ] && [ "\$3" = rate_limit ]; then
+  printf 'HTTP/2.0 200 OK\\r\\nX-Ratelimit-Remaining: 0\\r\\nX-Ratelimit-Reset: $rest_at\\r\\n\\r\\n{"resources":{"core":{"remaining":0,"reset":$rest_at},"graphql":{"remaining":4000,"reset":$gql_at}}}\\n'
+  exit 0
+fi
+if [ "\$1" = api ] && [ "\$2" = -i ] && [ "\$3" = graphql ]; then
+  printf 'HTTP/2.0 200 OK\\r\\nX-Ratelimit-Remaining: 4000\\r\\nX-Ratelimit-Reset: $gql_at\\r\\n\\r\\n{"data":{"rateLimit":{"remaining":4000,"resetAt":"$(jq -nr --argjson t "$gql_at" '$t | todate')"}}}\\n'
+  exit 0
+fi
+echo 'gh: API rate limit exceeded for user ID 1 (HTTP 403)' >&2
+exit 1
+EOF
+  chmod +x "$b/gh" || fail "the gh stub was not made"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'PATH='"$b"':$PATH; mergeone button "" UTC'
+  [ "$RC" = 1 ] && grep -qF "GitHub's limit for this account is used up; it resets at $want" "$T/$CASE/run.out" \
+    || fail "REST pull request refusal did not report the REST reset time $want UTC (rc $RC): $(cat "$T/$CASE/run.out")"
+}

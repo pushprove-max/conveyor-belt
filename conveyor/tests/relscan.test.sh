@@ -201,6 +201,24 @@ t_relscanfilefixed() {
   [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null || fail "line 3 was filed again once line 2 was fixed ($rc): $out $(cat "$tc")"
 }
 
+# Self-heals entry h01305044c35f. Bug it catches (relscanheld(), lib/relscan.sh): filing line 3 of two identical
+# `sleep 1` lines, then pushing an unrelated commit touching another file, changed `at` so relscanheld() fell back to
+# matching every line of the same text and marked unfiled line 2 as filed too, refusing `release-scan file` on line 2.
+t_relscanfileothercommit() {
+  local w out c tc; rssetup; tc=$ST/testactions/cards.json
+  rsedit "$(printf 'echo one\n%s 1\n%s 1\n' "$RSW" "$RSW")"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) || fail "release-scan file of line 3 failed: $out"
+  c=$(jq -r '.cards[0].id' "$tc")
+  echo unrelated > "$R/other.txt" && git -C "$R" add other.txt && git -C "$R" commit -qm 'other file' || fail "unrelated commit failed"
+  w=$(rsscan)
+  jq -e --arg c "$c" '[.items[] | [.line, (.filed // null)]] == [[2, null], [3, $c]]' <<<"$w" > /dev/null \
+    || fail "an unrelated commit made unfiled line 2 count as filed: $w"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) || fail "release-scan file of unfiled line 2 failed after an unrelated commit: $out"
+  jq -e '.cards | length == 2' "$tc" > /dev/null || fail "line 2 did not get its own card after an unrelated commit: $(cat "$tc")"
+}
+
 # Self-heals entry h2943291f26c7. Bug caught: file read a warning's side from the patterns file as it is now, so once
 # the "del" pattern was taken out after the scan, it read the deleted file's line at the commit scanned and exited 1.
 t_relscanfiledelgone() {

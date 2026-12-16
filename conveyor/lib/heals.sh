@@ -189,11 +189,11 @@ healsbatchmax() {
 # - Groups: the clusters of a source file the map maps to test files (the file of the cluster soonest to leave first)
 #   take the clusters of those test files that no group took yet, after them; before any other cluster is a group of
 #   its own, so a test file's cluster that leaves first still goes with its source. A group is cut between its
-#   clusters: each source cluster starts a part, and the test files' clusters are put in two ways; the way with fewer
-#   parts is kept, the first when both have as many. First: each in turn (soonest to leave first) goes to the first
-#   part it fits in. Second: the largest first (soonest to leave among equals) goes to the fullest part it fits in.
-#   In each, a cluster that fits in no part is a part of its own. So a cluster goes beside any source cluster of its
-#   file that has room, even a later one, and a small cluster does not take the only room a larger one fits.
+#   clusters: each source cluster starts a part, and the test files' clusters are put in two ways. First: each in turn
+#   (soonest to leave first) goes to the first part it fits in. Second: the largest first (soonest to leave among equals)
+#   goes to the fullest part it fits in, kept for a group when it makes fewer parts. In each, a cluster that fits in no
+#   part is a part of its own. Both cuts are packed into cards, and the second is kept only when it makes fewer cards
+#   after packing than the first (so a tighter cut of one group never leaves less room for later groups and adds a card).
 # - Cards: a card takes the group soonest to leave whole, then, while one fits, the group whose files share the most
 #   leading path segments with the files of its first group, the soonest to leave of those that share as many.
 # The Board's batch sheet gets its card count from this rule too: it asks `heals batch|docs --count` (healsbatch(),
@@ -232,10 +232,11 @@ healsgroups() { # <entries json>
     | def cut($ks; $full): reduce $ks[] as $k (map([.]); ([range(0; length) as $p | (.[$p] | map(.es | length) | add) as $n
           | select($n + ($k.es | length) <= $max) | {p: $p, n: (if $full then -$n else 0 end)}] | sort_by(.n) | .[0].p) as $p
           | if $p == null then . + [[$k]] else .[$p] += [$k] end);
-      [.gs[] | .k as $ks | (.s | cut($ks; false)) as $a | (.s | cut($ks | sort_by(-(.es | length)); true)) as $b
-        | (if ($b | length) < ($a | length) then $b else $a end)
-        | .[] | {fs: map(.f), es: [.[].es[] | del(."(file)", ."(line)", ."(tests)")]}]
-    | sort_by([.es[] | leave] | min) | pack' <<<"$1"
+      def parts($best): [.gs[] | .k as $ks | (.s | cut($ks; false)) as $a
+          | (if $best then (.s | cut($ks | sort_by(-(.es | length)); true)) as $b | if ($b | length) < ($a | length) then $b else $a end else $a end)
+          | .[] | {fs: map(.f), es: [.[].es[] | del(."(file)", ."(line)", ."(tests)")]}]
+        | sort_by([.es[] | leave] | min) | pack;
+      parts(false) as $p1 | parts(true) as $p2 | if ($p2 | length) < ($p1 | length) then $p2 else $p1 end' <<<"$1"
 }
 # The cards of a batch of the self-heals list (healsbatch()), as healsgroups() makes them, with the cleanup entries of
 # <entries json> packed apart from the rest: a card holds cleanup entries alone (no type label, its Cleanup: line:

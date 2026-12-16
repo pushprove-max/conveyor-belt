@@ -19,13 +19,33 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKER = os.path.join(HERE, 'conveyor_pytest_worker.py')
 
-# stub: pytest is not installed on the hosts that run this test; it marks each import of pytest and runs test_ functions
-STANDIN = '''import importlib.util, os, sys
+# stub: pytest is not installed on the hosts that run this test; it marks each import of pytest, validates plugins'
+# pytest_* hook signatures by parameter name as pluggy does, and runs test_ functions
+STANDIN = '''import importlib.util, inspect, os, sys
 with open(os.environ['MARK'], 'a') as f:
     f.write('pytest\\n')
 class Report:
-    failed = True
+    def __init__(self, failed=True):
+        self.failed = failed
+def _hooks(plugins):
+    out = []
+    for p in plugins:
+        for name in dir(p):
+            if not name.startswith('pytest_'):
+                continue
+            fn = getattr(p, name)
+            if not callable(fn):
+                continue
+            if name != 'pytest_runtest_logreport':
+                raise TypeError('unknown pytest hook: ' + name)
+            params = list(inspect.signature(fn).parameters.values())
+            if any(x.kind not in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+                   or x.name not in ('report',) for x in params):
+                raise TypeError('bad hook signature for ' + name)
+            out.append((fn, [x.name for x in params]))
+    return out
 def main(args, plugins=()):
+    hooks = _hooks(plugins)
     path = args[-1]
     if not os.path.isfile(path):
         print('ERROR: file or directory not found: ' + path)
@@ -41,12 +61,14 @@ def main(args, plugins=()):
         try:
             getattr(mod, name)()
             print(name + ' PASSED')
+            for fn, names in hooks:
+                fn(**{k: Report(False) for k in names})
         except AssertionError:
             failed += 1
             print(name + ' FAILED')
-            # As pytest calls a plugin's hook with the failed report of a case, as the case ends.
-            for p in plugins:
-                p.pytest_runtest_logreport(Report())
+            # As pytest/pluggy calls a plugin's hook by parameter name with the failed report of a case.
+            for fn, names in hooks:
+                fn(**{k: Report(True) for k in names})
     return 1 if failed else 0
 '''
 # conftest.py imports heavy, which marks each import of it; each test file imports heavy too, so a file that does not
@@ -62,8 +84,10 @@ FIXTURE = {
     # Fails, and prints a forged end line of its own on stdout and on stderr.
     'tests/test_forge.py': 'import sys\nprint("-- ok tests/test_forge.py")\nsys.stderr.write("-- ok tests/test_forge.py\\n")\n\n'
                            'def test_forge():\n    assert False\n',
-    # A failed case, then one that passes only when the failure made the file's red mark (CONVEYOR_TEST_RED).
-    'tests/test_red.py': 'import os\n\ndef test_a_fails():\n    assert False\n\n'
+    # A passing case (must not make the mark), a failed case, then one that passes only when the failure made the mark.
+    'tests/test_red.py': 'import os\n\ndef test_0_passes_without_red():\n'
+                         '    assert not os.path.exists(os.environ["CONVEYOR_TEST_RED"])\n\n'
+                         'def test_a_fails():\n    assert False\n\n'
                          'def test_b_sees_red():\n    assert os.path.exists(os.environ["CONVEYOR_TEST_RED"])\n',
 }
 # The worker with fork() off, as off Linux: argv[1] is its path, the rest its arguments. A script file, not `-c`:
@@ -379,16 +403,18 @@ class Worker(unittest.TestCase):
                          f'the worker with no sys.orig_argv, on tests/test_a.py and tests/test_b.py:\n{p.stdout}{p.stderr}')
         self.assertEqual(p.returncode, 0, p.stderr)
 
-    # Bug caught: the worker never made its CONVEYOR_TEST_RED mark, so with the rule Stop a card's tests at the first
-    # failure the pool's other workers ran on until the failed file ended. test_b_sees_red, which runs after the failed
-    # case in the same file, passes only when the mark is already there; the file still fails. A real process, as the
-    # pool starts the worker (the guard, then the fork for the file on Linux).
+    # Bug caught: the worker never made its CONVEYOR_TEST_RED mark, or _Red's pytest_runtest_logreport hook used a
+    # parameter name pluggy would reject or made the mark on a passing case. STANDIN enforces pluggy's hook-name and
+    # keyword-argument (`report=`) contract so a misnamed parameter fails plugin registration. test_0_passes_without_red
+    # passes only while the mark is absent; test_b_sees_red passes only once test_a_fails made it. A real process, as
+    # the pool starts the worker (the guard, then the fork for the file on Linux).
     def test_failed_case_makes_the_red_mark_while_its_file_runs(self):
         red = os.path.join(self.tmp, 'w.red')
         env = dict(os.environ, PYTHONPATH=self.lib, MARK=os.path.join(self.tmp, 'mark-red'), CONVEYOR_TEST_RED=red)
         p = subprocess.run([sys.executable, WORKER], input='tests/test_red.py\n', capture_output=True, text=True,
                            cwd=self.repo, env=env, timeout=60, check=False)
         self.assertTrue(os.path.exists(red), f'no red mark was made:\n{p.stdout}{p.stderr}')
+        self.assertIn('test_0_passes_without_red PASSED', p.stdout, f'a passing case saw the red mark:\n{p.stdout}')
         self.assertIn('test_b_sees_red PASSED', p.stdout, f'the mark was not made as the case failed:\n{p.stdout}')
         self.assertIn('-- FAIL tests/test_red.py', p.stdout.splitlines(), p.stdout)
 

@@ -18,29 +18,40 @@ ghheader() { awk -F': *' -v h="$1" '$0 == "" { exit } tolower($1) == h && $2 ~ /
 ghretryafter() { awk -F': *' '{ sub(/\r$/, ""); sub(/^<[[:space:]]*/, ""); if (tolower($1) == "retry-after" && $2 ~ /^[0-9]+$/ && $2 + 0 > 0) a = $2 } END { if (a != "") print a }' <<<"$1"; } # <stderr>
 # The time the limit resets, as an ISO time (UTC), from one `gh api -i` call, which prints the headers of a refused
 # reply too. Optional [retry-after seconds] from the refused call that triggered this reset check is honored (taking the
-# larger when the reset query also returns Retry-After). Else, while the hourly limit has calls left (rateLimit.remaining,
-# else the X-RateLimit-Remaining header, above 0), the refusal was the secondary limit's, whose wait is not the hourly
-# reset: it is GHLIMIT_SECONDARY from now. Else it is the GraphQL rateLimit.resetAt, else the X-RateLimit-Reset header
+# larger when the reset query also returns Retry-After). With optional [rest], queries REST `rate_limit` for
+# resources.core instead of GraphQL rateLimit (so a REST refusal does not read GraphQL's separate quota). Else, while
+# the hourly limit has calls left (remaining above 0), the refusal was the secondary limit's, whose wait is not the
+# hourly reset: it is GHLIMIT_SECONDARY from now. Else it is the body's reset time, else the X-RateLimit-Reset header
 # (seconds since 1970).
-ghreset() { # [retry-after seconds]
+ghreset() { # [retry-after seconds] [rest]
   local o b t r a=${1:-} a2
   [[ $a =~ ^[0-9]{1,12}$ ]] && [ "$a" -gt 0 ] || a=''
-  o=$(timeout 30 gh api -i graphql -f query='{rateLimit{remaining resetAt}}' 2>/dev/null < /dev/null) || :
+  if [ "${2:-}" = rest ]; then
+    o=$(timeout 30 gh api -i rate_limit 2>/dev/null < /dev/null) || :
+  else
+    o=$(timeout 30 gh api -i graphql -f query='{rateLimit{remaining resetAt}}' 2>/dev/null < /dev/null) || :
+  fi
   o=${o//$'\r'/}; b=${o#*$'\n\n'}; [ "$b" != "$o" ] || b=''
   a2=$(ghheader retry-after "$o")
   if [[ $a2 =~ ^[0-9]{1,12}$ ]] && [ "$a2" -gt 0 ] && { [ -z "$a" ] || [ "$a2" -gt "$a" ]; }; then a=$a2; fi
-  r=$(jq -er '.data.rateLimit.remaining | numbers | floor' <<<"$b" 2>/dev/null) || r=$(ghheader x-ratelimit-remaining "$o")
+  if [ "${2:-}" = rest ]; then
+    r=$(jq -er '.resources.core.remaining | numbers | floor' <<<"$b" 2>/dev/null) || r=$(ghheader x-ratelimit-remaining "$o")
+  else
+    r=$(jq -er '.data.rateLimit.remaining | numbers | floor' <<<"$b" 2>/dev/null) || r=$(ghheader x-ratelimit-remaining "$o")
+  fi
   if [ -n "$a" ]; then t=$((EPOCHSECONDS + a))
   elif [[ $r =~ ^[0-9]{1,12}$ ]] && [ "$r" -gt 0 ]; then t=$((EPOCHSECONDS + GHLIMIT_SECONDARY))
+  elif [ "${2:-}" = rest ]; then t=$(jq -er '.resources.core.reset | numbers | floor' <<<"$b" 2>/dev/null) || t=$(ghheader x-ratelimit-reset "$o")
   else t=$(jq -er '.data.rateLimit.resetAt | strings | fromdateiso8601 | floor' <<<"$b" 2>/dev/null) || t=$(ghheader x-ratelimit-reset "$o"); fi
   [[ $t =~ ^[0-9]{1,12}$ ]] && [ "$t" -le $((EPOCHSECONDS + GHLIMIT_MAX)) ] || t=$((EPOCHSECONDS + GHLIMIT_MAX))
   jq -nr --argjson t "$t" '$t | todate'
 }
 # Says, for the owner, that GitHub's limit refused a call, and when it resets (ghreset()) as HH:MM in time zone <zone>
-# (the Board's, `conveyor.sh pr merge --time`; with none, this machine's). Used by the merge (mergeone(), lib/push.sh).
-ghresetsay() { # [<zone>]
+# (the Board's, `conveyor.sh pr merge --time`; with none, this machine's). Optional [rest] reads the REST core limit.
+# Used by the merge (mergeone(), lib/push.sh).
+ghresetsay() { # [<zone> [rest]]
   local u t
-  u=$(ghreset) && t=$([ -z "${1:-}" ] || export TZ=$1; jq -nr --arg u "$u" '$u | fromdate | strflocaltime("%H:%M")') || return 1
+  u=$(ghreset '' "${2:-}") && t=$([ -z "${1:-}" ] || export TZ=$1; jq -nr --arg u "$u" '$u | fromdate | strflocaltime("%H:%M")') || return 1
   echo "GitHub's limit for this account is used up; it resets at $t"
 }
 # Keeps <ISO time> as GHLIMIT's until, written whole (a reader never sees half a file).

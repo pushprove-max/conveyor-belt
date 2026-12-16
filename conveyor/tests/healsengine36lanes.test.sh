@@ -53,6 +53,20 @@ t_h36lanecapnarrow() {
     || fail "the cap lowered from 2 to 1 after the check of #7 and #8, both lanes for issues, Card 1 free, held the pick of #7 (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Self-heals entry hb27951f5e6a5. Bug it catches (lanesame(), lib/cardlanes.sh): lowering cap from 2 to 1 on lanes
+# [[], ["issue"]] leaves lanes [[]], so lanekey() returns null and lanesame() rejected the pick even though Card 1 stayed
+# open and free. #7 must be picked now.
+t_h36lanecapopen() {
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"
+  ctlset '.cap = 2 | .lanes = [[], ["issue"]]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) || exit 8
+    locked control cap 1 > /dev/null || exit 7
+    LANESHELD="[]" LANESEEN=$(lanekey "$c") TURNBUILDING=0 JUDGED="[7,8]" pick "" "" "$is" "$c"'
+  [ "$(jq -s '[.[] | select(.step == "picked" and .issue == 7)] | length' "$ST/cards.jsonl")" = 1 ] \
+    || fail "the cap lowered from 2 to 1 on [[],[\"issue\"]], dropping the only lane with a kind, held the pick of #7 (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: two free lanes each for issues, then review follow-ups (["issue","followup"]), a card on the belt,
 # split part A1 and follow-up F queued, no GitHub issue. The check took A1 on Card 1 but kept its kind queued, so Card 2
 # still took only issues and F was not sent; the turn's second pick then started F unjudged. The check sends both.

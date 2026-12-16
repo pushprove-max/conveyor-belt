@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: repeat issues in the plugin's own repository with shared notes in plugin-bugs.md (lib/repeats.sh).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Self-heals entry h9d0e3ed9cb0a. Bug it catches (repeatcount(), lib/repeats.sh): in the plugin's own repository,
+# repeatcount() did not check plugin-bugs.md for a host project's note of the same signature, and its cap count excluded
+# that signature, so with 3 host notes (one matching the blocked cards' signature) it filed a duplicate fourth report.
+t_repeatownnoted() {
+  local r="build: the process was gone (pid 4242)" b orig filed
+  setup '[]'
+  orig=$(jq -r .repository "$SRC/../.claude-plugin/plugin.json") \
+    && git -C "$R" remote set-url origin "$orig" || fail "main's origin could not be set to the plugin's repository"
+  b=$ST/foreman/plugin-bugs.md
+  mkdir -p "$ST/foreman"
+  printf '%s\n\n%s\n%s\n%s\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)' \
+    '- 2026-12-01T00:00:00Z · card c20261201T000000-y-1 · Repeated block: build: the process was gone (pid N) (3 cards in 30 days): build: the process was gone (pid 7) · evidence: repeats.json in the state folder' \
+    '- 2026-12-01T00:00:00Z · card c20261201T000000-y-2 · Repeated block: review N: cause 1 (3 cards in 30 days): review 1: cause 1 · evidence: -' \
+    '- 2026-12-01T00:00:00Z · card c20261201T000000-y-3 · Repeated block: review N: cause 2 (3 cards in 30 days): review 1: cause 2 · evidence: -' > "$b" \
+    || fail "plugin-bugs.md could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8; r="'"$r"'"
+    for n in 1 2 3; do block "c20261101T000000-x-$n" "$n" "$CARDS/c20261101T000000-x-$n" "$r" || exit 1; wait; done'
+  [ "$RC" = 0 ] || fail "block() failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  filed=$([ -s "$STUB/filed" ] && jq -c 'select(.title | startswith("Repeated block: "))' "$STUB/filed" | wc -l || echo 0)
+  [ "$filed" = 0 ] || fail "with a host project's 3 notes (one of the same signature) in plugin-bugs.md, the plugin's own repository filed $filed issue(s): $(cat "$STUB/filed" "$T/$CASE/run.out" 2>&1)"
+  jq -e '.noted | length == 1 and .[0].sig == "build: the process was gone (pid N)" and .[0].time == "2026-12-01T00:00:00Z"' "$ST/repeats.json" >/dev/null 2>&1 \
+    || fail "the plugin's own repository did not keep the shared note's time on its repeat record: $(cat "$ST/repeats.json" 2>&1)"
+}

@@ -1419,10 +1419,11 @@ GitHub and releases:
   card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
   area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file
   in `pipelineFiles`. With `rules.releaseissues` off it is a card with no GitHub issue. The command keeps
-  `{id, file, text, line, at, card, time}` for each warning in `release/scan-filed.json` in the cards folder. The key
-  is a dismissal's, with the line read at the tag for a pattern whose `side` is `del`, and the line number in commit
-  `at`. A scan of that commit holds only the warning at that line. A scan of another commit, or an entry with no
-  `at`, holds each warning of that id, file and text, as it cannot tell which line was filed. While that card has not landed or closed, and was not shut
+  `{id, file, text, line, at, blob, card, time}` for each warning in `release/scan-filed.json` in the cards folder. The key
+  is a dismissal's, with the line read at the tag for a pattern whose `side` is `del`, the line number in commit
+  `at`, and the file's git blob `blob`. A scan where the file has the same `blob` (or commit `at`) holds only the
+  warning at that line. Once the file changes, or for an entry with neither `blob` nor `at`, it holds each warning of
+  that id, file and text, as it cannot tell which line was filed. While that card has not landed or closed, and was not shut
   or closed before its first pick, the scan gives the warning with `filed: <card>`, and the command does not file it
   in a second card. Past 500 entries, the command drops those of cards that have ended. It exits 2 and files nothing when the last scan holds no such warning,
   or when each warning is in such a card already. `release-prep` and `release` do not wait for the card.
