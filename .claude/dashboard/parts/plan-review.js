@@ -95,11 +95,12 @@
   }
   // A changed artifact clears saved.review in plansaved(). Staleness alone does not block filing.
   function staleOf(r, decStale, saved) {
-    if (r && r.stale) return r.staleWhy || 'the plan changed since this review';
-    if (r && r.state === 'done' && !(obj(saved) && saved.review === true)) return `the decisions or mockups changed after review round ${r.n}`;
-    const acc = r ? r.findings.filter((f) => { const d = dispOf(f); return d && d.state === 'accept'; }) : [];
+    if (!r) return '';
+    if (r.stale) return r.staleWhy || 'the plan changed since this review';
+    if (r.state === 'done' && !(obj(saved) && saved.review === true)) return `the decisions or mockups changed after review round ${r.n}`;
+    const acc = r.findings.filter((f) => { const d = dispOf(f); return d && d.state === 'accept'; });
     if (acc.length) return `${acc.map((f) => f.id).join(', ')} accepted: change the plan, then review it again`;
-    return decStale ? 'a decision changed since the last review' : '';
+    return r.state === 'done' && decStale ? 'a decision changed since the last review' : '';
   }
   // Link a decision by whole ID or by the saved name in a quote's artifact.
   function linksOf(f, decIds, names) {

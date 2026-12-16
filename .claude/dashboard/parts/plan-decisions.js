@@ -60,10 +60,38 @@
     if (!name || !Number.isInteger(p.planRev)) return { cannot: `The plan list gives no saved name or planRev of ${d.id}, so the Board cannot store its pick. Pick it with \`conveyor.sh plan pick\`.` };
     return { body: { decision: name[0], option: o, rev: p.planRev } };
   }
-  // The change to decision d's option set to s: true when it changed (the last review is stale then).
-  function custom(st, d, s) {
+  // What prior artifact a decision change makes stale: a completed review round, a prior draft, or none on a new plan.
+  function staleKind(p) {
+    if (!obj(p)) return '';
+    const r = window.PLAN_REVIEW.roundOf(p).round;
+    if (r && r.state === 'done') return 'review';
+    return p.batch != null ? 'draft' : '';
+  }
+  function staleNotice(p, st) {
+    if (!obj(st) || !st.stale) return '';
+    const kind = staleKind(p);
+    if (kind === 'review') return 'Review stale. Update the draft and review it again.';
+    if (kind === 'draft') return 'Draft stale. Update the draft on the Plan tab.';
+    return '';
+  }
+  function unsentCustom(st, list) {
+    if (!obj(st) || !obj(st.custom) || !Array.isArray(list)) return [];
+    return list.reduce((out, d) => {
+      const note = obj(d) && text(d.id) ? customOf(st, d).trim() : '';
+      if (note) out.push({ id: d.id, title: d.title || '', note });
+      return out;
+    }, []);
+  }
+  function nextAction(p, next, busy) {
+    if (next) return { label: 'Next Decision →', draft: false };
+    const draft = Boolean(obj(p) && p.batch == null && !window.PLAN_REVIEW.draftAction(p, busy, 0, p.filing).why);
+    return { label: draft ? 'Draft Plan →' : 'View Plan →', draft };
+  }
+  // The change to decision d's option set to s: true when it changed (marks an existing draft or review stale).
+  function custom(st, d, s, p) {
     if (customOf(st, d) === s) return false;
-    st.custom[d.id] = s; st.stale = true;
+    st.custom[d.id] = s;
+    if (staleKind(p)) st.stale = true;
     return true;
   }
   // The planner's message of the choices the plan saved, a line a decided decision, with the change typed to it; ''
@@ -207,7 +235,8 @@ body>* { max-width:100% }
       api.dr.note = { word: 'Too long', tone: 'bad', text: `Shorten the choices by ${over} characters.` };
       return api.paint();
     }
-    api.turn(message);
+    const sentCustom = Object.fromEntries(list.filter((d) => d.chosen && customOf(st, d).trim()).map((d) => [d.id, customOf(st, d)]));
+    api.turn(message, undefined, sentCustom);
   }
   function quickPick(h, api, d, o) {
     const pick = api.button(h, o.id, 'qp-btn', 'quick-' + o.id, api.busy, () => api.pick(d.id, o.id));
@@ -227,6 +256,25 @@ body>* { max-width:100% }
     if (tone) pill.classList.add(tone);
     return ctx.text.fill(pill, category, '', new Set(), 'title');
   }
+  function dockEl(h, ctx, d, st, next, picks, api) {
+    const dock = h('div', 'float-dock');
+    const f = h('input', 'field plan-dec-custom');
+    f.id = 'plan-dec-custom'; f.maxLength = 800; f.value = customOf(st, d);
+    f.placeholder = 'Customize chosen option, e.g. "Option A, but make Snooze 1 hour"...';
+    f.setAttribute('aria-label', 'Customize chosen option');
+    const apply = api.button(h, 'Apply', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
+      () => api.turn(`Customize decision ${d.id}${d.chosen ? ', Option ' + d.chosen : ''}: ${f.value.trim()}`, 'Apply', { [d.id]: f.value }));
+    f.addEventListener('input', () => {
+      apply.disabled = api.busy || !f.value.trim();
+      api.custom(d.id, f.value);
+    });
+    const more = api.button(h, '+ 4 More', 'btn btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
+    more.title = moreText(ctx, api.talk, api.plan);
+    const act = nextAction(api.plan, next, api.busy);
+    dock.append(picks, f, apply, more, api.button(h, act.label, 'btn btn-ok btn-sm', 'plan-dec-next', false,
+      () => next ? api.go(next.id) : api.document(act.draft)));
+    return dock;
+  }
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-decisions'), { list, bad } = decisionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
     sec.dataset.stage = '2';
@@ -241,9 +289,10 @@ body>* { max-width:100% }
     line.append(h('div', 'eyebrow', `DECISION ${at + 1} OF ${list.length}`), question);
     if (d.category) line.append(categoryPill(h, ctx, d.category));
     if (d.summary) line.append(ctx.text.fill(h('p', 'doc-desc'), d.summary, '', new Set(), 'title'));
-    if (st.stale) line.append(ctx.chip('Review stale. Update the draft and review it again.', 'warn'));
+    const staleMsg = staleNotice(api.plan, st);
+    if (staleMsg) line.append(ctx.chip(staleMsg, 'warn'));
     grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', `Options of ${d.id}`);
-    const dock = h('div', 'float-dock'), picks = h('div', 'quick-picks');
+    const picks = h('div', 'quick-picks');
     d.options.forEach((o, i) => {
       grid.append(card(h, ctx, d, o, i, api));
       picks.append(quickPick(h, api, d, o));
@@ -258,23 +307,9 @@ body>* { max-width:100% }
     const btns = h('div', 'plan-dec-btns'), ready = !bad && list.every((x) => x.chosen);
     btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !d.chosen, () => api.pick(d.id, 'none')),
       api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list)));
-    const f = h('input', 'field plan-dec-custom');
-    f.id = 'plan-dec-custom'; f.maxLength = 800; f.value = customOf(st, d);
-    f.placeholder = 'Customize chosen option, e.g. "Option A, but make Snooze 1 hour"...';
-    f.setAttribute('aria-label', 'Customize chosen option');
-    const apply = api.button(h, 'Apply', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
-      () => api.turn(`Customize decision ${d.id}${d.chosen ? ', Option ' + d.chosen : ''}: ${f.value.trim()}`, 'Apply'));
-    f.addEventListener('input', () => {
-      apply.disabled = api.busy || !f.value.trim();
-      api.custom(d.id, f.value);
-    });
-    const more = api.button(h, '+ 4 More', 'btn btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
-    more.title = moreText(ctx, api.talk, api.plan);
-    dock.append(picks, f, apply, more, api.button(h, next ? 'Next Decision →' : 'View Plan →', 'btn btn-ok btn-sm', 'plan-dec-next', false,
-      () => next ? api.go(next.id) : api.document()));
-    main.append(dock, btns);
+    main.append(dockEl(h, ctx, d, st, next, picks, api), btns);
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan)), main);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, pickOf, custom, choices, revisitOf, moreUsd, moreText, decidedOf, nextOf, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, custom, choices, revisitOf, moreUsd, moreText, decidedOf, nextOf, el };
 })();

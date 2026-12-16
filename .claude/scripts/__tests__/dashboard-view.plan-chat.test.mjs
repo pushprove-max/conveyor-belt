@@ -256,7 +256,7 @@ test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Chosen fr
   assert.deepEqual([pressed(w), chip(w, 'B')], [['A'], false], 'no Saved until the list says so');
   await settle(); await settle();
   assert.deepEqual([pressed(w), chosenCol(w), chip(w, 'B'), chip(w, 'A')], [['B'], ['Option B: SQLite', 'one file'], true, false], 'the list read after the pick gives B');
-  assert.ok(stale(w), 'a new pick marks the review stale');
+  assert.equal(stale(w), false, 'a new pick on a brand-new plan without draft or review shows no stale review chip');
   w.plansReply = () => chosen(picks(w).pop()[1])();  // the list gives the option the last pick stored, so each Alt+n is a new pick
   for (const n of [1, 4, 3, 2]) { alt(w, n); await settle(); await settle(); }
   assert.deepEqual(picks(w).slice(1), [['d1', 'A', 2], ['d1', 'D', 2], ['d1', 'C', 2], ['d1', 'B', 2]], 'Alt+n sends option n');
@@ -364,9 +364,9 @@ test('a click on the chosen card never sends a pick to a newer plan the read put
   assert.deepEqual(w.planPosts.filter((p) => /\/pick$/.test(p.url)).map((p) => p.url), [], 'the plan clicked holds A already; the newer plan is not changed');
 });
 
-// Bug it catches: a change typed to the option picked that leaves the last review shown as current.
-test('a change typed to a decision marks the review stale', async () => {
-  const w = await page();
+// Bug it catches: a change typed to the option picked that leaves an existing review shown as current.
+test('a change typed to a decision marks an existing review stale', async () => {
+  const w = await page([{ ...PLAN, round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], findings: [] } }]);
   $(w, '#plan-stage-2').click();
   assert.ok(!stale(w));
   const f = $(w, '#plan-dec-custom');

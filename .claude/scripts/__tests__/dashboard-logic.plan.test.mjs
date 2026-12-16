@@ -577,3 +577,49 @@ test('plan file showControls: omits Mockup controls only when a plan has no mock
   assert.equal(PF.showControls([], ui), true, 'plan with a UI issue still shows the map');
   assert.equal(PF.showControls([], refused), true, 'refused batch still shows why');
 });
+
+// Bug it catches (#3598): draft and re-draft omitted dr.reseat[plan.id] as body.seat, silently ignoring Planner CLI,
+// model and effort changes inside an open plan.
+test('planDraftBody: attaches a validated reseat seat to draft and revise bodies and surfaces seat errors', () => {
+  const role = { clis: { claude: { models: ['claude-opus-5-5'], efforts: ['low', 'high'] },
+    opencode: { models: ['acme/coder-1'], efforts: ['medium'] } } };
+  const p = { id: '0123456789ab', planRev: 4 };
+  assert.deepEqual(plain(CT.planDraftBody(p, null, role)), { body: { rev: 4 } }, 'no reseat keeps rev alone');
+  assert.deepEqual(plain(CT.planDraftBody(p, { cli: 'claude', model: 'claude-opus-5-5', effort: 'low' }, role)),
+    { body: { rev: 4, seat: { cli: 'claude', model: 'claude-opus-5-5', effort: 'low' } } });
+  assert.deepEqual(plain(CT.planDraftBody(p, { cli: 'opencode', model: 'acme/coder-1', effort: 'medium' }, role, '  Tighten @1  ')),
+    { body: { rev: 4, message: 'Tighten @1', seat: { cli: 'opencode', model: 'opencode:acme/coder-1', effort: 'medium' } } });
+  assert.match(CT.planDraftBody(p, { cli: 'claude', model: '', effort: 'high' }, role).error, /Pick the Planner's CLI and model/);
+  assert.match(CT.planDraftBody(p, { cli: 'codex', model: 'gpt-6', effort: 'high' }, role).error, /codex is not installed/);
+  assert.ok(CT.planDraftBody({ id: '0123456789ab' }, null, role).error, 'missing planRev is refused');
+});
+
+// Bugs it catches (#3598): (1) unsent customization notes in dr.dec[id].custom were silently dropped on draft;
+// (2) final decision navigation labelled View Plan launched an unconfirmed paid draft; (3) picking or editing on a
+// brand-new plan with no draft and no review round showed "Review stale. Update the draft and review it again.".
+test('plan decisions: unsentCustom, nextAction and staleNotice/staleOf gate draft warnings and stale badges', () => {
+  const D = rvCtx.window.PLAN_DEC;
+  const list = [{ id: 'D-01', title: 'Store' }, { id: 'D-02', title: 'Layout' }];
+  assert.deepEqual(plain(D.unsentCustom(null, list)), [], 'missing state gives no unsent notes');
+  assert.deepEqual(plain(D.unsentCustom({ custom: { 'D-01': '   ', 'D-02': '' } }, list)), [], 'blank notes ignored');
+  assert.deepEqual(plain(D.unsentCustom({ custom: { 'D-01': '  Use WAL  ', 'D-02': 'Keep tabs', removed: 'old' } }, list)), [
+    { id: 'D-01', title: 'Store', note: 'Use WAL' }, { id: 'D-02', title: 'Layout', note: 'Keep tabs' }]);
+  assert.deepEqual(plain(D.unsentCustom({ custom: {} }, [{ id: 'constructor', title: 'Proto' }])), [], 'inherited keys ignored');
+
+  const ready = { id: '0123456789ab', batch: null, filing: null, saved: { decision: true, filed: false, mockup: false, review: false } };
+  assert.deepEqual(plain(D.nextAction(ready, list[1], false)), { label: 'Next Decision →', draft: false });
+  assert.deepEqual(plain(D.nextAction(ready, undefined, false)), { label: 'Draft Plan →', draft: true });
+  assert.deepEqual(plain(D.nextAction({ ...ready, batch: [{}] }, undefined, false)), { label: 'View Plan →', draft: false });
+  assert.deepEqual(plain(D.nextAction({ ...ready, saved: { ...ready.saved, decision: false } }, undefined, false)), { label: 'View Plan →', draft: false });
+  assert.deepEqual(plain(D.nextAction(ready, undefined, true)), { label: 'View Plan →', draft: false });
+
+  const doneRound = { round: 1, state: 'done', key: { planRev: 1 }, seats: [], findings: [] };
+  const freshPlan = { id: '0123456789ab', batch: null, round: null };
+  assert.equal(D.staleNotice(freshPlan, { stale: true }), '', 'brand-new plan never shows stale review or draft');
+  assert.equal(D.staleNotice({ ...freshPlan, batch: [{}] }, { stale: true }), 'Draft stale. Update the draft on the Plan tab.');
+  assert.equal(D.staleNotice({ ...freshPlan, round: doneRound }, { stale: true }), 'Review stale. Update the draft and review it again.');
+  assert.equal(D.staleNotice({ ...freshPlan, round: { ...doneRound, state: 'running' } }, { stale: true }), '', 'running round is not stale');
+  assert.equal(RV.staleOf(null, true, { review: false }), '', 'no review round is never stale in staleOf');
+  assert.equal(RV.staleOf(RV.roundOf({ round: { ...doneRound, state: 'running' } }).round, true, { review: true }), '');
+  assert.equal(RV.staleOf(RV.roundOf({ round: doneRound }).round, true, { review: true }), 'a decision changed since the last review');
+});

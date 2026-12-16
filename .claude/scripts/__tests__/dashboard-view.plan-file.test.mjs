@@ -176,13 +176,18 @@ test('Plan lets a picked plan without a batch draft issues after confirmation', 
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/draft`, body: { repo: 'sample', rev: 3 } }]);
 });
 
-test('View Plan starts the first draft for saved choices while the Plan tab leaves it manual', async () => {
+test('Draft Plan on the last decision confirms before posting while the Plan tab leaves drafting manual', async () => {
   const w = await page({ ...PLAN, batch: null, decisions });
   assert.deepEqual(w.planPosts, []);
   $(w, '#plan-stage-2').click();
+  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan →');
   $(w, '#plan-dec-next').click();
   await settle();
   assert.ok($(w, '#plan-document-view'));
+  assert.deepEqual(w.planPosts, [], 'Draft Plan waits for confirmation');
+  assert.ok($(w, 'dialog.plan-confirm'));
+  $(w, '#plan-confirm').click();
+  await settle();
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/draft`, body: { repo: 'sample', rev: 3 } }]);
 });
 

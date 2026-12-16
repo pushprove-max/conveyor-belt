@@ -892,3 +892,128 @@ test('Lost copy reply refreshes the plan list before offering actions and keeps 
   assert.deepEqual(events, ['copy', 'reread'], 'Clone 504 on Saved plans must reread the list');
   assert.match($(w, '.toast-stack').textContent, /Check Saved plans/i);
 });
+
+// Bug it catches (#3598): clicking the last decision's dock button launched an unconfirmed paid POST /draft without
+// seat or budget confirmation, ignored dr.reseat[plan.id] on draft and re-draft, and silently dropped unsent custom
+// decision notes.
+test('final decision Draft Plan confirms with reseated seat, budget and unsent note warning before posting', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', chosen: 'B', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+  ];
+  const base = { ...PLAN, planRev: 3, batch: null, decisions, decisionNames: ['d1', 'd2'],
+    saved: { ...SAVED, decision: true } };
+  const w = await onPlan([base]);
+  const posts = [], fetch = w.fetch;
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done' }], cursor: 1 };
+  w.fetch = (url, opt) => {
+    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    posts.push({ url, body: JSON.parse(opt.body) });
+    return Promise.resolve({ ok: true, status: 202, text: async () => `{"plan":"${base.id}","run":2,"runId":"${base.id}.2"}` });
+  };
+  $(w, '#plan-dec-2').click();
+  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan →');
+  // Type an unsent custom note on D-02 and reseat the planner effort to medium.
+  const note = $(w, '#plan-dec-custom');
+  note.value = 'Keep cards compact';
+  note.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const effort = $(w, '#plan-planner-effort');
+  effort.value = 'medium';
+  effort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  $(w, '#plan-dec-next').click();
+  await settle();
+  assert.deepEqual(posts, [], 'clicking Draft Plan on the last decision never posts without confirmation');
+  const dialog = $(w, 'dialog.plan-confirm');
+  assert.ok(dialog, 'confirmation dialog opens on the Plan tab');
+  assert.match(dialog.textContent, /claude · claude-opus-5-5 · medium/, 'confirmation shows the reseated seat');
+  assert.match(dialog.textContent, /\$0\.12 spent of \$5\.00/, 'confirmation shows plan budget context');
+  assert.match(dialog.textContent, /unsent note on D-02/, 'confirmation warns before dropping unsent customization');
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(posts, [{ url: `api/plans/${base.id}/draft`,
+    body: { repo: 'sample', rev: 3, seat: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } }]);
+
+  // Re-draft after a batch exists also forwards a changed Planner seat.
+  posts.length = 0;
+  w.listNow = [{ ...base, planRev: 4, batchFresh: true, batch: [{ at: 1, title: 'T1', body: 'B1', ui: false,
+    mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }] }];
+  advance(w, 30000); await settle(); await settle();
+  const effort2 = $(w, '#plan-planner-effort');
+  effort2.value = 'low';
+  effort2.dispatchEvent(new w.Event('change', { bubbles: true }));
+  $(w, '#plan-rv-draft').click();
+  assert.deepEqual(posts, [], 're-draft waits for confirmation');
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(posts, [{ url: `api/plans/${base.id}/draft`,
+    body: { repo: 'sample', rev: 4, seat: { cli: 'claude', model: 'claude-opus-5-5', effort: 'low' } } }]);
+
+  // Sending a custom note through Apply clears the unsent-note warning on a later draft.
+  posts.length = 0;
+  $(w, '#plan-stage-2').click();
+  $(w, '#plan-dec-2').click();
+  assert.equal($(w, '#plan-dec-next').textContent, 'View Plan →', 'already-drafted plan shows View Plan navigation');
+  $(w, '#plan-apply').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-dec-custom').value, '', 'confirmed Apply clears the sent note');
+  $(w, '#plan-dec-next').click();
+  await settle();
+  assert.equal($(w, 'dialog.plan-confirm'), null, 'View Plan on an already-drafted plan navigates without arming');
+  $(w, '#plan-rv-draft').click();
+  assert.doesNotMatch($(w, 'dialog.plan-confirm').textContent, /unsent note/i, 'sent note no longer warns');
+  $(w, '#plan-cancel').click();
+
+  // Invalid reseat surfaces the validation error in the bar without opening confirmation or posting.
+  posts.length = 0;
+  const model = $(w, '#plan-planner-model');
+  model.value = '';
+  model.dispatchEvent(new w.Event('change', { bubbles: true }));
+  $(w, '#plan-rv-draft').click();
+  assert.equal($(w, 'dialog.plan-confirm'), null, 'invalid reseat does not arm draft');
+  assert.deepEqual(posts, [], 'invalid reseat sends no draft request');
+  assert.match($(w, '#plan-bar').textContent, /Pick the Planner's CLI and model/);
+});
+
+// Bug it catches (#3598): picking options or typing notes on a brand-new plan with no draft and no review round
+// unconditionally set st.stale = true and displayed "Review stale. Update the draft and review it again.".
+test('picking options on a brand-new plan never shows Review stale, while prior draft and review show distinct chips', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+  ];
+  const freshPlan = { ...PLAN, planRev: 1, batch: null, round: null, decisions, decisionNames: ['d1'] };
+  const w = await onPlan([freshPlan]);
+  const fetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${freshPlan.id}/pick`) {
+      const body = JSON.parse(opt.body);
+      w.listNow = [{ ...w.listNow[0], planRev: w.listNow[0].planRev + 1,
+        decisions: [{ ...decisions[0], chosen: body.option }] }];
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'ok' });
+    }
+    return fetch(url, opt);
+  };
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  const note = $(w, '#plan-dec-custom');
+  note.value = 'Prefer local files';
+  note.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.doesNotMatch($(w, '.plan-decisions').textContent, /Review stale|Draft stale/, 'brand-new plan shows no stale badge');
+
+  // With a prior draft (no review round), changing a pick shows the draft-stale chip, not Review stale.
+  w.listNow = [{ ...w.listNow[0], batch: [{ at: 1, title: 'T1', body: 'B1', ui: false, mockupLines: null,
+    mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }] }];
+  advance(w, 30000); await settle(); await settle();
+  assert.doesNotMatch($(w, '.plan-decisions').textContent, /Review stale|Draft stale/, 'earlier picks on new plan did not poison stale state');
+  $(w, '#plan-opt-B').click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-decisions').textContent, /Draft stale\. Update the draft on the Plan tab\./);
+  assert.doesNotMatch($(w, '.plan-decisions').textContent, /Review stale/);
+
+  // With a completed review round, changing a pick shows the review-stale chip.
+  w.listNow = [{ ...w.listNow[0], round: { round: 1, state: 'done', key: { planRev: 2 }, seats: [], findings: [] } }];
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-decisions').textContent, /Review stale\. Update the draft and review it again\./);
+});

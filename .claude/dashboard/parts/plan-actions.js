@@ -53,10 +53,32 @@
   }
   const nameOf = (plan) => [plan.name, plan.title].find((v) => typeof v === 'string' && v.trim());
   const titleOf = (plan) => nameOf(plan) || `Plan ${plan.id}`;
+  function unsentText(unsent) {
+    if (!unsent?.length) return '';
+    const ids = unsent.map((u) => u.id).join(', '), one = unsent.length === 1;
+    return `This draft does not include your unsent ${one ? 'note' : 'notes'} on ${ids}. Cancel and click Apply or Send choices in Decisions first to send ${one ? 'it' : 'them'}.`;
+  }
+  function confirmDetail(h, ctx, repo, plan, a, file, api) {
+    const fill = (tag, cls, text) => ctx.text.fill(h(tag, cls), text, '', new Set(), 'why');
+    const detail = h('div', 'plan-bar');
+    detail.append(h('strong', null, `Confirm (${a.words}):`), fill('span', 'plan-bar-what', a.label));
+    if (a.body.message) detail.append(fill('div', 'why-block', a.body.message));
+    const unsent = unsentText(a.unsent);
+    if (unsent) detail.append(fill('div', 'why-block', unsent));
+    if (a.act === 'resume') detail.append(h('span', null, 'Run the unanswered turn again. This costs money.'));
+    if (file) detail.append(fill('div', 'why-block', `Project ${repo} · ${file.count}. All stay held. This writes to GitHub.`));
+    else if (a.act !== 'update-issue') {
+      const seat = a.reseat || plan;
+      if (plan && !a.choices && api.seatWords(seat)) detail.append(h('span', null, api.seatWords(seat)));
+      const cost = plan ? `${spendOf(ctx, plan, ' spent of ')}. Late costs can exceed the cap.` : 'Budget cap is the host’s default.';
+      detail.append(h('span', null, `Final cost unknown. ${cost}`));
+    }
+    return detail;
+  }
   function confirmation(h, ctx, repo, plan, dr, api) {
     const a = dr.armed;
     const file = a.act === 'file' && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), a.body);
-    const titles = { draft: 'Draft issues', file: file?.label, 'update-issue': 'Update GitHub Issue',
+    const titles = { draft: a.title || 'Draft issues', file: file?.label, 'update-issue': 'Update GitHub Issue',
       start: 'Start plan', resume: 'Planner', step: a.title || (a.choices ? 'Send choices' : 'More options') };
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
     dialog.setAttribute('aria-labelledby', 'plan-confirm-title');
@@ -73,16 +95,7 @@
     title.id = 'plan-confirm-title';
     head.append(title, api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, api.disarm));
     const fill = (tag, cls, text) => ctx.text.fill(h(tag, cls), text, '', new Set(), 'why');
-    const detail = h('div', 'plan-bar');
-    detail.append(h('strong', null, `Confirm (${a.words}):`), fill('span', 'plan-bar-what', a.label));
-    if (a.body.message) detail.append(fill('div', 'why-block', a.body.message));
-    if (a.act === 'resume') detail.append(h('span', null, 'Run the unanswered turn again. This costs money.'));
-    if (file) detail.append(fill('div', 'why-block', `Project ${repo} · ${file.count}. All stay held. This writes to GitHub.`));
-    else if (a.act !== 'update-issue') {
-      if (plan && !a.choices && api.seatWords(plan)) detail.append(h('span', null, api.seatWords(plan)));
-      const cost = plan ? `${spendOf(ctx, plan, ' spent of ')}. Late costs can exceed the cap.` : 'Budget cap is the host’s default.';
-      detail.append(h('span', null, `Final cost unknown. ${cost}`));
-    }
+    const detail = confirmDetail(h, ctx, repo, plan, a, file, api);
     const actions = h('div', 'plan-bar-row');
     actions.append(api.button(h, 'Cancel', 'btn', 'plan-cancel', false, api.disarm),
       api.button(h, file || a.act === 'update-issue' ? 'Confirm action' : 'Confirm and run', 'btn btn-primary', 'plan-confirm', false, api.confirm));
