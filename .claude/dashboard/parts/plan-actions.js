@@ -223,8 +223,6 @@
       const live = plan.live, match = live && live.run === (live.kind === 'review' ? s.body.round : s.body.run);
       const text = match ? progress(h, ctx, live, plan) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`);
       if (match && !dr.open) text.prepend(ctx.text.fill(h('strong'), titleOf(plan), '', new Set(), 'title'), ' · ');
-      const seat = [[plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? `(${plan.effort})` : ''].filter(Boolean).join(' ');
-      if (s.body.run && seat && !CT().planSameSeat(plan, api.seat)) text.append(' · ', seat);
       row.append(spinner, text);
       const off = Boolean(dr.busy || r.failed || r.readOnly);
       const refused = dr.refusedRetry?.[plan.id];

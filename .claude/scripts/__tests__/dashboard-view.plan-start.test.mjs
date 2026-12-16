@@ -660,8 +660,9 @@ test('the workspace shows the plan in view\'s spend of its cap, and the new spen
   assert.equal(value(), '$1.25 / $5.00');
   await read(2.5);
   assert.equal(value(), '$2.50 / $5.00', 'the next list read shows the new spend');
-  // Bug it catches (#3599): Plan spend stayed frozen at prior settled spend while a draft run ticked live.usd, and
-  // banners() lacked a ` · ` separator before cli / model or the drafting label.
+  // Bug it catches (#3599, #3606): Plan spend stayed frozen at prior settled spend while a draft run ticked live.usd,
+  // banners() lacked the drafting label, and changing Planner effort while running duplicated the recorded seat in
+  // .plan-bar-run alongside the single .plan-head chip.
   plans.sample = [{ ...PLAN, spent: 2.5, state: 'running', run: 2, draftRun: 2,
     live: { run: 2, kind: 'chat', startedAt: '2026-12-08T05:01:00Z', alive: true, lastOutputAt: '2026-12-08T05:01:55Z', usd: 1.25 } }];
   advance(w, 30000); await settle(); await settle();
@@ -671,7 +672,9 @@ test('the workspace shows the plan in view\'s spend of its cap, and the new spen
   const effort = $(w, '#plan-planner-effort');
   effort.value = 'medium';
   effort.dispatchEvent(new w.Event('change', { bubbles: true }));
-  assert.match($(w, '.plan-bar-run').textContent, /Drafting the plan and issues.*\$1\.25 so far · claude \/ claude-opus-5-5 \(high\)/);
+  assert.equal($(w, '.plan-head .chip-info')?.textContent, 'claude · claude-opus-5-5 · high');
+  assert.doesNotMatch($(w, '.plan-bar-run').textContent, /claude\s*[\/·]\s*claude-opus-5-5/,
+    'running banner does not repeat the recorded seat shown in .plan-head');
   plans.sample = [{ ...PLAN, spent: 3.75, state: 'done', run: 2, draftRun: 2 }];
   advance(w, 2000); await settle(); await settle();
   assert.equal(value(), '$3.75 / $5.00', 'settled spend does not double-count live.usd');

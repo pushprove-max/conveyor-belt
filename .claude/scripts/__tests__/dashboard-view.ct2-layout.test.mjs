@@ -727,3 +727,38 @@ test('at 1280px .ct-brand keeps roller padding separate from .top-nav and #top-n
   nav.dispatchEvent(new w.Event('scroll'));
   assert.equal(nav.getAttribute('data-fade'), null, 'no overflow clears data-fade');
 });
+
+// Bug it catches (#3606 F2): at tablet widths (<= 1100px), the old unconditional mask-image on .top-nav kept fading
+// the right 28px even when destinations fit and navFade() removed data-fade.
+test('at 1100px #top-nav applies no edge fade mask when destinations fit and fades only edges with hidden items', () => {
+  const w = page(1100, 'belt');
+  const nav = w.document.getElementById('top-nav');
+  let scrollLeft = 0, clientWidth = 500, scrollWidth = 500;
+  Object.defineProperty(nav, 'scrollLeft', { configurable: true, get: () => scrollLeft, set: (v) => { scrollLeft = v; } });
+  Object.defineProperty(nav, 'clientWidth', { configurable: true, get: () => clientWidth });
+  Object.defineProperty(nav, 'scrollWidth', { configurable: true, get: () => scrollWidth });
+  const maskOf = () => {
+    const s = w.getComputedStyle(nav);
+    return [s.getPropertyValue('mask-image'), s.getPropertyValue('-webkit-mask-image')];
+  };
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), null, 'fitting destinations clear data-fade');
+  assert.deepEqual(maskOf(), ['none', 'none'], 'tablet #top-nav has no mask when destinations fit');
+  scrollWidth = 720;
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), 'right');
+  assert.match(maskOf()[0], /linear-gradient/, 'overflowing right edge applies mask-image');
+  scrollLeft = 100;
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), 'both');
+  assert.match(maskOf()[0], /linear-gradient/, 'overflowing both edges applies mask-image');
+  scrollLeft = 220;
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), 'left');
+  assert.match(maskOf()[0], /linear-gradient/, 'overflowing left edge applies mask-image');
+  scrollWidth = 500;
+  scrollLeft = 0;
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), null);
+  assert.deepEqual(maskOf(), ['none', 'none'], 'clearing overflow removes mask again');
+});

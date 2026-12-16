@@ -729,8 +729,9 @@ test('Plan uses filed mockup/attach badges on stopped filings and avoids @k in c
 
 // Bug it catches (#3599, #3606): during an in-flight draft run, the running banner said "The planner answers the chat"
 // with a bare space before cli / model, Plan spend ignored live.usd, Implementation Tasks told the user to click a
-// disabled Draft Plan & Issues button, and the banner repeated the seat when it matched the Planner bar.
-test('an in-flight draft run shows drafting status in the banner and tasks, seat only when reseated, and live Plan spend', async () => {
+// disabled Draft Plan & Issues button, and changing the Planner menus while running repeated the recorded seat in both
+// .plan-head and .plan-bar-run in two different formats.
+test('an in-flight draft run shows drafting status in the banner and tasks, single header seat chip when reseated, and live Plan spend', async () => {
   const drafting = { ...PLAN, batch: null, state: 'running', run: 2, draftRun: 2, spent: 0.12,
     live: { run: 2, kind: 'chat', startedAt: '2026-12-08T05:01:00Z', alive: true, lastOutputAt: '2026-12-08T05:01:55Z', usd: 1.26 } };
   const w = await page(drafting);
@@ -739,11 +740,14 @@ test('an in-flight draft run shows drafting status in the banner and tasks, seat
   assert.ok(!banner.includes('The planner answers the chat'), 'banner does not report chat');
   assert.ok(banner.includes('$1.26 so far'), 'banner shows live cost');
   assert.ok(!banner.includes('claude / claude-opus-5-5'), 'banner omits seat when it matches the Planner bar');
+  assert.equal($(w, '.plan-head .chip-info'), null, 'header omits seat chip when it matches the Planner bar');
   const effort = $(w, '#plan-planner-effort');
   effort.value = 'medium';
   effort.dispatchEvent(new w.Event('change', { bubbles: true }));
-  assert.ok($(w, '.plan-bar-run').textContent.includes('$1.26 so far · claude / claude-opus-5-5 (high)'),
-    'banner separates running seat with · when Planner bar differs');
+  assert.equal($(w, '.plan-head .chip-info')?.textContent, 'claude · claude-opus-5-5 · high',
+    'header shows single concise recorded-seat chip when Planner bar differs');
+  assert.doesNotMatch($(w, '.plan-bar-run').textContent, /claude\s*[\/·]\s*claude-opus-5-5/,
+    'running banner does not duplicate the recorded seat shown in .plan-head');
   const spend = () => [...w.document.querySelectorAll('.plan-tools .fact-measure')].find((m) => m.querySelector('.fact-label').textContent === 'Plan spend')?.querySelector('.fact-value').textContent;
   assert.equal(spend(), '$1.38 / $5.00', 'Plan spend includes live.usd');
   const taskMsg = $(w, '.plan-doc h2:last-of-type + p').textContent;

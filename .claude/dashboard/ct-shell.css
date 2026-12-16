@@ -487,10 +487,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   .ct { --ct-top-h: calc(56px + env(safe-area-inset-top)); --head-h: var(--ct-top-h); }
   .topbar { padding-top: env(safe-area-inset-top); }
   .ct-brand { padding: 0 6px; }
-  .top-nav { flex: 1 1 auto; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
-    mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
-  /* The strip's end: the last destination scrolls clear of the fade (3px padding + 25px). */
-  .top-nav::after { content: ''; flex: 0 0 25px; }
+  .top-nav { flex: 1 1 auto; }
   .top-right .util-collapse { display: none; }
   #btn-mobile-menu { display: inline-flex; }
   .inst-pill, .needs-pill, #btn-mobile-menu { height: 36px; min-height: 36px; padding-top: 0; padding-bottom: 0; }

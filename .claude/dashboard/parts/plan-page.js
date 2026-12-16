@@ -792,7 +792,7 @@
     const planner = plannerEl(h, ctx, dr, seat, current?.id);
     studio.append(window.PLAN_STATE.subbar(h, ctx, dr, selected, planner, button, screen), canvas);
     const stop = stopFor(dr, r);
-    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, seat }));
+    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop }));
     if (dr.screen !== 'work') {
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
@@ -888,7 +888,7 @@
     view.drawnLocalPicker = view.localPicker;
     const selected = selectedOf(dr, r, plan), now = Date.now();
     if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
-      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r), seat: activeSeat(dr, plan) });
+      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r) });
       scrollBar(dr);
       return;
     }
