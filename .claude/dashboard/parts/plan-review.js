@@ -160,7 +160,7 @@
     const menus = h('div', 'drawer-selects');
     box.append(head, h('p', 'board-from', 'Pick any CLI, model, and effort to inspect the plan for gaps before filing or updating the GitHub issue. Totally optional.'), menus);
     dr.reviewSeats ??= {};
-    const seat = dr.reviewSeats[plan.id] || reviewerOf(role, dr.reseat[plan.id] || plan);
+    const seat = dr.reviewSeats[plan.id] || reviewerOf(role, api.seat);
     const roster = ct.planRoster(role, seat);
     const menu = (key, name, values, value = seat[key]) => {
       const label = h('label', 'field-lbl', name);
@@ -192,8 +192,10 @@
     }
     const sent = ct.planSeatSent(seat, role, 'Reviewer', 'review');
     const blocked = reviewWhy(plan) || sent.error || (!capOf(plan) && 'No reviewer seats available.');
-    box.append(api.button(h, 'Run Optional Review', 'btn btn-primary', 'btn-run-rev', api.busy || Boolean(blocked) || ct.planAtCap(plan),
-      () => api.review({ rev: plan.planRev, seats: [{ ...sent.seat, lens: 'general' }] })));
+    const runBtn = api.button(h, 'Run Optional Review', 'btn btn-primary', 'btn-run-rev', api.busy || Boolean(blocked) || ct.planAtCap(plan),
+      () => api.review({ rev: plan.planRev, seats: [{ ...sent.seat, lens: 'general' }] }));
+    runBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, seat, 'review'));
+    box.append(runBtn);
     if (blocked) box.append(h('div', 'board-from', blocked));
     const fill = (node, value) => ctx.text.fill(node, value, '', new Set(), 'why');
     if (dr.note?.tone === 'bad') box.append(fill(h('div', 'why-block'), dr.note.text));

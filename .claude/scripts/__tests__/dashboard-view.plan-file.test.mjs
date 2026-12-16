@@ -167,7 +167,7 @@ test('Plan lets a picked plan without a batch draft issues after confirmation', 
   const w = await page({ ...PLAN, batch: null });
   assert.match($(w, '.plan-doc h2:last-of-type + p').textContent, /No draft yet.*Draft Plan & Issues/);
   const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
-  assert.equal(draft.textContent, 'Draft Plan & Issues');
+  assert.equal(draft.textContent, 'Draft Plan & Issues Paid run');
   assert.equal(draft.disabled, false);
   assert.equal($(w, '#plan-document-view .plan-start-foot, #plan-file'), null);
   assert.equal($(w, '.plan-revise'), null);
@@ -183,7 +183,7 @@ test('Draft Plan on the last decision confirms before posting while the Plan tab
   const w = await page({ ...PLAN, batch: null, decisions });
   assert.deepEqual(w.planPosts, []);
   $(w, '#plan-stage-2').click();
-  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan →');
+  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan → Paid run');
   $(w, '#plan-dec-next').click();
   await settle();
   assert.ok($(w, '#plan-document-view'));
@@ -235,7 +235,7 @@ test('a refused draft shows the refusal without claiming there is no draft', asy
 test('an outdated draft at the cap explains the disabled header action, gates review until a round exists, and hides filing', async () => {
   const w = await page({ ...PLAN, batchFresh: false, spent: PLAN.planusd });
   const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
-  assert.equal(draft.textContent, 'Re-draft Plan & Issues');
+  assert.equal(draft.textContent, 'Re-draft Plan & Issues Paid run');
   assert.ok(draft.disabled);
   assert.match($(w, '.plan-doc-head').textContent, /reached its cap/);
   assert.equal($(w, '#plan-file'), null);
@@ -317,7 +317,7 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
     shots: [{ id: '111111111111', name: 'before.png' }] };
   const w = await page(plan);
   assert.equal($(w, '.plan-doc h1').textContent, plan.name);
-  assert.equal($(w, '.plan-doc-head #plan-rv-draft.btn-quiet').textContent, 'Re-draft');
+  assert.equal($(w, '.plan-doc-head #plan-rv-draft.btn-quiet').textContent, 'Re-draft Paid run');
   assert.equal($(w, '.plan-summary .chosen').textContent, 'Option B: Grid');
   assert.equal($(w, '.plan-thumb img').alt, 'before.png');
   assert.equal($(w, '.plan-review-drawer'), null);

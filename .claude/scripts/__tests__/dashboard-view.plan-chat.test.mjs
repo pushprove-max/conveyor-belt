@@ -118,11 +118,11 @@ test('Decisions rereads each pick and clear, focuses questions and keeps unsent 
   focus('✓ Where should Clear filter go?', 1);
   assert.equal($(w, '#plan-dec-custom').value, 'Keep it visible.');
   await save(menu.replace('menu', 'menu Chosen'), 1, 'B');
-  click('+ 4 More');
+  click('+ 4 More Paid run');
   assert.match(barText(w), /Ask the planner for 4 more visual options of D2/);
   assert.match(barText(w), /Final cost unknown/);
   $(w, '#plan-cancel').click();
-  click('Send choices');
+  click('Send choices Paid run');
   assert.match(barText(w), /Keep it visible/);
   assert.match(barText(w), /Final cost unknown/);
   $(w, '#plan-cancel').click();
@@ -165,7 +165,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
   input.value = 'Snooze one hour';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
   for (const [label, message, ids] of [['Apply', /D3.*Option D.*Snooze one hour/, 'ABCD'], ['+ 4 More', /4 more visual options.*D3/, 'ABCDEFGH']]) {
-    click(label);
+    click(`${label} Paid run`);
     w.logReply = { events: [], cursor: plan.planRev, more: false };
     $(w, '#plan-confirm').click();
     await settle(); await settle();

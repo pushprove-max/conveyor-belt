@@ -468,7 +468,7 @@
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
         dr.talk[id] = { at, messages: j.messages, failed: false };
         const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
-        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
+        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, j.messages, p, dr.reseat[p.id] || p);
       })
       .catch((e) => {
         if (dr.talk[id] !== token) return;
@@ -686,7 +686,7 @@
       role: roleOf('reviewer'), review: (body) => send(api.repo, { act: 'review', id: api.plan.id, body }) }));
     return drawer;
   }
-  function work(h, ctx, plan, r, stop) {
+  function work(h, ctx, plan, r, stop, seat) {
     const dr = draftOf(view.repo), right = h('div', 'onboard-work');
     if (!plan) {
       right.append(bar(h, ctx, dr));
@@ -696,7 +696,7 @@
     let body;
     if (isDocStage(dr.sections[plan.id])) {
       const { repo } = view;
-      const api = { plan, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
+      const api = { plan, seat, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
       const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible, stop,
         openDecision: (id) => {
           window.PLAN_DEC.stateOf(dr, plan.id).active = id;
@@ -718,7 +718,7 @@
       if (dr.reviewOpen) body.push(reviewDrawer(h, ctx, api));
     } else {
       readTalk(view.repo, plan);
-      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, busy, talk: dr.talk[plan.id]?.messages,
+      body = [window.PLAN_DEC.el(h, ctx, { plan, seat, dr, button, busy, talk: dr.talk[plan.id]?.messages,
         document: (draft) => {
           screen('work', plan.id, 'document');
           if (draft && plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
@@ -810,7 +810,7 @@
     if (dr.screen !== 'work') {
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
-      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop));
+      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop, seat));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;

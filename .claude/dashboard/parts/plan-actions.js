@@ -193,12 +193,18 @@
     }
     return row;
   }
+  function retryButton(h, ctx, plan, off, api) {
+    const retry = api.button(h, 'Retry last turn', 'btn', `plan-rerun-${plan.id}`, off,
+      () => api.armOn('resume', plan, `Run the last turn of plan ${plan.id} again`));
+    retry.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, plan));
+    return retry;
+  }
   function bar(h, ctx, dr, plan, repo, api) {
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
     const tone = barTone(dr);
     if (tone) box.dataset.tone = tone;
-    const { button, armOn } = api;
+    const { button } = api;
     const reason = barReason(h, ctx, plan);
     if (reason) box.append(reason);
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
@@ -208,8 +214,7 @@
       box.append(h('strong', null, 'Run refused'), h('span', null, 'This plan reached its cap. Start a new plan with a new budget.'),
         button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list')));
     } else if (CT().planResumable(plan)) {
-      box.append(button(h, 'Retry last turn', 'btn', `plan-rerun-${plan.id}`, dr.busy,
-        () => armOn('resume', plan, `Run the last turn of plan ${plan.id} again`)));
+      box.append(retryButton(h, ctx, plan, dr.busy, api));
     }
     if (dr.note) box.append(noteRow(h, ctx, dr, api));
     if (api.inFlight(plan)) window.PLAN_LIST.lockRun(box);
@@ -343,7 +348,13 @@
           nodes[idx].remove();
         }
       }
-      row.append(spinner, text, bannerAction(h, plan, dr, r, s, api));
+      const off = Boolean(dr.busy || r.failed || r.readOnly);
+      let actBtn = bannerAction(h, plan, dr, r, s, api);
+      if (actBtn.id === 'plan-rerun-' + plan.id) {
+        actBtn = retryButton(h, ctx, plan, off, api);
+        actBtn.setAttribute('aria-description', s.what + ' of ' + plan.id);
+      }
+      row.append(spinner, text, actBtn);
       if (match && typeof api.toggleNotify === 'function') row.append(notifyToggleEl(h, dr, s, api));
       if (match && s.body.run) row.append(activityEl(h, ctx, plan, live, dr));
       return row;

@@ -353,7 +353,7 @@ test('retry opens a dialog instead of an off-screen section and dismissal restor
   const w = await page('?tab=plan', { sample: [FAILED] });
   for (const label of ['Cancel', 'Close', 'Escape', 'backdrop']) {
     const id = `#plan-rerun-${PLAN.id}`, retry = $(w, id);
-    assert.equal(retry.textContent, 'Retry last turn');
+    assert.equal(retry.textContent, 'Retry last turn Paid run');
     retry.focus();
     retry.click();
     const dialog = $(w, 'dialog.plan-confirm');
@@ -440,7 +440,7 @@ test('Refine posts the reselected issue number after refresh, switching issues a
   assert.equal($(w, '#gh-loaded-box'), null);
   assert.ok($(w, '#plan-start').disabled);
   click(first);
-  click('Refine #3341 →');
+  click('Refine #3341 → Paid run');
   await settle(); await settle();
   assert.equal(w.planPosts[0].url, 'api/plans');
   assert.equal(w.planPosts[0].body.issue, 3341);
@@ -514,7 +514,7 @@ test('typing in issue search filters immediately and clearing it restores all op
   const w = await page('?tab=plan');
   $(w, '#plan-src-issue').click();
   await settle();
-  assert.equal($(w, '#plan-start').textContent, 'Load & Refine Issue →');
+  assert.equal($(w, '#plan-start').textContent, 'Load & Refine Issue → Paid run');
   assert.ok($(w, '#plan-start').disabled);
   type(w, '#gh-search', 'batch');
   assert.equal($(w, '[data-gh="3341"]'), null);
@@ -625,7 +625,7 @@ test('Start Planning sends pasted and dropped images in order and leaves out the
   assert.equal($(w, '#shot-compare img').alt, 'paste.png');
   $(w, '#shot-compare button').click();
   assert.equal(w.document.activeElement, $(w, '.shot-thumb'));
-  click('Start Planning →');
+  click('Start Planning → Paid run');
   await settle(); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: 'api/plans', body: {
     repo: 'sample', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Show the queue',
@@ -1090,4 +1090,85 @@ test('Planner omits .cli-tag and keeps 1M pricing with tooltip visible on both A
   assert.equal($(w, '.inline-seat-bar .cli-tag'), null, 'no redundant .cli-tag on All Plans');
   assert.equal(price().textContent, '$5 / $25 per 1M', '1M pricing stays visible on All Plans');
   assert.equal(price().title, 'Input / output price per 1M tokens');
+});
+
+// Bug it catches (#3608 D3, E5, E6): LLM-triggering buttons across Brief, Decisions (including Draft Plan ->),
+// Draft, and Retry last turn (bar + run banner) lacked consistent .chip.chip-warn.cost-hint cues, showed stale runUsd
+// after reseating, or leaked .cost-hint onto free local actions.
+test('all paid Plan buttons render .cost-hint with runUsd or Paid run, drop stale estimates on reseat, and leave free buttons unmarked', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', chosen: 'A', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+  ];
+  const batch = [{ at: 1, title: 'Issue 1', body: 'Details', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  const priced = { ...PLAN, planRev: 4, runUsd: 0.08, batch, batchFresh: false, decisions, decisionNames: ['D-01', 'D-02'],
+    saved: { decision: true, mockup: false, review: false, filed: false } };
+  const undrafted = { ...priced, id: '111111111111', batch: null, batchFresh: true };
+  const resumable = { ...FAILED, id: '222222222222', runUsd: 0.08 };
+  const deadRun = { ...PLAN, id: '333333333333', state: 'running', run: 2, runUsd: 0.08,
+    live: { kind: 'talk', run: 2, startedAt: '2026-12-08T05:00:00Z', alive: false } };
+  const w = await page('?tab=plan', { sample: [priced, undrafted, resumable, deadRun] });
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css');
+  w.document.head.append(st);
+  const fetch = w.fetch;
+  w.fetch = (url, opt) => (url.startsWith(`api/plans/${priced.id}/draft?`)
+    ? Promise.resolve({ ok: true, status: 200, json: async () => ({ rev: 4, markdown: '# Plan\n', mockup: null, issues: [{ title: 'Issue 1', body: 'Details' }] }) })
+    : fetch(url, opt));
+  const hint = (sel) => $(w, `${sel} .cost-hint`);
+  // 2. Decisions: Apply, + 4 More, and Send choices show ~$0.08 using shared chip/chip-warn styles; free controls have no .cost-hint.
+  for (const sel of ['#plan-apply', '#plan-more', '#plan-send-choices']) {
+    const hEl = hint(sel);
+    assert.equal(hEl?.textContent, '~$0.08', `${sel} shows estimated run cost`);
+    assert.ok(hEl.classList.contains('chip') && hEl.classList.contains('chip-warn'), `${sel} reuses .chip.chip-warn`);
+  }
+  assert.equal($(w, '#plan-more').title, 'Generate 4 more options with the planner (paid run, ~$0.08)');
+  assert.equal(w.getComputedStyle(hint('#plan-more')).whiteSpace, 'nowrap');
+  assert.equal(w.getComputedStyle(hint('#plan-more')).borderRadius, '999px');
+  for (const sel of ['#plan-clear', '#plan-dec-prev', '#plan-dec-next']) {
+    assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
+  }
+  // 3. Draft & Review: Draft/Re-draft and Revise plan show ~$0.08; free actions have no .cost-hint.
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+  for (const sel of ['#plan-rv-draft', '#plan-revise-send']) {
+    assert.equal(hint(sel)?.textContent, '~$0.08', `${sel} shows estimated run cost`);
+  }
+  for (const sel of ['#btn-open-drawer', '#plan-md-copy', '#plan-md-download', '#plan-preflight']) {
+    assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
+  }
+  // Reseating Planner effort drops the stale runUsd estimate and falls back to Paid run across Draft and Decisions.
+  choose(w, '#plan-planner-effort', 'medium');
+  for (const sel of ['#plan-rv-draft', '#plan-revise-send']) {
+    assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} drops stale runUsd after reseat`);
+  }
+  $(w, '#plan-stage-2').click();
+  for (const sel of ['#plan-apply', '#plan-more', '#plan-send-choices']) {
+    assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} drops stale runUsd after reseat`);
+  }
+  assert.equal($(w, '#plan-more').title, 'Generate 4 more options with the planner (paid run)', '+ 4 More tooltip agrees with cost cue after reseat');
+  // Last decision Draft Plan -> shows ~$0.08 when ready to draft and falls back to Paid run when reseated.
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${undrafted.id}`).click();
+  $(w, '#plan-dec-2').click();
+  assert.equal(hint('#plan-dec-next')?.textContent, '~$0.08', 'Draft Plan -> shows estimated run cost');
+  choose(w, '#plan-planner-effort', 'medium');
+  assert.equal(hint('#plan-dec-next')?.textContent, 'Paid run', 'Draft Plan -> drops stale runUsd after reseat');
+  // Retry last turn in #plan-bar (resumable plan) shows ~$0.08 and keeps it after reseat because resume uses plan's seat.
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${resumable.id}`).click();
+  assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, '~$0.08', 'bar Retry last turn shows runUsd');
+  choose(w, '#plan-planner-effort', 'medium');
+  assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, '~$0.08', 'bar Retry last turn keeps plan seat runUsd');
+  // Retry last turn in .run-banner (dead running process) shows ~$0.08.
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${deadRun.id}`).click();
+  assert.equal(hint(`.plan-bar-run #plan-rerun-${deadRun.id}`)?.textContent, '~$0.08', 'run-banner Retry last turn shows runUsd');
+  // 1. Brief: Start Planning -> shows Paid run; free composer buttons have no .cost-hint.
+  $(w, '#plan-back').click();
+  assert.equal(hint('#plan-start')?.textContent, 'Paid run');
+  for (const sel of ['#plan-discard', '#btn-shot-attach', '#plan-src-issue']) {
+    assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
+  }
 });

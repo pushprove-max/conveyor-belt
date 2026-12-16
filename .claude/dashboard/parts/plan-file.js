@@ -454,7 +454,7 @@
       fill(ctx, error, e.message);
     }
   }
-  function reviseBox(h, api) {
+  function reviseBox(h, ctx, api) {
     const { dr, plan: p } = api, box = h('div', 'plan-revise');
     const input = h('textarea', 'field'), busy = api.busy || dr.live?.id === p.id;
     dr.reviseText ||= {};
@@ -467,6 +467,7 @@
     const send = api.button(h, 'Revise plan', 'btn btn-primary', 'plan-revise-send',
       busy || !input.value.trim(), () => api.revise(input.value));
     send.title = 'Revise plan (Cmd+Enter or Ctrl+Enter)';
+    send.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat));
     const hint = window.PLAN_STATE.submitHint(h, 'to revise', 'board-from plan-key-hint plan-revise-hint');
     input.addEventListener('input', () => {
       dr.reviseText[p.id] = input.value;
@@ -489,7 +490,7 @@
     card.append(top);
     if (frozen) card.append(h('small', null, 'Filing froze this batch. You can read it here.'));
     else if (!current) card.append(h('small', null, 'The decisions or mockup changed.'));
-    if (!frozen) card.append(reviseBox(h, api));
+    if (!frozen) card.append(reviseBox(h, ctx, api));
     if (source.markdown === null) card.append(h('small', null, 'This batch names another plan file. You can read its issues below.'));
     else {
       card.append(window.PLAN_MD.el(h, source.markdown));
@@ -776,8 +777,10 @@
     why.append(h('strong', 'why-label', 'First refusal from the batch validator:'));
     fill(ctx, why, text);
     const fixes = h('div', 'plan-bar-row');
-    fixes.append(api.button(h, 'Draft again', 'btn', 'plan-file-draft',
-      api.busy || Boolean(window.PLAN_REVIEW.draftWhy(p)) || window.CT_SHELL.planAtCap(p), () => api.draft(p)));
+    const draftAgain = api.button(h, 'Draft again', 'btn', 'plan-file-draft',
+      api.busy || Boolean(window.PLAN_REVIEW.draftWhy(p)) || window.CT_SHELL.planAtCap(p), () => api.draft(p));
+    draftAgain.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat));
+    fixes.append(draftAgain);
     why.append(fixes);
     return why;
   }
@@ -892,8 +895,10 @@
   }
   function docActions(h, ctx, api, draft, list, g, filing, ps, refused) {
     const p = api.plan, st = stateOf(api.dr, p.id), read = list.length ? readSource(api, st, list.length) : null, actions = h('div', 'plan-bar-row');
-    actions.append(api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
-      Boolean(draft.why), () => api.draft(p)));
+    const draftBtn = api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
+      Boolean(draft.why), () => api.draft(p));
+    draftBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, p, api.seat));
+    actions.append(draftBtn);
     if (draft.primary && draft.why) actions.append(fill(ctx, h('small', 'board-from'), draft.why));
     const reviewWhy = window.PLAN_REVIEW.reviewDrawerWhy(p);
     const review = api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', Boolean(reviewWhy), api.review);

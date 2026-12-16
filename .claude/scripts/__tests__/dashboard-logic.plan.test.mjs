@@ -1169,3 +1169,47 @@ test('planActivitySummary, planActivityItems and planCompletedRuns format live a
   assert.deepEqual(plain(CT.planCompletedRuns(null, doneList)), []);
   assert.deepEqual(plain(CT.planCompletedRuns([], [])), []);
 });
+
+// Bug it catches (#3608 D3, E1, E2): paidActionHint and moreText quoted planner runUsd for review actions instead of
+// seatUsd, left stale runUsd in + 4 More's tooltip after reseating, or failed to normalize OpenCode and Antigravity IDs.
+test('PLAN_START.paidActionHint and PLAN_DEC.moreText: price planner runs from runUsd, reviews from seatUsd, and drop stale estimates on reseat', () => {
+  const { paidActionHint } = ctx.window.PLAN_START, D = rvCtx.window.PLAN_DEC;
+  const moneyCtx = { money: (v, est) => `${est ? '~' : ''}$${v.toFixed(2)}` };
+  assert.equal(paidActionHint(moneyCtx, { runUsd: 0.08 }, null), '~$0.08');
+  assert.equal(paidActionHint(moneyCtx, { runUsd: 0 }, null), '~$0.00');
+  const plan = {
+    cli: 'claude', model: 'claude-opus-5-5', effort: 'high', runUsd: 0.12,
+    seatUsd: [
+      { cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 },
+      { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 },
+      { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'high', usd: 0.25, n: 1 },
+      { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'high', usd: 0.45, n: 1 },
+    ],
+  };
+  const same = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high' };
+  const reseated = { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' };
+  assert.equal(paidActionHint(moneyCtx, plan, same), '~$0.12');
+  assert.equal(paidActionHint(moneyCtx, { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'high', runUsd: 0.05 },
+    { cli: 'opencode', model: 'prov/m-2', effort: 'high' }), '~$0.05', 'normalizes OpenCode prefix');
+  assert.equal(paidActionHint(moneyCtx, { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'high', runUsd: 0.09 },
+    { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'low' }), '~$0.09', 'normalizes embedded Antigravity effort');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' }), 'Paid run', 'different CLI drops stale runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }), 'Paid run', 'different model drops stale runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, reseated), 'Paid run', 'different effort drops stale runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'claude', model: '', effort: 'high' }), 'Paid run', 'unpicked model drops stale runUsd');
+  assert.equal(D.moreText(moneyCtx, null, plan, same), 'Generate 4 more options with the planner (paid run, ~$0.12)');
+  assert.equal(D.moreText(moneyCtx, null, plan, reseated), 'Generate 4 more options with the planner (paid run)', 'moreText drops stale runUsd after reseat');
+  assert.equal(D.moreUsd([{ role: 'assistant', usd: 0.08 }], { cli: 'claude', model: 'claude-opus-5-5', effort: 'high' }, reseated), null, 'legacy talk estimate drops after reseat');
+  assert.equal(paidActionHint(moneyCtx, plan, same, 'review'), '~$1.20', 'review uses seatUsd, never planner runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }, 'review'), '~$0.30');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'opencode', model: 'prov/m-2', effort: 'high' }, 'review'), '~$0.25', 'review normalizes OpenCode prefix');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'low' }, 'review'), '~$0.45', 'review normalizes Antigravity effort');
+  assert.equal(paidActionHint(moneyCtx, plan, reseated, 'review'), 'Paid run', 'unmatched review seat falls back to Paid run');
+  assert.equal(paidActionHint(moneyCtx, { ...plan, seatUsd: [] }, same, 'review'), 'Paid run', 'empty seatUsd never falls back to runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'claude', model: '', effort: 'high' }, 'review'), 'Paid run', 'incomplete review seat returns Paid run');
+  assert.equal(paidActionHint(moneyCtx, { seatUsd: [{ ...same, usd: -1 }] }, same, 'review'), 'Paid run', 'negative seatUsd returns Paid run');
+  for (const [p, s] of [[null, same], [{}, null], [{ runUsd: null }, null], [{ runUsd: -0.01 }, null],
+    [{ runUsd: Number.NaN }, null], [{ runUsd: Number.POSITIVE_INFINITY }, null], [{ runUsd: '0.08' }, null]]) {
+    assert.equal(paidActionHint(moneyCtx, p, s), 'Paid run');
+  }
+});

@@ -184,7 +184,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.equal(w.planPosts.length, 0);
   fresh(1);
   const base = 'api/plans/' + PLAN.id;
-  assert.deepEqual(await click('Run Optional Review'), { url: base + '/review', body: { repo: 'sample', rev: PLAN.planRev, seats: [reviewer] } });
+  assert.deepEqual(await click('Run Optional Review Paid run'), { url: base + '/review', body: { repo: 'sample', rev: PLAN.planRev, seats: [reviewer] } });
   // A fast review can finish before the first list refresh and leave the start banner over its results.
   assert.equal($(w, '.plan-review-drawer[open] .finding')?.dataset.finding, 'F1');
   assert.doesNotMatch($(w, '#plan-bar').textContent, /review round 1 started/);
@@ -202,7 +202,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.match($(w, '.finding.accepted').textContent, /Accepted/);
   assert.equal($(w, '.finding button'), null, 'acceptance makes the round stale');
   fresh(2);
-  await click('Run Optional Review');
+  await click('Run Optional Review Paid run');
   plan.round.findings[1] = { ...ROUND.findings[1], disposition: { state: 'decline' } };
   // A read-only refresh must lock writes without trapping the owner in the dialog.
   w.plansReply = () => ({ ok: true, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: async () => [plan] });
@@ -301,4 +301,33 @@ test('the review drawer locks Effort with tooltip on embedded-effort Antigravity
   assert.equal($(w, '#r-effort').title, '');
   choose('effort', 'low');
   assert.equal($(w, '#r-effort').value, 'low');
+});
+
+// Bug it catches (#3608 D3, E1): Run Optional Review omitted its .cost-hint cue, showed the planner's runUsd instead
+// of the host's per-seat review cost (seatUsd), or attached .cost-hint to free drawer actions.
+test('Run Optional Review renders .cost-hint from seatUsd, ignores planner runUsd, and leaves free drawer actions unmarked', async () => {
+  const w = await page({ ...PLAN, runUsd: 0.15 });
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const hint = (sel) => $(w, `${sel} .cost-hint`);
+  const choose = (id, value) => {
+    const field = $(w, '#r-' + id);
+    field.value = value;
+    field.dispatchEvent(new w.Event('change'));
+  };
+  assert.equal($(w, '#r-cli').value, 'codex');
+  assert.equal(hint('#btn-run-rev')?.textContent, 'Paid run', 'unpriced codex high review seat shows Paid run');
+  choose('effort', 'medium');
+  assert.equal(hint('#btn-run-rev')?.textContent, '~$0.30', 'priced codex medium review seat shows seatUsd');
+  choose('cli', 'claude');
+  assert.equal($(w, '#r-model').value, 'claude-opus-5-5');
+  assert.equal(hint('#btn-run-rev')?.textContent, 'Paid run', 'unpriced claude medium review seat shows Paid run');
+  choose('effort', 'high');
+  assert.equal(hint('#btn-run-rev')?.textContent, '~$1.20', 'matching planner seat shows review seatUsd ($1.20), not planner runUsd ($0.15)');
+  choose('effort', 'low');
+  assert.equal(hint('#btn-run-rev')?.textContent, 'Paid run', 'unpriced reviewer effort reverts to Paid run');
+  for (const sel of ['#plan-review-close', '#accept-F1', '#decline-F1']) {
+    assert.equal(hint(sel), null, `free drawer button ${sel} has no .cost-hint`);
+  }
 });

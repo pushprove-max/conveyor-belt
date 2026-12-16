@@ -46,7 +46,7 @@ test('Start plan opens the plan the server says it started, not the list\'s newe
   const brief = $(w, '#plan-brief');
   brief.value = 'Add a retry list';
   brief.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.equal($(w, '#plan-start').textContent, 'Start Planning →');
+  assert.equal($(w, '#plan-start').textContent, 'Start Planning → Paid run');
   assert.match($(w, '.composer-foot').textContent, /claude-opus-5-5 \(medium\)/);
   assert.deepEqual(w.planPosts, []);
   $(w, '#plan-start').click();
@@ -359,6 +359,16 @@ test('the panel frees the fixed dock, the canvas excludes the subbar and decisio
   assert.equal(w.getComputedStyle(canvas).maxWidth, '1080px');
   assert.equal(w.getComputedStyle(canvas.closest('.panel')).contain, 'none');
   assert.equal(w.getComputedStyle(canvas.querySelector('.float-dock')).position, 'fixed');
+  assert.equal($(w, '.subbar .cli-tag'), null);
+  const cli = w.document.createElement('span');
+  cli.className = 'chip cli-antigravity';
+  const other = w.document.createElement('span');
+  other.className = 'chip cli-opencode';
+  w.document.body.append(cli, other);
+  const backgrounds = [cli, other].map((el) => w.getComputedStyle(el).backgroundColor);
+  cli.remove(); other.remove();
+  assert.equal(new Set(backgrounds).size, 2);
+  assert.ok(!backgrounds.includes('rgba(0, 0, 0, 0)'));
   const tones = labels.map((label, i) => {
     $(w, '#plan-dec-' + (i + 1)).click();
     const pill = $(w, '.plan-decisions .cat-pill');
@@ -467,7 +477,7 @@ test('long names and four choices wrap without losing the comparison, note or re
   assert.equal(comparison().scrollLeft, 35);
   const kept = w.document.activeElement;
   assert.deepEqual([kept.id, kept.value, kept.selectionStart, kept.selectionEnd], ['plan-dec-custom', 'Keep it visible.', 2, 6]);
-  click('#plan-send-choices', 'Send choices');
+  click('#plan-send-choices', 'Send choices Paid run');
   assert.match($(w, 'dialog.plan-confirm').textContent, /Option C, changed: Keep it visible/);
   click('#plan-cancel', 'Cancel');
   assert.equal(w.document.activeElement.id, 'plan-send-choices');
@@ -906,7 +916,7 @@ test('final decision Draft Plan confirms with reseated seat, budget and unsent n
     return Promise.resolve({ ok: true, status: 202, text: async () => `{"plan":"${base.id}","run":2,"runId":"${base.id}.2"}` });
   };
   $(w, '#plan-dec-2').click();
-  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan →');
+  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan → Paid run');
   // Type an unsent custom note on D-02 and reseat the planner effort to medium.
   const note = $(w, '#plan-dec-custom');
   note.value = 'Keep cards compact';

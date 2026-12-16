@@ -127,19 +127,49 @@
     }));
     return out;
   }
-  // The + 4 More tooltip shows the mean cost in USD of the plan's runs so far from p's runUsd (`plan list`,
+  const isUsd = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  const trimmed = (v) => (typeof v === 'string' ? v.trim() : '');
+  function seatFields(src, fallbackCli) {
+    const ct = window.CT_SHELL, cli = trimmed(src?.cli), c = cli || fallbackCli;
+    const model = ct.bareModel(c, trimmed(src?.model));
+    const effort = (c && model && ct.modelEncodesEffort(c, model)) || trimmed(src?.effort);
+    return { cli, model, effort };
+  }
+  // Whether seat still matches plan's recorded seat on every field plan specifies, normalizing OpenCode's opencode:
+  // prefix and Antigravity's embedded effort suffix so planner cost cues never quote a stale estimate after reseating.
+  function seatMatchesPlan(p, seat) {
+    if (!obj(seat)) return true;
+    const rec = seatFields(p, trimmed(seat.cli)), cur = seatFields(seat, rec.cli);
+    return (!rec.cli || cur.cli === rec.cli)
+      && (!rec.model || cur.model === rec.model)
+      && (!rec.effort || cur.effort === rec.effort);
+  }
+  // The mean cost in USD of one review seat matching seat on this host from p.seatUsd (`plan list`, planseatusd() of
+  // lib/planrun.sh), normalizing OpenCode's prefix and Antigravity's embedded effort; null when none matches.
+  function reviewSeatUsd(p, seat) {
+    if (!obj(p) || !Array.isArray(p.seatUsd) || !obj(seat)) return null;
+    const s = seatFields(seat);
+    if (!s.cli || !s.model || !s.effort) return null;
+    const hit = p.seatUsd.find((row) => {
+      if (!obj(row) || !isUsd(row.usd)) return false;
+      const r = seatFields(row);
+      return r.cli === s.cli && r.model === s.model && r.effort === s.effort;
+    });
+    return hit ? hit.usd : null;
+  }
+  // The mean cost in USD of one planner run on seat (defaulting to p's recorded seat) from p.runUsd (`plan list`,
   // planrunusd() of lib/planrun.sh: of its spend ledger's priced run lines, a run that saved no answer too; null with
   // none). A record with no runUsd (an older engine's) takes it from messages, the plan's saved talk: of its planner
-  // lines (each run's answer, planline()), those with a usd of 0 or more. null when none has one.
-  function moreUsd(messages, p) {
-    const usd = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
-    if (obj(p) && Object.hasOwn(p, 'runUsd')) return usd(p.runUsd) ? p.runUsd : null;
-    const u = (Array.isArray(messages) ? messages : []).filter((m) => obj(m) && m.role === 'assistant' && usd(m.usd));
+  // lines (each run's answer, planline()), those with a usd of 0 or more. null when reseated or none has one.
+  function moreUsd(messages, p, seat) {
+    if (obj(p) && !seatMatchesPlan(p, seat)) return null;
+    if (obj(p) && Object.hasOwn(p, 'runUsd')) return isUsd(p.runUsd) ? p.runUsd : null;
+    const u = (Array.isArray(messages) ? messages : []).filter((m) => obj(m) && m.role === 'assistant' && isUsd(m.usd));
     return u.length ? u.reduce((a, m) => a + m.usd, 0) / u.length : null;
   }
-  // The + 4 More tooltip includes the cost to two decimals when available.
-  const moreText = (ctx, messages, p) => {
-    const u = moreUsd(messages, p);
+  // The + 4 More tooltip includes the cost to two decimals when available for the selected seat.
+  const moreText = (ctx, messages, p, seat) => {
+    const u = moreUsd(messages, p, seat);
     return `Generate 4 more options with the planner (paid run${u === null ? '' : `, ${ctx.money(u, true)}`})`;
   };
   // The Decisions tab counts chosen options (including any optimistic pick) except on decisions marked for revisit.
@@ -328,6 +358,7 @@ body>* { max-width:100% }
     const apply = api.button(h, 'Apply', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
       () => api.turn(`Customize decision ${d.id}${chosen ? ', Option ' + chosen : ''}: ${f.value.trim()}`, 'Apply', { [d.id]: f.value }));
     apply.title = 'Send a paid planner turn to tweak this decision. Works with or without a pick (Cmd+Enter or Ctrl+Enter).';
+    apply.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     f.addEventListener('input', () => {
       apply.disabled = api.busy || !f.value.trim();
       api.custom(d.id, f.value);
@@ -338,11 +369,13 @@ body>* { max-width:100% }
       if (!api.busy && !apply.disabled) apply.click();
     });
     const more = api.button(h, '+ 4 More', 'btn btn-cost btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
-    more.title = moreText(ctx, api.talk, api.plan);
+    more.title = moreText(ctx, api.talk, api.plan, api.seat);
+    more.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     const prevBtn = api.button(h, '← Previous', 'btn btn-sm', 'plan-dec-prev', !prev, () => prev && api.go(prev.id));
     const act = nextAction(api.plan, next, api.busy);
     const nextBtn = api.button(h, act.label, nextClass(chosen), 'plan-dec-next', false,
       () => next ? api.go(next.id) : api.document(act.draft));
+    if (act.draft) nextBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     const help = ctx.text.fill(h('p', 'plan-dec-dock-help'),
       'Apply sends a paid planner turn to tweak this decision (pick optional). + 4 More asks for 4 more options (paid).',
       '', new Set(), 'why');
@@ -404,11 +437,13 @@ body>* { max-width:100% }
       main.append(h('h2', null, 'How They Compare'), compare);
     }
     const footer = footerEl(h, ctx, d, st, list, bad, chosen, api);
+    const sendBtn = footer?.querySelector?.('#plan-send-choices');
+    if (sendBtn) sendBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     const note = bad && footer?.querySelector?.('.plan-dec-send-note');
     if (note) note.parentNode.replaceChild(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(false, bad), '', new Set(), 'why'), note);
     main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, api), footer);
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan), st), main);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, nextClass, custom, choices, revisitOf, moreUsd, moreText, decidedOf, prevOf, nextOf, recommendedPicks, shouldSkipCardClick, sendChoicesHelp, stepDecision, decisionKeyAction, previewTheme, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, nextClass, custom, choices, revisitOf, reviewSeatUsd, moreUsd, moreText, decidedOf, prevOf, nextOf, recommendedPicks, shouldSkipCardClick, sendChoicesHelp, stepDecision, decisionKeyAction, previewTheme, el };
 })();

@@ -76,7 +76,7 @@ test('a live mockup must count up without a refresh and block conflicting action
   assert.equal($(w, '.plan-bar-run .chip-warn').textContent, "the run's process is gone");
   assert.doesNotMatch(bar(), /Stop run|process alive/);
   const retry = $(w, '.plan-bar-run button');
-  assert.equal(retry.textContent, 'Retry last turn');
+  assert.equal(retry.textContent, 'Retry last turn Paid run');
   retry.click();
   $(w, '#plan-confirm').click();
   await settle(); await settle();
