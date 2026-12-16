@@ -258,5 +258,5 @@
     const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
-  window.PLAN_START = { el, plannerEl, thumbnails };
+  window.PLAN_START = { el, plannerEl, thumbnails, seatPriceText };
 })();

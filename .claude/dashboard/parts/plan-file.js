@@ -235,8 +235,10 @@
       box.remove();
       ctx.focusQuiet(document.getElementById('plan-edit') || document.getElementById('plan-query'));
     }
+    const loading = h('p', 'board-from plan-edit-loading', 'Loading saved draft…');
+    loading.setAttribute('role', 'status');
     head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
-    box.append(head, error);
+    box.append(head, loading, error);
     box.addEventListener('cancel', (e) => { e.preventDefault(); if (!dr.busy) close(); });
     document.body.append(box);
     if (box.showModal) box.showModal();
@@ -253,6 +255,7 @@
     try {
       const edit = await fetchSource(api, n);
       if (!box.isConnected) return;
+      loading.remove();
       if (!canEdit(p, edit)) throw new Error('Reload the page to check this draft.');
       field(box, 'Plan Markdown', edit, 'markdown', 'plan');
       edit.issues.forEach((x, i) => {
@@ -264,8 +267,11 @@
       const actions = h('div', 'plan-name-actions');
       actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close),
         button(h, 'Save draft', 'btn btn-primary', 'plan-save-draft', false, () => saveDraft(ctx, api, edit, box, error, close)));
-      box.append(h('div', 'plan-bar plan-name-info', 'Save the plan and issues together. A change needs another review. This does not run a model.'), actions, error);
-    } catch (e) { fill(ctx, error, e.message); }
+      box.append(h('div', 'plan-bar plan-name-info', 'Save the plan and issues together. Editing marks any prior review stale. Review remains optional. This does not run a model.'), actions, error);
+    } catch (e) {
+      loading.remove();
+      fill(ctx, error, e.message);
+    }
   }
   function reviseBox(h, api) {
     const { dr, plan: p } = api, box = h('div', 'plan-revise');
@@ -559,6 +565,14 @@
     why.append(fixes);
     return why;
   }
+  function taskRowEl(h, ctx, x) {
+    const row = h('div', 'task-row');
+    row.id = 'task-' + x.at;
+    row.append(fill(ctx, h('strong'), `${x.at}. ${x.title}`));
+    const summary = x.body.split('\n').find((line) => line.trim() && !line.startsWith('#'));
+    if (summary) row.append(fill(ctx, h('div'), summary));
+    return row;
+  }
   function documentEl(h, ctx, api, list, g, filing) {
     const p = api.plan, section = h('section', 'plan-doc'), head = h('header', 'plan-doc-head');
     const title = h('div'), label = h('div', 'eyebrow', 'Implementation Plan'), actions = h('div', 'plan-bar-row');
@@ -566,7 +580,9 @@
     actions.append(api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
       Boolean(draft.why), () => api.draft(p)));
     if (draft.primary && draft.why) actions.append(fill(ctx, h('small', 'board-from'), draft.why));
-    const review = api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', false, api.review);
+    const reviewWhy = window.PLAN_REVIEW.reviewDrawerWhy(p);
+    const review = api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', Boolean(reviewWhy), api.review);
+    if (reviewWhy) review.title = reviewWhy;
     actions.append(review);
     if (p.issueNum) {
       label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
@@ -591,14 +607,7 @@
     section.append(h('h2', null, 'Settled Decisions'), decisionsEl(h, ctx, p, list.length),
       h('h2', null, 'Implementation Tasks'));
     if (p.batch == null) section.append(fill(ctx, h('p', 'board-from'), `No draft yet. Click ${draft.label} to create the tasks.`));
-    for (const x of list) {
-      const row = h('div', 'task-row');
-      row.id = 'task-' + x.at;
-      row.append(fill(ctx, h('strong'), `${x.at}. ${x.title}`));
-      const summary = x.body.split('\n').find((line) => line.trim() && !line.startsWith('#'));
-      if (summary) row.append(fill(ctx, h('div'), summary));
-      section.append(row);
-    }
+    section.append(...list.map((x) => taskRowEl(h, ctx, x)));
     return section;
   }
   function el(h, ctx, api) {

@@ -884,7 +884,8 @@ You can read the last list but cannot change plans until the next good read. Onl
 **All Plans** returns to the list. **Decisions** shows how many choices you made and how many there are.
 Click **Plan** to read the saved draft. Before filing starts, tell the planner what to change in **Modify plan**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. The Board shows progress and opens the revised draft
-when the planner finishes. To make the changes yourself, click **Edit draft**.
+when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
+while the Board reads the saved draft. Saving marks any prior review stale, and review remains optional.
 These tabs keep the last plan you opened. Before you open one, they use a running plan or the first active plan.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
@@ -997,9 +998,12 @@ The start message disappears when the run ends. If the run fails, the Board show
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
 to replace the issue body with the decisions and draft.
 
-For a second opinion, click **Review with Another Model**. The review drawer slides over the **Plan** tab.
+**Review with Another Model** stays disabled with a tooltip until a current draft exists and no run is active, unless
+the plan already has a review round. For a second opinion, click **Review with Another Model**. The review drawer
+slides over the **Plan** tab.
 Before the first review, a dashed box shows where the findings will appear.
-Choose a CLI, model and effort. Click **Run Optional Review**.
+Choose a CLI, model and effort. The drawer shows the selected model's price in dollars per 1M input and output
+tokens, or "No price (not listed)". Click **Run Optional Review**.
 The drawer stays open to show progress and findings. The start message clears when the Board sees that round
 or a later one for the same plan.
 Below the document title, you can see who is reviewing the plan, check the elapsed time or click **Stop review**.
@@ -1008,9 +1012,11 @@ When the review ends, the document and the review button show how many findings 
 Click **Open review** to see the findings or try again.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Hover over a finding to highlight the tasks it quotes.
 
-**Dismiss** records a decline with the reason “Dismissed in Plan”. **Apply to Plan** records your acceptance.
+**Dismiss** records a decline with the reason "Dismissed in Plan". **Accept finding** records your acceptance and
+marks the finding **Accepted**.
 Click **Close** or click outside the drawer to return to the draft. You can still close the drawer if the Board
-cannot confirm write access after a refresh. If you accepted a finding, edit the draft yourself.
+cannot confirm write access after a refresh. To address an accepted finding before filing, update the plan with
+**Revise plan** or **Edit draft**.
 After you change the draft, run the review again before you decide on another finding.
 
 For one standalone issue, the Board shows **@1 · Issue**. Click **File 1 held issue**.

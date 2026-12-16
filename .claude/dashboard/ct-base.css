@@ -659,7 +659,7 @@ dialog.plan-review-drawer { margin: 0 0 0 auto; padding: 0; max-width: 100%; max
 .plan-review .sev.is-high { background: var(--bad-bg); color: var(--bad); }
 .plan-review .sev.is-warn { background: var(--warn-bg); color: var(--warn); }
 .plan-review .finding .board-from { margin: 5px 0 9px; line-height: 1.5; }
-.plan-review .finding.applied { background: var(--ok-bg); border-color: var(--ok); }
+.plan-review .finding.accepted { background: var(--ok-bg); border-color: var(--ok); }
 .plan-review .finding.dismissed { opacity: .5; }
 .task-row.highlighted { border-color: var(--warn); background: var(--warn-bg); }
 @media (max-width: 400px) { .drawer-selects { grid-template-columns: 1fr; } }

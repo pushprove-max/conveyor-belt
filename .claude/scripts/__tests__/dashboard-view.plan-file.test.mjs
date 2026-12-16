@@ -224,15 +224,64 @@ test('a refused draft shows the refusal without claiming there is no draft', asy
   assert.doesNotMatch($(w, '.plan-doc').textContent, /No draft yet/);
 });
 
-test('an outdated draft at the cap explains the disabled header action and hides filing but keeps review accessible', async () => {
+test('an outdated draft at the cap explains the disabled header action, gates review until a round exists, and hides filing', async () => {
   const w = await page({ ...PLAN, batchFresh: false, spent: PLAN.planusd });
   const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
   assert.equal(draft.textContent, 'Re-draft Plan & Issues');
   assert.ok(draft.disabled);
   assert.match($(w, '.plan-doc-head').textContent, /reached its cap/);
   assert.equal($(w, '#plan-file'), null);
-  $(w, '.plan-doc-head #btn-open-drawer').click();
-  assert.ok($(w, '.plan-review-drawer[open] .plan-review'));
+  const review = $(w, '.plan-doc-head #btn-open-drawer');
+  assert.ok(review.disabled);
+  assert.match(review.title, /Save a current draft to enable review/);
+  const prior = { ...PLAN, batchFresh: false, spent: PLAN.planusd,
+    round: { round: 1, state: 'done', key: { planRev: 3 }, seats: [], findings: [] } };
+  const w2 = await page(prior);
+  const review2 = $(w2, '.plan-doc-head #btn-open-drawer');
+  assert.equal(review2.disabled, false);
+  review2.click();
+  assert.ok($(w2, '.plan-review-drawer[open] .plan-review'));
+});
+
+// Bug it catches (#3603): Review with Another Model stayed enabled before a draft existed or while a planner run was active.
+test('Review with Another Model is disabled with a tooltip before a draft exists or while a planner run is active', async () => {
+  const noDraft = await page({ ...PLAN, batch: null, batchFresh: false });
+  const b1 = $(noDraft, '.plan-doc-head #btn-open-drawer');
+  assert.ok(b1.disabled);
+  assert.match(b1.title, /Save a current draft to enable review/);
+  const active = await page({ ...PLAN, batchFresh: true, state: 'running', live: { kind: 'draft', run: 2 } });
+  const b2 = $(active, '.plan-doc-head #btn-open-drawer');
+  assert.ok(b2.disabled);
+  assert.match(b2.title, /in flight|Wait for the run/);
+});
+
+// Bug it catches (#3603): Edit draft opened an empty modal while /draft was in flight, and claimed a change needed another review.
+test('Edit draft shows a loading indicator while fetching /draft, clears it on load or error, and states review is optional', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  let resolveDraft, rejectDraft;
+  const origFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url === `api/plans/${ID}/draft?repo=sample`) {
+      return new Promise((res, rej) => { resolveDraft = res; rejectDraft = rej; });
+    }
+    return origFetch(url, opt);
+  };
+  $(w, '#plan-edit').click();
+  assert.match($(w, 'dialog.plan-confirm [role="status"]').textContent, /Loading saved draft/);
+  const payload = w.draftReply(`api/plans/${ID}/draft?repo=sample`);
+  resolveDraft({ ok: true, status: 200, json: async () => payload });
+  await settle();
+  assert.equal($(w, 'dialog.plan-confirm [role="status"]'), null);
+  const info = $(w, 'dialog.plan-confirm .plan-name-info').textContent;
+  assert.match(info, /Editing marks any prior review stale\. Review remains optional\. This does not run a model\./);
+  assert.doesNotMatch(info, /A change needs another review/);
+  $(w, '#plan-close').click();
+  $(w, '#plan-edit').click();
+  assert.match($(w, 'dialog.plan-confirm [role="status"]').textContent, /Loading saved draft/);
+  rejectDraft(new TypeError('Failed to fetch'));
+  await settle();
+  assert.equal($(w, 'dialog.plan-confirm [role="status"]'), null);
+  assert.match($(w, 'dialog.plan-confirm [role="alert"]').textContent, /Could not read this revision/);
 });
 
 test('saving unchanged fields through Rename and inline Edit keeps a valid Preflight', async () => {

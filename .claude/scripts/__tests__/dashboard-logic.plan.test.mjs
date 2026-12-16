@@ -80,7 +80,21 @@ test('draft and review require saved picks, but talk alone leaves review availab
   assert.ok(RV.reviewWhy({ ...p, batchFresh: false }));
   assert.ok(RV.draftWhy({ ...p, saved: { ...p.saved, decision: false } }));
   assert.ok(RV.draftWhy({ ...p, state: 'running' }));
+  assert.ok(RV.draftWhy({ ...p, live: { kind: 'draft', run: 2 } }));
   assert.ok(RV.draftWhy({ ...p, filing: {} }));
+});
+
+// Bug it catches (#3603): Review with Another Model stayed enabled before a draft existed or while a run was active,
+// or blocked access to an existing review round when the draft became stale or another run started.
+test('reviewDrawerWhy blocks opening before a fresh draft or during a run unless a prior review round exists', () => {
+  const p = { id: '0123456789ab', saved: { decision: true, filed: false, review: false, mockup: false }, batchFresh: true };
+  const round = { round: 1, state: 'done', key: { planRev: 3 }, seats: [], findings: [] };
+  assert.equal(RV.reviewDrawerWhy(p), '');
+  assert.match(RV.reviewDrawerWhy({ ...p, batch: null, batchFresh: false }), /Save a current draft/);
+  assert.match(RV.reviewDrawerWhy({ ...p, state: 'running' }), /Wait for the run to finish/);
+  assert.match(RV.reviewDrawerWhy({ ...p, live: { kind: 'draft', run: 2 } }), /Wait for the run to finish/);
+  assert.equal(RV.reviewDrawerWhy({ ...p, batch: null, batchFresh: false, round }), '');
+  assert.equal(RV.reviewDrawerWhy({ ...p, state: 'running', round }), '');
 });
 
 // Bug it catches (issue 3218): the Board compared the round's planRev, which a turn of talk alone raises, so it showed

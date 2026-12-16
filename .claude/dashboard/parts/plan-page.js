@@ -578,7 +578,7 @@
     drawer.addEventListener('click', (e) => {
       if (e.target === drawer) dismiss();
     });
-    drawer.append(window.PLAN_REVIEW.el(h, ctx, { ...api, select, dismiss, decide: decideFinding,
+    drawer.append(window.PLAN_REVIEW.el(h, ctx, { ...api, d: view.d, select, dismiss, decide: decideFinding,
       role: roleOf('reviewer'), review: (body) => send(api.repo, { act: 'review', id: api.plan.id, body }) }));
     return drawer;
   }
