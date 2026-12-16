@@ -17,6 +17,11 @@ for (const pulse of [false, true]) {
           const file = script.getAttribute('src').slice(1);
           if (file !== 'data.js') w.eval(read(file));
         }
+        // jsdom has no layout. Load the stylesheets pulse.html links to catch #3618 (ct-base.css bullets and 36px .btn leaking into .strip).
+        const style = w.document.createElement('style');
+        style.textContent = [...w.document.querySelectorAll('link[rel=stylesheet]')]
+          .map(link => read(link.getAttribute('href').slice(1))).join('\n');
+        w.document.head.append(style);
       } else shown(w, 'machine');
       const copied = [];
       Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async s => copied.push(s) } });
@@ -30,6 +35,23 @@ for (const pulse of [false, true]) {
         if (!pendingSummary.length) return assert.equal(actions.length, 0);
         assert.ok(row.textContent.includes('blocked card'));
         assert.deepEqual(actions.map(b => b.textContent), ['Copy wake', 'Copy wake', 'Copy terminal command']);
+        if (pulse) {
+          const list = row.querySelector('.foreman-waiting');
+          assert.equal(list.parentElement, row, 'wake list sits on its own row in .strip, not inside .inline');
+          const listStyle = w.getComputedStyle(list);
+          assert.equal(listStyle.listStyleType, 'none');
+          assert.equal(listStyle.flexBasis, '100%');
+          assert.equal(listStyle.marginLeft, '0px');
+          for (const item of list.querySelectorAll('li')) {
+            assert.equal(w.getComputedStyle(item).display, 'flex');
+            assert.equal(w.getComputedStyle(item).listStyleType, 'none');
+          }
+          assert.equal(w.getComputedStyle(actions[0].parentElement).marginTop, '0px');
+          const btnStyle = w.getComputedStyle(actions[0]);
+          assert.equal(btnStyle.minHeight, '0px');
+          assert.equal(btnStyle.marginTop, '0px');
+          assert.equal(btnStyle.whiteSpace, 'nowrap');
+        }
         actions[1].click();
         actions[2].click();
         assert.deepEqual(copied.splice(0), [summaries[1], 'conveyor.sh foreman --cli antigravity']);
@@ -38,6 +60,18 @@ for (const pulse of [false, true]) {
       check('running', 'missing', [], 'Watching · Chat disconnected');
       check('running', 'missing', summaries, '2 wakes waiting');
       check('expired', 'missing', summaries, 'Monitoring stopped · 2 wakes saved');
+      if (pulse) {
+        // Waiting wakes append after bugNotes so the bug button stays on the top row before the wake copy buttons.
+        Object.assign(data.panels.machine.data.foremen[0], {
+          pluginBugs: 1,
+          delivery: { monitoring: 'running', delivery: 'missing', pendingSummary: [summaries[0]], pendingCount: 1 },
+        });
+        next(w, data);
+        const strip = w.document.querySelector('.strip');
+        assert.equal(strip.querySelector('button').textContent, '! 1 bug');
+        assert.deepEqual([...strip.querySelectorAll('.output-copy')].map(b => b.textContent), ['Copy wake', 'Copy terminal command']);
+        delete data.panels.machine.data.foremen[0].pluginBugs;
+      }
       check('running', 'armed', [], 'Watching');
     } finally {
       w.close();

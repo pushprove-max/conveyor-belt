@@ -57,6 +57,7 @@
   function status(out, v) {
     const strip = line('row strip');
     const info = line('inline grow');
+    const wakes = [];
     if (!v.foremen.length) info.append(dim('No Foreman data'));
     for (const f of v.foremen) {
       const delivery = text.deliveryStatus(f.delivery);
@@ -64,7 +65,7 @@
       else info.append(f.why ? part('tag warn', 'Foreman not listening') : part('tag ok', 'Foreman listening'));
       if (f.why) info.append(dim(f.why));
       if (v.foremen.length > 1) info.append(dim(f.projects.join(', ')));
-      if (delivery?.recover) info.append(text.wakeList(f.delivery.pendingSummary, true));
+      if (delivery?.recover) wakes.push(text.wakeList(f.delivery.pendingSummary, true));
     }
     for (const g of v.groups) {
       if (g.paused) info.append(part('tag warn', g.repo + ' paused'));
@@ -74,6 +75,7 @@
     strip.append(info);
     out.append(strip);
     bugNotes(out, strip, v.foremen);
+    strip.append(...wakes);
   }
   function bugNotes(out, strip, foremen) {
     const n = foremen.reduce((sum, f) => sum + (f.pluginBugs || 0), 0);

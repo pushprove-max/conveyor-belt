@@ -227,6 +227,56 @@ a:hover { text-decoration: underline; }
 .mx-row:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 .inline { display: flex; gap: 6px; align-items: center; }
 .strip, .strip .inline { background: var(--bg-alt); flex-wrap: wrap; }
+.strip { row-gap: 4px; }
+.strip .foreman-waiting {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding: 4px 0 0;
+  border-top: 1px solid var(--hair);
+  list-style: none;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.strip .foreman-waiting li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.strip .foreman-waiting .output-acts {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+.strip .output-copy {
+  display: inline-flex;
+  align-items: center;
+  min-height: 0;
+  margin: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--hair);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  transition: none;
+}
+.strip .output-copy:hover { border-color: var(--accent); background: var(--hover); transform: none; }
+.strip .output-copy:active { transform: none; }
+.strip .foreman-waiting .output-note { font-size: 10px; color: var(--muted); }
+.strip .foreman-waiting .output-note:empty { display: none; }
+.strip .foreman-waiting .why-code { font-size: 10px; background: var(--bg); }
 .grow { flex: 1 1 0; }
 .muted { color: var(--muted); font-size: 10.5px; }
 .cost { color: var(--cost); font-size: 11px; font-weight: 600; }
