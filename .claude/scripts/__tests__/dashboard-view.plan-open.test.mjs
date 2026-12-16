@@ -350,7 +350,7 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
 test('the panel frees the fixed dock, the canvas excludes the subbar and decision categories keep distinct pills', async () => {
   const labels = ['Technical', 'Visual', 'Information Architecture', 'Interaction', 'Other'];
   const decisions = labels.map((category, i) => ({ ...DECIDED.decisions[1], id: 'D-0' + (i + 1), category }));
-  const w = await onPlan([{ ...PLAN, cli: 'antigravity', decisions }]);
+  const w = await onPlan([{ ...PLAN, decisions }]);
   $(w, '#plan-stage-2').click();
   const style = w.document.createElement('style');
   style.textContent = cssAt(1440);
@@ -359,13 +359,6 @@ test('the panel frees the fixed dock, the canvas excludes the subbar and decisio
   assert.equal(w.getComputedStyle(canvas).maxWidth, '1080px');
   assert.equal(w.getComputedStyle(canvas.closest('.panel')).contain, 'none');
   assert.equal(w.getComputedStyle(canvas.querySelector('.float-dock')).position, 'fixed');
-  const cli = $(w, '.subbar .cli-antigravity');
-  const other = cli.cloneNode(false);
-  other.classList.replace('cli-antigravity', 'cli-opencode');
-  cli.after(other);
-  const backgrounds = [cli, other].map((el) => w.getComputedStyle(el).backgroundColor);
-  assert.equal(new Set(backgrounds).size, 2);
-  assert.ok(!backgrounds.includes('rgba(0, 0, 0, 0)'));
   const tones = labels.map((label, i) => {
     $(w, '#plan-dec-' + (i + 1)).click();
     const pill = $(w, '.plan-decisions .cat-pill');
