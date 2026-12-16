@@ -880,6 +880,14 @@ def drop_unsent(decision_id):
         pass
 
 
+DRAIN_LIMIT = 0.1  # s to drain buffered stdout/stderr after killing a timed-out script before giving up on escaped children
+
+
+def _pipe_text(chunk):
+    """Bytes (or None/str) from TimeoutExpired into the str that run_script's text=True callers read."""
+    return chunk.decode('utf-8', 'replace') if isinstance(chunk, bytes) else (chunk or '')
+
+
 def run_script(args, timeout, env=None, stdin=None):
     """subprocess.run for this server's scripts, in a process group of their own: a timeout kills the whole group, so
     no child (a ledger write) carries on after the page has been answered. stdin: a text the script reads, else none."""
@@ -887,7 +895,21 @@ def run_script(args, timeout, env=None, stdin=None):
         try:
             out, err = p.communicate(stdin, timeout=timeout)
         except sp.TimeoutExpired as e:
-            os.killpg(p.pid, signal.SIGKILL)
-            e.output, e.stderr = p.communicate()
+            try:
+                os.killpg(p.pid, globals()['signal'].SIGKILL)
+            except ProcessLookupError:
+                pass
+            if p.stdin:
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
+            p.wait()
+            try:
+                e.output, e.stderr = p.communicate(timeout=DRAIN_LIMIT)
+            except sp.TimeoutExpired as d:
+                # A grandchild in its own process group (like GNU timeout) can still hold stdout/stderr open: keep what
+                # was drained so far without blocking until that grandchild's own limit ends.
+                e.output, e.stderr = _pipe_text(d.output), _pipe_text(d.stderr)
             raise
-    return subprocess.CompletedProcess(args, p.returncode, out, err)
+    return sp.CompletedProcess(args, p.returncode, out, err)
