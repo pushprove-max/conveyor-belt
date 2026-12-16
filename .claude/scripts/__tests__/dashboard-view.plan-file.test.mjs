@@ -471,3 +471,102 @@ test('Plan deduplicates matching issue disclosures, renders label pills, styles 
   const noUi = await page({ ...PLAN, batchFresh: true, mockups: [], batch: [item(1, 'Backend only', '## Cause\nNo UI.', { batchMockup: null })] });
   assert.equal($(noUi, '[data-markdown="controls"]'), null);
 });
+
+// Bug it catches (#3611): Edit draft opened in a narrow 570px confirmation dialog with 6-row textareas, had no live
+// Markdown preview toggle, and ignored Cmd+Enter / Ctrl+Enter to save.
+test('Edit draft opens in a wide modal with tall editors, live Write/Split Preview toggle, and Cmd/Ctrl+Enter save', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  const css = read('ct-base.css');
+  const st = w.document.createElement('style');
+  st.textContent = css + '\n' + read('ct-panels.css');
+  w.document.head.append(st);
+  // Stylesheet rule check: jsdom does not lay out or evaluate viewport @media breakpoints, and evaluates min() at its fixed 1024px width.
+  assert.match(css, /dialog\.plan-confirm\.plan-edit-modal\s*\{[^}]*width:\s*min\(1120px,\s*94vw\);/);
+  assert.match(css, /@media \(max-width:\s*900px\)\s*\{[^}]*\.plan-edit-split\.is-split\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+
+  $(w, '#plan-edit').click();
+  await settle();
+  const dialog = $(w, 'dialog.plan-confirm.plan-edit-modal');
+  assert.ok(dialog);
+  assert.equal(w.getComputedStyle(dialog).width, `${Math.min(1120, w.innerWidth * 0.94)}px`);
+
+  const planTa = $(w, '#plan-edit-plan'), bodyTa = $(w, '#plan-edit-body-0');
+  assert.equal(planTa.rows, 16);
+  assert.equal(bodyTa.rows, 12);
+  assert.equal(w.getComputedStyle(planTa).resize, 'vertical');
+  assert.equal(w.getComputedStyle(planTa).minHeight, '320px');
+  assert.equal(w.getComputedStyle(bodyTa).resize, 'vertical');
+  assert.equal(w.getComputedStyle(bodyTa).minHeight, '220px');
+
+  const writeBtn = $(w, '#plan-edit-write'), splitBtn = $(w, '#plan-edit-split');
+  const splitWrap = $(w, '.plan-edit-split-plan'), preview = $(w, '#plan-edit-preview');
+  assert.equal(writeBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(splitBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(preview.hidden, true);
+  assert.equal(splitWrap.classList.contains('is-split'), false);
+
+  splitBtn.click();
+  assert.equal(writeBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(splitBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(preview.hidden, false);
+  assert.equal(splitWrap.classList.contains('is-split'), true);
+  assert.equal(w.getComputedStyle(splitWrap).gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))');
+  assert.equal(preview.querySelector('.plan-md h1').textContent, 'Saved');
+
+  planTa.value = '## Live heading\n\nUse `code` and **bold**.';
+  planTa.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(preview.querySelector('.plan-md h2').textContent, 'Live heading');
+  assert.equal(preview.querySelector('.plan-md code.why-code').textContent, 'code');
+  assert.equal(preview.querySelector('.plan-md strong').textContent, 'bold');
+
+  bodyTa.value = '## Cause\nUpdated issue body.';
+  bodyTa.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const bodyPreview = $(w, '#plan-edit-preview-body-0');
+  assert.equal(bodyPreview.hidden, false);
+  assert.equal(bodyPreview.querySelector('.plan-md h2').textContent, 'Cause');
+  assert.match(bodyPreview.querySelector('.plan-md').textContent, /Updated issue body\./);
+
+  planTa.value = '   ';
+  planTa.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.match(preview.querySelector('.plan-md').textContent, /Nothing to preview yet\./);
+
+  writeBtn.click();
+  assert.equal(preview.hidden, true);
+  assert.equal(splitWrap.classList.contains('is-split'), false);
+  planTa.value = '# Edited in write';
+  planTa.dispatchEvent(new w.Event('input', { bubbles: true }));
+  splitBtn.click();
+  assert.equal(preview.querySelector('.plan-md h1').textContent, 'Edited in write');
+
+  // Plain Enter must not submit; Ctrl+Enter saves and surfaces errors; in-flight Cmd+Enter does not double-post; Cmd+Enter saves and closes.
+  planTa.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, []);
+
+  w.editReply = { status: 409, text: 'Draft conflict' };
+  planTa.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+  await settle();
+  assert.equal(w.planPosts.length, 1);
+  assert.equal(w.planPosts[0].url, `api/plans/${ID}/edit`);
+  assert.equal(w.planPosts[0].body.markdown, '# Edited in write');
+  assert.match($(w, 'dialog.plan-confirm [role="alert"]').textContent, /Draft conflict/);
+  assert.equal($(w, '#plan-save-draft').disabled, false);
+
+  let releaseSave;
+  const origFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt?.method === 'POST' && url === `api/plans/${ID}/edit`) {
+      w.planPosts.push({ url, body: JSON.parse(opt.body) });
+      return new Promise((res) => { releaseSave = res; });
+    }
+    return origFetch(url, opt);
+  };
+  bodyTa.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
+  bodyTa.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
+  assert.equal(w.planPosts.length, 2);
+  assert.equal($(w, '#plan-save-draft').disabled, true);
+  releaseSave({ ok: true, status: 200, text: async () => 'Draft saved · rev 4' });
+  await settle(); await settle();
+  assert.equal($(w, '#plan-edit-plan'), null);
+  assert.match($(w, '#plan-bar').textContent, /Draft saved · rev 4/);
+});

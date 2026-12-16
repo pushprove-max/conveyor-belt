@@ -889,7 +889,7 @@ You can read the last list but cannot change plans until the next good read. Onl
 Click **Plan** to read the saved draft. Before filing starts, tell the planner what to change in **Modify plan**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
-while the Board reads the saved draft. Saving marks any prior review stale, and review remains optional.
+while the Board reads the saved draft. Switch between **Write** and **Split Preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
 When a plan is targeted, its short title appears beside the **Decisions** and **Plan** tabs.
 Before you open a plan, those tabs target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **All Plans** also clears the target.
