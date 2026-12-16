@@ -35,7 +35,9 @@ ftnow() {
   echo 'touch "$STUB/full-ran"; exit 1' > "$STUB/full-cmd"; tune '.test.full = ". \"$STUB/full-cmd\""'
   ftland
 }
-ftended() { wait_until "[ \"\$(ftlines)\" = $1 ] && [ ! -e \"\$ST/fulltest.jsonl.running\" ]" 'cat "$ST/fulltest.jsonl.log" "$ST/fulltest.jsonl" 2>&1'; } # <lines>: the run or push asked for has ended
+# Block on the run's lock (held from fulltest()'s start until the background job writes its line and removes .running)
+# instead of polling ftlines() every 0.1 s.
+ftended() { flock -w "${WAIT_CEILING:-120}" "$ST/fulltest.jsonl.lock" true && [ "$(ftlines)" = "$1" ] && [ ! -e "$ST/fulltest.jsonl.running" ] || fail "full-test did not end with $1 line(s): $(cat "$ST/fulltest.jsonl.log" "$ST/fulltest.jsonl" 2>&1)"; } # <lines>: the run or push asked for has ended
 # A test.full whose whole run fails the case flips of flaky.test, which passes when run again (CONVEYOR_TEST_RERUN),
 # and does not start skip.test (`-- notrun`, as the suite runner logs a file with no room): testfails() names it in notRun.
 ftflakynotrun() {

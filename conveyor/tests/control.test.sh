@@ -9,6 +9,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
 # Bugs: a control action changes the record when it should not (a bad argument, a seat with no CLI, a model a
 # CLI would read as an option, an effort the CLI does not take), or does not change it; a record with no file, or one that names no
 # cap, seat or effort, or a default, is not the seed; a paused, stopped or guarded loop picks; a
@@ -20,8 +21,6 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # One case for each part (t_control, t_controlpick, t_controlread, t_controlmodel, t_controlstop), so they run side by
 # side; each starts from the seeded record (setup) with the pack's models and limit reading below. A case checks the
 # record and the pick by direct calls (fx_in); only the facts no direct call shows run a real loop.
-# Runs a non-Zygote loop command with the slot's state daemon when eligible (no custom host file or wrapped python3).
-ctlstdb() { ( ! zyg_ok || eval "$(zyg_stdb)"; loop "$@" ); }
 controlsetup() { # <issues json>
   setup "$1"
   S=$ST; C=$S/control.json
@@ -84,8 +83,8 @@ t_control() {
   loop control guard off >/dev/null && loop control cap 5 >/dev/null && [ "$(jq -c '[.guard, .cap]' "$C")" = '[null,5]' ] || fail "an action did not change the record as asked: $(cat "$C")"
   # Bug it catches: healbatch=off dropped the key (read back as false from the defaults), or `preset save` (PRESETRULES) left
   # out healbatch or batchsize.
-  loop control rules healbatch=on batchsize=5 >/dev/null && ctlstdb preset save "Heal" > "$T/$CASE/save" 2>&1 && loop control rules healbatch=off >/dev/null && [ "$(jq -c .rules.healbatch "$C")" = false ] \
-    && [ "$(ctlstdb preset list | jq -c '[.presets[] | select(.id == "heal") | .set.rules | [.healbatch, .batchsize]]')" = '[[true,5]]' ] || fail "healbatch=off did not store false, or preset save dropped healbatch or batchsize: $(cat "$C" "$T/$CASE/save")"
+  loop control rules healbatch=on batchsize=5 >/dev/null && loopstdb preset save "Heal" > "$T/$CASE/save" 2>&1 && loop control rules healbatch=off >/dev/null && [ "$(jq -c .rules.healbatch "$C")" = false ] \
+    && [ "$(loopstdb preset list | jq -c '[.presets[] | select(.id == "heal") | .set.rules | [.healbatch, .batchsize]]')" = '[[true,5]]' ] || fail "healbatch=off did not store false, or preset save dropped healbatch or batchsize: $(cat "$C" "$T/$CASE/save")"
   # The Board's model settings: each in force, where it comes from, and the choices the pack allows.
   settings() { loop snapshot --fresh | jq -c '.modelSettings | [(.builder, .reviewer) | [.model, .effort, .modelFrom, .effortFrom, .choices, (.efforts | length)]]'; }
   [ "$(settings)" = '[["m2","high","control","control",["m","m2"],5],["x2","medium","control","control",["x","x2"],5]]' ] || fail "snapshot model settings set by the record: $(settings)"
@@ -170,7 +169,7 @@ t_controlpick() {
   # billing on again and #8 released: #6 (P1) is the next pick, on the last reading (49).
   fx_in 'locked control rules area:billing=on >/dev/null && locked control release 8 >/dev/null'
   [ "$RC" = 0 ] || fail "area:billing=on and release 8 failed: $(cat "$T/$CASE/run.out")"
-  [ "$(ctlstdb pick --dry --issues "$STUB/issues.json" --state "$S")" = 6 ] || fail "#6 is not picked with billing on again: $(ctlstdb pick --dry --issues "$STUB/issues.json" --state "$S" 2>&1)"
+  [ "$(loopstdb pick --dry --issues "$STUB/issues.json" --state "$S")" = 6 ] || fail "#6 is not picked with billing on again: $(loopstdb pick --dry --issues "$STUB/issues.json" --state "$S" 2>&1)"
   # The reading at the guard again: the guard pauses at #6, the queue's first, with #8 after it.
   echo '{"seven_day":{"utilization":50}}' > "$STUB/limit"
   out=$(loop snapshot --fresh)
@@ -288,7 +287,7 @@ t_heldclose() {
   [ "$(loop snapshot --fresh | jq -c '.needsYou.pipeline | map(.issue)')" = '[41]' ] || fail "the held follow-up is not in Needs you: $(loop snapshot --fresh | jq -c .needsYou.pipeline)"
   touch "$ST/cards.jsonl"; before=$(cat "$ST/cards.jsonl")
   # shut exits 4 when it shuts nothing, which the Board's close takes as no failure (dashboard_server_control.py).
-  ctlstdb gh-write issue close 41 --comment "Closed from the Board's Needs you list." >/dev/null && { ctlstdb shut 41 --closed >/dev/null 2>&1 || [ $? = 4 ]; } || fail "the Board's close of #41, which has no card, exited non-zero"
+  loopstdb gh-write issue close 41 --comment "Closed from the Board's Needs you list." >/dev/null && { loopstdb shut 41 --closed >/dev/null 2>&1 || [ $? = 4 ]; } || fail "the Board's close of #41, which has no card, exited non-zero"
   [ "$(cat "$STUB/closed")" = 41 ] && [ "$(cat "$STUB/close-comments")" = "--comment Closed from the Board's Needs you list." ] \
     || fail "#41 was not closed with the Board's comment: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
   [ "$(cat "$ST/cards.jsonl")" = "$before" ] || fail "the close of #41 changed the card records, though #41 has no card"

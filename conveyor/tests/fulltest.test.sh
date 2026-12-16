@@ -8,9 +8,9 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/flaky.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltestcases.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
 
 # Bugs this guards: a new install (a record that names no push rule) pushed every landing with nobody asked; with
 # land only, the loop still pushed, so the owner could not hold main back from the remote; Push landed then did not
@@ -27,7 +27,7 @@ t_landonly() {
   [ "$(loop snapshot --fresh | jq -c '[.health.unpushed[] | .issue]')" = '[7]' ] || fail "the snapshot does not name the unpushed card: $(loop snapshot --fresh | jq -c .health.unpushed)"
   # Push landed (the Board's `full-test push`): its green run pushes the landed commit to the remote. The fixture's
   # pack is not setup's, so it is given the test.full setup writes into a new pack (t_setup checks that it does).
-  tune '.test.full = "true"'; loop full-test push > /dev/null || fail "push landed did not start"; ftended 1
+  tune '.test.full = "true"'; loopstdb full-test push > /dev/null || fail "push landed did not start"; ftended 1
   [ "$(ftorigin)" = "$(ftmain)" ] && [ -n "$(st 'select(.issue == 7 and .step == "pushed")')" ] \
     || fail "Push landed did not take the landed commit to the remote: origin $(ftorigin), main $(ftmain), $(cat "$ST/fulltest.jsonl" "$ST/fulltest.jsonl.log" 2>&1)"
 }
@@ -38,69 +38,46 @@ t_fullpush() {
   setup "[$(issue 7 2026-01-01)]"
   local A B out s
   # No test.full: both are refused with the reason, and the snapshot says it.
-  out=$(loop full-test 2>&1); [ $? = 2 ] && grep -q 'names no full test suite' <<<"$out" || fail "a full test with no test.full was not refused: $out"
-  out=$(loop full-test push 2>&1); [ $? = 2 ] || fail "a push landed with no test.full was not refused: $out"
+  out=$(loopstdb full-test 2>&1); [ $? = 2 ] && grep -q 'names no full test suite' <<<"$out" || fail "a full test with no test.full was not refused: $out"
+  out=$(loopstdb full-test push 2>&1); [ $? = 2 ] || fail "a push landed with no test.full was not refused: $out"
   [ "$(loop snapshot --fresh | jq -c '.fullTest | [.command, .why, .running, .last]')" = '[false,"the pack names no full test suite (test.full)",null,null]' ] \
     || fail "the snapshot does not say why there is no full test: $(loop snapshot --fresh | jq -c .fullTest)"
-  out=$(loop full-test now 2>&1); [ $? = 2 ] && grep -q usage <<<"$out" || fail "a bad full-test argument was not refused: $out"
-  tune '.test.full = ". \"$STUB/full-cmd\""'
-  echo "$(wait_fn)"'; git rev-parse HEAD >> "$STUB/full-at"; wait_poll [ -e "$STUB/go" ]' > "$STUB/full-cmd"
+  out=$(loopstdb full-test now 2>&1); [ $? = 2 ] && grep -q usage <<<"$out" || fail "a bad full-test argument was not refused: $out"
+  tune '.test.full = ". \"$STUB/full-cmd\""'; ftgate 'git rev-parse HEAD >> "$STUB/full-at"'
   # A card lands, land only: one landed commit is unpushed.
   ftland; A=$(ftmain)
   # Run full test suite: it runs on main, and a second press while it runs is refused, starting nothing.
-  out=$(loop full-test 2>&1) || fail "full-test did not start: $out"
-  wait_until '[ -s "$STUB/full-at" ]' || fail "the full test suite did not start"
-  out=$(loop full-test push 2>&1); [ $? = 2 ] && grep -q 'already running' <<<"$out" || fail "a second press during a run was not refused: $out"
+  out=$(loopstdb full-test 2>&1) || fail "full-test did not start: $out"
+  ev_wait at || fail "the full test suite did not start"
+  out=$(loopstdb full-test push 2>&1); [ $? = 2 ] && grep -q 'already running' <<<"$out" || fail "a second press during a run was not refused: $out"
   s=$(loop snapshot --fresh)
   [ "$(jq -c '.fullTest.running | [.how, .sha]' <<<"$s")" = "[\"run\",\"$A\"]" ] || fail "the snapshot does not show the run: $(jq -c .fullTest <<<"$s")"
   # Bug: the run is not shown as a release's suite is (/units, the Release panel), so the two kinds look different.
   [ "$(jq -c '[.suites[] | select(.kind == "full test") | [.state, .sha, .ended]]' <<<"$s")" = "[[\"running\",\"$A\",null]]" ] || fail "the snapshot's suites do not show the run: $(jq -c .suites <<<"$s")"
-  : > "$STUB/go"; ftended 1
+  ftgo; ftended 1
   [ "$(ftl '[.kind, .push, .state, .sha, .pushed]')" = "[\"run\",false,\"passed\",\"$A\",null]" ] && [ "$(ftorigin)" != "$A" ] && [ "$(wc -l < "$STUB/full-at")" = 1 ] \
     || fail "Run full test suite did not pass on main alone, or pushed: $(cat "$ST/fulltest.jsonl")"
   # Push landed: main moves on during the run; green, the push sends exactly the commit the run tested.
-  rm "$STUB/go"; loop full-test push > /dev/null || fail "push landed did not start"
-  wait_until '[ "$(wc -l < "$STUB/full-at")" = 2 ]' || fail "the push's full test did not start"
+  loopstdb full-test push > /dev/null || fail "push landed did not start"
+  ev_wait at || fail "the push's full test did not start"
   echo later > "$R/c.txt"; git -C "$R" add c.txt; git -C "$R" commit -qm later; B=$(ftmain)
-  : > "$STUB/go"; ftended 2
+  ftgo; ftended 2
   [ "$(sed -n 2p "$STUB/full-at")" = "$A" ] && [ "$(ftorigin)" = "$A" ] && [ "$(ftl 'select(.push) | [.state, .sha, .pushed.ok]')" = "[\"passed\",\"$A\",true]" ] \
     || fail "Push landed did not push the commit its run tested, and only it: origin $(ftorigin), main $B, $(cat "$ST/fulltest.jsonl" "$ST/fulltest.jsonl.log")"
   [ -n "$(st 'select(.issue == 7 and .step == "pushed")')" ] || fail "the pushed card has no pushed line"
   # Nothing landed is unpushed now (main's later commit is no card's): a push is refused and runs nothing.
-  out=$(loop full-test push 2>&1); [ $? = 2 ] && grep -q 'no landed commit' <<<"$out" && [ "$(ftlines)" = 2 ] || fail "a push with nothing landed to push was not refused: $out"
+  out=$(loopstdb full-test push 2>&1); [ $? = 2 ] && grep -q 'no landed commit' <<<"$out" && [ "$(ftlines)" = 2 ] || fail "a push with nothing landed to push was not refused: $out"
 }
 
-# The suite of t_fullred, a runner of five files that honours CONVEYOR_TEST_RERUN as conveyor.sh's own runner does
-# (a file listed as passed is not run): code.test fails once a.txt holds the card's line (a landed commit breaks it),
-# old.test always fails (it failed before any landing), flaky.test fails only in the whole run, net.test fails with a
-# refused connection (the network), ok.test passes. With $STUB/full-slow, the whole run takes a second more than its
-# files, so its wall time can be told from 0 and from its files' seconds summed.
-ftsuite() {
-  cat > "$STUB/full-cmd" <<'EOF'
-rr=${CONVEYOR_TEST_RERUN:-}; log=$CONVEYOR_TEST_LOG/run.log; rc=0; echo "$(git rev-parse HEAD) ${rr:+alone}" >> "$STUB/fulls"
-[ -n "$rr" ] || [ ! -e "$STUB/full-slow" ] || sleep 1 # sleep: time the whole run spends in no file
-one() { # <file> <case> <1: it fails> <its failure>
-  [ -z "$rr" ] || ! grep -qxF "pass"$'\t'"$1" "$rr" || return 0
-  echo "== $1"; echo "== $1" >> "$log"
-  if [ "$3" = 1 ]; then echo "FAIL [$2]: $4"; echo "-- FAIL $1" >> "$log"; rc=1; else echo "ok $2"; echo "-- ok $1" >> "$log"; fi
-}
-one ok.test fine 0 -
-one code.test breaks "$(grep -qx two a.txt && echo 1 || echo 0)" "a.txt holds two"
-one old.test old 1 "expected 1, got 2"
-one flaky.test flips "$([ -z "$rr" ] && echo 1 || echo 0)" "at random"
-one net.test fetch 1 "connect ECONNREFUSED 192.0.2.1:443"
-exit $rc
-EOF
-}
 # Bugs this guards: a red suite pushed anyway; a failed case was filed without being run alone, so a flaky or a
 # machine's failure became a fix card; the cause named no commit. (A second fix card: t_fullredagain; Push anyway:
 # t_fullanyway.)
 t_fullred() {
-  setup "[$(issue 7 2026-01-01)]"
+  ftcopy ft_landed ftlandmake
   local A O0 c s
-  tune '.test.full = ". \"$STUB/full-cmd\""'; ftsuite; : > "$STUB/full-slow"
-  ftland; A=$(ftmain); O0=$(ftorigin)
-  loop full-test push > /dev/null || fail "push landed did not start"; ftended 1
+  ftsuite; : > "$STUB/full-slow"
+  A=$(ftmain); O0=$(ftorigin)
+  loopstdb full-test push > /dev/null || fail "push landed did not start"; ftended 1
   # The full test suite is a full run the owner allows (issue 461): its run is given no list, so it runs whole.
   [ "$(head -n 1 "$STUB/fulls")" = "$A " ] || fail "the full test suite's run was not of the whole suite: $(cat "$STUB/fulls")"
   # Red: nothing is pushed, and each failed case is judged from its runs alone.
@@ -113,7 +90,7 @@ t_fullred() {
     = '[["full",true,true,{"ok.test":"ok","code.test":"fail","old.test":"fail","flaky.test":"fail","net.test":"fail"}]]' ] \
     || fail "the whole run's files are not kept once for the Tests page: $(cat "$ST/suiteruns.jsonl" 2>&1)"
   [ "$(ftl '[.cases[] | [.case, .verdict, (.runs | join(","))]]')" = '[["code.test: breaks","fix","failed"],["flaky.test: flips","flaky","passed"],["net.test: fetch","declined","failed"],["old.test: old","unconfirmed","failed"]]' ] \
-    || fail "the failed cases are not judged from one rerun each: $(fl .cases)"
+    || fail "the failed cases are not judged from one rerun each: $(ftl .cases)"
   # The runs: the whole suite once, one rerun alone for each of the four cases, and one alone at origin's commit for
   # each case in the code (is it the landed commit's?).
   [ "$(grep -c " alone$" "$STUB/fulls")" = 6 ] && [ "$(grep -c "^$O0 alone$" "$STUB/fulls")" = 2 ] || fail "the cases were not run alone as asked: $(cat "$STUB/fulls")"
@@ -146,20 +123,18 @@ t_fullred() {
 # Bug this guards (#1435, #1079 item 1): Push landed whose red run failed only a case that passes alone each time pushed
 # nothing, though the code passed. The suite's flaky.test fails in the whole run and passes alone (t_fullred's).
 t_fullflakypush() {
-  setup "[$(issue 7 2026-01-01)]"
+  ftcopy ft_landed ftlandmake
   local A
-  tune '.test.full = ". \"$STUB/full-cmd\""'
   cat > "$STUB/full-cmd" <<'EOF'
 rr=${CONVEYOR_TEST_RERUN:-}; log=$CONVEYOR_TEST_LOG/run.log
-[ -n "$rr" ] || { echo "== ok.test" | tee -a "$log"; echo "ok fine"; echo "-- ok ok.test" >> "$log"; }
-echo "== flaky.test" | tee -a "$log"
+[ -n "$rr" ] || { echo "== ok.test"; echo "== ok.test" >> "$log"; echo "ok fine"; echo "-- ok ok.test" >> "$log"; }
+echo "== flaky.test"; echo "== flaky.test" >> "$log"
 if [ -n "$rr" ]; then echo "ok flips"; echo "-- ok flaky.test" >> "$log"; exit 0; fi
 echo "FAIL [flips]: at random"; echo "-- FAIL flaky.test" >> "$log"; exit 1
 EOF
-  ftland; A=$(ftmain)
-  # ftended polls: `loop full-test push` returns once it has started the run in the background (lib/fulltest.sh); the
-  # judge and the push after it run there, and only the run's line and its removed .running file show their end.
-  loop full-test push > /dev/null || fail "push landed did not start"; ftended 1
+  A=$(ftmain)
+  # ftended blocks on fulltest.jsonl.lock until the background full-test push finishes its judge and push.
+  loopstdb full-test push > /dev/null || fail "push landed did not start"; ftended 1
   [ "$(ftl '[.state, .pushed.ok, [.cases[] | [.case, .verdict]]]')" = '["flaky",true,[["flaky.test: flips","flaky"]]]' ] && [ "$(ftorigin)" = "$A" ] \
     || fail "a red Push landed whose only failed case passed alone did not push main, or is not recorded flaky: origin $(ftorigin), main $A, $(cat "$ST/fulltest.jsonl" "$ST/fulltest.jsonl.log" 2>&1)"
   [ "$(jq -c '[.entries[] | .case]' "$ST/flaky.json")" = '["flaky.test: flips"]' ] || fail "the case is not on the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
@@ -177,15 +152,13 @@ ftredline() {
 
 # Bug this guards: a case that failed again got a second fix card. The run before is a red run with t_fullred's cases (ftredline).
 t_fullredagain() {
-  setup "[$(issue 7 2026-01-01)]"
-  tune '.test.full = ". \"$STUB/full-cmd\""'; ftsuite
-  ftland; ftredline 0123456789ab "$(ftmain)"
+  ftcopy ft_landed ftlandmake
+  ftsuite thin; ftredline 0123456789ab "$(ftmain)"
   # Red again: the open fix card of code.test's area (other) is reused with a comment. old.test fails at origin's
   # commit too, so it is not confirmed as a code bug: its card (100102, of the area old) gets no comment.
   echo OPEN > "$STUB/state.100101"; echo OPEN > "$STUB/state.100102"
-  # ftended polls: `loop full-test` returns once it has started the run in the background (lib/fulltest.sh), and only
-  # the run's own line and its removed .running file show that it has ended; no call returns at its end.
-  loop full-test > /dev/null || fail "the second run did not start"; ftended 2
+  # ftended blocks on fulltest.jsonl.lock until the background full-test finishes fullcause() and fullfix().
+  loopstdb full-test > /dev/null || fail "the second run did not start"; ftended 2
   [ ! -e "$STUB/filed" ] && [ "$(grep -c '^100101 --body It fails again' "$STUB/comments")" = 1 ] && [ "$(grep -c '^100102 ' "$STUB/comments")" = 0 ] \
     && [ "$(jq -sc '.[1] | [.cases[] | select(.verdict == "fix") | [.issue, .reused]]' "$ST/fulltest.jsonl")" = '[[100101,true]]' ] \
     || fail "an open fix card was not reused, or an unconfirmed case's card was commented: $(cat "$STUB/filed" "$STUB/comments" 2>&1) $(jq -sc '.[1].cases' "$ST/fulltest.jsonl")"
@@ -199,22 +172,26 @@ t_fullredagain() {
 # Bug this guards (#2524): a machine with no node made 30 test files fail alone with "node: command not found", and
 # the full test filed an issue for each, as if each were a bug in the code.
 t_fullnoprog() {
-  setup "[$(issue 7 2026-01-01)]"
+  setup '[]'
   local got
   tune '.test.full = ". \"$STUB/full-cmd\""'
-  # 30 stand-in test files, each failing with no node on the machine, whole and alone (CONVEYOR_TEST_RERUN as ftsuite's).
+  # 30 stand-in test files, each failing with no node on the machine, whole and alone (CONVEYOR_TEST_RERUN read once).
   cat > "$STUB/full-cmd" <<'EOF'
-rr=${CONVEYOR_TEST_RERUN:-}; log=$CONVEYOR_TEST_LOG/run.log; echo "$(git rev-parse HEAD) ${rr:+alone}" >> "$STUB/fulls"
-for i in $(seq -w 1 30); do
+rr=${CONVEYOR_TEST_RERUN:-}; log=$CONVEYOR_TEST_LOG/run.log; echo "h ${rr:+alone}" >> "$STUB/fulls"
+declare -A pass=()
+if [ -n "$rr" ]; then while IFS=$'\t' read -r k f _ || [ -n "$k" ]; do [ "$k" != pass ] || pass[$f]=1; done < "$rr"; fi
+exec {lfd}>>"$log"
+for i in {01..30}; do
   f=n$i.test
-  [ -z "$rr" ] || ! grep -qxF "pass"$'\t'"$f" "$rr" || continue
-  echo "== $f"; echo "== $f" >> "$log"; echo "./$f: line 3: node: command not found"; echo "-- FAIL $f" >> "$log"
+  [ -z "${pass[$f]:-}" ] || continue
+  printf '== %s\n./%s: line 3: node: command not found\n' "$f" "$f"
+  printf '== %s\n-- FAIL %s\n' "$f" "$f" >&"$lfd"
 done
+exec {lfd}>&-
 exit 1
 EOF
-  # ftended polls: `loop full-test` returns once it has started the run in the background (lib/fulltest.sh), and only
-  # the run's own line and its removed .running file show that it has ended; no call returns at its end.
-  loop full-test > /dev/null || fail "the full test did not start"; ftended 1
+  # ftended blocks on fulltest.jsonl.lock until the background full-test finishes all 30 reruns alone.
+  loopstdb full-test > /dev/null || fail "the full test did not start"; ftended 1
   [ "$(grep -c " alone$" "$STUB/fulls")" = 30 ] || fail "the 30 failed files were not each run alone one time: $(grep -c " alone$" "$STUB/fulls")"
   [ ! -e "$STUB/filed" ] || fail "30 files that failed alone with node: command not found filed an issue: $(cat "$STUB/filed")"
   got=$(ftl '[.unconfirmed | length, (map(.case) == [range(1; 31) | "n\(if . < 10 then "0" else "" end)\(.).test"]), all(.[]; .why | test("command not found"))]')
@@ -236,24 +213,23 @@ EOF
 # Bug this guards: Push anyway pushed over whichever red run was last, not the one its confirm showed. The red runs are
 # lines with t_fullred's cases (ftredline): Push anyway runs no suite, so no run is needed to make them.
 t_fullanyway() {
-  setup "[$(issue 7 2026-01-01)]"
+  ftcopy ft_landed ftlandmake
   local A O0 out
-  tune '.test.full = ". \"$STUB/full-cmd\""'; ftsuite
-  ftland; A=$(ftmain); O0=$(ftorigin)
+  echo 'echo ran > "$STUB/fulls"; exit 1' > "$STUB/full-cmd"
+  A=$(ftmain); O0=$(ftorigin)
   ftredline 0123456789ab "$A"; ftredline 0123456789ac "$A"
   # One that is no longer the last run (a later red run ended since, its cases not shown) pushes nothing.
-  out=$(loop full-test anyway 0123456789ab 2>&1); [ $? = 2 ] && grep -q 'not the last full test run' <<<"$out" \
+  out=$(loopstdb full-test anyway 0123456789ab 2>&1); [ $? = 2 ] && grep -q 'not the last full test run' <<<"$out" \
     && [ "$(ftorigin)" = "$O0" ] && [ "$(ftlines)" = 2 ] || fail "push anyway over a red run that is not the last was not refused: $out"
-  out=$(loop full-test anyway 2>&1); [ $? = 2 ] && grep -q usage <<<"$out" || fail "push anyway naming no red run was not refused: $out"
-  # Push anyway: the commit of the red run, with no run, logged as the owner's push over a red suite. ftended polls, as
-  # the push runs in the background after `loop full-test anyway` returns (lib/fulltest.sh): its end shows as its line
-  # in the record and its .running file gone, which the background run removes after it writes that line.
-  loop full-test anyway 0123456789ac --by "Board user t" > /dev/null || fail "push anyway did not start"; ftended 3
+  out=$(loopstdb full-test anyway 2>&1); [ $? = 2 ] && grep -q usage <<<"$out" || fail "push anyway naming no red run was not refused: $out"
+  # Push anyway: the commit of the red run, with no run, logged as the owner's push over a red suite. ftended blocks on
+  # fulltest.jsonl.lock until the background push writes its record line and removes .running.
+  loopstdb full-test anyway 0123456789ac --by "Board user t" > /dev/null || fail "push anyway did not start"; ftended 3
   [ "$(ftorigin)" = "$A" ] && [ ! -e "$STUB/fulls" ] \
     && [ "$(ftl 'select(.kind == "anyway") | [.sha, .state, .by, .pushed.ok, (.cases | length)]')" = "[\"$A\",\"failed\",\"Board user t\",true,4]" ] \
     || fail "push anyway did not push the red run's commit alone, or is not logged: $(cat "$ST/fulltest.jsonl" "$ST/fulltest.jsonl.log" "$STUB/fulls" 2>&1)"
   # It is offered beside a red result only: with the last line not a red run, it is refused.
-  out=$(loop full-test anyway 0123456789ac 2>&1); [ $? = 2 ] && grep -q 'not a red one' <<<"$out" || fail "push anyway with no red run to push over was not refused: $out"
+  out=$(loopstdb full-test anyway 0123456789ac 2>&1); [ $? = 2 ] && grep -q 'not a red one' <<<"$out" || fail "push anyway with no red run to push over was not refused: $out"
 }
 
 # Bug this guards: while a red run's failed case ran alone, the snapshot counted that run's new log folder, so the
@@ -261,18 +237,17 @@ t_fullanyway() {
 # file, a.txt (tracked by setup): the judge runs a failed case again only under its known file (fullown()).
 t_fullredprog() {
   setup '[]'
-  local s
+  local s evp alone go
+  ev_pipe alone && alone=$evp && ev_pipe go && go=$evp || fail "the barriers could not be made"
   tune '.test.full = ". \"$STUB/full-cmd\""'
-  wait_fn > "$STUB/full-cmd"; cat >> "$STUB/full-cmd" <<'EOF'
-C=$CONVEYOR_TEST_LOG/cases; mkdir -p "$C/ok" "$C/failed" "$CONVEYOR_TEST_LOG/results"
-if [ -n "${CONVEYOR_TEST_RERUN:-}" ]; then : > "$STUB/alone"; wait_poll [ -e "$STUB/go" ]; exit 1; fi
-echo '{"file": "a.txt", "case": "three", "result": "fail"}' > "$CONVEYOR_TEST_LOG/results/three"
-: > "$C/ok/one"; : > "$C/ok/two"; : > "$C/failed/three"; echo "FAIL [three]: no"; exit 1
-EOF
-  loop full-test > /dev/null || fail "the full test did not start"
-  wait_until '[ -e "$STUB/alone" ]' 'cat "$ST/fulltest.jsonl.log"' || fail "the failed case was not run alone"
+  printf '%s\n' 'C=$CONVEYOR_TEST_LOG/cases; mkdir -p "$C/ok" "$C/failed" "$CONVEYOR_TEST_LOG/results"' \
+    "if [ -n \"\${CONVEYOR_TEST_RERUN:-}\" ]; then exec {g}<> $(printf %q "$go"); echo 1 > $(printf %q "$alone"); read -r -t 120 -u \"\$g\" _; exec {g}<&-; exit 1; fi" \
+    'echo '\''{"file": "a.txt", "case": "three", "result": "fail"}'\'' > "$CONVEYOR_TEST_LOG/results/three"' \
+    ': > "$C/ok/one"; : > "$C/ok/two"; : > "$C/failed/three"; echo "FAIL [three]: no"; exit 1' > "$STUB/full-cmd"
+  loopstdb full-test > /dev/null || fail "the full test did not start"
+  ev_wait alone || fail "the failed case was not run alone: $(cat "$ST/fulltest.jsonl.log")"
   s=$(loop snapshot --fresh)
-  : > "$STUB/go"; ftended 1
+  echo 1 1<> "$go"; ftended 1
   [ "$(jq -c '[.suites[] | select(.kind == "full test") | [.state, .done, .failed, .cases]]' <<<"$s")" = '[["running",3,1,["three"]]]' ] \
     || fail "while a failed case ran alone, the suite's counts were lost: $(jq -c .suites <<<"$s")"
 }
@@ -288,7 +263,7 @@ t_fullpushdiverged() {
   loop control rules push=off > /dev/null; loop run 1 > "$STUB/run.out" 2>&1 || fail "the run failed: $(cat "$STUB/run.out")"
   A=$(ftmain); [ "$(ftorigin)" != "$A" ] || fail "the landing was pushed with land only"
   git clone -q "$T/$CASE/origin" "$H"; echo hand > "$H/c.txt"; git -C "$H" add c.txt; git -C "$H" commit -qm 'by hand'; git -C "$H" push -q origin main; hand=$(ftorigin)
-  loop full-test push > /dev/null || fail "push landed did not start"; ftended 1
+  loopstdb full-test push > /dev/null || fail "push landed did not start"; ftended 1
   [ "$(ftorigin)" = "$hand" ] && [ "$(ftmain)" = "$A" ] && [ "$(ftl '[.state, .sha, .pushed.ok]')" = "[\"passed\",\"$A\",false]" ] \
     && grep -q 'the full test run did not test' <<<"$(ftl '.pushed.reason')" \
     || fail "a diverged remote got a merge the run did not test, or the push does not say why it failed: origin $(ftorigin), main $(ftmain), $(cat "$ST/fulltest.jsonl")"
@@ -300,12 +275,12 @@ ftpushes() { st 'select(.step == "push" or .step == "pushed") | [.step, .result,
 # landed); Push now must push it as the loop's own push does: through the pre-push hook, a failed hook recorded as a
 # check push error under the landed card (Needs you reads it), and never run test.full.
 t_pushnow() {
-  ftnow; local A O0 out s l
+  ftcopy ft_now ftnowmake; local A O0 out s l
   A=$(ftmain); O0=$(ftorigin)
   # The hook fails: nothing reaches the remote, and the card has a push line of kind check naming the check.
   : > "$STUB/push-fail"
-  loop push-now > /dev/null || fail "push-now did not start"
-  wait_until '[ "$(ftpushes)" = 1 ] && [ ! -e "$ST/pushing" ]' 'cat "$ST/pushnow.log" "$ST/cards.jsonl"'
+  loopstdb push-now > /dev/null || fail "push-now did not start"
+  ftpushdone; [ "$(ftpushes)" = 1 ] || fail "the failed push wrote no push line: $(cat "$ST/pushnow.log" "$ST/cards.jsonl")"
   [ "$(ftorigin)" = "$O0" ] && [ "$(st 'select(.step == "push") | [.issue, .result, .kind, .check, .sha] | join(" ")')" = "7 fail check fast-checks $A" ] \
     || fail "a push whose pre-push hook failed reached the remote, or is not recorded as a check push error: origin $(ftorigin), $(st 'select(.step == "push")')"
   # Issue 1078: the failed push names its failed test and its log on the card (Needs you, with push off), not only in
@@ -318,13 +293,13 @@ t_pushnow() {
     || fail "the card does not name the failed test and the log, or the push's result does not say main is still ahead: $(jq -c '[.needsYou.blocked, .health.pushLast]' <<<"$s")"
   # The hook passes: main reaches the remote through it, the card is marked pushed.
   rm "$STUB/push-fail"
-  loop push-now > /dev/null || fail "push-now did not start after the check failed"
-  wait_until '[ -n "$(st "select(.issue == 7 and .step == \"pushed\")")" ] && [ ! -e "$ST/pushing" ]' 'cat "$ST/pushnow.log" "$ST/cards.jsonl"'
+  loopstdb push-now > /dev/null || fail "push-now did not start after the check failed"
+  ftpushdone; [ -n "$(st 'select(.issue == 7 and .step == "pushed")')" ] || fail "the passed push wrote no pushed line: $(cat "$ST/pushnow.log" "$ST/cards.jsonl")"
   [ "$(ftorigin)" = "$A" ] && [ "$(tail -n 1 "$STUB/hookruns")" = "$A" ] || fail "push-now did not push main through the pre-push hook: origin $(ftorigin), main $A, hook $(cat "$STUB/hookruns")"
   [ ! -e "$STUB/full-ran" ] && [ ! -s "$ST/fulltest.jsonl" ] || fail "push-now ran the full test suite"
   # Nothing is unpushed now: refused with the reason, and nothing is pushed or recorded on the card (the refusal as the
   # last push: serve.test.sh t_pushnowrefused).
-  out=$(loop push-now 2>&1); [ $? = 2 ] && grep -q 'no landed commit' <<<"$out" || fail "push-now with nothing unpushed was not refused: $out"
+  out=$(loopstdb push-now 2>&1); [ $? = 2 ] && grep -q 'no landed commit' <<<"$out" || fail "push-now with nothing unpushed was not refused: $out"
   [ "$(ftpushes)" = 2 ] && [ $(($(wc -l < "$STUB/hookruns"))) = 2 ] || fail "push-now with nothing unpushed changed something: $(cat "$STUB/hookruns")"
 }
 
@@ -343,42 +318,55 @@ t_pushlegacyclose() {
 # a line and waits, then a runner's count and one more line and waits: the case reads health and the snapshot while the
 # real background push runs, as only a push still running shows what it says before it ends.
 t_pushlive() {
-  ftnow; local A s l
+  ftcopy ft_now ftnowmake; local A s h l pl evp p1 p2 next go vat vgo
   A=$(ftmain)
-  printf '%s\n' '#!/usr/bin/env bash' "$(wait_fn)" 'echo "running the suite"; wait_poll [ -e "$STUB/next" ]' \
-    'echo "1/3 passed"; echo "  a.test ok"; wait_poll [ -e "$STUB/go" ]' > "$R/.git/hooks/pre-push"
+  ev_pipe p1 && p1=$evp && ev_pipe p2 && p2=$evp && ev_pipe next && next=$evp && ev_pipe go && go=$evp \
+    && ev_pipe vat && vat=$evp && ev_pipe vgo && vgo=$evp || fail "the barriers could not be made"
+  printf '%s\n' '#!/usr/bin/env bash' "exec {n}<> $(printf %q "$next") {g}<> $(printf %q "$go")" \
+    'echo "running the suite"' "echo 1 > $(printf %q "$p1")" 'read -r -t 120 -u "$n" _' \
+    'echo "1/3 passed"; echo "  a.test ok"' "echo 1 > $(printf %q "$p2")" 'read -r -t 120 -u "$g" _' 'exec {n}<&- {g}<&-' > "$R/.git/hooks/pre-push"
+  printf 'if [ "$*" = "issue view 7 --json state" ]; then exec {v}<> %q; echo 1 > %q; read -r -t 20 -u "$v" _; exec {v}<&-; fi\n' "$vgo" "$vat" > "$STUB/view-cmd"
+  echo CLOSED > "$STUB/state.7"
   tune '.tunables.closeWait = 100' # the fixture's 0 would not wait for GitHub to close the issue, below
-  loop push-now > /dev/null || fail "push-now did not start"
-  wait_until '[ "$(loop health | jq -r .pushing.line)" = "running the suite" ]' 'cat "$ST/pushnow.log" "$ST/pushing"' || fail "the hook's newest line is not shown while it runs"
-  : > "$STUB/next"
-  # The runner's N/M passed line is shown over a newer line.
-  wait_until '[ "$(loop health | jq -r .pushing.line)" = "1/3 passed" ]' 'loop health | jq -c .pushing' || fail "the runner's count is not shown while the hook runs"
+  loopstdb push-now > /dev/null || fail "push-now did not start"
+  ev_wait p1 || fail "the hook did not reach its first line: $(cat "$ST/pushnow.log" "$ST/pushing" 2>&1)"
+  pl=$(jq -r .log "$ST/pushing")
+  # The hook's output passes through tee -a "$plog" asynchronously; verify flush before one health read.
+  wait_until "grep -qF 'running the suite' $(printf %q "$pl")" "cat $(printf %q "$ST/pushnow.log") $(printf %q "$pl")" || fail "the hook's first line did not flush to its log"
+  [ "$(loop health | jq -r .pushing.line)" = "running the suite" ] || fail "the hook's newest line is not shown while it runs: $(loop health | jq -c .pushing)"
+  echo 1 1<> "$next"
+  ev_wait p2 || fail "the hook did not reach its runner count: $(cat "$ST/pushnow.log" "$ST/pushing" 2>&1)"
+  # The runner's N/M passed line is shown over a newer line (wait for both to flush through tee).
+  wait_until "grep -qF 'a.test ok' $(printf %q "$pl")" "cat $(printf %q "$ST/pushnow.log") $(printf %q "$pl")" || fail "the hook's runner lines did not flush to its log"
+  h=$(loop health)
+  [ "$(jq -r .pushing.line <<<"$h")" = "1/3 passed" ] || fail "the runner's count is not shown while the hook runs: $(jq -c .pushing <<<"$h")"
   s=$(loop snapshot --fresh); l=$(jq -r '.health.pushing.log' <<<"$s")
   [ "$(jq -c '.health.pushing | [.sha, .stage, .line, .stale, (.pid | type), (.sec | type), (.since | type)]' <<<"$s")" = "[\"$A\",\"hook\",\"1/3 passed\",false,\"number\",\"number\",\"string\"]" ] \
     && grep -qF "$l" "$ST/pushnow.log" || fail "the snapshot does not show the running push's commit, stage, process, elapsed time and newest line, or pushnow.log does not name its log: $(jq -c .health.pushing <<<"$s"), $(cat "$ST/pushnow.log")"
   # A first push (no pushLast) still says main is ahead of the remote: the push's own count, from main now, in both the
   # snapshot's health and loop health. Bug it catches: the Board's running view read pushLast.ahead, absent here.
-  [ "$(jq -c '[.health.pushLast, .health.pushing.ahead]' <<<"$s")" = "[null,1]" ] && [ "$(loop health | jq .pushing.ahead)" = 1 ] \
-    || fail "a first push in progress does not count main's commit ahead of the remote: $(jq -c '[.health.pushLast, .health.pushing]' <<<"$s"), $(loop health | jq -c .pushing)"
+  [ "$(jq -c '[.health.pushLast, .health.pushing.ahead]' <<<"$s")" = "[null,1]" ] && [ "$(jq .pushing.ahead <<<"$h")" = 1 ] \
+    || fail "a first push in progress does not count main's commit ahead of the remote: $(jq -c '[.health.pushLast, .health.pushing]' <<<"$s"), $(jq -c .pushing <<<"$h")"
   # Review of issue 1078: once the remote holds the commit, the push that waits for GitHub to close the issue is no
-  # longer the hook's (GitHub shows issue 7 open, then closed: the push waits for it, closeWait set above).
-  echo OPEN > "$STUB/state.7"; : > "$STUB/go"
-  wait_until '[ "$(loop health | jq -r .pushing.stage)" = pushed ]' 'loop health | jq -c .pushing; cat "$ST/pushnow.log"' || fail "a push the remote took still shows its hook running"
-  echo CLOSED > "$STUB/state.7"
-  wait_until '[ ! -e "$ST/pushing" ]' 'cat "$ST/pushnow.log"' || fail "the push did not end"
+  # longer the hook's (view-cmd holds gh issue view 7 --json state, then returns CLOSED without pushclosed's 5 s sleep).
+  echo 1 1<> "$go"
+  ev_wait vat || fail "the push did not reach GitHub issue-close check: $(cat "$ST/pushnow.log" "$ST/pushing" 2>&1)"
+  [ "$(loop health | jq -r .pushing.stage)" = pushed ] || fail "a push the remote took still shows its hook running: $(loop health | jq -c .pushing)"
+  echo 1 1<> "$vgo"
+  ftpushdone
   [ "$(loop snapshot --fresh | jq -c '[.health.pushing, (.health.pushLast | [.by, .started, .ok, .ahead, .sha])]')" = "[null,[\"now\",true,true,0,\"$A\"]]" ] \
     || fail "the ended push is not shown as passed with main at the remote: $(loop snapshot --fresh | jq -c '[.health.pushing, .health.pushLast]')"
 }
 
 # Bug this guards (issue 1078, review): after a Push now failed with main 1 commit ahead, the owner pushed main by hand,
 # yet health and the snapshot kept the count the push saved and said main was still ahead of the remote. The failed
-# push is a real Push now (its hook fails, as in t_pushnow), polled to its end, so the record is the one pushlast()
-# writes: one that keeps no main commit to count from again keeps the old count.
+# push is a real Push now (its hook fails, as in t_pushnow), waited to its end on its lock, so the record is the one
+# pushlast() writes: one that keeps no main commit to count from again keeps the old count.
 t_pushahead() {
-  ftnow; local A
+  ftcopy ft_now ftnowmake; local A
   A=$(ftmain); : > "$STUB/push-fail"
-  loop push-now > /dev/null || fail "push-now did not start"
-  wait_until '[ "$(ftpushes)" = 1 ] && [ ! -e "$ST/pushing" ]' 'cat "$ST/pushnow.log" "$ST/cards.jsonl"' || fail "the failed push did not end"
+  loopstdb push-now > /dev/null || fail "push-now did not start"
+  ftpushdone; [ "$(ftpushes)" = 1 ] || fail "the failed push did not record a push line: $(cat "$ST/pushnow.log" "$ST/cards.jsonl")"
   [ "$(loop health | jq -c '.pushLast | [.ok, .main, .ahead]')" = "[false,\"$A\",1]" ] || fail "a failed push that left main ahead does not say so: $(loop health | jq -c .pushLast)"
   git -C "$R" push -q --no-verify origin "$A:refs/heads/main" && git -C "$R" fetch -q origin || fail "main could not be pushed by hand"
   [ "$(loop snapshot --fresh | jq .health.pushLast.ahead)" = 0 ] || fail "main pushed by hand still shows as ahead: $(loop snapshot --fresh | jq -c .health.pushLast)"
@@ -388,15 +376,17 @@ t_pushahead() {
 # not end or where its output was. The case kills the real background push while its hook waits, as only a push that
 # was running can be left behind so.
 t_pushstale() {
-  ftnow; local pid l
-  printf '%s\n' '#!/usr/bin/env bash' "$(wait_fn)" 'echo started; wait_poll [ -e "$STUB/go" ]; : > "$STUB/hookdone"; exit 1' > "$R/.git/hooks/pre-push"
-  loop push-now > /dev/null || fail "push-now did not start"
-  wait_until 'grep -q started "$(jq -r .log "$ST/pushing" 2>/dev/null)"' 'cat "$ST/pushnow.log" "$ST/pushing"' || fail "the hook did not start"
+  ftcopy ft_now ftnowmake; local pid l evp at go fin
+  ev_pipe at && at=$evp && ev_pipe go && go=$evp && ev_pipe fin && fin=$evp || fail "the barriers could not be made"
+  printf '%s\n' '#!/usr/bin/env bash' "exec {g}<> $(printf %q "$go")" 'echo started' "echo 1 > $(printf %q "$at")" \
+    'read -r -t 120 -u "$g" _; exec {g}<&-' "echo 1 > $(printf %q "$fin")" 'exit 1' > "$R/.git/hooks/pre-push"
+  loopstdb push-now > /dev/null || fail "push-now did not start"
+  ev_wait at || fail "the hook did not start: $(cat "$ST/pushnow.log" "$ST/pushing" 2>&1)"
   pid=$(jq .pid "$ST/pushing"); l=$(jq -r .log "$ST/pushing"); kill -9 "$pid"
   wait_until '! kill -0 '"$pid"' 2>/dev/null' || fail "the push's process did not end"
   [ "$(loop snapshot --fresh | jq -c '.health.pushing | [.stale, .pid, .log]')" = "[true,$pid,\"$l\"]" ] \
     || fail "a push whose process is gone is not shown as stale with its log: $(loop snapshot --fresh | jq -c .health.pushing)"
-  : > "$STUB/go"; wait_until '[ -e "$STUB/hookdone" ]' || fail "the orphaned hook did not end"
+  echo 1 1<> "$go"; ev_wait fin || fail "the orphaned hook did not end"
 }
 
 # Bug this guards (issue 240): a run whose process was killed left its running marker, nothing recorded it, and the
@@ -405,19 +395,18 @@ t_pushstale() {
 t_fulldead() {
   setup '[]'
   local pid s A
-  tune '.test.full = ". \"$STUB/full-cmd\""'
-  echo "$(wait_fn)"'; echo x >> "$STUB/full-at"; wait_poll [ -e "$STUB/go" ]' > "$STUB/full-cmd"
-  loop full-test > /dev/null || fail "the full test did not start"
-  wait_until '[ -s "$STUB/full-at" ] && jq -e .pid "$ST/fulltest.jsonl.running" > /dev/null' 'cat "$ST/fulltest.jsonl.log" "$ST/fulltest.jsonl.running"' \
-    || fail "the run did not start, or its marker names no process"
+  tune '.test.full = ". \"$STUB/full-cmd\""'; ftgate 'echo x >> "$STUB/full-at"'
+  loopstdb full-test > /dev/null || fail "the full test did not start"
+  ev_wait at && jq -e .pid "$ST/fulltest.jsonl.running" > /dev/null \
+    || fail "the run did not start, or its marker names no process: $(cat "$ST/fulltest.jsonl.log" "$ST/fulltest.jsonl.running" 2>&1)"
   pid=$(jq .pid "$ST/fulltest.jsonl.running"); A=$(jq -r .sha "$ST/fulltest.jsonl.running")
-  kill -9 "$pid"; : > "$STUB/go"
-  wait_until '( flock -n 9 ) 9>>"$ST/fulltest.jsonl.lock"' 'ps -ef' || fail "the killed run's lock was not let go"
+  kill -9 "$pid"; ftgo
+  flock -w "${WAIT_CEILING:-120}" "$ST/fulltest.jsonl.lock" true || fail "the killed run's lock was not let go"
   s=$(loop snapshot --fresh)
   [ "$(jq -c '[.suites[] | select(.kind == "full test") | [.state, .sha, (.ended != null), (.reasons[0] | test("ended without a result: its process \\('"$pid"'\\) is gone"))]]' <<<"$s")" = "[[\"error\",\"$A\",true,true]]" ] \
     || fail "the killed run is not shown as ended with no result: $(jq -c .suites <<<"$s")"
   echo 'exit 0' > "$STUB/full-cmd"
-  loop full-test > /dev/null 2>&1 || fail "the next full test did not start after the killed run"
+  loopstdb full-test > /dev/null 2>&1 || fail "the next full test did not start after the killed run"
   ftended 2
   [ "$(ftl '[.kind, .state, .sha, (.reason // "" | test("ended without a result"))]' | paste -sd' ' -)" = "[\"run\",\"error\",\"$A\",true] [\"run\",\"passed\",\"$A\",false]" ] \
     || fail "the killed run was not recorded as an error before the next run: $(cat "$ST/fulltest.jsonl")"
@@ -436,7 +425,7 @@ fullmark() { # <hours old>
   touch -d "$1 hours ago" "$ST/fulltest.jsonl.running"
 }
 t_fullreap() {
-  ftnow; fullmark 1
+  setup '[]'; fullmark 1
   local was; was=$(date -u -r "$ST/fulltest.jsonl.running" +%Y-%m-%dT%H:%M:%SZ)
   # loop: the marker is cleared by the loop's own turn (turnopen(), lib/run.sh); only a turn shows it runs with no ask
   loop run 1 > "$STUB/run.out" 2>&1 || fail "a run with no card to pick failed: $(cat "$STUB/run.out")"
@@ -448,31 +437,29 @@ t_fullreap() {
     || fail "the snapshot does not show the recent dead run as the one ended run: $(jq -c '[.suites, .fullTest]' <<<"$snap")"
 }
 # Bug this guards (R127): after an outage of two days the loop's first turn removed the old marker with no line, so the
-# snapshot (suites()) had neither the marker nor a line and the Foreman's watcher never saw that run end. The turn
-# records it, with the marker's own time, and the snapshot shows it as the ended full test.
+# snapshot (suites()) had neither the marker nor a line and the Foreman's watcher never saw that run end. fullreap()
+# (whose loop wiring t_fullreap proves) records it with the marker's own time, and the snapshot shows it as ended.
 t_fullreapold() {
-  ftnow; fullmark 48
+  setup '[]'; fullmark 48
   local was; was=$(date -u -r "$ST/fulltest.jsonl.running" +%Y-%m-%dT%H:%M:%SZ)
-  # loop: the marker is cleared by the loop's own turn (turnopen(), lib/run.sh); only a turn shows it runs with no ask
-  loop run 1 > "$STUB/run.out" 2>&1 || fail "a run with no card to pick failed: $(cat "$STUB/run.out")"
-  [ ! -e "$ST/fulltest.jsonl.running" ] || fail "the loop left the old dead run's marker: $(cat "$ST/fulltest.jsonl.running") $(cat "$STUB/run.out")"
+  fx_in fullreap
+  [ "$RC" = 0 ] && [ ! -e "$ST/fulltest.jsonl.running" ] || fail "fullreap ($RC) left the old dead run's marker: $(cat "$ST/fulltest.jsonl.running" "$T/$CASE/run.out" 2>&1)"
   local snap; snap=$(loop snapshot --fresh)
   [ "$(jq -c '[.suites[] | select(.kind == "full test") | [.state, .ended]]' <<<"$snap")" = "[[\"error\",\"$was\"]]" ] \
-    || fail "the snapshot after the turn has no ended full test entry for the run dead two days: $(jq -c '[.suites, .fullTest]' <<<"$snap") $(cat "$ST/fulltest.jsonl" 2>&1)"
+    || fail "the snapshot after fullreap has no ended full test entry for the run dead two days: $(jq -c '[.suites, .fullTest]' <<<"$snap") $(cat "$ST/fulltest.jsonl" 2>&1)"
 }
 
 # Bug this guards (issue 1276): the loop's clearing of a marker must not touch the marker of a run that is alive. A run holds
 # the full test's lock while it runs; clearing on the marker's age alone would record a live run as an error and hide its
 # marker, so the status and the Board would show no run under way while it still runs (the lock still refuses a second start).
 t_fullreapheld() {
-  ftnow
+  setup '[]'
   printf '%s\n' '{"since":"2026-11-15T21:33:43Z","sha":"06bf84a5880dc5e8c9ae9cb38f1565ce7b8f1da6","how":"push"}' > "$ST/fulltest.jsonl.running"
-  # the group holds the lock on its own descriptor, as a running full test does; no process is needed to hold it
-  # loop: the marker is cleared by the loop's own turn (turnopen(), lib/run.sh); only a turn shows it keeps a live run's marker
-  { flock -n 9 || fail "the case could not take the lock"; loop run 1 9>&- > "$STUB/run.out" 2>&1; } 9>>"$ST/fulltest.jsonl.lock"; local rc=$?
-  [ "$rc" = 0 ] || fail "a run with no card to pick failed: $(cat "$STUB/run.out")"
-  [ -e "$ST/fulltest.jsonl.running" ] || fail "the loop removed the marker of a run that holds the lock: $(cat "$STUB/run.out")"
-  [ ! -s "$ST/fulltest.jsonl" ] || fail "the loop recorded a live run as ended: $(cat "$ST/fulltest.jsonl")"
+  # The parent group holds the lock on FD 9 while closing FD 9 in fullreap's child, as a running full test does.
+  { flock -n 9 || fail "the case could not take the lock"; fx_in fullreap 9>&-; } 9>>"$ST/fulltest.jsonl.lock"
+  [ "$RC" = 0 ] || fail "fullreap ($RC) failed while the lock was held: $(cat "$T/$CASE/run.out")"
+  [ -e "$ST/fulltest.jsonl.running" ] || fail "fullreap removed the marker of a run that holds the lock: $(cat "$T/$CASE/run.out")"
+  [ ! -s "$ST/fulltest.jsonl" ] || fail "fullreap recorded a live run as ended: $(cat "$ST/fulltest.jsonl")"
 }
 # R257. Bug it catches: fulldead() read the marker with `jq -e objects`, which fails on an empty file, so an empty marker
 # (an ask killed as it wrote it, or a full disk) with the lock free was never recorded or removed by the loop's clearing, fullreap(),
@@ -510,16 +497,15 @@ t_fullreapstop() {
 
 # Bug this guards: Push now pushed while a full test run was under way (its push would race the run's own).
 t_pushnowbusy() {
-  ftnow; local O0 out
-  O0=$(ftorigin)
-  echo "$(wait_fn)"'; git rev-parse HEAD >> "$STUB/full-at"; wait_poll [ -e "$STUB/go" ]' > "$STUB/full-cmd"
-  loop full-test > /dev/null || fail "full-test did not start"
-  wait_until '[ -s "$STUB/full-at" ]' 'cat "$ST/fulltest.jsonl.log"'
-  out=$(loop push-now 2>&1); [ $? = 2 ] && grep -q 'a full test run is under way' <<<"$out" || fail "push-now during a full test run was not refused: $out"
+  ftcopy ft_now ftnowmake; local O0 out
+  O0=$(ftorigin); ftgate 'git rev-parse HEAD >> "$STUB/full-at"'
+  loopstdb full-test > /dev/null || fail "full-test did not start"
+  ev_wait at || fail "the full test did not start: $(cat "$ST/fulltest.jsonl.log")"
+  out=$(loopstdb push-now 2>&1); [ $? = 2 ] && grep -q 'a full test run is under way' <<<"$out" || fail "push-now during a full test run was not refused: $out"
   # Bug (#1435): the refusal wrote no result, so the push status kept the push before it.
   loop health | jq -e '.pushLast | .by == "now" and .started == false and (.why | startswith("a full test run is under way (run, since "))' > /dev/null \
     || fail "a push-now refused during a full test run does not show as the last push, with its reason: $(loop health | jq -c .pushLast)"
-  : > "$STUB/go"; ftended 1
+  ftgo; ftended 1
   [ "$(ftorigin)" = "$O0" ] && [ "$(ftpushes)" = 0 ] && [ ! -e "$STUB/hookruns" ] || fail "push-now during a full test run pushed: origin $(ftorigin), $(cat "$STUB/hookruns" 2>&1)"
 }
 
@@ -542,15 +528,14 @@ t_fullalonefile() {
 # its judge (stubbed, as are the run and its worktree's setup) gives 1000 cases of long names, about 250 KB. The run's
 # failures name a file, a.test: the judge runs only for a failed case of a known file (fullown(), lib/fulllimit.sh).
 t_fullbigcases() {
-  setup '[]'; mkdir -p "$T/$CASE"
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
-      && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
+  setup '[]'
+  fx_in 'cd "$R" || exit 1
     deps() { :; }; slot_pool() { :; }; suitereuse() { return 1; }; tests() { return 1; }; suiterec() { :; }; suitekeep() { return 1; }
-    testfails() { echo '{"files":[{"file":"a.test","cases":[]}]}'; }
-    fulljudge() { jq -cn '[range(1000) | {case: ("a.test: case-\(.)-" + ("x" * 200)), verdict: "fix", runs: ["failed"]}]'; }
-    fullrun run "$(git rev-parse HEAD)" 'bash full' '' ) > "$T/$CASE/run.out" 2>&1
-  [ "$(ftl '[.state, (.cases | length)]')" = '["failed",1000]' ] \
-    || fail "the red run with many cases left no line with them: $(ftl '[.state, (.cases | length)]') $(tail -c 300 "$T/$CASE/run.out")"
+    testfails() { echo '\''{"files":[{"file":"a.test","cases":[]}]}'\''; }
+    fulljudge() { jq -cn '\''[range(1000) | {case: ("a.test: case-\(.)-" + ("x" * 200)), verdict: "fix", runs: ["failed"]}]'\''; }
+    fullrun run "$(git rev-parse HEAD)" '\''bash full'\'' ""'
+  [ "$RC" = 0 ] && [ "$(ftl '[.state, (.cases | length)]')" = '["failed",1000]' ] \
+    || fail "the red run with many cases left no line with them (rc $RC): $(ftl '[.state, (.cases | length)]') $(tail -c 300 "$T/$CASE/run.out")"
 }
 
 # Bug caught (#2529): the full run's line did not say how long its suite gave way to the cards' test runs, so a slow
@@ -559,15 +544,15 @@ t_fullbigcases() {
 # did not show it either: the suite's record line (suiterec(), the Tests page's source) has the same sum. A release's
 # line (no such argument) has no yieldSec, and a value that is no whole number is null there.
 t_fullyieldsec() {
-  setup '[]'; mkdir -p "$T/$CASE"
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
-      && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
+  setup '[]'
+  fx_in 'cd "$R" || exit 1
     deps() { :; }; slot_pool() { :; }; suitereuse() { return 1; }; suitekeep() { return 1; }
-    tests() { printf '2\n3\n' >> "$CONVEYOR_TEST_YIELD"; echo '-- ok a.test.sh' > "$1.test"; }
-    fullrun run "$(git rev-parse HEAD)" 'bash full' '' || exit 1
-    echo '-- ok a.test.sh' > "$T/$CASE/x.test"; suiterec "$T/$CASE/x" release abc 3 && suiterec "$T/$CASE/x" full abc 3 null \
-      && jq -c '[.how, (if has("yieldSec") then .yieldSec else "none" end)]' "$SUITERUNS" > "$T/$CASE/rec" ) > "$T/$CASE/run.out" 2>&1
-  [ "$(ftl '[.state, .yieldSec]')" = '["passed",5]' ] || fail "the run's line does not carry yieldSec 5: $(ftl .) $(tail -c 300 "$T/$CASE/run.out")"
+    tests() { printf "2\n3\n" >> "$CONVEYOR_TEST_YIELD"; echo "-- ok a.test.sh" > "$1.test"; }
+    fullrun run "$(git rev-parse HEAD)" '\''bash full'\'' "" || exit 1
+    echo "-- ok a.test.sh" > "$T/$CASE/x.test"; suiterec "$T/$CASE/x" release abc 3 && suiterec "$T/$CASE/x" full abc 3 null \
+      && jq -c '\''[.how, (if has("yieldSec") then .yieldSec else "none" end)]'\'' "$SUITERUNS" > "$T/$CASE/rec"'
+  [ "$RC" = 0 ] && [ "$(ftl '[.state, .yieldSec]')" = '["passed",5]' ] \
+    || fail "the run's line does not carry yieldSec 5 (rc $RC): $(ftl .) $(tail -c 300 "$T/$CASE/run.out")"
   [ "$(paste -sd' ' "$T/$CASE/rec" 2>&1)" = '["full",5] ["release","none"] ["full",null]' ] \
     || fail "the suite record lines (the full run's, a release's, one given null) are not yieldSec 5, none and null: $(cat "$T/$CASE/rec" 2>&1) $(tail -c 300 "$T/$CASE/run.out")"
 }
