@@ -118,3 +118,45 @@ t_holdflight() {
   ! grep -q '#8' <<<"$err" || fail "control hold 8, whose card landed, named a card in flight: $err"
   jq -e '.held | contains([7, 8])' "$ST/control.json" >/dev/null || fail "control hold 7 8 did not save both holds: $(cat "$ST/control.json")"
 }
+
+# Bug it catches (hf89f0a9d5f95): holding a released collaborator issue (kept body in RELBODIES) after pick and before
+# the card reads its brief (no worktree line yet) drops the released sum so cardopen() blocks it; holdflight() still
+# printed that the card runs on. Once the card has a worktree line it truly runs on.
+t_holdflightrelbody() {
+  setup "$(jq -cs . <(issue 7 2026-01-01) <(issue 8 2026-01-01))"
+  mkdir -p "$ST/released-bodies" && printf 'body of 7\n' > "$ST/released-bodies/7.md" && printf 'body of 8\n' > "$ST/released-bodies/8.md"
+  { recln c20261201T000001-x-7 7 picked
+    recln c20261201T000002-x-8 8 picked; recln c20261201T000002-x-8 8 worktree; } > "$ST/cards.jsonl"
+  local rc=0 out err
+  out=$(loop control hold 7 8 2>"$T/holdflightrel.err") || rc=$?; err=$(<"$T/holdflightrel.err")
+  [ "$rc" = 0 ] && [ "$out" = "conveyor: control hold 7 8: saved" ] || fail "control hold 7 8 exited $rc, printing: $out $err"
+  grep -qxF "conveyor: #7 has card c20261201T000001-x-7 in flight: the hold drops your release, so if the card has not read its brief yet it will block before the build and ask for another release; else it runs on. The hold counts for the next card of #7." <<<"$err" \
+    || fail "control hold 7 (with kept released body, before worktree) did not warn of the pre-build block: $err"
+  grep -qxF "conveyor: #8 has card c20261201T000002-x-8 in flight, and the hold does not stop it: the card runs on. The hold counts for the next card of #8. Split parts inherit it only if the split has yet to read the hold." <<<"$err" \
+    || fail "control hold 8 (after worktree) did not print the runs-on notice: $err"
+}
+
+# Bug it catches (hb836e49cd651 & h9d293c27a563): when part B depended on A and C, B blocked on shut A, and A was then
+# marked done with `shut <A> --done` before the next pick while C still waited, `control release 7` told the owner to
+# retry A even though A was already done. It must say B waits on C and never tell the owner to retry A.
+t_umbrellashutdone() {
+  setup "$(jq -cs . <(issue 7 2026-01-01))"
+  local a=c20261201T000001-x-0 b=c20261201T000002-x-0 c=c20261201T000003-x-0 ac=c20261201T000004-x-0 bc=c20261201T000005-x-0 rc=0 err
+  { recln c20261201T000000-x-7 7 split | jq -c --arg a "$a" --arg b "$b" --arg c "$c" '.result = "split" | .split = {mode: "on", hash: "h", size: {areas: 1, chars: 100, doneWhen: 1, files: 1}, verdict: "split", why: "w", filed: [], cards: [$a, $b, $c]}'
+    recln "$ac" 0 picked | jq -c --arg a "$a" '.entry = $a'
+    recln "$ac" 0 closed "shut by the owner"
+    recln "$bc" 0 picked | jq -c --arg b "$b" '.entry = $b'
+    recln "$bc" 0 blocked "waits on $ac (t), which was shut without landing: retry the sibling, or shut this part" | jq -c --arg k "$ac" '.waitsOn = $k'; } > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg b "$b" --arg c "$c" --arg ac "$ac" --arg bc "$bc" '
+    {title: "t", label: "Split part of #7", parent: 7, foreman: false, file: null} as $x
+    | {cards: [$x + {id: $a, card: $ac, body: "Do a."}, $x + {id: $c, card: null, body: "Do c."},
+        $x + {id: $b, card: $bc, depBlocks: [$bc], body: "Do b.\n\nDepends on: \($a)\nDepends on: \($c)"}]}' \
+    > "$ST/testactions/cards.json" || fail "the parts could not be written"
+  loop shut "$ac" --done >/dev/null 2>&1 || fail "shut $ac --done was refused"
+  loop control hold 7 >/dev/null 2>&1 || fail "hold 7 was refused"
+  err=$(loop control release 7 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 0 ] || fail "control release 7 exited $rc: $err"
+  ! grep -qF "retry $ac" <<<"$err" || fail "control release 7 told the owner to retry already-done card $ac: $err"
+  grep -qxF "conveyor: card $b, a part of #7, stays held: it waits on card $c, which has not landed; it is picked in its turn once that card lands" <<<"$err" \
+    || fail "control release 7 did not report that part $b now waits on $c: $err"
+}

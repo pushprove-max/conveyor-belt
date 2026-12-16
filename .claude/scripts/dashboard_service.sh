@@ -51,6 +51,25 @@ prune_view() {
     [ -z "$f" ] || rm -f "$OUT/$f" || { echo "dashboard: could not delete $OUT/$f, which the page no longer has" >&2; return 1; }
   done <<<"$gone"
 }
+# scrub_install -- drops a stale Dashboard code row (panels.health.data.update) from a retained data.js when its
+# install (none: "") does not match this Board's (board_install), so the restarted server never serves a previous
+# release's install text before its first cycle publishes. Leaves data.js untouched when it matches, has none, or is absent.
+scrub_install() {
+  local inst tmp rc=0
+  [ -s "$OUT/data.js" ] || return 0
+  inst=$(board_install)
+  publish_lock || return 1
+  tmp=$(mktemp "$OUT/.data.js.XXXXXX") || { publish_unlock; return 1; }
+  if sed '1s/^window\.DASH = //; $s/;[[:space:]]*$//' "$OUT/data.js" \
+    | jq -ce --arg inst "$inst" 'objects | select((.panels.health.data.update | objects) and ((.panels.health.data.update.install // "") != $inst))
+        | .panels.health.data.update = null' > "$tmp.json" 2>/dev/null; then
+    { printf 'window.DASH = ' && cat "$tmp.json" && printf ';\n'; } > "$tmp" \
+      && chmod 644 "$tmp" && mv -f "$tmp" "$OUT/data.js" || rc=1
+  fi
+  rm -f "$tmp" "$tmp.json"
+  publish_unlock
+  return "$rc"
+}
 
 # The job runs BOARD's copy (the primary checkout's, or the release install's). Every file it points at is checked
 # before anything changes: the page's files are the ones the Control Tower v2 page keeps after it takes index.html's place.
@@ -71,6 +90,7 @@ install() {
   # page nobody can open, and the old server is gone by then. Asked here with the environment the job below is given,
   # so the store checked is the store the restarted job serves.
   "$BOARD_PY" "${script%/*}/dashboard_server.py" can-open || return 1
+  scrub_install || return 1
   # Every override set at install time goes into the job; with only PATH and HOME it reads the default folders.
   local k mac="" sysd=""
   for k in CONVEYOR_DASHBOARD_AUTH CONVEYOR_RULING_LOG CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN CONVEYOR_WORKSPACES CONVEYOR_SCRATCH XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME; do

@@ -83,7 +83,8 @@ const fetchPath = async ($: EngineInterface, main: string): Promise<string> => {
 // back between polls has its map taken), and the map itself, which it reads even when the feed carries it, as the
 // older fetch names no machine its own map was read on (the host file can change between the two fetches). When it
 // does not answer, or answers with no map (map mode prints its paths line alone when the build machine cannot be
-// reached), the older fetch's lines stay (sources.ts boardOfFeed then shows no feed map, with OLD_MAP_FETCH).
+// reached), the older fetch's maprec and maphost (null) stay (sources.ts boardOfFeed then shows no feed map, with
+// OLD_MAP_FETCH), while its unattributed testMap is dropped so a down feed never shows another machine's map.
 // A fetch that names the machine but is older than the clocked test also skips its read for a build machine's feed
 // whose map boardOfFeed does not date after an earlier read (sources.ts undatedMap): map mode reads that map too, else
 // the earlier read's map would stay on every poll.
@@ -91,6 +92,7 @@ const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
   const r = await $.process.run(['bash', `${$.plugin.root}/${FETCH}`, 'map', `${feedDir}/units-feed.json`], { cwd, timeoutMs: 45_000 }).catch(() => undefined)
   const m = r && r.exitCode === 0 ? parseFetch(r.stdout) : null
   if (m && (m.mapRec || m.testMap)) Object.assign(f, { mapRec: m.mapRec, mapHost: m.mapHost, testMap: m.testMap })
+  else if (f.mapHost === null) f.testMap = null
 }
 
 // The Board's folder, named as the plugin's dashboard.sh names its OUT, from the Board job installed on this
@@ -264,7 +266,8 @@ let mapHost: string | null = null
 // When the last fetch that printed its own testmap line began, and that map (null: none did): a feed record's snapshot
 // that began before it has an older map (sources.ts boardOfFeed). A later fetch on the feed that prints none (it read
 // the map in that same older snapshot, its skip test) keeps both, for the same record (mapRec, mapHost): the map
-// shown stays the fetched one until the feed has a snapshot begun after it.
+// shown stays the fetched one until a newer feed provides a map, which clears both so a later failed fetch cannot bring
+// back the older fetched map.
 let mapAt: number | null = null
 let mapGot: Fetched['testMap'] = null
 // The last board built from the feed, with its text, the own, ownAt, mapRec, mapHost and mapAt it was built for and the Time it wrote its notes' times
@@ -380,6 +383,9 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   const firstMap = fed0 && fed !== fed0 && f && !f.testMap ? (feedBoardOf(fed0.key)?.testMap ?? null) : null
   // The feed's board again for the own and mapRec this fetch named, which the feed was read before.
   const board: Board = fed && f ? (feedBoardOf(fed.key) ?? fed.board) : boardOf(f, r?.isStdoutTruncated ? CUT : null)
+  // Once a newer feed supplies a map, clear the older cached fetch map so a later down-stream refresh with no testmap
+  // line does not bring it back.
+  if (f && !board.notes.includes(OLD_MAP_FETCH) && (board.testMap || firstMap)) [mapAt, mapGot] = [null, null]
   // Read whether or not the host answered: a failed fetch must not drop the limit file's not-read line.
   const lim = await readLimit($).catch(() => NO_LIMIT)
   dataOver = lim.over
@@ -511,6 +517,7 @@ const foremanTick = ($: EngineInterface) => {
 // The feed's board, newer than the one the views hold, laid over the state.
 const drawFeed = async ($: EngineInterface, got: { board: Board; at: number; key: string }, drawn: State | null) => {
   const fed = got.board
+  if (fed.testMap) [mapAt, mapGot] = [null, null]
   // Before the session's first poll has answered there are no lanes yet: the board is drawn without waiting for them
   // (the poll's fetch can take 75 s), and the limit is this machine's file.
   const lim = drawn ? null : await readLimit($).catch(() => NO_LIMIT)
@@ -580,6 +587,7 @@ const poll = async ($: EngineInterface) => {
   const seq = feedSeq
   const { st, fedAt, fedKey } = await collect($, main)
   const fb = feedSeq === seq || !feedBoard || (fedAt !== null && fedAt >= feedBoard.at) ? null : feedBoard
+  if (fb?.board.testMap) [mapAt, mapGot] = [null, null]
   await publish($, () => (fb ? { ...st, ...withDataOver(fb.board) } : st))
   if (!fb && fedAt !== null) {
     feedAt = fedAt

@@ -45,7 +45,7 @@ export const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
         assert.equal(argv[1], FETCH, `the mod ran ${JSON.stringify(argv)}`)
         const mode = argv.slice(2).join(' ')
         asked.push(mode)
-        const out = fetch(mode)
+        const out = await fetch(mode)
         return out === null ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: out }
       },
     },
@@ -63,5 +63,5 @@ export const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
   await flush()
   const every = ms => clocks.filter(c => c.ms === ms && !c.off).at(-1).fn
   const state = () => read($, { key: 'state', init: null })
-  return { $, asked, toasts, files, every, state, hook, commands, fire: async ms => { every(ms)(); await flush() } }
+  return { $, asked, toasts, files, every, state, hook, commands, flush, fire: async ms => { every(ms)(); await flush() } }
 }

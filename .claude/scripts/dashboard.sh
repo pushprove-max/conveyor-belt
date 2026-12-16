@@ -874,6 +874,7 @@ case "${1:-}" in
   --loop) ensure_board; ensure_out
           mkdir -p "$OUT" || exit 1
           rm -f "$OUT/.cycle"
+          scrub_install || echo "dashboard: could not clear a previous install's Dashboard code row from data.js" >&2
           # Every 15 s while this loop lives; a cycle's start and end also write it at once.
           { while kill -0 $$ 2>/dev/null; do alive; sleep 15; done; } & ALV=$!
           last=null

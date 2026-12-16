@@ -336,4 +336,27 @@ for mode in full history; do
   [ "$got" = "$HEAL_EXP" ] || fail "panels ($mode) healof on kept selfheals gave $got, not $HEAL_EXP"
 done
 
+# Bug it catches (h9bde9f5dd022): switching an installed Board to a new release kept the old data.js (VIEW_DATA), so
+# the restarted server served the previous release's install in Health before its first cycle published.
+SW=$T/switch
+INST_V=$(printf 'b%.0s' {1..40})
+mkdir -p "$SW/versions/$INST_V/.claude/scripts" "$SW/versions/$INST_V/.claude/dashboard/parts" \
+  "$SW/versions/$INST_V/conveyor/lib" "$SW/proj" "$SW/out" "$SW/home" "$SW/bin" \
+  "$SW/data/conveyor/board-venv/bin"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$SW/versions/$INST_V/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$SW/versions/$INST_V/conveyor/lib/"
+printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/index.html"
+printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/ct-shell.css"
+printf '/* shell */\n' > "$SW/versions/$INST_V/.claude/dashboard/parts/ct-shell.js"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SW/bin/systemctl" && chmod +x "$SW/bin/systemctl"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SW/data/conveyor/board-venv/bin/python3" && chmod +x "$SW/data/conveyor/board-venv/bin/python3"
+printf 'window.DASH = {"updatedAt":"2026-12-09T11:00:00Z","panels":{"board":{"data":{"ok":true}},"health":{"data":{"update":{"checkedAt":"2026-12-09T11:00:00Z","head":null,"error":null,"ahead":null,"moved":null,"install":"aaaaaaaaaaaa"}}}}};\n' > "$SW/out/data.js"
+env -u CONVEYOR_HOOK_FIRE_LOG HOME="$SW/home" XDG_DATA_HOME="$SW/data" PATH="$SW/bin:$PATH" CONVEYOR_HOST_OS=Linux \
+  CONVEYOR_MAIN="$SW/proj" CONVEYOR_DASHBOARD_DIR="$SW/out" \
+  bash "$SW/versions/$INST_V/.claude/scripts/dashboard.sh" --install >/dev/null \
+  || fail "dashboard.sh --install failed during release-switch check"
+sw_json=$(sed '1s/^window\.DASH = //; $s/;[[:space:]]*$//' "$SW/out/data.js")
+[ "$(jq -c '[.panels.health.data.update, .panels.board.data.ok]' <<<"$sw_json")" = '[null,true]' ] \
+  || fail "retained data.js still named the previous release after switching installed Board releases: $sw_json"
+
 echo "dashboard-panels: ok"
