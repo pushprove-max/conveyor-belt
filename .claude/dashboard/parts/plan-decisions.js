@@ -158,6 +158,11 @@
     swim: [['mini-lane', ['mini-tag', 'mini-pill mini-ok mini-w45', 'mini-pill mini-bad mini-w22']], ['mini-lane', ['mini-tag', 'mini-pill mini-info mini-w65']]],
     grid: [['mini-pane'], ['mini-pane'], ['mini-pane'], ['mini-pane']],
   };
+  function previewTheme(root, matchMedia) {
+    const el = root ?? (typeof document !== 'undefined' ? document.documentElement : null);
+    const mm = matchMedia ?? window.matchMedia;
+    return el?.dataset?.theme || (mm?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light');
+  }
   function preview(h, { visual, visualHtml }) {
     const box = h('span', 'opt-preview');
     box.setAttribute('aria-hidden', 'true');
@@ -166,7 +171,7 @@
       frame.setAttribute('sandbox', '');
       frame.setAttribute('inert', '');
       const root = document.documentElement;
-      const theme = root.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      const theme = previewTheme();
       const ink = window.getComputedStyle(root).color;
       frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
 <meta name="color-scheme" content="${theme}">
@@ -311,5 +316,5 @@ body>* { max-width:100% }
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan)), main);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, custom, choices, revisitOf, moreUsd, moreText, decidedOf, nextOf, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, custom, choices, revisitOf, moreUsd, moreText, decidedOf, nextOf, previewTheme, el };
 })();

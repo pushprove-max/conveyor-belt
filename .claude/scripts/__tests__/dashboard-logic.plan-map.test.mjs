@@ -68,3 +68,37 @@ test('plan map batchOf: the batch mockup digest is a sha256, the same on each is
   assert.notEqual(PF.batchOf({ batch: [item(1, { batchMockupSha: 'x' }), item(2, { batchMockupSha: 'x' })] }).error, '', 'not a sha256');
   assert.ok(!ok({ batchMockup: null, batchMockupSha: null }), 'no mockup on @2 only');
 });
+
+// Bug it catches (review E2 of #3600): renderKey left out readDoc()'s mockup cache state, so a delayed mockup read
+// never triggered a redraw after the draft read finished (or on a filing-only plan).
+test('PLAN_FILE.docState: transitions unread -> loading -> ready, failed and retry across readDoc', async () => {
+  let resolveFetch;
+  const localCtx = { window: { fetch: () => new Promise((r) => { resolveFetch = r; }) } };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), localCtx);
+  const LPF = localCtx.window.PLAN_FILE;
+  const okRes = (text) => ({ ok: true, headers: new Map([['Content-Type', 'text/plain; charset=utf-8']]), text: async () => text });
+
+  assert.equal(LPF.docState('sample', null), null);
+  assert.equal(LPF.docState('sample', { id: '0123456789ab', batch: null, filing: null, mockups: [{ name: 'ui', sha256: A }] }), null);
+  const filingOnly = { id: '0123456789ab', batch: null, filing: { state: 'done', reason: null, running: false, issues: [] }, mockups: [{ name: 'ui', sha256: A }] };
+  assert.equal(LPF.docState('sample', filingOnly), 'unread');
+
+  const plan = { id: '0123456789ab', batch: [item(1)], mockups: [{ name: 'ui', sha256: A }] };
+  assert.equal(LPF.docState('sample', plan), 'unread', 'unread before readDoc starts');
+  let doneCount = 0;
+  LPF.readDoc('sample', plan, { name: 'ui', digest: A }, () => { doneCount += 1; });
+  assert.equal(LPF.docState('sample', plan), 'loading', 'loading while readDoc fetch is in flight');
+  resolveFetch(okRes('<button>Save</button>'));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(doneCount, 1, 'readDoc invokes done callback when fetch finishes');
+  assert.equal(LPF.docState('sample', plan), 'ready', 'ready once readDoc resolves');
+
+  const failPlan = { id: '0123456789ab', batch: [item(1, { batchMockup: 'v2', batchMockupSha: C })], mockups: [{ name: 'v2', sha256: C }] };
+  assert.equal(LPF.docState('sample', failPlan), 'unread');
+  LPF.readDoc('sample', failPlan, { name: 'v2', digest: C }, () => { doneCount += 1; });
+  assert.equal(LPF.docState('sample', failPlan), 'loading');
+  resolveFetch({ ok: false, status: 503 });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(JSON.parse(JSON.stringify(LPF.docState('sample', failPlan))), ['failed', 'the server answered 503']);
+  assert.equal(LPF.docState('sample', { ...failPlan }), 'retry', 'a later plan snapshot retries a failed mockup read');
+});

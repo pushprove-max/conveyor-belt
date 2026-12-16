@@ -592,8 +592,18 @@
   }
   // Count lines in the stored source. The cleaned preview can omit controls and shift line numbers.
   const docs = new Map();
+  const docUrl = (repo, plan, v) => `plan/mockup?repo=${encodeURIComponent(repo)}&id=${encodeURIComponent(plan.id)}&name=${encodeURIComponent(v.name)}&sha256=${v.digest}&source=1`;
+  function docState(repo, plan) {
+    if (!repo || !obj(plan) || (plan.batch == null && !plan.filing)) return null;
+    const m = mapOf(versionsOf(plan).list, batchOf(plan));
+    if (!m.v) return null;
+    const doc = docs.get(docUrl(repo, plan, m.v));
+    if (!doc) return 'unread';
+    if (doc.failed) return doc.plan === plan ? ['failed', doc.failed] : 'retry';
+    return typeof doc.text === 'string' ? 'ready' : 'loading';
+  }
   function readDoc(repo, plan, v, done) {
-    const url = `plan/mockup?repo=${encodeURIComponent(repo)}&id=${encodeURIComponent(plan.id)}&name=${encodeURIComponent(v.name)}&sha256=${v.digest}&source=1`;
+    const url = docUrl(repo, plan, v);
     const was = docs.get(url);
     if (was && !(was.failed && was.plan !== plan)) return was;
     const doc = { plan };
@@ -756,5 +766,5 @@
     section.append(box);
     return section;
   }
-  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, preKey, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, el };
+  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, preKey, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, el };
 })();

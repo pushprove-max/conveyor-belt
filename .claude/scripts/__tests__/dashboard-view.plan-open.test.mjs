@@ -1017,3 +1017,125 @@ test('picking options on a brand-new plan never shows Review stale, while prior 
   await settle(); await settle();
   assert.match($(w, '.plan-decisions').textContent, /Review stale\. Update the draft and review it again\./);
 });
+
+// Bug it catches (#3600): an idle 30-second poll rebuilt .plan-studio and called replaceChildren(), snapping closed
+// open <select> menus, clearing text selections, dropping focus, and reloading .opt-preview iframes.
+test('idle 30-second poll preserves .plan-studio, open select, text selection, and preview iframe identity', async () => {
+  const visualHtml = '<style>.box{color:red}</style><button class="box">Pick</button><svg viewBox="0 0 10 10"><circle r="4"/></svg>';
+  const p = {
+    ...PLAN,
+    decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files', visualHtml }, { id: 'B', name: 'SQLite' }] }],
+    decisionNames: ['d1'],
+  };
+  const w = await onPlan([p]);
+  const studio = $(w, '.plan-studio');
+  const select = $(w, '#plan-planner-model');
+  const frame = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.ok(frame, 'preview iframe mounted');
+  select.focus();
+  const range = w.document.createRange();
+  const titleNode = $(w, '.plan-head .plan-title');
+  range.selectNodeContents(titleNode);
+  const sel = w.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  const beforeReads = reads(w);
+
+  advance(w, 30000);
+  await settle(); await settle();
+  assert.equal(reads(w), beforeReads + 1, '30-second idle poll ran');
+  assert.equal($(w, '.plan-studio'), studio, 'unchanged idle poll does not replace .plan-studio');
+  assert.equal($(w, '#plan-planner-model'), select, 'select menu node stays mounted');
+  assert.equal(w.document.activeElement, select, 'select keeps focus across idle poll');
+  assert.equal(w.getSelection().toString(), titleNode.textContent, 'text selection survives idle poll');
+  const frameAfter = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.equal(frameAfter, frame, 'preview iframe node stays mounted');
+  assert.equal(frameAfter.getAttribute('sandbox'), '');
+  assert.equal(frameAfter.getAttribute('inert'), '');
+  assert.ok(frameAfter.srcdoc.startsWith(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">`));
+  assert.ok(frameAfter.srcdoc.endsWith(visualHtml), 'visualHtml remains untouched');
+});
+
+// Bug it catches (#3600): a 2-second poll while running replaced .plan-studio on every tick (breaking <select> menus
+// and reloading preview iframes), structural redraws on Decisions recreated unchanged preview iframes, and
+// restoreFocus dropped focus on controls without an id.
+test('live 2-second poll patches banner and spend in place, structural redraw reuses unchanged iframes and keeps non-id focus', async () => {
+  const htmlA = '<style>div{padding:4px}</style><div class="a">Option A</div>';
+  const htmlB1 = '<div class="b">B v1</div>';
+  const htmlB2 = '<div class="b">B v2</div>';
+  const t0 = new Date(Date.now() - 10000).toISOString();
+  const tOut1 = new Date(Date.now() - 4000).toISOString();
+  const makeRunning = (overrides = {}) => ({
+    ...RUNNING,
+    spent: 0.25,
+    planusd: 5,
+    decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files', visualHtml: htmlA }, { id: 'B', name: 'SQLite', visualHtml: htmlB1 }] }],
+    decisionNames: ['d1'],
+    live: { kind: 'start', run: 2, startedAt: t0, alive: true, lastOutputAt: tOut1, usd: 0.12 },
+    ...overrides,
+  });
+  const w = await onPlan([makeRunning()]);
+  const studio = $(w, '.plan-studio');
+  const select = $(w, '#plan-planner-model');
+  const banner = $(w, '.run-banner');
+  const stopBtn = $(w, '.run-banner button');
+  const frameA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  const frameB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');
+  const spendText = () => $(w, '.plan-tools .fact-measure .fact-value').textContent;
+  assert.equal(spendText(), '$0.25 / $5.00');
+  select.focus();
+
+  const tOut2 = new Date(w.Date.now() + 2000).toISOString();
+  w.listNow = [makeRunning({ spent: 0.42, live: { kind: 'start', run: 2, startedAt: t0, alive: true, lastOutputAt: tOut2, usd: 0.29 } })];
+  const beforeReads = reads(w);
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.ok(reads(w) > beforeReads, '2-second live poll ran');
+  assert.equal($(w, '.plan-studio'), studio, 'live tick patches in place without replacing .plan-studio');
+  assert.equal($(w, '#plan-planner-model'), select, 'select stays mounted across live tick');
+  assert.equal(w.document.activeElement, select, 'select keeps focus across live tick');
+  assert.equal($(w, '.run-banner'), banner, 'run banner stays mounted');
+  assert.equal($(w, '.run-banner button'), stopBtn, 'stop button stays mounted');
+  assert.equal($(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe'), frameA, 'iframe A stays mounted');
+  assert.match($(w, '.run-banner').textContent, /\$0\.29 so far/);
+  assert.match($(w, '#plan-output-age').textContent, /0 s ago/);
+  assert.equal(spendText(), '$0.42 / $5.00', 'spend updates in place');
+
+  // Structural redraw (plan finishes, rev bumps, option B visualHtml changes): iframe A is reused, iframe B updates.
+  w.listNow = [{
+    ...makeRunning({
+      state: 'done',
+      planRev: 2,
+      live: null,
+      spent: 0.5,
+      decisions: [{ id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files', visualHtml: htmlA }, { id: 'B', name: 'SQLite', visualHtml: htmlB2 }] }],
+    }),
+  }];
+  advance(w, 2000);
+  await settle(); await settle();
+  const reusedA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  const updatedB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.equal(reusedA, frameA, 'structural redraw reuses unchanged preview iframe A');
+  assert.equal(reusedA.getAttribute('sandbox'), '');
+  assert.equal(reusedA.getAttribute('inert'), '');
+  assert.ok(reusedA.srcdoc.endsWith(htmlA), 'reused iframe keeps exact visualHtml');
+  assert.notEqual(updatedB, frameB, 'changed visualHtml replaces iframe B');
+  assert.ok(updatedB.srcdoc.endsWith(htmlB2), 'updated iframe carries new visualHtml');
+
+  // Non-id focus fallback across a structural redraw (e.g. a <summary> without an id on the Plan document view).
+  const batch = [{ at: 1, title: 'Task 1', body: 'Body text', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  w.listNow = [{ ...w.listNow[0], planRev: 3, batch, batchFresh: true }];
+  advance(w, 30000);
+  await settle(); await settle();
+  $(w, '#plan-document').click();
+  await settle();
+  const summary = $(w, '[data-markdown="@1"] summary');
+  assert.equal(summary.id, '', 'summary control has no id');
+  summary.focus();
+  assert.equal(w.document.activeElement, summary);
+  w.listNow = [{ ...w.listNow[0], planRev: 4 }];
+  advance(w, 30000);
+  await settle(); await settle();
+  const nextSummary = $(w, '[data-markdown="@1"] summary');
+  assert.equal(w.document.activeElement, nextSummary, 'non-id summary keeps focus after structural redraw');
+});

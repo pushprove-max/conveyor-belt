@@ -129,12 +129,13 @@
   // Claude account, as the host has no other. Of a live run's start event read (readLog(), kept with its run) and the
   // plan list's sharedAccount (lib/planrun.sh planshared(), of the list's run), the newer run says it: the line stays
   // after a reload, and the event of a run that ended says nothing of a run started since.
-  const sharedEl = (h, dr, plan) => {
-    if (!plan) return [];
-    const ev = dr.shared && Object.prototype.hasOwnProperty.call(dr.shared, plan.id) ? dr.shared[plan.id] : null;
-    const on = ev && ev.run >= (Number.isInteger(plan.run) ? plan.run : 0) ? ev.on : plan.sharedAccount === true;
-    return on ? [h('p', 'board-from plan-shared', 'This plan spends the same Claude usage limit as the cards.')] : [];
+  const sharedOnOf = (dr, plan) => {
+    if (!plan) return false;
+    const ev = dr?.shared && Object.prototype.hasOwnProperty.call(dr.shared, plan.id) ? dr.shared[plan.id] : null;
+    return ev && ev.run >= (Number.isInteger(plan.run) ? plan.run : 0) ? Boolean(ev.on) : plan.sharedAccount === true;
   };
+  const sharedEl = (h, dr, plan) => (sharedOnOf(dr, plan)
+    ? [h('p', 'board-from plan-shared', 'This plan spends the same Claude usage limit as the cards.')] : []);
   // ---- the one bar of the page: the armed action's confirmation, the selected plan's live jobs, and the last answer ----
   const plansIn = (r) => (Array.isArray(r.list) ? r.list.filter((p) => p && typeof p === 'object' && typeof p.id === 'string') : []);
   // The plan an action is armed on, in words: a resume's or a stop's own plan, a start's newest plan.
@@ -150,8 +151,14 @@
   }
   // The bar drawn again in place: an edit of the brief or a field keeps its caret.
   function rebar() {
-    const old = document.getElementById('plan-bar'), { ctx, repo } = view;
-    if (old && view.el.contains(old)) old.replaceWith(bar(ctx.h, ctx, draftOf(repo)));
+    const old = document.getElementById('plan-bar'), { ctx, repo } = view, dr = draftOf(repo);
+    if (!old || !view.el.contains(old)) return;
+    old.replaceWith(bar(ctx.h, ctx, dr));
+    if (view.renderParts) {
+      view.renderParts.draft.armed = armedSnap(dr.armed);
+      view.renderParts.draft.note = noteSnap(dr.note);
+      view.renderSig = JSON.stringify(view.renderParts);
+    }
   }
   // An edit of the draft: the action armed on what it was, and the answer to the last one, go.
   function edited() {
@@ -601,6 +608,12 @@
       dr.reviewOpen = false;
       drawer.remove();
       api.workspace.querySelectorAll('.task-row.highlighted').forEach((row) => row.classList.remove('highlighted'));
+      if (view?.renderParts?.scr === 'work' && view.renderParts.body.stage === 'document') {
+        if (Array.isArray(view.renderParts.rules)) view.renderParts.rules[1] = null;
+        view.renderParts.body.reviewOpen = false;
+        view.renderParts.body.reviewSeat = null;
+        view.renderSig = JSON.stringify(view.renderParts);
+      }
       ctx.focusInto(document.getElementById('btn-open-drawer'));
     };
     drawer.addEventListener('cancel', dismiss);
@@ -719,6 +732,7 @@
     if (view.repos.length > 1) header.append(window.PLAN_LIST.picker(h, view, select));
     const runDiscard = () => {
       discardDraft(dr);
+      if (view) { view.renderSig = null; view.renderParts = null; }
       screen('list');
     };
     const discard = button(h, 'Discard draft', 'btn', 'plan-discard', Boolean(dr.busy || !CT().planDraftState(dr).hasDraft), () => {
@@ -737,6 +751,10 @@
     if (running) window.PLAN_LIST.lockRun(form);
     return form;
   }
+  const stopFor = (dr, r) => (p, s) => {
+    dr.armed = { act: 'stop', id: p.id, rev: CT().planRevOf(r.list, p.id), label: `Stop plan ${p.id}, ${s.what}`, body: { ...s.body, rev: p.planRev } };
+    confirm();
+  };
   function studioEl(ctx, repo, dr, r, plan) {
     const h = ctx.h;
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
@@ -757,10 +775,7 @@
     const seat = current ? dr.reseat[current.id] || current : plannerSeat(dr);
     const planner = plannerEl(h, ctx, dr, seat, current?.id);
     studio.append(window.PLAN_STATE.subbar(h, ctx, dr, selected, planner, button, screen), canvas);
-    const stop = (p, s) => {
-      dr.armed = { act: 'stop', id: p.id, rev: CT().planRevOf(r.list, p.id), label: `Stop plan ${p.id}, ${s.what}`, body: { ...s.body, rev: p.planRev } };
-      confirm();
-    };
+    const stop = stopFor(dr, r);
     canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop }));
     if (dr.screen !== 'work') {
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
@@ -770,9 +785,79 @@
     }
     return studio;
   }
+  const SKIP_WORK = new Set(['live', 'spent', 'planusd']);
+  const SKIP_LIST = new Set(['live', 'spent', 'planusd', 'batch', 'mockups']);
+  const liveSnap = (live) => (live && typeof live === 'object'
+    ? [live.kind || '', live.run ?? null, Boolean(live.startedAt)] : null);
+  function planSnap(p, forList = false) {
+    if (!p || typeof p !== 'object') return null;
+    const skip = forList ? SKIP_LIST : SKIP_WORK, out = {};
+    for (const [k, v] of Object.entries(p)) if (!skip.has(k)) out[k] = v;
+    out.atCap = Boolean(CT().planAtCap(p));
+    out.live = liveSnap(p.live);
+    return out;
+  }
+  const armedSnap = (a) => (a && typeof a === 'object'
+    ? [a.act, a.id ?? null, a.rev ?? null, a.words ?? null, a.label ?? null, a.title ?? null, Boolean(a.choices), a.body ?? null] : null);
+  const noteSnap = (n) => (n && typeof n === 'object' ? [n.word ?? null, n.tone ?? null, n.text ?? null] : null);
+  function fileSnap(st) {
+    if (!st) return null;
+    const pre = st.pre ? [st.pre.rev, st.pre.key ?? null, st.pre.ok ?? null, st.pre.text ?? null] : null;
+    const read = st.read ? [st.read.rev, st.read.frozen, Boolean(st.read.source), st.read.message || ''] : null;
+    return [pre, st.yes || null, read];
+  }
+  function workSnap(dr, plan, mockup = null) {
+    const id = plan?.id, stage = id ? (dr.sections?.[id] ?? 2) : null, dec = id ? dr.dec?.[id] : null;
+    const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale) };
+    if (!id) return base;
+    if (stage !== 'document') return { ...base, active: dec?.active || '' };
+    return { ...base, reviewOpen: Boolean(dr.reviewOpen), reviewSeat: dr.reviewOpen ? (dr.reviewSeats?.[id] || null) : null, file: fileSnap(dr.file?.[id]), mockup };
+  }
+  function issuesSnap(dr) {
+    if (dr.source !== 'issue' || !dr.issues) return null;
+    const rows = Array.isArray(dr.issues.rows) ? dr.issues.rows.map((x) => [x?.number, x?.title, x?.body || '',
+      Array.isArray(x?.labels) ? x.labels.map((l) => l?.name || '') : []]) : null;
+    return [Boolean(dr.issues.loading), dr.issues.error || '', rows];
+  }
+  const listFilterSnap = (ls) => [
+    ls.q || '', ls.filter || 'Active',
+    ls.edits instanceof Map ? Array.from(ls.edits, ([id, e]) => [id, e?.rev, Boolean(e?.saving)]) : [],
+  ];
+  function listSnap(dr, r, selected) {
+    const shots = Array.isArray(dr.shots) ? dr.shots.map((s) => [s?.name || '', Boolean(s?.src)]) : [];
+    const list = Array.isArray(r.list) ? r.list.map((p) => planSnap(p, true)) : null;
+    return [dr.last || null, dr.missing || null, dr.listNotice || null, dr.source || 'prompt', dr.record || '',
+      Boolean(dr.discardConfirm), issuesSnap(dr), shots, dr.shotError || '', listFilterSnap(dr.list || {}), selected?.id || null, list];
+  }
+  const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null] : null);
+  const readSnap = (r) => [Array.isArray(r.list), r.failed || null, Boolean(r.readOnly), Boolean(r.failed && r.busy)];
+  const draftSnap = (dr, current, active) => ({
+    open: dr.open || null, wait: dr.wait || null, busy: Boolean(dr.busy), armed: armedSnap(dr.armed), note: noteSnap(dr.note),
+    seat: current ? (dr.reseat?.[current.id] || null) : (dr.planner || null),
+    refusedRetry: active ? (dr.refusedRetry?.[active.id] ?? null) : null,
+  });
+  // Structural render signature: identical idle polls and live-tick/spend-only polls share the same key so paint()
+  // patches live status and spend in place instead of rebuilding .plan-studio.
+  function renderParts(state = {}) {
+    const dr = state.dr || {}, r = state.r || {}, scr = dr.screen === 'work' ? 'work' : 'list';
+    const plan = state.plan || null, selected = state.selected || null, current = scr === 'work' ? plan : null;
+    return {
+      repo: state.repo || '', repos: Array.isArray(state.repos) ? state.repos : [], theme: state.theme || '',
+      rules: rulesSnap(state.d, dr.reviewOpen), read: readSnap(r), scr,
+      draft: draftSnap(dr, current, current || selected),
+      body: scr === 'work' ? workSnap(dr, plan, state.mockup ?? null) : listSnap(dr, r, selected),
+    };
+  }
+  const renderKey = (state = {}) => JSON.stringify(renderParts(state));
+  const selectedOf = (dr, r, plan) => (dr.screen === 'work' ? plan : null) || (!dr.wait && window.PLAN_STATE.selected(dr, r.list)) || null;
+  function partsOf(repo, dr, r, plan, selected) {
+    const mockup = dr.screen === 'work' && plan && dr.sections?.[plan.id] === 'document'
+      ? (window.PLAN_FILE?.docState?.(repo, plan) ?? null) : null;
+    return renderParts({ repo, repos: view.repos, d: view.d, dr, r, plan, selected, mockup, theme: window.PLAN_DEC?.previewTheme?.() || '' });
+  }
   // The workspace drawn again from the draft and the plan list: the focus stays on the control it was on.
   function paint() {
-    const { el, ctx, repo } = view, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo);
+    const { el, ctx, repo } = view, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo), patch = window.PLAN_PATCH;
     dropStaleArm(dr, r);
     if (dr.open && !dr.wait && (!plan || plan.deletedAt)) {
       dr.missing = dr.open;
@@ -781,39 +866,44 @@
       dr.armed = null;
     }
     view.drawnRepos = JSON.stringify(view.repos);
-    const a = document.activeElement, was = el.contains(a) ? a.id : null;
-    const caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
+    const selected = selectedOf(dr, r, plan);
+    if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected))) {
+      return patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r) });
+    }
+    const savedFocus = patch.captureFocus(el);
     const restoreIssues = window.PLAN_FILE.hold(el);
     bindPaste(null);
     const studio = studioEl(ctx, repo, dr, r, plan);
     const previous = el.querySelector('[data-choice]'), comparison = studio.querySelector('[data-choice]');
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
     const left = same && previous.scrollLeft;
-    el.replaceChildren(studio);
-    for (const dialog of studio.querySelectorAll('.plan-review-drawer, dialog.plan-confirm')) {
+    if (!patch.patchDecisionsInPlace(el, studio)) el.replaceChildren(studio);
+    for (const dialog of el.querySelectorAll('.plan-review-drawer, dialog.plan-confirm')) {
+      if (dialog.open) continue;
       if (dialog.showModal) dialog.showModal();
       else dialog.open = true;
     }
     restoreIssues();
     if (same) comparison.scrollLeft = left;
-    restoreFocus(ctx, was, caret);
+    patch.restoreFocus(ctx, el, savedFocus);
+    const afterParts = partsOf(repo, dr, r, plan, selected);
+    view.renderParts = afterParts;
+    view.renderSig = JSON.stringify(afterParts);
+    view.liveSig = patch.liveSigOf(selected);
   }
-  function restoreFocus(ctx, was, caret) {
-    const b = was ? document.getElementById(was) : null;
-    if (!b) return;
-    ctx.focusQuiet(b);
-    if (caret && typeof b.selectionStart === 'number' && b.value === caret[0]) b.setSelectionRange(caret[1], caret[2], caret[3]);
+  function sameView(el, repo, global, machine, d) {
+    return Boolean(view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d);
   }
   function setView(el, data, ctx, global, choice) {
     const local = choice || (view?.global === global && view.repo);
     const { repos, repo, d } = CT().planProject(data, global, local);
     const host = window.DASH_APP.partData('health')?.host;
     const machine = host?.local ? 'local' : host?.name;
-    const same = view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d;
+    const same = sameView(el, repo, global, machine, d);
     if (view && !same) Object.assign(draftOf(view.repo), { armed: null, discardConfirm: false });
     const prevRepo = view ? view.repo : null;
-    const drawnRepos = same ? view.drawnRepos : null;
-    view = { el, ctx, repo, d, global, repos, machine, drawnRepos, choose: (name) => show(el, data, ctx, name) };
+    const { drawnRepos, renderSig, renderParts, liveSig } = same ? view : { drawnRepos: null, renderSig: null, renderParts: null, liveSig: null };
+    view = { el, ctx, repo, d, global, repos, machine, drawnRepos, renderSig, renderParts, liveSig, choose: (name) => show(el, data, ctx, name) };
     if (prevRepo && prevRepo !== repo) window.DASH_APP.pruneStale?.();
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
@@ -836,6 +926,7 @@
     if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
     if (!shows(el, repo) || JSON.stringify(view.repos) !== drawn) paint();
   }
+  window.PLAN_PAGE = { renderKey };
   window.DASH_APP.watchParts?.(() => (window.DASH_APP.tab === 'plan' && view && view.repo && view.el.isConnected ? [['rules', view.repo]] : []));
   window.DASH_APP.panel({
     id: 'plan',

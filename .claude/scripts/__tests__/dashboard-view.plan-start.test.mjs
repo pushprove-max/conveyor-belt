@@ -613,8 +613,13 @@ test('Start Planning sends pasted and dropped images in order and leaves out the
   click('×');
   $(w, '.plan-thumb img').click();
   assert.equal($(w, '#shot-compare img').alt, 'paste.png');
-  // A list refresh used to dismiss the lightbox when it replaced the composer.
+  // An unchanged list poll keeps the composer mounted; a changed list refresh replaces it without dismissing the lightbox.
   const composer = $(w, '.composer-card');
+  advance(w, 30000); await settle(); await settle();
+  assert.equal(composer.isConnected, true);
+  assert.equal($(w, '#shot-compare img').alt, 'paste.png');
+  const prevReply = w.plansReply;
+  w.plansReply = (url) => (w.planPosts.length ? prevReply(url) : { ok: true, status: 200, json: () => Promise.resolve([PLAN]) });
   advance(w, 30000); await settle(); await settle();
   assert.equal(composer.isConnected, false);
   assert.equal($(w, '#shot-compare img').alt, 'paste.png');

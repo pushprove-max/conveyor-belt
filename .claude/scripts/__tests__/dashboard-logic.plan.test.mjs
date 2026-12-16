@@ -647,3 +647,56 @@ test('plan decisions: unsentCustom, nextAction and staleNotice/staleOf gate draf
   assert.equal(RV.staleOf(RV.roundOf({ round: { ...doneRound, state: 'running' } }).round, true, { review: true }), '');
   assert.equal(RV.staleOf(RV.roundOf({ round: doneRound }).round, true, { review: true }), 'a decision changed since the last review');
 });
+
+// Bug it catches (#3600): paint() had no structural render key, so idle 30s polls and live 2s ticks rebuilt the whole
+// .plan-studio DOM, while a too-coarse key (e.g. planRev alone) would miss review/filing/cap/busy/theme changes.
+test('PLAN_PAGE.renderKey: stable across idle/live ticks and spend updates, distinct on structural changes', () => {
+  const pageCtx = {
+    window: { CT_SHELL: CT, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
+    document: { addEventListener() {} },
+  };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-page.js', import.meta.url), 'utf8'), pageCtx);
+  const { renderKey } = pageCtx.window.PLAN_PAGE;
+  const live = { kind: 'start', run: 2, startedAt: '2026-12-16T12:00:00Z', alive: true, lastOutputAt: '2026-12-16T12:00:05Z', usd: 0.12 };
+  const plan = { id: '0123456789ab', planRev: 1, state: 'running', run: 2, spent: 0.25, planusd: 5, live, decisions: [{ id: 'D-01', chosen: '' }], round: null, filing: null };
+  const base = {
+    repo: 'sample', repos: ['sample'], theme: 'light',
+    dr: { screen: 'work', open: plan.id, sections: { [plan.id]: 2 }, busy: false, armed: null, note: null, dec: { [plan.id]: { active: 'D-01', custom: {}, stale: false } } },
+    r: { list: [plan], failed: null, readOnly: false }, plan, selected: plan,
+  };
+  const k0 = renderKey(base);
+  assert.equal(renderKey({ ...base }), k0, 'identical state yields identical key');
+  // Live-tick fields and below-cap spend must keep the same structural key so paint() patches in place.
+  const ticked = { ...plan, spent: 0.45, live: { ...live, alive: false, lastOutputAt: '2026-12-16T12:00:09Z', usd: 0.35 } };
+  assert.equal(renderKey({ ...base, plan: ticked, selected: ticked, r: { ...base.r, list: [ticked] } }), k0, 'live tick and below-cap spend keep structural key');
+  // In-place typed custom text must not force a full rebuild on the next poll.
+  assert.equal(renderKey({ ...base, dr: { ...base.dr, dec: { [plan.id]: { active: 'D-01', custom: { 'D-01': 'draft' }, stale: false } } } }), k0);
+
+  // Structural changes must change the key.
+  const atCap = { ...plan, spent: 5 };
+  assert.notEqual(renderKey({ ...base, plan: atCap, selected: atCap }), k0, 'crossing planAtCap changes key');
+  assert.notEqual(renderKey({ ...base, plan: { ...plan, live: null }, selected: { ...plan, live: null } }), k0, 'live ending changes key');
+  assert.notEqual(renderKey({ ...base, plan: { ...plan, planRev: 2 } }), k0, 'planRev bump changes key');
+  assert.notEqual(renderKey({ ...base, plan: { ...plan, round: { round: 1, state: 'done', findings: [] } } }), k0, 'round update at same planRev changes key');
+  assert.notEqual(renderKey({ ...base, plan: { ...plan, filing: { state: 'filing', running: true, issues: [] } } }), k0, 'filing update at same planRev changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, busy: true } }), k0, 'busy change changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, armed: { act: 'step', id: plan.id, rev: `${plan.id}@1`, label: 'Send' } } }), k0, 'armed action changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, note: { word: 'ok', tone: 'ok', text: 'Done' } } }), k0, 'note change changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, dec: { [plan.id]: { active: 'D-02', custom: {}, stale: false } } } }), k0, 'active decision changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, sections: { [plan.id]: 'document' } } }), k0, 'stage tab changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, sections: { [plan.id]: 'document' }, reviewOpen: true } }),
+    renderKey({ ...base, dr: { ...base.dr, sections: { [plan.id]: 'document' }, reviewOpen: false } }), 'review drawer toggle changes key');
+  assert.notEqual(renderKey({ ...base, theme: 'dark' }), k0, 'theme change changes key');
+
+  // Empty, missing, and multi-plan list inputs stay deterministic and distinguish unread vs empty list.
+  assert.equal(typeof renderKey(), 'string', 'empty call succeeds');
+  const unread = renderKey({ repo: 'sample', dr: { screen: 'list' }, r: { list: null } });
+  const empty = renderKey({ repo: 'sample', dr: { screen: 'list' }, r: { list: [] } });
+  assert.notEqual(unread, empty, 'unread null list differs from loaded empty list');
+  const p2 = { ...plan, id: 'fedcba987654', planRev: 1 };
+  const listBase = { repo: 'sample', dr: { screen: 'list', brief: '' }, r: { list: [plan, p2] }, selected: plan };
+  const kList = renderKey(listBase);
+  assert.equal(renderKey({ ...listBase, dr: { ...listBase.dr, brief: 'Typing a brief' } }), kList, 'typing brief keeps list structural key');
+  assert.equal(renderKey({ ...listBase, r: { list: [plan, { ...p2, live: { ...live, usd: 0.99 } }] } }), kList, 'second plan live usd tick keeps list structural key');
+  assert.notEqual(renderKey({ ...listBase, r: { list: [plan, { ...p2, planRev: 2 }] } }), kList, 'second plan rev change updates list structural key');
+});

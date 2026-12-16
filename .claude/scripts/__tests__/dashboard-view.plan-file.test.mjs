@@ -570,3 +570,43 @@ test('Edit draft opens in a wide modal with tall editors, live Write/Split Previ
   assert.equal($(w, '#plan-edit-plan'), null);
   assert.match($(w, '#plan-bar').textContent, /Draft saved · rev 4/);
 });
+
+// Bug it catches (review E2 of #3600): renderKey omitted readDoc()'s private mockup cache, so when the mockup source
+// read ended after the draft read (or on a filing-only plan with no batch list), paint() matched the old key and left
+// the Mockup control map stuck on "Reading the mockup".
+test('delayed mockup source read repaints the Mockup control map after draft read or filing-only view', async () => {
+  const sha1 = 'd'.repeat(64), sha2 = 'e'.repeat(64);
+  const withBatch = { ...PLAN, batchFresh: true, mockups: [{ name: 'v1', sha256: sha1 }] };
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  let current = withBatch, resolveMockup;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([current]) });
+  w.draftReply = () => ({ rev: current.planRev, markdown: '# Saved\n', issues: current.batch.map(({ title, body }) => ({ title, body })), mockup: 'v1' });
+  w.fetch = (url, opt) => {
+    if (url.startsWith('plan/mockup?')) {
+      return new Promise((resolve) => {
+        resolveMockup = () => resolve({ ok: true, headers: new w.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<button>Save</button>' });
+      });
+    }
+    return origFetch(url, opt);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-file-controls').textContent, /Reading the mockup/, 'draft finished first while mockup read is still pending');
+  resolveMockup();
+  await settle(); await settle();
+  assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/, 'mockup control map repaints once delayed read resolves');
+  const studio = $(w, '.plan-studio');
+  advance(w, 30000); await settle(); await settle();
+  assert.equal($(w, '.plan-studio'), studio, 'subsequent unchanged idle poll stays a no-op once mockup is ready');
+
+  // Filing-only plan (no batch list, so only readDoc starts) also repaints when mockup arrives.
+  current = { ...PLAN, planRev: 4, batch: null, filing: { state: 'done', reason: null, running: false, issues: [] }, mockups: [{ name: 'v2', sha256: sha2 }] };
+  advance(w, 30000); await settle(); await settle();
+  assert.match($(w, '.plan-file-controls').textContent, /Reading the mockup/, 'filing-only view waits for mockup read');
+  resolveMockup();
+  await settle(); await settle();
+  assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/, 'filing-only view repaints when mockup read completes');
+});

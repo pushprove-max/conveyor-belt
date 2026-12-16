@@ -515,9 +515,16 @@ test('a timed list read keeps the caret where it was in the brief', async () => 
   assert.ok(f, `${id} is on the page`);
   f.value = 'keep the queue'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
   f.focus(); f.setSelectionRange(5, 8);
-  advance(w, 5000); await settle(); await settle();  // the page's own 2 s list read, while a plan runs
+  advance(w, 5000); await settle(); await settle();  // unchanged 2 s list read keeps the field mounted
+  const same = $(w, id);
+  assert.equal(same, f, `${id}: unchanged timed read leaves the field mounted`);
+  assert.equal(w.document.activeElement, same, id);
+  assert.deepEqual([same.value, same.selectionStart, same.selectionEnd], ['keep the queue', 5, 8], id);
+  // When a timed list read brings a real structural change, the redrawn field still keeps focus and caret.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, state: 'running', run: 2, planRev: 2 }]) });
+  advance(w, 2000); await settle(); await settle();
   const g = $(w, id);
-  assert.notEqual(g, f, `${id}: the read drew the field again`);
+  assert.notEqual(g, f, `${id}: structural list change drew the field again`);
   assert.equal(w.document.activeElement, g, id);
   assert.deepEqual([g.value, g.selectionStart, g.selectionEnd], ['keep the queue', 5, 8], id);
 });
