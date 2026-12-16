@@ -7,7 +7,7 @@
 // Presets on this machine's row of another project after Change preset.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, settle, act, rulesP, panel, cases, cssAt, TA, startFrom, record, clone } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, settle, act, rulesP, panel, cases, cssAt, TA, T0, iso, startFrom, record, clone } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -308,7 +308,7 @@ test('Setup, preset Builder with a providerless OpenCode model: leaving the find
 });
 
 // Bug it catches: on a 390px phone the find field and its rows keep a desktop width and run past the row, or are cut.
-// jsdom lays nothing out, so the phone rule of the field's class is read from ct-shell.css.
+// jsdom lays nothing out, so the phone rule of the field's class is read from ct-board.css.
 test('Builder row find field at 390px: its box has the full-width class, whose phone rule takes the full width', async () => {
   const w = shown(undefined, MANY, 390);
   pick(act(builderRow(w), 'builder-cli'), 'opencode');
@@ -357,8 +357,9 @@ test('Presets on this machine: Change preset for another project shows the new p
   const sent = w.posts.find((p) => p.url === 'control' && p.body.action === 'preset' && p.body.args[0] === 'apply');
   assert.equal(sent && sent.body.repo, 'widgetshop', 'Change preset sent no apply to widgetshop');
   assert.equal(cur(), 'Bug bash', 'widgetshop\'s row still names the old preset after the host answered');
-  // A snapshot that holds another record for widgetshop (here: no preset) is newer than the answer, and shows.
+  // A snapshot read after the answer that holds another record for widgetshop (here: no preset) wins and shows.
   const d2 = clone(d);
+  d2.updatedAt = iso(T0 + 60000);
   d2.panels.rules.data.others.widgetshop.control.preset = null;
   next(w, d2); await settle();
   assert.equal(cur(), 'Custom rules', 'a newer snapshot\'s record of widgetshop did not replace the answer\'s');

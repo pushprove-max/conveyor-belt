@@ -12,7 +12,7 @@
   const bindNames = () => ({ chip, codeBox, fill, h, labelledPart } = app);
   // The shortest text drawn as a list of its sentences, and the shortest Metrics or Cost text drawn as its parts.
   const SENTENCES_MIN = 150, JOINED_MIN = 110;
-  // A code span longer than this is drawn as its own code block (ct-shell.css .finding-code), not in the line.
+  // A code span longer than this is drawn as its own code block (ct-panels.css .finding-code), not in the line.
   const CODE_MAX = 56;
   // The texts drawn as one list item a sentence: Health's next steps, a state's detail (stateBlock), a rule's words (on
   // the Rules tab and in the setup), a foot line and a hint.
@@ -158,8 +158,10 @@
   const CONTROLS = 'a[href], button, input, textarea, select, details, summary';
   // The parts renew puts in place a level down, not anew whole: a row's head (.row-main), and a Board card's open
   // Depends on… form (.board-deps), whose list of the other issues' titles changes when one is renamed: drawn anew
-  // whole, its field would be a new node and lose the caret of the text being typed.
-  const INNER = '.row-main, .board-deps';
+  // whole, its field would be a new node and lose the caret of the text being typed. A blocked card's fold
+  // (.block-more) holds its output (details.output, added after mark() by outputOf()): renewing its children keeps the
+  // fold and output in place when a filled-then-closed timeline shell differs on refresh.
+  const INNER = '.row-main, .board-deps, .block-more';
   const plain = (c) => {
     [c, ...c.querySelectorAll('time, details')].forEach((x) => {
       if (x.tagName === 'TIME') { x.textContent = ''; x.removeAttribute('title'); } else if (x.tagName === 'DETAILS') x.removeAttribute('open');
@@ -292,8 +294,14 @@
     place(box, nodes, movable(box, nodes));
     return box;
   }
+  // Copy live JS callbacks and state carried on a timeline node (trackDetail / trackShell) when morphing in place.
+  function syncProps(o, f) {
+    if (f.drawn !== undefined) o.drawn = f.drawn; else if (o.drawn !== undefined) delete o.drawn;
+    if (f.retime !== undefined) o.retime = () => f.retime(o); else if (o.retime !== undefined) delete o.retime;
+    if (f.redraw !== undefined) o.redraw = () => f.redraw(o); else if (o.redraw !== undefined) delete o.redraw;
+  }
   // The row n (kept by ctx.list) shows its fresh copy f: its attributes, then its parts (patch).
-  function patchRow(n, f) { attrs(n, f); return patch(n, Array.from(f.childNodes)); }
+  function patchRow(n, f) { attrs(n, f); syncProps(n, f); return patch(n, Array.from(f.childNodes)); }
   // n, on the page, shows f (patchRow) after its draw: a fold filled on its first open (trackShell). The parts that
   // hold n, n too, keep how they were drawn (made, by mark) with f in place of n, so a row kept by renew whose card did
   // not change stays as it is at the next redraw, with the focus in it.
@@ -427,6 +435,7 @@
       return false;
     }
     attrs(o, f);
+    syncProps(o, f);
     place(o, Array.from(f.childNodes), pool);
     return true;
   }

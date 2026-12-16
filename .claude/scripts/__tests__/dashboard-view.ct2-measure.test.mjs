@@ -7,8 +7,8 @@
 // and the Board panel, whose length is all its rows, is never cut.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, iso, clone, tick, cases, pending, T0 } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, live } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, next, settle, full, iso, clone, tick, advance, seen, cases, pending, T0 } from './dashboard-view.helpers.mjs';
+import { v2, $, shown, live, aliveBeat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -169,7 +169,7 @@ test('at phone width confirming Restart feed measures the KPI row immediately wi
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', full());
   frame(w);
-  $(w, '#pill-needs').click();
+  assert.equal(w.document.getElementById('action-dock').hidden, false, 'Needs you dock starts open');
   $(w, '#pill-pulse').click();
   const btn = w.document.querySelector('#pulse-more [data-act="pulse-restart"]');
   assert.ok(btn, 'Machine Pulse has Restart feed');
@@ -248,4 +248,302 @@ test('before the first heartbeat a snapshot respects idleCycleSec: within limit 
   const w = live({}, { ...full(T0 - 500000), idleCycleSec: 120 });
   assert.equal($(w, '#status').dataset.word, 'Stale', 'past STALE_MS + collector idleCycleSec is Stale');
   assert.equal($(w, '#restart').hidden, false, 'Stale shows Restart');
+});
+
+// Bug it catches: incoming snapshots and panel events redrew panels hidden behind data-ct-off (wasting DOM work), or
+// once skipped, left reopened panels stale, broke Health telemetry badges / tickHealth(), or left Needs / Action Dock
+// and Board cardFoot stale.
+test('refreshes skip data-ct-off panel redraws, draw immediately on reopen, and keep Health badge, Needs and Action Dock current', async () => {
+  const w = v2({ feed: true, reducedMotion: true });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  const el = (id) => w.document.getElementById(`panel-${id}`);
+  const renders = (id) => Number(el(id).dataset.renders || 0);
+  const d0 = full();
+  es.emit('snapshot', d0);
+  frame(w);
+  // Active view (Live Floor › On the Belt) draws visible panels, Action Dock (needs) and Health (keepHealth), while
+  // data-ct-off panels skip DOM rendering yet still expose sub-view counts.
+  assert.equal(renders('belt'), 1, 'visible belt panel draws');
+  assert.equal(renders('board-loop'), 1, 'visible board-loop panel draws');
+  assert.equal(renders('needs'), 1, 'Action Dock Needs panel draws');
+  assert.equal(renders('health'), 1, 'hidden Health still draws via keepHealth for Telemetry badge');
+  for (const id of ['landed', 'declined', 'board', 'cost', 'metrics']) {
+    assert.equal(el(id).hasAttribute('data-ct-off'), true, `${id} is hidden behind data-ct-off`);
+    assert.equal(renders(id), 0, `${id} skips DOM draw while data-ct-off`);
+  }
+  assert.equal($(w, '#sub-landed .sub-count').textContent, '2', 'deferred landed panel still updates sub-view count');
+  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, true, 'healthy snapshot has no Telemetry fault badge');
+  assert.match($(w, '#pill-needs').textContent, /2/, 'Needs pill starts at 2 stopped cards');
+  assert.match($(w, '#action-dock .dock-count').textContent, /3 open/, 'Action Dock count starts at 3 open');
+
+  // Incoming updates while hidden still skip data-ct-off DOM redraws, while updating Health badge, Needs and Action Dock.
+  const d1 = full(w.clock + 1000);
+  d1.panels.landed.data.cards[0].title = 'Updated while hidden';
+  d1.panels.landed.data.cards.push({ ...clone(d1.panels.landed.data.cards[0]), card: 'c9-99', issue: 99, title: 'Third landed card' });
+  d1.panels.landed.data.count = 3;
+  d1.panels.board.data.queue[0].title = 'Updated queue card';
+  d1.panels.health.data.host.reachable = false;
+  d1.panels.health.data.host.error = 'host offline';
+  d1.panels.needs.data.cards.blocked.push({ repo: 'sample', card: 'c9-44', issue: 44, title: 'New blocked card', reason: 'build failed', since: iso(w.clock), url: 'https://example.com/44' });
+  for (const id of ['landed', 'board', 'health', 'needs']) es.emit('panel', { id, part: clone(d1.panels[id]), updatedAt: iso(w.clock + 1000) });
+  frame(w);
+  assert.equal(renders('landed'), 0, 'landed panel skips incremental redraw while data-ct-off');
+  assert.equal(renders('board'), 0, 'board panel skips incremental redraw while data-ct-off');
+  assert.equal($(w, '#sub-landed .sub-count').textContent, '3', 'deferred landed count updates to 3');
+  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, false, 'keepHealth updates Telemetry badge when Health fails');
+  assert.equal($(w, '#nav-telemetry .nav-badge').textContent, '1', 'Telemetry badge shows 1 Health fault');
+  assert.match($(w, '#pill-needs').textContent, /3/, 'Needs pill count updates from 2 to 3');
+  assert.match($(w, '#action-dock .dock-count').textContent, /4 open/, 'Action Dock count updates from 3 to 4');
+  assert.match($(w, '#action-dock').textContent, /New blocked card/, 'Action Dock redraws with new Needs item');
+
+  // Changing Density (applyLayout) does not force-render dirty data-ct-off panels.
+  $(w, '#customize-open').click();
+  const compact = $(w, '#customize input[name="choice-density"][value="compact"]');
+  compact.checked = true;
+  compact.dispatchEvent(new w.Event('change', { bubbles: true }));
+  frame(w);
+  assert.equal(renders('landed'), 0, 'applyLayout leaves dirty data-ct-off panel unrendered');
+
+  // tickHealth() still ticks hidden Health when its Data row ages past 90 s without a new snapshot.
+  aliveBeat(w, iso(w.clock));
+  const dOk = full(w.clock + 2000);
+  dOk.panels.health.data.stream = { live: true, heardAt: iso(w.clock), since: null, error: null };
+  es.emit('panel', { id: 'health', part: clone(dOk.panels.health), updatedAt: iso(w.clock + 2000) });
+  frame(w);
+  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, true, 'Health fault clears on clean part with live heartbeat');
+  const healthBefore = renders('health');
+  tick(w, 95000);
+  assert.ok(renders('health') > healthBefore, 'tickHealth redraws hidden Health when Data row ages past live window');
+  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, false, 'tickHealth updates Telemetry badge on aged Data row');
+
+  // Reopening Landed Today immediately draws the deferred panel with the latest data.
+  $(w, '#sub-landed').click();
+  assert.equal(el('landed').hasAttribute('data-ct-off'), false, 'landed is visible after reopen');
+  assert.equal(renders('landed'), 1, 'reopening draws deferred landed panel immediately');
+  assert.match(el('landed').textContent, /Updated while hidden/, 'reopened landed panel shows latest data');
+  assert.match(el('landed').textContent, /Third landed card/, 'reopened landed panel includes added card');
+
+  // While on Landed Today, every Board panel (board-loop, board-push, board) is data-ct-off; a Board update skips
+  // their DOM redraws yet folded() still feeds board data for Action Dock / cardFoot, and reopening Queue draws board.
+  const loopBefore = renders('board-loop');
+  const d2 = clone(d1);
+  d2.panels.board.data.queue[0].title = 'Fresh queue after landed';
+  d2.panels.board.data.blocked[0].doneWhen = { items: 2, met: 1, failed: ['D2 failed'] };
+  es.emit('panel', { id: 'board', part: clone(d2.panels.board), updatedAt: iso(w.clock + 3000) });
+  frame(w);
+  await settle();
+  assert.equal(renders('board-loop'), loopBefore, 'hidden board-loop skips redraw');
+  assert.equal(renders('board'), 0, 'hidden board still skips redraw');
+  assert.match($(w, '#action-dock').textContent, /Done when: 1 of 2 met/, 'Action Dock cardFoot updates even when every Board panel is data-ct-off');
+  $(w, '#nav-queue').click();
+  assert.equal(el('board').hasAttribute('data-ct-off'), false, 'board is visible after opening Queue');
+  assert.equal(renders('board'), 1, 'reopening Queue draws deferred board panel immediately');
+  assert.match(el('board').textContent, /Fresh queue after landed/, 'reopened board panel shows latest queue item');
+});
+
+// Bug it catches: app-feed.js / app-tabs.js and ct-shell.js both ran drawHead() on every refresh (two head/machine/
+// overlay passes per update) or ran shell draw() before machine head and overlays updated.
+test('each refresh runs drawHead once, with machine head and overlays updated before ct-shell draw', () => {
+  const w = v2({ feed: true, reducedMotion: true });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frame(w);
+
+  const headCalls = [];
+  w.DASH_APP.overlay({
+    part: 'machine',
+    draw(d) {
+      headCalls.push({
+        dataState: d && d.state,
+        machineHeadState: w.document.getElementById('machine-head').dataset.state,
+        pulseWordDuringHead: $(w, '#pill-pulse .pulse-word').textContent,
+      });
+    },
+  });
+
+  // 1) Full snapshot refresh (apply): exactly one drawHead(), machine head updated before Machine Pulse pill.
+  const dPaused = full(w.clock + 1000);
+  dPaused.panels.machine.data.state = 'paused';
+  es.emit('snapshot', dPaused);
+  frame(w);
+  assert.equal(headCalls.length, 1, 'snapshot refresh calls drawHead() once');
+  assert.equal(headCalls[0].machineHeadState, 'paused', 'machine head updates during drawHead() before overlays');
+  assert.equal(headCalls[0].pulseWordDuringHead, 'Running', 'ct-shell draw() runs after drawHead(), not before');
+  assert.equal($(w, '#pill-pulse .pulse-word').textContent, 'Paused', 'ct-shell Machine Pulse reflects new state after drawHead()');
+
+  // 2) Incremental SSE panel update (headSoon): exactly one drawHead(), same shell order.
+  headCalls.length = 0;
+  const dRun = full(w.clock + 2000);
+  dRun.panels.machine.data.state = 'running';
+  es.emit('panel', { id: 'machine', part: clone(dRun.panels.machine), updatedAt: iso(w.clock + 2000) });
+  assert.equal(headCalls.length, 0, 'headSoon defers drawHead() to the frame');
+  frame(w);
+  assert.equal(headCalls.length, 1, 'incremental panel update calls drawHead() once');
+  assert.equal(headCalls[0].machineHeadState, 'running', 'machine head updates during incremental drawHead()');
+  assert.equal(headCalls[0].pulseWordDuringHead, 'Paused', 'ct-shell draw() still runs after drawHead()');
+  assert.equal($(w, '#pill-pulse .pulse-word').textContent, 'Running', 'ct-shell Machine Pulse updates after drawHead()');
+
+  // 3) redrawAll (sorting toggle) also calls drawHead() once.
+  headCalls.length = 0;
+  const dTwo = full(w.clock + 3000);
+  dTwo.panels.machine.data.repos = ['sample', 'widgetshop'];
+  dTwo.panels.machine.data.projects.push({ ...clone(dTwo.panels.machine.data.projects[0]), repo: 'widgetshop' });
+  es.emit('snapshot', dTwo);
+  frame(w);
+  headCalls.length = 0;
+  $(w, '#pill-scope').click();
+  const psort = $(w, '#scope-pop [data-act="psort"]');
+  psort.checked = true;
+  psort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  frame(w);
+  assert.equal(headCalls.length, 1, 'redrawAll calls drawHead() once');
+});
+
+// Bug it catches: dockTop() measured #kpi-strip while #action-dock was hidden, wrote unchanged --ct-kpi-end custom
+// property values on scroll/refresh, or kept a stale --ct-kpi-end after reopening the dock.
+test('at phone width dockTop skips hidden-dock measurements and unchanged writes, and recomputes on reopen', () => {
+  const w = v2({ feed: true, reducedMotion: true, width: 390 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  let kpiBottom = 90;
+  const asked = [];
+  w.Element.prototype.getBoundingClientRect = function () {
+    asked.push(this);
+    const bottom = this.id === 'kpi-strip' ? kpiBottom : 90;
+    return { left: 0, top: 0, right: 300, bottom, width: 300, height: bottom };
+  };
+  const writes = [];
+  const style = w.document.documentElement.style;
+  const setProp = style.setProperty.bind(style);
+  style.setProperty = function (name, val, prio) {
+    if (name === '--ct-kpi-end') writes.push(val);
+    return setProp(name, val, prio);
+  };
+  const kpiReads = () => asked.filter((el) => el.id === 'kpi-strip').length;
+
+  es.emit('snapshot', full());
+  frame(w);
+  assert.equal(style.getPropertyValue('--ct-kpi-end'), '90px', 'initial open dock sets --ct-kpi-end');
+
+  // Unchanged scroll skips custom-property write; changed bottom writes once; repeat scroll writes nothing.
+  asked.length = 0; writes.length = 0;
+  w.dispatchEvent(new w.Event('scroll'));
+  assert.equal(kpiReads(), 1, 'open dock scroll measures kpi-strip');
+  assert.deepEqual(writes, [], 'unchanged --ct-kpi-end is not rewritten');
+  kpiBottom = 60;
+  w.dispatchEvent(new w.Event('scroll'));
+  assert.deepEqual(writes, ['60px'], 'changed kpi-strip bottom writes new --ct-kpi-end');
+  writes.length = 0;
+  w.dispatchEvent(new w.Event('scroll'));
+  assert.deepEqual(writes, [], 'repeat scroll at same bottom skips write');
+
+  // Closing the dock skips all kpi-strip measurements and writes on scroll, alert changes, ticks and snapshots.
+  $(w, '#pill-needs').click();
+  assert.equal(w.document.getElementById('action-dock').hidden, true, 'dock is hidden');
+  asked.length = 0; writes.length = 0;
+  kpiBottom = 130;
+  w.dispatchEvent(new w.Event('scroll'));
+  w.document.getElementById('restart-note').textContent = 'Restarting.';
+  tick(w, 1000);
+  es.emit('snapshot', full(w.clock + 1000));
+  frame(w);
+  assert.equal(kpiReads(), 0, 'hidden dock skips kpi-strip measurements');
+  assert.deepEqual(writes, [], 'hidden dock skips --ct-kpi-end writes');
+
+  // Reopening the dock measures once and writes the updated --ct-kpi-end; a subsequent unchanged tick measures nothing.
+  $(w, '#pill-needs').click();
+  assert.equal(w.document.getElementById('action-dock').hidden, false, 'dock reopened');
+  assert.equal(kpiReads(), 1, 'reopening dock measures kpi-strip once');
+  assert.deepEqual(writes, ['130px'], 'reopening dock updates --ct-kpi-end');
+  asked.length = 0; writes.length = 0;
+  tick(w, 1000);
+  assert.equal(kpiReads(), 0, 'subsequent unchanged tick after reopen does not re-measure kpi-strip');
+  assert.deepEqual(writes, [], 'subsequent unchanged tick does not rewrite --ct-kpi-end');
+
+  // Folding the dock on Plan skips measurements; returning to Live Floor recomputes cleanly.
+  $(w, '#nav-plan').click();
+  assert.equal(w.document.getElementById('action-dock').hidden, true, 'Plan folds the dock');
+  asked.length = 0; writes.length = 0;
+  kpiBottom = 110;
+  w.dispatchEvent(new w.Event('scroll'));
+  assert.equal(kpiReads(), 0, 'Plan folded dock skips scroll measurements');
+  $(w, '#nav-live').click();
+  assert.equal(w.document.getElementById('action-dock').hidden, false, 'leaving Plan restores the dock');
+  assert.equal(kpiReads(), 1, 'leaving Plan measures kpi-strip once');
+  assert.deepEqual(writes, ['110px'], 'leaving Plan updates --ct-kpi-end');
+});
+
+// Bug it catches: reopening a hidden Board panel after a real update followed by a readAt-only update took
+// board-loop's S.idle shortcut and left the reopened Board panel showing old rows.
+test('reopening a hidden Board panel draws immediately even after a readAt-only follow-up snapshot', () => {
+  const w = v2({ feed: true, reducedMotion: true, query: '?tab=overview&view=board' });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  const el = (id) => w.document.getElementById(`panel-${id}`);
+  const d0 = full();
+  es.emit('snapshot', d0);
+  frame(w);
+  assert.equal(el('board').hasAttribute('data-ct-off'), false, 'board starts visible on Queue');
+  assert.match(el('board').textContent, /Next up/, 'board shows initial queue card');
+
+  $(w, '#nav-live').click();
+  assert.equal(el('board').hasAttribute('data-ct-off'), true, 'board is hidden behind data-ct-off');
+
+  const d1 = full(w.clock + 1000);
+  d1.panels.board.data.queue[0].title = 'New queue card d1';
+  d1.panels.board.data.readAt = iso(w.clock + 1000);
+  es.emit('panel', { id: 'board', part: clone(d1.panels.board), updatedAt: iso(w.clock + 1000) });
+  frame(w);
+
+  const d2 = clone(d1);
+  d2.panels.board.data.readAt = iso(w.clock + 2000);
+  es.emit('panel', { id: 'board', part: clone(d2.panels.board), updatedAt: iso(w.clock + 2000) });
+  frame(w);
+
+  $(w, '#nav-queue').click();
+  assert.equal(el('board').hasAttribute('data-ct-off'), false, 'board is visible again');
+  assert.match(el('board').textContent, /New queue card d1/, 'reopened board shows updated queue card immediately');
+});
+
+// Bug it catches: leaving Telemetry Performance for another view on the same overview tab deferred Health under
+// data-ct-off without calling away() or treating data-ct-off as hidden in shown(), so Performance's live reads kept
+// polling (and an in-flight read was not aborted) when Health was empty or in error.
+test('leaving Telemetry Performance for another view on the same tab stops live reads and aborts in-flight fetch', async () => {
+  const w = v2({ feed: true, reducedMotion: true, query: '?tab=overview&view=perf' });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  const dEmpty = full();
+  dEmpty.panels.health = { data: { host: { name: '', reachable: false }, records: null, limit: null } };
+  es.emit('snapshot', dEmpty);
+  frame(w);
+  await settle();
+  assert.equal((w.perfAsks || []).length, 1, 'Performance starts its initial live read even when Health is empty');
+
+  $(w, '#nav-live').click();
+  assert.equal(w.document.getElementById('panel-health').hasAttribute('data-ct-off'), true, 'Health is hidden behind data-ct-off');
+  advance(w, 10000);
+  tick(w, 1000);
+  seen(w, false);
+  seen(w, true);
+  advance(w, 5000);
+  await settle();
+  assert.equal(w.perfAsks.length, 1, 'no further perf reads fire while Health is hidden behind data-ct-off');
+
+  $(w, '#nav-telemetry').click();
+  $(w, '#sub-health').click();
+  advance(w, 5000);
+  tick(w, 1000);
+  await settle();
+  assert.equal(w.perfAsks.length, 1, 'Health Status does not resume Performance reads');
+
+  const real = w.fetch, signals = [];
+  w.fetch = (url, opt) => (/^perf(\?|$)/.test(url) ? (signals.push(opt.signal), new Promise(() => {})) : real(url, opt));
+  $(w, '#sub-perf').click();
+  advance(w, 3000);
+  assert.equal(signals.length, 1, 'returning to Performance starts a live read');
+  assert.equal(signals[0].aborted, false, 'read is in flight while on Performance');
+  $(w, '#nav-live').click();
+  assert.equal(signals[0].aborted, true, 'leaving Performance for Live Floor aborts the in-flight perf read immediately');
 });

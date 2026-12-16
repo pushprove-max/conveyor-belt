@@ -53,8 +53,10 @@
     show.setAttribute('aria-label', `${on ? 'Hide' : 'Show'} password`);
   }
   show.addEventListener('click', () => clearText(secret.type === 'password'));
+  let codeGen = 0; // incremented on every code-mode or step switch so an in-flight refusal cannot land on the other field
   // The code field: the app's 6-digit code on the number keypad, or a recovery code on the full keyboard.
   function recoveryMode(on) {
+    codeGen += 1;
     const input = byId('login-code-input');
     input.inputMode = on ? 'text' : 'numeric';
     input.autocomplete = on ? 'off' : 'one-time-code';
@@ -84,6 +86,7 @@
   // The code step (on) names the user it signs in; the password step (off) has the password masked. The alert line
   // moves into the step on screen, above its Log in.
   function codeStep(on) {
+    codeGen += 1;
     if (on) { recoveryMode(false); byId('login-as').textContent = byId('login-user').value; } else clearText(false);
     pw.hidden = on; code.hidden = !on;
     const step = on ? code : pw;
@@ -108,12 +111,18 @@
     // The field shows the app's code as two groups ("000 000"), so a code typed that way is sent without its spaces.
     const typed = input.value.replace(/\s+/g, '');
     if (!typed) { say('Enter the code.'); DASH_FOCUS.focusInto(input); return; }
+    const gen = codeGen;
     post({ code: typed }, code).then((r) => {
       if (r.status === 200) { signedIn(); return; }
+      // The code step is gone (expired, or the password changed): back to the password.
+      if (r.status === 401 && /log in again/.test(r.text)) {
+        if (!code.hidden) { input.value = ''; say(r.text); codeStep(false); }
+        return;
+      }
+      if (gen !== codeGen) return;
       input.value = '';
       say(r.text || `The server answered ${r.status}.`);
-      // The code step is gone (expired, or the password changed): back to the password.
-      if (r.status === 401 && /log in again/.test(r.text)) codeStep(false); else DASH_FOCUS.focusInto(input);
+      DASH_FOCUS.focusInto(input);
     });
   });
   byId('login-back').addEventListener('click', () => { say(''); codeStep(false); });

@@ -1,0 +1,685 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The Board's panel frame, shared panel parts, cards, timelines and Metrics styles (loaded after ct-base.css). */
+/* ---- the grid and a panel's frame (its one column is the .ct .main-col > .grid rule in ct-shell.css) ---- */
+.grid { display: grid; align-items: start; }
+/* Contained (issue 1976): a change inside one panel lays out and paints that panel alone, not the whole page. A
+   contained panel holds a position: fixed part of it in place of the screen: such a panel drops it (.tests-selbar and .float-dock). */
+.panel { grid-column: span 1; align-self: start; display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); contain: layout paint; }
+/* The entrance plays on a page just opened only: app.js drops `fresh` at the first move, so it never plays over one. */
+.grid.fresh .panel { animation: rise var(--motion) var(--ease); }
+.panel-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
+.panel[data-collapsed="true"] .panel-head { border-bottom-color: transparent; }
+.panel-title { font-size: var(--fs-md); font-weight: 700; }
+.panel-count { padding: 1px var(--sp-2); border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; }
+.panel[data-panel="needs"][data-state="ready"] .panel-count { background: var(--warn-bg); color: var(--warn); }
+.panel-tools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+/* A panel's actions on its whole list sit after its count; on a narrow head they take a line of their own below. */
+.panel-head { flex-wrap: wrap; }
+.panel-acts { display: inline-flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
+.panel-acts[hidden] { display: none; }
+.tool { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; padding: 0 var(--sp-2); font-size: var(--fs-xs); font-weight: 650;
+  background: transparent; color: var(--muted); border: 0; border-radius: var(--radius-sm); cursor: pointer; }
+.tool:hover { background: var(--surface-2); color: var(--text); }
+.tool:disabled { opacity: .35; cursor: default; }
+.tool .ico { width: 16px; height: 16px; }
+.panel-body { padding: var(--sp-4); min-height: 96px; animation: rise var(--motion) var(--ease); }
+/* Past its length a body scrolls inside the panel; the head stays where it is. */
+.panel-body.scrolls { overflow-y: auto; overscroll-behavior: contain; }
+.panel-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-1) var(--sp-4); border-top: 1px solid var(--border);
+  font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.panel-foot .btn { min-height: 28px; }
+/* A collapsing body fades and lifts before app.js takes it out; an opened one comes in with `rise` (ct-views.css). */
+.panel-body.folding { opacity: 0; transform: translateY(-6px); pointer-events: none; transition: transform 140ms var(--ease), opacity 140ms var(--ease); }
+
+/* A panel's shell until its data comes holds about the height of its first rows, so the grid does not jump as the panels fill (issue 2628). */
+.skeleton { display: grid; align-content: start; gap: var(--sp-3); min-height: 192px; }
+.skeleton .bar { display: block; height: 14px; border-radius: 7px; background: var(--surface-2); }
+.w60 { width: 60%; } .w75 { width: 75%; } .w90 { width: 90%; }
+.state { display: grid; justify-items: center; gap: var(--sp-1); padding: var(--sp-4) var(--sp-2); text-align: center; }
+.state .ico { width: 28px; height: 28px; color: var(--ok); }
+.state-error .ico { color: var(--bad); }
+.state-pick .ico { color: var(--muted); }  /* the project choice: nothing is fine or wrong, so no green check */
+.project-pick { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); margin-top: var(--sp-2); }
+.state-title { font-weight: 700; }
+.state-detail { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+/* A panel's own "Restart the Board's feed", next to the text that names it, with the host's answer beside it. */
+.restart-here { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-inline-start: var(--sp-1); }
+
+/* ---- what the panels draw with ---- */
+.group + .group { margin-top: var(--sp-4); }
+.group-title { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: var(--sp-2); }
+/* One column as wide as the list, never wider: an implicit auto column grows to its widest row's unwrapped content
+   (a nowrap chip), and the rows ran past the panel. Each row's parts shrink to it, and a chip in a row wraps. */
+/* .costly-rows: Metrics' Most costly cards, drawn as rows that the panel's length control does not count. */
+.rows, .costly-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+.row-main > *, .row-meta > * { min-width: 0; }
+.row .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.row .chip > * { min-width: 0; }
+.row { position: relative; min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); contain: layout; }
+/* Needs you: the blocked cards the Foreman has come after the owner's, set apart by a gap and their border. */
+.row.is-foreman { border-color: var(--info); }
+.rows > .row:not(.is-foreman) + .row.is-foreman { margin-top: var(--sp-3); }
+.rows.compact .row, .costly-rows .row { padding: var(--sp-2) var(--sp-3); }
+.rows.numbered { counter-reset: n; }
+.rows.numbered .row { counter-increment: n; padding-left: calc(var(--sp-5) + var(--sp-3)); }
+.rows.numbered .row::before { content: counter(n); position: absolute; left: var(--sp-3); top: var(--sp-3); color: var(--muted); font-size: var(--fs-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
+.row.enter { animation: rise var(--motion) var(--ease); }
+/* Lanes (panels/lanes.js): a card a lane, side by side where the panel is wide, its command in a code box with Copy. */
+.rows.lane-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 30ch), 1fr)); }
+.lane-cmd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-2); margin-top: var(--sp-1); padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-sm); }
+.lane-cmd > code { font-family: var(--mono); overflow-wrap: anywhere; }
+.lane-cmd .output-acts { margin-top: 0; }
+.lane-landing { margin-top: var(--sp-1); }
+.row-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); }
+.row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
+.issue { font-family: var(--mono); font-size: var(--fs-sm); font-weight: 700; }
+.title { flex: 1 1 12ch; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.reason { margin-top: var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.seen { margin-top: var(--sp-1); font: inherit; font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A raw text drawn as rows, one a line (textRows in parts/app-text.js); Copy under it gives the text as it is. */
+.text-rows, .output-rows { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: grid; }
+.text-row, .output-line { border-top: 1px solid var(--surface-2); padding: 2px 0; min-width: 0; overflow-wrap: anywhere; }
+.hint, .foot { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+.warn-note { margin-bottom: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
+.num { font-variant-numeric: tabular-nums; }
+/* A text the Board rewrites in place (each second, or as a figure counts to its new value) never wraps, and its digits
+   are all one width: a timer ticking from "9 min" to "10 min" moves no line under it.
+   Where its row can still wrap, the text holds a width that a usual value fits (below), so a tick does not move the row's
+   other parts either. The per-second update writes to these, or to text inside them, only (the Belt view's labels are
+   inside .b3-lb and .b3-ro; dashboard-view.ct2-live-texts.test.mjs). */
+.since, .live-quiet, .live-cost, .board-took, .tl-total, .tl-dur, .tl-tip, .expires, [data-age-from], #clock, #updated, .b3-lb, .b3-ro, .b3-row-min { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The card's Overall measure in its head row, a Needs-you "… ago" in a meta row and a phone's Belt list time: room for
+   "10 h 05 min", "10 h 05 min ago" and "10 h 05 min". The cost, its measure of dollars and its count tile of tokens
+   (panels/belt.js) side by side: room for "$100.00" and "999k tokens", so neither a dollar nor a token count growing a
+   digit widens it. */
+.card-times .since { display: inline-block; min-width: 11ch; }
+.row-meta > .since { min-width: 15ch; }
+.belt-card > .row-meta > .since { min-width: 24ch; } /* a belt card's "10 h 05 min in this step" (panels/belt.js) */
+.b3-row-min { min-width: 11ch; }
+.live-cost { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 28ch; }
+.row-main > .num { margin-left: auto; font-weight: 700; }
+
+/* A Declined line done with (dismissed, built or expired) is greyed. */
+.row.is-done { background: var(--quiet-bg); color: var(--muted); }
+
+/* A new "Needs you" item is ringed once. */
+.row.is-new { border-color: var(--warn); }
+.row.is-new::after { content: ""; position: absolute; inset: -3px; border: 2px solid var(--warn); border-radius: calc(var(--radius-sm) + 3px); opacity: 0; pointer-events: none;
+  animation: ring 280ms var(--ease) 1; }
+
+.answer { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+.field { flex: 1 1 14ch; min-width: 0; min-height: 36px; padding: var(--sp-1) var(--sp-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.answer-note { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
+.answer-note:empty { display: none; }
+/* A card's buttons (belt.js cardActs) are an .answer row, which wraps; in the Card Inspector on a phone each button is a 44px tap target. */
+@media (max-width: 700px) {
+  .card-acts .btn { min-height: 44px; }
+}
+/* On a belt card's row the buttons follow the track on its line (.track-line), at the left, and wrap under it at the
+   left when the line has no room; nothing pushes them to the row's right end. Each is 30px high at every width. */
+.track-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-3); }
+.track-line > .track6, .track-line > .card-acts { margin-top: 0; }
+.track-line .card-acts .btn { min-height: 30px; padding-block: 0; }
+/* A visible change waiting for the owner's yes: the files it changed, the list on demand. */
+.yes-files { margin-top: var(--sp-2); font-size: var(--fs-sm); }
+.yes-paths summary { cursor: pointer; color: var(--muted); }
+.yes-paths .paths { margin-top: var(--sp-1); padding-left: var(--sp-4); font-family: var(--mono); overflow-wrap: anywhere; list-style: disc; }
+/* Its project's own screenshots, above its Approve: each a thumbnail that opens whole, a Before one beside its After.
+   A thumbnail is 240px wide at most, and never wider than its row (a phone, or a row in a deck of the Action Dock). */
+.yes-shots { margin-top: var(--sp-2); font-size: var(--fs-sm); }
+.yes-shots .shots { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
+.yes-shots .shot { display: flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; max-width: 100%; }
+.yes-shots img { display: block; max-width: min(240px, 100%); max-height: 180px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.yes-shots figcaption { max-width: min(240px, 100%); color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
+.yes-shots .shot-pair { flex-direction: column; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.shot-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.shot-name { font-family: var(--mono); overflow-wrap: anywhere; }
+.yes-shots .shot-side { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+/* The Compare dialog (parts/needs-shots.js): a .modal-card of ct-shell.css, on index.html. */
+.shot-compare { display: flex; flex-direction: column; gap: var(--sp-2); }
+.shot-compare img { display: block; max-width: 100%; max-height: 70vh; border: 0; }
+/* The single screenshot, an item of the dialog's flex column: centred, not stretched to the column's width, so
+   max-height scales its width with its height and a portrait image keeps its proportions. */
+.shot-compare .sheet-body > img { align-self: center; }
+.shot-compare .sheet-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.shot-files { font-family: var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.shot-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-3); }
+.shot-card { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+/* One grid cell holds both images, so the taller image sets the height and no part of the After image is cut off. */
+.shot-stage { position: relative; display: grid; width: max-content; max-width: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.shot-stage > .shot-clip { grid-area: 1 / 1; }
+.shot-thumb { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
+.shot-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--info); pointer-events: none; }
+.shot-tag-after, .shot-tag-before { position: absolute; top: var(--sp-2); pointer-events: none; }
+.shot-tag-after { left: var(--sp-2); }
+.shot-tag-before { right: var(--sp-2); }
+.shot-range { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-family: var(--mono); }
+.shot-range input { flex: 1; }
+/* The output a blocked card failed on, under its sentence: closed until asked for, its failures first. */
+.output { margin-top: var(--sp-1); font-size: var(--fs-sm); }
+.output > summary { cursor: pointer; color: var(--muted); }
+.output-fails { margin-top: var(--sp-1); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--bad-bg); color: var(--bad); }
+.output-count { font-weight: 700; }
+.output-fails ul { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); font-family: var(--mono); overflow-wrap: anywhere; list-style: disc; }
+.output-rows { max-height: 24em; overflow: auto; white-space: pre-wrap; }
+/* An output line's labelled parts (outputLine): a label and its value, or Command and its code block. */
+.output-parts { margin: 0; }
+.output-copy { margin-top: var(--sp-1); }
+.output-line.is-fail { color: var(--bad); font-weight: 700; }
+.output-times { color: var(--muted); font-weight: 700; }
+/* A review's output: one row per finding, a closed fold whose summary has the chips, the first sentence and the place,
+   and whose labelled parts (.finding-parts) show when it is opened. Health's
+   Flaky tests list uses the same rows: a name, its count chip and its issue. */
+.output-findings { margin: var(--sp-1) 0 0; padding: 0; list-style: none; color: var(--text); }
+.output-finding { padding: var(--sp-2) 0; border-top: 1px solid var(--border); min-width: 0; }
+.output-finding:first-child { border-top: 0; }
+.finding-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); min-width: 0; }
+.finding-text { margin: 0; flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
+/* The sentence in bold, the proof a sentence a line, code and file paths as .why-code (app.js findingText). */
+.finding-claim { font-weight: 650; }
+.finding-line { display: block; }
+.finding-claim .finding-line, .output-finding .detail .finding-line { display: inline; }
+.finding-at { margin: 2px 0 0; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.finding-proof-label { font-weight: 600; }
+.finding-proof-text { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
+/* A review finding (app-text.js findingRows) is a closed fold: its summary is one line (chips, first sentence cut
+   with an ellipsis, the place), and opened it has labelled parts, label and value in two columns. */
+.finding-fold > summary.finding-head { flex-wrap: nowrap; align-items: center; cursor: pointer; list-style: none; }
+.finding-fold > summary.finding-head::-webkit-details-marker { display: none; }
+.finding-fold > summary.finding-head::before { content: "▸"; color: var(--muted); flex: none; }
+.finding-fold[open] > summary.finding-head::before { content: "▾"; }
+.finding-head > .chip { flex: none; }
+.finding-head > .finding-text { flex: 1 1 auto; }
+/* Only a fold's summary is cut to one line: a row's head with no fold to open (a Health row, a Show output row) wraps,
+   so a long file path in it stays whole inside its panel. */
+.finding-fold > summary.finding-head > .finding-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finding-head > .finding-at { flex: none; margin: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finding-parts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 0; }
+.finding-part { display: contents; }
+.finding-part-label { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.finding-part-value { min-width: 0; overflow-wrap: anywhere; }
+.finding-part-value > .finding-proof-text { margin: 0; padding-left: var(--sp-4); list-style: disc; }
+.finding-sorted { margin: 0; }
+.finding-code-block + .finding-code-block { margin-top: var(--sp-2); }
+/* A code block: its line breaks kept, at most 9.5em high, then it scrolls in its place. */
+.finding-code { display: block; margin-top: 2px; padding: var(--sp-1) var(--sp-2); max-height: 9.5em; overflow: auto; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Phone: a finding's place is the second line of its summary, each summary is a 44px tap target, and each part is its
+   label over its value. */
+@media (max-width: 700px) {
+  .finding-fold > summary.finding-head, summary.tl-review { min-height: 44px; }
+  .finding-fold > summary.finding-head { flex-wrap: wrap; }
+  .finding-head > .finding-text { flex-basis: 0; }
+  .finding-head > .finding-at { flex-basis: 100%; max-width: none; }
+  .finding-parts { grid-template-columns: minmax(0, 1fr); }
+  .finding-part:not(:first-child) > .finding-part-label { margin-top: var(--sp-1); }
+}
+/* The lines a finding's place cites, as the review read them (app.js reviewedLines): each with its number, muted. */
+.finding-lines { margin-top: 2px; font-size: var(--fs-xs); }
+.finding-lines > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.finding-lines-note { margin: var(--sp-1) 0 0; color: var(--muted); }
+.finding-lines-text { display: block; margin: var(--sp-1) 0 0; padding: var(--sp-1) var(--sp-2); max-height: 24em; overflow: auto; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); font-family: var(--mono); white-space: pre; }
+.finding-lines-n { display: inline-block; min-width: 3ch; text-align: right; color: var(--muted); user-select: none; }
+.output-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }
+.output-note { color: var(--muted); }
+
+/* A card's track: the six steps Build, Review, Fix, Test, Land, Push (no Test for a project that skips it, but a Test step
+   that failed or is in work, and on the belt one that was skipped) in a row, joined by bars that fill as
+   the card moves on, so the track reads as one bar of progress from left to right. Each state has a mark of its own
+   shape (never colour alone): done ✓ with its time, now ▶ lit with its running time, to come · muted, skipped – and
+   failed ✗. The step in progress beats now and then (belt.js); never under reduced motion. */
+.track6 { display: flex; flex-wrap: wrap; align-items: center; row-gap: var(--sp-1); margin-top: var(--sp-3); list-style: none; }
+.step6 { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+.step6:first-child { flex: 0 0 auto; }
+.step6 .join { flex: 1 1 var(--sp-3); min-width: var(--sp-2); height: 3px; margin: 0 var(--sp-1); border-radius: 2px; background: var(--border); position: relative; overflow: hidden; }
+.step6 .join::after { content: ""; position: absolute; inset: 0; background: var(--ok); transform: scaleX(0); transform-origin: left center; transition: transform 280ms var(--ease); }
+.step6 .join[data-filled="true"]::after { transform: scaleX(1); }
+.step6[data-state="failed"] .join::after { background: var(--bad); }
+.step-chip { display: inline-flex; align-items: baseline; gap: var(--sp-1); padding: 2px var(--sp-2); border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--muted); font-size: var(--fs-xs); font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.step-time:empty { display: none; }
+.step-time { font-weight: 500; }
+.step6[data-state="done"] .step-chip { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.step6[data-state="now"] .step-chip { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.step6[data-state="now"] .step-chip.beat { animation: beat 260ms var(--ease) 1; }
+.step6[data-state="failed"] .step-chip { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+/* Build back in work after a landing conflict (app-track.js backNow): the warning colour, not the running step's. */
+.step6[data-back="true"] .step-chip { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.step6[data-state="skipped"] .step-name { text-decoration: line-through; }
+.step6[data-state="todo"] .step-chip { border-style: dashed; }
+.insp-live .failed { color: var(--bad); font-weight: 650; }
+/* The live action is a button (the keyboard reaches it) drawn as the line's text. */
+.insp-live > button.live-action { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: start; }
+.track-detail { margin-top: var(--sp-2); font-size: var(--fs-sm); }
+.track-detail > summary { cursor: pointer; color: var(--muted); }
+/* Every step as a timeline: a row a step, a 1px line between rows. Five columns: its name, a chip of its state, its
+   pills (tl-meta), its 8px bar on the card's one time axis (left and width set from its time), and its time at the
+   right, never on the bar. The chip, pills and time columns have a fixed width, so the lane is as wide in each row and
+   the axis is one. On a phone the name, chip and time are one line, the pills a line under them and the bar under
+   those. Done green, in progress the accent (it pulses now and
+   then, belt.js), failed red; a step with no time has no time and no bar. Its state, clock times and a failure's
+   reason show on hover or focus. */
+/* The total line is written again each second while a step runs: one line high, cut to the card's width (contain:
+   inline-size: its width never grows the card), its full text on hover and tap (app.js, said()). */
+.track-detail .tl-total { margin: var(--sp-1) 0 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; contain: inline-size; }
+.track-detail .timeline { margin: var(--sp-1) 0 0; padding: 0; display: grid; gap: 2px; list-style: none; font-variant-numeric: tabular-nums; }
+.tl-item { position: relative; display: grid; grid-template-columns: minmax(10ch, 16ch) 11ch 27ch minmax(0, 1fr) 9ch; grid-template-areas: "name state meta lane time";
+  align-items: center; gap: 2px var(--sp-2); padding: 2px var(--sp-1); border-radius: var(--radius-sm); }
+.tl-item + .tl-item { border-top: 1px solid var(--border); }
+.tl-item > .tl-label { grid-area: name; }
+.tl-item > .tl-state { grid-area: state; justify-self: start; }
+.tl-item > .tl-lane { grid-area: lane; }
+.tl-item > .tl-dur { grid-area: time; justify-self: end; }
+/* A model step's pills: model by its CLI, effort by its level (eff-low, eff-high and eff-max share the chip-quiet,
+   chip-warn and chip-bad rules), cost (app-steps.js metaPills). The part is 27ch on every row, an empty one too, never
+   wider, so the lanes stay aligned: the pills wrap in it and a model id too long for it is cut, whole in its tip. */
+.tl-item > .tl-meta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-1); min-width: 0; }
+.tl-meta > .chip { max-width: 100%; }
+.tl-meta code { font: inherit; font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip.cli-claude, .cli-tag.cli-claude { background: var(--cli-claude-bg); color: var(--cli-claude); }
+.chip.cli-claude { border: 1px solid var(--cli-claude-line); }
+.chip.cli-codex, .cli-tag.cli-codex { background: var(--cli-codex-bg); color: var(--cli-codex); }
+.chip.cli-codex { border: 1px solid var(--cli-codex-line); }
+.chip.cli-gemini, .cli-tag.cli-gemini { background: var(--cli-gemini-bg); color: var(--cli-gemini); }
+.chip.cli-gemini { border: 1px solid var(--cli-gemini-line); }
+.chip.cli-antigravity, .cli-tag.cli-antigravity { background: var(--ok-bg); color: var(--ok); }
+.chip.cli-opencode, .cli-tag.cli-opencode { background: var(--quiet-bg); color: var(--quiet); }
+.chip.cli-antigravity, .chip.cli-opencode { border: 1px solid currentColor; }
+.chip.eff-medium { background: var(--eff-med-bg); color: var(--eff-med); }
+.chip.tl-cost { background: none; color: var(--text); border: 1px solid var(--border); }
+@media (max-width: 700px) {
+  .tl-item { grid-template-columns: minmax(0, 1fr) max-content 9ch; grid-template-areas: "name state time" "meta meta meta" "lane lane lane"; }
+}
+.tl-item:hover, .tl-item:focus-visible { background: var(--surface-2); }
+.tl-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tl-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-1); font-weight: 600; min-width: 0; }
+.judged { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
+.judged-open { display: inline; min-height: 0; padding: 0 var(--sp-1); font: inherit; text-decoration: underline; }
+.finding-ref.is-missing { text-decoration: underline dotted; cursor: help; }
+/* A declined finding's reason: its own tinted block with a left rule in the colour of who declined it, a bold label,
+   each sentence on its own line, and backticked text as code. The colours are the theme's, so both themes hold. */
+.why-block { --why: var(--muted); margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-left: 3px solid var(--why);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: color-mix(in srgb, var(--why) 10%, var(--surface)); }
+.why-block[data-by="judge"] { --why: var(--accent); }
+.why-block[data-by="code"] { --why: var(--warn); }
+.why-block[data-by="owner"] { --why: var(--ok); }
+.why-label { display: block; color: var(--why); }
+.why-line { display: block; margin-top: 2px; }
+/* A card's Done-when item (dwItems(), parts/board-cards.js): a .why-block with its rule in --ok when the builder met it,
+   --warn when not, --muted with no builder line; its D<n> chip and text, then the Builder and Reviewer rows. On a phone
+   each row's label is over its text; from 481px it is in a 7em column beside it. Code spans wrap: no sideways scroll. */
+.board-donewhen-items { margin: 0; padding: 0; list-style: none; }
+.dw-item { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.dw-item.dw-ok { --why: var(--ok); }
+.dw-item.dw-warn { --why: var(--warn); }
+.dw-item .why-code { overflow-wrap: anywhere; white-space: normal; }
+.dw-head { display: flex; align-items: baseline; gap: var(--sp-2); }
+.dw-head > .chip { flex: none; }
+.dw-text { min-width: 0; }
+.dw-row { margin-top: var(--sp-1); }
+.dw-label { display: block; color: var(--why); }
+.dw-line { display: block; margin-top: 2px; }
+@media (min-width: 481px) { .dw-row { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: var(--sp-2); } }
+/* Code and file paths, in a reason and in a finding: monospace, italic and in the accent colour of the theme. */
+.why-code { padding: 0 3px; border-radius: 3px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm);
+  font-style: italic; font-weight: 500; color: var(--accent); }
+/* Board facts as parts (parts/app-facts.js). A count tile: the number first, bold and mono; its kind colours the
+   number only; a 0 is dim. A row of tiles wraps at the panel's edge, and a tile's word wraps inside it, so no tile is
+   cut. A measure: its label over its value, "x of y" with a 90 px bar of the share. A named issue or card: a link chip. */
+.fact-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
+/* A row of tiles in a fold's summary stays on the line of the fold's marker. */
+summary > .fact-row { display: inline-flex; vertical-align: middle; }
+.fact-count { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; min-height: 28px; padding: 3px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: var(--fs-sm); }
+.fact-count > .fact-word { min-width: 0; overflow-wrap: anywhere; }
+.fact-n { font: 700 var(--fs-md) var(--mono); color: var(--text); }
+.fact-ok > .fact-n { color: var(--ok); } .fact-warn > .fact-n { color: var(--warn); } .fact-bad > .fact-n { color: var(--bad); } .fact-info > .fact-n { color: var(--info); }
+.fact-count.fact-zero { opacity: .5; }
+/* A count tile that filters (the Queue page's head): a button with the tile's look; pressed, the Self-heals tiles' look. */
+button.fact-count { font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+button.fact-count:disabled { cursor: default; }
+.fact-measure { display: inline-flex; flex-direction: column; max-width: 100%; line-height: 1.25; }
+.fact-label { font-size: var(--fs-xs); color: var(--muted); }
+.fact-value { font: 600 var(--fs-md) var(--mono); color: var(--text); overflow-wrap: anywhere; }
+/* A measure or a count tile with no reading ("—", .unknown) is dim, as "—" is everywhere else. */
+.fact-measure.unknown > .fact-value, .fact-count.unknown > .fact-n { color: var(--muted); }
+.fact-bar { display: inline-block; width: 90px; height: 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); overflow: hidden; vertical-align: middle; }
+.fact-fill { display: block; height: 100%; background: var(--info); }
+.fact-fill.hot { background: var(--warn); }
+.fact-id { padding: 1px 6px; border-radius: 6px; background: var(--info-bg); color: var(--accent); font: 600 var(--fs-sm) var(--mono); }
+a.fact-id { text-decoration: underline; }
+.fact-names { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+/* A long file path, command or finding line with no space breaks inside its panel, not past it, in any row
+   (a Self-heals title, fact or Fix line, a Health row and its reason): a flex or grid row does not set it for them. */
+.declined-line, .why-code, .finding-file { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+/* A declined finding: a head line (the level as a coloured badge, the file and line), the claim in bold on its own
+   line, then the proof under a small label, a sentence a line. Its own class names: the blocked review rows of Show
+   output (app-track.js) use .finding-head, .finding-at, .finding-proof-label and .finding-proof-text; the review rows in
+   the finding folds (app-text.js) use .finding-head, .finding-at and .finding-proof-text; Health's rows use .finding-head. */
+.declined-finding { font-weight: 400; }
+.declined-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.declined-level { padding: 0 6px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); background: var(--surface-2); }
+.declined-level[data-level="P0"] { color: var(--bad); background: var(--bad-bg); }
+.declined-level[data-level="P1"] { color: var(--on-p1); background: var(--p1); }
+.declined-level[data-level="P2"] { color: var(--warn); background: var(--warn-bg); }
+.declined-ids { color: var(--muted); font-size: var(--fs-xs); }
+.declined-claim { display: block; margin-top: 2px; font-weight: 650; }
+.declined-line { display: block; }
+.declined-claim .declined-line, .declined-more .declined-line { display: inline; }
+/* A queued card's title on the Rules tab is drawn as a finding (code spans), its sentences on one line. */
+.rules-side [data-card] .declined-line { display: inline; }
+/* The name of the card a belt card waits behind (beltNote) stays on the line of "Waiting behind". */
+.board-gaveway .declined-line { display: inline; }
+/* The newest full test's line (board-push.js lastLine) stays one line, with its age after it. */
+.board-push-last .declined-line { display: inline; }
+/* Its failed cases (board-push.js lastResult): one closed fold that counts them by verdict. */
+.board-push-fold > summary { cursor: pointer; }
+/* Earlier runs (board-push.js earlierRuns): a row a run, one line; at 700px and under, two: chip, commit and age, then
+   what started it, its counts and its time. The fold takes a whole line of the flex .board-ctl, so it sits under the
+   newest result, never beside it. */
+.board-push-earlier { flex-basis: 100%; }
+.board-push-run { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); }
+.board-push-run > code { font-family: var(--mono); }
+.board-push-run > .board-push-age { color: var(--muted); }
+@media (max-width: 700px) {
+  .board-push-run > .board-push-run-rest { order: 1; flex-basis: 100%; }
+}
+.declined-proof { margin-top: var(--sp-1); }
+.declined-proof-label { display: block; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.day-totals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.tl-lane { position: relative; min-width: 0; height: 8px; border-radius: 4px; background: var(--surface-2); }
+.tl-bar { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 4px; background: var(--ok); }
+.tl-item[data-state="now"] .tl-bar { background: var(--accent); }
+.tl-item[data-state="now"] .tl-bar.beat { animation: pulse 260ms var(--ease) 1; }
+.tl-item[data-state="failed"] .tl-bar { background: var(--bad); }
+.tl-item[data-state="failed"] .tl-label { color: var(--bad); }
+.tl-item[data-state="todo"], .tl-item[data-state="skipped"] { color: var(--muted); }
+.tl-dur { font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.tl-tip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tl-item:hover > .tl-tip, .tl-item:focus-visible > .tl-tip { z-index: 2; left: var(--sp-1); top: 100%; width: auto; height: auto; clip-path: none; max-width: 90vw; overflow-wrap: anywhere; white-space: normal;
+  padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); box-shadow: 0 4px 12px rgb(0 0 0 / .15); }
+.tl-item[data-state="failed"] > .tl-tip { color: var(--bad); }
+.tl-item > .tl-parts, .tl-item > .detail-why, .tl-item > .test-fails, .tl-item > .lint-fold, .tl-item > .output,
+.tl-item > .tl-review, .tl-item > .tl-review-fold { grid-column: 1 / -1; }
+/* A review's verdict, findings count and judge's counts: one line under the bar, wrapping at the panel's edge. With
+   findings it is the summary of the review's closed fold (app-text.js reviewFold). */
+.tl-review { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-2); margin: 0; }
+summary.tl-review { cursor: pointer; }
+.review-raw { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
+.review-raw-note { margin: 0; }
+/* A declined finding is dimmed; the judge's reason in it is not. */
+.output-finding.is-declined > .finding-fold > summary, .output-finding.is-declined .finding-part:not([data-part="Judge's reason"]) > * { opacity: 0.65; }
+.tl-parts > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-xs); }
+.tl-parts ol { margin: 2px 0 0; padding-left: var(--sp-5); }
+.track-detail .detail-todo { color: var(--muted); }
+.track-detail .detail-failed { color: var(--bad); }
+.track-detail .detail-why { margin: 2px 0 0; color: var(--text); }
+.track-detail li > .output { color: var(--text); }
+.test-fails { margin-top: 2px; color: var(--text); }
+.test-sum { margin: 0; color: var(--bad); font-weight: 700; }
+.test-files, .test-cases { margin: 0; padding: 0; list-style: none; }
+.test-file { margin-top: var(--sp-1); }
+.test-file-name { font-family: var(--mono); font-weight: 700; overflow-wrap: anywhere; }
+.test-case { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); padding-left: var(--sp-3); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.test-case-name { font-family: var(--mono); color: var(--bad); }
+/* A step's lint commands (app-steps.js lintRows): one closed fold that counts them; opened, a row a command (name,
+   result chip, time). A failed command's row is a fold whose labelled parts (.finding-parts) show when it is opened;
+   another row has "Show command", the command as a code block (.finding-code). A failing test file's row (testFile) is
+   the same: its name as a code span, its chip and its time, a fold of its cases' labelled parts. */
+.lint-fold { margin-top: 2px; font-size: var(--fs-sm); }
+.lint-fold > summary.lint-sum, .test-file-fold > summary, .lint-cmd-fold > summary, .lint-cmd-show > summary { cursor: pointer; }
+.lint-cmds { margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
+.lint-cmd { padding: 2px 0; border-top: 1px solid var(--border); min-width: 0; }
+.lint-cmd:first-child { border-top: 0; }
+.lint-cmd-head, .test-file-head { display: inline-grid; grid-template-columns: minmax(9ch, 13ch) max-content 7ch; align-items: center; gap: 2px var(--sp-2); min-width: 0; vertical-align: middle; }
+.test-file-head { grid-template-columns: minmax(0, max-content) max-content 7ch; }
+.lint-cmd-word { font-family: var(--mono); font-weight: 700; overflow-wrap: anywhere; }
+.lint-cmd-show { font-size: var(--fs-xs); color: var(--muted); }
+.lint-cmd-sec, .test-file-sec { color: var(--muted); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.lint-found, .lint-files, .step-output { margin: 0; padding-left: var(--sp-4); list-style: disc; }
+.lint-finding { overflow-wrap: anywhere; }
+.lint-finding > .why-code { margin-right: var(--sp-2); }
+/* Phone: a lint command is its name on one line, then its chip and its time; each fold's summary is a 44px tap target. */
+@media (max-width: 700px) {
+  .lint-cmd-head, .test-file-head { grid-template-columns: max-content max-content; }
+  .lint-cmd-head > .lint-cmd-word, .test-file-head > .test-file-name { grid-column: 1 / -1; }
+  .lint-fold > summary, .lint-cmd-fold > summary, .test-file-fold > summary, .lint-cmd-show > summary { min-height: 44px; }
+}
+.reviews { display: grid; gap: var(--sp-1); margin-top: var(--sp-2); list-style: none; font-size: var(--fs-sm); }
+.review { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+/* A finished review line as a fold (parts/belt-reviews.js): its summary is the line with the ▸/▾ mark, and opened it
+   takes the row's whole width for its findings, each a Done-when item's block (.dw-item). A finding the judge kept off
+   the card's fixes (dw-none) is dimmed but for its Judge row. On a phone each row's label is over its text and the
+   place is a line of its own under the claim; from 701px the label is a 6.5em column. */
+.review-fold { min-width: 0; max-width: 100%; }
+.review-fold[open] { flex-basis: 100%; }
+.review-fold > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); cursor: pointer; list-style: none; }
+.review-fold > summary::-webkit-details-marker { display: none; }
+.review-fold > summary::before { content: "▸"; color: var(--muted); flex: none; }
+.review-fold[open] > summary::before { content: "▾"; }
+/* A review row on a card (row(), parts/belt-reviews.js): the arrow, then the review's parts in one box that wraps under
+   the arrow's line and never takes the line from it; every part at the chips' size, whatever the row's length; the
+   judge chips at the row's right, on a line of their own under it on a phone; the open chip's list and "Fix loop ended" each a
+   line of their own under the row. */
+.review > .review-fold { flex: 1 1 100%; }
+.review > .review-fold > summary { align-items: baseline; }
+.review-parts { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-width: 0; font-size: var(--fs-xs); }
+.review-judge { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); margin-left: auto; }
+@media (max-width: 700px) { .review-judge { flex-basis: 100%; margin-left: 0; } }
+.review-judge-at, .review-loop-end, .review > .help-line { flex: 1 1 100%; min-width: 0; }
+.review-judge-at:empty { display: none; }
+.review-loop-end { margin: 0; color: var(--muted); }
+/* The card's cost in its meta row, in the cost colour (as .btn-cost): a live card's, and a landed card's (Landed today). */
+.row-meta > .live-cost, .row-meta > .row-cost { color: var(--warn); }
+.review-findings { color: var(--text); font-size: var(--fs-sm); }
+.review-findings .dw-head { flex-wrap: wrap; }
+.review-findings .dw-head > .finding-at { flex: none; margin: 0; }
+.review-findings .dw-item.dw-none > :not([data-row="Judge"]) { opacity: 0.7; }
+@media (min-width: 701px) { .review-findings .dw-row { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: var(--sp-2); } }
+@media (max-width: 700px) {
+  .review-fold > summary { min-height: 44px; }
+  .review-findings .dw-row { display: block; }
+  .review-findings .dw-head > .finding-at { flex-basis: 100%; }
+}
+.parent { font-size: var(--fs-sm); color: var(--muted); }
+/* A blocked card, in Needs you: the step it failed at and how long that step ran. */
+.stopped { margin-top: var(--sp-1); font-size: var(--fs-sm); font-weight: 650; color: var(--bad); }
+/* A panel set to its small width shows the marks and names; the times are in each step's label. */
+.panel[data-size="small"] .step-time { display: none; }
+
+/* The label column is at most 16ch (a long label wraps), so a row's text keeps the width to read in one line. */
+.checks { display: grid; grid-template-columns: minmax(7ch, max-content) minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); align-items: baseline; }
+.checks dt { max-width: 16ch; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
+.checks dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); min-width: 0; }
+/* A failing row's next step and its output each take a line of their own under the row's line. */
+.checks dd > .check-next, .checks dd > .output { flex: 1 1 100%; min-width: 0; }
+.check-next { color: var(--text); overflow-wrap: anywhere; }
+/* A long run of text drawn as parts (textParts, parts/app-parts.js): one list item a sentence after its Next: label;
+   a Metrics or Cost cell as one small item a part, the first in bold; an earlier attempt's Ended because under its line. */
+.is-sentences { display: block; }
+.text-sentences { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); list-style: disc; }
+.text-pills { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); }
+/* As mockup B draws them: each part a filled pill in small text; the first (bold) not filled, at the text's own size. */
+span.text-pill { padding: 0 var(--sp-2); border-radius: 999px; background: var(--surface-2); font-size: var(--fs-xs); }
+strong.text-pill { font-weight: 700; }
+.earlier-why { margin: var(--sp-1) 0 0; font-weight: 400; }
+.checks-fine { margin-top: var(--sp-2); font-size: var(--fs-sm); }
+.checks-fine > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.checks-fine > .checks { margin-top: var(--sp-2); }
+.work-now { margin-top: var(--sp-2); font-size: var(--fs-sm); }
+.work-now > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.work-head { margin: var(--sp-2) 0 0; font-weight: 600; }
+.work-procs { margin: 0; padding-left: var(--sp-3); overflow-wrap: anywhere; }
+.work-stop code { overflow-wrap: anywhere; }
+/* Health's Machine tuning tab (parts/health-tuning.js): a head of its chip, target tabs and Check again; a list each
+   of Ready to fix and Opt-in, an item its checkbox, title and badges over Found, Benefit and Risk; the prompt's acts. */
+.tuning { display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
+.tuning-head, .tuning-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.tuning-head > .metrics-tabs { margin-bottom: 0; }
+.tuning-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.tuning-item { padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.tuning-title { display: inline-flex; align-items: baseline; gap: var(--sp-1); font-weight: 600; cursor: pointer; }
+.tuning-said { display: grid; grid-template-columns: max-content 1fr; gap: 2px var(--sp-2); margin: var(--sp-1) 0 0; }
+.tuning-said > dt { color: var(--muted); font-weight: 600; }
+.tuning-said > dd { margin: 0; overflow-wrap: anywhere; }
+.tuning-said > dd.tuning-risk-high { color: var(--warn); }
+.tuning-fine { margin: var(--sp-2) 0 0; padding-left: var(--sp-3); }
+.tuning-preview > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+/* Health's Performance tab (parts/health-perf.js): a head of its range tabs and Pause; six tiles as the Metrics tiles
+   (.figure, .metric-tile, .spark), each with its sparkline. The colours are the theme's, so light and dark both hold. */
+.perf { display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
+.perf-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.perf-head > .metrics-tabs { margin-bottom: 0; }
+.perf-pause[aria-pressed="true"] { color: var(--warn); border-color: var(--warn); }
+/* Two classes each, so these win over .metric-tiles and .figure .num below. */
+.metric-tiles.perf-tiles { grid-template-columns: repeat(auto-fit, minmax(min(22ch, 100%), 1fr)); margin-bottom: 0; }
+.figure.perf-tile .num { font-size: var(--fs-lg); overflow-wrap: anywhere; }
+.perf-tile .tile-sub { overflow-wrap: anywhere; }
+.perf-tile .spark { margin-top: auto; }
+/* The wall-clock bar (.segbar with its .legend), the lens's charts (.chart-svg) and the top consumers
+   (.metrics-table). Each chart's line and points take its lens's series colour; a tuning mark is dashed in --warn. */
+.perf-wall .legend { margin-top: var(--sp-1); }
+/* The mockup's two columns of charts; one on a narrow window (the @media block after .metric-charts below). */
+.metric-charts.perf-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0; }
+.perf-chart { --perf: var(--series-1); margin: 0; }
+.perf-chart[data-lens="ai"] { --perf: var(--series-2); }
+.perf-chart[data-lens="pipe"] { --perf: var(--series-3); }
+.chart-svg .perf-line { fill: none; stroke: var(--perf); stroke-width: 2; stroke-linejoin: round; }
+.chart-svg .perf-pt { fill: var(--perf); stroke: var(--surface); stroke-width: 1; }
+.chart-svg .perf-pt:hover { stroke: var(--text); }
+.chart-svg .perf-tuning { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 4 3; }
+/* One class more than .swatch.dash, .metrics-table and .metrics-table tbody th below, so these win over them. */
+.legend .swatch.dash-tuning { border-top-color: var(--warn); }
+/* An anomaly callout: the AI provider's keeps the reason block's muted rule; the machine's has the warn rule, or with
+   no bottleneck (fine) the ok rule. */
+.why-block.perf-callout { margin-top: 0; }
+.why-block.perf-callout[data-kind="host"] { --why: var(--warn); }
+.why-block.perf-callout[data-kind="fine"] { --why: var(--ok); }
+.perf-callout > .btn { margin-top: var(--sp-2); }
+.metrics-table.perf-top-table { margin-bottom: 0; }
+.metrics-table.perf-top-table tbody th { width: auto; font-weight: 400; overflow-wrap: anywhere; }
+.detail { color: var(--muted); overflow-wrap: anywhere; }
+.meter { flex: 1 1 100%; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.meter-fill { display: block; height: 100%; background: var(--accent); transform-origin: left center; transition: transform 280ms var(--ease); }
+
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(11ch, 1fr)); gap: var(--sp-3); }
+.figure { padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--surface-2); }
+.figure .num { display: block; font-size: var(--fs-xl); font-weight: 750; letter-spacing: -0.02em; }
+.figure .num.unknown { font-size: var(--fs-lg); color: var(--muted); }
+/* Metrics: a tab a Conveyor; headline tiles with a sparkline and the change on the 7 days before; charts as inline SVG;
+   every figure in a table one click away (All numbers); a card's row opens to its step timeline. */
+.metrics-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-bottom: var(--sp-3); border-bottom: 1px solid var(--border); }
+.metrics-tab { min-height: 32px; padding: 0 var(--sp-3); font: inherit; font-size: var(--fs-sm); font-weight: 650; color: var(--muted); background: transparent;
+  border: 0; border-bottom: 3px solid transparent; cursor: pointer; }
+.metrics-tab:hover { color: var(--text); background: var(--surface-2); }
+.metrics-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.metric-tiles { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin-bottom: var(--sp-4); }
+.metric-tile { display: flex; flex-direction: column; gap: 2px; }
+.metric-tile .num { font-variant-numeric: tabular-nums; }
+.tile-sub { font-size: var(--fs-xs); color: var(--muted); }
+.spark { width: 100%; height: 28px; margin-top: var(--sp-1); }
+.spark-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.spark-dot { fill: var(--accent); stroke: var(--surface-2); stroke-width: 1.5; }
+.delta { font-size: var(--fs-xs); font-weight: 650; color: var(--muted); }
+.delta.good { color: var(--ok); }
+.delta.bad { color: var(--bad); }
+/* A chart's track is never wider than the panel, so a very narrow panel (a 280px fold screen) does not scroll sideways. */
+.metric-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: var(--sp-4); margin-bottom: var(--sp-4); }
+.chart { margin: 0; }
+.chart-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-svg .axis { stroke: var(--border); stroke-width: 1; }
+.chart-svg .grid { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 3; }
+.chart-svg .tick { fill: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.chart-svg .value { fill: var(--text); }
+.chart-svg .hit { fill: transparent; }
+.chart-svg .bar:hover .hit { fill: var(--surface-2); }
+.chart-svg .area { fill: var(--series-1); opacity: .18; }
+.chart-svg .area-line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; }
+.fill-landed { fill: var(--ok); background: var(--ok); }
+.fill-blocked { fill: var(--warn); background: var(--warn); }
+.fill-s1 { fill: var(--series-1); background: var(--series-1); }
+.fill-s2 { fill: var(--series-2); background: var(--series-2); }
+.fill-s3 { fill: var(--series-3); background: var(--series-3); }
+.fill-s4 { fill: var(--series-4); background: var(--series-4); }
+.fill-s5 { fill: var(--series-5); background: var(--series-5); }
+.legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 0; padding: 0; list-style: none; font-size: var(--fs-xs); color: var(--muted); }
+.legend li { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.swatch { width: 10px; height: 10px; border-radius: 3px; }
+.metric-none { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-sm); }
+.none-value { font-size: var(--fs-lg); font-weight: 700; color: var(--muted); }
+.metrics-all { margin-bottom: var(--sp-4); }
+.metrics-all > summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 650; color: var(--accent); margin-bottom: var(--sp-2); }
+.metrics-table { width: 100%; border-collapse: collapse; margin-bottom: var(--sp-3); font-size: var(--fs-sm); }
+.metrics-table th, .metrics-table td { padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; font-variant-numeric: tabular-nums; }
+.metrics-table thead th { color: var(--muted); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .06em; }
+.metrics-table tbody th { font-weight: 600; width: 30%; }
+/* Metrics' sections by running hour (parts/metrics-rates.js, the owner's mockup of issue 1774): the period switch and its
+   count in the head, the two lead tiles, the trend charts with the period before (dashed), the average (dotted) and an
+   idle hour as a grey band, bars of segments, the times as bars with a 90th mark, the grid of the 7 days by hour and
+   the projection. */
+.metrics-period { margin-bottom: 0; }
+.metrics-sum { color: var(--muted); font-size: var(--fs-xs); font-weight: 650; font-variant-numeric: tabular-nums; }
+.figure.lead { outline: 2px solid var(--accent); outline-offset: -2px; }
+.figure.lead .num { font-size: var(--fs-2xl); }
+.spark.s1 .spark-line { stroke: var(--series-1); }
+.spark.s1 .spark-dot { fill: var(--series-1); }
+.spark.s2 .spark-line { stroke: var(--series-2); }
+.spark.s2 .spark-dot { fill: var(--series-2); }
+.metric-charts.two { grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); }
+.metric-charts.three { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+@media (max-width: 700px) { .metric-charts.perf-charts { grid-template-columns: minmax(0, 1fr); } }
+.chart { min-width: 0; }
+.chart-svg .gridl { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 3; }
+.fill-paused, .chart-svg .paused { fill: var(--border); background: var(--border); opacity: .6; }
+.chart-svg .prev { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.chart-svg .avg { stroke: var(--text); stroke-width: 1; stroke-dasharray: 1 3; }
+.chart-svg .proj { fill: none; stroke-width: 2; stroke-dasharray: 5 4; }
+.chart-svg .heat-zero { fill: var(--surface-2); }
+.chart-svg .heat-later { fill: none; stroke: var(--border); stroke-dasharray: 2 2; }
+.fill-s6 { fill: var(--series-6); background: var(--series-6); }
+.stroke-s6 { stroke: var(--series-6); }
+.area-s2 { fill: var(--series-2); opacity: .18; }
+.line-s2 { fill: none; stroke: var(--series-2); stroke-width: 2; stroke-linejoin: round; }
+.line-s6 { fill: none; stroke: var(--series-6); stroke-width: 2; stroke-linejoin: round; }
+.swatch.dash { height: 0; border-radius: 0; width: 14px; border-top: 2px dashed var(--muted); background: none; }
+.swatch.dash-s6 { border-top-color: var(--series-6); }
+.swatch.p90 { width: 2px; border-radius: 0; background: var(--text); }
+.swatch.heat-1 { opacity: .25; }
+.swatch.heat-2 { opacity: .5; }
+.swatch.heat-3 { opacity: .75; }
+.segbar { display: flex; height: 18px; border-radius: var(--radius-sm); overflow: hidden; gap: 2px; }
+.segbar span { display: block; min-width: 2px; }
+.metrics-table td.r, .metrics-table th.r { text-align: right; }
+.metrics-table .swatch { display: inline-block; margin-right: var(--sp-1); }
+.metrics-quality tbody th { width: auto; }
+/* Reviewers (Metrics): a row a reviewer model on a desktop or a tablet, the kinds column wrapping; on a phone each
+   reviewer is a block: its name, its figures three to a line, each under its label, then its kinds. The Tests table's
+   files (.tests-files .tests-table) are blocks on a phone by the same rules: the checkbox and the name, the figures,
+   then Status. A label wraps at its words: a figure cell (.tests-num) is nowrap, and "Against its median" ran past
+   its column on a 320px phone. */
+.metrics-reviewers tbody th { width: auto; }
+@media (max-width: 700px) {
+  .metrics-reviewers thead, .tests-files .tests-table thead { display: none; }
+  .metrics-reviewers tr, .tests-files .tests-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }
+  .metrics-reviewers th, .metrics-reviewers td, .tests-files .tests-table td { border: 0; padding: 0; }
+  .metrics-reviewers tbody th, .metrics-reviewers td.rr-kinds, .metrics-reviewers td[colspan],
+  .tests-files .tests-table .tests-file, .tests-files .tests-table .tests-status, .tests-files .tests-table td[colspan] { grid-column: 1 / -1; }
+  .metrics-reviewers td.r, .tests-files .tests-table .tests-num { text-align: left; }
+  .metrics-reviewers td[data-label]::before, .tests-files .tests-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-xs); white-space: normal; }
+}
+.hbar { display: grid; grid-template-columns: 9ch minmax(0, 1fr) 14ch; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); padding: 3px 0; }
+.hbar-track { position: relative; height: 12px; border-radius: 4px; background: var(--surface-2); }
+.hbar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--series-1); }
+.hbar-p90 { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); }
+.hbar-val { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hbar-val strong { color: var(--text); }
+.forecast { display: grid; grid-template-columns: repeat(auto-fit, minmax(22ch, 1fr)); gap: var(--sp-3); }
+.forecast .figure { outline: 1px dashed var(--border); outline-offset: -1px; background: transparent; }
+.metric-projection { margin-bottom: var(--sp-4); }
+.chart .foot { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+.chart .meter { margin-top: 6px; }
+.unknown { color: var(--muted); }
+.card-detail > summary { cursor: pointer; list-style-position: inside; }
+.card-detail .timeline { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.figure-label { font-size: var(--fs-xs); color: var(--muted); }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Lanes: the owner's worktrees beside the belt, for each project (record) of the host file. Its part: {records:
 // [{repo, fast, research}], cardsError}; a lane is null when the host file names no folder for it, else {present, branch,
-// ahead, subject, dirty, tracked, run: {startedAt, lastAt, active, topic} | null}, and fast also carries landing: the card
+// ahead, subject, dirty, tracked, resetBlocked, run: {startedAt, lastAt, active, topic} | null}, and fast also carries landing: the card
 // that lands its change ({state: none | belt | waiting | blocked | landed, ...}), null when the cards were not read.
 // Each lane is a card: its project's tag, the lane's name and state, its branch with the commits ahead of main and the
 // files not committed each as a count of its own, and the command that applies to it now with Copy.
@@ -68,15 +68,16 @@
   const RESEARCH = 'conveyor.sh lane research create';
   // The command that applies to a lane now (conveyor/commands/lane.sh), or null: a lane with no worktree, the command
   // that makes it; a Fast lane whose card landed, reset; one with commits ahead and no card landing them now, land.
-  // Neither while a tracked file has a change (tracked): land and reset refuse one (lanehere, conveyor/lib/lane.sh),
-  // not a new file. A lane read by a build machine with an older dashboard.sh has no tracked: its count of all the
-  // files not committed (dirty) stands in. The lane's line says how many are not committed.
+  // Neither while a tracked file has a change (tracked): land and reset refuse one (lanehere, conveyor/lib/lane.sh).
+  // Reset is also hidden when an untracked or ignored file collides with a path main tracks (resetBlocked: checkout -B
+  // refuses to overwrite it). A lane read by a build machine with an older dashboard.sh has no tracked: its count of
+  // all the files not committed (dirty) stands in. The lane's line says how many are not committed.
   function commandOf(name, l) {
     const fast = name === 'Fast lane', changed = typeof l.tracked === 'number' ? l.tracked : l.dirty;
     if (!l.present) return fast ? MAKE : RESEARCH;
     if (!fast || (typeof changed === 'number' && changed > 0)) return null;
     const st = l.landing ? l.landing.state : null;
-    if (st === 'landed') return RESET;
+    if (st === 'landed') return l.resetBlocked === true ? null : RESET;
     return typeof l.ahead === 'number' && l.ahead > 0 && st !== 'belt' && st !== 'waiting' ? LAND : null;
   }
   // The command as code, with Copy (ctx.copyActs) beside it.

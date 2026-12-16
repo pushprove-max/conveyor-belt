@@ -10,7 +10,7 @@
 // project that releases with Conveyor: the scan's commit range and when release-prep began (the time of its run record
 // in suites, the one the snapshot takes patternWarnings from), then a table of each warning kept (kind, id, severity, file:line and summary), or why it has none: no scan yet, no tag to
 // scan from, the scan's error, or no scan warnings. The Id is a no-wrap quiet chip (release-scan-id); at 700 px and
-// under, ct-shell.css draws each row as a stacked row (release-scan-row): check box, kind, Id and severity, then file:line, then
+// under, ct-board.css draws each row as a stacked row (release-scan-row): check box, kind, Id and severity, then file:line, then
 // the summary, then Dismiss, each control 44 px high or more.
 // Dismiss and Keep (#3054): a warning with a pattern id and a line has a quiet Dismiss, whose first click opens a
 // reason field in the row (one line, 200 characters at most, not empty); its Dismiss sends release-scan-dismiss

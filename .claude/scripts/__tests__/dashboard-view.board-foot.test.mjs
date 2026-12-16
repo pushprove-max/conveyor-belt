@@ -82,13 +82,41 @@ test("the Inspector's first draw of the Done when tab reads again items whose re
   // Stand-ins for what the Inspector's draw asks of the page: the Board's foot, the overlay slot and the belt's rules.
   Object.assign(w.DASH_APP, { cardFoot: foot, use: () => ({ place: () => () => {} }) });
   Object.assign(w.BELT_RULES, { tabs: () => [['steps', 'Steps & Timeline'], ['donewhen', 'Done when']], stageOf: () => 'Landed', doneCount: () => null });
-  w.CT_OVERLAYS = { dialog: () => {}, shows: () => true };
+  w.CT_OVERLAYS = { dialog: (el) => { el.hidden = false; }, shows: () => true };
   w.eval(read('parts/belt-inspect.js'));
   const ictx = { ...ctx, tag: (t) => ctx.h('span', 'tag', t), issueLink: () => ctx.h('a'), modelName: () => '',
     text: { fill: (el, t) => { el.textContent = t; return el; }, repoOf: () => null } };
   parts['belt-inspect']().open(ictx, c, { tab: 'donewhen', belt: false });
   await settle();
   assert.deepEqual(fetched, [`donewhen?repo=o%2Fr&card=${c.card}`]);
+});
+
+// Bug it catches (h9120bd142d5f): dwFold() set S.dwFresh = false even while the card's project part was absent
+// (footLines() only called reading() and drew no fold), so when the part arrived the cached error was not retried.
+test("the Inspector keeps dwFresh until the card's project part arrives and draws its Done-when fold", async () => {
+  const { w, foot, ctx, S, fetched, parts } = part();
+  const c = { ...LANDED, repo: 'o/r' }, stamp = JSON.stringify([c.doneWhen, c.step, c.stepAt, c.time]);
+  S.dw.set(JSON.stringify([c.card, stamp]), { busy: false, data: null, error: 'no answer' });
+  let ready = null, arrived = null;
+  S.d = { repo: 'other/r', landed: [] };
+  Object.assign(ctx, { picking: () => false, askProject: (_repo, cb) => { ready = cb; return ''; } });
+  const board = parts['board-cards']({ S, num: (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null),
+    issues: (x) => (Array.isArray(x) ? x : []), draw: () => {}, relength: () => {}, seatsNote: () => {},
+    projectOf: (repo) => (repo === 'o/r' ? arrived : null), ownCols: (d) => d });
+  Object.assign(w.DASH_APP, { cardFoot: board.foot, use: () => ({ place: () => () => {} }) });
+  Object.assign(w.BELT_RULES, { tabs: () => [['steps', 'Steps & Timeline'], ['donewhen', 'Done when']], stageOf: () => 'Landed', doneCount: () => null });
+  w.CT_OVERLAYS = { dialog: (el) => { el.hidden = false; }, shows: () => true };
+  w.eval(read('parts/belt-inspect.js'));
+  const ictx = { ...ctx, tag: (t) => ctx.h('span', 'tag', t), issueLink: () => ctx.h('a'), modelName: () => '',
+    text: { fill: (el, t) => { el.textContent = t; return el; }, repoOf: () => null } };
+  parts['belt-inspect']().open(ictx, c, { tab: 'donewhen', belt: false });
+  await settle();
+  assert.deepEqual(fetched, [], 'no donewhen fetch before the project part arrives');
+  assert.equal(typeof ready, 'function', 'reading() asked for the project part');
+  arrived = { repo: 'o/r', d: { repo: 'o/r', building: [], review: [], needs: [], landed: [c] } };
+  ready();
+  await settle();
+  assert.deepEqual(fetched, [`donewhen?repo=o%2Fr&card=${c.card}`], 'retried donewhen fetch once the project part arrived');
 });
 
 // Bug it catches: a refresh that drew a card's tags anew with its priority label taken off (no chip before the wait

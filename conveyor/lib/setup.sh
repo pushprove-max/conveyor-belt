@@ -415,7 +415,7 @@ heldstart() {
     || { rm -f "$CONTROL.new"; echo "conveyor: the control record $CONTROL could not be written with the open issues held (gh issue list, or the folder); run setup again" >&2; return 1; }
   echo "conveyor: wrote the control record $CONTROL: new issues start held; $(heldline "$(jq length <<<"$open")")"
 }
-# `conveyor.sh setup desktop`: /units for Claude Desktop's Chat tab, as the bundle conveyor-units.mcpb in the state
+# `conveyor.sh setup desktop`: /pulse for Claude Desktop's Chat tab, as the bundle conveyor-units.mcpb in the state
 # folder's desktop/: a zip of manifest.json (written here), the plugin's desktop/units-mcp/server.py and view.html, and
 # its hooks/units.tsx beside them, whose FEED_DIR script the server runs to find the Board's weekly limit, and the
 # Board's .claude/dashboard/parts/metrics-read.js, which the server puts in the view for its Metrics.
@@ -434,13 +434,13 @@ desktopbundle() {
   v=$(jq -er '.version | strings' "$HERE/../.claude-plugin/plugin.json") || { echo "conveyor: the plugin's version cannot be read: the Desktop bundle is not built" >&2; return 1; }
   mkdir -p "$d" && t=$(mktemp -d "$d/build.XXXXXX") || return 1
   jq -n --arg v "$v" --arg py "$py" --arg path "$PATH" --arg xd "${XDG_DATA_HOME-}" --arg xc "${XDG_CONFIG_HOME-}" --arg main "$MAIN" '{manifest_version: "0.3", name: "conveyor-units",
-    display_name: "Conveyor /units", version: $v, description: "Conveyor'"'"'s board in the Chat tab: what needs you, the belt, the queue and today'"'"'s dollars. It only reads.",
+    display_name: "Conveyor /pulse", version: $v, description: "Conveyor'"'"'s board in the Chat tab: what needs you, the belt, the queue and today'"'"'s dollars. It only reads.",
     author: {name: "Conveyor"}, license: "Apache-2.0",
     server: {type: "python", entry_point: "server.py",
       mcp_config: {command: $py, args: ["${__dirname}/server.py", "${user_config.checkout}"],
         env: ({PATH: $path} + ({XDG_DATA_HOME: $xd, XDG_CONFIG_HOME: $xc} | with_entries(select(.value != ""))))}},
     user_config: {checkout: {type: "directory", title: "Project checkout",
-      description: "The main checkout of a project that Conveyor runs, where /units reads the board.", required: true, default: $main}},
+      description: "The main checkout of a project that Conveyor runs, where /pulse reads the board.", required: true, default: $main}},
     compatibility: {platforms: ["darwin", "win32", "linux"], runtimes: {python: ">=3.11"}}}' > "$t/manifest.json" \
     && (cd "$t" && "$py" -m zipfile -c bundle.mcpb manifest.json "$src/server.py" "$src/view.html" "$tsx" "$part") && mv -f "$t/bundle.mcpb" "$d/conveyor-units.mcpb"; rc=$?
   rm -rf "$t"

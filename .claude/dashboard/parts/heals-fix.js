@@ -33,10 +33,10 @@
   // What a run of n entries costs, in usd. With each step at its default (atDefault: healsAtDefault, parts/board-seats.js):
   // n times the pack's heals.fix.estimate (the fixable part's estimate, the engine's default when not set), as `heals
   // fix` gives it; null when the part gives no number. With another model: the usd an entry of the last run (rec)
-  // once it is done on the models and efforts a run takes now (now: {fixer, judge, second, efforts: {fixer, judge,
-  // second}}, as its record's models and efforts; chk.effortOf reads an effort), else null: the Board has no estimate for that model.
+  // once it is done on the models and recorded efforts a run takes now (now: {fixer, judge, second, efforts: {fixer,
+  // judge, second}}, as its record's models and efforts; chk.sameEffort rejects missing efforts), else null.
   const sameModels = (rec, now) => !!now && ['fixer', 'judge', 'second'].every((k) => typeof now[k] === 'string' && obj(rec.models)[k] === now[k]
-    && chk.effortOf(obj(rec.efforts)[k]) === chk.effortOf(obj(now.efforts)[k]));
+    && chk.sameEffort(obj(rec.efforts)[k], obj(now.efforts)[k]));
   const estimate = (part, n, atDefault = true, rec = null, now = null) => (atDefault ? (part && n0(part.estimate) !== null ? part.estimate * n : null)
     : rec && rec.state === 'done' && sameModels(rec, now) && costsOf(rec).perEntry !== null ? costsOf(rec).perEntry * n : null);
   // The chips of an entry marked by a run (mark: its fix {run, result, why}; line: its run's line, or null), each

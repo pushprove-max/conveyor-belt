@@ -1326,7 +1326,7 @@ routecall() { # <claude|codex> <model, or "" for the CLI's own default> [<route 
     # lines are read as its text: a result's message, and every line that is not JSON.
     if [ $rc = 0 ] && jq -Rne '[inputs | try fromjson catch null | objects | select(.type == "assistant") | .message.usage | objects
         | [.[] | numbers] | add // 0] | length > 0 and all(. == 0)' <<<"$o" >/dev/null 2>&1; then
-      echo "warning: claude$([ -z "${3:-}" ] || jq -r '" through \(.baseUrl // "https://api.anthropic.com")"' <<<"$3") reports token usage 0 in every answer of its stream: a card's cost on /units and the Board is shown only when its step ends" >&2
+      echo "warning: claude$([ -z "${3:-}" ] || jq -r '" through \(.baseUrl // "https://api.anthropic.com")"' <<<"$3") reports token usage 0 in every answer of its stream: a card's cost on /pulse and the Board is shown only when its step ends" >&2
     fi
     o=$(jq -Rr '. as $l | (try fromjson catch null) as $e | if ($e | type) != "object" then $l elif $e.type == "result" then ($e.result // empty | tostring) else empty end' <<<"$o" 2>/dev/null) || :
   fi
@@ -2348,16 +2348,26 @@ control() { # [action [arguments]]
   if [ -z "$a" ]; then printf '%s\n' "$new"; else printf '%s\n' "$said"; fi
 }
 # The owner's hold of an issue whose card is in flight (open: no landed, closed or blocked line, opencards in
-# CARDPROCJQ, lib/run.sh) does not stop that card. One line on stderr for each such issue, as control()'s other
-# notes after a save, so the one who held it does not take the card for stopped. The split reads the hold once,
-# so parts already queued can stay queued. Bug: the Foreman held issues a few
-# seconds after the loop picked them, and read the plain "saved" line as a stop. Records that do not read: no line.
+# CARDPROCJQ, lib/run.sh) does not stop that card, unless it is a released issue with a kept body ($RELBODIES/<n>.md)
+# whose card has not reached `worktree` yet: the hold drops the released entry so relbody() (lib/pick.sh) fails in
+# cardopen() and blocks the card before the build, asking for another release. One line on stderr for each such issue,
+# as control()'s other notes after a save, so the one who held it does not take the card for stopped. The split reads
+# the hold once, so parts already queued can stay queued. Bug: the Foreman held issues a few seconds after the loop
+# picked them, and read the plain "saved" line as a stop; and a held collaborator issue still said the card runs on.
+# Records that do not read: no line.
 holdflight() { # <issue>...
-  local n c
+  local n c st
   for n; do
-    c=$(stdb ask issue cards "$n" 2>/dev/null | jq -rs --argjson n "$n" "$CARDPROCJQ"'map(select(.issue == $n))
-      | [opencards | .[0].card] | join(" ")' 2>/dev/null) || continue
-    [ -z "$c" ] || echo "conveyor: #$n has card $c in flight, and the hold does not stop it: the card runs on. The hold counts for the next card of #$n. Split parts inherit it only if the split has yet to read the hold." >&2
+    c=''; st=''
+    IFS=$'\t' read -r c st < <(stdb ask issue cards "$n" 2>/dev/null | jq -rs --argjson n "$n" "$CARDPROCJQ"'map(select(.issue == $n))
+      | [opencards] | select(length > 0)
+      | [(map(.[0].card) | join(" ")), (if any(.[]; any(.[]; .step == "worktree") | not) then "pre" else "run" end)] | @tsv' 2>/dev/null) || continue
+    [ -n "$c" ] || continue
+    if [ -e "$RELBODIES/$n.md" ] && [ "$st" = pre ]; then
+      echo "conveyor: #$n has card $c in flight: the hold drops your release, so if the card has not read its brief yet it will block before the build and ask for another release; else it runs on. The hold counts for the next card of #$n." >&2
+    else
+      echo "conveyor: #$n has card $c in flight, and the hold does not stop it: the card runs on. The hold counts for the next card of #$n. Split parts inherit it only if the split has yet to read the hold." >&2
+    fi
   done
 }
 # control()'s write of an action it makes with jq (not CTLPY): the change f of the record c as read, checked for its

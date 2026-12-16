@@ -7,33 +7,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-
-# Each <card> <reason> blocked by block(), as the loop blocks a card (its issue: the card's last number), and the
-# background count of its reason waited on before the next one, so each block counts the lines before it.
-# Main's origin before the blocks is RPORIGIN when the case sets it (a host project), else the plugin's own repository.
-rpblocks() { # <card> <reason> [<card> <reason> ...]
-  rporigin "${RPORIGIN:-}"
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
-    && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
-    while [ $# -gt 1 ]; do block "$1" "${1##*-}" "$CARDS/$1" "$2" || exit 1; wait; shift 2; done ) > "$T/$CASE/block.out" 2>&1 \
-    || fail "block() failed: $(cat "$T/$CASE/block.out")"
-}
-# A build of <card> that cost <d> dollars, <days> days ago (output tokens of claude-opus-5-5, as archive.test.sh prices them).
-rpbuild() { # <card> <d> <days>
-  jq -cn --arg c "$1" --argjson n "${1##*-}" --argjson o "$(($2 * 50000))" --argjson d "$3" '{card: $c, issue: $n, step: "build", time: (now - $d * 86400 | todate),
-    tokens: {claude: $o, codex: 0}, result: "ok", sha: "", reason: "", model: "claude-opus-5-5", usage: {input: 0, write: 0, write1h: 0, read: 0, output: $o}}'
-}
-# Main's origin set to <url>, or to the plugin's own repository as plugin.json names it (which manifestrepo(),
-# lib/install.sh, reads): repeatcount() files an issue only there, and writes a plugin-problem note in any other.
-rporigin() { git -C "$R" remote set-url origin "${1:-$(jq -r .repository "$SRC/../.claude-plugin/plugin.json")}" || fail "main's origin could not be set to ${1:-the repository of plugin.json}"; }
-# The repeated-block notes in the Foreman's plugin-bugs.md (foremandir(), lib/control.sh: the state folder's foreman/).
-rpnotes() { grep -F ' · Repeated block: ' "$ST/foreman/plugin-bugs.md" 2>/dev/null || :; }
-# Each blocked line made <b> seconds old, and each note's time on the repeat record <t> seconds old.
-rpage() { # <b> <t>
-  jq -c --argjson b "$1" 'if .step == "blocked" then .time = (now - $b | todate) else . end' "$ST/cards.jsonl" > "$ST/cards.new" && mv -f "$ST/cards.new" "$ST/cards.jsonl" \
-    && jq -c --argjson t "$2" '.noted[].time = (now - $t | todate)' "$ST/repeats.json" > "$ST/repeats.new" && mv -f "$ST/repeats.new" "$ST/repeats.json" || fail "the records could not be aged"
-}
-rpfiled() { [ -s "$STUB/filed" ] && jq -c 'select(.title | startswith("Repeated block: "))' "$STUB/filed" | wc -l || echo 0; }
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/repeats.sh"
 
 # The signature (repeatsig()): the first line, with commit ids, paths, card ids, #<n> and digit runs made N, spaces
 # collapsed, cut to 60. Bugs it catches: a reason that differs only in a number or a path counts as another cause; a
@@ -110,7 +85,7 @@ t_repeatarchived() {
   jq -cn --arg c "$a" --arg r "$r" '{card: $c, issue: 1, step: "blocked", time: (now - 4 * 86400 | todate), result: "blocked", reason: $r}' > "$ST/archive/ended.jsonl"
   { rpbuild "$a" 1 4; cat "$ST/archive/ended.jsonl"; } | gzip -c > "$ST/archive/cards-2026-11.jsonl.gz" || fail "the archive fixture could not be written"
   { rpbuild "$b" 2 0; rpbuild "$c" 4 0; } >> "$ST/cards.jsonl"
-  rpblocks "$b" "$r" "$c" "$r"
+  rprepeats "$b" "$r" "$c" "$r"
   [ "$(rpfiled)" = 1 ] || fail "an archived block four days ago and two new ones did not file a repeat issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
   body=$(jq -r .body "$STUB/filed")
   for s in "$a (issue #1)|\$1" "$b (issue #2)|\$2" "$c (issue #3)|\$4"; do
@@ -127,19 +102,18 @@ t_repeatarchived() {
 # so its line said $1 (the build left out); and a sum of both copies of the blocked line says $3.
 t_repeatretried() {
   setup '[]'
-  local a=c20261101T000000-x-1 b=c20261101T000000-x-2 c=c20261101T000000-x-3 r="build: the CLI stopped before any work" body s out shut
+  local a=c20261101T000000-x-1 b=c20261101T000000-x-2 c=c20261101T000000-x-3 r="build: the CLI stopped before any work" body s out
   echo OPEN > "$STUB/state"
   mkdir -p "$ST/archive"
-  fx_in 'printf %s "$SHUT"'; shut=$(<"$T/$CASE/run.out") # the reason shut() gives a card whose issue was closed by hand
   { jq -cn --arg c "$a" --arg r "$r" --argjson b "$(rpbuild "$a" 1 4)" '{card: $c, issue: 1, step: "blocked", time: (now - 4 * 86400 | todate), result: "blocked", reason: $r,
       spent: ($b | {step, model, tokens, usage})}'
-    jq -cn --arg c "$a" --arg r "$shut" '{card: $c, issue: 1, step: "closed", time: (now - 3 * 86400 | todate), result: "ok", reason: $r}'; } > "$ST/archive/ended.jsonl"
+    jq -cn --arg c "$a" --arg r "$RP_SHUT" '{card: $c, issue: 1, step: "closed", time: (now - 3 * 86400 | todate), result: "ok", reason: $r}'; } > "$ST/archive/ended.jsonl"
   { rpbuild "$a" 1 4; cat "$ST/archive/ended.jsonl"; } | gzip -c > "$ST/archive/cards-2026-11.jsonl.gz" || fail "the archive fixture could not be written"
-  out=$(loop retry 1 2>&1); ! grep -qF "\"card\":\"$a\"" "$ST/archive/ended.jsonl" && grep -qF "\"card\":\"$a\",\"issue\":1,\"step\":\"blocked\"" "$ST/retried.jsonl" \
+  out=$(loopstdb retry 1 2>&1); ! grep -qF "\"card\":\"$a\"" "$ST/archive/ended.jsonl" && grep -qF "\"card\":\"$a\",\"issue\":1,\"step\":\"blocked\"" "$ST/retried.jsonl" \
     && grep -qF "\"card\":\"$a\",\"issue\":1,\"step\":\"closed\"" "$ST/retried.jsonl" \
     || fail "retry 1 did not move the archived card $a's blocked and closed lines from the ended list to the retried file, so the case proves nothing: $out"
-  { rpbuild "$b" 2 0; rpbuild "$c" 4 0; } >> "$ST/cards.jsonl"
-  rpblocks "$b" "$r" "$c" "$r"
+  { rpbuild "$b" 2 0; rpbuild "$c" 4 0; } | rprun 'stdb append cards' || fail "the build lines could not be appended"
+  rprepeats "$b" "$r" "$c" "$r"
   [ "$(rpfiled)" = 1 ] || fail "a given-back archived block and two new ones did not file a repeat issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
   body=$(jq -r .body "$STUB/filed")
   for s in "$a (issue #1)|\$2" "$b (issue #2)|\$2" "$c (issue #3)|\$4"; do
@@ -151,16 +125,15 @@ t_repeatretried() {
 # here, the copy with retriedAt; the closed line once too.
 t_repeathistory() {
   setup '[]'
-  local a=c20261101T000000-x-1 out shut
+  local a=c20261101T000000-x-1 out
   echo OPEN > "$STUB/state"
   mkdir -p "$ST/archive"
-  fx_in 'printf %s "$SHUT"'; shut=$(<"$T/$CASE/run.out") # the reason shut() gives a card whose issue was closed by hand
   { jq -cn --arg c "$a" '{card: $c, issue: 1, step: "blocked", time: (now - 4 * 86400 | todate), result: "blocked", reason: "build: stopped"}'
-    jq -cn --arg c "$a" --arg r "$shut" '{card: $c, issue: 1, step: "closed", time: (now - 3 * 86400 | todate), result: "ok", reason: $r}'; } > "$ST/archive/ended.jsonl"
+    jq -cn --arg c "$a" --arg r "$RP_SHUT" '{card: $c, issue: 1, step: "closed", time: (now - 3 * 86400 | todate), result: "ok", reason: $r}'; } > "$ST/archive/ended.jsonl"
   gzip -c "$ST/archive/ended.jsonl" > "$ST/archive/cards-2026-11.jsonl.gz" || fail "the archive fixture could not be written"
-  out=$(loop retry 1 2>&1); grep -qF "\"card\":\"$a\",\"issue\":1,\"step\":\"blocked\"" "$ST/retried.jsonl" \
+  out=$(loopstdb retry 1 2>&1); grep -qF "\"card\":\"$a\",\"issue\":1,\"step\":\"blocked\"" "$ST/retried.jsonl" \
     || fail "retry 1 did not move the archived card's blocked line to the retried file, so the case proves nothing: $out"
-  out=$(loop history records "$a" 2>&1)
+  out=$(loopstdb history records "$a" 2>&1)
   [ "$(jq -sc 'map([.step, (.retriedAt | type)])' <<<"$out")" = '[["blocked","string"],["closed","null"]]' ] \
     || fail "history records after retry 1 did not print the blocked line once (its retried copy) and the closed line once: $out"
 }
@@ -173,10 +146,10 @@ t_repeatreopen() {
   setup '[]'
   mkdir -p "$ST"; echo '{"filed":[{"sig":"build: the process was gone (pid N)","issue":100001},{"sig":"two","issue":100002},{"sig":"three","issue":100003},{"sig":"build: the process was gone (pid N)","issue":100004}]}' > "$ST/repeats.json"
   echo OPEN > "$STUB/state.100001"; echo OPEN > "$STUB/state.100002"; echo OPEN > "$STUB/state.100003"; echo CLOSED > "$STUB/state.100004"
-  rpblocks c20261101T000000-x-1 "build: the process was gone (pid 1)" c20261101T000000-x-2 "build: the process was gone (pid 2)" \
+  rprepeats c20261101T000000-x-1 "build: the process was gone (pid 1)" c20261101T000000-x-2 "build: the process was gone (pid 2)" \
     c20261101T000000-x-3 "build: the process was gone (pid 3)"
   [ "$(rpfiled)" = 0 ] || fail "with the reopened #100001 open, three blocks of its signature filed again: $(cat "$STUB/filed")"
-  rpblocks c20261101T000000-x-4 "review 1: the last review holds a finding" c20261101T000000-x-5 "review 2: the last review holds a finding" \
+  rprepeats c20261101T000000-x-4 "review 1: the last review holds a finding" c20261101T000000-x-5 "review 2: the last review holds a finding" \
     c20261101T000000-x-6 "review 3: the last review holds a finding"
   [ "$(rpfiled)" = 0 ] && grep -q '3 repeat issues are open, the most at once' "$T/$CASE/block.out" \
     || fail "with #100001 (reopened), #100002 and #100003 open, a fourth signature filed: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
@@ -188,7 +161,8 @@ t_repeatyes() {
   setup '[]'
   local i
   # A card blocked for the yes has a worktree (block() reads its change for the screenshots it keeps).
-  for i in 1 2 3 4 5 6; do git init -q "$T/$CASE/cards/c20261101T000000-x-$i" || fail "the worktree of card $i could not be made"; done
+  mkdir -p "$T/$CASE/cards" && git init -q "$T/$CASE/wt-empty" || fail "the base worktree could not be made"
+  for i in 1 2 3 4 5 6; do cp -a "$T/$CASE/wt-empty" "$T/$CASE/cards/c20261101T000000-x-$i" || fail "the worktree of card $i could not be made"; done
   rpblocks c20261101T000000-x-1 "visible to customers or staff: needs Dana's yes: the page shows prices" \
     c20261101T000000-x-2 "visible to customers or staff: needs Dana's yes: the page shows prices" \
     c20261101T000000-x-3 "visible to customers or staff: needs Dana's yes: the page shows prices" \
@@ -208,7 +182,7 @@ t_repeatownshut() {
   local r='shut by the owner' n='shut by the owner [this not posted on the issue: HTTP 403]'
   local c='shut by the owner [this could not be posted on the issue]'
   echo OPEN > "$STUB/state"
-  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r" \
+  rprepeats c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r" \
     c20261101T000000-x-4 "$n" c20261101T000000-x-5 "$n" c20261101T000000-x-6 "$n" \
     c20261101T000000-x-7 "$c" c20261101T000000-x-8 "$c" c20261101T000000-x-9 "$c"
   [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three cards blocked with each of the reasons \"$r\", \"$n\" and \"$c\" filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
@@ -232,10 +206,9 @@ t_repeatgone() {
   rpblocks c20261101T000000-x-7 "$g" c20261101T000000-x-8 "$g" c20261101T000000-x-9 "$g"
   # A kept patch and no review findings: block() posts the comment for the patch, and its held note says "this", not
   # "the review's findings". Bug it catches: gonestop() without the "this" form counts these privacy-held stops again.
-  for c in 13 14 15; do
-    git init -q "$T/$CASE/cards/c20261101T000000-x-$c" && git -C "$T/$CASE/cards/c20261101T000000-x-$c" commit -q --allow-empty -m base \
-      && echo change > "$T/$CASE/cards/c20261101T000000-x-$c/a.txt" || fail "the worktree of card $c with a change could not be made"
-  done
+  git init -q "$T/$CASE/wt-base" && git -C "$T/$CASE/wt-base" commit -q --allow-empty -m base \
+    && echo change > "$T/$CASE/wt-base/a.txt" || fail "the base worktree with a change could not be made"
+  for c in 13 14 15; do cp -a "$T/$CASE/wt-base" "$T/$CASE/cards/c20261101T000000-x-$c" || fail "the worktree of card $c with a change could not be made"; done
   rpblocks c20261101T000000-x-13 "$g" c20261101T000000-x-14 "$g" c20261101T000000-x-15 "$g"
   [ -s "$ST/kept/c20261101T000000-x-15/c20261101T000000-x-15.patch" ] \
     && [ "$(st 'select(.card == "c20261101T000000-x-15" and .step == "blocked") | .reason')" = "$g [this not posted on the issue: held by the stub]" ] \
@@ -257,7 +230,7 @@ t_repeatgone() {
 # start, and that issue asked to fix a cause there was none of.
 t_repeatowner() {
   setup '[]'
-  rpblocks c20261101T000000-x-1 "build: the session changed nothing and waits for the owner's decision: keep the old page or drop it?" \
+  rprepeats c20261101T000000-x-1 "build: the session changed nothing and waits for the owner's decision: keep the old page or drop it?" \
     c20261101T000000-x-2 "build: the session changed nothing and waits for the owner's decision: which file list does a run check?" \
     c20261101T000000-x-3 "build: the session changed nothing and waits for the owner's decision: one label or two?" \
     c20261101T000000-x-4 "build: the session changed nothing and asks the owner: which port?" \
@@ -275,16 +248,16 @@ t_repeatowner() {
 t_repeatnochange() {
   setup '[]'
   local i c
-  echo OPEN > "$STUB/state"; rporigin
+  echo OPEN > "$STUB/state"
   mkdir -p "$T/$CASE/cards"
   # A Claude session's output: one result event with <reply>, or with none.
   for i in 1 2 3; do jq -cn --arg r "I changed nothing. Cause $i: the issue asks for a choice only the owner can make." '{type: "result", result: $r}' > "$T/$CASE/cards/c20261101T000000-x-$i.out"; done
   for i in 7 8 9; do : > "$T/$CASE/cards/c20261101T000000-x-$i.out"; done
-  engine_once 'for i in 1 2 3; do nochange "c20261101T000000-x-$i" "$i" "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
+  rpblockrun 'for i in 1 2 3; do nochange "c20261101T000000-x-$i" "$i" "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done' \
     && [ "$(rpfiled)" = 0 ] || fail "nochange() on cards 1 to 3, each with its own reply, failed or filed: $(cat "$T/$CASE/block.out" "$STUB/filed" 2>&1)"
   # A main-red fix card (issue 0) whose cases still fail on main, as nochange() blocks it after redproof(): its cases, then its reply.
-  engine_once 'for i in 4 5 6; do c=c20261101T000000-x-$i
-      block "$c" 0 "$CARDS/$c" "$NOCHANGE$NCRED\`tests/case$i.test.sh\` still fails on main.$(nckept "$c")$NCREPLY I changed nothing. Cause $i: its own." || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
+  rpblockrun 'for i in 4 5 6; do c=c20261101T000000-x-$i
+      block "$c" 0 "$CARDS/$c" "$NOCHANGE$NCRED\`tests/case$i.test.sh\` still fails on main.$(nckept "$c")$NCREPLY I changed nothing. Cause $i: its own." || exit 1; wait; done' \
     && [ "$(rpfiled)" = 0 ] || fail "three main-red no-change blocks, each with its own cases and reply, failed or filed: $(cat "$T/$CASE/block.out" "$STUB/filed" 2>&1)"
   # Card 7: a no-change block with no reply; cards 8 and 9: main-red fix cards whose cases still fail and whose session
   # left no reply, as nochange() blocks them. The last block is a main-red one, so repeatfile() must pass it and
@@ -295,10 +268,10 @@ t_repeatnochange() {
   # a subshell so the case's engine shell keeps the real one.
   for i in 8 9; do git -C "$R" worktree add -q --detach "$T/$CASE/cards/c20261101T000000-x-$i" HEAD || fail "the worktree of card $i could not be made"; done
   # Bug it catches too: nochange() ran `! rednochange || return`, so it returned 1 after it blocked a main-red card.
-  engine_once 'nochange c20261101T000000-x-7 7 "$CARDS/c20261101T000000-x-7" brief || exit 1; wait
+  rpblockrun 'nochange c20261101T000000-x-7 7 "$CARDS/c20261101T000000-x-7" brief || exit 1; wait
     jq -n "{reds: [range(8; 10) | {card: \"c20261101T000000-x-\\(.)\", sha: \"red\\(.)\", cases: [{case: \"tests/case\\(.).test.sh\", file: \"tests/case\\(.).test.sh\"}]}]}" > "$MAINRED" || exit 1
     ( redproof() { echo "\`tests/case${1##*-}.test.sh\` still fails on main." > "$2.unfixed"; return 1; }
-      for i in 8 9; do nochange "c20261101T000000-x-$i" 0 "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done ) || exit 1' > "$T/$CASE/block.out" 2>&1 \
+      for i in 8 9; do nochange "c20261101T000000-x-$i" 0 "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done ) || exit 1' \
     || fail "nochange() on card 7 and on main-red fix cards 8 and 9, all with no reply: $(cat "$T/$CASE/block.out")"
   for c in 8 9; do
     grep -qF "\`tests/case$c.test.sh\` still fails on main." <<<"$(jq -r --arg c "c20261101T000000-x-$c" 'select(.card == $c and .step == "blocked") | .reason' "$ST/cards.jsonl" | sed -n 1p)" \
@@ -319,10 +292,10 @@ t_repeatnochange() {
 t_repeatnochangeplain() {
   setup '[]'
   local i
-  echo OPEN > "$STUB/state"; rporigin
+  echo OPEN > "$STUB/state"
   mkdir -p "$T/$CASE/cards"
   for i in 7 8 9; do : > "$T/$CASE/cards/c20261101T000000-x-$i.out"; done
-  engine_once 'for i in 7 8 9; do nochange "c20261101T000000-x-$i" "$i" "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
+  rpblockrun 'for i in 7 8 9; do nochange "c20261101T000000-x-$i" "$i" "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done' \
     || fail "nochange() on cards 7 to 9, all with no reply: $(cat "$T/$CASE/block.out")"
   [ "$(rpfiled)" = 1 ] && grep -qF '(3 cards in 30 days)' <<<"$(jq -r .title "$STUB/filed")" && grep -qF -- '- c20261101T000000-x-9 (issue #9)' <<<"$(jq -r .body "$STUB/filed")" \
     || fail "three no-change blocks with no reply, none a main-red one, did not file one issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
@@ -334,12 +307,12 @@ t_repeatcap() {
   setup '[]'
   mkdir -p "$ST"; echo '{"filed":[{"sig":"one","issue":100001},{"sig":"two","issue":100002},{"sig":"three","issue":100003}]}' > "$ST/repeats.json"
   echo OPEN > "$STUB/state.100001"; echo OPEN > "$STUB/state.100002"; echo OPEN > "$STUB/state.100003"
-  rpblocks c20261101T000000-x-1 "review 1: the last review holds a finding" c20261101T000000-x-2 "review 2: the last review holds a finding" \
+  rprepeats c20261101T000000-x-1 "review 1: the last review holds a finding" c20261101T000000-x-2 "review 2: the last review holds a finding" \
     c20261101T000000-x-3 "review 3: the last review holds a finding"
   [ "$(rpfiled)" = 0 ] || fail "with three repeat issues open, a fourth signature filed one: $(cat "$STUB/filed")"
   grep -q '3 repeat issues are open, the most at once; nothing filed until one is closed' "$T/$CASE/block.out" || fail "the cap was not said: $(cat "$T/$CASE/block.out")"
   echo CLOSED > "$STUB/state.100001"
-  rpblocks c20261101T000000-x-4 "review 1: the last review holds a finding"
+  rprepeats c20261101T000000-x-4 "review 1: the last review holds a finding"
   [ "$(rpfiled)" = 1 ] && [ "$(jq -r .title "$STUB/filed")" = 'Repeated block: review N: the last review holds a finding (4 cards in 30 days)' ] \
     || fail "the block after one repeat issue closed did not file the fourth signature's: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
 }
@@ -350,14 +323,14 @@ t_repeatclosed() {
   setup '[]'
   local r="build: the process was gone (pid 4242)" at
   echo OPEN > "$STUB/state.100101"
-  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
+  rprepeats c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
   [ "$(rpfiled)" = 1 ] || fail "three blocks did not file the first issue: $(cat "$STUB/filed" 2>&1)"
   # The first three blocks an hour ago, the issue closed half an hour ago.
   rpage 3600 1800
   at=$(jq -rn 'now - 1800 | todate'); echo CLOSED > "$STUB/state.100101"; echo "$at" > "$STUB/closedAt.100101"
-  rpblocks c20261101T000000-x-4 "$r"
+  rprepeats c20261101T000000-x-4 "$r"
   [ "$(rpfiled)" = 1 ] || fail "one block after the close filed again, counting the blocks before it: $(cat "$STUB/filed")"
-  rpblocks c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
+  rprepeats c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
   [ "$(rpfiled)" = 2 ] || fail "three blocks after the close did not file a new issue: $(cat "$STUB/filed") $(cat "$T/$CASE/block.out")"
   grep -qF "#100101 was closed on ${at:0:10}, and this reason came back on 3 cards since." <<<"$(jq -rs '.[-1].body' "$STUB/filed")" \
     || fail "the new issue does not name the closed one: $(jq -rs '.[-1].body' "$STUB/filed")"
@@ -373,12 +346,12 @@ t_repeatclosedlast() {
   local r="build: the process was gone (pid 4242)" at
   mkdir -p "$ST"; echo '{"filed":[{"sig":"build: the process was gone (pid N)","issue":100001},{"sig":"build: the process was gone (pid N)","issue":100004}],"noted":[]}' > "$ST/repeats.json"
   echo OPEN > "$STUB/state.100001"; echo CLOSED > "$STUB/state.100004"; jq -rn 'now - 7200 | todate' > "$STUB/closedAt.100004"
-  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
+  rprepeats c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
   rpage 3600 1800
   at=$(jq -rn 'now - 1800 | todate'); echo CLOSED > "$STUB/state.100001"; echo "$at" > "$STUB/closedAt.100001"
-  rpblocks c20261101T000000-x-4 "$r"
+  rprepeats c20261101T000000-x-4 "$r"
   [ "$(rpfiled)" = 0 ] || fail "with #100001 closed at $at and #100004 two hours before, one block after three of an hour ago filed, counting from #100004's close: $(cat "$STUB/filed")"
-  rpblocks c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
+  rprepeats c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
   [ "$(rpfiled)" = 1 ] && grep -qF "#100001 was closed on ${at:0:10}, and this reason came back on 3 cards since." <<<"$(jq -rs '.[-1].body' "$STUB/filed")" \
     || fail "with #100001 closed at $at and #100004 two hours before, three blocks after the close did not file one issue that names #100001: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
 }
@@ -394,7 +367,7 @@ t_repeatnote() {
   local s='build: the process was gone (pid N) in N'
   setup '[]'
   echo OPEN > "$STUB/state"
-  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"$'\n''the output'
+  rprepeats c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"$'\n''the output'
   [ "$(rpfiled)" = 0 ] || fail "three blocks in a host project ($RPORIGIN) filed a repeat issue in its repository: $(cat "$STUB/filed")"
   n=$(rpnotes)
   [[ $n == "- "????-??-??T??:??:??Z" · card c20261101T000000-x-3 · Repeated block: $s (3 cards in 30 days): build: the process was gone (pid 4242) in ~/w/a.log · evidence: repeats.json in the state folder" ]] \
@@ -402,14 +375,14 @@ t_repeatnote() {
   grep -qxF '# Plugin problems the Foreman noted (for the conveyor-belt repo)' <<<"$(head -n 1 "$ST/foreman/plugin-bugs.md")" || fail "the notes file has no header: $(cat "$ST/foreman/plugin-bugs.md")"
   # Three blocks after the note's time, with the note still there: without its check they reach the count again.
   rpage 3600 1800
-  rpblocks c20261101T000000-x-4 "$r" c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
+  rprepeats c20261101T000000-x-4 "$r" c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
   [ "$(rpnotes | wc -l)" = 1 ] || fail "three blocks after the note's time wrote a second note while the first is in plugin-bugs.md: $(rpnotes)"
   # Every block before the note's time again; then the Board takes the note out (its File or Dismiss).
   rpage 3600 1800
   grep -vF ' · Repeated block: ' "$ST/foreman/plugin-bugs.md" > "$ST/notes.new" && mv -f "$ST/notes.new" "$ST/foreman/plugin-bugs.md" || fail "the note could not be taken out"
-  rpblocks c20261101T000000-x-7 "$r" c20261101T000000-x-8 "$r"
+  rprepeats c20261101T000000-x-7 "$r" c20261101T000000-x-8 "$r"
   [ -z "$(rpnotes)" ] || fail "two blocks after the note was taken out wrote a note, counting the blocks before it: $(rpnotes)"
-  rpblocks c20261101T000000-x-9 "$r"
+  rprepeats c20261101T000000-x-9 "$r"
   n=$(rpnotes)
   [ "$(wc -l <<<"$n")" = 1 ] && [[ $n == *" · card c20261101T000000-x-9 · Repeated block: $s (3 cards in 30 days): "* ]] \
     || fail "three blocks after the note was taken out did not write one new note: $n $(cat "$T/$CASE/block.out")"
@@ -426,9 +399,8 @@ t_repeatnotegroup() {
   setup '[]'
   b=$ST/foreman/plugin-bugs.md
   mkdir -p "$ST/foreman"
-  printf '%s\n\n- 2026-12-01T00:00:00Z · card c20261201T000000-y-1 · Repeated block: build: the process was gone (pid N) (3 cards in 30 days): build: the process was gone (pid 7) · evidence: repeats.json in the state folder\n' \
-    '# Plugin problems the Foreman noted (for the conveyor-belt repo)' > "$b"
-  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
+  printf '%s\n\n%s\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$RP_NOTE_A" > "$b"
+  rprepeats c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
   [ "$(rpnotes | wc -l)" = 1 ] || fail "a second note of a signature another project noted in $b was written: $(rpnotes)"
   # Read before rpage rewrites the noted times. Bug it catches: the time this project saw the note was kept, not
   # the 2026-12-01T00:00:00Z its project wrote on the note's line.
@@ -437,9 +409,9 @@ t_repeatnotegroup() {
   rpage 3600 1800
   { head -n 2 "$b"; for i in 1 2 3; do echo "- 2026-12-01T00:00:00Z · card c20261201T000000-y-$i · Repeated block: review N: cause $i (3 cards in 30 days): review 1: cause $i · evidence: -"; done; } > "$b.new" && mv -f "$b.new" "$b" \
     || fail "the other project's notes could not be written"
-  rpblocks c20261101T000000-x-4 "$r" c20261101T000000-x-5 "$r"
+  rprepeats c20261101T000000-x-4 "$r" c20261101T000000-x-5 "$r"
   ! grep -qF 'repeat issues are open' "$T/$CASE/block.out" || fail "two blocks after the other project's note was taken out reached the count: $(cat "$T/$CASE/block.out")"
-  rpblocks c20261101T000000-x-6 "$r"
+  rprepeats c20261101T000000-x-6 "$r"
   [ "$(rpnotes | wc -l)" = 3 ] && grep -qF 'repeated block "build: the process was gone (pid N)": 3 repeat issues are open' "$T/$CASE/block.out" \
     || fail "with 3 notes of other signatures in $b, a fourth was written, or the cap not said: $(rpnotes) $(cat "$T/$CASE/block.out")"
   [ "$(rpfiled)" = 0 ] || fail "a host project filed a repeat issue: $(cat "$STUB/filed")"
@@ -449,11 +421,10 @@ t_repeatnotegroup() {
 # files the issue and writes no note. Bug it catches: the origin was compared as written, so the plugin's own
 # repository got a note in place of its issue.
 t_repeatown() {
-  local RPORIGIN r="build: the process was gone (pid 4242)"
-  RPORIGIN=$(jq -r '.repository | "git@github.com:" + (ltrimstr("https://github.com/") | ascii_upcase) + ".git"' "$SRC/../.claude-plugin/plugin.json")
+  local RPORIGIN=$RP_PLUGIN_UPPER r="build: the process was gone (pid 4242)"
   setup '[]'
   echo OPEN > "$STUB/state"
-  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
+  rprepeats c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
   [ "$(rpfiled)" = 1 ] || fail "three blocks in the plugin's own repository ($RPORIGIN) did not file one issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
   [ -z "$(rpnotes)" ] || fail "the plugin's own repository ($RPORIGIN) got a note: $(rpnotes)"
 }
@@ -465,7 +436,7 @@ t_repeatowncap() {
   setup '[]'; mkdir -p "$ST/foreman"
   { printf '%s\n\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)'; for i in 1 2 3; do
     echo "- 2026-12-01T00:00:00Z · card c20261201T000000-y-$i · Repeated block: review N: cause $i (3 cards in 30 days): review 1: cause $i · evidence: -"; done; } > "$ST/foreman/plugin-bugs.md"
-  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
+  rprepeats c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
   [ "$(rpfiled)" = 0 ] && grep -qF 'repeated block "build: the process was gone (pid N)": 3 repeat issues are open' "$T/$CASE/block.out" \
     || fail "with a host project's 3 notes in plugin-bugs.md, the plugin's own repository filed an issue, or the cap was not said: $(cat "$STUB/filed" "$T/$CASE/block.out" 2>&1)"
 }
@@ -473,10 +444,12 @@ t_repeatowncap() {
 # In a host project whose note cannot be written (the Foreman's folder is a file), nothing is filed and stderr says
 # so. Bug it catches: a failed note fell back to an issue in the host project's repository, or failed with no word.
 t_repeatnotefail() {
-  local RPORIGIN=https://github.com/example/host-project r="build: the process was gone (pid 4242)"
+  local RPORIGIN=https://github.com/example/host-project r="build: the process was gone (pid 4242)" rc=0
   setup '[]'
   mkdir -p "$ST"; : > "$ST/foreman"
-  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
+  rprepeats c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r"
+  rprepeats_try c20261101T000000-x-3 "$r" || rc=$?
+  [ "$rc" = 1 ] || fail "repeatfile() when the note could not be written exited $rc, wanted 1: $(cat "$T/$CASE/block.out")"
   [ "$(rpfiled)" = 0 ] || fail "a note that could not be written filed an issue in the host project: $(cat "$STUB/filed")"
   grep -qF 'conveyor: repeated block "build: the process was gone (pid N)": no plugin-problem note could be written (' "$T/$CASE/block.out" \
     && grep -qF '); nothing filed' "$T/$CASE/block.out" || fail "the failed note is not said: $(cat "$T/$CASE/block.out")"
@@ -489,17 +462,15 @@ t_repeatnotefail() {
 # reached that Board. A filed line, a note whose signature a filed line names and a note of another kind are not given;
 # with no plugin-bugs.md, none is.
 t_repeatnotesnap() {
-  local b a c d
+  local b d
   setup '[]'
   b=$ST/foreman/plugin-bugs.md
   [ "$(loop snapshot --fresh | jq -c .repeatNotes)" = '[]' ] || fail "with no plugin-bugs.md, the snapshot gives repeatNotes other than []"
-  a='- 2026-12-01T00:00:00Z · card c20261201T000000-y-1 · Repeated block: build: the process was gone (pid N) (3 cards in 30 days): build: the process was gone (pid 7) · evidence: repeats.json in the state folder'
-  c='- 2026-12-01T00:00:00Z · card c20261201T000000-y-2 · Repeated block: review N: cause (3 cards in 30 days): review 1: cause · evidence: repeats.json in the state folder'
   d='- 2026-12-01T00:00:00Z · card c20261201T000000-y-3 · Repeated block: land: no push (3 cards in 30 days): land: no push · evidence: repeats.json in the state folder'
   mkdir -p "$ST/foreman"
-  printf '%s\n\n%s\n%s\n%s\n%s\n%s\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$a" "$c" "$d" "${d/ · evidence:/ filed as #12 · evidence:}" \
+  printf '%s\n\n%s\n%s\n%s\n%s\n%s\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$RP_NOTE_A" "$RP_NOTE_C" "$d" "${d/ · evidence:/ filed as #12 · evidence:}" \
     '- 2026-12-01T00:00:00Z · card - · No built-in price for claude-new-9: the belt runs it · evidence: -' > "$b"
-  [ "$(loop snapshot --fresh | jq -c .repeatNotes)" = "$(jq -cn --arg a "$a" --arg c "$c" '[$a, $c]')" ] \
+  [ "$(loop snapshot --fresh | jq -c .repeatNotes)" = "$(jq -cn --arg a "$RP_NOTE_A" --arg c "$RP_NOTE_C" '[$a, $c]')" ] \
     || fail "the snapshot does not give the two open repeated-block notes alone ($(grep '^- ' "$b")): $(loop snapshot --fresh | jq -c .repeatNotes)"
 }
 
@@ -565,13 +536,11 @@ EOF
 # note is put in the kept snapshot by hand (the fixture's models all have a price). The case holds the kept lock, so
 # the reader prints the kept snapshot.
 t_repeatnotekept() {
-  local b a c p t lk out
+  local b p t lk out
   setup '[]'
   b=$ST/foreman/plugin-bugs.md
-  a='- 2026-12-01T00:00:00Z · card c20261201T000000-y-1 · Repeated block: build: the process was gone (pid N) (3 cards in 30 days): build: the process was gone (pid 7) · evidence: repeats.json in the state folder'
-  c='- 2026-12-01T00:00:00Z · card c20261201T000000-y-2 · Repeated block: review N: cause (3 cards in 30 days): review 1: cause · evidence: repeats.json in the state folder'
   p='- 2026-12-01T00:00:00Z · card - · No built-in price for claude-test-9: the model has no price · evidence: the pack'
-  mkdir -p "$ST/foreman" && printf '%s\n\n%s\n%s\n%s\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$a" "$c" "$p" > "$b" || fail "plugin-bugs.md could not be written"
+  mkdir -p "$ST/foreman" && printf '%s\n\n%s\n%s\n%s\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$RP_NOTE_A" "$RP_NOTE_C" "$p" > "$b" || fail "plugin-bugs.md could not be written"
   # plugin-bugs.md dated 20 s back, as the build reads it; the kept snapshot 10 s back, so the file is older than it.
   printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20)); touch -t "$t" "$b" || fail "plugin-bugs.md could not be dated"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
@@ -581,12 +550,12 @@ t_repeatnotekept() {
   exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
   touch "$ST/cards.jsonl"
   out=$(loop snapshot | jq -c '[.recordsNewer, .priceNotes, .repeatNotes]')
-  [ "$out" = "$(jq -cn --arg a "$a" --arg c "$c" --arg p "$p" '[true, [$p], [$a, $c]]')" ] \
+  [ "$out" = "$(jq -cn --arg a "$RP_NOTE_A" --arg c "$RP_NOTE_C" --arg p "$p" '[true, [$p], [$a, $c]]')" ] \
     || { exec {lk}>&-; fail "the kept snapshot, read while a build runs and plugin-bugs.md unchanged since its build, does not give its three notes: $out"; }
   # What the Board's Dismiss leaves: the note line gone, nothing put in its place.
-  grep -vF -e "$a" "$b" > "$b.new" && mv "$b.new" "$b" || { exec {lk}>&-; fail "the note could not be taken out"; }
+  grep -vF -e "$RP_NOTE_A" "$b" > "$b.new" && mv "$b.new" "$b" || { exec {lk}>&-; fail "the note could not be taken out"; }
   out=$(loop snapshot | jq -c '[.recordsNewer, .priceNotes, .repeatNotes]')
-  [ "$out" = "$(jq -cn --arg c "$c" --arg p "$p" '[true, [$p], [$c]]')" ] \
+  [ "$out" = "$(jq -cn --arg c "$RP_NOTE_C" --arg p "$p" '[true, [$p], [$c]]')" ] \
     || { exec {lk}>&-; fail "the kept snapshot, read after plugin-bugs.md lost one note since its build, does not give the two notes still open ($(grep '^- ' "$b")): $out"; }
   rm -f "$ST/snapshot.json.notes"
   out=$(loop snapshot | jq -c '[has("priceNotes"), has("repeatNotes"), has("priceFiled")]')

@@ -1839,8 +1839,7 @@ kinds go in their order, so a card of an earlier kind can start first. The snaps
 kind in `queue.laneBusy`: the kind, the number of its queued cards, those cards, and the lanes that take it (Card 1 is
 1). `conveyor.sh foreman status` and the Foreman's live summary show each such kind on one line, as `<repo> waits for a lane: <count> <kind> card(s);
 Card <n>, ... take <kind> and are busy; lending is off`. When the control record changed after the snapshot was made,
-the line ends with `lending was off when the snapshot was made; the control record changed after it` in place of
-`lending is off`.
+or when the status falls back to a saved snapshot, the line says `<repo> waited for a lane when the snapshot was made: <count> <kind> card(s); Card <n>, ... took <kind> and were busy; lending was off` (ending with `; the control record changed after it` when the control record changed).
 
 A card keeps its lane until it ends. A change of the lanes applies to the next card that a lane starts. A card that
 lands keeps its lane too, although it does not count against the cards at once: when its landing fails, it works again

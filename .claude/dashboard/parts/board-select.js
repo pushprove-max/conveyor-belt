@@ -245,7 +245,7 @@
       b.classList.toggle('btn-primary', B.on); b.classList.toggle('btn-quiet', !B.on);
       b.setAttribute('aria-pressed', String(B.on));
     });
-    // The bar's box is the sticky part (ct-shell.css), in the panel after the lists: it stays at the foot of the screen
+    // The bar's box is the sticky part (ct-board.css), in the panel after the lists: it stays at the foot of the screen
     // while the panel is in view. The bar on its own would stick only inside its box, which is as tall as the bar.
     let box = el.querySelector(':scope > .board-selbox');
     if (!box) { box = S.ctx.h('div', 'board-selbox'); board.after(box); }

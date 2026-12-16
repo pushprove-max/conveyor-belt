@@ -1345,6 +1345,10 @@ blockhead() { # <reason>
     'review '*) echo 'the review step could not finish' ;;
     'the changed tests failed again after their '*' fix rounds'*)
       n=${1#the changed tests failed again after their }; echo "the tests failed after ${n%% *} fix rounds" ;;
+    'the changed tests failed again the same way as before an earlier test-fix round'*)
+      if [[ ${1%%$'\n'*} =~ ,\ after\ ([1-9][0-9]*)\ fix\ rounds? ]]; then
+        n=${BASH_REMATCH[1]}; echo "the tests failed the same way after $n fix round$([ "$n" = 1 ] || echo s)"
+      else echo 'the tests failed the same way as before an earlier fix round'; fi ;;
     'the changed tests gave no result'*) echo 'the tests gave no result' ;;
     'test: '*) echo 'the test step stopped the card' ;;
     'visible to customers or staff: needs '*) echo 'the change is visible to customers or staff, so it needs a yes' ;;

@@ -54,6 +54,30 @@ test('switching the kind of code clears the refusal of the code before', async (
   assert.deepEqual([byId('login-error').hidden, byId('login-error').textContent], [true, ''], 'the switch cleared it');
 });
 
+// Bug it catches (hbe2d342434cc): an in-flight code refusal still cleared input and called say() after the user
+// switched code kind (authenticator -> recovery or recovery -> authenticator), putting the error under the other field.
+test('a pending code refusal does not appear under the other code kind after switching', async () => {
+  const realFetch = w.fetch;
+  try {
+    for (const startRecovery of [false, true]) {
+      let resolvePost;
+      w.fetch = () => new Promise((r) => { resolvePost = r; });
+      if ((byId('login-code').dataset.recovery === 'on') !== startRecovery) byId('login-recovery').click();
+      byId('login-code-input').value = startRecovery ? '0000-0000-0000-0000' : '123456';
+      byId('login-code').dispatchEvent(new w.Event('submit', { cancelable: true }));
+      byId('login-recovery').click();
+      const typed = startRecovery ? '654321' : '1111-2222-3333-4444';
+      byId('login-code-input').value = typed;
+      resolvePost({ status: 401, text: () => Promise.resolve('wrong code') });
+      await settle();
+      assert.deepEqual([byId('login-error').hidden, byId('login-error').textContent], [true, ''], `stale refusal leaked (from recovery=${startRecovery})`);
+      assert.equal(byId('login-code-input').value, typed, `stale refusal wiped input typed after switch (from recovery=${startRecovery})`);
+    }
+  } finally {
+    w.fetch = realFetch;
+  }
+});
+
 // Bug it catches: a successful login always opened '/', so a signed-out release-notes link lost its project, version
 // and anchor. The code step is answered 200, through the page's own submit. It sets its own reply, as a rerun of this
 // case alone (the project runner's --test-name-pattern) has no case before it to use up the earlier replies.

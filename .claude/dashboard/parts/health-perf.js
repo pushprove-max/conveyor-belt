@@ -7,8 +7,9 @@
 // and charts draw the reading's trend points, and on Live the readings got too; the AI, cache and hook ones, which the trend does not keep, draw on Live
 // the readings this tab got since its range or machine was picked, and on another range the reading's series. Live (5m) starts each read EVERY ms after the one before started
 // (the server's host sample, about a second, is part of that wait; a reply slower than EVERY is read again at once),
-// and only while the tab is open, the panel is on the page (on the Board tab in view, not hidden or collapsed: the
-// panel's element is connected and under no [hidden] or collapsed panel), the page is visible and Pause is off. A tab
+// and only while the tab is open, the panel is on the page (on the Board tab in view, not hidden, collapsed or hidden
+// by data-ct-off: the panel's element is connected and under no [hidden], collapsed or data-ct-off panel), the page is
+// visible and Pause is off. A tab
 // switch, a hidden page, a collapse or Pause stops it at once: a read already waiting then does nothing, and one in
 // flight is cancelled, as is any read when another range or machine is picked. Another range is read once, when picked,
 // with the tab open, the panel on the page and the page visible. The panel's tick (wake) and a page shown again take
@@ -36,9 +37,9 @@
     return { ...x, trend: { ...x.trend, points: x.trend.points.filter((p) => obj(p) && num(p.t)) },
       series: { ...x.series, points: x.series.points.filter((p) => obj(p) && num(p.t) && obj(p.ai) && obj(p.pipeline)) } };
   }
-  // The panel is in view as the layout says at once (parts/app-layout.js): connected, and under no [hidden] and no
-  // data-collapsed="true", which is set on the click while the body still fades out.
-  const shown = () => Boolean(S.el && S.el.isConnected && !S.el.closest('[hidden], [data-collapsed="true"]'));
+  // The panel is in view as the layout and shell say at once (parts/app-layout.js, parts/ct-shell.js): connected, and
+  // under no [hidden], no data-collapsed="true" (set on the click while the body still fades out) and no data-ct-off.
+  const shown = () => Boolean(S.el && S.el.isConnected && !S.el.closest('[hidden], [data-collapsed="true"], [data-ct-off]'));
   // A read may run: the tab open, the panel on the page, the page visible, and Pause off on Live (Pause is Live's only).
   const may = () => S.on && !document.hidden && shown() && !(S.paused && S.range === '5m');
   const live = () => S.range === '5m' && may();

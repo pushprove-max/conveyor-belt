@@ -147,7 +147,7 @@
 #           without it), packPick (the models Pick settings may give each seat, each with its effort range, and the
 #           efforts each program takes; null from a snapshot without it), packSplit (the four limits of Split large
 #           issues in force, each {n, from, default}; null from a snapshot without it), healsModels (the default model of each Self-heals step, selfheals.stepModels; null from a snapshot without it), presets (the machine's Rules presets and
-#           this record's preset in force, as `conveyor.sh preset list` gives them; null from a snapshot without them), suiteDefaults (the suite-machine defaults from control-defaults.json, {size, idleStop, dir}; null from a snapshot without them), held, queue (each with its areas), skipped and waits (the snapshot's queue.waiting and, after it,
+#           this record's preset in force, as `conveyor.sh preset list` gives them; null from a snapshot without them), suiteDefaults (the suite-machine defaults from control-defaults.json, {size, idleStop, dir}; falls back to this Board's control-defaults.json on a snapshot without them), held, queue (each with its areas), skipped and waits (the snapshot's queue.waiting and, after it,
 #           the held, skipped or yes-gated issues that wait too (keptWaits), each with waitsFor; each null,
 #           with issuesError, when GitHub did not list the issues), cards (the snapshot's queue.cards, the waiting cards
 #           with no GitHub issue; null when their record was not read), red (the snapshot's queue.red: the main-red fix
@@ -175,8 +175,9 @@
 #           filed for it ($TAFILED) with its url, state (closed for an open one the snapshot's open issues lack), landed commit, fix and the proof's before and after CPU s, the pack's test
 #           settings and the test steps' totals; null from a snapshot without it), and, for the page's actions, testActions (the snapshot's limit,
 #           actions, each with its text, allowed, the pack's models by CLI, and debug, the limits of a debug run), control (the snapshot's control record: its tests is the Tests model), clis
-#           (the CLIs installed on the host, as the judge's role offers them), flaky (the snapshot's flaky cases) and
-#           testMap (the snapshot's: the Test map part, conveyor/lib/testmap.sh mapboard()); each null from a snapshot
+#           (the CLIs installed on the host, as the judge's role offers them), flaky (the snapshot's flaky cases),
+#           testMap (the snapshot's: the Test map part, conveyor/lib/testmap.sh mapboard()) and healsBatched (the self-heal ids
+#           held or fixed by batch cards, from selfheals.batched, docs.batched and fixed-batch dropped entries); each null from a snapshot
 #           without it.
 #   bench   the Benchmarks tab: each record's (repo null when none is steered; repos and others as the Tests part's)
 #           bench (the snapshot's: the run in progress, the SWE-bench runs' board.json, conveyor/bench/swe.sh
@@ -214,7 +215,12 @@
 
 # Shared jq helpers and the four historical panels (landed, metrics, cost, declined), used by both PANELS_HISTORY_JQ
 # (--history) and PANELS_JQ (full builds) so their shapes and figures never diverge.
-PANELS_HISTORY_DEFS_JQ='
+# healof: the one definition of a self-heals entry's way of healing (HEALOFJQ, conveyor/lib/heals.sh), read straight
+# from its source so a kept pre-update snapshot without heal gets the same kind the next snapshot gives.
+HEALOFJQ=$(awk "/^HEALOFJQ='/ { on = 1 } on { print; if (/end;'\$/) exit }" "${HERE%/*/*}/conveyor/lib/heals.sh") || return 1
+HEALOFJQ=${HEALOFJQ#HEALOFJQ=\'}; HEALOFJQ=${HEALOFJQ%\'}
+[[ $HEALOFJQ == "def healof:"*"end;" ]] || { echo "dashboard: HEALOFJQ not found in ${HERE%/*/*}/conveyor/lib/heals.sh" >&2; return 1; }
+PANELS_HISTORY_DEFS_JQ="$HEALOFJQ"'
   def total: if length == 0 then 0 elif any(. == null) then null else add * 10000 | round / 10000 end;
   # A project'"'"'s GOs of first reviews, whole: its cost.firstGoCount, or from an older snapshot its share (to 3 places) of firstGoOf rounded whole (0.14 of 559 is 78); null with none.
   def gocount: if (.firstGoOf | type) == "number" and .firstGoOf > 0 and (.firstGo | type) == "number" then (.firstGoCount | numbers) // (.firstGo * .firstGoOf | round) else null end;
@@ -257,15 +263,15 @@ PANELS_HISTORY_DEFS_JQ='
   def panel_declined($R; $cerr): if $R == null then {error: $cerr, data: null} else {error: null, data: ({lines: "declined", rest: "declinedRest"} | map_values(. as $k
        | $R | map(. as $r | .snap[$k] | arrays | .[] | objects | tag($r)
        | {repo, repoUrl: ($r.repoUrl // null), id, time, card, issue, name: (.name // null), url, finding, by, why, built: (.built // null), dismissed: (.dismissed // null), round: (.round // null), findings: (.findings // null), review: (.review | strings // null)}) | sort_by(.time) | reverse))
-       # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries keep heal (healof).
+       # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries fill heal via healof (HEALOFJQ).
        # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
        # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
        + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), readAt: ($r.readAt // null), sorted: (.sorted // null), areas: (.areas // []),
            days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null),
-           entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
+           entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: healof,
              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
            batched: (.batched | objects // {}),
-           docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], batched: {}, entries: []},
+           docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: healof}]}) // {areas: [], batched: {}, entries: []},
            dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}]}]}} end;
   def panel_cost($R; $cerr; $lim): if $R == null and $lim.limit == null then {error: "Nothing could be read. Cards: \($cerr). Usage: \($lim.error).", data: null}
      else {error: null, data: {
@@ -464,7 +470,7 @@ PANELS_JQ="$PANELS_HISTORY_DEFS_JQ"'
   # machine only from a record on the same one). packReviews and reviewStops only when the snapshot has them (none: an older engine).
   def rulesOf($r): $r.snap as $s
     | {repo: $r.repo, repoUrl: ($r.repoUrl // null), host: ($conv.host // null), state: $s.health.state, control: $s.control, cap: $s.health.builderCap, guard: $s.health.guard,
-       modelSettings: ($s.modelSettings // null), researchReports: ($s.researchReports // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), healsModels: ($s.selfheals.stepModels // null), presets: ($s.presets // null), suiteDefaults: ($s.suiteDefaults | objects // null), limit: limitOf($s),
+       modelSettings: ($s.modelSettings // null), researchReports: ($s.researchReports // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), healsModels: ($s.selfheals.stepModels // null), presets: ($s.presets // null), suiteDefaults: ((($sd0 | objects) // {}) + ((($s.suiteDefaults | objects) // {}) | with_entries(select(.value | type == "string" and . != ""))) | if . == {} then null else . end), limit: limitOf($s),
        held: ($s.queue.holding | if . == null then null else few($r) end),
        queue: ($s.queue.order | if . == null then null else few($r) end),
        skipped: ($s.queue.skipped | if . == null then null else few($r) end),
@@ -663,7 +669,13 @@ PANELS_JQ="$PANELS_HISTORY_DEFS_JQ"'
           | if (.failures | type) == "array" then .failures |= map(if type == "object" then tag($r) else . end) else . end
           | if (.optimize | type) == "array" then .optimize |= map(if type == "object" then tag($r) | shut($oi) else . end) else . end else . end) else . end),
         testActions: ((.snap.testActions | objects | {limit, actions, allowed, debug}) // null), control: (.snap.control | objects // null), clis: ((.snap.modelSettings | objects | (.judge.clis // .reviewer.clis) | objects) // null),
-        flaky: (.snap.flaky | arrays // null), testMap: (.snap.testMap | objects // null)};
+        flaky: (.snap.flaky | arrays // null), testMap: (.snap.testMap | objects // null),
+        healsBatched: (.snap.selfheals | if type != "object" then null else
+          (((.batched | objects) // {}) + ((.docs | objects | .batched | objects) // {})
+          + ([((.dropped | arrays) // [])[] | objects | select((.id | type) == "string" and ((.dropped | objects | .why == "fixed"
+            and (((.batch | type) == "string" and .batch != "") or (.batch | type) == "number")
+            and (((.filed | type) == "string" and .filed != "") or (.filed | type) == "number")) // false))
+            | {key: .id, value: .dropped.filed}] | from_entries)) end)};
       {error: null, data: (([$R[] | select(.steered)][0] | if . == null then {repo: null} else testsOf end)
           + {repos: [$R[].repo], others: ([$R[] | select(.steered | not) | {key: .repo, value: testsOf}] | from_entries)})} end),
    # The Benchmarks tab, of the same records (repo null when none is steered; repos and others as the Tests page'"'"'s):
@@ -787,8 +799,8 @@ panels() {
     projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
   upd=$(cat -- "$OUT/update.json" 2>/dev/null) || upd=''; fnt=$(foreman_notes) || fnt='{}'
   jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
-    --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" --arg inst "$(board_install)" \
-    --arg at "$(iso "$NOW")" --argjson idle "${IDLE_CYCLE:-null}" --arg localDay "$(printf '%(%Y-%m-%d)T' "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (((try ($upd | fromjson) catch null) | objects | select((.install // "") == $inst)) // null) as $upd | {updatedAt: $at, idleCycleSec: $idle, panels: ('"$PANELS_JQ"')}'"$two"
+    --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" --slurpfile ctl0 "${HERE%/*/*}/conveyor/lib/control-defaults.json" --arg inst "$(board_install)" \
+    --arg at "$(iso "$NOW")" --argjson idle "${IDLE_CYCLE:-null}" --arg localDay "$(printf '%(%Y-%m-%d)T' "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (($ctl0[0].defaults.suiteMachine | objects) // null) as $sd0 | (((try ($upd | fromjson) catch null) | objects | select((.install // "") == $inst)) // null) as $upd | {updatedAt: $at, idleCycleSec: $idle, panels: ('"$PANELS_JQ"')}'"$two"
 }
 # board_install -- the install this Board runs from, as update.json's install names it: nothing when its code is the
 # checkout it reads ($BOARD is $PP_MAIN/.claude, or not set); else the first 12 characters of the name of $BOARD's

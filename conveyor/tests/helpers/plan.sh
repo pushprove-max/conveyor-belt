@@ -2,10 +2,22 @@
 # Shared helpers for the planner tests in plan*.test.sh.
 
 pl_rec() { jq -r "$2" "$ST/plans/$1/plan.json" 2>/dev/null; } # <id> <jq filter>: of the plan's record
+# <id> <state>: true when plan.json's state is <state>, pre-filtering in bash so polling skips jq while running.
+pl_state() {
+  local s=''
+  [ -f "$ST/plans/$1/plan.json" ] && { IFS= read -r -d '' s < "$ST/plans/$1/plan.json" || :; } \
+    && [[ $s == *'"state"'*"\"$2\""* ]] && [ "$(pl_rec "$1" .state)" = "$2" ]
+}
+# <id>: true when plan.json's state is no longer running, pre-filtering in bash before calling jq.
+pl_ended() {
+  local s=''
+  [ -f "$ST/plans/$1/plan.json" ] && { IFS= read -r -d '' s < "$ST/plans/$1/plan.json" || :; } \
+    && [[ $s != *'"state":"running"'* ]] && [ "$(pl_rec "$1" .state)" != running ]
+}
 # <id> <state>: waits until the plan's record says the state. The runner is a process of its own that the real command
 # leaves running when it ends, and its end is seen only in the record it writes.
 pl_wait() {
-  wait_until "[ \"\$(pl_rec $1 .state)\" = '$2' ]" "pl_rec $1 . ; cat $ST/plans/$1/runs/*.err" || fail "plan $1 never came to $2"
+  wait_until "pl_state '$1' '$2'" "pl_rec '$1' . ; cat \"$ST/plans/$1/runs/\"*.err" || fail "plan $1 never came to $2"
 }
 # <issues json> [<file>]: a draft answer, a plan block of pf_bodies' plan.md and an issues block of the JSON, as the
 # planner gives them, in the file ($STUB/pl-answer when not given).
@@ -13,22 +25,21 @@ pl_draft() {
   { printf 'The plan and its issues.\n```plan\n'; cat "$T/$CASE/plan.md"; printf '```\n\n```issues\n%s\n```\n' "$1"; } > "${2:-$STUB/pl-answer}" || fail "the answer could not be written"
 }
 
-# The setup of a plan case: a main with no issue, and one stand-in for the four CLIs (claude, codex, opencode, agy),
-# which reads a.txt with $STUB/pl-read, keeps each run's name and arguments ($STUB/pl-args), folder ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), and
-# notes in pl-args a write it could make in its folder, and in $STUB/pl-env the Claude config folder it ran with. With
-# the FIFO $STUB/pl-gate it waits for a line on it first. The FIFO pl-stream sends events before the whole answer.
-# With $STUB/pl-spend a Claude run first writes an answer that
+# The hostless setup of a plan case: a main with no issue and no host file (avoiding loop state-dir and keeping the
+# slot Zygote active for cases that do not test account routing), and one stand-in for the four CLIs (claude, codex,
+# opencode, agy), which reads a.txt with $STUB/pl-read, keeps each run's name and arguments ($STUB/pl-args), folder
+# ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), notes in pl-args a write it could make in its folder, and in
+# $STUB/pl-env the Claude config folder it ran with. With the FIFO $STUB/pl-gate it waits for a line on it first. The
+# FIFO pl-stream sends events before the whole answer. With $STUB/pl-spend a Claude run first writes an answer that
 # spent $STUB/pl-tokens input tokens. With $STUB/pl-hold it starts a child and waits for it, the pids of both in
 # $STUB/pl-tree, until it is stopped; with $STUB/pl-fail it ends with exit 1 and an error, printing nothing; else it
-# answers "plan from <name>" (the text of $STUB/pl-answer when there; what the program $STUB/pl-answerer prints from
-# the run's prompt on its stdin, when that is there) in its CLI's output form, with $STUB/pl-tokens
-# input tokens (100 when not there). With $STUB/pl-cxlive Codex first opens its thread, adds a running total of
-# $STUB/pl-tokens input tokens to its session file and prints an item, as its turn goes on, before any hold. agy
-# lists one model, gemini-4-neon at the effort high alone (with $STUB/pl-nolist its list fails). The host file has one Claude account, plan-acct, which no
-# card uses, as a Claude plan runs on no account whose usage limit holds the cards back.
-pl_setup() {
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
-    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
+# answers "plan from <name>" (the text of $STUB/pl-answer when there; what $STUB/pl-dispatch sets in $t when sourced
+# inline with $p holding the prompt; else what the program $STUB/pl-answerer prints from the run's prompt on its stdin,
+# when that is there) in its CLI's output form, with $STUB/pl-tokens input tokens (100 when not there). With
+# $STUB/pl-cxlive Codex first opens its thread, adds a running total of $STUB/pl-tokens input tokens to its session
+# file and prints an item, as its turn goes on, before any hold. agy lists one model, gemini-4-neon at the effort high
+# alone (with $STUB/pl-nolist its list fails).
+pl_setup_nohost() {
   setup '[]'
   # stub: one stand-in for the four CLIs that can hold until a plan stop ends it; the shared stubs have no agy and cannot hold
   cat > "$STUB/pl-cli" <<'EOF'
@@ -61,9 +72,16 @@ if [ -f "$STUB/pl-hold" ]; then tail -f /dev/null & echo "$$ $!" > "$STUB/pl-tre
   '{type: "assistant", message: {id: "m1", model: "claude-sonnet-5-5", content: [{type: "text", text: "a long plan"}], usage: {input_tokens: $i, output_tokens: 10}}}'
 [ ! -f "$STUB/pl-hold" ] || wait
 [ ! -f "$STUB/pl-fail" ] || { echo 'the model service is down' >&2; exit 1; }
-t="plan from $c" i=$(cat "$STUB/pl-tokens" 2>/dev/null || echo 100)
-[ ! -f "$STUB/pl-answer" ] || t=$(cat "$STUB/pl-answer")
-[ ! -x "$STUB/pl-answerer" ] || t=$("$STUB/pl-answerer" < "$STUB/pl-prompt")
+t="plan from $c" i=100
+[ ! -f "$STUB/pl-tokens" ] || IFS= read -r i < "$STUB/pl-tokens"
+[ ! -f "$STUB/pl-answer" ] || t=$(<"$STUB/pl-answer")
+if [ -f "$STUB/pl-dispatch" ]; then
+  IFS= read -r -d '' p < "$STUB/pl-prompt" || :
+  # shellcheck disable=SC1091 # optional inline turn dispatcher written by the case
+  . "$STUB/pl-dispatch"
+elif [ -x "$STUB/pl-answerer" ]; then
+  t=$("$STUB/pl-answerer" < "$STUB/pl-prompt")
+fi
 # The Codex read is a line of several commands, as a real planner writes them (ls; cd dir && cat file | head): a
 # check that judged only the first word of the line refused each real mockup turn as one that read no file.
 # Progress before a read used to hide the final page's leading From comment.
@@ -77,16 +95,23 @@ if [ -p "$STUB/pl-stream" ]; then
   while IFS= read -r line; do printf '%s\n' "$line"; done < "$STUB/pl-stream"
 fi
 case $c in
-  claude) printf '%s' "$t" | jq -Rsc '{type: "assistant", message: {content: [{type: "text", text: .}]}}'
-    jq -cn --argjson i "$i" '{type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: $i, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}}' ;;
-  codex) jq -cn --arg t "$t" '{type: "item.completed", item: {type: "agent_message", text: $t}}'
-    jq -cn --argjson i "$i" '{type: "turn.completed", usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}}' ;;
-  opencode) jq -cn '{type: "step_start", timestamp: 1, sessionID: "s1", part: {type: "step-start"}}'
-    jq -cn --arg t "$t" '{type: "text", timestamp: 2, sessionID: "s1", part: {type: "text", text: $t}}'
-    jq -cn --argjson i "$i" '{type: "step_finish", timestamp: 3, sessionID: "s1", part: {type: "step-finish", cost: 0.01, tokens: {input: $i, output: 10, reasoning: 0, cache: {read: 0, write: 0}}}}' ;;
-  agy) jq -cn --arg t "$t" --argjson i "$i" '{event: "result", result: {status: "SUCCESS", response: $t, num_turns: 1, usage: {input_tokens: $i, output_tokens: 10}}}' ;;
+  claude) printf '%s' "$t" | jq -Rsr --argjson i "$i" '({type: "assistant", message: {content: [{type: "text", text: .}]}} | tojson),
+      ({type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: $i, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}} | tojson)' ;;
+  codex) printf '%s' "$t" | jq -Rsr --argjson i "$i" '({type: "item.completed", item: {type: "agent_message", text: .}} | tojson),
+      ({type: "turn.completed", usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}} | tojson)' ;;
+  opencode) printf '%s' "$t" | jq -Rsr --argjson i "$i" '({type: "step_start", timestamp: 1, sessionID: "s1", part: {type: "step-start"}} | tojson),
+      ({type: "text", timestamp: 2, sessionID: "s1", part: {type: "text", text: .}} | tojson),
+      ({type: "step_finish", timestamp: 3, sessionID: "s1", part: {type: "step-finish", cost: 0.01, tokens: {input: $i, output: 10, reasoning: 0, cache: {read: 0, write: 0}}}} | tojson)' ;;
+  agy) printf '%s' "$t" | jq -Rsc --argjson i "$i" '{event: "result", result: {status: "SUCCESS", response: ., num_turns: 1, usage: {input_tokens: $i, output_tokens: 10}}}' ;;
 esac
 EOF
   chmod +x "$STUB/pl-cli" && for c in claude codex opencode agy; do ln -sf pl-cli "$STUB/$c" || return 1; done || fail "the stand-in CLIs could not be made"
   echo 'what next?' > "$STUB/pl-msg"
+}
+# The account-aware setup of a plan case: writes a host file with one Claude account, plan-acct, which no card uses
+# (as a Claude plan runs on no account whose usage limit holds the cards back), then runs pl_setup_nohost.
+pl_setup() {
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
+  pl_setup_nohost
 }

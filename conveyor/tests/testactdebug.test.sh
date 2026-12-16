@@ -307,7 +307,8 @@ t_tadebugkeep() {
 # the file. Its run script named the case only in the run list, and this repository's one-file runner then picked the
 # cases of a file that selects its own (SEL=${CONVEYOR_SHELL_TEST_CASE:-...}, as the Foreman's do) from
 # CONVEYOR_TEST_CASES alone. Its runner now (.conveyor/test-file.sh, the pack's test.fileCommand) takes them from the
-# list's `fail` lines of the file, and from CONVEYOR_TEST_CASES only when none names a case. The real runner runs here,
+# list's `fail` lines of the file (running every case without reading CONVEYOR_TEST_CASES when a `fail` line names the
+# file with no case), and from CONVEYOR_TEST_CASES only when the list has no `fail` line for the file. The real runner runs here,
 # not td-file: the fault was the two disagreeing on where the case is named, which a stand-in runner cannot show.
 t_tadebugone() {
   tdsetup; local c id f=conveyor/foreman/foreman-claims.test.sh

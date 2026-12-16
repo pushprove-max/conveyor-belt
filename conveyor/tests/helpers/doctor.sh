@@ -19,15 +19,26 @@ without() { local p=$T/$CASE/without-${*// /-} d f n o fs=(); local -A seen; mkd
 # folder, as the indexes of each template copy do: git reads them again. Its make holds a lock (flock): cases that
 # start at once wait for one setup, not each run one (a loser's read-only pin is one rm -rf cannot take out). The make
 # holds no copy of the lock's descriptor, so a process setup leaves running does not keep the lock.
-doctordone() {
-  local f e ro; { flock 9 && template doctor doctormake 9>&-; } 9>"$FIXTURE.doctor.lock" || fail "the set-up sample was not made"
-  f=$T/$(readlink "$FIXTURE.doctor"); codeenv; sampleenv; mkdir -p "$T/$CASE" && cp -a "$f/." "$T/$CASE/" || fail "the set-up sample was not copied"
-  mapfile -d '' ro < <(find "$T/$CASE" ! -type l ! -perm -200 -print0); [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u+w
-  e=$(printf '%s' "$f" | sed 's/[][\.*^$#]/\\&/g')
-  grep -rlIZF --exclude-dir=objects -- "$f" "$T/$CASE" | xargs -0 -r sed -i "s#$e#$T/$CASE#g" || fail "the copy's paths were not set"
-  [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u-w || fail "the copy's read-only files were not kept so"
+# Shared immutable doctor template (doctormake), made once per run under its lock; sets DOCTORTPL.
+doctortpl() {
+  { flock 9 && template doctor doctormake 9>&-; } 9>"$FIXTURE.doctor.lock" || fail "the set-up sample was not made"
+  DOCTORTPL=$T/$(readlink "$FIXTURE.doctor")
+}
+# Put $G first on PATH, point D and X at <code-dir> (default $D), and leave any host serena off PATH (~1 s per doctor run).
+doctorpath() {
+  D=${1:-$D}
+  case ":$PATH:" in *":$G:"*) ;; *) PATH=$G:$PATH ;; esac
+  X=$D/conveyor/conveyor.sh
   # No serena: the machine's own is no case's, and its --version took about 1 s of each doctor run.
-  PATH=$G:$PATH; X=$D/conveyor/conveyor.sh; ! command -v serena >/dev/null || nocmd serena "$T/$CASE/noserena" || fail "serena was not left out of PATH"
+  ! command -v serena >/dev/null || nocmd serena "$T/$CASE/noserena" || fail "serena was not left out of PATH"
+}
+doctordone() {
+  local e ro; doctortpl; codeenv; sampleenv; mkdir -p "$T/$CASE" && cp -a "$DOCTORTPL/." "$T/$CASE/" || fail "the set-up sample was not copied"
+  mapfile -d '' ro < <(find "$T/$CASE" ! -type l ! -perm -200 -print0); [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u+w
+  e=$(printf '%s' "$DOCTORTPL" | sed 's/[][\.*^$#]/\\&/g')
+  grep -rlIZF --exclude-dir=objects -- "$DOCTORTPL" "$T/$CASE" | xargs -0 -r sed -i "s#$e#$T/$CASE#g" || fail "the copy's paths were not set"
+  [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u-w || fail "the copy's read-only files were not kept so"
+  doctorpath
 }
 doctormake() ( # <folder>: the sample, set up with its pin, made as a case whose folder is <folder>
   CASE=${1#"$T/"}; sample; X=$D/conveyor/conveyor.sh; trap - EXIT # sample's trap would make the pin's read-only files writable

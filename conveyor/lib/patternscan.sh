@@ -127,13 +127,15 @@ patternscan() { # [<flag> <value>]...
 
 # A pattern scan's start (tastart(), which holds the queue's lock: commitaudit.py holds no descriptor of it): the
 # dossier in $TESTACTS/<id>.facts and the commits it read (its --shas) in $TESTACTS/<id>.shas, and tastart()'s p (the
-# prompt, which names the dismissed patterns and the store's proposed and filed ones, and, for a scan of the self-heals, PSASKHEALS and the dossier's
+# prompt, which names the dismissed patterns and the store's proposed, filed and closed ones, and, for a scan of the self-heals, PSASKHEALS and the dossier's
 # selfHeals.escalationRadar). commitaudit.py reads the record's source (commits for a record with none) and the state
 # folder (--state), read only. The store's landed patterns, with their healIds, go to $TESTACTS/<id>.landed
 # (commitaudit.py --landed), and the ids of the known patterns the prompt names to $TESTACTS/<id>.known (psstore()). A dossier that cannot be made fails the action, with why (return 1).
 # shellcheck disable=SC2034,SC2154 # p: tastart()'s prompt, which it gives tarun(); r: tastart()'s record
 psfacts() { # <id>
-  local f=$TESTACTS/$1 since area diff diffs head src args=() rng out st dis known='' kp
+  local f=$TESTACTS/$1 since area diff diffs head src args=() rng out st dis known='' closed='' kp
+  local psid='select(.id | test("^[a-z0-9][a-z0-9-]{0,63}$"))'
+  local psline='[.id, .tier, .target, .summary] | map(strings // "" | gsub("\\s+"; " ")) | join(" | ")'
   jqget "$r" since since area area diffSpec diff diffs diffs commit head source src || { tafail "$1" "the record of the scan does not read"; return 1; }
   # A history scan reads up to the record's commit, the one its read-only copy of main holds (tastart()).
   [ "$diff" = null ] && args=(--since "$since" --head "$head") || args=(--diff "$diff")
@@ -174,12 +176,20 @@ psfacts() { # <id>
   # closes those of them the scan does not give again (issues 3261, 3264) from the list this prompt got, not from the
   # store at the scan's end, which another scan may have changed.
   if [ -n "$st" ] && kp=$(jq -ce --argjson n "$PSMAXKNOWN" '[.patterns[] | select(.status | IN("proposed", "filed"))
-    | select(.id | test("^[a-z0-9][a-z0-9-]{0,63}$"))] | .[-$n:]' <<<"$st" 2>/dev/null); then
-    known=$(jq -r '.[] | [.id, .tier, .target, .summary] | map(strings // "" | gsub("\\s+"; " ")) | join(" | ")' <<<"$kp") \
+    | '"$psid"'] | .[-$n:]' <<<"$st" 2>/dev/null); then
+    known=$(jq -r '.[] | '"$psline" <<<"$kp") \
       && jq -c 'map(.id)' <<<"$kp" > "$f.known" || { tafail "$1" "the known patterns could not be written to $f.known"; return 1; }
   fi
   # Then the ask for a GONE line for each known pattern that no longer holds (issue 3258), which psstore() closes.
   [ -z "$known" ] || p+=$'\n\n'"These patterns are known. For the same topic, use the same id. Do not give a new id to a topic of this list. Each is <id> | <tier> | <target> | <summary>:"$'\n'"$known"$'\n'"For each known pattern that no longer holds (its target is gone, the part of the product it is for is turned off, or its counts are no longer true), give a line of its own, outside a CARD block: GONE: <id> | <one-line reason>"
+  # Closed patterns (newest PSMAXKNOWN by closedAt) go in their own section so they never crowd proposed/filed entries
+  # out of PSMAXKNOWN or enter <id>.known, while a rediscovered topic can reuse its id and reopen the closed row.
+  if [ -n "$st" ]; then
+    closed=$(jq -r --argjson n "$PSMAXKNOWN" '[.patterns[] | select(.status == "closed")
+      | '"$psid"'] | sort_by((.closedAt | strings) // "") | .[-$n:][]
+      | '"$psline" <<<"$st" 2>/dev/null) || closed=''
+  fi
+  [ -z "$closed" ] || p+=$'\n\n'"These patterns were closed earlier. If the same topic comes back, use the same id. Do not give a new id to a topic of this list, and do not give GONE for it. Each is <id> | <tier> | <target> | <summary>:"$'\n'"$closed"
   [ "$src" = commits ] || p+=$'\n\n'"$PSASKHEALS"$'\n'"The escalation radar (selfHeals.escalationRadar): $(jq -c '.selfHeals.escalationRadar // null' "$f.facts" 2>/dev/null || echo null)"
   p+=$'\n\n'"The dossier:"$'\n'"$(cat "$f.facts")"
 }
@@ -582,7 +592,7 @@ psend() { # <text file> <the record> <state>
 # no writtenAt that reads as a time takes the end of the newest done scan record ($TESTACTS/*.json) that gives its id,
 # or this write's time when none does. Each
 # proposed pattern that pslost() finds gone, then each that a GONE line of the scan names (its reason), then, after a
-# history scan of every file (no --area, no --diff) of both sources (source both) whose text the fence reader read, each whose writtenAt is 14 days or
+# history scan of every file (no --area, no --diff) of the whole history (since all) and both sources (source both) whose text the fence reader read, each whose writtenAt is 14 days or
 # more before (reason "not found again by the scan of <date>"), then, after a history scan of every file of any
 # source that read the whole history (since all), each of the known list its prompt got (<id>.known, psfacts(); reason "the newest scan did not find it
 # again"), each not one the scan gives
@@ -627,11 +637,13 @@ psstore() { # <the record> <its proposals>
       seen=$(jq -c --argjson s "$seen" --arg t "$now" '.patterns |= map(if .status == "proposed"
         and ((.writtenAt | strings | fromdateiso8601?) // null) == null then .writtenAt = ($s[.id] // $t) else . end)' <<<"$cur") && cur=$seen
     fi
-    # Then, after a history scan of every file (no --area, no --diff) of both sources (source both, not commits, selfheals
-    # or none: a scan of one source cannot give again a pattern the other one shows), whose text the fence reader read
-    # (a text it refuses keeps no card, so gives no pattern again): each proposed pattern that the scan does not give again
-    # and that no check above closed, whose writtenAt is 14 days or more before this scan.
-    if [ "$scope" = all ] && jq -e '.fenceRefused == null' <<<"$2" > /dev/null 2>&1; then
+    # Then, after a history scan of every file (no --area, no --diff) of the whole history (since "all": an incremental
+    # or windowed scan cannot keep an older commit-backed pattern without new proof in its range) and both sources
+    # (source both, not commits, selfheals or none: a scan of one source cannot give again a pattern the other one
+    # shows), whose text the fence reader read (a text it refuses keeps no card, so gives no pattern again): each
+    # proposed pattern that the scan does not give again and that no check above closed, whose writtenAt is 14 days or
+    # more before this scan.
+    if [ "$scope" = all ] && [ "$(jq -r '.since' <<<"$1" 2>/dev/null)" = all ] && jq -e '.fenceRefused == null' <<<"$2" > /dev/null 2>&1; then
       stale=$(jq -c --argjson p "$2" --argjson l "$lost" --arg t "$now" '($t | fromdateiso8601) as $n | [$p.patterns[]?.id] as $own
         | $l + [.patterns[] | select(.status == "proposed" and (.id | IN($own[]) | not) and (.id | IN($l[].id) | not))
           | select(((.writtenAt | strings | fromdateiso8601?) // null) as $w | $w != null and $n - $w >= 14 * 86400)

@@ -1,0 +1,515 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The Board's Belt 3D stage, base responsive rules and Self-heals tab styles (loaded after ct-views.css). */
+/* Belt 3D (belt3d.js, belt3d-scene.js): the factory floor on a dark stage in the Board's dark colours, whatever the
+   theme. The labels on the floor are the panel's HTML, placed by three.js's CSS2DRenderer and sized by the floor
+   (--u: one of its lengths in pixels at the lanes, --ub at the bays; the scene sets them): the floor's own type scale,
+   --fs-b3*. Each label has a fixed size, so new text moves nothing. The stage is as tall as the floor is deep
+   (--b3-depth, from the number of lanes) at the panel's width, and the bands above and below it (--b3-top: the header
+   strip and the deck's top readouts; --b3-bottom: its bottom ones; belt3d-scene.js fits the floor between them), and
+   never shorter than the window's room below its top (--b3-room, panels/belt3d.js; issue 449: on an iPad, with few
+   lanes, the floor's height alone left the page empty below it). Its motion is below, in the floor's motion. */
+.b3 { container-type: inline-size; position: relative; overflow: hidden; }
+.b3-stage { --u: 20px; --ub: 21px; --b3-aside: 328px; --b3-top: 110px; --b3-bottom: 40px; position: relative; isolation: isolate;
+  height: max(var(--b3-room, 0px), calc(var(--b3-top) + var(--b3-bottom) + 6px + (100cqw - 40px) * var(--b3-depth, 12.4) * 0.0132)); overflow: hidden; border-radius: var(--radius-sm);
+  --fs-b3hd: calc(var(--u) * .54); --fs-b3nm: calc(var(--u) * .7); --fs-b3st: calc(var(--u) * .68); --fs-b3why: calc(var(--u) * .5); --fs-b3rd: calc(var(--u) * .5); --fs-b3mk: calc(var(--u) * .82);
+  --fs-b3bh: calc(var(--ub) * .52); --fs-b3bhn: calc(var(--ub) * .546); --fs-b3t: calc(var(--ub) * .64); --fs-b3s: calc(var(--ub) * .54);
+  background: radial-gradient(ellipse 80% 70% at 50% 45%, var(--b3-deck-in) 0%, var(--b3-deck-mid) 60%, var(--b3-deck-out) 100%); color: var(--b3-text); font-size: var(--fs-sm); line-height: 1.45;
+  font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+.b3-stage::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(120% 95% at 50% 46%, transparent 55%, rgba(6, 8, 12, .6) 100%); }
+.b3-canvas { display: block; }
+.b3-glass { background: var(--b3-glass); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); border: 1px solid var(--b3-hair);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .04); }
+.b3-note { position: absolute; left: 18px; right: 18px; top: 60px; z-index: 4; }
+
+/* The deck behind the floor (panels/belt3d.js; the owner's mockup "Holo control deck", issue 393), in its own dark
+   colours whatever the theme: a glowing indigo grid in perspective, a core glow and three dashed rings centred on the
+   floor, all under the canvas (z-index -1 in the stage's own stacking context, which
+   isolation makes), so none of it covers or dims the floor or a word on it. The HUD: cyan corner brackets and the
+   readouts in the bands above and below the floor (--b3-top, --b3-bottom), over the stage's edge shade. Neither
+   takes a click. Their motion is below, in the deck's motion. */
+.b3-deck, .b3-hud { position: absolute; inset: 0; pointer-events: none; }
+.b3-deck { z-index: -1; overflow: hidden; }
+.b3-hud { z-index: 1; }
+.b3-grid { position: absolute; left: -60%; right: -60%; bottom: -10%; height: 70%; overflow: hidden; transform: perspective(500px) rotateX(64deg); transform-origin: 50% 100%;
+  -webkit-mask-image: linear-gradient(to top, black 10%, transparent 85%); mask-image: linear-gradient(to top, black 10%, transparent 85%); filter: drop-shadow(0 0 6px var(--b3-grid-glow)); }
+/* One square taller than the grid: it rolls by one square and starts over. */
+.b3-grid i { position: absolute; left: 0; right: 0; top: -70px; bottom: 0;
+  background-image: linear-gradient(var(--b3-grid) 1.5px, transparent 1.5px), linear-gradient(90deg, var(--b3-grid) 1.5px, transparent 1.5px); background-size: 70px 70px; }
+.b3-rings { position: absolute; left: 0; top: var(--b3-top); width: 100%; height: calc(100% - var(--b3-top) - var(--b3-bottom)); }
+.b3-rings stop { stop-color: var(--b3-holo); }
+.b3-rings g { fill: none; stroke: var(--b3-holo); }
+.b3-ring { transform-box: fill-box; transform-origin: center; }
+.b3-cn { position: absolute; width: 28px; height: 28px; box-sizing: border-box; border: 0 solid var(--b3-cyan-line); }
+.b3-cn.tl { left: 14px; top: 56px; border-width: 2px 0 0 2px; } .b3-cn.tr { right: 14px; top: 56px; border-width: 2px 2px 0 0; }
+.b3-cn.bl { left: 14px; bottom: 10px; border-width: 0 0 2px 2px; } .b3-cn.br { right: 14px; bottom: 10px; border-width: 0 2px 2px 0; }
+.b3-ro { position: absolute; max-width: calc(50% - 40px); font-family: var(--mono); font-size: var(--fs-xs); line-height: 16px; letter-spacing: .04em; white-space: nowrap;
+  color: var(--b3-ro); opacity: .85; }
+.b3-ro div { overflow: hidden; text-overflow: ellipsis; }
+.b3-ro.tl { left: 30px; top: 62px; } .b3-ro.tr { right: 30px; top: 62px; text-align: right; }
+.b3-ro.bl { left: 30px; bottom: 14px; } .b3-ro.br { right: 30px; bottom: 14px; text-align: right; }
+.b3-ro .free, .b3-ro .on { color: var(--b3-ro-free); } .b3-ro .off { color: var(--b3-warn); }
+/* The slots figure is never cut short: on a phone's narrow corner it wraps ("SLOTS 13 OF 13" over "IN USE"). */
+.b3-ro .free { white-space: normal; }
+.b3-ro .bar { width: 140px; max-width: 100%; height: 4px; margin-top: 4px; background: var(--b3-ro-track); opacity: .7; }
+.b3-ro .bar i { display: block; height: 100%; background: var(--b3-holo); transform-origin: left; transform: scaleX(.7); }
+
+.b3-sum { position: absolute; inset: 0 0 auto 0; z-index: 4; height: 48px; box-sizing: border-box; padding: 0 18px; display: flex; align-items: center; gap: 16px; overflow: hidden; white-space: nowrap;
+  color: var(--b3-muted); border-width: 0 0 1px; box-shadow: 0 8px 30px rgba(0, 0, 0, .35); }
+/* The counts give way, cut at their right, before the full-screen button that joins them full screen (issue 421),
+   so the two never overlap or wrap under each other. */
+.b3-ks { display: flex; align-items: center; gap: 16px; min-width: 0; overflow: hidden; }
+.b3-sum .tool.full { flex: none; margin-left: auto; color: var(--b3-muted); }
+.b3-sum .tool.full:hover { color: var(--b3-text); }
+.b3-k { display: inline-flex; align-items: center; gap: 7px; }
+.b3-k i { width: 8px; height: 8px; border-radius: 50%; }
+.b3-k-run i, .b3-dot-run { background: var(--b3-accent); } .b3-k-blocked i, .b3-dot-blocked { background: var(--b3-bad); } .b3-k-waiting i, .b3-dot-waiting { background: var(--b3-warn); }
+.b3-k-held i, .b3-dot-held { background: var(--b3-muted); } .b3-k-queued i, .b3-dot-queued { background: var(--b3-queued); } .b3-k-landed i, .b3-dot-landed { background: var(--b3-ok); }
+.b3-sum b { display: inline-block; min-width: 1.3em; color: var(--b3-text); font-weight: 650; }
+.b3-steps { display: inline-flex; gap: 2px; margin-left: -6px; padding: 3px 4px; border-radius: 8px; background: rgba(30, 36, 48, .6); border: 1px solid var(--b3-hair); font-size: var(--fs-xs); }
+.b3-step { display: inline-flex; gap: 5px; padding: 1px 4px 1px 7px; }
+.b3-step.z { opacity: .42; }
+
+.b3-labels { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+/* Every word starts at the stage's top left: the floor places it by its transform alone (CSS2DRenderer), so a word
+   left in the flow would start below every word before it and be placed off the stage (issue 405). */
+.b3-lb { position: absolute; top: 0; left: 0; white-space: nowrap; color: var(--b3-text); box-sizing: border-box; }
+.b3-hd, .b3-bh { font-weight: 650; letter-spacing: .13em; text-transform: uppercase; color: var(--b3-muted); }
+.b3-hd { font-size: var(--fs-b3hd); }
+.b3-hd i { font-style: normal; color: var(--b3-accent); opacity: .75; margin-right: .5em; }
+.b3-nm { width: calc(var(--u) * 15.3); height: calc(var(--u) * 1.72); padding: 0 calc(var(--u) * .6); display: flex; align-items: center; gap: calc(var(--u) * .45); border-radius: calc(var(--u) * .44);
+  font-size: var(--fs-b3nm); font-weight: 550; background: rgba(30, 36, 48, .78); border: 1px solid var(--b3-hair); }
+/* A long name (a follow-up card's) gives way and ends in "…" inside the box, clear of the Build step (issue 2639). */
+.b3-nm b, .b3-nm span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-nm b { color: var(--b3-accent); font-weight: 700; }
+.b3-nm span { flex: 1; }
+.b3-nm.bad { background: rgba(255, 157, 149, .09); border-color: rgba(255, 157, 149, .3); }
+.b3-nm.bad b { color: var(--b3-bad); }
+.b3-nm.hot, .b3-bc.hot { border-color: var(--b3-accent); box-shadow: 0 0 0 1px rgba(147, 171, 255, .3), 0 0 22px rgba(147, 171, 255, .28); }
+.b3-st { width: calc(var(--u) * 14.2); height: calc(var(--u) * 2.3); display: flex; flex-direction: column; justify-content: center; font-size: var(--fs-b3st); line-height: 1.18; font-weight: 600; }
+.b3-l1 { display: flex; align-items: center; gap: calc(var(--u) * .4); min-width: 0; }
+.b3-l1 span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-dot { flex: none; width: calc(var(--u) * .34); height: calc(var(--u) * .34); border-radius: 50%; background: var(--b3-accent); box-shadow: 0 0 10px var(--b3-accent); }
+.b3-st.bad .b3-dot { background: var(--b3-bad); box-shadow: 0 0 10px var(--b3-bad); }
+.b3-st.bad .b3-l1 { color: var(--b3-bad); }
+/* The bar is a line of its own under the status text, and takes no height until a test run shows it. */
+.b3-pbar { flex: none; height: 0; border-radius: 99px; background: rgba(170, 178, 194, .16);
+  overflow: hidden; opacity: 0; }
+.b3-st.tests .b3-pbar { opacity: 1; height: calc(var(--u) * .3); margin-top: calc(var(--u) * .12); }
+.b3-pbar i, .b3-pb i { display: block; width: 100%; height: 100%; transform: scaleX(0); transform-origin: left; background: var(--b3-accent); }
+.b3-st.fail .b3-pbar i { background: var(--b3-bad); }
+.b3-why { margin-top: calc(var(--u) * .08); font-size: var(--fs-b3why); font-weight: 450; line-height: 1.25; color: var(--b3-why); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.b3-why:empty { display: none; }
+/* A card that went back (issue 423), amber: its status's second line, "← back to <step>" over the belt, and its
+   crate's round badge. Each sized by the floor, so it keeps clear of the lane's words at any width. */
+.b3-ret { margin-top: calc(var(--u) * .08); font-size: var(--fs-b3why); font-weight: 550; line-height: 1.25; color: var(--b3-warn); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-ret:empty { display: none; }
+.b3-bk { font-size: var(--fs-b3why); font-weight: 650; line-height: 1.2; color: var(--b3-warn); text-shadow: 0 1px 6px rgba(0, 0, 0, .7); }
+.b3-rd { width: calc(var(--u) * .78); height: calc(var(--u) * .78); display: flex; align-items: center; justify-content: center; border-radius: 50%;
+  font-size: var(--fs-b3rd); font-weight: 800; line-height: 1; color: var(--b3-bg); background: var(--b3-warn); box-shadow: 0 0 8px rgba(243, 196, 108, .55); }
+.b3-bk.off, .b3-rd.off { display: none; }
+.b3-mk { font-size: var(--fs-b3mk); font-weight: 800; line-height: 1; opacity: 0; text-shadow: 0 1px 6px rgba(0, 0, 0, .55); }
+.b3-mk.done { opacity: 1; color: var(--b3-mk-done); } .b3-mk.skipped { opacity: 1; color: var(--b3-mk-skipped); } .b3-mk.failed { opacity: 1; color: var(--b3-white); }
+.b3-bh { font-size: var(--fs-b3bh); display: flex; align-items: center; gap: .8em; }
+.b3-bh-waiting { color: var(--b3-warn); } .b3-bh-landed { color: var(--b3-ok); }
+.b3-bh b { letter-spacing: 0; font-size: var(--fs-b3bhn); min-width: 1.7em; padding: .12em 0; text-align: center; border-radius: 99px; color: var(--b3-text); background: rgba(170, 178, 194, .14); }
+.b3-bh em { font-style: normal; letter-spacing: .04em; text-transform: none; font-weight: 500; opacity: .7; }
+.b3-bc { width: calc(var(--ub) * 12.6); height: calc(var(--ub) * 1.95); padding: 0 calc(var(--ub) * .55); display: flex; flex-direction: column; justify-content: center; border-radius: calc(var(--ub) * .42);
+  border: 1px solid transparent; }
+.b3-bc.hot { background: rgba(30, 36, 48, .8); }
+/* A card not in a bay's first three has a tag but no place on the floor: it takes no room. */
+.b3-bc.off { display: none; }
+.b3-t { display: flex; gap: calc(var(--ub) * .4); font-size: var(--fs-b3t); font-weight: 600; }
+.b3-t b { color: var(--b3-muted); font-weight: 700; }
+.b3-t span, .b3-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-s { font-size: var(--fs-b3s); color: var(--b3-muted); }
+
+.b3-tip { position: absolute; left: 0; top: 0; z-index: 5; max-width: 300px; padding: 9px 12px; border-radius: 10px; pointer-events: none; font-size: var(--fs-sm); }
+.b3-tip b { color: var(--b3-accent); margin-right: 4px; }
+.b3-tip small { display: flex; align-items: center; gap: 7px; margin-top: 4px; color: var(--b3-muted); font-size: var(--fs-xs); }
+.b3-tip small i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+
+/* A card's details: a full-height side panel over the stage's right; the floor eases over as it opens, out of the
+   width the stage's --b3-aside gives it (belt3d-scene.js), so it never covers the card. */
+.b3-detail { position: absolute; top: 60px; right: 12px; bottom: 12px; z-index: 3; width: 320px; box-sizing: border-box; padding: 18px 20px; overflow: auto; border-radius: 14px;
+  color: var(--b3-text); font-size: var(--fs-sm); line-height: 1.45; font-variant-numeric: tabular-nums; transform: translateX(calc(100% + 16px)); opacity: 0; }
+.b3-detail.open { transform: none; opacity: 1; }
+/* A panel too narrow for the floor and the details side by side, as on a phone: they open below the floor, at the
+   panel's width, and the floor keeps the whole stage. */
+@container (max-width: 719px) {
+  .b3-stage { --b3-aside: 0px; }
+  .b3-detail { position: relative; top: auto; right: auto; bottom: auto; width: auto; margin-top: 12px; background: var(--b3-bg); transform: none; display: none; }
+  .b3-detail.open { display: block; }
+}
+/* On a phone, in the floor's place (the @media rule for phones): one line a lane, the card, the step it is in and its
+   minutes there; a stuck card's in red. */
+.b3-phone { display: none; }
+.b3-list-note { margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+.b3-list { display: grid; gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
+.b3-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); padding: var(--sp-2) 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.b3-row-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b3-row-step { font-weight: 650; }
+.b3-row-min { color: var(--muted); font-variant-numeric: tabular-nums; }
+.b3-row.bad b, .b3-row.bad .b3-row-step { color: var(--bad); }
+.b3-row-none { color: var(--muted); font-size: var(--fs-sm); }
+/* Full screen (panels/belt3d.js): the panel fills the screen and the floor all of it, the length it was given set
+   aside; the details open beside the floor, or below it on a narrow screen, the floor giving them room. Moving,
+   sizing, folding or hiding a panel that fills the screen means nothing, so only the full-screen button stays, and a
+   collapsed panel's body is shown all the same: full screen is the floor, never an empty panel. While the floor's
+   header strip is shown, the button is at its right end and the header is set aside (issue 421, .b3-headless): the
+   strip is the top row. A panel showing its error or "empty" has no strip: its header, the button in it, stays. */
+.panel:fullscreen { border-radius: 0; border: 0; }
+.panel:fullscreen > .panel-body[hidden] { display: block !important; }
+.panel:fullscreen .panel-body { flex: 1 1 auto; min-height: 0; max-height: none !important; }
+.panel:fullscreen .panel-tools .tool:not(.full), .panel:fullscreen .panel-foot { display: none; }
+.panel.b3-headless > .panel-head { display: none; }
+/* No entry rise either, of the panel (on a page just opened, .grid.fresh) or its body: the strip is at the very top
+   from the moment the header is set aside, not up to 6 px down and sliding up. */
+.panel.b3-headless > .panel-body { padding-top: 0; }
+.grid .panel.b3-headless, .panel.b3-headless > .panel-body { animation: none; }
+.panel:fullscreen .b3 { height: 100%; display: flex; flex-direction: column; }
+.panel:fullscreen .b3-stage { flex: 1 1 auto; height: auto; min-height: 0; }
+@container (max-width: 719px) {
+  .panel:fullscreen .b3-detail.open { flex: none; max-height: 50%; overflow: auto; }
+}
+/* Where the browser has no full screen (Safari on iPhone) or refuses it, the same button makes the panel fill the
+   browser window instead (panels/belt3d.js .b3-fill): over every other panel and the page's header, the page behind
+   it held still. Its own rules, not a selector list with :fullscreen, which a browser without it drops whole. It is
+   the window's height, no more and no less (issue 449): a panel's align-self: start applies to a fixed box too
+   (Safari, current Chromium), where inset alone left it as tall as the floor it had in the page, so as its lanes; and
+   the min-height app.js gives a panel, rounded up to whole rows, ran it past the window's bottom (the browser's own
+   full-screen style sets both aside). */
+html.b3-filling, html.b3-filling body { overflow: hidden; }
+.panel.b3-fill { position: fixed; inset: 0; z-index: 40; margin: 0; border-radius: 0; border: 0; animation: none; align-self: stretch; min-height: 0 !important; }
+.panel.b3-fill > .panel-body[hidden] { display: block !important; }
+.panel.b3-fill .panel-body { flex: 1 1 auto; min-height: 0; max-height: none !important; }
+.panel.b3-fill .panel-tools .tool:not(.full), .panel.b3-fill .panel-foot { display: none; }
+.panel.b3-fill .b3 { height: 100%; display: flex; flex-direction: column; }
+.panel.b3-fill .b3-stage { flex: 1 1 auto; height: auto; min-height: 0; }
+@container (max-width: 719px) {
+  .panel.b3-fill .b3-detail.open { flex: none; max-height: 50%; overflow: auto; }
+}
+.b3-eyebrow, .b3-detail h3 { margin: 0; font-size: var(--fs-xs); font-weight: 650; text-transform: uppercase; letter-spacing: .11em; color: var(--b3-muted); }
+.b3-detail h2 { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 0; font-size: var(--fs-xl); font-weight: 700; letter-spacing: -.02em; }
+.b3-detail h2 a { color: inherit; }
+.b3-repo { font-size: var(--fs-sm); font-weight: 500; letter-spacing: 0; color: var(--b3-muted); }
+.b3-detail h3 { margin: 18px 0 7px; padding-top: 14px; border-top: 1px solid var(--b3-hair); }
+.b3-detail p { margin: 3px 0; }
+/* A card a card waits on: its link, its title and its state chip together (belt3d.js dep). */
+.b3-dep { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.b3-ttl { font-size: var(--fs-md); }
+.b3-chip { display: inline-flex; align-items: center; gap: 7px; margin-top: 10px; padding: 3px 11px 3px 9px; border-radius: 99px; font-size: var(--fs-xs); font-weight: 600; color: var(--c);
+  background: color-mix(in srgb, var(--c) 13%, transparent); border: 1px solid color-mix(in srgb, var(--c) 38%, transparent); }
+.b3-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.b3-c-run { --c: var(--b3-accent); } .b3-c-blocked { --c: var(--b3-bad); } .b3-c-waiting { --c: var(--b3-warn); } .b3-c-held { --c: var(--b3-muted); } .b3-c-queued { --c: var(--b3-queued); } .b3-c-landed { --c: var(--b3-ok); }
+.b3-six { list-style: none; margin: 16px 0 0; padding: 0; }
+.b3-six li { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid transparent; }
+.b3-six li span { width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 50%; font-size: var(--fs-xs); font-weight: 700; background: rgba(170, 178, 194, .1); }
+.b3-six em { margin-left: auto; font-style: normal; font-size: var(--fs-xs); color: var(--b3-muted); }
+.b3-six .s-now { background: rgba(147, 171, 255, .12); border-color: rgba(147, 171, 255, .35); font-weight: 600; }
+.b3-six .s-now span { background: var(--b3-accent); color: var(--b3-bg); }
+.b3-six .s-done span { background: rgba(116, 223, 163, .16); color: var(--b3-ok); }
+.b3-six .s-failed { color: var(--b3-bad); } .b3-six .s-failed span { background: rgba(255, 157, 149, .18); }
+.b3-six .s-todo, .b3-six .s-skipped { color: var(--b3-dim); }
+/* The Board's facts as parts in the details (count tiles, measures, review rows, .fact-*, .chip-*, .declined-level)
+   take the stage's dark colours. Each tone's fill is a faint tint of that tone, so no theme's pale fill holds the stage's
+   light text. */
+.b3-detail .fact-row { --text: var(--b3-text); --muted: var(--b3-muted); --border: var(--b3-hair); --surface-2: rgba(170, 178, 194, .1);
+  --ok: var(--b3-ok); --warn: var(--b3-warn); --bad: var(--b3-bad); --info: var(--b3-accent); --accent: var(--b3-accent); --quiet: var(--b3-muted);
+  --ok-bg: color-mix(in srgb, var(--ok) 16%, transparent); --warn-bg: color-mix(in srgb, var(--warn) 16%, transparent);
+  --bad-bg: color-mix(in srgb, var(--bad) 18%, transparent); --info-bg: color-mix(in srgb, var(--info) 16%, transparent);
+  --quiet-bg: color-mix(in srgb, var(--quiet) 10%, transparent); }
+.b3-pb { height: 6px; margin-bottom: 7px; background: rgba(170, 178, 194, .16); border-radius: 99px; overflow: hidden; }
+.b3-detail .why { color: var(--b3-bad); }
+.b3-detail .b3-meta { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--b3-hair); color: var(--b3-muted); font-size: var(--fs-xs); }
+.b3-close { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: 8px; background: rgba(30, 36, 48, .6); border: 1px solid var(--b3-hair); color: var(--b3-muted);
+  font-size: var(--fs-lg); line-height: 1; cursor: pointer; }
+.b3-close:hover { color: var(--b3-text); border-color: var(--b3-border); }
+
+/* ---- the floor's motion ---- */
+/* The owner approved the mockup's motion for Belt 3D (issue 345): fades longer than the page's, the test bar gliding to
+   its share, the details sliding in, and the live status dot's slow pulse, the floor's one loop. Reduced motion stops all
+   of it, as everywhere. */
+.b3-step, .b3-pbar { transition: opacity .4s; }
+.b3-mk { transition: opacity .5s; }
+.b3-pbar i { transition: transform 1.6s var(--b3-glide); }
+.b3-detail { transition: transform .5s var(--b3-slide), opacity .35s; }
+.b3-dot { animation: b3-live 1.8s ease-in-out infinite; }
+.b3-st.bad .b3-dot { animation: none; }
+@keyframes b3-live { 50% { opacity: .35; } }
+/* ---- end of the floor's motion ---- */
+
+/* ---- the deck's motion ---- */
+/* The deck's loops behind the floor, as the owner approved them (issue 393): the grid rolls one square toward the
+   viewer every 3 s, the rings turn opposite ways (40 s and 26 s a turn) and the
+   readout's bar ticks. Each moves a transform only, so the compositor draws it and the floor's frames do
+   no more work. Reduced motion stops all of it, as everywhere. */
+.b3-grid i { animation: b3-roll 3s linear infinite; }
+@keyframes b3-roll { to { transform: translateY(70px); } }
+.b3-ring.r1 { animation: b3-spin 40s linear infinite; }
+.b3-ring.r2 { animation: b3-spin 26s linear infinite reverse; }
+@keyframes b3-spin { to { transform: rotate(360deg); } }
+.b3-ro .bar i { animation: b3-bar 8s linear infinite; }
+@keyframes b3-bar { 0%, 100% { transform: scaleX(.286); } 25% { transform: scaleX(.857); } 50% { transform: scaleX(.7); } 75% { transform: scaleX(1); } }
+/* ---- end of the deck's motion ---- */
+
+/* Reduced motion: nothing moves. The page sets data-motion from the same setting, for the motion it drives itself. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+:root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after { animation: none !important; transition: none !important; }
+
+/* Phone. */
+@media (max-width: 700px) {
+  .step-time { display: none; }
+  .help-line { max-width: none; }
+  /* The setup (onboard): each row stacked, the steps wrap, each control 44px or more, and nothing wider than the screen. */
+  .onboard { margin: var(--sp-3) var(--sp-3) 0; padding: var(--sp-4); overflow-x: hidden; }
+  .onboard .rules-row { grid-template-columns: minmax(0, 1fr); }
+  .onboard button, .onboard select, .onboard input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
+  .onboard label:has(input[type="checkbox"], input[type="radio"]) { min-height: 44px; }  /* a checkbox's or a radio's target is its label (Serena's roles, Release suite runs on) */
+  .onboard-line { margin: var(--sp-3) var(--sp-3) 0; }
+  .onboard-line button { min-height: 44px; }
+  .panel-acts { order: 1; flex-basis: 100%; }
+  /* Needs you's count by project made its tile wider than a phone, and the page with it; its panel names each card's project. */
+  .stat[data-stat="needs"] .stat-sub { display: none; }
+  .stat { padding: 2px var(--sp-2); }
+  /* The Board is one list: the columns one under another, and buttons on each card in place of dragging. */
+  .board { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
+  .board-col { min-height: 0; }
+  /* The Queue first; the backlog last, closed to its heading and count. */
+  .board-col[data-col="queue"] { order: 1; }
+  .board-col[data-col="held"] { order: 2; }
+  .board-head { justify-content: flex-start; gap: var(--sp-2); }
+  .board-fold { display: inline-flex; align-items: center; }
+  .board-col[data-col="held"]:not(.open) > :not(.board-head) { display: none; }
+  .board-col[data-col="held"]:not(.open) > .board-head { margin-bottom: 0; }
+  .board-moves { display: flex; }
+  /* Belt 3D: the lanes' list in place of the floor, and no full-screen button (panels/belt3d.js draws no floor here).
+     Filling the window, as it was when the window narrowed, the floor stays, with its button to leave. */
+  .panel[data-panel="belt3d"]:not(.b3-fill) .b3-stage, .panel[data-panel="belt3d"]:not(.b3-fill) .b3-detail,
+  .panel[data-panel="belt3d"]:not(.b3-fill) .tool.full { display: none; }
+  .panel[data-panel="belt3d"]:not(.b3-fill) .b3-phone { display: block; }
+  /* Full screen by the browser (a phone turned upright while full screen) is not .b3-fill, and keeps the floor and its
+     button to leave too. Rules of their own: a browser without :fullscreen drops them alone, and has no full screen. */
+  .panel[data-panel="belt3d"]:fullscreen .b3-stage, .panel[data-panel="belt3d"]:fullscreen .b3-detail.open { display: block; }
+  .panel[data-panel="belt3d"]:fullscreen .tool.full { display: inline-flex; }
+  .panel[data-panel="belt3d"]:fullscreen .b3-phone { display: none; }
+  .rules-produce { max-height: none; overflow-y: visible; }
+  /* Builder, Reviewer and Judge lay out alike: CLI, model and effort each a full-width line, so no model is cut. */
+  .rules-model { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 100%; }
+  .rules-model > .field { width: 100%; }
+  /* An issue's row on the Rules tab wraps: its chips, age and buttons go under its title, not past the panel. */
+  .rules-next, .rules-issue { flex-wrap: wrap; }
+  .rules-next .board-title, .rules-issue .board-title { flex-basis: 100%; }
+  .rules-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rules-held-list, .rules-group .show-more { margin-left: var(--sp-2); }
+  /* An issue's row wraps its chips and labels under its title rather than run past the panel. */
+  .rules-next, .rules-issue { flex-wrap: wrap; }
+  /* Each control is 44px high or more, for a finger. :root puts the rule over a part's own smaller height
+     (.machine .btn, .panel-foot .btn and the like). A fold's mark stays: a summary keeps its display. */
+  :root :is(.btn, .tool, .field, .rules-tog, .metrics-tab, .board-fold, .rules-index-item, .rules-group-toggle, .stat,
+    .panel button) { min-height: 44px; }
+  :root :is(.tool, .board-fold) { min-width: 44px; }
+  :root .panel summary { min-height: 44px; align-content: center; }
+}
+/* A wide table scrolls in its panel, not the page. On a wide screen the Presets panel body does not scroll: overflow-x
+   auto would make its overflow-y auto too, and the sticky preset side (.pre-detail) would stick to the panel body, not
+   the window. Its tables scroll in their own boxes (.pre-tscroll, .pre-scroll). */
+:is(#panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
+@media (max-width: 1100px) { #panel-rules-presets .panel-body { overflow-x: auto; } }
+/* A small phone: the mark beside the name gives its room to the tiles, the bar's padding, gaps and the tiles' padding
+   are tighter, and the name is smaller. Today and Needs you always show: at 320px with Today at $1,234.50
+   the two fit beside the name and the Live mark; should they still not, the name's column gives way (it may shorten
+   with an ellipsis), never the tiles' minimum, so Needs you is never pushed off the screen. */
+@media (max-width: 420px) {
+  .brand-mark { display: none; }
+  .brand { min-width: 0; }
+  /* The name's belt and rollers stay inside the name's own box: the box holds them in its padding and the name
+     shortens inside it, so they are neither cut off by the head nor push the tiles. */
+  .brand .word { display: block; min-width: 0; padding: 0 6px 10px; overflow: hidden; text-overflow: ellipsis; }
+  .brand .belt, .brand .lane { left: 6px; right: 6px; }
+  .brand .roller.l { left: 0; }
+  .brand .roller.r { right: 0; }
+  .stat { padding: 2px var(--sp-1); }
+  .stat-label { letter-spacing: 0; }
+}
+
+/* ---- the Self-heals tab (parts/heals-page.js) ---- */
+.sh-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-4); }
+.sh-head-main { flex: 1 1 420px; min-width: 0; }
+.sh-title { font-size: var(--fs-xl); }
+.sh-lede { color: var(--muted); font-size: var(--fs-sm); max-width: 70ch; margin-top: var(--sp-1); }
+.sh-about { margin-top: var(--sp-2); max-width: 70ch; font-size: var(--fs-sm); }
+.sh-about > summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.sh-about-list { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); }
+.sh-about-more { margin-top: var(--sp-2); }
+.sh-head-side { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: var(--sp-2); }
+.sh-pill { display: inline-flex; padding: 2px var(--sp-3); border-radius: 999px; background: var(--quiet-bg); color: var(--quiet); font-size: var(--fs-xs); font-weight: 650; }
+.sh-read, .sh-sorted { flex-basis: 100%; color: var(--muted); font-size: var(--fs-xs); }
+.sh-sub { font-size: var(--fs-lg); margin: var(--sp-5) 0 var(--sp-3); }
+.sh-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--sp-3); }
+.sh-tile { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.sh-tile-label, .sh-tile-sub { font-size: var(--fs-xs); color: var(--muted); }
+.sh-tile-label { font-weight: 650; }
+.sh-tile-n { font-size: var(--fs-2xl); font-weight: 700; font-variant-numeric: tabular-nums; }
+.sh-tile.is-ok .sh-tile-n { color: var(--ok); }
+.sh-tile.is-warn .sh-tile-n { color: var(--warn); }
+.sh-tile.is-bad .sh-tile-n { color: var(--bad); }
+button.sh-tile { font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+button.sh-tile[aria-pressed="true"], button.fact-count[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); }
+/* Check which are fixed (parts/heals-check.js): its box under the tiles, three step cards side by side (stacked at phone
+   and tablet width, below), its result tiles (they wrap as .sh-tiles do) and the detail panel's Last check. */
+.sh-chk { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); }
+.sh-chk-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sh-chk-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
+.sh-chk-step { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.sh-chk-step-name { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); }
+.sh-chk-step-what { font-size: var(--fs-xs); color: var(--muted); }
+.sh-last-check { display: flex; flex-direction: column; gap: var(--sp-2); }
+/* Fix comments with Haiku (parts/heals-fix.js): its box is the check's, with four step cards; an entry's comment before
+   (struck through) and after, a code line a line. */
+.sh-fixrun { margin-top: var(--sp-3); }
+.sh-chk-steps.sh-fixrun-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sh-fixrun-steps .meter { flex: none; }  /* a card whose text fills its stretched height kept no room for its bar */
+.sh-fixrun-cmp .finding-code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sh-fixrun-was .finding-code { text-decoration: line-through; opacity: .7; }
+.sh-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+.sh-area-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-3); }
+.sh-area { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.sh-area-top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); }
+.sh-area-name { display: flex; flex-direction: column; min-width: 0; }
+.sh-group { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.sh-area-n { font-size: var(--fs-xl); font-weight: 700; font-variant-numeric: tabular-nums; }
+.sh-age { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--surface-2); }
+.sh-age-0 { background: var(--k-again); }
+.sh-age-1 { background: var(--k-wait); }
+.sh-age-2 { background: var(--warn); }
+.sh-legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
+.sh-legend li { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.sh-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.sh-pills { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.sh-area-foot { margin-top: auto; font-size: var(--fs-sm); color: var(--muted); }
+.sh-area-foot.is-ready { color: var(--ok); font-weight: 650; }
+.sh-kind { display: inline-flex; align-items: center; padding: 1px var(--sp-2); border-radius: 999px; font-size: var(--fs-xs); font-weight: 650; white-space: nowrap;
+  color: var(--quiet); background: var(--quiet-bg); }
+button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
+.sh-kind[aria-pressed="true"] { box-shadow: inset 0 0 0 2px currentColor; }
+.sh-kind-n { margin-left: var(--sp-1); font-weight: 500; font-variant-numeric: tabular-nums; }
+.sh-kind.sh-k-wait { color: var(--k-wait); background: var(--k-wait-bg); }
+.sh-kind.sh-k-again { color: var(--k-again); background: var(--k-again-bg); }
+.sh-kind.sh-k-text { color: var(--k-text); background: var(--k-text-bg); }
+.sh-kind.sh-k-extra { color: var(--k-extra); background: var(--k-extra-bg); }
+.sh-kind.sh-k-docs { color: var(--k-docs); background: var(--k-docs-bg); }
+.sh-kind.sh-k-cleanup { color: var(--k-cleanup); background: var(--k-cleanup-bg); }
+.sh-kind.sh-k-guarded { color: var(--k-guarded); background: var(--k-guarded-bg); }
+.sh-kind.sh-k-harm { color: var(--bad); background: var(--bad-bg); }
+.sh-p { display: inline-flex; padding: 0 var(--sp-1); border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: 700; color: var(--quiet); background: var(--quiet-bg); }
+.sh-p.is-high { color: var(--p1-tag); background: var(--p1-tag-bg); }
+.sh-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); }
+.sh-search, .sh-sort { min-height: 36px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; }
+.sh-search { flex: 1 1 220px; padding: var(--sp-1) var(--sp-3); }
+.sh-sort-label { font-size: var(--fs-sm); color: var(--muted); }
+.sh-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); flex-basis: 100%; }
+.sh-chip { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 32px; padding: 2px var(--sp-3); border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--text); font-size: var(--fs-xs); font-weight: 650; cursor: pointer; }
+.sh-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); color: var(--info); }
+.sh-chip-n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.sh-k-all .sh-dot { background: var(--muted); }
+.sh-k-harm .sh-dot { background: var(--bad); }
+.sh-k-wait .sh-dot { background: var(--k-wait); }
+.sh-k-again .sh-dot { background: var(--k-again); }
+.sh-k-text .sh-dot { background: var(--k-text); }
+.sh-k-extra .sh-dot { background: var(--k-extra); }
+.sh-k-docs .sh-dot { background: var(--k-docs); }
+.sh-k-cleanup .sh-dot { background: var(--k-cleanup); }
+.sh-k-guarded .sh-dot { background: var(--k-guarded); }
+.sh-note { margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+.sh-note:empty { display: none; }
+/* The list takes the room left; the detail panel is 380 to 460 px beside it. */
+.sh-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); gap: var(--sp-4); align-items: start; }
+.sh-list { min-width: 0; }
+.sh-rows { display: flex; flex-direction: column; gap: var(--sp-1); }
+/* Select all shown, above the rows; on a phone one line with a 44px tap area. */
+.sh-pick { margin-bottom: var(--sp-2); font-size: var(--fs-sm); cursor: pointer; }
+@media (max-width: 700px) { .sh-pick { min-height: 44px; white-space: nowrap; } }
+.sh-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; }
+.sh-row.is-selected { border-color: var(--accent); background: var(--info-bg); }
+.sh-row-main { flex: 1; min-width: 0; }
+.sh-open { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+/* A row's title wraps, a long path broken anywhere: one clipped line would hide a second place or the end of a path. */
+.sh-row-title { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+/* A title, a Fix line or a note is drawn as the Declined panel draws a finding (code spans), its sentences on one line. */
+.sh-row-title .declined-line, .sh-detail-title .declined-line, .sh-fix .declined-line, .sh-note .declined-line { display: inline; }
+.sh-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
+.sh-at { min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.sh-left { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.sh-left.is-soon, .sh-leaves.is-soon { color: var(--warn); }
+.sh-ring { width: 20px; height: 20px; transform: rotate(-90deg); }
+.sh-ring circle { fill: none; stroke-width: 3; }
+.sh-ring-track { stroke: var(--surface-2); }
+.sh-ring-left { stroke: var(--ok); }
+.is-soon .sh-ring-left { stroke: var(--warn); }
+.sh-none, .sh-detail-none { padding: var(--sp-3); color: var(--muted); font-size: var(--fs-sm); }
+.sh-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--info-bg); color: var(--info); }
+.sh-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+.sh-dropped { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-1); }
+.sh-dropped-more { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sh-detail { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-2)); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.sh-detail-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); }
+.sh-detail-title { font-size: var(--fs-lg); }
+.sh-facts { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-sm); }
+.sh-facts dt { color: var(--muted); }
+.sh-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.sh-why { padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--ok-bg); color: var(--text); }
+.sh-why .sh-label { color: var(--ok); }
+.sh-guard { display: flex; flex-direction: column; gap: 2px; }
+.sh-proof { margin: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.sh-history { display: flex; flex-direction: column; gap: 2px; padding-left: var(--sp-4); list-style: disc; font-size: var(--fs-sm); }
+.sh-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.sh-hint { font-size: var(--fs-xs); color: var(--muted); }
+.sh-docs-area { margin-bottom: var(--sp-3); }
+/* An area head wraps on a phone: its check box, name, count and File docs sweep card. */
+.sh-docs-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+.sh-doc { cursor: default; }
+/* A Docs row's and an area head's check box: the tap area of Select all shown (.sh-pick), with no space under it. */
+.sh-doc-pick { display: inline-flex; align-items: center; margin-bottom: 0; }
+.sh-area-batch { align-self: flex-start; }
+.sh-docs-sweep { margin-left: auto; }
+/* The batch sheet: the entries beside the card, as the list beside the detail panel (one column at phone width). */
+.sh-crumb { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-2); }
+.sh-sheet-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-4); }
+.sh-sheet-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.sh-sheet-n { margin-right: auto; }
+.sh-sheet-row { cursor: default; }
+/* A left-out row is marked by its edge, ground and title colour, never by opacity: opacity blends each tag's text
+   into its badge, under the 4.5:1 that small text must meet (--muted on --surface-2 is held to it). */
+.sh-sheet-row.is-out { border-style: dashed; background: var(--surface-2); }
+.sh-sheet-row.is-out .sh-row-title { color: var(--muted); }
+.sh-key { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
+.sh-fix { margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
+.sh-sheet-more { margin-top: var(--sp-3); }
+.sh-sheet-foot { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+/* The sheet's footer stays in view at the bottom of what scrolls (the drawer, or the page on index.html). */
+.sh-sheet-bar { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4);
+  margin-top: var(--sp-4); padding: var(--sp-2) 0; border-top: 1px solid var(--border); background: var(--surface); }
+/* In the drawer (a flex column, ct-shell.css) the sheet fills its height and its entries take the space left, so a
+   short sheet's footer sits at the drawer's bottom too, not under the last entry. */
+.sh-drawer > .sh-sheet { flex: 1 0 auto; display: flex; flex-direction: column; }
+.sh-drawer > .sh-sheet > .sh-sheet-split { flex-grow: 1; }
+.sh-sheet-said { font-size: var(--fs-sm); color: var(--muted); }
+.sh-sheet-field { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); color: var(--muted); }
+.sh-sheet-field .sh-search, .sh-sheet-field .sh-sort { color: var(--text); padding: var(--sp-1) var(--sp-2); }
+.sh-files { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
+.sh-files li { display: flex; justify-content: space-between; gap: var(--sp-2); }
+.sh-files-n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.sh-how { padding: var(--sp-3); border-radius: var(--radius-sm); background: var(--info-bg); color: var(--text); font-size: var(--fs-sm); }
+.sh-how .sh-label { color: var(--info); }
+.sh-how ul { display: flex; flex-direction: column; gap: 2px; padding-left: var(--sp-4); list-style: disc; }
+/* At phone and tablet width the detail panel stacks under the list (it follows the list in the page), and the check's
+   step cards stack. */
+@media (max-width: 900px) {
+  .sh-split { grid-template-columns: minmax(0, 1fr); }
+  .sh-chk-steps, .sh-chk-steps.sh-fixrun-steps { grid-template-columns: minmax(0, 1fr); }
+  .sh-detail { position: static; max-height: none; overflow-y: visible; }
+}

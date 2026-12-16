@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: a card's own git calls run under the pack's `tunables.stuck` (cardgit(), cardhung(), lib/cardgit.sh): one
-# that hangs is stopped and blocks the card with a reason that names it, and that block keeps what retry needs.
+# that hangs is stopped and blocks the card with a reason that names it, and that block keeps what retry needs. Also
+# covers real-caller Optimize prompt delivery for full and lean builds (cardbuild(), speedbrief()), review (cardreview(),
+# OPTREVIEW) and test-file judging (testaction judge, TAJUDGE).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -83,4 +85,73 @@ t_cardgitreviewhang() {
   [[ $(paste -sd '|' "$STUB/order" 2>/dev/null) =~ ^'block: review 1: git add -A did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git write-tree did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git diff --cached --quiet did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git add -A did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git diff --cached --quiet HEAD did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s$ ]] \
     && [ "$(grep -o 'in [0-9]*s' "$STUB/order" | tr -dc '0-9\n' | sort -n | tail -n 1)" -lt 20 ] \
     || fail "c7's review whose add -A, then whose write-tree, then whose diff, then whose proof check's (optproof()) add -A, then diff hung was not blocked within the stuck limit with a reason that names the git call: $(cat "$STUB/order" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug it catches: Optimize build prompts (full or lean), test-file judge prompts (testaction judge) or Optimize review
+# prompts drop the bottleneck-audit, invariant-mapping or anti-weakening guidance, lose the stabilise wording or
+# `Its result:` placement, or drop the rebuild protocol when buildPrompt is lean.
+t_optpromptdelivery() {
+  local dir=$T/$CASE p
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'dir=$T/$CASE; . "$HERE/lib/testdebug.sh"
+    control tests claude m medium >/dev/null || exit 11
+    issue=$(jq -cn --arg t "$TYPE" "{number:7,title:\"Optimize the test file a.test.sh\",body:\"VERDICT: stabilise\",labels:[{name:\$t}]}")
+    sf=$(speedfile "$issue" "$OPTIMIZE") || exit 12
+    hdr=$(header) && rules=$(cardrules "$issue") && sprompt=$(cardprompt c7 "$hdr" "$rules" "# Issue #7: Optimize the test file a.test.sh") \
+      && cardsettings "$FXWT.settings" || exit 13
+    c=c7 n=7 wt=$FXWT br="" mode="" from="" rep="" sk="" pk="" pt="" ps="" kept="" grown=1 fin="" pass=1 docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" refix="" vmode="" rv=$REVIEW prv="" pretold="" fixtree="" ftree="" rtree=""
+    began() { :; }; depsback() { return 0; }; planneed() { echo 0; }; mockupshots() { :; }; willcheck() { :; }; redbrief() { :; }
+    buildersandbox() { KEEP=(); }; mutsession() { echo "$7"; }; causekept() { :; }; checked() { return 0; }; surveytimes() { :; }; block() { echo "block: $4" >&2; return 1; }
+    optproof() { printf "%s\n" "passed: a.test.sh took 1.0 CPU s" > "$2.unfixed"; return 0; }
+    for bp in full lean; do
+      CARDCTL=$(ctl | jq -c --arg b "$bp" ".buildPrompt = \$b")
+      rm -f "$STUB/brief" && cardbuild && [ -s "$STUB/brief" ] && cp "$STUB/brief" "$dir/build-$bp.prompt" || exit 14
+    done
+    growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }; reusable() { return 1; }
+    prereview() { go=""; }; pretest() { go=""; }; warmon() { :; }; warmoff() { :; }
+    reviewed() { printf "%s" "$2" > "$dir/review.prompt"; printf "USER-VISIBLE: no\nVERDICT: GO\n" > "$1.review"; echo "{}"; }
+    judged() { echo "$5"; }; minor() { :; }
+    cardreview || exit 15
+    tarun() {
+      local id; id=$(jq -r .id <<<"$1")
+      printf "%s" "$3" > "$dir/judge.prompt.tmp" && mv -f "$dir/judge.prompt.tmp" "$dir/judge.prompt"
+      tadrop "$2"
+      taput "$TESTACTS/$id.json" "$(jq -c ". + {state: \"done\"}" <<<"$1")"
+    }
+    testaction judge a.test.sh >/dev/null || exit 16'
+  [ "$RC" = 0 ] || fail "real-caller prompt capture failed (exit $RC): $(cat "$dir/run.out")"
+
+  for p in "$dir/build-full.prompt" "$dir/build-lean.prompt"; do
+    grep -qF "must not make it cost more than 1.10 times what it costs on main's code, run alone in the same step of the check, or, when that run gives none, more than the CPU seconds above." "$p" \
+      && grep -qF "A run on main's code that fails counts as one that gives none, even when it gives CPU seconds." "$p" \
+      && grep -qF "## Rebuild protocol" "$p" \
+      && grep -qF "Diagnose the real bottleneck before editing" "$p" \
+      && grep -qF "Map every case to its protected behaviour" "$p" \
+      && grep -qF "Decide redundancy versus structural rebuild" "$p" \
+      && grep -qF "Never weaken assertions" "$p" \
+      || fail "${p##*/} is missing stabilise wording or rebuild protocol: $(tail -n 20 "$p")"
+  done
+  grep -qF "Simplify a guard" "$dir/build-full.prompt" && ! grep -qF "Simplify a guard" "$dir/build-lean.prompt" \
+    || fail "buildPrompt full/lean did not switch card rules as expected"
+
+  grep -qF "# The Optimize check" "$dir/review.prompt" \
+    && grep -qF "must take at most that figure plus a start-up allowance for each file the split adds." "$dir/review.prompt" \
+    && grep -qF "per-case invariant retention" "$dir/review.prompt" \
+    && grep -qF "real-caller, process, concurrency and error-path coverage" "$dir/review.prompt" \
+    && grep -qF "repository constraints" "$dir/review.prompt" \
+    && grep -qF "concrete coverage evidence for every deleted or merged case." "$dir/review.prompt" \
+    && awk '/Its result:$/ { f = 1; next } f { if ($0 == "passed: a.test.sh took 1.0 CPU s") ok = 1; f = 0 } END { exit !ok }' "$dir/review.prompt" \
+    || fail "review.prompt is missing OPTREVIEW guidance or Its result: placement: $(tail -n 25 "$dir/review.prompt")"
+
+  grep -qF "ranked bottlenecks driving CPU or wall time" "$dir/judge.prompt" \
+    && grep -qF "setup, fixture or process boundaries" "$dir/judge.prompt" \
+    && grep -qF "local simplification suffices or a structural rebuild" "$dir/judge.prompt" \
+    && grep -qF "key behavioural invariants" "$dir/judge.prompt" \
+    && grep -qF "Change nothing: do not write or edit a file, do not file an issue, do not change any state." "$dir/judge.prompt" \
+    && grep -qF "CAUSE:" "$dir/judge.prompt" && grep -qF "DIRECT:" "$dir/judge.prompt" \
+    && grep -qF "HOLLOW:" "$dir/judge.prompt" && grep -qF "WAIT:" "$dir/judge.prompt" \
+    && grep -qF "End your answer with one line: VERDICT: <keep | speed up | split | merge | delete | stabilise | indirect>" "$dir/judge.prompt" \
+    && grep -qF "Test file: a.test.sh" "$dir/judge.prompt" \
+    || fail "judge.prompt is missing TAJUDGE guidance, syntax or facts: $(head -c 2500 "$dir/judge.prompt")"
 }

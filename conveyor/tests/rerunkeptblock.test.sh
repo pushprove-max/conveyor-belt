@@ -49,3 +49,24 @@ t_rerunkeptlinesmove() {
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
     || fail "after a second fix changing moved code line 3 to z(); // ab (rerunsince \$wt two HEAD tree), the list kept a stale pass for v.test.sh (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Bug it catches (h2e17e8e0dc3d): cardfailed() (lib/cardland.sh) emitted a repeat test block without the fix-round
+# count (tfix), so the Board and blockhead() (lib/push.sh) both omitted the fix-round count.
+t_rerunrepeathead() {
+  setup '[]'; fx_wt "echo two >> a.txt" b.txt one
+  mkdir -p "$FXWT.testlog"
+  printf '%s\n' 'TESTRUN files=1' '== b.test' '-- FAIL b.test' > "$FXWT.testlog/files"
+  printf '%s\n' '== b.test' 'FAIL [flaky]: nope' '-- FAIL b.test' > "$FXWT.test"
+  fx_in 'verdicts() { echo "{\"verdicts\":[]}"; }; testrulespass() { :; }; record() { :; }; keepbody() { :; }; testattempt() { :; }
+    block() { printf "%s\n" "$4" > "$T/$CASE/blocked"; }
+    testsigkeep "$FXWT" "$(testfails "$FXWT.test" 1)" || exit 3
+    c=c7 n=7 wt=$FXWT rc=1 sec=1 tfix=1 own="" voids=0 repaired="" tmain="" issue="{}" cardfailed
+    r=$(head -n 1 "$T/$CASE/blocked")
+    printf "%s\n%s\n%s\n%s\n" "$r" "$(blockhead "$r")" "$(blockhead "the changed tests failed again $(testrepeatwhy 2) (exit 1); nothing landed.")" "$(blockhead "the changed tests failed again $(testrepeatwhy) (exit 1); nothing landed.")"'
+  [ "$RC" = 0 ] \
+    && [[ $(sed -n 1p "$T/$CASE/run.out") == *"the same way as before an earlier test-fix round:"*", after 1 fix round (exit 1); nothing landed." ]] \
+    && [ "$(sed -n 2p "$T/$CASE/run.out")" = 'the tests failed the same way after 1 fix round' ] \
+    && [ "$(sed -n 3p "$T/$CASE/run.out")" = 'the tests failed the same way after 2 fix rounds' ] \
+    && [ "$(sed -n 4p "$T/$CASE/run.out")" = 'the tests failed the same way as before an earlier fix round' ] \
+    || fail "cardfailed or blockhead missed the repeat fix-round count (exit $RC): $(cat "$T/$CASE/run.out" 2>&1)"
+}

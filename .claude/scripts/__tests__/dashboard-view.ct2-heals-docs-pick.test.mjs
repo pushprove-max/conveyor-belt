@@ -104,7 +104,7 @@ test('Docs multi-select: 412 entries checked open a sheet that files none until 
   assert.equal(sent[0].body.args.slice(7).length, 400, 'the 400 kept ids are sent');
 });
 
-// The rules of ct-shell.css at a width, whose selector names sel (a class, not one that only starts with it) and whose
+// The rules of index.html's stylesheets at a width, whose selector names sel (a class, not one that only starts with it) and whose
 // declarations hold decl. jsdom lays nothing out, so the rules are read.
 const ruleAt = (width, sel, decl) => cssAt(width).split('}').some((b) => {
   const [s, body] = b.split('{');

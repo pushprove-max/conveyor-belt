@@ -53,7 +53,7 @@ STUCKROW = r'''def cont: ([.pids | arrays | .[] | numbers] | if . == [] then nul
         "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it" + (if .process == "busy" and (.cpuAt | type) == "string" then "; a program under it last used CPU at \(.cpuAt)" else "" end)] # busy: health gives it only to a card listed for a stopped process (not late)
       elif .did then [stuckkey, "stuck", ref, "\(who) is stuck: no progress since \(.since) at \(.step); the engine \(.did) it\($alive)"]
       else [stuckkey, "stuck", ref, "\(who) is stuck: " + (
-      # A case list kept from the snapshot with health not read (casesAsOf, common_wake RECHECK) says when it was read.
+      # A case list kept with health not read (casesAsOf, common_wake RECHECK) says when it was read (earlier health read or snapshot).
       if (.cases | type) == "array" then "its test step has had \(.cases | map(tostring) | join(", ") | one) running since \(.since)"
         + ((.casesAsOf | strings | " (as of \(.[11:16])Z)") // "")
       # A wait on a card that is gone (health's late is not on it): the card it waits on, and how long it has waited in all.
@@ -207,10 +207,12 @@ PROBLEMS_BODY = r'''
     # The daily limit (health.state, statenow()) pauses picks whether a loop runs or not: a loop started now picks no card.
     # Only before health's dayEnds (the build host's next local midnight, healthrun.py, as the limit's day ends there,
     # not at the Foreman's midnight) says so: a kept snapshot of the day before still holds yesterday's pause. A record
-    # with no dayEnds (an older engine's) does not say so.
+    # with no dayEnds (an older engine's) says so only while its health time is within 6 * $poll of $now (covering
+    # snapshot.sh's 300 s SNAPIDLE keep), so a kept snapshot from the evening before does not carry its pause past midnight.
     (select(.loop | not) | ["noloop", "no loop", "", "no loop is running"
       + (if (.state | type) == "string" and (.state | startswith("paused by daily limit") or startswith("paused by all-projects daily limit"))
-            and $now < ((.dayEnds | strings | fromdate?) // 0)
+            and (if has("dayEnds") then $now < ((.dayEnds | strings | fromdate?) // 0)
+                 else $now - (.time | fromdate) < 6 * $poll end)
          then ", and the daily limit pauses picks: a loop started now picks no card" else "" end)]),
     (select(.pushFailingSince != null) | .pushError as $e
       | if ($e | type) == "object" and $e.kind == "check" then ($e.fix | objects // null) as $f | ($f != null and $f.needsYou != true and .loop == true) as $calm | ($calm and ($f.card | type) == "string" and ($f.state | type) == "string" and $f.state != "" and ($f.state | IN("queued", "landed", "blocked", "closed", "gone") | not)) as $fly | select(($calm | not) or $fly) # $calm: the owner need not act, as health says, and only while a loop runs (the loop of a kept snapshot can be newer than its needsYou: snapprint()); $fly: then the fix card in flight, named with its step, once a card (its key leaves the step out), asking for nothing (issue 2061)

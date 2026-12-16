@@ -253,6 +253,63 @@ class Restuck(unittest.TestCase):
         self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake([refreshed])), ("ask", "beta")],
                          "alpha's live long wait was not refreshed and woken before beta's health read")
 
+    def test_restuck_note_goes_in_later_idle_wake_when_stuck_clears(self):
+        # Bug caught (self-heals h2dace4e79bdd): alpha's health read emitted a set-aside note and cleared alpha's last
+        # stuck row, so restuck() left the note only in self.cur; reidle()'s putnow() then sent beta's idle wake
+        # without it, and a waiter relaying that wake could stop the watcher while gamma's snapshot still read.
+        R.RECS = [("alpha", self.t + "/alpha"), ("beta", self.t + "/beta"), ("gamma", self.t + "/gamma")]
+        self.health, self.said = {"alpha": []}, {"alpha": N1}
+        rows = [stuckrow("alpha", "c1"), f"beta\tidle\tidle\t\t{idle.IDLETEXT}", f"gamma\tidle\tidle\t\t{idle.IDLETEXT}"]
+
+        def ask_snap(repo, main, *args, **_):
+            self.events.append(("snapshot", repo))
+            return 0, json.dumps({"belt": [], "queue": {"next": []}})
+        with mock.patch.object(R, "ask", ask_snap):
+            self.assertEqual(self.poll(rows, {"alpha": snap("c1", "build")}), 0)
+        note = "alpha\t" + common_wake.setasiderows(N1)[0]
+        self.assertEqual(self.events[:4], [("ask", "alpha"), ("snapshot", "beta"),
+                                           ("wake", watch_conveyor.wake([rows[1], note])), ("snapshot", "gamma")],
+                         "alpha's set-aside note missed beta's idle wake before gamma's snapshot read")
+
+    def test_restuck_unread_health_dates_cases_from_first_health_read(self):
+        # Bug caught (self-heals h318c6aa41549): in a two-project poll, alpha's 09:00 snapshot listed an overdue case;
+        # its first health read at 09:30 replaced it with a case started at 09:05, then restuck()'s second health read
+        # timed out and stamped the 09:30 list with the 09:00 snapshotAt ("since 09:05 (as of 09:00Z)").
+        snap_a = json.dumps({"snapshotAt": "2026-12-08T09:00:00Z", "recordsNewer": False, "controlNewer": False,
+                             "belt": [], "queue": {"next": [{"issue": 1}]},
+                             "health": {"loop": True, "gh": True, "blocked": [], "waiting": [], "time": "2026-12-08T09:00:00Z",
+                                        "pushFailingSince": None, "stuck": [{"card": "c1", "issue": 1, "step": "test",
+                                        "since": "2026-12-08T08:50:00Z", "late": True, "cases": ["old"], "alive": {"pid": 5}}]}})
+        snap_b = json.dumps({"snapshotAt": "2026-12-08T09:31:00Z", "recordsNewer": False, "controlNewer": False,
+                             "belt": [], "queue": {"next": [{"issue": 2}]},
+                             "health": {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [],
+                                        "time": "2026-12-08T09:31:00Z", "pushFailingSince": None}})
+        h1 = json.dumps({"time": "2026-12-08T09:30:00Z", "blocked": [], "stuck": [{"card": "c1", "issue": 1, "step": "test",
+                         "since": "2026-12-08T09:05:00Z", "late": True, "cases": ["new"], "alive": {"pid": 5}}]})
+        reads = [0]
+
+        def ask_health(repo, main, *args, **_):
+            reads[0] += 1
+            return (0, h1) if reads[0] == 1 else (124, "")
+
+        def ask_snap(repo, main, *args, **_):
+            return 0, snap_a if repo == "alpha" else snap_b
+
+        saved = (R.KINDS, R.PROBLEMS)
+        self.addCleanup(setattr, R, "KINDS", saved[0])
+        self.addCleanup(setattr, R, "PROBLEMS", saved[1])
+        R.KINDS = os.path.join(ROOT, ".claude/scripts/dashboard_needs.json")
+        R.PROBLEMS = importlib.import_module("pylib.foreman.watch_jq").problems()
+        with open(self.t + "/conveyor-stuck-alpha.txt", "w", encoding="utf-8") as fh:
+            fh.write("stuck:c1\t1796722000\n")
+        with mock.patch.object(common_wake, "ask", ask_health), mock.patch.object(R, "ask", ask_snap), \
+                mock.patch.object(R.Record, "asked", return_value=set()):
+            self.assertEqual(watch_conveyor.Poll(1796722260).run(), 0)
+        wakes = [t for k, t in self.events if k == "wake"]
+        self.assertEqual(len(wakes), 1, self.events)
+        self.assertIn("running since 2026-12-08T09:05:00Z (as of 09:30Z)", wakes[0], wakes[0])
+        self.assertNotIn("(as of 09:00Z)", wakes[0], wakes[0])
+
 
 class Recheck(unittest.TestCase):
     def test_recheck_keeps_healths_entry_of_a_stuck_card(self):
@@ -521,6 +578,17 @@ class StatusTail(unittest.TestCase):
                  "2026-12-06T15:00:00Z 43 ended: the session ended")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T15:00:00Z; last poll ended "
                          "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
+        # Bug caught (self-heals hf6c88aa91162): a pre-fix waiter wrote "started from" before mktemp, so when mktemp
+        # failed on a move its "started from" cleared the move time and both views reported the failure time instead.
+        self.log("2026-12-06T14:37:11Z 41 moves to the install b", "2026-12-06T14:37:12Z 41 started from /v/b",
+                 "2026-12-06T14:37:13Z 41 ended: no temporary file could be made")
+        self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
+                         "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"pre-fix mktemp failure status of {self.t}")
+        run = subprocess.run(["bash", os.path.join(ROOT, "hooks/units-fetch.sh"), "foreman"], cwd=self.t + "/p",
+                             env={**os.environ, "CONVEYOR_FOREMAN_DIR": self.t, "HOME": self.t},
+                             capture_output=True, text=True, timeout=60, check=False)
+        rows = [x.split("\t") for x in run.stdout.splitlines() if x.startswith("foreman\t")]
+        self.assertEqual([r[-1] for r in rows], ["2026-12-06T14:37:11Z"], f"pre-fix mktemp units-fetch.sh: {run.stdout}{run.stderr}")
 
     def test_down_since_while_no_poller_runs(self):
         # Bug caught (issue 3015): with no waiter, and so no poller, running, the status gave the last poll alone and no

@@ -264,19 +264,22 @@ def landed(rows):
 
 def filingnow(rows, at):
     """filingnow($cards; $at) (DEPS): the issues that hold their dependents, open or not: the newest card's landed line
-    with filing has no filed or blocked line after it, or its filed line is not older than at, the open issues'
-    readat; with no at (a list with no readAt, as an empty one), while a follow-up its filed line names has not landed."""
+    with filing has no filed or blocked line after it, or its filed line names follow-ups and is not older than at, the
+    open issues' readat; with no at (a list with no readAt, as an empty one), while a follow-up its filed line names has
+    not landed."""
     return list(filingstates(rows, at))
 
 
-# The states of filingstates(): an issue whose card files its follow-ups now, one whose filed line is not older than
-# the open issues' read (the list may lack a follow-up it filed), and one whose follow-ups have not landed (no read time).
+# The states of filingstates(): an issue whose card files its follow-ups now, one whose filed line names follow-ups and
+# is not older than the open issues' read (the list may lack a follow-up it filed), and one whose follow-ups have not
+# landed (no read time).
 FILING, FILEDREAD, FILEDWAIT = "filing its follow-ups", "waiting for a fresh issue list", "waiting for its follow-ups to land"
 
 
 def filingstates(rows, at):
     """filingnow()'s issues, in its order, each with why it holds its dependents (depstate()): FILING, FILEDREAD or
-    FILEDWAIT. Bug: an issue whose filed line came after the read began was said to be filing still."""
+    FILEDWAIT. Bug: an issue whose filed line came after the read began was said to be filing still; a filed line with
+    no follow-ups (wontclose() asked-only) held dependents for a fresh issue list."""
     s = list(landstate(rows))
     d = landedof(s)
     out = {}
@@ -285,10 +288,11 @@ def filingstates(rows, at):
         if f == "now":
             out[o["n"]] = FILING
         elif isinstance(f, str) and f != "failed":
+            fu = each(alt(o.get("fu"), []))
             if isinstance(at, str):
-                if f >= at:
+                if fu and f >= at:
                     out[o["n"]] = FILEDREAD
-            elif any(x not in d for x in each(alt(o.get("fu"), []))):
+            elif any(x not in d for x in fu):
                 out[o["n"]] = FILEDWAIT
     return out
 

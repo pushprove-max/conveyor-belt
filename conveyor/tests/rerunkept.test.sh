@@ -8,12 +8,12 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/rerunkept.sh"
 eval "$(grep '^testrepeatwhy()' "$SRC/lib/attempts.sh")" # the reason of a test failure that repeats, as the engine words it
 
-# rerunsetup, rerunfiles, ran, rerunedit, rerunstep and rerunwt are rerun.test.sh's, in helpers/rerun.sh, which this
-# file sources. A change to rerun.test.sh's helpers or setup runs this file too, through its link in .conveyor/test-links.json.
-# So is resumed resume.test.sh's, through that file's link.
+# ran, rerunedit, rerunfiles and rerunstep are in helpers/rerun.sh; this file's cached templates, lean stub, state-daemon
+# engine_once/rerunstep wrappers and narrow unit loaders are in helpers/rerunkept.sh. A change to helpers/rerun.sh runs this file
+# too, through its link in .conveyor/test-links.json. So is resumed resume.test.sh's, through that file's link.
 
 # Bug this guards against: a session that brings the change onto another HEAD and edits it where main changed
 # nothing (here a.txt, the card's own file, on a HEAD whose new commit changes no file) has edited it outside any
@@ -21,12 +21,11 @@ eval "$(grep '^testrepeatwhy()' "$SRC/lib/attempts.sh")" # the reason of a test 
 # not refused. The card's failed test line is in the records, so a whole run taken as one that cannot be kept
 # (rerunsince()'s 1) would be refused and run flaky alone.
 t_rerunmoved() {
-  rerunwt 'echo two >> a.txt' '1 fail flaky' '2 fail flaky'
-  ! rerunstep || fail "the first test step passed"
+  rk_usefail1
   echo '{"card":"c7","issue":7,"step":"test","time":"2026-01-01T00:01:00Z","tokens":{"claude":0,"codex":0},"result":"fail","sha":"","reason":"","repo":"main"}' >> "$ST/cards.jsonl"
   # The fix session: it edits a.txt again and moves HEAD to a commit that changes no file.
   rerunedit 'echo two >> a.txt; git update-ref HEAD "$(git commit-tree "HEAD^{tree}" -p HEAD -m moved)"' || fail "the fix session's edit could not be made"
-  rerunstep || fail "the step after the session that moved HEAD did not pass: $(ran 3)"
+  rk_step || fail "the step after the session that moved HEAD did not pass: $(ran 3)"
   [ ! -e "$STUB/rerun.3" ] && [ "$(ran 3)" = "one two flaky three" ] || fail "the run after a session that moved HEAD was not of the whole selection: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
   [ "$(jq -r '.refused // "none"' "$T/$CASE/cards/c7.testrec")" = none ] || fail "the whole run after a session that moved HEAD was refused: $(cat "$T/$CASE/cards/c7.testrec")"
 }
@@ -42,9 +41,9 @@ t_rerunmoved() {
 # a.txt links to a.test and b.test only, not to rerunfiles()'s three files: so c.test's case three is outside the
 # card's selection, and a refused run that ran the full suite in place of TEST_FILES would run it too.
 t_rerunrefused() {
-  # shellcheck disable=SC2034 # RERUNLINKS is read by rerunwt (helpers/rerun.sh)
-  local RERUNLINKS='{"a.txt": ["a.test", "b.test"]}'; rerunwt 'echo two >> a.txt' '1 fail flaky' '2 fail flaky'
-  ! rerunstep || fail "the first test step passed"
+  # shellcheck disable=SC2034 # RERUNLINKS is read by rk_wt (helpers/rerunkept.sh)
+  local RERUNLINKS='{"a.txt": ["a.test", "b.test"]}'; rk_wt 'echo two >> a.txt' '1 fail flaky' '2 fail flaky'
+  ! rk_step || fail "the first test step passed"
   [ "$(ran 1)" = "one two flaky" ] && [ "$(jq -r '.refused // "none"' "$T/$CASE/cards/c7.testrec")" = none ] \
     || fail "the first run was not of the whole selection, or refused: $(ran 1): $(cat "$T/$CASE/cards/c7.testrec" 2>&1)"
   # The failed step's test line, as card() records it: the card was tested before (testlist.sh testedbefore()).
@@ -52,7 +51,7 @@ t_rerunrefused() {
   # The fix session leaves the change as it was; the list's commit is none.
   awk 'BEGIN { FS = OFS = "\t" } $1 == "base" { $2 = "0000000000000000000000000000000000000001" } 1' "$T/$CASE/cards/c7.rerun" > "$STUB/list" \
     && mv "$STUB/list" "$T/$CASE/cards/c7.rerun" || fail "the list's commit could not be spoilt"
-  rerunstep || fail "the step after the fix did not pass: $(ran 3)"
+  rk_step || fail "the step after the fix did not pass: $(ran 3)"
   [ ! -e "$STUB/rerun.3" ] && [ "$(ran 3)" = "one two flaky" ] \
     || fail "the refused run kept the old list's passes, or ran outside the card's selection (a.test and b.test), not the selection on the tree now: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
   [ "$(jq -r .refused "$T/$CASE/cards/c7.testrec")" = "refused full run: the commit last tested on (0000000000000000000000000000000000000001) cannot be compared with HEAD" ] \
@@ -73,19 +72,19 @@ t_rerunrefused() {
 # conflicts there, and session() (a stand-in: no model) makes <edit> as the session that brings the change onto main.
 # settle() itself decides from that edit whether the merge is in doubt (inconflicts()) and writes <worktree>.whole for
 # tests(); donewhen.sh checked() (the Done-when check of a doubtful merge's reply) passes. run.out ends with "settle: <its exit>".
-# It runs after a rerunstep, through engine_once: a fork of the engine that rerunstep loaded.
+# It runs after a rk_step, through rk_once/engine_once: a fork of the engine that rk_step loaded.
 # Bug: rerunfit loaded the engine a second time (fx_in, a fresh source of conveyor.sh and lib/ from $SRC, in a Zygote
 # fork too), so each case paid for two loads. SRC names no engine here, so a second load cannot load and the case fails.
 rerunfit() { # <the session's edit>
   # shellcheck disable=SC2034 # SRC is read by fx_in and engine_once's first load (lib.sh): a second load fails on it
   local SRC=$T/$CASE/no-engine
   # shellcheck disable=SC2016 # card()'s caught, waitsec, behind and parsecheck are read by settle(), in the engine's fork
-  engine_once "fitedit=$(printf %q "$1") fitissue=$(printf %q "$(issue 7 2026-01-01)")"' caught="" waitsec=0 behind="[]" parsecheck=""
+  rk_once "fitedit=$(printf %q "$1") fitissue=$(printf %q "$(issue 7 2026-01-01)")"' caught="" waitsec=0 behind="[]" parsecheck=""
     session() { (cd "$1" && eval "$fitedit") > /dev/null 2>&1; echo "{}"; }
     checked() { :; }
     cd "$R" || exit 9
     settle c7 7 "$CONVEYOR_CARDS/c7" "Build the issue." land "$fitissue"; echo "settle: $?"' > "$T/$CASE/run.out" 2>&1
-  [ $? != 9 ] || fail "the engine could not be loaded, or was loaded again after rerunstep: $(cat "$T/$CASE/run.out")"
+  [ $? != 9 ] || fail "the engine could not be loaded, or was loaded again after rk_step: $(cat "$T/$CASE/run.out")"
 }
 
 # A merge in doubt (the session that brought the change onto main edited it outside the conflicts: here b.txt beside
@@ -93,8 +92,8 @@ rerunfit() { # <the session's edit>
 # given the <worktree>.whole that settle() wrote): the merge may have broken what passed before. The card's test line is in the records, so a
 # run with no list that took no notice of the doubt would be refused.
 t_rerunmergedoubt() {
-  rerunwt 'echo seven > a.txt'
-  rerunstep || fail "the first test step did not pass: $(ran 1)"
+  rk_wt 'echo seven > a.txt'
+  rk_step || fail "the first test step did not pass: $(ran 1)"
   echo '{"card":"c7","issue":7,"step":"test","time":"2026-01-01T00:01:00Z","tokens":{"claude":0,"codex":0},"result":"pass","sha":"","reason":"","repo":"main"}' >> "$ST/cards.jsonl"
   echo main1 > "$R/a.txt"; git -C "$R" commit -qam "main moves" || fail "main could not move"
   rerunfit 'echo seven > a.txt; echo b > b.txt'
@@ -103,7 +102,7 @@ t_rerunmergedoubt() {
   # not change, so the run below would not show a settle() that took the edit as inside the conflict.
   [ -s "$T/$CASE/cards/c7.whole" ] && [ ! -e "$T/$CASE/cards/c7.rerun" ] \
     || fail "settle() did not take the session's edit of b.txt, outside the conflict in a.txt, as a merge in doubt: $(cat "$T/$CASE/run.out")"
-  rerunstep || fail "the step after the merge in doubt did not pass: $(ran 2)"
+  rk_step || fail "the step after the merge in doubt did not pass: $(ran 2)"
   [ "$(ran 2)" = "one two flaky three" ] && [ ! -e "$STUB/rerun.2" ] || fail "the run after a merge in doubt was not of the whole selection: $(ran 2): $(cat "$STUB/rerun.2" 2>&1)"
   [ "$(jq -r '.refused // "none"' "$T/$CASE/cards/c7.testrec")" = none ] || fail "a merge in doubt's whole run was refused: $(cat "$T/$CASE/cards/c7.testrec")"
 }
@@ -113,11 +112,11 @@ t_rerunmergedoubt() {
 # new tree (tested()), so cardtest()'s testedhere() was true and the Test step, and the whole run .whole asks for,
 # was skipped. The pass must not stand: testedhere() fails, and .whole stays for tests().
 t_rerundocsdoubt() {
-  rerunwt 'echo two >> a.txt; echo card > README.md'
-  rerunstep || fail "the first test step did not pass: $(ran 1)"
+  rk_wt 'echo two >> a.txt; echo card > README.md'
+  rk_step || fail "the first test step did not pass: $(ran 1)"
   # The card's pass as cardtest() marks it (tested()), before main moves.
   # shellcheck disable=SC2016 # the worktree is expanded in the engine's fork
-  engine_once 'echo "{}" > "$CONVEYOR_CARDS/c7.ready"; tested "$CONVEYOR_CARDS/c7" && testedhere "$CONVEYOR_CARDS/c7"' > /dev/null 2>&1 \
+  rk_once 'echo "{}" > "$CONVEYOR_CARDS/c7.ready"; tested "$CONVEYOR_CARDS/c7" && testedhere "$CONVEYOR_CARDS/c7"' > /dev/null 2>&1 \
     || fail "the card's first pass was not marked tested"
   echo main > "$R/README.md"; git -C "$R" add README.md; git -C "$R" commit -qm "main moves" || fail "main could not move"
   # The session brings the whole change onto main: a.txt as it was, README.md resolved, and NOTES.md, outside the conflict.
@@ -125,7 +124,7 @@ t_rerundocsdoubt() {
   [ "$(tail -n 1 "$T/$CASE/run.out")" = "settle: 0" ] && [ -s "$T/$CASE/cards/c7.whole" ] \
     || fail "settle() did not take the docs-only clash whose session edited NOTES.md as a merge in doubt: $(cat "$T/$CASE/run.out")"
   # shellcheck disable=SC2016 # the worktree is expanded in the engine's fork
-  ! engine_once 'testedhere "$CONVEYOR_CARDS/c7"' > /dev/null 2>&1 \
+  ! rk_once 'testedhere "$CONVEYOR_CARDS/c7"' > /dev/null 2>&1 \
     || fail "a merge in doubt kept the card's test pass, so cardtest() would skip the Test step: $(cat "$T/$CASE/cards/c7.ready")"
 }
 
@@ -135,13 +134,13 @@ t_rerundocsdoubt() {
 # the passes of the first (tests(), rerunsince()): a.test (main changed its a.txt) and c.test run, b.test, which
 # nothing main changed selects, does not.
 t_rerunrebuilt() {
-  rerunwt 'echo seven > a.txt'; echo 'y.txt c.test' >> "$STUB/map"
-  rerunstep || fail "the first test step did not pass: $(ran 1)"
+  rk_wt 'echo seven > a.txt'; echo 'y.txt c.test' >> "$STUB/map"
+  rk_step || fail "the first test step did not pass: $(ran 1)"
   echo main1 > "$R/a.txt"; echo y > "$R/y.txt"; git -C "$R" add a.txt y.txt; git -C "$R" commit -qm "main moves" || fail "main could not move"
   rerunfit 'echo seven > a.txt'
   [ "$(tail -n 1 "$T/$CASE/run.out")" = "settle: 2" ] && [ ! -e "$T/$CASE/cards/c7.whole" ] \
     || fail "settle() did not bring the change onto main by a session that changed only the conflict: $(cat "$T/$CASE/run.out")"
-  rerunstep || fail "the step after the rebuild onto main did not pass: $(ran 2)"
+  rk_step || fail "the step after the rebuild onto main did not pass: $(ran 2)"
   [ "$(ran 1)" = "one two flaky three" ] && [ "$(ran 2)" = "one two three" ] \
     || fail "the run after the rebuild onto main did not keep b.test's pass: first $(ran 1), then $(ran 2): $(cat "$STUB/rerun.2" 2>&1)"
   [ "$(grep -E $'^(main|changed)\t' "$STUB/rerun.2" | tr '\t\n' ':|')" = "main:a.txt|main:y.txt|" ] || fail "the run was not told what main changed: $(cat "$STUB/rerun.2" 2>&1)"
@@ -161,15 +160,14 @@ t_rerunrebuilt() {
 # its tests selects: it is told what main changed, z.txt, and of no change of its own. (Main moving by a file a test
 # selects: t_rerunrebuilt; told of nothing on the main it was tested on: t_rerunsame, as tests() decides it.)
 t_rerunretry() {
-  rerunsetup '1 fail flaky' '2 fail flaky' '3 fail flaky' '4 fail flaky'; rerunfiles
+  rk_use '1 fail flaky' '2 fail flaky' '3 fail flaky' '4 fail flaky'
   echo 'grep -qx two a.txt || echo two >> a.txt' > "$STUB/build"
   # Each run's record of the commit that passed each kept file (testlist.sh keptadd()), as the run starts.
   echo 'cp "${RR%.rerun}.keptat" "$STUB/keptat.$n" 2>/dev/null || :' > "$STUB/pre"
-  # loop: the block is a card's whole path through its test runs and fix, whose passes block() keeps with the patch
-  loop run 1 > /dev/null || fail "run exited non-zero"
+  rulecard 7
   [ "$(st 'select(.step == "blocked") | .issue')" = 7 ] && [ "$(ran 4)" = flaky ] \
-    && [[ $(st 'select(.step == "blocked") | .reason') == *"failed again $(testrepeatwhy)"* ]] \
-    || fail "#7 did not block on the repeat of its failure after its one fix round that changed nothing: $(st '"\(.step) \(.result)"' | tr '\n' ,)"
+    && [[ $(st 'select(.step == "blocked") | .reason') == *"failed again $(testrepeatwhy 1)"* ]] \
+    || fail "#7 did not block on the repeat of its failure after its one fix round that changed nothing: $(st '"\(.step) \(.result)"' | tr '\n' ,); reason=$(st 'select(.step == "blocked") | .reason')"
   blocked=$(st 'select(.step == "blocked") | .card'); h=$(git -C "$R" rev-parse HEAD)
   echo z > "$R/z.txt"; git -C "$R" add z.txt; git -C "$R" commit -qm "main moves"
   loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
@@ -178,8 +176,7 @@ t_rerunretry() {
   # and a review before it lands. Bug it catches: the card ran one session and a full review before its first test
   # (as it did when testkept() did not read the repeat's block reason).
   printf '%s\n' '5 fail flaky' '6 fail flaky' >> "$STUB/plan"
-  # loop: the next card's whole path, which only a run shows: what it runs before its first test and after a failed one
-  loop run 1 > /dev/null || fail "the run of the retried card exited non-zero"
+  rulecard 7
   [ "$(st 'select(.issue == 7 and (.card | . != "'"$blocked"'") and (.step | IN("worktree", "build", "review", "test", "fix", "landed"))) | "\(.step) \(.result)"' | paste -sd , -)" = "worktree ok,test fail,fix ok,review GO,test pass,landed ok" ] \
     || fail "the retried card did not start at its tests, then fix, review and land: $(st 'select(.issue == 7) | "\(.step) \(.result)"' | paste -sd , -)"
   [[ $(st 'select(.issue == 7 and .step == "worktree") | .reason' | tail -n 1) == "starting at the tests from the kept patch of card $blocked: no build and no review"* ]] \
@@ -197,23 +194,21 @@ t_rerunretry() {
 # 3,000 passes of 90-byte paths timed before passed Linux's 128 KiB limit of one: jq did not start, <worktree>.oldfiles
 # was removed, and the test line named none of them carried (slowrec() gave {} for the same list).
 t_rerunmanycarried() {
-  local wt=$T/$CASE/cards/c7 n
-  rerunwt 'echo two >> a.txt' '1 fail flaky' '2 fail flaky'
-  ! rerunstep || fail "the first test step passed"
-  for i in $(seq 3000); do printf 't/%085d\n' "$i"; done > "$T/$CASE/many" || fail "the list"
-  awk '{ print "pass\t" $0 }' "$T/$CASE/many" >> "$wt.rerun" && awk '{ print "TESTRUN sec\t" $0 "\t1\t1" }' "$T/$CASE/many" >> "$wt.times" || fail "the kept passes"
-  rerunstep || fail "the step after a fix that made no edit did not pass: $(ran 3)"
+  local wt=$T/$CASE/cards/c7 n c
+  rk_usefail1
+  awk -v r="$wt.rerun" -v t="$wt.times" 'BEGIN { for (i = 1; i <= 3000; i++) { p = sprintf("t/%085d", i); print "pass\t" p >> r; print "TESTRUN sec\t" p "\t1\t1" >> t } }' \
+    || fail "the kept passes"
+  rk_step || fail "the step after a fix that made no edit did not pass: $(ran 3)"
   n=$(jq 'length' "$wt.oldfiles" 2>&1); [ "$n" -ge 3000 ] 2>/dev/null || fail "a run again that keeps 3000 timed passes of 90-byte paths wrote no <worktree>.oldfiles of them: $n"
-  fx_in 'slowtests "$T/$CASE/cards/c7"; slowrec "$T/$CASE/cards/c7" | jq ".carried | length"' # as card() writes the test line
-  [ "$(cat "$T/$CASE/run.out")" -ge 3000 ] 2>/dev/null || fail "slowrec of the 3000 carried files gave no carried list: $(head -c 300 "$T/$CASE/run.out")"
+  c=$(jq '.carried | length' "$wt.slowrec" 2>&1); [ "$c" -ge 3000 ] 2>/dev/null || fail "slowrec of the 3000 carried files gave no carried list: $(head -c 300 "$wt.slowrec" 2>&1)"
 }
 # Bug it catches (O257): nothing writes the slow-test record now, but one left from before #349 still kept c.test
 # (its issue #9 not landed) off every card's run, with a `pass` and an `off` line in the list the command reads. A card
 # that selects c.test runs it: its case three runs.
 t_rerunslowoff() {
-  rerunwt 'echo two >> a.txt'
+  rk_wt 'echo two >> a.txt'
   echo '{"filed": [{"file": "c.test", "issue": 9}]}' > "$ST/slow.json"
-  rerunstep || fail "the test step did not pass: $(ran 1)"
+  rk_step || fail "the test step did not pass: $(ran 1)"
   [[ " $(ran 1) " == *' three '* ]] \
     || fail "with slow.json naming c.test for open issue #9, the card's run did not run c.test (case three): ran $(ran 1); told $(cat "$STUB/rerun.1" 2>&1)"
 }
@@ -221,8 +216,8 @@ t_rerunslowoff() {
 # Bug: a run killed part-way through a file kept none of that file's cases that had passed, so the run again ran them
 # too. Here a.test passes `one` and hangs in `two`: the run again runs `two` and what never began, not `one`.
 t_rerunkilledcase() {
-  rerunwt 'echo two >> a.txt' '1 hang two'
-  rerunstep 2 || fail "the test step did not pass on its run again: $(ran 2)"
+  rk_wt 'echo two >> a.txt' '1 hang two'
+  rk_step 2 || fail "the test step did not pass on its run again: $(ran 2)"
   [ "$(ran 1)" = "one two" ] || fail "the first run was not cut off in a.test's second case: $(ran 1)"
   [ "$(sed 1,3d "$STUB/rerun.2" | tr '\t\n' ':|')" = "ok:a.test:one|" ] || fail "the run again was not told which case of the killed file passed: $(cat "$STUB/rerun.2")"
   [ "$(ran 2)" = "two flaky three" ] || fail "the run again did not run just the cases that had not passed: $(ran 2)"
@@ -246,10 +241,10 @@ EOF
 # which selects `one` alone, and `one` hangs: the run again runs `one`, and `two` stays kept.
 t_rerunfixtimeoutok() {
   local -x CONVEYOR_TEST_POOL=2:$T/$CASE/slots
-  rerunwt 'echo two >> a.txt' '1 fail one' '2 fail one' '3 hang one'
+  rk_wt 'echo two >> a.txt' '1 fail one' '2 fail one' '3 hang one'
   reruntimeoutpair
-  ! rerunstep || fail "the first test step passed"
-  rerunedit 'echo x >> x.txt'; rerunstep 2 || fail "the step after the fix did not pass on its run again: $(ran 4)"
+  ! rk_step || fail "the first test step passed"
+  rerunedit 'echo x >> x.txt'; rk_step 2 || fail "the step after the fix did not pass on its run again: $(ran 4)"
   [ "$(grep $'^changed\t' "$STUB/rerun.3")" = $'changed\tx.txt' ] && [ "$(ran 3)" = one ] \
     || fail "the run after the fix was not of the failed case alone: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
   [ "$(sed 1,3d "$STUB/rerun.4" | tr '\t\n' ':|')" = "pass:c.test|ok:a.test:two|" ] \
@@ -260,11 +255,10 @@ t_rerunfixtimeoutok() {
 # The same for a file that had passed: a.test passed, the fix edits x.txt, which selects its case `one`, and `one`
 # hangs. The retry runs only `one` from a.test, plus b.test's failed case.
 t_rerunfixtimeoutpass() {
+  rk_usefail1 '3 hang one'
   local -x CONVEYOR_TEST_POOL=2:$T/$CASE/slots
-  rerunwt 'echo two >> a.txt' '1 fail flaky' '2 fail flaky' '3 hang one'
   reruntimeoutpair
-  ! rerunstep || fail "the first test step passed"
-  rerunedit 'echo x >> x.txt'; rerunstep 2 || fail "the step after the fix did not pass on its run again: $(ran 4)"
+  rerunedit 'echo x >> x.txt'; rk_step 2 || fail "the step after the fix did not pass on its run again: $(ran 4)"
   [ "$(ran 3)" = one ] || fail "the run after the fix was not cut off in a.test's case one: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
   [ "$(sed 1,3d "$STUB/rerun.4" | tr '\t\n' ':|')" = "pass:a.test|pass:c.test|fail:a.test:one|" ] \
     || fail "the run again after the timeout was not told a.test passed but for one: $(cat "$STUB/rerun.4" 2>&1)"
@@ -276,11 +270,11 @@ t_rerunfixtimeoutpass() {
 # deleted that log with the first run's, so the card's test line and its passes (passlist()) counted the run again's
 # one case and one kept, not the card's four cases. The stub command lists a.test alone and logs `TESTRUN kept=2`.
 t_rerunkeptselect() {
-  rerunwt 'echo two >> a.txt' '2 fail one'
+  rk_wt 'echo two >> a.txt' '2 fail one'
   echo 'echo a.test > "$CONVEYOR_TEST_LIST"; [ -z "${CONVEYOR_TEST_LOG:-}" ] || echo "TESTRUN kept=2" >> "$CONVEYOR_TEST_LOG/select.log"' > "$STUB/select"
   tune --arg s "$STUB/select" '.test.changed = "select" | .test.command = "bash \($s)"'
-  rerunstep || fail "the first test step failed: $(ran 1)"
-  rerunedit 'echo fix >> a.txt'; rerunstep || fail "the step after the fix did not pass on its run again: $(ran 2) / $(ran 3)"
+  rk_step || fail "the first test step failed: $(ran 1)"
+  rerunedit 'echo fix >> a.txt'; rk_step || fail "the step after the fix did not pass on its run again: $(ran 2) / $(ran 3)"
   [ "$(ran 2)" = "one two" ] && [ "$(ran 3)" = one ] \
     || fail "the step after the fix did not run a.test, then a.test's failed case alone: run 2 '$(ran 2)', run 3 '$(ran 3)'"
   local w=$T/$CASE/cards/c7
@@ -298,16 +292,17 @@ t_rerunkeptselect() {
 # worktree, so it did not read $TESTLINES, and a 1-line fix to a Board script dropped the pass of each test that
 # imports it (v.test.sh here); and it did not leave out the shared file, so a fix to it dropped every pass (u.test.sh).
 t_rerunkeptlines() {
-  setup '[]'
+  rk_cacheuse
   local w=$T/$CASE/cards/c7 t1 b t
-  mkdir -p "$R/tests"; for t in v w x u q; do echo "$t" > "$R/$t.test.sh"; done; printf '%s\n' one two three four five six > "$R/s.js"
-  echo l > "$R/tests/lib.sh"; printf '%s\n' '{"area": "core", "tests": "all"}' '{"area": "core", "file": "tests/lib.sh"}' > "$R/areas.json"
-  cachelistsetup v.test.sh w.test.sh x.test.sh u.test.sh q.test.sh s.js tests/lib.sh areas.json; tune '.test.map = "areas.json"'
-  b=$(git -C "$R" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
+  mkdir -p "$w/tests"; for t in v w x u q; do echo "$t" > "$w/$t.test.sh"; done; printf '%s\n' one two three four five six > "$w/s.js"
+  echo l > "$w/tests/lib.sh"; printf '%s\n' '{"area": "core", "tests": "all"}' '{"area": "core", "file": "tests/lib.sh"}' > "$w/areas.json"
+  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
+  tune '.test.map = "areas.json"'
+  b=$(git -C "$w" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
     && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,w,x,u,q}.test.sh >> "$w.rerun" \
     && printf '%s\n' one two three four FIVE six > "$w/s.js" && echo two >> "$w/tests/lib.sh" && git -C "$w" add -A || fail "the fix's change could not be staged"
   LASTPASS=$'v.test.sh\ts.js\nw.test.sh\ts.js\nx.test.sh\ts.js\nu.test.sh\ttests/lib.sh\nq.test.sh\tq.test.sh' \
-    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\t%s\nw.test.sh\ts.js\t%s\t5\t5\t%s\n" '"$b $t1 $b $t1"' > "$TESTLINES" || exit 1
+    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\t%s\nw.test.sh\ts.js\t%s\t5\t5\t%s\n" '"$b $t1 $b $t1"' > "$TESTLINES" || exit 1
       rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tu.test.sh\npass\tq.test.sh' ] \
     || fail "after a fix to line 5 of s.js and to the shared tests/lib.sh (rerunsince \$wt new HEAD tree), the list did not keep the passes of v.test.sh (ran lines 1-3 alone), u.test.sh (read the shared file) and q.test.sh alone (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
@@ -319,15 +314,15 @@ t_rerunkeptlines() {
 # its pass ran line 2 as the card had it, and the row is of another version. Bug it catches (lineshit()): the row's
 # blob was compared with the fix alone, found the same, and the card's pass was kept, so a test the fix breaks did not run.
 t_rerunkeptlinesother() {
-  setup '[]'
+  rk_cacheuse
   local w=$T/$CASE/cards/c7 t1 b
-  echo v > "$R/v.test.sh"; echo q > "$R/q.test.sh"; printf '%s\n' one two three > "$R/s.js"
-  cachelistsetup v.test.sh q.test.sh s.js
-  b=$(git -C "$R" rev-parse HEAD:s.js) && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
+  echo v > "$w/v.test.sh"; echo q > "$w/q.test.sh"; printf '%s\n' one two three > "$w/s.js"
+  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
+  b=$(git -C "$w" rev-parse HEAD:s.js) && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
     && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
     && printf '%s\n' one two three > "$w/s.js" && git -C "$w" add -A || fail "the fix's change could not be staged"
   LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
-    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\n" '"$b"' > "$TESTLINES" || exit 1
+    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\n" '"$b"' > "$TESTLINES" || exit 1
       rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
     || fail "after a fix that put s.js back as HEAD has it, with \$TESTLINES's row of v.test.sh for HEAD's s.js and not the tree last tested (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
@@ -340,16 +335,16 @@ t_rerunkeptlinesother() {
 # (lineshit()): the row's blob was the source as the tree last tested has it, so the row was read, the fix touched no
 # line on it, and the card's pass was kept, so a test that line 2 makes fail did not run.
 t_rerunkeptlinesown() {
-  setup '[]'
+  rk_cacheuse
   local w=$T/$CASE/cards/c7 t1 tb b
-  echo v > "$R/v.test.sh"; echo q > "$R/q.test.sh"; printf '%s\n' one two three > "$R/s.js"
-  cachelistsetup v.test.sh q.test.sh s.js
-  b=$(git -C "$R" rev-parse HEAD:s.js) && echo 'v, its other version' > "$w/v.test.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
+  echo v > "$w/v.test.sh"; echo q > "$w/q.test.sh"; printf '%s\n' one two three > "$w/s.js"
+  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
+  b=$(git -C "$w" rev-parse HEAD:s.js) && echo 'v, its other version' > "$w/v.test.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
     && echo v > "$w/v.test.sh" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
     && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
     && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A || fail "the fix's change could not be staged"
   LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
-    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1,3\t1,3\t%s\n" '"$b $tb"' > "$TESTLINES" || exit 1
+    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t1,3\t1,3\t%s\n" '"$b $tb"' > "$TESTLINES" || exit 1
       rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
     || fail "after a fix to line 2 of s.js, with \$TESTLINES's row of v.test.sh (lines 1,3 of s.js as the tree last tested has it) from a tree whose v.test.sh differs (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
@@ -360,16 +355,16 @@ t_rerunkeptlinesown() {
 # other lines of s.js. Bug it catches (lineshit()): a check of the test file alone, not of each input of its last
 # pass, read the row, found line 2 off it, and kept the card's pass.
 t_rerunkeptlineshelper() {
-  setup '[]'
+  rk_cacheuse
   local w=$T/$CASE/cards/c7 t1 tb b
-  echo v > "$R/v.test.sh"; echo q > "$R/q.test.sh"; echo h > "$R/h.sh"; printf '%s\n' one two three > "$R/s.js"
-  cachelistsetup v.test.sh q.test.sh h.sh s.js
-  b=$(git -C "$R" rev-parse HEAD:s.js) && echo 'h, its other version' > "$w/h.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
+  echo v > "$w/v.test.sh"; echo q > "$w/q.test.sh"; echo h > "$w/h.sh"; printf '%s\n' one two three > "$w/s.js"
+  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
+  b=$(git -C "$w" rev-parse HEAD:s.js) && echo 'h, its other version' > "$w/h.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
     && echo h > "$w/h.sh" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
     && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
     && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A || fail "the fix's change could not be staged"
   LASTPASS=$'v.test.sh\ts.js\th.sh\nq.test.sh\tq.test.sh' \
-    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1,3\t1,3\t%s\n" '"$b $tb"' > "$TESTLINES" || exit 1
+    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t1,3\t1,3\t%s\n" '"$b $tb"' > "$TESTLINES" || exit 1
       rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
     || fail "after a fix to line 2 of s.js, with \$TESTLINES's row of v.test.sh (lines 1,3 of s.js) from a tree whose h.sh, an input of v.test.sh's last pass, differs (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
@@ -386,14 +381,14 @@ t_rerunkeptlineshelper() {
 # read it, and those tests ran again; and a mode change with a comment edit (h.sh) kept the passes of b.test.sh, though
 # a hook run as a command fails once its execute bit is gone.
 t_rerunkeptcomment() {
-  setup '[]'
+  rk_cacheuse
   local w=$T/$CASE/cards/c7 t1 t
-  for t in v w k x y z f b u; do echo "$t" > "$R/$t.test.sh"; done; printf '%s\n' '# q' 'echo q' > "$R/q.test.sh"
-  printf '%s\n' 'f() {' '  echo s' '}' > "$R/s.sh"; printf '%s\n' 'const a = 1;' 'export { a };' > "$R/j.js"
-  printf '%s\n' 'export function m() {' '  return 1;' '}' > "$R/m.mjs"; printf '%s\n' 'def p():' '    return 1' > "$R/p.py"
-  for t in c e g n; do echo "echo $t" > "$R/$t.sh"; done; mv "$R/n.sh" "$R/n.txt"
-  printf '%s\n' '# h' 'echo h' > "$R/h.sh"; chmod +x "$R/h.sh"
-  cachelistsetup {v,w,k,x,q,y,z,f,b,u}.test.sh s.sh j.js m.mjs p.py c.sh e.sh g.sh h.sh n.txt
+  for t in v w k x y z f b u; do echo "$t" > "$w/$t.test.sh"; done; printf '%s\n' '# q' 'echo q' > "$w/q.test.sh"
+  printf '%s\n' 'f() {' '  echo s' '}' > "$w/s.sh"; printf '%s\n' 'const a = 1;' 'export { a };' > "$w/j.js"
+  printf '%s\n' 'export function m() {' '  return 1;' '}' > "$w/m.mjs"; printf '%s\n' 'def p():' '    return 1' > "$w/p.py"
+  for t in c e g n; do echo "echo $t" > "$w/$t.sh"; done; mv "$w/n.sh" "$w/n.txt"
+  printf '%s\n' '# h' 'echo h' > "$w/h.sh"; chmod +x "$w/h.sh"
+  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
   t1=$(git -C "$w" write-tree) && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" \
     && printf 'pass\t%s\n' {v,w,k,x,q,y,z,f,b,u}.test.sh >> "$w.rerun" \
     && printf '%s\n' '# s' 'f() {' '' '      echo s  ' '}' > "$w/s.sh" && printf '%s\n' '// j' 'const a = 1;' '/* a */' 'export { a };' > "$w/j.js" \
@@ -402,7 +397,7 @@ t_rerunkeptcomment() {
     && chmod +x "$w/e.sh" && printf '%s\n' '# h, again' 'echo h' > "$w/h.sh" && chmod -x "$w/h.sh" \
     && rm "$w/g.sh" && git -C "$w" add -A || fail "the fix's change could not be staged"
   LASTPASS=$'v.test.sh\ts.sh\nw.test.sh\tj.js\nk.test.sh\tm.mjs\nx.test.sh\tp.py\nq.test.sh\tq.test.sh\ny.test.sh\tc.sh\nz.test.sh\tn.txt\nf.test.sh\te.sh\nb.test.sh\th.sh\nu.test.sh\tg.sh' \
-    cachelistrun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+    rk_cacherun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun" | cut -f2 | paste -sd ' ' -)" = "v.test.sh w.test.sh k.test.sh x.test.sh q.test.sh" ] \
     && [ "$(grep $'^changed\t' "$w.rerun" | cut -f2 | paste -sd ' ' -)" = "c.sh e.sh g.sh h.sh n.txt" ] \
     || fail "after a fix that changed only comments or whitespace in s.sh, j.js, m.mjs, p.py and q.test.sh, and the code of c.sh, a # line of n.txt, the mode of e.sh, the mode and a comment of h.sh and deleted g.sh (rerunsince \$wt new HEAD tree), the list did not keep the passes of v, w, k, x and q.test.sh alone, or did not name c.sh, e.sh, g.sh, h.sh and n.txt alone as changed (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
@@ -415,23 +410,20 @@ t_rerunkeptcomment() {
 # conveyor.test.sh reads for its cases: it prints neither. Bug it catches: codesame() kept the whole timeout line as
 # code, so a change to the note alone made a standalone file's tests run again.
 t_rerunkepttimeout() {
-  setup '[]'
-  local w=$T/$CASE/cards/c7 t d=conveyor/tests/d.test.sh
-  mkdir -p "$R/conveyor/tests" || fail "the case folder could not be made"
-  for t in a.test.sh b.test.sh c.test.sh "$d"; do printf '%s\n' '#!/usr/bin/env bash' 'echo x' > "$R/$t"; done
-  # The fixture's .gitignore names conveyor/ (its state folder), so the case file is added with -f; once tracked, add -A
-  # stages its edits.
-  git -C "$R" add -f -- "$d" || fail "the case file could not be added"
-  cachelistsetup {a,b,c}.test.sh
+  rk_cacheuse
+  local w=$T/$CASE/cards/c7 d=conveyor/tests/d.test.sh ta tb
+  mkdir -p "$w/conveyor/tests" || fail "the case folder could not be made"
+  # The fixture's .gitignore names conveyor/ (its state folder), so the case file is added with -f; once tracked, add -A stages its edits.
   printf '%s\n' '#!/usr/bin/env bash' '# timeout: 300 (one note)' 'echo x' > "$w/a.test.sh" \
     && printf '%s\n' '#!/usr/bin/env bash' '# timeout: 300 (a note)' 'echo x' > "$w/b.test.sh" \
     && printf '%s\n' '#!/usr/bin/env bash' '# timeout: 300' 'echo x' | tee "$w/c.test.sh" > "$w/$d" \
-    && git -C "$w" add -A && echo "$(git -C "$w" write-tree)" > "$T/$CASE/ta" \
+    && git -C "$w" add -f -- "$d" && git -C "$w" add -A && ta=$(git -C "$w" write-tree) \
     && printf '%s\n' '#!/usr/bin/env bash' '#  timeout: 300   (another note)' 'echo x' > "$w/a.test.sh" \
     && printf '%s\n' '#!/usr/bin/env bash' '# timeout: 200 (a note)' 'echo x' > "$w/b.test.sh" \
     && printf '%s\n' '#!/usr/bin/env bash' '# timeout: 300 (a note)' 'echo x' | tee "$w/c.test.sh" > "$w/$d" \
-    && git -C "$w" add -A || fail "the two trees could not be staged"
-  LASTPASS='' cachelistrun 'printf "%s\n" {a,b,c}.test.sh conveyor/tests/d.test.sh | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
+    && git -C "$w" add -A && tb=$(git -C "$w" write-tree) || fail "the two trees could not be staged"
+  ( HERE=$SRC STATE=$ST/cards.jsonl; . "$SRC/lib/testlines.sh" \
+    && printf '%s\n' {a,b,c}.test.sh "$d" | codesame "$w" "$ta" "$tb" ) > "$T/$CASE/run.out" 2>&1 || :
   [ "$(paste -sd ' ' - < "$T/$CASE/run.out")" = "a.test.sh c.test.sh" ] \
     || fail "codesame of a.test.sh (only the note after '# timeout: 300' changed), b.test.sh ('# timeout: 300 (a note)' to 200), c.test.sh and $d (each '# timeout: 300' given a note) did not print a.test.sh and c.test.sh alone: $(cat "$T/$CASE/run.out")"
 }
@@ -443,17 +435,16 @@ t_rerunkepttimeout() {
 # Bug it catches too (self-heals list): f.js gets ` /*` after its last `}());`, a block comment that never closes, so
 # the file no longer parses; codesame() cut it as a comment and printed f.js. It is not printed.
 t_rerunkepttrailing() {
-  setup '[]'
-  local w=$T/$CASE/cards/c7 f
-  for f in a.sh b.js c.py d.sh e.sh f.js; do echo x > "$R/$f"; done
-  cachelistsetup a.sh b.js c.py d.sh e.sh f.js
+  rk_cacheuse
+  local w=$T/$CASE/cards/c7 ta tb
   printf '%s\n' 'x=1 # one note' > "$w/a.sh" && printf '%s\n' 'f(); // one note' > "$w/b.js" && printf '%s\n' 'x = 1  # one note' > "$w/c.py" \
     && printf '%s\n' 'n=$((1<<x))' '# one note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # one"' > "$w/e.sh" && printf '%s\n' '(function () {' '}());' > "$w/f.js" \
-    && git -C "$w" add -A && git -C "$w" write-tree > "$T/$CASE/ta" \
+    && git -C "$w" add -A && ta=$(git -C "$w" write-tree) \
     && printf '%s\n' 'x=1   # another note' > "$w/a.sh" && printf '%s\n' 'f();  /* another note */' > "$w/b.js" && printf '%s\n' 'x = 1 # another' > "$w/c.py" \
     && printf '%s\n' 'n=$((1<<x))' '# another note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # two"' > "$w/e.sh" && printf '%s\n' '(function () {' '}()); /*' > "$w/f.js" \
-    && git -C "$w" add -A || fail "the two trees could not be staged"
-  LASTPASS='' cachelistrun 'printf "%s\n" a.sh b.js c.py d.sh e.sh f.js | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
+    && git -C "$w" add -A && tb=$(git -C "$w" write-tree) || fail "the two trees could not be staged"
+  ( HERE=$SRC STATE=$ST/cards.jsonl; . "$SRC/lib/testlines.sh" \
+    && printf '%s\n' a.sh b.js c.py d.sh e.sh f.js | codesame "$w" "$ta" "$tb" ) > "$T/$CASE/run.out" 2>&1 || :
   [ "$(paste -sd ' ' - < "$T/$CASE/run.out")" = "a.sh b.js c.py d.sh" ] \
     || fail "codesame of a.sh, b.js, c.py (a comment after code changed), d.sh (a comment line after a shift in \$((...))), e.sh (a # in quotes) and f.js (an unclosed /* after its last line's code) did not print the first four alone: $(cat "$T/$CASE/run.out")"
 }
@@ -466,18 +457,18 @@ t_rerunkepttrailing() {
 # cases), c.test.sh (its pass read s.sh) or d.test.sh (a `pass` line, which names no case to keep). Bug it catches
 # (#2140): a fix to 1 failing case of a file of many cases dropped each `ok` line of the file, so its passed cases ran again.
 t_rerunkeptcase() {
-  setup '[]'
+  rk_cacheuse
   local w=$T/$CASE/cards/c7 t1 t
-  for t in a b c d; do printf '%s\n' 'h() { echo h; }' 't_one() {' '  echo 1' '}' 't_two() {' '  echo 2' '}' 't_three() {' '  echo 3' '}' > "$R/$t.test.sh"; done
-  echo 'echo s' > "$R/s.sh"
-  cachelistsetup {a,b,c,d}.test.sh s.sh
+  for t in a b c d; do printf '%s\n' 'h() { echo h; }' 't_one() {' '  echo 1' '}' 't_two() {' '  echo 2' '}' 't_three() {' '  echo 3' '}' > "$w/$t.test.sh"; done
+  echo 'echo s' > "$w/s.sh"
+  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
   t1=$(git -C "$w" write-tree) && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" \
     && for t in a b c; do printf 'ok\t%s.test.sh\tone\nfail\t%s.test.sh\ttwo\nok\t%s.test.sh\tthree\n' "$t" "$t" "$t" >> "$w.rerun"; done \
     && printf 'pass\td.test.sh\n' >> "$w.rerun" \
     && for t in a b c d; do printf '%s\n' "h() { echo $([ $t = b ] && echo H || echo h); }" 't_one() {' '  echo 1' '}' 't_two() {' '  echo 22' '}' 't_three() {' '  echo 33' '}' > "$w/$t.test.sh"; done \
     && echo 'echo S' > "$w/s.sh" && git -C "$w" add -A || fail "the fix's change could not be staged"
   LASTPASS=$'a.test.sh\ta.test.sh\nb.test.sh\tb.test.sh\nc.test.sh\tc.test.sh\ts.sh\nd.test.sh\td.test.sh' \
-    cachelistrun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+    rk_cacherun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep -E $'^(pass|ok|fail)\t' "$w.rerun")" = $'ok\ta.test.sh\tone\nfail\ta.test.sh\ttwo' ] \
     || fail "after a fix to the cases two and three of a, b, c and d.test.sh, h of b.test.sh and the code of s.sh read by c.test.sh's pass (rerunsince \$wt new HEAD tree), the list did not keep a.test.sh's ok line of one and fail line of two alone (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
   # The run again picks the cases of a.test.sh changed since this tree (test-changed.sh casesof): with none named, it
@@ -491,11 +482,10 @@ t_rerunkeptcase() {
 # (its `off` line). Bug it catches: that `ok` line outlived its `off` line, so four stayed skipped once its flaky entry
 # aged out, and the two copies of keep() gave different lists.
 t_rerunkeepoff() {
-  setup '[]'
   local w=$T/$CASE/cards/c7
   mkdir -p "${w%/*}" && printf 'change\told\nok\tc.test.sh\tone\nok\tc.test.sh\tfour\noff\tc.test.sh\tfour\nfail\tc.test.sh\tthree\n' > "$w.rerun" \
     || fail "the list could not be written"
-  fx_in 'TESTCACHE="" rerunkeep "'"$w"'" "$(printf "M\tsrc/z.sh")" a b'
+  ( STATE=$T/$CASE/state/cards.jsonl; . "$SRC/lib/testlines.sh" && TESTCACHE='' rerunkeep "$w" $'M\tsrc/z.sh' a b ) > "$T/$CASE/run.out" 2>&1; RC=$?
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'ok\tc.test.sh\tone\nfail\tc.test.sh\tthree' ] \
     || fail "rerunkeep after a fix to src/z.sh kept the ok line of four, the case an off line names, or other lines (exit $RC): $(cat "$T/$CASE/run.out")"
 }
@@ -504,13 +494,13 @@ t_rerunkeepoff() {
 # alone. A fix edits a.test.sh. Bug it catches: a list with no pass, ok or fail line failed rerunsince() (grep found no
 # line, under pipefail), so the run was a refused full run and the list named no changed file.
 t_rerunkeptempty() {
-  setup '[]'
+  rk_cacheuse
   local w=$T/$CASE/cards/c7 t1
-  printf '%s\n' 't_one() {' '  echo 1' '}' > "$R/a.test.sh"
-  cachelistsetup a.test.sh
+  printf '%s\n' 't_one() {' '  echo 1' '}' > "$w/a.test.sh"
+  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
   t1=$(git -C "$w" write-tree) && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" \
     && printf '%s\n' 't_one() {' '  echo 11' '}' > "$w/a.test.sh" && git -C "$w" add -A || fail "the fix's change could not be staged"
-  LASTPASS=$'a.test.sh\ta.test.sh' cachelistrun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  LASTPASS=$'a.test.sh\ta.test.sh' rk_cacherun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep -cE $'^(pass|ok|fail)\t' "$w.rerun")" = 0 ] && [ "$(sed -n 's/^changed\t//p' "$w.rerun")" = a.test.sh ] \
     || fail "after a fix to a.test.sh on a list with no pass, ok or fail line (rerunsince \$wt new HEAD tree), it failed or did not name a.test.sh alone as changed (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
@@ -524,21 +514,21 @@ t_rerunkeptempty() {
 # a hunk of the first fix touched one of its lines), or _moved() marked both lines of the equal-count hunk (-3,2 +4,2)
 # covered (self-heals entry hf7ef64563cc8), so at the second fix v.test.sh ran again for nothing.
 t_rerunkeptlinestwice() {
-  setup '[]'
+  rk_cacheuse
   local w=$T/$CASE/cards/c7 t1 b
-  echo v > "$R/v.test.sh"; echo q > "$R/q.test.sh"; printf '%s\n' 1 2 3 4 5 6 7 8 > "$R/s.js"
-  cachelistsetup v.test.sh q.test.sh s.js
-  b=$(git -C "$R" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
+  echo v > "$w/v.test.sh"; echo q > "$w/q.test.sh"; printf '%s\n' 1 2 3 4 5 6 7 8 > "$w/s.js"
+  git -C "$w" add -A && git -C "$w" commit -qm files || fail "main's files could not be committed"
+  b=$(git -C "$w" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
     && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
     && printf '%s\n' 1 '' 2 '  3' '  4' 5 6 7 8 > "$w/s.js" && git -C "$w" add -A || fail "the first fix could not be staged"
   LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
-    cachelistrun 'printf "v.test.sh\ts.js\t%s\t4-6\t4-6\t%s\n" '"$b $t1"' > "$TESTLINES" || exit 1
+    rk_cacherun 'printf "v.test.sh\ts.js\t%s\t4-6\t4-6\t%s\n" '"$b $t1"' > "$TESTLINES" || exit 1
       rerunsince "$wt" one "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tq.test.sh' ] \
     || fail "after a first fix that added a blank line after line 1 of s.js and indented line 4 (rerunsince \$wt one HEAD tree), the list did not keep the passes of v.test.sh and q.test.sh (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
   printf '%s\n' 1 '' 2 THREE '  4' 5 6 7 8 > "$w/s.js" && git -C "$w" add -A || fail "the second fix could not be staged"
   LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
-    cachelistrun 'rerunsince "$wt" two "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+    rk_cacherun 'rerunsince "$wt" two "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tq.test.sh' ] \
     || fail "after a second fix to old line 3 of s.js (rerunsince \$wt two HEAD tree), the list dropped the pass of v.test.sh, which ran old lines 4 to 6 alone (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
@@ -547,11 +537,15 @@ t_rerunkeptlinestwice() {
 # untracked path) hands cachesums() the pass's files alone. Bug it catches: each lookup hashed the reads-only row's
 # files too, though its `-` key never matches a hash, so every lookup did that work for nothing.
 t_rerunhitsreads() {
-  setup '[]'
-  echo v > "$R/v.test.sh"; echo r > "$R/r.test.sh"
-  cachelistsetup v.test.sh r.test.sh
-  LASTPASS=$'v.test.sh\tv.test.sh' cachelistrun 'printf "%s\tc0\tr.test.sh\tr.test.sh\tnode_modules/x.js\n" -h9 >> "$TESTCACHE" || exit 1
-    eval "sums0 ()$(declare -f cachesums | tail -n +2)"; cachesums() { tee -a "$T/$CASE/hashed" | sums0 "$@"; }; cachehits "$wt" > /dev/null'
+  rk_cacheuse
+  local w=$T/$CASE/cards/c7
+  echo v > "$w/v.test.sh"; echo r > "$w/r.test.sh"
+  ( STATE=$ST/cards.jsonl; . "$SRC/lib/testcache.sh" && mkdir -p "${TESTCACHE%/*}" \
+    && printf 'h1\tc0\tv.test.sh\tv.test.sh\n-h9\tc0\tr.test.sh\tr.test.sh\tnode_modules/x.js\n' > "$TESTCACHE" \
+    && eval "sums0 ()$(declare -f cachesums | tail -n +2)" \
+    && cachesums() { tee -a "$T/$CASE/hashed" | sums0 "$@"; } \
+    && cachehits "$w" > /dev/null ) > "$T/$CASE/run.out" 2>&1 \
+    || fail "cachehits could not be run: $(cat "$T/$CASE/run.out")"
   [ "$(cat "$T/$CASE/hashed" 2>/dev/null)" = $'v.test.sh\tv.test.sh' ] \
     || fail "cachehits \$wt, with a pass of v.test.sh and a reads-only row of r.test.sh in \$TESTCACHE, gave cachesums other lines than the pass's: $(cat "$T/$CASE/hashed" "$T/$CASE/run.out" 2>&1)"
 }
@@ -564,13 +558,15 @@ t_rerunhitsreads() {
 # The sleep's own 20 s bounds the wait: a direct check cannot see a read but by its effect, and the stand-in for
 # timeout's pid ends by ALRM or by itself. The FIFO is opened and closed after, to free a blocked reader.
 t_rerunclocklogs() {
-  setup '[]'
-  local w=$T/$CASE/wt c
+  local w=$T/$CASE/wt
   mkdir -p "$w.testlog" && printf '%s\n' 'TESTRUN files=2' '== a.test.sh' '== b.test.sh' '-- timeout b.test.sh' > "$w.testlog/files" && mkfifo "$w.test" \
     || fail "the run's log and output could not be made"
-  c='sleep 20 & p=$!' # sleep: the stand-in for timeout's pid, ended by ALRM; its 20 s bound a clock that blocks
-  c+='; (TEST_LATE=1 testclock "$p" '"$(printf %q "$w.turnwait")"' 1) & c=$!; wait "$p"; echo "$?" > '"$(printf %q "$T/$CASE/rc")"
-  fx_in "$c"'; kill "$c" 2>/dev/null; exec 3<> '"$(printf %q "$w.test")"'; exec 3>&-; wait "$c"'
+  ( export HERE=$SRC CODE=$SRC ST=$T/$CASE/state STATE=$T/$CASE/state/cards.jsonl
+    . "$SRC/lib/slots.sh" && . "$SRC/lib/session.sh" && . "$SRC/lib/testlist.sh" || exit 9
+    sleep 20 & p=$! # sleep: the stand-in for timeout's pid, ended by ALRM; its 20 s bound a clock that blocks
+    (TEST_LATE=1 testclock "$p" "$w.turnwait" 1) & c=$!
+    wait "$p"; echo "$?" > "$T/$CASE/rc"
+    kill "$c" 2>/dev/null; exec 3<> "$w.test"; exec 3>&-; wait "$c" ) > "$T/$CASE/run.out" 2>&1
   [ "$(cat "$T/$CASE/rc")" = 142 ] && [ "$(cut -f2,3 "$w.late" 2>/dev/null)" = $'a.test.sh\t1' ] \
     || fail "testclock with TEST_LATE, a log naming a.test.sh open, b.test.sh timed out and a FIFO as the output, did not send ALRM (exit $(cat "$T/$CASE/rc")) or name a.test.sh in .late: $(cat "$w.late" "$T/$CASE/run.out" 2>&1)"
 }
@@ -579,9 +575,12 @@ t_rerunclocklogs() {
 # signature (testsig(), lib/attempts.sh) kept that time, so the same failure a run later, in 0.004s, was not read as a
 # repeat (testsigseen()) and went to another paid test-fix round.
 t_rerunsigunittest() {
-  setup '[]'; fx_wt "echo two >> a.txt" b.txt one
-  fx_in 'f() { jq -cn --arg t "$1" "{files: [{file: \"t.test.py\", fail: \"FAIL: test_a\", output: \"AssertionError: 1 != 2\nRan 3 tests in \(\$t)s\n\nFAILED (failures=1)\", cases: []}]}"; }
-    testsigkeep "$FXWT" "$(f 0.003)" || exit 3; testsigseen "$FXWT" "$(f 0.004)" && echo "a repeat"'
+  rk_cacheuse
+  local w=$T/$CASE/cards/c7
+  echo two >> "$w/a.txt"
+  ( cd "$R" && export BRANCH=main STUCK=60 && . "$SRC/lib/cardgit.sh" && . "$SRC/lib/attempts.sh" || exit 9
+    f() { jq -cn --arg t "$1" '{files: [{file: "t.test.py", fail: "FAIL: test_a", output: "AssertionError: 1 != 2\nRan 3 tests in \($t)s\n\nFAILED (failures=1)", cases: []}]}'; }
+    testsigkeep "$w" "$(f 0.003)" || exit 3; testsigseen "$w" "$(f 0.004)" && echo "a repeat" ) > "$T/$CASE/run.out" 2>&1; RC=$?
   [ "$RC" = 0 ] && grep -qx 'a repeat' "$T/$CASE/run.out" \
-    || fail "the same unittest failure, run in 0.004s in place of 0.003s, was not read as a repeat (exit $RC): $(cat "$FXWT.testsigs" "$T/$CASE/run.out" 2>&1)"
+    || fail "the same unittest failure, run in 0.004s in place of 0.003s, was not read as a repeat (exit $RC): $(cat "$w.testsigs" "$T/$CASE/run.out" 2>&1)"
 }

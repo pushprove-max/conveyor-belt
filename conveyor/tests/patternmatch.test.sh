@@ -242,3 +242,38 @@ t_patternnocard() {
   [ "$RC" = 0 ] && grep -qxF 'x-topic | LINT | mx/a.sh | new summary' "$T/$CASE/run.out" && ! grep -qF 'y-topic' "$T/$CASE/run.out" \
     || fail "the prompt with room for one known pattern did not name the x-topic the store wrote last (exit $RC): $(head -c 3000 "$T/$CASE/run.out")"
 }
+
+# Self-heals entry hf3aab18a9780. Bug it catches: psfacts() named only proposed and filed patterns in the scan prompt,
+# omitting closed ones, so rediscovering a closed topic created a second id instead of reopening the closed row. Closed
+# patterns must appear in their own reuse-id section (also when no proposed/filed pattern exists), never crowd proposed
+# patterns out of PSMAXKNOWN, never enter <id>.known, and returning a closed id in psend() must reopen the one row.
+t_patternclosedprompt() {
+  setup '[]'
+  local ta=$ST/testactions head a b out
+  head=$(git -C "$R" rev-parse HEAD) a=$(printf 'a%.0s' {1..40}) b=$(printf 'b%.0s' {1..40})
+  mkdir -p "$ta" && printf '%s\n' "$a" "$b" > "$ta/0000000000f7.shas" && echo '{}' > "$ta/0000000000f7.facts" \
+    || fail "the dossier could not be written"
+  jq -n '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [
+    {id: "old-closed", status: "closed", tier: "LINT", severity: "P2", target: "mx/a.sh", summary: "closed topic", closedAt: "2026-12-01T00:00:00Z", closedReason: "gone"},
+    {id: "open-one", status: "proposed", tier: "AREA-RULE", severity: "P2", target: "mx/b.sh", summary: "open topic"}]}' > "$ta/patterns.json" \
+    || fail "the store could not be written"
+  fx_in 'r="{\"since\": \"all\", \"area\": null, \"diffSpec\": null, \"diffs\": \"none\", \"commit\": \"'"$head"'\", \"source\": \"commits\"}"
+    PSMAXKNOWN=1; exec {TALOCK}>>"$TESTACTS/queue.lock" && psfacts 0000000000f5 && printf "%s\n" "$p"'
+  [ "$RC" = 0 ] && grep -qxF 'open-one | AREA-RULE | mx/b.sh | open topic' "$T/$CASE/run.out" \
+    && grep -qxF 'old-closed | LINT | mx/a.sh | closed topic' "$T/$CASE/run.out" \
+    && grep -qF 'do not give GONE for it' "$T/$CASE/run.out" \
+    && [ "$(jq -c . "$ta/0000000000f5.known")" = '["open-one"]' ] \
+    || fail "psfacts() did not name closed old-closed without crowding open-one or polluting .known (exit $RC): $(head -c 3000 "$T/$CASE/run.out"); known=$(cat "$ta/0000000000f5.known" 2>&1)"
+  # A store with only a closed pattern still tells the prompt its id so a rediscovery reopens it.
+  jq '.patterns |= map(select(.id == "old-closed"))' "$ta/patterns.json" > "$ta/patterns.tmp" && mv "$ta/patterns.tmp" "$ta/patterns.json" || fail "store trim"
+  fx_in 'r="{\"since\": \"all\", \"area\": null, \"diffSpec\": null, \"diffs\": \"none\", \"commit\": \"'"$head"'\", \"source\": \"commits\"}"
+    exec {TALOCK}>>"$TESTACTS/queue.lock" && psfacts 0000000000f6 && printf "%s\n" "$p"'
+  [ "$RC" = 0 ] && grep -qxF 'old-closed | LINT | mx/a.sh | closed topic' "$T/$CASE/run.out" \
+    || fail "psfacts() with only closed patterns did not name old-closed (exit $RC): $(head -c 3000 "$T/$CASE/run.out")"
+  printf '%s\n' 'PATTERN: old-closed | LINT | P2 | mx/a.sh | none | 1 | back again' \
+    'CARD: Lint it' 'FOR: old-closed' "PROOF: $a, $b" 'Add a lint.' '## Done when' '- The lint fails it.' 'END CARD' > "$ta/0000000000f7.txt"
+  fx_in 'psend "$TESTACTS/0000000000f7.txt" "{\"id\": \"0000000000f7\", \"mode\": \"history\", \"since\": \"all\"}" done > /dev/null'
+  out=$(jq -c '[.patterns[] | [.id, .status, .closedReason]]' "$ta/patterns.json")
+  [ "$RC" = 0 ] && [ "$out" = '[["old-closed","proposed",null]]' ] \
+    || fail "reusing old-closed did not reopen its one row (exit $RC): $out"
+}

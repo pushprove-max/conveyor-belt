@@ -146,8 +146,9 @@
       p.el.dataset.collapsed = String(collapsed);
       if (!collapsed) {
         p.body.classList.remove('folding');
-        // A panel not drawn while collapsed (draw(): its body hidden) is drawn with its latest part before its body shows.
-        if (p.dirty) app.draw(p, p.later, true);
+        // A panel not drawn while collapsed (draw(): its body hidden) is drawn with its latest part before its body shows,
+        // unless a shell view still hides it (data-ct-off).
+        if (p.dirty && !p.el.hasAttribute('data-ct-off')) app.draw(p, p.later, true);
         p.body.hidden = false;
       }
       else if (was === 'false' && !p.el.hidden && !p.body.hidden && motion()) fold(id, p);
@@ -156,10 +157,10 @@
       p.tools.collapse.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} ${p.mod.title}`);
       p.tools.collapse.replaceChildren(icon(collapsed ? 'right' : 'down'));
     });
-    // A panel this layout leaves out of view (another tab's, hidden or collapsed) is told so (its module's away(), when
-    // it has one): Health's Performance tab cancels its read in flight.
+    // A panel this layout leaves out of view (another tab's, hidden, collapsed or data-ct-off) is told so (its module's
+    // away(), when it has one): Health's Performance tab cancels its read in flight.
     panels.forEach((p, id) => {
-      if (typeof p.mod.away !== 'function' || (tabOf(id) === app.tab && !l.hidden.includes(id) && !l.collapsed.includes(id))) return;
+      if (typeof p.mod.away !== 'function' || (tabOf(id) === app.tab && !l.hidden.includes(id) && !l.collapsed.includes(id) && !p.el.hasAttribute('data-ct-off'))) return;
       try { p.mod.away(); } catch { /* the layout is applied all the same */ }
     });
     const vis = shown();

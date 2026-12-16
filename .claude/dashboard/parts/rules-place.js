@@ -156,7 +156,7 @@
   function put(n, f) {
     if (n === f) return;
     carry(n, f);
-    if (n.outerHTML === f.outerHTML && (how.stay ? stays(f) : !f.querySelector(CONTROLS))) { values(n, f); return; }
+    if ((how.stay ? stays(f) : !f.querySelector(CONTROLS)) && n.outerHTML === f.outerHTML) { values(n, f); return; }
     attrs(n, f);
     if (n.matches(CONTROLS)) handlers(n, f);
     // Read before its parts move: a select whose options are put in n has no value of its own.

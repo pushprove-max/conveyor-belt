@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Card Inspector's step rows (Steps & Timeline, "Show the time of every step"): a model, an effort and a cost pill
-// on each step that ran a model (issue 3053, slice 2; app-steps.js metaPills, ct-shell.css .tl-meta). The card's
+// on each step that ran a model (issue 3053, slice 2; app-steps.js metaPills, ct-panels.css .tl-meta). The card's
 // dollars and records are the snapshot's own (conveyor/pylib/tests/steppills-card.fixture.json, which
 // test_snapshot_steppills.py checks against the whole snapshot: a Claude build, the tests, a Claude judge, a Codex
 // review, its lint and a running fix). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.

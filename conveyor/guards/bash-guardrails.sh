@@ -479,7 +479,7 @@ short_value() {
 }
 unwrap() {
   local w o s l f SEG_WORDS=()
-  PREFIX=([mode]=$1 [keep]=1 [brief]=0)
+  PREFIX=([mode]=$1 [keep]=1 [brief]=0 [noexec]=0)
   WRAP=("${@:2}")
   while [ ${#WRAP[@]} -gt 0 ]; do
     while [[ ${WRAP[0]-} == *=* ]]; do
@@ -515,6 +515,7 @@ unwrap() {
       o=${WRAP[0]}; WRAP=("${WRAP[@]:1}")
       [ "$o" = -- ] && break
       if [[ $o == --* ]]; then
+        [[ $w == bash || $w == sh ]] && [ "$o" = --noexec ] && PREFIX[noexec]=1
         [[ $o == *=* ]] && continue
         for f in ${l//|/ }; do
           [[ $f == "${o#--}"* ]] && { WRAP=("${WRAP[@]:1}"); break; }
@@ -523,7 +524,10 @@ unwrap() {
         WRAP=()
         return 0
       elif short_value "$o" "$s" && [ -z "${BASH_REMATCH[2]}" ]; then
+        [[ $w == bash || $w == sh ]] && [[ ${o%%[oO]*} == *n* || ( ${BASH_REMATCH[1]} == o && ${WRAP[0]-} == noexec ) ]] && PREFIX[noexec]=1
         WRAP=("${WRAP[@]:1}")
+      elif [[ $w == bash || $w == sh ]] && [[ ${o%%[oO]*} == *n* || $o =~ ^-[^oO]*onoexec$ ]]; then
+        PREFIX[noexec]=1
       fi
     done
     if [ "$w" = timeout ] && [ ${#WRAP[@]} -gt 0 ]; then

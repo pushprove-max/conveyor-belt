@@ -6,6 +6,7 @@ module named below changes, or from the repository's root: python3 -S -m unittes
 # unit: conveyor/pylib/snapshot/__init__.py
 # unit: conveyor/pylib/snapshot/cards.py
 import importlib
+import json
 import os
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ control = importlib.import_module("pylib.control")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 metrics = importlib.import_module("pylib.snapshot.metrics")
 snapmain = importlib.import_module("pylib.snapshot.snapmain")
+upnext = importlib.import_module("pylib.snapshot.upnext")
 enc = views.enc
 
 YES, LINTYES = "needs yes:", "lint yes:"
@@ -362,6 +364,23 @@ class Cards(unittest.TestCase):
             return cards.waitson(q, rows, [], None, [], "built", SHUTS, YES, LINTYES, now)["waiting"][0]["waitsOn"]
         self.assertEqual(state(lines), [{"issue": 7, "state": "filing its follow-ups"}])
         self.assertEqual(state(lines + [filed]), [{"issue": 7, "state": "waiting for a fresh issue list"}])
+
+    def test_wontclose_asked_filed_does_not_hold_dependents(self):
+        """Bug caught (h0845c170b29f): wontclose() writes a filed line with only {asked: [...]} before closed.
+        filingnow() (jq and Python) and filingstates() treated that line as a recent landing filing and held dependents
+        of #7 until a fresher open-issue read, even though no review follow-ups were filed."""
+        cs = [
+            {"card": "k7", "issue": 7, "step": "picked", "time": "2026-11-01T00:00:00Z"},
+            {"card": "k7", "issue": 7, "step": "filed", "time": "2026-11-01T00:00:05Z", "asked": [20]},
+            {"card": "k7", "issue": 7, "step": "closed", "time": "2026-11-01T00:00:06Z", "reason": "Won't fix"},
+        ]
+        iss = [{"number": 8, "body": "Depends on: #7", "readAt": "2026-11-01T00:00:04Z"}]
+        args = ("--argjson", "cards", json.dumps(cs))
+        self.assertEqual(snapfix.jq(snapfix.quoted("lib/prompts.sh", "DEPS") + " filingnow($cards; readat)", iss, *args), "[]")
+        self.assertEqual(cards.filingnow(cs, cards.readat(iss)), [])
+        self.assertEqual(cards.filingstates(cs, cards.readat(iss)), {})
+        self.assertEqual(snapfix.jq(snapfix.quoted("lib/prompts.sh", "DEPS") + " graph($cards)", iss, *args), '{"8":[]}')
+        self.assertEqual(enc(upnext.graph(cs, iss)), '{"8":[]}')
 
     def test_only_named_shut_dependencies_can_be_removed(self):
         """Offering Remove for a follow-up fails because it is absent from the waiting issue's Depends on line."""

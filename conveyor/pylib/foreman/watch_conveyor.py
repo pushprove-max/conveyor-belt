@@ -303,20 +303,22 @@ class Poll:
 
     def putnow(self, rows, late=False):
         """The rows wake now, in a wake of their own, marked reported (in $SEEN and sent); 2 when the session's process
-        has ended, 1 when the wake was not put. The landings held of the records read so far go in it too, as they go
-        with any wake: a live waiter can relay this wake and stop the watcher before the poll ends, and their key would
-        then stay unreported with no new problem left to send them with. For the same stop, each record failed so far
-        is timed now (downend()). late (a wake put once the last record was read: records()' wake of the last record,
-        restuck()'s and reidle()'s, each of which takes the place of run()'s own wake when no other row is new): the
-        lines of reminders() go in it too, kept in lates, so a later wake of the poll leaves them out, unless the wake
-        holds idle rows alone (idle_fresh.py takes an idle line out of a wake whose project is busy again, and a
-        reminder left with an idle-only wake would wake under a heading with no project)."""
+        has ended, 1 when the wake was not put. Unreported set-aside notes and landings held of the records read so far
+        go in it too, as they go with any wake: a live waiter can relay this wake and stop the watcher before the poll
+        ends, and their key would then stay unreported with no new problem left to send them with. For the same stop,
+        each record failed so far is timed now (downend()). late (a wake put once the last record was read: records()'
+        wake of the last record, restuck()'s and reidle()'s, each of which takes the place of run()'s own wake when no
+        other row is new): the lines of reminders() go in it too, kept in lates, so a later wake of the poll leaves
+        them out, unless the wake holds idle rows alone (idle_fresh.py takes an idle line out of a wake whose project
+        is busy again, and a reminder left with an idle-only wake would wake under a heading with no project)."""
         if ended():
             return 2
         self.downend()
         s = common_wake.lines_of(R.SEEN)
+        have = {key2(x) for x in rows}
+        notes = [x for x in self.cur if f(x, 2) == "set aside" and f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != "" and key2(x) not in have]
         held = [_landed(x) for x in self.cur if f(x, 2) == "held landing" and f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
-        rows = [x for x in rows + heldtext(held) if x != ""]
+        rows = [x for x in rows + notes + heldtext(held) if x != ""]
         lt = self.reminders(rows) if late and any(not idle.iskey(f(x, 1)) for x in rows) else []
         with defer_stop():
             if not common.pending_put(wake(rows) + "".join(x + "\n" for x in lt)):
@@ -562,8 +564,9 @@ def age(rec, now):
 def status_snap(repo, main, errf):
     """The record's snapshot for the status, its first line printed when it is the one kept, the seconds since it
     was read (kept: 0 for one read now; for the one kept, now less its file's time, None when that does not read), as its
-    snapshotAge is its age when it was read, and now: the clock just after the ask, so each age the status prints counts
-    the ask's own time (up to its limit) and the earlier projects' reads; (None, None, now) when there is none."""
+    snapshotAge is its age when it was read, now: the clock just after the ask, so each age the status prints counts
+    the ask's own time (up to its limit) and the earlier projects' reads, and stale: whether it fell back to the saved
+    snapshot file; (None, None, now, False) when there is none."""
     R.truncate(errf)
     rc, rec = R.ask(repo, main, "snapshot", err=errf)
     now = R.now_of()
@@ -573,19 +576,19 @@ def status_snap(repo, main, errf):
         rec = common._read(p)
         if not common_wake.has_object(rec):
             print(f"{repo}: no snapshot ({w})")
-            return None, None, now
+            return None, None, now, False
         try:
             kept = max(0.0, now - os.path.getmtime(p))
         except OSError:
             kept = None
         print(f"{repo}: the last snapshot, made {age(rec, now)} (a new one failed: {w}):")
-        return rec, kept, now
+        return rec, kept, now, True
     R.keepsnap(repo, rec)
     # and its notes: one said once (a set-aside record that stays: qsay(), lib/views.sh) dropped here is said by no later read
     for x in lines(readtext(errf) or ""):
         if x.strip(" \t"):
             print(f"{repo}: {x}")
-    return rec, 0, now
+    return rec, 0, now, False
 
 
 def status_relheld(repo):
@@ -598,7 +601,7 @@ def status_relheld(repo):
 
 def status_one(repo, main, errf):
     """One record's lines of the status (status() says what they are), each age from the clock of its snapshot's read."""
-    rec, kept, now = status_snap(repo, main, errf)
+    rec, kept, now, stale = status_snap(repo, main, errf)
     sys.stdout.flush()
     if rec is None:
         status_relheld(repo)
@@ -614,7 +617,7 @@ def status_one(repo, main, errf):
     status_belt(repo, rec, now, kept)
     if eng:
         print(eng)
-    status_needs(repo, rec, now)
+    status_needs(repo, rec, now, stale=stale)
 
 
 def status_belt(repo, rec, now, kept):
@@ -638,7 +641,7 @@ def status_belt(repo, rec, now, kept):
         print(f"{repo}: the snapshot's belt does not read")
 
 
-def status_lanes(repo, rec, now):
+def status_lanes(repo, rec, now, stale=False):
     """The status's "waits for a lane" lines (live.lanebusy(), from the snapshot's queue.laneBusy), after its "needs
     you" lines, where the owner's yes lines are: a queue that does not start while lanes are free is a wait, not a
     fault. Then, above the held list, one line "<repo> released but held: <part>, ..." of the parts the Stop hook
@@ -647,7 +650,7 @@ def status_lanes(repo, rec, now):
     for a snapshot that does not parse: the status says that above."""
     vs = [v for v in common_wake.vals(rec) or [] if isinstance(v, dict)]
     for v in vs:
-        for x in live.lanebusy(repo, v):
+        for x in live.lanebusy(repo, v, stale=stale):
             print(x)
     status_relheld(repo)
     for v in vs:
@@ -655,19 +658,19 @@ def status_lanes(repo, rec, now):
             print(x)
 
 
-def status_needs(repo, rec, now):
+def status_needs(repo, rec, now, stale=False):
     """The status's "needs you" lines of the snapshot, and its cards not yet reported."""
     rc, probs = R.problems(rec, "--argjson", "push", "-1", "--argjson", "now", str(now), "--argjson", "poll", str(R.POLL), "--argjson", "await",
                            "[]", "--argjson", "hist", "[null]", "--argjson", "filed", json.dumps(common.filed_of(repo)),
                            "--slurpfile", "kinds", R.KINDS, nowblocked=True)
     if rc != 0:
         print("needs you: unknown, the snapshot holds no health record")
-        status_lanes(repo, rec, now)
+        status_lanes(repo, rec, now, stale=stale)
         return
     for x in probs:
         if f(x, 0) != "" and f(x, 1) not in QUIET:
             print("needs you: " + f(x, 3))
-    status_lanes(repo, rec, now)
+    status_lanes(repo, rec, now, stale=stale)
     for x in unreported(now, [f"{repo}\t{x}" for x in probs if x != ""]):
         print(x.split(" ", 1)[-1])
 

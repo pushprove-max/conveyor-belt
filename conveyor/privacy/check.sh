@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The privacy check (plan docs/plans/conveyor-plugin-2026-11-10.md, section 8, P4).
-# Usage: check.sh [--terms <file>] [<file>...]   (no file: standard input, named -)
+# Usage: check.sh [--terms <file>] [<file>...]   (no file: piped or redirected stdin, named -; exits 2 on a terminal)
 #        check.sh --terms <file> --mask <key>...
 # Prints one line per hit, <file>:<line>: <pattern name>, never the matched text; exit 0 with no hit, 1 with any,
 # 2 when a file or the terms file cannot be read (a directory cannot).
@@ -95,7 +95,13 @@ ta' "$1" | grep -anoE -- "$rx" | grep -avE '^[0-9]+:/(Users|home)/dev\.*([^A-Za-
 termhit() { # <file> <name shown> <terms file line> <grep options> <term>
   grep "$4" -- "$5" "$1" | cut -d: -f1 | while read -r l; do echo "$2:$l: private term (terms file line $3)"; done
 }
-[ $# -gt 0 ] || set -- -
+if [ $# -eq 0 ]; then
+  if [ -t 0 ]; then
+    echo "privacy: no files given and stdin is a terminal; pass file paths, or pipe stdin (or pass -)" >&2
+    usage
+  fi
+  set -- -
+fi
 for f; do
   if [ "$f" = - ]; then cat > "$T" || exit 2; src=$T; else { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "privacy: $f cannot be read" >&2; exit 2; }; src=$f; fi
   out=$(one "$src" "$f") # grep's no-match exit is not an error: each file was checked readable above

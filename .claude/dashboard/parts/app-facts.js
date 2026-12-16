@@ -3,7 +3,7 @@
 // a count tile (count), a measure (measure), a named thing (named) and a list of them (names), as the five rules of the Board's facts draw
 // them, and the issue a card names (issueRef). A state stays the Board's chip; a reason in words stays a sentence. Each sets only text (textContent), class
 // names and attributes, and a bar's width through the style object: no HTML from the text and no style attribute in
-// the markup, so the page's CSP holds. Their look is ct-shell.css's (.fact-*). Part of app.js, which hands it `app` as it
+// the markup, so the page's CSP holds. Their look is ct-panels.css's (.fact-*). Part of app.js, which hands it `app` as it
 // loads (DASH_APP.core); boot.js loads it after app-format.js.
 (() => {
   'use strict';

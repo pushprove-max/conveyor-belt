@@ -261,27 +261,29 @@
   function redrawAll() {
     panels.forEach((p) => { p.drawn = undefined; });
     if (app.last) idsOf(app.tab).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
-    // The tabs' marks too: they count the project in view (the Rules tab's mark of a project not set up).
-    drawTabs();
+    // The head before the tabs' marks: ct-shell draws after drawHead so machine head and overlays are current.
     drawHead();
+    drawTabs();
     arrangeSoon();
   }
-  // ---- what the live feed's snapshot leaves out: another project's parts and the Self-heals list (GET part) ----
-  // The snapshot holds the parts of one project alone, the one the feed asked for (feedRepo(), below; the
-  // project the Board steers when it asked for none, or for one the server does not hold): the Board's, the Rules', the Tests' and the
-  // Benchmarks' others are empty, and the declined part omits heals in favor of healsSummary. Data.js holds them all (app.last.cut is false).
+  // ---- what the live feed's events leave out: another project's parts and the Self-heals list (GET part) ----
+  // Each SSE snapshot and panel event holds the parts of one project alone, the one the feed asked for (feedRepo(),
+  // below; the project the Board steers when it asked for none, or for one the server does not hold): the Board's,
+  // the Rules', the Tests' and the Benchmarks' others are empty, and the declined part omits heals in favor of
+  // healsSummary. Data.js holds them all (app.last.cut is false).
   // Each tab, with the server's name of it and the parts it asks for. Rules asks for every project's (Presets and Set
   // up a project list each one); Self-heals for its list, which holds every project's entries. Plan (parts/plan-page.js)
   // asks for the Rules part of the steered project alone, and waits for it.
   const PART_TABS = { overview: ['overview', ['board', 'rules']], rules: ['rules', ['rules']], tests: ['tests', ['tests']], bench: ['bench', ['bench']], selfheals: ['heals', ['declined']],
     plan: ['rules', ['rules']] };
   const PARTS_OF = Object.fromEntries(Object.values(PART_TABS));  // the server's tab -> its parts
+  const CACHE_PARTS = Array.from(new Set(Object.values(PARTS_OF).flat()));  // every part GET /part fetches
   // The tabs whose parts the panels of tab t read too (reads, panel(): the Rules tab's Card Spine row reads the Tests
   // part, parts/rules-spine.js): their asks go out with t's own, and their answer draws those panels again (redrawParts).
   const readTabs = (t) => Object.keys(PART_TABS).filter((k) => k !== t && idsOf(t).some((id) => app.readsOf(id).includes(PART_TABS[k][1][0])));
   const own = (o, k) => Boolean(o) && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
   const nonNegInt = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
-  // Compact active Self-heals counts attached to a cut declined snapshot (dashboard_server_base.py heals_summary):
+  // Compact active Self-heals counts attached to a cut declined snapshot (dashboard_server_feed.py heals_summary):
   // {active, byRepo: {repo: count}}. Null when absent or of another shape (an older server's cut snapshot).
   function healsSummary(d) {
     const s = isObj(d) ? d.healsSummary : null;
@@ -302,65 +304,123 @@
   const partData = (id) => { const p = app.last && app.last.panels[id]; return p && !p.error && p.data && typeof p.data === 'object' ? p.data : null; };
   // Whether part data d holds project r: its own, one of its others, or no project of its list (nothing to ask for).
   const holds = (d, r) => !d || d.repo === r || !Array.isArray(d.repos) || !d.repos.includes(r) || own(d.others, r);
-  // The asks tab t still needs, each [the server's tab, project]: none with data.js's data.
-  function partsNeeded(t) {
+  // The asks tab t still needs, each [the server's tab, project]: none with data.js's data. When includeStale is true
+  // (askParts), also includes loaded details kept visible while refreshing after an invalidation; waiting() leaves it
+  // false so kept details never flash a loading skeleton or error state.
+  const staleKey = (id, repo) => (id === 'declined' ? 'declined' : `${id} ${repo}`);
+  function partsNeeded(t, includeStale = false) {
     const at = PART_TABS[t];
     if (!at || !app.last || !app.last.cut) return [];
     const [tab, ids] = at;
-    if (tab === 'heals') { const d = partData('declined'), r = projectOnly() || repoNames()[0]; return d && !own(d, 'heals') && r ? [[tab, r]] : []; }
+    if (tab === 'heals') {
+      const d = partData('declined'), r = projectOnly() || repoNames()[0];
+      return d && (!own(d, 'heals') || (includeStale && partStale.has('declined'))) && r ? [[tab, r]] : [];
+    }
     const d = partData(ids[0]), want = t === 'rules' ? (d && Array.isArray(d.repos) ? d.repos : []) : [projectOnly() || param('repo')];
-    return want.filter((r) => typeof r === 'string' && ids.some((id) => !holds(partData(id), r))).map((r) => [tab, r]);
+    return want.filter((r) => typeof r === 'string' && ids.some((id) => {
+      const pd = partData(id);
+      if (!holds(pd, r)) return true;
+      return includeStale && pd && pd.repo !== r && partStale.has(staleKey(id, r));
+    })).map((r) => [tab, r]);
   }
-  // Each ask out (its key: the tab and project) with the data it was asked for, and the reason of each that failed.
-  const partOut = new Map(), partFailed = new Map();
-  // Asks for what the tab in view needs and the page does not hold: from setProject(), setTab() and each snapshot. An
-  // ask that failed is asked again then. The answer goes into the part the page holds, if that part is still from the
-  // data it was asked for and does not hold it yet; then the panels are drawn again.
-  function askParts() {
-    if (!/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return;
-    // Every page counts every tab from the same data (the Board on each tab, and a page with the head alone): a cut
-    // snapshot carries declined.healsSummary so non-Self-heals tabs paint the badge without fetching heals; older
-    // servers without healsSummary still fall back to fetching selfheals in the background. A page that shows a panel
-    // on every tab (index.html's Action Dock) names its tab in app.alsoAsks: its parts are asked for whatever tab is in view.
+  // Each ask out (its key: the tab and project) with its request token, the reason of each that failed, stale loaded
+  // details being refreshed in the background (partStale), and live watchers of extra [serverTab, repo] scopes shown
+  // on screen outside activeTabs()'s own project (Plan's picker, open Card Inspector, Push & Checks multi-project view).
+  const partOut = new Map(), partFailed = new Map(), partStale = new Set(), partWatchers = new Set();
+  function watchParts(fn) { partWatchers.add(fn); }
+  function extraAsks() {
+    if (!app.last || !app.last.cut) return [];
+    const seen = new Set(), out = [];
+    for (const fn of partWatchers) {
+      for (const [tab, repo] of fn()) {
+        const k = `${tab} ${repo}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push([tab, repo]);
+      }
+    }
+    return out;
+  }
+  // Drops in-flight, failure and asked markers for server tabs covering any part in ids (server restart / full reset):
+  // late responses from earlier asks see their token gone and are ignored.
+  function dropPartCache(ids) {
+    const affected = new Set(Object.entries(PARTS_OF).filter(([, ps]) => ps.some((id) => ids.includes(id))).map(([tab]) => tab));
+    for (const k of Array.from(partOut.keys())) if (affected.has(k.split(' ')[0])) partOut.delete(k);
+    for (const k of Array.from(partFailed.keys())) if (affected.has(k.split(' ')[0])) partFailed.delete(k);
+    for (const k of Array.from(projectAsked)) if (affected.has(k.split(' ')[0])) projectAsked.delete(k);
+  }
+  // Tabs whose parts are actively needed right now: the tab in view, tabs whose parts it reads (Rules -> Tests),
+  // Action Dock tabs (alsoAsks), and Self-heals only for older servers without healsSummary.
+  function activeTabs() {
     const tabs = [app.tab, ...readTabs(app.tab), ...(Array.isArray(app.alsoAsks) ? app.alsoAsks : [])];
     if (healsBadgeNeedsFetch(partData('declined'))) tabs.push('selfheals');
-    Array.from(new Set(tabs)).flatMap(partsNeeded).forEach(([tab, repo]) => askOne(tab, repo));
+    return Array.from(new Set(tabs));
+  }
+  // Whether project repo's extra copy in part id.others is actively shown right now and must stay visible while
+  // refreshing instead of flashing a loading state.
+  function needRepo(id, repo) {
+    const tabs = activeTabs();
+    if (id === 'rules' && tabs.includes('rules')) return true;
+    const cur = projectOnly() || param('repo');
+    if (cur === repo && tabs.some((t) => PART_TABS[t] && PART_TABS[t][1].includes(id))) return true;
+    return extraAsks().some(([tab, r]) => r === repo && PARTS_OF[tab].includes(id));
+  }
+  // Asks for what the tab in view needs and the page does not hold (or holds as stale): from setProject(), setTab(),
+  // each snapshot and each incremental panel event. An ask that failed is asked again then.
+  function askParts() {
+    if (!/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return;
+    activeTabs().flatMap((t) => partsNeeded(t, true)).forEach(([tab, repo]) => askOne(tab, repo));
+    extraAsks().forEach(([tab, repo]) => {
+      if (partFailed.has(`${tab} ${repo}`)) return;
+      if (PARTS_OF[tab].some((id) => {
+        const pd = partData(id);
+        return !holds(pd, repo) || (pd && pd.repo !== repo && partStale.has(staleKey(id, repo)));
+      })) askOne(tab, repo);
+    });
     projectWanted.forEach((repo) => askProject(repo));
   }
-  // One ask: the server's tab's parts of project repo, once for each snapshot.
+  // Clears stale markers for every part served by one completed GET /part (tab, repo).
+  function clearStale(tab, repo) {
+    PARTS_OF[tab].forEach((id) => partStale.delete(staleKey(id, repo)));
+  }
+  // One ask: the server's tab's parts of project repo, once while its token stays current.
   function askOne(tab, repo) {
-    const k = `${tab} ${repo}`, from = app.last;
-    if (partOut.get(k) === from) return;
-    partOut.set(k, from); partFailed.delete(k);
+    const k = `${tab} ${repo}`;
+    if (partOut.has(k)) return;
+    const token = {};
+    partOut.set(k, token); partFailed.delete(k);
     const done = (why) => {
-      if (partOut.get(k) !== from) return;
+      if (partOut.get(k) !== token) return;
       partOut.delete(k);
-      if (app.last !== from) return;  // a newer snapshot: it asks again for what it lacks
       if (why) partFailed.set(k, why);
+      else {
+        clearStale(tab, repo);
+        if (tab === 'overview') projectWanted.delete(repo);
+      }
       redrawParts(PARTS_OF[tab]);
       const then = projectThen.get(k);
       projectThen.delete(k);
       if (then) then();
     };
     window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=${tab}`).then((r) => (r.ok ? r.json() : r.text().then((t) => { throw new Error(String(t).trim() || `the Board answered ${r.status}`); })))
-      .then((x) => done(app.last === from ? keepPart(x, tab, repo) : ''), (e) => done(String((e && e.message) || e)));
+      .then((x) => done(partOut.get(k) === token ? keepPart(x, tab, repo) : ''), (e) => done(String((e && e.message) || e)));
   }
   // The Board's and Rules' parts of project repo, for a card of it that a panel shows while another project is steered
   // (the Card Inspector, through the Board's cardFoot): asked for as askParts() asks, whatever tab is in view, once a
-  // snapshot, so a failed ask is not sent again before the next one; askParts() asks again at each snapshot until the
-  // page holds them (projectWanted). Gives back '' while they are asked for (the
-  // Board's panels are drawn again with the answer), why the last ask failed, or null with nothing to wait for (the page
-  // holds them, the host has no such project, or the page cannot ask: data.js holds every project's). then: called once
-  // the ask out ends, as a failed ask changes no part (the caller's own panel is then drawn again).
-  const projectAsked = new Map(), projectThen = new Map();  // each ask's key, with the snapshot it was asked at; with its then
+  // snapshot or invalidated panel rev, so a failed ask is not sent again before the next one; askParts() asks again
+  // until the page holds them (projectWanted). Gives back '' while they are asked for (the Board's panels are drawn
+  // again with the answer), why the last ask failed, or null with nothing to wait for (the page holds them, the host
+  // has no such project, or the page cannot ask: data.js holds every project's). then: called once the ask out ends,
+  // as a failed ask changes no part (the caller's own panel is then drawn again).
+  const projectAsked = new Set(), projectThen = new Map();  // asks tried in this version; callback when done
   const projectWanted = new Set();  // the projects asked for that the page does not hold yet
   function askProject(repo, then) {
     if (typeof repo !== 'string' || !repo || !app.last || !app.last.cut || !/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return null;
-    if (PARTS_OF.overview.every((id) => holds(partData(id), repo))) { projectWanted.delete(repo); return null; }
-    projectWanted.add(repo);
     const k = `overview ${repo}`;
+    if (PARTS_OF.overview.every((id) => holds(partData(id), repo))) { projectWanted.delete(repo); projectThen.delete(k); return null; }
+    projectWanted.add(repo);
     if (typeof then === 'function') projectThen.set(k, then);
-    if (projectAsked.get(k) !== app.last) { projectAsked.set(k, app.last); askOne('overview', repo); }
+    if (!projectAsked.has(k)) { projectAsked.add(k); askOne('overview', repo); }
     if (!partOut.has(k)) projectThen.delete(k);
     return partFailed.get(k) || '';
   }
@@ -372,8 +432,8 @@
     const from = (id) => ids.some((x) => app.drawsFrom(id, x));  // drawn from one of the parts, or reads one
     panels.forEach((p, id) => { if (from(id)) p.drawn = undefined; });
     if (app.last) idsOf(app.tab).filter(from).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
-    drawTabs();
     drawHead();
+    drawTabs();
     arrangeSoon();
   }
   // Puts the answer to one ask into the parts the page holds; gives back what is wrong with it ('' when nothing).
@@ -385,39 +445,150 @@
       if (!p || typeof p !== 'object') return `the Board sent no ${id} part`;
       if (p.error) return String(p.error);
       if (!p.data || typeof p.data !== 'object') return `the Board sent no ${id} data`;
-      const why = keepOne(id, p.data, repo);
+      const why = keepOne(id, p.data, repo, true);
       if (why) return why;
     }
     return '';
   }
   // One part of an answer (its data p) into the part id the page holds: declined's Self-heals list, or project repo's
-  // part under others. What is wrong with it, or ''.
-  function keepOne(id, p, repo) {
+  // part under others. replace: true to overwrite stale carried-forward data. What is wrong with it, or ''.
+  function keepOne(id, p, repo, replace = false) {
     const d = partData(id), put = (data) => { app.last.panels[id] = Object.assign({}, app.last.panels[id], { data: Object.assign({}, d, data) }); };
     if (id === 'declined') {
       if (!Array.isArray(p.heals)) return 'the Board sent no Self-heals list';
-      if (d && !own(d, 'heals')) put({ heals: p.heals });
+      if (d && (!own(d, 'heals') || replace)) put({ heals: p.heals });
       return '';
     }
     if (p.repo !== repo) return `the Board sent the ${id} part of another project`;
     const v = Object.assign({}, p);
-    delete v.repos; delete v.others;
+    delete v.repos; delete v.others; delete v.modelNames; delete v.openSplits;
     // fromEntries: a key is a key (a project named __proto__ sets no prototype, as Object.assign's would).
-    if (!holds(d, repo)) put({ others: Object.fromEntries(Object.entries(d.others && typeof d.others === 'object' ? d.others : {}).concat([[repo, v]])) });
+    if (d && d.repo !== repo && Array.isArray(d.repos) && d.repos.includes(repo) && (!own(d.others, repo) || replace)) {
+      put({ others: Object.fromEntries(Object.entries(d.others && typeof d.others === 'object' ? d.others : {}).concat([[repo, v]])) });
+    }
     return '';
   }
-  // A new snapshot keeps what the page held of each part whose rev it did not change (the same part of data.js): a
-  // project or the Self-heals list asked for before a reconnect is not asked for again. Only revs of one server run
-  // (run, its revsRun) compare: a server started again counts from 1, so with another run, or none named, it asks again.
-  function keepAsked(was) {
-    if (!was || !app.last.cut || !app.last.run || was.run !== app.last.run) return;
-    new Set(Object.values(PARTS_OF).flat()).forEach((id) => {
-      const r = app.last.revs.get(id), p = was.panels[id], old = p && !p.error && p.data && typeof p.data === 'object' ? p.data : null;
-      if (!r || was.revs.get(id) !== r || !old || !partData(id)) return;
-      if (id === 'declined') { keepOne(id, old, ''); return; }
-      const o = old.others && typeof old.others === 'object' ? old.others : {};
-      [[old.repo, old]].concat(Object.entries(o)).forEach(([repo, v]) => { if (typeof repo === 'string' && v && typeof v === 'object') keepOne(id, v, repo); });
+  const dataOf = (p) => (p && !p.error && p.data && typeof p.data === 'object' ? p.data : null);
+  const subRevOf = (id, scope) => {
+    const m = app.last && app.last.partRevs instanceof Map ? app.last.partRevs.get(id) : null;
+    return m instanceof Map ? m.get(scope) : undefined;
+  };
+  // Whether scope of part id did not change between the previous and current event of the same server run: compares
+  // per-scope partRevs when present (so unrelated changes to declined.lines or another project never invalidate), and
+  // falls back to the panel rev for older servers without partRevs.
+  function sameScopeRev(id, scope, wasRev, wasPartRevs, sameRun) {
+    if (!sameRun) return false;
+    const curSub = subRevOf(id, scope), wasSub = wasPartRevs instanceof Map ? wasPartRevs.get(scope) : undefined;
+    if (curSub) return wasSub === curSub;
+    const curRev = app.last && app.last.revs instanceof Map ? app.last.revs.get(id) : undefined;
+    return Boolean(curRev && wasRev === curRev);
+  }
+  // Invalidates cached ask state for one (tab, repo) or every repo of a tab: drops any superseded in-flight token so
+  // its late response cannot overwrite a newer rev, and clears failure/asked markers so the scope fetches fresh data.
+  function invalidateKey(k) {
+    partOut.delete(k);
+    partFailed.delete(k);
+    projectAsked.delete(k);
+  }
+  function invalidatePart(id, repo) {
+    const tabs = Object.entries(PARTS_OF).filter(([, ps]) => ps.includes(id)).map(([tab]) => tab);
+    if (repo) tabs.forEach((tab) => invalidateKey(`${tab} ${repo}`));
+    else {
+      const match = (k) => tabs.includes(k.split(' ')[0]);
+      Array.from(new Set([...partOut.keys(), ...partFailed.keys(), ...projectAsked])).filter(match).forEach(invalidateKey);
+    }
+  }
+  // Reconciles loaded Self-heals details from wasPart into app.last.panels.declined.
+  function reconcileDeclined(d, old, wasRev, wasPartRevs, sameRun) {
+    if (!d || own(d, 'heals')) { partStale.delete('declined'); return; }
+    const fresh = !partStale.has('declined') && sameScopeRev('declined', 'heals', wasRev, wasPartRevs, sameRun);
+    if (old && Array.isArray(old.heals)) {
+      if (fresh) { keepOne('declined', old, '', true); return; }
+      if (activeTabs().includes('selfheals')) { keepOne('declined', old, '', true); partStale.add('declined'); }
+      else partStale.delete('declined');
+      invalidatePart('declined', null);
+    } else if (!fresh) {
+      partStale.delete('declined');
+      invalidatePart('declined', null);
+    }
+  }
+  // Reconciles loaded extra details (declined.heals or PROJECT_PARTS others) from wasPart into app.last.panels[id]:
+  // unchanged scopes stay fresh with zero re-fetch; invalidated scopes that are actively shown stay visible while
+  // refreshing in the background (partStale); invalidated unused scopes are dropped so stale data is never shown.
+  function reconcilePart(id, wasPart, wasRev, wasPartRevs, sameRun) {
+    const d = partData(id), old = dataOf(wasPart);
+    if (id === 'declined') { reconcileDeclined(d, old, wasRev, wasPartRevs, sameRun); return; }
+    if (!d) { for (const sk of Array.from(partStale)) if (sk.startsWith(`${id} `)) partStale.delete(sk); return; }
+    const repos = Array.isArray(d.repos) ? d.repos : [];
+    for (const sk of Array.from(partStale)) {
+      if (sk.startsWith(`${id} `) && (sk.slice(id.length + 1) === d.repo || !repos.includes(sk.slice(id.length + 1)))) partStale.delete(sk);
+    }
+    const oldMap = new Map();
+    if (old) {
+      if (typeof old.repo === 'string' && old.repo) oldMap.set(old.repo, old);
+      if (old.others && typeof old.others === 'object') Object.entries(old.others).forEach(([r, v]) => { if (v && typeof v === 'object') oldMap.set(r, v); });
+    }
+    repos.forEach((r) => {
+      if (typeof r !== 'string' || r === d.repo) return;
+      const sk = staleKey(id, r), fresh = !partStale.has(sk) && sameScopeRev(id, r, wasRev, wasPartRevs, sameRun);
+      if (oldMap.has(r) && fresh) { keepOne(id, oldMap.get(r), r, true); return; }
+      if (!fresh) {
+        if (oldMap.has(r) && needRepo(id, r)) { keepOne(id, oldMap.get(r), r, true); partStale.add(sk); }
+        else partStale.delete(sk);
+        invalidatePart(id, r);
+      }
     });
+  }
+  // Removes stale carried-forward details that are no longer actively needed (or belong to dropRepo, which just became
+  // the active project and must not render stale cached data while its fresh data loads).
+  function pruneStale(dropRepo) {
+    if (!app.last || !app.last.cut) return;
+    for (const repo of Array.from(projectWanted)) {
+      if (repo === dropRepo || !needRepo('board', repo)) projectWanted.delete(repo);
+    }
+    if (!partStale.size) return;
+    if (partStale.has('declined') && !activeTabs().includes('selfheals')) {
+      const d = partData('declined');
+      if (d && own(d, 'heals')) {
+        const next = Object.assign({}, d);
+        delete next.heals;
+        app.last.panels.declined = Object.assign({}, app.last.panels.declined, { data: next });
+      }
+      partStale.delete('declined');
+    }
+    for (const sk of Array.from(partStale)) {
+      if (sk === 'declined') continue;
+      const sp = sk.indexOf(' '), id = sk.slice(0, sp), repo = sk.slice(sp + 1);
+      if (repo !== dropRepo && needRepo(id, repo)) continue;
+      const d = partData(id);
+      if (d && d.others && typeof d.others === 'object' && own(d.others, repo)) {
+        const nextOthers = Object.fromEntries(Object.entries(d.others).filter(([r]) => r !== repo));
+        app.last.panels[id] = Object.assign({}, app.last.panels[id], { data: Object.assign({}, d, { others: nextOthers }) });
+      }
+      partStale.delete(sk);
+    }
+  }
+  // A new snapshot reconciles loaded details against the previous snapshot: on the same server run, unchanged scopes
+  // stay fresh and failed asks clear so offline failures retry; on a new server run (restart), old in-flight requests
+  // are cancelled while actively shown details stay visible until fresh /part replies arrive.
+  function keepAsked(was) {
+    const sameRun = Boolean(was && app.last.cut && app.last.run && was.run === app.last.run);
+    if (!sameRun) {
+      dropPartCache(CACHE_PARTS);
+      if (!was || !app.last.cut) { partStale.clear(); projectWanted.clear(); return; }
+    } else {
+      partFailed.clear();
+      projectAsked.clear();
+    }
+    CACHE_PARTS.forEach((id) => reconcilePart(id, was.panels[id], was.revs.get(id), was.partRevs && was.partRevs.get(id), sameRun));
+  }
+  // An incremental SSE panel event replaced app.last.panels[id]: reconcile loaded Self-heals or multi-project details
+  // (keeping unchanged scopes fresh, keeping actively shown invalidated scopes visible while refreshing, dropping
+  // unused stale scopes) and start any needed background fetches.
+  function panelUpdated(id, wasPart, wasRev, wasPartRevs) {
+    if (!app.last || !app.last.cut || !CACHE_PARTS.includes(id)) return;
+    reconcilePart(id, wasPart, wasRev, wasPartRevs, Boolean(app.last.run));
+    askParts();
   }
   // Whether part id the page holds lacks the project in view (a snapshot of another, before GET part answers): what
   // shows that project or acts on it (the Rules' setup, a tab's mark) waits, as its panels do.
@@ -430,27 +601,33 @@
     const keys = partsNeeded(tabOf(mod.id)).map(([tab, r]) => `${tab} ${r}`);
     return keys.length ? { failed: keys.map((k) => partFailed.get(k)).find(Boolean) || null } : null;
   }
-  // The project each snapshot of the live feed holds the parts of: the one the address filters to (?project=), read
-  // from the address alone, as the project list that checks it comes with the first snapshot; the server gives the
-  // project the Board steers for none, or for a name it does not hold. With every project shown, each panel that holds
-  // one project shows the project choice, so a ?repo= kept from an earlier filter names no project in view.
-  const feedRepo = () => param('project') || '';
+  // The project each snapshot and incremental panel event of the live feed holds the parts of: the address filter
+  // (?project=), or the steered project (?repo=) on pages with single-project steering (app.steers); read from the
+  // address alone, as the project list comes with the first snapshot. The server gives the steered project for none or
+  // for a name it does not hold.
+  const feedRepo = () => param('project') || (app.steers ? param('repo') || '' : '');
   let feedFor = '';  // the project of the feed the page has (app.feed)
   // The feed's address, for the project in view, which it keeps as the feed's (follow() in app-feed.js).
   function feedAsk() { feedFor = feedRepo(); return feedFor ? `events?repo=${encodeURIComponent(feedFor)}` : 'events'; }
-  // The feed again, for the project in view, when the one the page has reconnects (readyState 0) for another: the
-  // browser's own retry asks for the project of the address it was opened with. From the feed's error (lost after a
-  // switch) and from setProject() (a switch after the feed was lost, before the browser retries).
+  // Reopens the live feed for the project now in view whenever it is open or reconnecting (readyState 0 or 1) on
+  // another project: incremental panel events are scoped to the feed's ?repo=, and a reconnecting feed's own retry
+  // would ask for the old address. From setProject(), steer(), popstate and the feed's error handler.
   function refollow() {
+    const next = feedRepo();
+    if (feedFor !== next) {
+      const active = projectOnly() || param('repo');
+      if (active) projectWanted.delete(active);
+      pruneStale(active);
+    }
     const es = app.feed;
-    if (!es || es.readyState !== 0 || feedFor === feedRepo()) return;
+    if (!es || es.readyState === 2 || feedFor === next) return;
     es.close(); app.feed = null; follow();
   }
   // The filter set from the machine head: one project (the Board and the Rules tab show it too), or every project (null).
   function setProject(repo) {
     params(repo ? { project: repo, repo } : { project: null, repo: null });  // every project: no ?repo= kept to name one
     window.DASH_APP.showChanged?.(repo);  // Needs you ends a walk-through of another project (panels/needs.js)
-    refollow();  // a feed lost before the switch reconnects for the project now in view
+    refollow();  // resubscribe the live feed to the project now in view (healthy or reconnecting)
     askParts();
     redrawAll();
     say(repo ? `Showing ${repo} only` : 'Showing every project');
@@ -507,6 +684,7 @@
     try { window.localStorage.setItem(TAB_KEY, t); } catch { /* the tab then lasts for this visit */ }
     if (t === app.tab) return;
     app.tab = t;
+    pruneStale(null);
     askParts();
     app.grid.classList.remove('fresh');
     applyLayout();
@@ -648,10 +826,12 @@
     app = given;
     app.bind(bindNames);
     window.DASH_APP.healsSummaryCount = healsSummaryCount;
+    window.DASH_APP.watchParts = watchParts;
+    window.DASH_APP.pruneStale = () => pruneStale(null);
     return { params, setParams, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, patched, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, byProject, healsSummary, healsSummaryCount, healsBadgeNeedsFetch, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
-      setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, lacks, feedAsk, refollow,
+      setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow, watchParts, pruneStale,
       askRules(repo, retry) {
         const why = partFailed.get(`rules ${repo}`);
         if (why && !retry) return why;

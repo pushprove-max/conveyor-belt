@@ -27,8 +27,8 @@ test('v2 page: every panel is one file in panels/ and one entry of the list, eac
 
 // Issue 2639: the 3D View tab's header showed a blank place next to the drag grip, as the Board's stylesheet cut its "Belt 3D" title
 // to one hidden pixel. It shows its title as every other tab does. Bug it catches: a rule that hides the Belt 3D title
-// (or every panel title) again. jsdom has no layout, so the check is the computed styles of index.html's stylesheet
-// (ct-shell.css), loaded into the page.
+// (or every panel title) again. jsdom has no layout, so the check is the computed styles of index.html's stylesheets
+// (ct-base.css through ct-shell.css), loaded into the page.
 test('v2 page: the Belt 3D title shows in its header, as the other titles do', () => {
   // One page: shown() moves it from the Belt 3D view to the Tests view.
   const w = v2({ tab: 'belt3d' }), st = w.document.createElement('style');

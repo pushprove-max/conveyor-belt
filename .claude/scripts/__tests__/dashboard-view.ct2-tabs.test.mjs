@@ -115,7 +115,7 @@ test('A tip open on a head tile closes when a fit hides that tile', () => {
 // Bug it catches: a Metrics project tab drew the panel again in place with no pass over its help lines, so the Recent
 // cards help line stayed on a project with no recent cards, under no list.
 test('Metrics: a project tab with no recent cards shows no Recent cards help line, and the tab back shows it', () => {
-  const w = v2({ open: ['metrics'] }), d = full(), m = d.panels.metrics.data;
+  const w = v2({ query: '?tab=overview&view=metrics', open: ['metrics'] }), d = full(), m = d.panels.metrics.data;
   m.records.push({ ...m.records[0], repo: 'second' });
   deliver(w, d);
   const body = $(w, '#panel-metrics .panel-body');

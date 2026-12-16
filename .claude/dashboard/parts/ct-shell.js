@@ -13,7 +13,7 @@
   const CT = window.CT_SHELL, DA = window.DASH_APP, OV = window.CT_OVERLAYS, TOP = window.CT_TOP;  // TOP: parts/ct-top.js, the top row's figures
   if (!CT || !OV || !TOP || !DA || typeof DA.start !== 'function' || typeof DA.core !== 'function') return;
   const { DESTS, route, addressOf, shownPanels, landing, subsOf, subOf, destOf, firstSub } = CT;
-  // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawHead and tick, which the shell's wrap.
+  // app: app.js's names (DASH_APP.core); base: app.js's own setTab, goTo, drawTabs and tick, which the shell's wrap.
   let app = null, base = null, started = false, jumping = false, cur = { dest: 'live', sub: 'active' }, navAt = null, navSet = null;
   const last = {};  // the view last shown of each destination: its button opens it again
   const byId = (id) => document.getElementById(id);
@@ -44,8 +44,8 @@
     try { window.history[push ? 'pushState' : 'replaceState']({ tab: destOf(cur.dest)[2], view: cur.sub }, '', to); } catch { /* the view then lasts for this visit */ }
   }
   // The panels of the view in view show; the tab's others are marked data-ct-off (ct-shell.css hides them) and
-  // aria-hidden.
-  function apply() {
+  // aria-hidden, and the page root carries the active destination and sub-view.
+  function markView() {
     const tab = destOf(cur.dest)[2], ids = idsOn(tab), on = new Set(shownPanels(cur.dest, cur.sub, ids));
     ids.forEach((id) => {
       const p = app.panels.get(id);
@@ -53,27 +53,50 @@
       app.setAttr(p.el, 'data-ct-off', on.has(id) ? null : '');
       app.setAttr(p.el, 'aria-hidden', on.has(id) ? null : 'true');
     });
-    if (cur.sub) last[cur.dest] = cur.sub;
-    Object.assign(dock, CT.dockMove(dock, cur.dest));  // the Action Dock folds on Plan, and comes back as it was after it
     document.documentElement.dataset.ctDest = cur.dest;
     document.documentElement.dataset.ctSub = cur.sub || '';
+    return { tab, ids, on };
+  }
+  function apply() {
+    const { tab, ids, on } = markView();
+    app.pruneStale(null);
+    if (cur.sub) last[cur.dest] = cur.sub;
+    Object.assign(dock, CT.dockMove(dock, cur.dest));  // the Action Dock folds on Plan, and comes back as it was after it
+    // Panels hidden behind data-ct-off leave view too (as app-layout.js does for hidden, collapsed or other-tab panels).
+    if (tab === app.tab) {
+      ids.forEach((id) => {
+        if (on.has(id)) return;
+        const p = app.panels.get(id);
+        if (p && typeof p.mod.away === 'function') {
+          try { p.mod.away(); } catch { /* the view is applied all the same */ }
+        }
+      });
+    }
     healthView();
     testsView();
+    // Panels of the active tab deferred while hidden under data-ct-off draw immediately once shown again (unless collapsed).
+    if (tab === app.tab) {
+      ids.forEach((id) => {
+        if (!on.has(id)) return;
+        const p = app.panels.get(id);
+        if (p && p.dirty && !p.body.hidden) app.draw(p, app.last ? app.last.panels[app.partOf(id)] : p.later);
+      });
+    }
     app.arrangeSoon();
   }
   // The Tests panel draws the parts of the Tests view in view (CT.testsParts; parts/tests-rows.js reads the view from
   // the page's root): it is drawn again when they change. A view that does not show the panel (Diff Scan) is kept
-  // too, as a snapshot there draws every part: the return to a Tests view draws the panel again when the body shows
-  // other parts. testsWas: the parts of the view in view at the last call; testsBody: the parts the body showed then;
-  // testsPart: the part it was drawn from then (p.part, set by each draw of its body: app-feed.js drawBody).
-  let testsWas = null, testsBody = null, testsPart;
+  // too, as a snapshot or redrawAll() there draws every part: the return to a Tests view draws the panel again when
+  // the body shows other parts. testsWas: the parts of the view in view at the last call; testsBody: the parts the
+  // body showed then; testsDraws: p.draws after that draw (incremented by drawBody, not keptThrough).
+  let testsWas = null, testsBody = null, testsDraws = 0;
   function testsView() {
     const now = CT.testsParts(cur.dest, cur.sub), p = app.panels.get('tests'), was = testsWas;
     testsWas = now;
     if (!p || !p.ctx) return;
-    // A draw since the last call drew the body under the view then (was); with none, the body is the one it was.
-    const body = p.part !== testsPart ? was : testsBody;
-    testsBody = body; testsPart = p.part;
+    // A body draw since the last call drew the body under the view then (was); with none, the body is the one it was.
+    const body = p.draws !== testsDraws ? was : testsBody;
+    testsBody = body; testsDraws = p.draws;
     // The return to Suite reset from another destination draws it again too, though the body shows its parts: that
     // open asks for a new report (parts/tests-reset.js ask()).
     if (!now || (now === body && !(was !== now && now.includes('reset')))) return;
@@ -81,7 +104,7 @@
     // error it is, not kept again under this view.
     if (p.note) p.state = 'error';
     p.ctx.redraw();
-    testsBody = now; testsPart = p.part;
+    testsBody = now; testsDraws = p.draws;
   }
   // The Health panel shows the tab of the view in view (CT.healthTab; parts/health-tuning.js reads the view from the
   // page's root): it is drawn again when that tab changes, so Performance's live reads stop when its view is left.
@@ -95,20 +118,21 @@
     if (p && p.ctx) p.ctx.redraw();
   }
   // The Telemetry badge counts the checks of the Health panel as drawn last (healthFaults), but app.js draws only the
-  // panels of the tab in view, and a collapsed panel at its expand: each snapshot and part draws Health here too when
-  // it is on another tab or collapsed, from the part the page holds (a part drawn already draws nothing again).
+  // panels shown on the tab in view, and a collapsed or data-ct-off panel when it opens: each snapshot and part draws
+  // Health here too when it is on another tab, collapsed or hidden under data-ct-off, from the part the page holds (a
+  // part drawn already draws nothing again).
   function keepHealth() {
     const p = app.panels.get('health');
-    if (!p || !app.last || (app.tabOf('health') === app.tab && !p.body.hidden)) return;
+    if (!p || !app.last || (app.tabOf('health') === app.tab && !p.body.hidden && !p.el.hasAttribute('data-ct-off'))) return;
     app.draw(p, app.last.panels[app.partOf('health')], true);
   }
-  // The same at each 1 s tick: app.js ticks only the panels of the tab in view, and a lost feed brings no part, so
-  // Health is ticked here on another tab (its Data row turns failing 90 s after the host's last beat), and drawn when
-  // its tick asked for a draw that its collapse put off (dirty).
+  // The same at each 1 s tick: app.js ticks only the panels shown on the tab in view, and a lost feed brings no part, so
+  // Health is ticked here on another tab or while hidden under data-ct-off (its Data row turns failing 90 s after the
+  // host's last beat), and drawn when its tick asked for a draw that its collapse or data-ct-off put off (dirty).
   function tickHealth() {
     const p = app.panels.get('health');
     if (!p || p.state !== 'ready' || typeof p.mod.tick !== 'function') return;
-    if (app.tabOf('health') !== app.tab) {
+    if (app.tabOf('health') !== app.tab || p.el.hasAttribute('data-ct-off')) {
       try { p.mod.tick(p.body, p.ctx); } catch { /* the next part that differs draws the panel whole */ }
     }
     if (p.dirty) keepHealth();
@@ -121,6 +145,7 @@
     if (!d) return;
     cur = { dest, sub: subOf(dest, sub) ? sub : firstSub(dest) };
     write(push);
+    markView();
     jumping = true;
     try { base.setTab(d[2], false); } finally { jumping = false; }
     viewChanged(was);
@@ -152,11 +177,11 @@
   // app.js's setTab, goTo, drawTabs and tick, wrapped. The parts of app.js and the panels call them by their names
   // in app (a panel's link to another tab, the machine head's Raise the limit), so the destination follows each jump.
   // A call inside the part that has the function is not wrapped: app-feed.js's tiles call its own goTo (onTile), and
-  // it draws the head with its own drawHead, always beside a drawTabs (each snapshot, a project picked), which is the
-  // shell's moment to draw: the head first, as the shell reads the machine head (in Machine Pulse).
+  // app-feed.js / app-tabs.js run drawHead() right before drawTabs(), which is the shell's moment to draw once the
+  // machine head and overlays are updated.
   function wraps(given) {
     app = given;
-    base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, drawHead: app.drawHead, tick: app.tick, params: app.params, panelHref: app.panelHref };
+    base = { setTab: app.setTab, goTo: app.goTo, drawTabs: app.drawTabs, tick: app.tick, params: app.params, panelHref: app.panelHref };
     return {
       setTab(t, push, set) { base.setTab(t, push, set); if (started && !jumping) sync(); },
       // A view of the destination in view set in the address by a panel (Rules' own bar, its summary tiles and its
@@ -185,7 +210,7 @@
           return CT.tileHref(u.toString(), id, tab, at && firstSub(at.dest) ? at : null);
         } catch { return was; }  // a page opened from a file
       },
-      drawTabs() { base.drawTabs(); if (started) { keepHealth(); base.drawHead(); draw(); } },
+      drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
       tick() { base.tick(); if (started && !document.hidden) { tickHealth(); drawNav(); drawSub(); drawAlerts(); if (TOP.place(app)) tileLinks(); } },
@@ -400,6 +425,7 @@
   }
   function steer(repo) {
     app.params({ repo });
+    app.refollow();
     app.askParts();
     app.redrawAll();
     app.say(`Steering ${repo}`);
@@ -733,7 +759,7 @@
     const inside = el.contains(document.activeElement);
     dock.open = on;
     drawDock();
-    if (on) { p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); } else if (inside) DASH_FOCUS.focusInto(byId('pill-needs'));
+    if (on) { TOP.dockTop(); p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); } else if (inside) DASH_FOCUS.focusInto(byId('pill-needs'));
     app.say(on ? 'Needs you shown' : 'Needs you hidden');
   }
   // ---- the page's clicks and keys ----

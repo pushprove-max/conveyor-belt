@@ -55,7 +55,7 @@
 // click and the line that says it was done has Undo; one that costs money or time (Retry, Queue anyway) or
 // cannot be undone (removing a label) acts on a second click, as does a Build choice that would skip queued issues.
 // No browser dialog.
-// Open issues: every open issue of the project, each with its state, filtered, sorted, picked and managed (issuesSection).
+// Open issues: every open issue of the project, each with its state, filtered, sorted, picked and managed (issuesSection, parts/rules-produce.js).
 // With more than one project on the host the machine head's Show picks the one shown, as on the Board, and the
 // Rules panel's heading names it ("Rules: sample"); every change names it.
 // The setup (onboard: its steps the groups of SETS, drawOnboard), on the Rules tab only (drawn by DASH_APP.overlay, before #grid): while the project's control
@@ -126,7 +126,6 @@
   ];
   // The heading of the part of SETS that holds the row of the rule k, or null (no group has it).
   const partOf = (k) => { const p = SETS.flatMap((s) => s[3]).find((x) => x.slice(2).includes(k)); return p ? p[1] : null; };
-  const ORDER_MAX = 500;  // the issues one order takes (dashboard_server.py)
   const ARM_MS = 5000;    // a Queue that removes a label, or a Build choice that skips queued issues, waits this long for its second click
   // The finding kinds offered to pick from: those the review prompt names (its P0 level: security, data; its three
   // angles: bypass, behaviour, tests). Any other word KIND takes can still be typed.
@@ -315,20 +314,62 @@
     const n = tabLine(where);
     if (n) n.replaceChildren(undo ? S.ctx.undoLine(text, undo) : text);
   }
-  const wait = () => {
-    const u = S.said && S.said.where === S.from ? S.said.undo : null;
-    say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : undefined);
+  const wait = (repo = S.d && S.d.repo) => {
+    const same = S.said && S.said.where === S.from;
+    const u = same ? S.said.undo : null, was = same ? (S.said.waiting ? S.said.was : S.said.text) : '';
+    const prev = S.said;
+    say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : repo);
+    if (S.said !== prev) Object.assign(S.said, { waiting: repo, was });
     return Promise.resolve(false);
+  };
+  const clearWait = (repo) => {
+    if (!S.said || S.said.waiting !== repo || S.out.has(repo) || window.DASH_APP.control.out(repo)) return;
+    const { undo, was, where, repo: r } = S.said;
+    if (undo) say(was || '', undo, where, r);
+    else { S.said = null; const n = tabLine(where); if (n) n.replaceChildren(); }
+  };
+  // Keeps an answered record for repo (the shown project or another, creating its S.kept entry if not yet opened in
+  // this tab). When an answer has no time, records the snapshot's replaced keys in was so switching to repo before the
+  // next snapshot keeps the answer.
+  const keptOf = (repo) => {
+    if (!S.kept.has(repo)) S.kept.set(repo, { ctl: null, ctlAt: null, was: {}, guessed: false, floor: null, refused: null });
+    return S.kept.get(repo);
+  };
+  const snapCtl = (repo) => {
+    const part = (S.raw && S.raw[0]) || S.d;
+    const v = part && (repo === part.repo ? part : part.others && part.others[repo]);
+    return v && v.control && typeof v.control === 'object' ? v.control : null;
+  };
+  const keepRec = (repo, rec, at) => {
+    const dst = S.d && repo === S.d.repo ? S : keptOf(repo), ts = Number.isFinite(at) ? at : null;
+    if (ts === null) {
+      const prev = dst.ctl || snapCtl(repo);
+      if (prev && typeof prev === 'object') {
+        new Set(Object.keys(prev).concat(Object.keys(rec))).forEach((k) => {
+          if (!same(prev[k], rec[k]) && !(k in dst.was)) dst.was[k] = prev[k];
+        });
+        Object.keys(dst.was).forEach((k) => { if (same(rec[k], dst.was[k])) delete dst.was[k]; });
+      }
+    }
+    Object.assign(dst, { ctl: rec, ctlAt: ts });
   };
   // A record the Board was answered with stands as this panel's own answer (render), in its project's state, unless a
   // guess of this panel is out. One that moved a pin takes an Undo sending a whole order off the note and Last change here.
   const hear = (repo, rec, at) => {
-    if (window.DASH_APP.control.stale(S.said && S.said.undo, repo, rec)) say(S.said.text, null, S.said.where, S.said.repo);
+    if (window.DASH_APP.control.stale(S.said && S.said.undo, repo, rec)) {
+      const { waiting, was } = S.said;
+      say(S.said.text, null, S.said.where, S.said.repo);
+      if (waiting) Object.assign(S.said, { waiting, was });
+    }
+    clearWait(repo);
     const all = lastAll(); if (all[repo] && all[repo].undo && window.DASH_APP.control.stale(all[repo], repo, rec)) { all[repo] = Object.assign({}, all[repo], { undo: null }); lastPut(all); }
-    if (!S.d || S.guessed) return;
-    if (repo === S.d.repo) { Object.assign(S, { ctl: rec, ctlAt: at }); draw(); } else if (S.kept.has(repo)) Object.assign(S.kept.get(repo), { ctl: rec, ctlAt: at });
+    const dst = S.d && (repo === S.d.repo ? S : S.kept.get(repo));
+    if (!S.d || (dst && dst.guessed)) return;
+    keepRec(repo, rec, at);
+    if (repo === S.d.repo) draw();
   };
   window.DASH_APP.control.hear(hear);
+  window.DASH_APP.control.idle(clearWait);
   // Actions to the page's host, one after another and one batch at a time for each project (as the Board's): while
   // they are out (S.out) that project's controls are off. The first one refused stops the rest. what: the change in words, for the head. Every one names
   // the project on screen when they were asked for; an answer that comes after another project was picked is not shown.
@@ -341,7 +382,7 @@
     const notes = [], kept = [], asked = steps;  // an Undo of Order first: which issues its holds skipped because another save held or queued them again (orderBack), the line when all are done
     if (!(steps = orderBack(steps, notes, kept))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     const repo = to || S.d.repo;
-    if (S.out.has(repo) || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
+    if (S.out.has(repo) || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait(repo);  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
     const where = S.from, tell = (text, u) => say(text, u, where, repo), post = (a, as, r, check) => postTo(a, as, r, where === ONB, check && check.of);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
@@ -426,7 +467,8 @@
           Object.keys(at.was).forEach((k) => { if (same(now[k], at.was[k])) delete at.was[k]; });
         }
         // The host's record, else the guess: it stands until a snapshot begun at or after the answer (render).
-        if (res.rec || guess) put(Object.assign(res.rec ? { ctl: res.rec } : {}, { ctlAt: res.rec ? res.at : null }));
+        if (res.rec) keepRec(repo, res.rec, res.at);
+        else if (guess) put({ ctlAt: null });
         if (res.rec) { left = res.rec; window.DASH_APP.control.answered(hear, repo, res.rec, res.at); }
         return next();
       }, (e) => { moves({ error: `${MOVES[action]}: the host did not answer.` }); back('the host did not answer', null); throw e; });
@@ -463,87 +505,12 @@
     return b;
   }
 
-  // ---- the open issues (All open issues) ----
+  // ---- the open issues (All open issues, parts/rules-produce.js) ----
   // The name of the held issues, held by you (the control record) or by a label, in Queue forecast's count: the two of
   // the Board's four "not being built" states they are (the other two, Skipped by a rule and Waiting on another card,
   // are counted apart).
   const HELD = 'Held by you or a label';
   const IFILTERS = ['iq', 'istate', 'iprio', 'iarea', 'ilabel', 'iby', 'isort', 'idir'];
-  function issuesSection() {
-    const h = S.ctx.h, el = h('section', 'rules-issues'), all = openIssues();
-    el.id = 'rules-issues';
-    if (all === null) {
-      el.append(h('h3', 'board-head', 'Open issues'), h('p', 'warn-note', S.d.issuesError || 'GitHub did not list the open issues.'));
-      return el;
-    }
-    el.append(h('h3', 'board-head', `Open issues · ${all.length}`));
-    const v = issueChoice(), labels = Array.from(new Set(all.flatMap((x) => list(x.labels)))).sort(), areas = labels.filter(isArea);
-    const tools = h('div', 'rules-held-tools');
-    const search = h('input', 'field rules-search');
-    search.type = 'search'; search.placeholder = 'Search number or title'; search.dataset.act = 'iq'; search.value = v.q;
-    search.setAttribute('aria-label', 'Search the open issues by number or title');
-    search.addEventListener('input', () => {
-      const was = filtersOf(S.ctx);
-      S.ctx.params({ iq: search.value });
-      S.shown.forEach((f, id) => { if (f === was) S.shown.set(id, filtersOf(S.ctx)); });
-      // Drawn again in place: not el, which a later draw leaves off the page.
-      draw(`${PART}-issues`);
-      const again = document.querySelector('#rules-issues [data-act="iq"]');
-      if (again && again !== document.activeElement) S.ctx.focusQuiet(again);
-      relength();
-    });
-    const sel = (act, name, opts, cur) => {
-      const s = h('select', 'field board-select');
-      s.dataset.act = act; s.setAttribute('aria-label', name);
-      opts.forEach(([value, text]) => { const o = h('option', null, text); o.value = value; o.selected = value === cur; s.append(o); });
-      s.addEventListener('change', () => { S.ctx.params(act === 'isort' ? { isort: s.value, idir: null } : { [act]: s.value }); draw(); relength(); });
-      return s;
-    };
-    tools.append(search,
-      sel('istate', 'Filter the open issues by state', [['', 'Any state']].concat(STATES), v.state),
-      sel('iprio', 'Filter the open issues by priority', [['', 'Any priority'], ['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3']], v.pri),
-      sel('iarea', 'Filter the open issues by area', [['', 'Any area']].concat(areas.map((a) => [a, areaName(a)])), v.area),
-      sel('ilabel', 'Filter the open issues by label', [['', 'Any label']].concat(labels.map((l) => [l, l])), v.label), sel('iby', 'Filter the open issues by who opened them', IBY, v.by),
-      sel('isort', 'Sort the open issues by', ISORTS, v.sort),
-      sel('idir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir));
-    el.append(tools);
-
-    // The picked rows (those still open) and what each action would take: its count is on its button.
-    const shown = shownIssues(all), picked = all.filter((x) => S.picked.has(x.issue));
-    const acts = h('div', 'rules-ask-acts rules-issue-acts');
-    const allBox = h('input'), allLab = h('label', 'rules-check');
-    allBox.type = 'checkbox'; allBox.dataset.act = 'pick-all';
-    allBox.checked = shown.length > 0 && shown.every((x) => S.picked.has(x.issue));
-    allBox.setAttribute('aria-label', `Select the ${plural(shown.length, 'issue', 'issues')} shown`);
-    allBox.addEventListener('change', () => { shown.forEach((x) => { if (allBox.checked) S.picked.add(x.issue); else S.picked.delete(x.issue); }); draw(); });
-    allLab.append(allBox, h('span', null, `Select all shown (${shown.length})`));
-    acts.append(allLab, h('span', 'board-from', `${picked.length} selected`), ...(all.length ? [h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.')] : []));  // help: open issues only
-    // Held by you is the record's hold, whatever state shows first (a blocked or building issue may be held too). A
-    // split umbrella is never queued (openIssues, split), and `control release` keeps its hold (splitholds(), lib/control.sh).
-    const group = {
-      hold: picked.filter((x) => !x.mine), release: picked.filter((x) => x.mine && !x.split),
-      order: picked.filter((x) => x.state !== 'building'), retry: picked.filter((x) => x.state === 'blocked'),
-    };
-    [['hold', 'Hold', 'Hold'], ['release', 'Queue', 'Queue'], ['order', 'Order first', 'Pin first in the order'], ['retry', 'Retry', 'Retry the blocked card of']].forEach(([a, word, say2]) => {
-      const n = group[a].length, label = `${say2} ${plural(n, 'issue', 'issues')}`;
-      // A retry costs a new build of each: a second click. The guard is keyed on the cards it retries, so a click armed
-      // for one selection does not confirm another.
-      const b = a === 'retry' ? guarded(`bulk-retry:${group.retry.map((x) => x.issue).join(',')}`, 'spend',`${word} ${n}`, `Click again to retry ${n}`, `bulk-${a}`, label, () => bulk(a, group[a]))
-        : button(`${word} ${n}`, 'btn-quiet', `bulk-${a}`, label, () => bulk(a, group[a]));
-      // One order takes ORDER_MAX issues, the pins already there among them: a longer one is not offered.
-      const over = a === 'order' && pinnedFirst(group.order.map((x) => String(x.issue))).length > ORDER_MAX;
-      b.disabled = n === 0 || over;
-      if (over) b.title = `One order takes ${ORDER_MAX} issues, the pins already there among them`;
-      acts.append(b);
-    });
-    el.append(acts);
-    const ul = h('ul', 'rules-issue-list');
-    ul.setAttribute('aria-label', 'Open issues');
-    shown.forEach((x) => ul.append(issueRow(x)));
-    el.append(ul);
-    if (!shown.length) el.append(h('p', 'board-empty', all.length ? 'No open issue matches.' : 'No open issue.'));
-    return el;
-  }
 
   // Where the Machine section was (#462): one line. The test limits are on the Tests page (#520).
   function limitsLine() {
@@ -601,7 +568,7 @@
     };
     const ruled = check && answered ? u.filter((s) => s[0] === 'rules') : [];
     if (!ruled.length) return send(ctl());
-    if (S.out.has(to)) return wait();
+    if (S.out.has(to)) return wait(to);
     const no = (text, keep) => { say(`Not undone: ${text}`, keep ? again || null : null, where, to); return false; };
     return postTo('record', [], to).then((res) => {
       if (!res.rec) return no(`the Board could not read the rules again: ${S.ctx.refusal(res.said)}`, true);
@@ -760,12 +727,17 @@
         note.setAttribute('aria-live', 'polite');
         el.replaceChildren(h('div', 'rules'), note);
       }
-      // Queue forecast and the Presets list scroll inside (ct-shell.css): a snapshot or a redraw keeps their place.
+      // Queue forecast and the Presets list scroll inside (ct-board.css): a snapshot or a redraw keeps their place.
       const tops = ['.rules-produce', '.pre-tscroll'].map((sel) => { const was = el.querySelector(sel); return [sel, was ? was.scrollTop : 0]; });
       // Its sections are put in place (parts/rules-place.js): a kept row stays the node it is, with its new text.
       placed(el.querySelector('.rules'), () => PANELS.find((x) => x[0] === id)[3](all), lock, ctx);
       tops.forEach(([sel, top]) => { const out = el.querySelector(sel); if (out) out.scrollTop = top; });
       S.shown.set(id, filtersOf(S.ctx));
+    });
+    S.at.forEach(({ ctx }, id) => {
+      if ((only && id !== only) || ctx.picking()) return;
+      const count = PANELS.find((x) => x[0] === id)[4];
+      if (count) ctx.count(count(S.d));
     });
     refocus(at, keep, from); if (shared.paintViews) shared.paintViews();  // then the tab's views, counts and preset (parts/rules-studio.js)
   }
@@ -789,7 +761,7 @@
   // What the parts of this file hold (parts/rules-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use. A kept lane's handlers use on.
   const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, SETS, partOf, ARM_MS,
-    KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
+    KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, serenaArg, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared), window.DASH_APP.use('seat-menus'));  // seat-menus: of parts/board-seats.js, with no state
@@ -801,9 +773,8 @@
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, guarded, rareLevels, rareArgs,
-    held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
-    pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, rareLevels, rareArgs,
+    held, rules, index, produce, filtersOf, orderBack, orderUndoOld, issuesSection, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
     presetsPanel, presetHeard, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 

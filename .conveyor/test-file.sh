@@ -14,7 +14,9 @@
 #                                  test_*.py, *.test.py or *_test.py, with no TestCase class, test_ function or
 #                                  __main__ block) runs nothing and passes
 #   *.sh                           bash <file>, the cases named in CONVEYOR_SHELL_TEST_CASE (a file that reads it, as
-#                                  its `SEL=${CONVEYOR_SHELL_TEST_CASE:-...}` line does, runs those; any other runs whole)
+#                                  its `SEL=${CONVEYOR_SHELL_TEST_CASE:-...}` line does, runs those; any other runs
+#                                  whole). Sourced shell helpers under conveyor/tests/helpers/*.sh (excluding *.test.sh)
+#                                  run nothing and pass
 # The cases named: of the run's list (CONVEYOR_TEST_RERUN), the `fail<TAB><file><TAB><case>` lines of the file, unless
 # a `fail` line names the file with no case; else the `<file><TAB><case>` lines of CONVEYOR_TEST_CASES (the cases a
 # card's change adds or changes); else none, and the file runs every case. A case an `off<TAB><file><TAB><case>` line
@@ -85,6 +87,11 @@ case $f in
       PYTHONPATH="$PWD/conveyor${PYTHONPATH:+:$PYTHONPATH}"; export PYTHONPATH
       cmd=(python3 "$f" "${args[@]}")
     fi ;;
+  # Sourced shell helpers of the engine's test files (conveyor/tests/helpers/*.sh; *.test.sh is matched above): the
+  # default test patterns (tests/) take each for a test file, but it has no case to run; the test files that source it
+  # run it.
+  conveyor/tests/helpers/*.sh)
+    echo "test-file: $f has no test case of its own (a helper of the test files beside it); nothing to run"; exit 0 ;;
   *.sh)
     if [ ${#want[@]} != 0 ]; then CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${want[*]}"); export CONVEYOR_SHELL_TEST_CASE; fi
     cmd=(bash "$f") ;;

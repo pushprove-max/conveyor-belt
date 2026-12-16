@@ -710,8 +710,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                         {'Cache-Control': 'no-store', 'X-Answered-At': str(g['math'].ceil(g['time'].time()))})
 
     def events(self):
-        """GET /events[?repo=<project>]: data.js's changes as server-sent events, one panel each; the snapshot holds the
-        parts of the project the page shows (repo), else of the one the Board steers."""
+        """GET /events[?repo=<project>]: data.js's changes as server-sent events, one panel each; the snapshot and each
+        panel event hold the parts of the project the page shows (repo), else of the one the Board steers."""
         feed = FEED[0]
         if not self.authed():
             return self.reply(401, 'log in to follow the dashboard')
@@ -726,11 +726,11 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             self.send_header('Connection', 'close')  # a stream with no Content-Length ends with its connection
             self.end_headers()
 
-            def send(kind, key=None):
-                self.wfile.write(events.event(kind, key))  # encoded once a version for every follower
+            def send(kind, key=None, repo=None):
+                self.wfile.write(events.event(kind, key, repo))  # encoded once a version for every follower
                 self.wfile.flush()
 
-            # The project the page shows (?repo=): its snapshot holds that project's parts; another shape, the steered one's.
+            # The project the page shows (?repo=): its snapshot and panel events hold that project's parts; another shape, the steered one's.
             g = globals()  # the server's names, run in this namespace (as part() reads them)
             shown = (g['urllib'].parse.parse_qs(g['urllib'].parse.urlsplit(self.path).query).get('repo') or [None])[0]
             shown = shown if shown and g['REPO'].fullmatch(shown) else None
@@ -760,7 +760,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 # newer than it. When the hold ends, it is sent only to a page that does not have that text yet.
                 changed = [k for k in texts if texts[k] == read.get(k) and parts.get(k) != texts[k]]
                 for k in changed:
-                    send('panel', k)
+                    send('panel', k, shown)
                 if not changed:
                     send('updated')
                 parts = {k: texts[k] if texts[k] == read.get(k) else parts.get(k) for k in texts}

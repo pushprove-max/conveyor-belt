@@ -61,7 +61,13 @@
   });
 
   const controls = window.UNITS.controls(() => select(tab));
-  let panels, updated, live = false;
+  const PULSE_PARTS = [['board', 'overview'], ['tests', 'tests']];
+  const own = (o, k) => Boolean(o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k));
+  const revOk = (v) => Number.isInteger(v) && v >= 1;
+  const revMap = (o) => new Map(o && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o).filter(([, v]) => revOk(v)) : []);
+  let panels, updated, live = false, revsRun = null, panelRevs = new Map(), scopeRevs = new Map();
+  const partOut = new Map(), partStale = new Set(), partFailed = new Map();
+
   function age() {
     const seconds = Math.max(0, Math.floor((Date.now() - updated) / 1000));
     $('#sse-age').textContent = Number.isFinite(seconds) ? seconds + 's' : '—';
@@ -69,17 +75,159 @@
     $('.pulse-dot').title = live ? 'SSE live' : 'Reading data.js';
     $('#source').textContent = live ? 'SSE' : 'File';
   }
-  function apply(data) {
-    const time = Date.parse(data.updatedAt);
-    if (time < updated) return;
-    if (Number.isFinite(time)) updated = time;
-    panels = data.panels;
-    const next = window.UNITS.read(panels, project);
-    view = next;
+  function redraw() {
+    view = window.UNITS.read(panels, project, partFailed);
     controls.update(view);
     header();
     select(tab);
     age();
+  }
+  function rawPart(part) {
+    if (!part || typeof part !== 'object' || !part.data || typeof part.data !== 'object') return part;
+    return { ...part, data: { ...part.data, others: undefined } };
+  }
+  function sameScope(id, repo, wasRev, wasScopes, sameRun, wasPart, curPart) {
+    if (sameRun) {
+      const curScopes = scopeRevs.get(id);
+      if (curScopes?.size && wasScopes?.size) return wasScopes.get(repo) === curScopes.get(repo);
+      const curSub = curScopes?.get(repo), wasSub = wasScopes?.get(repo);
+      if (curSub) return wasSub === curSub;
+      const curRev = panelRevs.get(id);
+      if (curRev) return wasRev === curRev;
+    }
+    if (!panelRevs.has(id) && wasRev === undefined && wasPart && curPart && (!revsRun || sameRun)) {
+      return JSON.stringify(rawPart(wasPart)) === JSON.stringify(rawPart(curPart));
+    }
+    return false;
+  }
+  function mergeOther(id, repo, partData) {
+    const cur = panels?.[id]?.data;
+    if (!cur || typeof cur !== 'object' || cur.repo === repo || !Array.isArray(cur.repos) || !cur.repos.includes(repo)) return false;
+    if (!partData || typeof partData !== 'object' || partData.repo !== repo) return false;
+    const copy = { ...partData };
+    delete copy.repos; delete copy.others; delete copy.modelNames; delete copy.openSplits;
+    const others = Object.fromEntries(Object.entries(cur.others && typeof cur.others === 'object' ? cur.others : {}).concat([[repo, copy]]));
+    panels = { ...panels, [id]: { ...panels[id], data: { ...cur, others } } };
+    return true;
+  }
+  function dropRemovedScopes(id, cur, repos) {
+    for (const k of Array.from(new Set([...partStale, ...partOut.keys(), ...partFailed.keys()]))) {
+      if (!k.startsWith(`${id} `)) continue;
+      const r = k.slice(id.length + 1);
+      if (!repos || r === cur.repo || !repos.includes(r)) {
+        partStale.delete(k);
+        partOut.delete(k);
+        partFailed.delete(k);
+      }
+    }
+  }
+  function collectOthers(old) {
+    const map = new Map();
+    if (!old || typeof old !== 'object') return map;
+    if (typeof old.repo === 'string' && old.repo) map.set(old.repo, old);
+    if (old.others && typeof old.others === 'object') {
+      for (const [r, v] of Object.entries(old.others)) if (v && typeof v === 'object') map.set(r, v);
+    }
+    return map;
+  }
+  function reconcile(id, wasPart, wasRev, wasScopes, sameRun) {
+    const cur = panels?.[id]?.data;
+    const repos = cur && typeof cur === 'object' && Array.isArray(cur.repos) ? cur.repos : null;
+    dropRemovedScopes(id, cur, repos);
+    if (!repos) return;
+    const oldMap = collectOthers(wasPart?.data);
+    for (const r of repos) {
+      if (typeof r !== 'string' || !r || r === cur.repo) continue;
+      const k = `${id} ${r}`;
+      if (own(cur.others, r)) { partStale.delete(k); partOut.delete(k); partFailed.delete(k); continue; }
+      const same = sameScope(id, r, wasRev, wasScopes, sameRun, wasPart, panels[id]);
+      const fresh = !partStale.has(k) && same;
+      if (oldMap.has(r)) mergeOther(id, r, oldMap.get(r));
+      if (!fresh) {
+        if (oldMap.has(r)) partStale.add(k);
+        else partStale.delete(k);
+      }
+      if (!same) {
+        partOut.delete(k);
+        partFailed.delete(k);
+      }
+    }
+  }
+  function finishPart(k, id, repo, token, got, why) {
+    if (partOut.get(k) !== token) return;
+    partOut.delete(k);
+    if (why) {
+      partFailed.set(k, { id, repo, why });
+      redraw();
+      return;
+    }
+    if (!mergeOther(id, repo, got)) return;
+    partStale.delete(k);
+    partFailed.delete(k);
+    redraw();
+  }
+  function hydrateParts() {
+    if (project || typeof window.fetch !== 'function' || !panels) return;
+    for (const [id, partTab] of PULSE_PARTS) {
+      const cur = panels[id]?.data;
+      if (!cur || typeof cur !== 'object' || !Array.isArray(cur.repos)) continue;
+      for (const repo of cur.repos) {
+        if (typeof repo !== 'string' || !repo || repo === cur.repo) continue;
+        const k = `${id} ${repo}`;
+        if ((own(cur.others, repo) && !partStale.has(k)) || partOut.has(k) || partFailed.has(k)) continue;
+        const token = {};
+        partOut.set(k, token);
+        window.fetch(`/part?repo=${encodeURIComponent(repo)}&tab=${partTab}`)
+          .then((r) => {
+            if (r?.ok) return r.json();
+            const text = typeof r?.text === 'function' ? Promise.resolve(r.text()).catch(() => '') : Promise.resolve('');
+            return text.then((t) => { throw new Error(String(t || '').trim() || `The Board answered ${r?.status || 'an error'}`); });
+          })
+          .then((body) => {
+            const parsed = window.UNITS.partReply(body, id, repo);
+            finishPart(k, id, repo, token, parsed.data, parsed.error);
+          }, (err) => {
+            finishPart(k, id, repo, token, null, String((err && err.message) || err || 'Could not read part'));
+          });
+      }
+    }
+  }
+  function parsePartRevs(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return new Map();
+    return new Map(Object.entries(raw).filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v)).map(([k, v]) => [k, revMap(v)]));
+  }
+  function applySnapshot(data, wasPanels) {
+    const wasRun = revsRun;
+    const nextRun = typeof data.revsRun === 'string' && data.revsRun ? data.revsRun : null;
+    const sameRun = Boolean(wasRun && nextRun && wasRun === nextRun);
+    const wasRevs = panelRevs, wasScopes = scopeRevs;
+    revsRun = nextRun;
+    panelRevs = revMap(data.revs);
+    scopeRevs = parsePartRevs(data.partRevs);
+    if (wasRun !== nextRun) partOut.clear();
+    panels = { ...data.panels };
+    if (!project) for (const [id] of PULSE_PARTS) reconcile(id, wasPanels?.[id], wasRevs.get(id), wasScopes.get(id), sameRun);
+  }
+  function applyPanel(data, wasPanels) {
+    const id = data.id, wasPart = wasPanels?.[id], wasRev = panelRevs.get(id), wasScopes = scopeRevs.get(id);
+    if (revOk(data.rev)) panelRevs.set(id, data.rev); else panelRevs.delete(id);
+    if (data.partRevs && typeof data.partRevs === 'object' && !Array.isArray(data.partRevs)) scopeRevs.set(id, revMap(data.partRevs));
+    else scopeRevs.delete(id);
+    panels = { ...wasPanels, [id]: data.part };
+    if (!project && PULSE_PARTS.some(([p]) => p === id)) reconcile(id, wasPart, wasRev, wasScopes, Boolean(revsRun));
+  }
+  function apply(data, kind = 'file') {
+    const time = Date.parse(data.updatedAt);
+    if (time < updated) return;
+    if (Number.isFinite(time)) updated = time;
+    const wasPanels = panels;
+    if (kind === 'file') {
+      revsRun = null; panelRevs.clear(); scopeRevs.clear(); partOut.clear(); partStale.clear(); partFailed.clear();
+      panels = data.panels;
+    } else if (kind === 'snapshot') applySnapshot(data, wasPanels);
+    else if (kind === 'panel' && data.id && data.part) applyPanel(data, wasPanels);
+    redraw();
+    if (kind === 'snapshot' || kind === 'panel') hydrateParts();
   }
   function header() {
     $('.host-txt').textContent = view?.host ?? '—';
@@ -102,33 +250,35 @@
     script.onload = script.onerror = () => {
       loading = false;
       script.remove();
-      if (!live && window.DASH?.panels) apply(window.DASH);
+      if (!live && window.DASH?.panels) apply(window.DASH, 'file');
       else if (!panels) select(tab);
     };
     document.head.append(script);
   }
   function connect() {
     if (!window.EventSource) return fallback();
-    stream = new window.EventSource('/events' + (project ? '?repo=' + encodeURIComponent(project) : ''));
+    const s = new window.EventSource('/events' + (project ? '?repo=' + encodeURIComponent(project) : ''));
+    stream = s;
     function receive(event) {
+      if (stream !== s) return;
       let data;
       try { data = JSON.parse(event.data); } catch { return; }
       if (!data || typeof data !== 'object') return;
-      if (event.type !== 'snapshot' && panels) {
-        data.panels = data.id && data.part ? { ...panels, [data.id]: data.part } : panels;
-      }
-      if (!data.panels) return;
+      if (event.type === 'snapshot') {
+        if (!data.panels) return;
+      } else if (!panels) return;
       live = true;
-      apply(data);
+      apply(data, event.type);
     }
-    for (const name of ['snapshot', 'panel', 'updated']) stream.addEventListener(name, receive);
-    stream.onerror = () => {
+    for (const name of ['snapshot', 'panel', 'updated']) s.addEventListener(name, receive);
+    s.onerror = () => {
+      if (stream !== s) return;
       live = false;
       age();
       fallback();
     };
   }
-  if (window.DASH?.panels) apply(window.DASH);
+  if (window.DASH?.panels) apply(window.DASH, 'file');
   else select(tab);
   connect();
   window.setInterval(age, 1000);

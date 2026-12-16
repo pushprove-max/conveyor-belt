@@ -154,6 +154,13 @@
     r[action] = a[0] === 'default' ? null : Object.assign({ cli: a[0], model: a[1] }, a[2] ? { effort: a[2] } : {});
     return [r, action === 'model' ? 'builder' : action];
   };
+  // Suite-machine defaults from control-defaults.json via S.d.suiteDefaults (dashboard_panels.sh fills suiteDefaults
+  // from control-defaults.json on older snapshots). SUITE_SIZES and SUITE_FALLBACK are the single client-side
+  // fallback shared with parts/rules-suite.js when S.d.suiteDefaults is absent.
+  const text = (v) => (typeof v === 'string' ? v : '');
+  const SUITE_SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
+  const SUITE_FALLBACK = { dir: '~/conveyor-suite', size: SUITE_SIZES[1], idleStop: '15m' };
+  const suiteDefault = (k) => text(S.d && S.d.suiteDefaults && S.d.suiteDefaults[k]) || SUITE_FALLBACK[k];
   const limitGuess = (r, action, a) => { r[action] = a[0] === 'off' ? null : Number(a[0]); return [r, action]; };
   const GUESS = {
     rules: (r, action, a) => rulesGuess(r, a),
@@ -174,12 +181,10 @@
     'build-prompt': (r, action, a) => { r.buildPrompt = a[0]; return [r, action]; },
     'suite-machine': (r, action, a) => {
       const was = r.suiteMachine && typeof r.suiteMachine === 'object' ? r.suiteMachine : {};
-      // Suite-machine defaults from control-defaults.json via the snapshot (S.d.suiteDefaults).
-      const sd = S.d && S.d.suiteDefaults && typeof S.d.suiteDefaults === 'object' ? S.d.suiteDefaults : {};
       // An Undo of a devbox change sends the set-up time it had (--setup-at): the row drawn before the answer keeps it.
       const at = (k) => (a.includes(k) ? a[a.indexOf(k) + 1] : undefined);
-      r.suiteMachine = a[0] === 'ssh' ? { kind: 'ssh', target: a[1], dir: at('--dir') || sd.dir }
-        : a[0] === 'devbox' ? { kind: 'devbox', size: at('--size') || sd.size, tag: was.kind === 'devbox' ? was.tag : undefined, idleStop: sd.idleStop, box: at('--box'), setupAt: at('--setup-at') } : { kind: 'local' };
+      r.suiteMachine = a[0] === 'ssh' ? { kind: 'ssh', target: a[1], dir: at('--dir') || suiteDefault('dir') }
+        : a[0] === 'devbox' ? { kind: 'devbox', size: at('--size') || suiteDefault('size'), tag: was.kind === 'devbox' ? was.tag : undefined, idleStop: suiteDefault('idleStop'), box: at('--box'), setupAt: at('--setup-at') } : { kind: 'local' };
       return [r, 'suite'];
     },
     judge: (r, action, a) => {
@@ -654,6 +659,6 @@
     ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, rareLevels, rareArgs, judgeRare, pickList, stepper, ROWKEYS, REVIEW_ROWS, ROWKEYS_EXTRA, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS, text, SUITE_SIZES, suiteDefault };
   });
 })();

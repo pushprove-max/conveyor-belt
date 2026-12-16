@@ -3,8 +3,8 @@
 // drawReviews) and Belt 3D's open details (panels/belt3d.js details). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { cases, deliver, next, full, iso, settle, expand, P, T0 } from './dashboard-view.helpers.mjs';
-import { v2, shown, inspectSteps, key, $ } from './dashboard-view.ct2-helpers.mjs';
+import { cases, deliver, next, full, iso, settle, expand, P, T0, frames } from './dashboard-view.helpers.mjs';
+import { v2, live, two, shown, inspectSteps, key, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -86,4 +86,138 @@ test('Belt 3D: open details show the new state of the card it waits on', async (
   next(w, d2);
   assert.notEqual(chip().textContent.trim(), 'Queued', 'after #20 was picked, the details of #24 still say Queued');
   assert.match(chip().textContent, /Build/, 'the chip says the step #20 is in now');
+});
+
+// Bug it catches (#3550 E4 & E2): a scoped Board SSE event dropped widgetshop board data while Card Inspector was open
+// on a widgetshop card (showing "Reading the Board data of widgetshop…"); once closed, later widgetshop updates must
+// not keep fetching GET /part?tab=overview.
+test('Card Inspector keeps other project seats visible across scoped Board updates and stops fetching once closed', async () => {
+  const mkSnap = (rev, wRev) => {
+    const d = two();
+    d.panels.belt.data.cards[0].repo = 'widgetshop';
+    d.panels.board.data = { ...d.panels.board.data, repo: 'sample', repos: ['sample', 'widgetshop'], others: {} };
+    d.panels.rules.data = { ...d.panels.rules.data, repo: 'sample', repos: ['sample', 'widgetshop'], others: {} };
+    delete d.panels.declined.data.heals;
+    d.panels.declined.data.healsSummary = { active: 0, byRepo: {} };
+    return {
+      ...d,
+      revsRun: 'run-a',
+      revs: { ...Object.fromEntries(Object.keys(d.panels).map((k) => [k, 1])), board: rev },
+      partRevs: { board: { sample: 1, widgetshop: wRev }, rules: { sample: 1, widgetshop: 1 }, declined: { heals: 1 } },
+    };
+  };
+  const first = mkSnap(1, 1);
+  const card = first.panels.belt.data.cards[0];
+  const widgetBoard = (model) => {
+    const b = { ...two().panels.board.data, repo: 'widgetshop', repos: ['sample', 'widgetshop'], others: {} };
+    b.building = [{ repo: 'widgetshop', card: card.card, issue: card.issue, step: 'build', seats: { run: { builder: { model, effort: 'high', by: 'judge' } } } }];
+    return b;
+  };
+  let curBoard = widgetBoard('gpt-v1');
+  let releaseRefresh = null;
+  let ovCalls = 0;
+  const w = live({ query: '?tab=overview&view=active&repo=sample' }, first);
+  w.partBody = (url) => (url === 'part?repo=widgetshop&tab=overview'
+    ? { panels: { board: { error: null, data: curBoard }, rules: { error: null, data: { ...two().panels.rules.data, repo: 'widgetshop', others: {} } } } }
+    : null);
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url === 'part?repo=widgetshop&tab=overview') {
+      ovCalls += 1;
+      if (ovCalls === 2) return new Promise((r) => { releaseRefresh = () => r(baseFetch(url, opt)); });
+    }
+    return baseFetch(url, opt);
+  };
+  frames(w);
+
+  // Open Card Inspector on the widgetshop card and switch to Seats & Actions.
+  shown(w, 'belt').querySelector('[data-act="inspect"]').click();
+  $(w, '#card-inspect .insp-tabs [data-tab="seats"]').click();
+  await settle(); await settle();
+  frames(w);
+  assert.ok($(w, '#card-inspect .board-seats'), 'Card Inspector loaded widgetshop seats');
+  assert.equal($(w, '#card-inspect .board-reading'), null, 'no reading placeholder after load');
+
+  // Scoped Board event bumps widgetshop partRev: Inspector keeps seats visible during background refresh.
+  w.partAsks = [];
+  curBoard = widgetBoard('gpt-v2');
+  const s2 = mkSnap(2, 2);
+  w.sources[0].emit('panel', { id: 'board', rev: 2, partRevs: { sample: 1, widgetshop: 2 }, part: s2.panels.board, updatedAt: s2.updatedAt });
+  await settle();
+  frames(w);
+  assert.equal($(w, '#card-inspect .board-reading'), null, 'Card Inspector does not revert to "Reading the Board data"');
+  assert.ok($(w, '#card-inspect .board-seats'), 'Card Inspector keeps widgetshop seats visible while refreshing');
+  assert.ok(releaseRefresh, 'background GET /part?repo=widgetshop&tab=overview started');
+  releaseRefresh();
+  await settle(); await settle();
+  frames(w);
+  assert.ok($(w, '#card-inspect .board-seats').textContent.includes('gpt-v2'), 'Card Inspector updates seats in place');
+
+  // Close Card Inspector: a later widgetshop Board bump sends zero background tab=overview fetch.
+  key(w, 'Escape');
+  w.partAsks = [];
+  const s3 = mkSnap(3, 3);
+  w.sources[0].emit('panel', { id: 'board', rev: 3, partRevs: { sample: 1, widgetshop: 3 }, part: s3.panels.board, updatedAt: s3.updatedAt });
+  await settle();
+  assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=overview')), [], 'closed Inspector sends zero background overview fetch');
+});
+
+// Bug it catches (h8a0e1f818b76, hf8aea850d074): a new dollar total changed the 'cost' key of pieces() (panels/belt.js),
+// so pieces() replaced the whole .live-cost span, including the unchanged token tile.
+test('On the belt: a cost refresh updates dollars in place and keeps .live-cost and its token tile', () => {
+  const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full(), c = d.panels.belt.data.cards[0];
+  Object.assign(c, { reading: true, usd: 1.25, tokens: { claude: 1000, codex: 500 } });
+  deliver(w, d);
+  const row = shown(w, 'belt').querySelector(`li[data-key*="${c.card}"]`);
+  const cost = row.querySelector('.live-cost'), num = cost.querySelector('.num'), tile = cost.lastChild;
+  assert.ok(cost && num && tile, 'the belt row draws .live-cost with its dollar figure and token tile');
+  assert.equal(num.textContent, '$1.25');
+  const d2 = full();
+  Object.assign(d2.panels.belt.data.cards[0], { reading: true, usd: 2.5, tokens: { claude: 1000, codex: 500 } });
+  next(w, d2);
+  assert.equal(row.querySelector('.live-cost'), cost, '.live-cost was replaced on a cost refresh');
+  assert.equal(cost.querySelector('.num'), num, 'the dollar figure node was replaced');
+  assert.equal(cost.lastChild, tile, 'the unchanged token tile was replaced');
+  w.Date.now = () => T0 + 1000;
+  w.frames.splice(0).forEach((fn) => fn());
+  assert.equal(num.textContent, '$2.50', 'the dollar figure updated in place');
+});
+
+// Bug it catches (h8a0e1f818b76, hf8aea850d074): moving from Test to Land in the open Card Inspector called
+// panel.replaceChildren() on Steps & Timeline, rebuilding details.track-detail and its timeline container.
+test('Card Inspector: moving from Test to Land keeps the open timeline container and retimes the new step', () => {
+  const w = v2({ query: '?tab=overview', open: ['belt'] });
+  const snap = (records, since) => {
+    const d = full(), c = d.panels.belt.data.cards[0];
+    c.track = { ...c.track, at: records[records.length - 1].name, since, records };
+    return d;
+  };
+  const d1 = snap([
+    { name: 'building', state: 'done', sec: 120, at: iso(T0 - 240000) },
+    { name: 'tests', state: 'now', sec: null, at: null },
+  ], iso(T0 - 60000));
+  const card = d1.panels.belt.data.cards[0].card;
+  deliver(w, d1);
+  inspectSteps(w, shown(w, 'belt').querySelector(`li[data-key*="${card}"]`));
+  const track6 = $(w, '#card-inspect .insp-body > ol.track6');
+  const det = $(w, '#card-inspect .insp-body > details.track-detail');
+  const ol = det.querySelector(':scope > ol.timeline'), first = ol.children[0];
+  assert.ok(track6 && det && ol && first, 'Steps & Timeline drew its track and timeline');
+  const d2 = snap([
+    { name: 'building', state: 'done', sec: 120, at: iso(T0 - 240000) },
+    { name: 'tests', state: 'done', sec: 60, at: iso(T0 - 30000) },
+    { name: 'landing', state: 'now', sec: null, at: null },
+  ], iso(T0 - 30000));
+  next(w, d2);
+  assert.equal($(w, '#card-inspect .insp-body > ol.track6'), track6, 'track6 was replaced');
+  assert.equal($(w, '#card-inspect .insp-body > details.track-detail'), det, 'details.track-detail was replaced');
+  assert.equal(det.querySelector(':scope > ol.timeline'), ol, 'ol.timeline was replaced');
+  assert.equal(ol.children[0], first, 'existing Build step row was replaced');
+  assert.equal(ol.children.length, 3, 'Land step was added');
+  assert.equal(typeof det.retime, 'function', 'kept timeline has retime for the running Land step');
+  const landDur = ol.children[2].querySelector(':scope > .tl-dur');
+  const before = landDur.textContent;
+  w.Date.now = () => T0 + 90000;
+  det.retime();
+  assert.notEqual(landDur.textContent, before, 'retime updates the live Land step duration on the kept timeline');
 });

@@ -38,7 +38,7 @@
   // No data has loaded, so the page does not know of a build machine (remote()): it names none.
   const NOTHING = 'The page could not load the Board\'s data, so there is nothing to show yet. Press Restart the Board\'s feed, above.';
   const MOTION_MS = 260;    // every animation this script runs stays under 300 ms
-  const FOLD_MS = 140;      // a collapsing panel's body fades out (ct-shell.css .folding), then the panels below close up
+  const FOLD_MS = 140;      // a collapsing panel's body fades out (ct-panels.css .folding), then the panels below close up
   const SVG = 'http://www.w3.org/2000/svg';
   const ICONS = {
     grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
@@ -56,7 +56,7 @@
   // visits: the tab changes since the page opened; a panel kept off the page while another tab showed reads it to
   // tell a return to its tab from a refresh (parts/tests-reset.js).
   let visits = 0;
-  let layouts = {}, prefs = null, tab = 'overview', grid = null, loaded = false, failedLoads = 0, updatedAt = null, alive = null, aliveSeenAt = 0, aliveOld = false, view = null, dragging = null;
+  let layouts = {}, prefs = null, tab = 'overview', grid = null, loaded = false, failedLoads = 0, updatedAt = null, alive = null, aliveSeenAt = 0, aliveOld = false, aliveHeard = { at: null, seen: 0 }, view = null, dragging = null;
   let arranging = false, queued = false;
   // The live feed: the page server's /events. While it is open each change comes as it happens, one panel at a
   // time, and data.js is not read; while it is not, data.js is read every REFRESH_MS as before.
@@ -170,11 +170,12 @@
   // A number counts from the value this panel showed last to the new one.
   // done(), when given, runs once the figure shows its new value.
   function tween(el, from, to, fmt, done) {
-    const raf = window.requestAnimationFrame;
+    const raf = window.requestAnimationFrame, id = (el.tweenId = (el.tweenId || 0) + 1);
     if (!motion() || typeof raf !== 'function') { el.textContent = fmt(to); if (done) done(); return; }
     const t0 = now();
     el.textContent = fmt(from);
     const step = () => {
+      if (el.tweenId !== id) return;
       const t = Math.min(1, (now() - t0) / MOTION_MS), e = 1 - (1 - t) * (1 - t);
       el.textContent = fmt(t === 1 ? to : from + (to - from) * e);
       if (t < 1) raf(step); else if (done) done();
@@ -183,11 +184,17 @@
   }
   // A figure that counts from the value shown last under its key (in nums) to the new one; a figure not known is said.
   // done(), when given, runs once a counting figure has reached its new value; one that counts is tweening (ctx.patch).
-  function counter(nums, key, value, fmt, done) {
-    const el = h('span', 'num'), prev = nums.get(key), f = fmt || String;
+  // into, when given, updates that existing node in place instead of making a new span.
+  function counter(nums, key, value, fmt, done, into) {
+    const el = into || h('span', 'num'), prev = nums.get(key), f = fmt || String;
     nums.set(key, value);
-    if (typeof value !== 'number') { el.textContent = f(value); el.classList.add('unknown'); } else if (typeof prev !== 'number' || prev === value) el.textContent = f(value);
-    else { el.tweening = true; tween(el, prev, value, f, done); }
+    el.classList.toggle('unknown', typeof value !== 'number');
+    if (typeof value !== 'number' || typeof prev !== 'number' || prev === value) {
+      el.tweenId = (el.tweenId || 0) + 1;
+      el.tweening = false;
+      const text = f(value);
+      if (el.textContent !== text) el.textContent = text;
+    } else { el.tweening = true; tween(el, prev, value, f, done); }
     return el;
   }
   // kept: the box this list drew before (a panel that keeps its nodes through a refresh, panels/board.js), or null. A
@@ -289,8 +296,10 @@
       if (named !== null) b.setAttribute('aria-label', named);
     };
     b.setAttribute('aria-pressed', 'false');
-    b.addEventListener('click', () => {
-      if (b.disabled) return;
+    // carry() (parts/app-parts.js) can move this listener onto a kept button o whose copy is b, so check
+    // e.currentTarget.isConnected (the button on the page) rather than b.isConnected.
+    b.addEventListener('click', (e) => {
+      if (b.disabled || !e.currentTarget.isConnected) { if (!e.currentTarget.isConnected && timer !== null) reset(); return; }
       if (timer === null) {
         const now = Date.now(), set = Number(b.dataset.armEnd), end = set > now && set <= now + ARM_MS ? set : now + ARM_MS;
         if (typeof ask === 'string') b.textContent = ask; else b.replaceChildren(ask.cloneNode(true)); b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; b.dataset.armEnd = String(end);
@@ -410,13 +419,15 @@
   function frameCtxActions(p, heading, acts) {
     const mod = p.mod, title = mod.title;
     return {
-      // number(key, value, format): a figure that counts from the value this panel showed under that key last time.
-      number: (key, value, fmt) => counter(p.nums, key, value, fmt),
+      // number(key, value, format, into): a figure that counts from the value this panel showed under that key last time.
+      number: (key, value, fmt, into) => counter(p.nums, key, value, fmt, undefined, into),
       // headActs(...nodes): the panel's actions on its whole list, drawn in its heading; with none, the heading has none.
-      // None, on a heading with none, writes nothing (a collapsed panel takes them out at each part: app-feed.js, defer).
+      // None, on a heading with none, writes nothing (a collapsed or data-ct-off panel takes them out at each part: app-feed.js, defer).
       headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
       title(text) { app.setText(heading, text || mod.title); },
+      // count(n): the panel's header count (null: none), for a local redraw that changes it (app-feed.js, putCount).
+      count(n) { app.putCount(p, n); },
       // relength(): the panel's rows changed without a new part (a group opened, a draw of its own): its help lines are put at
       // their places again (helpLines, parts/app-feed.js), and its length is worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
       relength() { app.helpLines(p, p.state); clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
@@ -424,8 +435,8 @@
       expand: (id) => app.expand(id),
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
       redraw() { app.hold(`redraw:${mod.id}`, () => { p.drawn = undefined; if (last) draw(p, last.panels[partOf(mod.id)]); arrangeSoon(); }); },
-      // later(): true when this panel is collapsed, so a panel file's draw of all its panels (Rules, Tests) leaves it
-      // out; it is drawn when it opens (app-feed.js, later).
+      // later(): true when this panel is collapsed or hidden by a shell view (data-ct-off), so a panel file's draw of
+      // all its panels (Board, Rules, Tests) leaves it out; it is drawn when it opens or shows again (app-feed.js, later).
       later: () => app.later(p),
       // more(key, items, show, size, kept, at): the shared long list (see more above, with kept and at), kept per panel and key. Its
       // step is the panel's length (mod.rows) unless size says another; the list is then the panel's one length control
@@ -477,8 +488,12 @@
       // now (ms by the page host's clock), or null.
       hours: () => (prefs || prefsOf(stored())).time, updatedAt: () => updatedAt,
       // Whether this page has the live feed open, when what it shows was published (ms, or null), and when the host was
-      // last heard from by the Board's live feed (alive.js's stream.heardAt, an ISO time, or null while no feed writes).
-      feed: () => ({ open: feedOpen, updatedAt, heardAt: alive && alive.stream && typeof alive.stream.heardAt === 'string' ? alive.stream.heardAt : null }),
+      // last heard from by the Board's live feed (alive.js's stream.heardAt, an ISO time, or null while no feed writes),
+      // plus the newest heartbeat this page saw while alive.js had one (lastHeardAt, lastHeardSeen) so Health keeps it
+      // even if alive.js dropped it before Health opened.
+      feed: () => ({ open: feedOpen, updatedAt,
+        heardAt: alive && alive.stream && typeof alive.stream.heardAt === 'string' ? alive.stream.heardAt : null,
+        lastHeardAt: aliveHeard.at, lastHeardSeen: aliveHeard.seen }),
     }, frameCtxActions(p, heading, acts));
   }
   function frame(mod) {
@@ -503,7 +518,7 @@
     grip.hidden = true;
     el.append(head, body, foot, grip);
     frameDrag(el, id);
-    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, nums: new Map() };
+    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, draws: 0, nums: new Map() };
     showAll.addEventListener('click', () => {
       // Show fewer of a panel whose lists were shown whole (clipApply): each list of its rows back to its first page,
       // the focus on the list's Show more.
@@ -601,10 +616,11 @@
   // A panel module: {id, title, size (small, wide or full), tab (a tab of TABS: the one tab it is drawn on), rows
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
   // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
-  // render, empty, error, isEmpty, and optionally count, tick, away() (called while the layout leaves it out of view:
-  // another tab's, hidden or collapsed; applyLayout), same and attention(data) (how many things on it need
-  // the owner: the count on its tab), and folded(data, ctx, body) (called in place of render while it is collapsed: defer()
-  // in parts/app-feed.js; it draws nothing in its body, but may keep state on it for tick, as Declined does), and projects (true: it lists rows of every project, each naming its repo, so
+  // render, empty, error, isEmpty, and optionally count, tick, away() (called while the layout or shell leaves it out
+  // of view: another tab's, hidden, collapsed or data-ct-off; applyLayout and ct-shell.js), same and attention(data)
+  // (how many things on it need the owner: the count on its tab), and folded(data, ctx, body) (called in place of render
+  // while it is collapsed or hidden by data-ct-off: defer() in parts/app-feed.js; it draws nothing in its body, but may
+  // keep state on it for tick or shared views, as Declined and Board do), and projects (true: it lists rows of every project, each naming its repo, so
   // the machine head's filter and sort apply to its part: shownData; 'each': it lists a row of each project itself,
   // which no filter cuts; with neither, it holds one project at a time: holdsOne), and declinedOf (the address parameter that cuts
   // it to the declined findings of one card: a review's declined count opens it there, judged()), and phoneFolded
@@ -709,7 +725,7 @@
       panels.forEach((p) => { p.drawn = undefined; });
       window.DASH_APP.showChanged?.(app.param('project'));  // Needs you ends a walk-through of another project, as setProject() does
       if (t) setTab(t, false);
-      app.refollow();  // a feed lost before Back or Forward reconnects for the project of the address now in view
+      app.refollow();  // resubscribe the live feed to the project of the address now in view (healthy or reconnecting)
       app.askParts();  // the parts of the project the address names now (?repo=), as a steer asks for them
       if (tab === was) { if (a) applyLayout(); if (last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); } }
       drawHead();
@@ -748,7 +764,12 @@
   Object.defineProperty(app, 'failedLoads', { get: () => failedLoads, set: (v) => { failedLoads = v; } });
   Object.defineProperty(app, 'headView', { get: () => headView, set: (v) => { headView = v; } });
   Object.defineProperty(app, 'updatedAt', { get: () => updatedAt, set: (v) => { updatedAt = v; } });
-  Object.defineProperty(app, 'alive', { get: () => alive, set: (v) => { alive = v; } });
+  Object.defineProperty(app, 'alive', { get: () => alive, set: (v) => {
+    alive = v;
+    const beat = v && v.stream && typeof v.stream.heardAt === 'string' ? v.stream.heardAt : null;
+    const ms = beat === null ? NaN : Date.parse(beat);
+    if (!Number.isNaN(ms) && !(Date.parse(aliveHeard.at) >= ms)) aliveHeard = { at: beat, seen: now() };
+  } });
   Object.defineProperty(app, 'aliveSeenAt', { get: () => aliveSeenAt, set: (v) => { aliveSeenAt = v; } });
   Object.defineProperty(app, 'aliveOld', { get: () => aliveOld, set: (v) => { aliveOld = v; } });
   Object.defineProperty(app, 'feedOpen', { get: () => feedOpen, set: (v) => { feedOpen = v; } });
@@ -782,14 +803,18 @@
   // project, an order or an unpin from another for that project waits: both would start from the same pins. A change
   // out for another project holds none (each project has its own pins). stale(f, repo, rec): f, an Undo marked
   // with the pins it was made for (an older Board kept one as the last change), no longer holds with rec's pins. back: parts/app-pins.js.
-  const ctlHear = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);
+  const ctlHear = new Set(), ctlIdle = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);
   const ctlOut = new Map();  // project: how many changes to it are out
   const control = {
     stale(f, repo, rec) { return Boolean(f) && f.repo === repo && Object.prototype.hasOwnProperty.call(f, 'pins') && f.pins !== pinsText(rec); },
     hear(fn) { ctlHear.add(fn); },
+    idle(fn) { ctlIdle.add(fn); },
     // holds: the answer is to Pause, Resume or Stop (the Board's hear()).
     answered(from, repo, rec, at, holds) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at, holds === true); }); },
-    sending(by, repo) { const n = (ctlOut.get(repo) || 0) + by; if (n > 0) ctlOut.set(repo, n); else ctlOut.delete(repo); },
+    sending(by, repo) {
+      const n = (ctlOut.get(repo) || 0) + by;
+      if (n > 0) ctlOut.set(repo, n); else { ctlOut.delete(repo); if (by < 0) ctlIdle.forEach((f) => f(repo)); }
+    },
     out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
   window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, stepAt, currentFile, partData: (id) => app.partData(id), get overlay() { return overlay; },

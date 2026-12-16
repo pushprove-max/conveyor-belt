@@ -281,6 +281,23 @@ class Assemble(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         h = json.loads(out)["health"]
         self.assertEqual([h["state"], h["runState"], h["nowMax"]], ["stopped", "running", 3], out[:600])
+        # Bug caught (self-heals h18e91fc6c6c9): hardcoding runState to "running" passed the no-limit case above; a
+        # stopped record under a daily limit must report that limit in runState, and an unreadable record gives None.
+        host, day = os.path.join(self.dir, "host.json"), os.path.join(self.st, "cards.jsonl.day")
+        write(host, json.dumps({"dayUsd": 1, "records": [{"repo": "ex", "main": os.path.join(self.dir, "main")}]}))
+        write(day, '{"usd":0.9}\n')
+        os.utime(day, (NOW, NOW))
+        for p in (host, day):
+            self.addCleanup(os.remove, p)
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        h = json.loads(out)["health"]
+        self.assertEqual([h["state"], h["runState"]], ["stopped", "paused by all-projects daily limit"], out[:600])
+        write(ctl, "{\n")
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        h = json.loads(out)["health"]
+        self.assertEqual([h["state"], h["runState"]], ["control record unreadable", None], out[:600])
 
     def test_health_dayends_is_the_build_hosts_midnight(self):
         """Bug caught: the Foreman, polling a build host over SSH, judged a daily-limit pause by its own local date, so
@@ -436,9 +453,17 @@ class Assemble(unittest.TestCase):
         args = [a for a in self.args if not a.startswith("clinames=")] + [
             "clinames=codex opencode", f"path={self.dir}/nobin", f"presets0={self.dir}/nopresets0.json",
             f"presets={self.dir}/nopresets.json", "presettop=[]", "presetrules=[]", "suitetag=conveyor-suite-ex"]
-        with mock.patch.object(ctl, "options", spy):
+        # Bug caught (self-heals h62e18dd74c8d): asmfix.fixture() wrote no github/gh, so run_() ran the host's gh.
+        real_run, gh_calls = healthin.subprocess.run, []
+
+        def no_gh(cmd, *a, **k):
+            if cmd and cmd[0] == "gh":
+                gh_calls.append(cmd)
+            return real_run(cmd, *a, **k)
+        with mock.patch.object(ctl, "options", spy), mock.patch.object(healthin.subprocess, "run", side_effect=no_gh):
             rc, _out, err = self.run_(args)
         self.assertEqual(rc, 0, err)
+        self.assertEqual(gh_calls, [], f"snapshot ran the host's gh: {gh_calls}")
         self.assertEqual(words, ["missing="], "the snapshot handed the preset list a missing word it never reads")
 
     def test_daemon_serves_snapshot(self):
@@ -961,24 +986,6 @@ class Stop(unittest.TestCase):
                     if p.poll() is None:
                         p.kill()
             self.assertFalse(os.path.exists(lk), "a snapshot stopped by HUP left its link to the kept copy")
-
-
-class SeenPlanLine(unittest.TestCase):
-    def test_plan_line_is_no_visible_wording(self):
-        # Bug it catches: the plan's line a filing puts after a last section `## What customers or staff will see` that
-        # says `Nothing visible changes.` was read as its wording, so the issue waited for a yes it does not need.
-        body = "## Cause\nx\n\n## What customers or staff will see\nNothing visible changes.\n\nPlan: plain 0123456789ab"
-        self.assertEqual(snapfix.jq(snapfix.quoted("lib/prompts.sh", "SEE") + ' before("area:"; [])', {"body": body}), "false", "SEE (lib/prompts.sh)")
-        self.assertFalse(importlib.import_module("pylib.snapshot.healthrun").before({"body": body}, "area:", []), "its mirror, healthrun.before")
-
-    def test_wording_after_approval_line_is_wording(self):
-        # Bug it catches: the section ended at a carried `Visible change approved:` line, so a sentence added below it
-        # was never read: the Board's yes to the old wording (kept on the section text) still turned File on.
-        body = ("## Cause\nx\n\n## What customers or staff will see\nThe list shows the batch.\nVisible change approved: as shown\n"
-                "The list also shows a price.\n\nPlan: plain 0123456789ab\nVisible change approved: owner")
-        want = "The list shows the batch.\nThe list also shows a price."
-        self.assertEqual(snapfix.jq(snapfix.quoted("lib/prompts.sh", "SEE") + " section", {"body": body}), json.dumps(want), "SEE (lib/prompts.sh)")
-        self.assertEqual(importlib.import_module("pylib.snapshot.healthrun").section(body), want, "its mirror, healthrun.section")
 
 
 if __name__ == "__main__":

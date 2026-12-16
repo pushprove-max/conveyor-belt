@@ -1,0 +1,353 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The Board's Benchmarks, Test settings/details, Account MFA and keyframes styles (loaded after ct-board.css). */
+/* The Benchmarks tab (issue 1177, the owner's mockup; panels/bench.js and parts/bench-*.js): seven pages, each the
+   question it answers, its verdict, then cards of figures, tables and charts. An arm keeps its series colour on every
+   page (bench-s1 to bench-s7), and a status is a chip with its word, never colour alone. */
+.bench { display: flex; flex-direction: column; gap: var(--sp-3); }
+.bench-pnav { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.bench-pnav .btn { border-radius: 999px; font-size: var(--fs-sm); }
+.bench-pnav [aria-selected="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.bench-page { display: flex; flex-direction: column; gap: var(--sp-4); }
+.bench-answers { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.bench-answers b { color: var(--text); font-weight: 600; }
+.bench-verdict { padding: 18px 20px; border: 1px solid var(--border); border-left: 6px solid var(--muted); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.bench-verdict-ok { border-left-color: var(--ok); }
+.bench-verdict-warn { border-left-color: var(--warn); }
+.bench-verdict-bad { border-left-color: var(--bad); }
+.bench-vk { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.bench-vv { margin: 4px 0 6px; font-size: var(--fs-xl); font-weight: 650; line-height: 1.25; }
+.bench-vw { max-width: 80ch; font-size: var(--fs-sm); color: var(--muted); }
+.bench-grid { display: grid; gap: var(--sp-4); }
+.bench-g-main { grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr); }
+.bench-g-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.bench-g-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bench-g-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .bench-g-main, .bench-g-2, .bench-g-3 { grid-template-columns: minmax(0, 1fr); }
+  .bench-g-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.bench-box { min-width: 0; overflow-x: auto; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.bench-h { margin: 0 0 4px; font-size: var(--fs-md); }
+.bench-box > .bench-h:not(:first-child) { margin-top: var(--sp-4); }
+.bench-hsub { margin: 0 0 var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
+.bench-stat-n { font-size: var(--fs-2xl); font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.bench-stat-l { font-size: var(--fs-xs); color: var(--muted); }
+.bench-stat-d { margin-top: 4px; font-size: var(--fs-xs); }
+.bench-t { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.bench-t th { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); white-space: nowrap; }
+.bench-t td { padding: 8px; border-bottom: 1px solid var(--surface-2); vertical-align: middle; font-variant-numeric: tabular-nums; }
+.bench-t tr:last-child td { border-bottom: 0; }
+.bench-t tr.bench-click { cursor: pointer; }
+.bench-t tr.bench-click:hover td { background: var(--surface-2); }
+.bench .r { text-align: right; }
+.bench .mono { font-family: var(--mono); font-size: var(--fs-xs); white-space: nowrap; }
+.bench .btn-sm { min-height: 28px; padding: 2px var(--sp-2); font-size: var(--fs-sm); }
+.bench .btn-link { padding: 0; min-height: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.bench-muted { color: var(--muted); }
+.bench-small { font-size: var(--fs-xs); }
+.bench-note { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); color: var(--muted); }
+.bench-rank { width: 28px; font-weight: 650; }
+.bench-tie { font-size: var(--fs-xs); color: var(--muted); }
+.bench-arm { white-space: nowrap; }
+.bench-dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; vertical-align: -1px; }
+.bench-dot.bench-big { width: 14px; height: 14px; margin: 0; }
+.bench-s1 { background: var(--series-1); }
+.bench-s2 { background: var(--series-2); }
+.bench-s3 { background: var(--series-3); }
+.bench-s4 { background: var(--series-4); }
+.bench-s5 { background: var(--series-5); }
+.bench-s6 { background: var(--series-6); }
+.bench-s7 { background: var(--series-7); }
+.bench-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.bench-space { justify-content: space-between; }
+.bench-jumps-n { margin-left: auto; }
+.bench-nowrap { flex-wrap: nowrap; gap: 6px; }
+/* The 95% range of a resolve rate: the band, and the rate as a mark on it. */
+.bench-ci { position: relative; min-width: 140px; height: 14px; border-radius: 7px; background: var(--surface-2); }
+.bench-ci-band { position: absolute; top: 3px; height: 8px; border-radius: 4px; opacity: .35; }
+.bench-ci-pt { position: absolute; top: 0; width: 3px; height: 14px; border-radius: 2px; }
+.bench-bar { flex: 1; min-width: 60px; height: 8px; overflow: hidden; border-radius: 4px; background: var(--surface-2); }
+.bench-bar > span { display: block; height: 100%; }
+.bench-fill { background: var(--accent); }
+.bench-fill-ok { background: var(--ok); }
+.bench-fill-warn { background: var(--warn); }
+.bench-fill-bad { background: var(--bad); }
+.bench-refbar { position: relative; min-width: 90px; overflow: visible; }
+.bench-mark { position: absolute; left: 25%; top: -2px; width: 2px; height: 12px; background: var(--text); }
+.bench-plus { color: var(--ok); }
+.bench-minus { color: var(--bad); }
+.bench-crow, .bench-lrow, .bench-drow { margin: var(--sp-2) 0; font-size: var(--fs-xs); }
+.bench-classes { display: flex; gap: 1px; height: 14px; margin-top: 4px; overflow: hidden; border-radius: 7px; }
+.bench-c-resolved { background: var(--ok); }
+.bench-c-broke { background: var(--series-2); }
+.bench-c-partial { background: var(--warn); }
+.bench-c-nofix { background: var(--bad); }
+.bench-c-nopatch { background: var(--series-7); }
+.bench-legend { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin: var(--sp-2) 0; font-size: var(--fs-xs); color: var(--muted); }
+.bench-legend i { display: inline-block; width: 12px; height: 12px; margin-right: 5px; border-radius: 3px; vertical-align: -2px; }
+.bench-kv { display: grid; grid-template-columns: auto 1fr; gap: 4px var(--sp-3); margin: var(--sp-3) 0 0; font-size: var(--fs-sm); }
+.bench-kv dt { color: var(--muted); }
+.bench-kv dd { margin: 0; }
+.bench-list { margin: 0; padding: 0; list-style: none; }
+.bench-list li { padding: var(--sp-2) 0; border-bottom: 1px solid var(--surface-2); font-size: var(--fs-sm); }
+.bench-list li:last-child { border-bottom: 0; }
+.bench-callout { margin-top: var(--sp-2); padding: 10px 12px; border-radius: var(--radius-sm); background: var(--info-bg); font-size: var(--fs-sm); }
+.bench-callout-ok { background: var(--ok-bg); color: var(--ok); }
+.bench-callout-warn { background: var(--warn-bg); color: var(--warn); }
+.bench-cols { display: flex; align-items: flex-end; gap: 6px; height: 120px; }
+.bench-col { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 4px; font-size: var(--fs-xs); }
+.bench-colbar { width: 100%; border-radius: 4px 4px 0 0; }
+/* The charts: drawn by code as SVG, each mark in its arm's series colour. */
+.bench-svg { width: 100%; height: auto; }
+.bench-svg text { fill: var(--muted); font-size: var(--fs-xs); font-family: var(--font); }
+.bench-svg .bench-gl { stroke: var(--surface-2); }
+.bench-svg .bench-front { fill: none; stroke: var(--muted); stroke-dasharray: 4 3; }
+.bench-svg .bench-pt circle { stroke: var(--surface); stroke-width: 2; }
+.bench-svg .bench-range { stroke-width: 2; opacity: .35; }
+.bench-svg .bench-s1 { fill: var(--series-1); stroke: var(--series-1); }
+.bench-svg .bench-s2 { fill: var(--series-2); stroke: var(--series-2); }
+.bench-svg .bench-s3 { fill: var(--series-3); stroke: var(--series-3); }
+.bench-svg .bench-s4 { fill: var(--series-4); stroke: var(--series-4); }
+.bench-svg .bench-s5 { fill: var(--series-5); stroke: var(--series-5); }
+.bench-svg .bench-s6 { fill: var(--series-6); stroke: var(--series-6); }
+.bench-svg .bench-s7 { fill: var(--series-7); stroke: var(--series-7); }
+.bench-svg .bench-band { stroke: none; opacity: .15; }
+.bench-svg .bench-line { fill: none; stroke-width: 2.5; }
+.bench-svg .bench-vdot { stroke: var(--surface); stroke-width: 2; }
+.bench-svg .bench-solo { fill: none; stroke-dasharray: 5 4; }
+.bench-spark { flex: 1; height: 14px; }
+.bench-svg .bench-usual { fill: var(--surface-2); }
+.bench-svg .bench-was { fill: var(--muted); }
+.bench-svg .bench-now { fill: var(--accent); }
+.bench-dv { width: 70px; }
+.bench-fours { gap: var(--sp-2); }
+.bench-four { padding: var(--sp-3); border-radius: 8px; }
+.bench-four-n { font-size: var(--fs-xl); font-weight: 650; }
+.bench-four-ok { background: var(--ok-bg); color: var(--ok); }
+.bench-four-info { background: var(--info-bg); color: var(--accent); }
+.bench-four-warn { background: var(--warn-bg); color: var(--warn); }
+.bench-four-quiet { background: var(--quiet-bg); color: var(--muted); }
+.bench-pair { margin: 10px 0; }
+.bench-pl { width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bench-pv { width: 70px; text-align: right; }
+/* Live run: one row a task and one column an arm. */
+.bench-cellgrid { display: grid; gap: 3px; }
+.bench-cellgrid > div { display: flex; align-items: center; justify-content: center; height: 22px; overflow: hidden; border-radius: 4px; font-size: var(--fs-xs); white-space: nowrap; }
+.bench-gh, .bench-gt { color: var(--text); }
+.bench-gt { justify-content: flex-start !important; }
+.bench-gc { background: var(--surface-2); color: var(--bg); }
+.bench-g-ok { background: var(--ok); }
+.bench-g-bad { background: var(--bad); }
+.bench-g-work { background: var(--accent); }
+.bench-g-nr { background: var(--warn); }
+.bench-g-wait { background: var(--surface-2); }
+/* Task: the card's steps, each as wide as its time. */
+.bench-swim { position: relative; height: 26px; margin: 4px 0 10px; border-radius: 6px; background: var(--surface-2); }
+.bench-swim span { position: absolute; top: 0; display: flex; align-items: center; height: 26px; padding: 0 6px; overflow: hidden; border-radius: 6px; font-size: var(--fs-xs); color: var(--bg); white-space: nowrap; }
+.bench-swim-facts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 10px; font-size: var(--fs-xs); }
+.bench-dots { gap: 6px; margin: var(--sp-2) 0 var(--sp-3); }
+.bench-vd { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+/* Task map: one square a task, by repository. */
+.bench-repo { margin: 10px 0; }
+.bench-tmap { display: grid; grid-template-columns: repeat(auto-fill, 14px); gap: 3px; margin-top: 4px; }
+.bench-sq { display: inline-block; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 3px; background: var(--surface-2); }
+button.bench-sq { cursor: pointer; }
+button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--text); }
+.bench-sq-all { background: var(--ok); }
+.bench-sq-some { background: var(--warn); }
+.bench-sq-none { background: var(--bad); }
+/* Plan a run: the questions, picked as one. */
+.bench-q { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.bench-q[aria-pressed="true"] { padding: 13px; border: 2px solid var(--accent); }
+.bench-q b { display: block; margin-bottom: 4px; }
+/* Plan a run: the task count picked, the guard in the heading of Before you start, and the command box. */
+.bench-presets .btn[aria-pressed="true"] { border-color: var(--accent); font-weight: 700; }
+.bench-guard { margin-left: var(--sp-2); font-weight: 400; }
+.bench-before > * + * { margin-top: var(--sp-2); }
+.bench input[type="range"] { width: 100%; accent-color: var(--accent); }
+.bench-history summary { cursor: pointer; font-size: var(--fs-sm); color: var(--accent); }
+.bench-selbar { margin: var(--sp-2) 0; }
+/* Each action's answer, beside the control it answers. */
+.bench-said { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.bench-said-ok { color: var(--ok); }
+.bench-said-warn { color: var(--warn); }
+.bench-said-bad { color: var(--bad); }
+.tests-selbar-answers { display: flex; flex-direction: column; gap: 2px; list-style: none; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.tests-refused { color: var(--bad); }
+/* An opened row's More menu opens on a line of its own, under the actions. */
+.tests-more-menu { display: contents; }
+.tests-menu { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-start; padding: var(--sp-1); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+/* Test settings (issue 1088): a section's heading is larger than a row's label; where it saves is said once under it.
+   Every row's label column has one width, so the controls start in one column, and each control is as wide as its
+   value (a number field as wide as a few digits). The preview and the log are boxes apart from the rows. */
+.tests-set-part + .tests-set-part { margin-top: var(--sp-4); }
+.tests-set-head { font-size: var(--fs-lg); font-weight: 650; color: var(--text); }
+.tests-set-part > .tests-where { margin-top: 2px; }
+.tests-set .rules-row { grid-template-columns: 26ch minmax(0, 1fr); }
+.tests-set .rules-ctl .field { flex: 0 0 auto; width: auto; }
+.tests-set .rules-ctl .field.rules-load { width: 10ch; }
+.tests-set-box { margin: var(--sp-3) 0; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2); border-radius: var(--radius-sm); background: var(--surface-2); }
+.panel[data-panel="tests-settings"] > .panel-body { container: test-settings / inline-size; }
+@container test-settings (max-width: 520px) { .tests-set .rules-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); } }
+.tests-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 24px; }
+.tests-bar { width: 6px; height: 100%; border-radius: 1px; background: var(--accent); transform-origin: bottom; }
+.tests-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-2) 0; }
+/* An opened row (issue 130): its tabs, then the open tab's pane. A pane is never taller than the window under the page's
+   head, and scrolls inside, so the head never covers a part of it: brought into view (scroll-padding-top in ct-base.css), all
+   of it shows below the head. */
+.tests-tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1); border-bottom: 1px solid var(--border); }
+.tests-tab { border-color: transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.tests-tab[aria-selected="true"] { border-color: var(--border); border-bottom-color: var(--surface); font-weight: 600; }
+.tests-pane, .tests-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+.tests-pane { max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-3)); overflow-y: auto; padding: var(--sp-2) 0; }
+/* The diagnosis box: the state, the judge's verdict in one line and the next steps. */
+.tests-diag { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface-2); }
+.tests-diag p { margin: 0; }
+.tests-diag-state { font-weight: 600; }
+.tests-diag-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); }
+/* The six tiles; the last runs' bars show their value on hover and on focus. */
+.tests-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); gap: var(--sp-2); }
+.tests-tile { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2); border: 1px solid var(--surface-2); border-radius: var(--radius-sm); min-width: 0; }
+.tests-tile-label { font-size: var(--fs-xs); color: var(--muted); }
+.tests-tile-big { font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tests-tile-sub { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.tests-tile-bars { height: 40px; gap: 4px; padding-top: 1.4em; box-sizing: content-box; }
+/* The Suite reset view (parts/tests-reset.js): its tiles are buttons that list their files, each file a row with a
+   three-way switch (.rules-seg). */
+.tests-reset-steps { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-1) 0 var(--sp-2); }
+.tests-reset-tiles { grid-template-columns: repeat(auto-fit, minmax(14ch, 1fr)); margin-bottom: var(--sp-2); }
+.tests-reset-tile { height: auto; min-height: 0; align-items: flex-start; justify-content: flex-start; text-align: left; white-space: normal;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--text); }
+.tests-reset-totals > .tests-fact { margin-right: auto; }
+.tests-reset-tile[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -1px; }
+.tests-reset-files { list-style: none; margin: 0; padding: 0; }
+.tests-reset-path, .tests-reset-lines code { overflow-wrap: anywhere; }
+.tests-reset-lines { margin: 0 0 var(--sp-2); padding-left: var(--sp-4); }
+/* The missed past bugs of the replay: each bug's head set off from the file row above it. */
+.tests-reset-bug > .tests-fact { margin: var(--sp-3) 0 0; overflow-wrap: anywhere; }
+.tests-tile-bars .tests-bar { position: relative; width: 12px; height: auto; transform: none; }
+.tests-tile-bars .tests-bar:hover::after, .tests-tile-bars .tests-bar:focus::after { content: attr(data-value); position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+  font-size: var(--fs-xs); color: var(--text); white-space: nowrap; }
+/* An event of the Timeline, or of the latest 3: when, its kind, then what it was. */
+.tests-tl-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); }
+.tests-tl-kind { min-width: 9ch; }
+.tests-tl-what { min-width: 0; overflow-wrap: anywhere; }
+.tests-runs, .tests-list { display: grid; gap: var(--sp-1); list-style: none; }
+.tests-fact { font-size: var(--fs-sm); }
+.tests-where { font-size: var(--fs-xs); color: var(--muted); }
+/* The actions (issue 521): the buttons, the box of an action, the results and Auto-file. */
+.tests-act-row, .tests-box-head, .tests-box-btns, .tests-result-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.tests-acts, .tests-preview, .tests-box, .tests-rule { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.tests-preview, .tests-box, .tests-rule { border: 1px solid var(--surface-2); border-radius: var(--radius-sm); padding: var(--sp-2); }
+/* A debug run's reports, side by side (parts/tests-debug.js): one column a debugger, as many as the width holds. On a
+   phone one column that can shrink, so a report's diff (a <pre>) scrolls in its box and not the page. */
+.tests-debug-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-2); }
+@media (max-width: 700px) { .tests-debug-cols { grid-template-columns: minmax(0, 1fr); } }
+.tests-box-text { overflow-x: auto; }
+.tests-why { font-size: var(--fs-xs); color: var(--muted); }
+.tests-progress { width: 12ch; }
+.tests-out { max-height: 24em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-xs); margin: 0; }
+.tests-body { width: 100%; font-family: inherit; }
+/* A judge's or explain's text, formatted (issue 74): the page's own font, at most about 80 characters a line. */
+.tests-md { max-width: 80ch; font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.tests-md p, .tests-md ul, .tests-md ol, .tests-md pre { margin: 0 0 var(--sp-2); }
+.tests-md ul, .tests-md ol { padding-left: 1.5em; }
+.tests-md code { font-size: var(--fs-xs); }
+.tests-md .board-head code { text-transform: none; letter-spacing: normal; }
+.tests-md-code { overflow-x: auto; padding: var(--sp-1) var(--sp-2); background: var(--surface-2); border-radius: var(--radius-sm); }
+/* A ``` block's box (codeBox, parts/app-format.js) on either page: its head, Wrap, and each line's number (data-n). */
+.code-box .term-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+.code-box .term-said, .code-box .output-acts { display: flex; align-items: center; gap: var(--sp-2); }
+.code-lines.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-lines .code-line::before { content: attr(data-n); display: inline-block; min-width: 3ch; margin-right: var(--sp-2); text-align: right; color: var(--muted); user-select: none; }
+.tests-verdict { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.tests-results > summary { cursor: pointer; }
+/* The run where a landed Optimize took effect (issue 74). */
+.tests-bar-opt { background: var(--warn); box-shadow: 0 -3px 0 var(--text); }
+.tests-run-mark { font-weight: 600; }
+.tests-results-list, .tests-auto-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); list-style: none; font-size: var(--fs-sm); }
+.rules-skipped { display: grid; gap: var(--sp-1); margin-top: var(--sp-1); list-style: none; }
+.rules-skip { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: baseline; }
+.rules-stat-open { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.rules-stat-open:disabled { cursor: default; }
+.rules-waits { display: grid; gap: var(--sp-1); margin: 0 0 var(--sp-3); list-style: none; }
+.rules-wait { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: baseline; }
+.rules-deps, .board-deps { display: flex; flex-wrap: wrap; gap: var(--sp-1); align-items: baseline; }
+.board-deps { margin-top: var(--sp-1); }
+/* A card's builder, reviewer and judge: its own ones marked; Settings and Pick for me under them. */
+.board-seats, .board-seats-form, .board-seats-picked { display: grid; gap: var(--sp-1); margin-top: var(--sp-1); min-width: 0; }
+.board-seats-line, .board-seat-pick { overflow-wrap: anywhere; }
+.board-seat.is-own { font-weight: 650; color: var(--text); }
+/* A card's seats: a row a seat, the seat name as a label, the model and effort, then who chose it, small and muted. */
+.board-seats-line { display: grid; gap: var(--sp-1); }
+.board-seat-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); margin: 0; font-size: var(--fs-sm); }
+.board-seat-name { min-width: 5.5em; font-weight: 650; }
+.board-seat-by { color: var(--muted); font-size: var(--fs-xs); }
+.board-seat-why { margin-top: var(--sp-1); font-size: var(--fs-sm); }
+.board-seat-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.board-seat-row select { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-seat-row { min-width: 0; }
+.board-seat-effort { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; max-width: 100%; }
+.board-seat-same { color: var(--muted); font-size: var(--fs-xs); }
+.board-seats-form > .btn-quiet { width: auto; justify-self: start; }
+.rules-held-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.rules-search { flex: 1 1 22ch; min-height: 32px; }
+.rules-group { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.rules-group-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); }
+.rules-group-toggle { display: flex; flex: 1 1 auto; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 36px; padding: 0 var(--sp-1); background: none; border: 0; color: var(--text); text-align: left; cursor: pointer; }
+.rules-group-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rules-group-count { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rules-caret { color: var(--muted); }
+.rules-held-list { display: grid; margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); padding-left: var(--sp-3); border-left: 2px solid var(--border); list-style: none; }
+.show-more { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) 0; }
+/* A list's count line above its rows (the Self-heals entries): "Showing N of M", then its buttons on the same line. */
+.show-more[data-at="before"] { align-items: center; }
+.show-more-count { color: var(--muted); }
+/* A row whose chips do not fit beside its title (a phone, 600 px) wraps them under it, never past the panel's edge. */
+.rules-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
+.rules-issue:first-child { border-top: 0; }
+/* Show the change: the text at your yes beside the text now; at 720 px or less (a phone, as ct-shell.css's diff
+   .diff-split) one under the other, though two 16rem columns still fit there. */
+.rules-change { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-2); min-width: 0; }
+@media (max-width: 720px) { .rules-change { grid-template-columns: minmax(0, 1fr); } }
+.rules-change-side { min-width: 0; }
+.rules-issue .board-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An issue's area, labels, age and state go to the next line when the row has no room (a phone), never past the panel. */
+.rules-issue { flex-wrap: wrap; }
+.rules-issue .board-title { flex-basis: 12ch; }
+.rules-issue-list { list-style: none; margin: 0; padding: 0; }
+.rules-issue-acts { margin-bottom: var(--sp-2); }
+/* The Board's filters and sort for every column. */
+.board-viewbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.board-viewbar .field { min-height: 32px; font-size: var(--fs-sm); }
+/* The text filter is wide enough for its hint, and shrinks to the row on a phone. */
+.board-viewbar .board-text { flex: 0 1 22ch; min-width: 0; width: 22ch; }
+/* A column the filter emptied: its words, then Clear, in one line of text. */
+.board-unmatched .btn { min-height: 28px; padding-block: 0; }
+/* What stops the loop, in one line: who paused it and how to resume. */
+.board-paused, .machine-paused, .project-paused { font-size: var(--fs-sm); color: var(--warn); overflow-wrap: anywhere; }
+.project-paused { margin-bottom: var(--sp-1); }
+/* "Depends on…": a dependency's title beside its ×, and each number typed with its title. */
+.board-dep { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1); min-width: 0; }
+.board-dep-title { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.dep-picked { flex-basis: 100%; display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.dep-picked[hidden] { display: none; }
+.dep-picked-title { color: var(--muted); }
+.rules-prio { flex: none; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
+.rules-group .show-more { margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); }
+.rules-ask-acts, .rules-check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+
+/* The MFA setup in Account & Security: its key and recovery codes in the mono font. The login page has its own
+   stylesheet, login.css. */
+.mfa-key, .mfa-codes { font-family: var(--mono); letter-spacing: .08em; }
+/* Account & Security's fields (parts/ct-account.js), each with its name above it, and a user's setup link. */
+.field-label { display: grid; gap: 2px; flex: 1 1 14ch; min-width: 0; font-size: var(--fs-sm); font-weight: 650; color: var(--text); }
+.field-label .field { width: 100%; font-weight: 400; }
+.setup-link-url { flex: 1 1 24ch; min-width: 0; font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; user-select: all; }
+.mfa-qr { display: block; width: 216px; height: 216px; margin-top: var(--sp-2); border-radius: var(--radius-sm); }  /* the QR brings its own white ground */
+.mfa-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(24ch, 1fr)); gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); font-size: var(--fs-sm); white-space: nowrap; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes ring { from { opacity: .9; transform: scale(.98); } to { opacity: 0; transform: scale(1.03); } }
+@keyframes beat { from { transform: scale(1); } 50% { transform: scale(1.06); } to { transform: scale(1); } }
+@keyframes pulse { from { opacity: 1; } 50% { opacity: .45; } to { opacity: 1; } }

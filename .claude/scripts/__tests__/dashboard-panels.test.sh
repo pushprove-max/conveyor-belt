@@ -310,4 +310,101 @@ SLICED_HIST=$(panels history) || fail "panels history failed for sliced check"
 [ "$(jq -c '.panels.landed.data.cards | map(.sliced)' <<<"$SLICED_HIST")" = '[true,true,false]' ] \
   || fail "panels history missing sliced: $(jq -c '.panels.landed.data.cards' <<<"$SLICED_HIST")"
 
+# Bug it catches (haa1244d4784e): a kept pre-update snapshot without heal on selfheals entries left heal null instead
+# of applying healof from HEALOFJQ, so the Board showed "kind not read" for "the next turn picks it up".
+HEAL_SNAP=$(snap '{
+  "selfheals": {
+    "areas": [{"area": "area:engine", "count": 3}],
+    "entries": [
+      {"id": "legacy1", "time": "'"$AT"'", "card": "c1", "issue": 1, "area": "area:engine", "finding": "[P1] a.sh:1 missed", "effect": "self-heals", "why": "the next turn picks it up"},
+      {"id": "explicit1", "time": "'"$AT"'", "card": "c2", "issue": 2, "area": "area:engine", "finding": "[P1] a.sh:2 slow", "effect": "self-heals", "heal": "wait", "why": "the next turn picks it up"},
+      {"id": "unknown1", "time": "'"$AT"'", "card": "c3", "issue": 3, "area": "area:engine", "finding": "[P1] a.sh:3 odd", "effect": "self-heals", "why": "no known words"}
+    ],
+    "docs": {"areas": [], "batched": {}, "entries": [
+      {"id": "doc1", "time": "'"$AT"'", "card": "c4", "issue": 4, "area": "area:docs", "finding": "[P2] docs/a.md:1 drift", "effect": "self-heals", "why": "readme comment drift"}
+    ]},
+    "dropped": []
+  }
+}')
+parts '{"limit": null}' "$HEAL_SNAP"
+HEAL_FULL=$(panels) || fail "panels failed for kept selfheals healof check"
+HEAL_HIST=$(panels history) || fail "panels history failed for kept selfheals healof check"
+HEAL_EXP='[["again","wait",null],["docs"]]'
+for mode in full history; do
+  out=$([ "$mode" = full ] && printf '%s' "$HEAL_FULL" || printf '%s' "$HEAL_HIST")
+  got=$(jq -c '.panels.declined.data.heals[0] | [(.entries | map(.heal)), (.docs.entries | map(.heal))]' <<<"$out")
+  [ "$got" = "$HEAL_EXP" ] || fail "panels ($mode) healof on kept selfheals gave $got, not $HEAL_EXP"
+done
+
+# Bug it catches (h9bde9f5dd022): switching an installed Board to a new release kept the old data.js (VIEW_DATA), so
+# the restarted server served the previous release's install in Health before its first cycle published.
+SW=$T/switch
+INST_V=$(printf 'b%.0s' {1..40})
+mkdir -p "$SW/versions/$INST_V/.claude/scripts" "$SW/versions/$INST_V/.claude/dashboard/parts" \
+  "$SW/versions/$INST_V/conveyor/lib" "$SW/proj" "$SW/out" "$SW/home" "$SW/bin" \
+  "$SW/data/conveyor/board-venv/bin"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_service.sh" "$SW/versions/$INST_V/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$SW/versions/$INST_V/conveyor/lib/"
+printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/index.html"
+printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/ct-shell.css"
+printf '/* shell */\n' > "$SW/versions/$INST_V/.claude/dashboard/parts/ct-shell.js"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SW/bin/systemctl" && chmod +x "$SW/bin/systemctl"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SW/data/conveyor/board-venv/bin/python3" && chmod +x "$SW/data/conveyor/board-venv/bin/python3"
+printf 'window.DASH = {"updatedAt":"2026-12-09T11:00:00Z","panels":{"board":{"data":{"ok":true}},"health":{"data":{"update":{"checkedAt":"2026-12-09T11:00:00Z","head":null,"error":null,"ahead":null,"moved":null,"install":"aaaaaaaaaaaa"}}}}};\n' > "$SW/out/data.js"
+env -u CONVEYOR_HOOK_FIRE_LOG HOME="$SW/home" XDG_DATA_HOME="$SW/data" PATH="$SW/bin:$PATH" CONVEYOR_HOST_OS=Linux \
+  CONVEYOR_MAIN="$SW/proj" CONVEYOR_DASHBOARD_DIR="$SW/out" \
+  bash "$SW/versions/$INST_V/.claude/scripts/dashboard.sh" --install >/dev/null \
+  || fail "dashboard.sh --install failed during release-switch check"
+sw_json=$(sed '1s/^window\.DASH = //; $s/;[[:space:]]*$//' "$SW/out/data.js")
+[ "$(jq -c '[.panels.health.data.update, .panels.board.data.ok]' <<<"$sw_json")" = '[null,true]' ] \
+  || fail "retained data.js still named the previous release after switching installed Board releases: $sw_json"
+
+# Self-heals entry hd8dcb105a481. Bug it catches: testsOf omitted batched self-heal ids, so the Commit patterns drawer
+# could not tell after a reload that a root-cause cluster's entries were already held or fixed by batch cards.
+BATCH_SNAP=$(snap '{
+  "selfheals": {
+    "entries": [],
+    "batched": {"h111111111111": "c-batch-1"},
+    "docs": {"areas": [], "entries": [], "batched": {"d222222222222": 42}},
+    "dropped": [
+      {"id": "h333333333333", "dropped": {"why": "fixed", "batch": "c-batch-2", "filed": "c-batch-2"}},
+      {"id": "h444444444444", "dropped": {"why": "fixed", "batch": false, "filed": null}}
+    ]
+  }
+}')
+parts '{"limit": null}' "$BATCH_SNAP"
+q '.panels.tests.data.healsBatched' '{"h111111111111":"c-batch-1","d222222222222":42,"h333333333333":"c-batch-2"}' \
+  "tests panel must expose healsBatched from selfheals.batched, docs.batched and fixed-batch dropped entries"
+
+# Bug it catches: panels() omitted the control-defaults.json suiteMachine fallback or failed to drop empty and
+# non-string values from snapshot suiteDefaults, so older or malformed snapshots lost defaults or leaked bad entries.
+SD0=$(jq -ce '.defaults.suiteMachine | objects | select(length > 0)' "$SOURCE/conveyor/lib/control-defaults.json") \
+  || fail "control-defaults.json missing defaults.suiteMachine"
+parts '{"limit": null}' \
+  "$(snap)" \
+  "$(snap '{"suiteDefaults": {"size": "8x16", "idleStop": "", "dir": 123, "extra": null, "flag": true}}')" \
+  "$(snap '{"suiteDefaults": ["bad"]}')"
+q '[.panels.rules.data.suiteDefaults, .panels.rules.data.others.p1.suiteDefaults, .panels.rules.data.others.p2.suiteDefaults]' \
+  "$(jq -cn --argjson d "$SD0" '[$d, ($d + {size: "8x16"}), $d]')" \
+  "suiteDefaults must fall back to control-defaults.json suiteMachine and drop empty or non-string snapshot values"
+
+# Bug it catches (h82a61f550031): dashboard.sh lane() reported tracked: 0 when an untracked file in the lane collided
+# with a path tracked on main, so Lanes offered `lane fast reset` even though checkout -B refuses to overwrite it.
+LDIR=$T/lane-reset-blocked
+git init -q -b main "$LDIR/main"
+git -C "$LDIR/main" config user.name test && git -C "$LDIR/main" config user.email test@example.com
+echo base > "$LDIR/main/base.txt" && git -C "$LDIR/main" add base.txt && git -C "$LDIR/main" commit -qm base
+git -C "$LDIR/main" worktree add -q -b fast-lane "$LDIR/fast"
+echo lane > "$LDIR/fast/lane.txt" && git -C "$LDIR/fast" add lane.txt && git -C "$LDIR/fast" commit -qm lane
+echo main-notes > "$LDIR/main/notes.md" && git -C "$LDIR/main" add notes.md && git -C "$LDIR/main" commit -qm notes
+lane_of() {
+  bash -c 'set -uo pipefail; eval "$(sed "/^case \"\${1:-}\" in/,\$d" "$0")"; LANE_ACTIVE=""; LANE_RUNS="{}"; NOW=1796817600; ACTIVE=900; lane "$1"' "$HERE/dashboard.sh" "$1"
+}
+echo unrelated > "$LDIR/fast/other.md"
+[ "$(lane_of "$LDIR/fast" | jq -c '[.tracked, .resetBlocked]')" = '[0,false]' ] \
+  || fail "unrelated untracked file must not mark resetBlocked: $(lane_of "$LDIR/fast")"
+echo colliding > "$LDIR/fast/notes.md"
+[ "$(lane_of "$LDIR/fast" | jq -c '[.tracked, .resetBlocked]')" = '[0,true]' ] \
+  || fail "untracked notes.md tracked on main must mark resetBlocked true: $(lane_of "$LDIR/fast")"
+
 echo "dashboard-panels: ok"

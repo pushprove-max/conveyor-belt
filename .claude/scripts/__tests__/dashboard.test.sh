@@ -925,7 +925,7 @@ run CONVEYOR_WORKSPACES="$T/ov-ws" CONVEYOR_SCRATCH="$T/ov-scr"
 mkdir -p "$MAIN/.claude/dashboard" "$T/wt-base/Fast-lane/.claude/scripts" "$T/inst/.claude/scripts" "$T/inst/conveyor/lib" "$T/wt-base/Fast-lane/conveyor/lib"
 for d in "$T/wt-base/Fast-lane" "$T/inst"; do
   cp "$SOURCE/.claude/scripts/dashboard.sh" "$SOURCE/.claude/scripts/dashboard_panels.sh" "$SOURCE/.claude/scripts/dashboard_service.sh" "$d/.claude/scripts/"
-  cp "$SOURCE/conveyor/lib/ghremote.sh" "$d/conveyor/lib/"
+  cp "$SOURCE/conveyor/lib/ghremote.sh" "$SOURCE/conveyor/lib/heals.sh" "$d/conveyor/lib/"
 done
 wt_res=$(unset CONVEYOR_MAIN; CONVEYOR_DASHBOARD_DIR="$OUT" dcall "$T/wt-base/Fast-lane/.claude/scripts/dashboard.sh" 'ensure_board; printf "%s\t%s\t%s\n" "$PP_MAIN" "$BOARD" "$VIEW_SRC"')
 [ "$wt_res" = "$MAIN"$'\t'"$MAIN/.claude"$'\t'"$MAIN/.claude/dashboard" ] || fail "worktree board resolution mismatch: $wt_res"

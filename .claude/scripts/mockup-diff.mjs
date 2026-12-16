@@ -556,15 +556,18 @@ export const UNRUN = "note: the mockup's scripts did not run; a control they dra
 // file draws is not in the mockup's list (it shows as `only in page` when the page draws it).
 export const UNLOADED = "note: the mockup's <script src> files did not load; a control they draw is not in the mockup's list: compare it with the mockup's source";
 
-// main(args): {code, out}; the command prints out and ends with code.
-export async function main(args) {
+// shQuote(s): a shell-safe token for Bash/POSIX sh so a printed command runs as shown even with `?`, `&` or spaces.
+const shQuote = (s) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+
+// main(args, script): {code, out}; the command prints out and ends with code.
+export async function main(args, script = '.claude/scripts/mockup-diff.mjs') {
   const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] [--mockup-click <label>]... [--page-click <label>]... | --inert <mockup.html> <page.html> | --frames [--plain] <mockup.html>' };
   // --inert comes first and takes the two pages alone: no --data, --frames or --plain with it.
   const isInert = args[0] === '--inert';
   if (isInert) {
     // A page read with --inert runs no script, so it never reads a snapshot: name the command that does.
     if (args.length === 5 && args[3] === '--data' && !args.slice(1, 3).some((a) => a.startsWith('--'))) {
-      return { code: 2, out: `mockup-diff: --inert runs no script of the page, so the page reads no --data snapshot: to compare the page drawn from it, run mockup-diff.mjs ${args.slice(1).join(' ')} (with no --inert)` };
+      return { code: 2, out: `mockup-diff: --inert runs no script of the page, so the page reads no --data snapshot: to compare the page drawn from it, run node ${shQuote(script)} ${args.slice(1).map(shQuote).join(' ')} (with no --inert)` };
     }
     if (args.length !== 3 || args.slice(1).some((a) => a.startsWith('--'))) return usage;
     args = args.slice(1);
@@ -626,7 +629,7 @@ export async function main(args) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { code, out } = await main(process.argv.slice(2));
+  const { code, out } = await main(process.argv.slice(2), process.argv[1]);
   // No output (--frames of a mockup with no <pre>) prints nothing, not an empty line.
   // The exit waits for the write to finish: to a pipe Node writes in parts, and an exit before the last part cuts the output.
   if (out) (code === 2 ? process.stderr : process.stdout).write(`${out}\n`, () => process.exit(code));

@@ -9,19 +9,42 @@
   });
   const rows = (list) => Array.isArray(list) ? list : [];
   const figure = (value, prefix = '') => Number.isFinite(value) ? prefix + value.toFixed(2) : '—';
+  const PART_LABELS = { board: 'Board', tests: 'Tests' };
+  function partReply(body, id, repo) {
+    const ps = body && typeof body === 'object' && !Array.isArray(body) && body.panels;
+    if (!ps || typeof ps !== 'object' || Array.isArray(ps)) return { error: 'The Board sent no parts.' };
+    const p = Object.prototype.hasOwnProperty.call(ps, id) ? ps[id] : null;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return { error: `The Board sent no ${id} part.` };
+    if (p.error) return { error: String(p.error) };
+    if (!p.data || typeof p.data !== 'object' || Array.isArray(p.data)) return { error: `The Board sent no ${id} data.` };
+    if (p.data.repo !== repo) return { error: `The Board sent the ${id} part of another project.` };
+    return { data: p.data };
+  }
+  const faultOf = (faults, id, repo) => faults.find(f => f.id === id && f.repo === repo)?.why || '';
+  function readFaults(failed, project) {
+    const list = Array.isArray(failed) ? failed : typeof failed?.values === 'function' ? Array.from(failed.values()) : [];
+    const out = [];
+    for (const f of list) {
+      if (!f || typeof f !== 'object' || typeof f.id !== 'string' || !f.id || typeof f.repo !== 'string' || !f.repo) continue;
+      if (project && f.repo !== project) continue;
+      out.push({ id: f.id, repo: f.repo, label: PART_LABELS[f.id] || f.id, why: String(f.why || '').trim() || 'Could not read part' });
+    }
+    return out;
+  }
   function forRepo(primary, repo) {
     return primary?.repo === repo ? primary : primary?.others?.[repo];
   }
-  function read(panels, project) {
+  function read(panels, project, failed) {
     const primary = panels.board?.data;
     const board = project ? forRepo(primary, project) : primary;
     if (!board || (project && board.repo !== project)) return null;
     const data = (name) => panels[name]?.data;
     const machine = data('machine');
+    const faults = readFaults(failed, project);
     const projects = rows(machine?.projects).filter(p => !project || p.repo === project);
     const boards = [primary, ...Object.values(primary?.others || {})].filter(b => b?.repo && (!project || b.repo === project));
-    const groups = boards.map(b => group(b, projects.find(p => p.repo === b.repo), data));
-    for (const p of projects) if (!groups.some(g => g.repo === p.repo)) groups.push(group(p, p, data));
+    const groups = boards.map(b => group(b, projects.find(p => p.repo === b.repo), data, faults));
+    for (const p of projects) if (!groups.some(g => g.repo === p.repo)) groups.push(group(p, p, data, faults));
     if (!groups.length) return null;
     const belt = groups.flatMap(g => g.belt);
     const needs = groups.flatMap(g => g.needs);
@@ -32,7 +55,7 @@
     const count = key => groups.every(g => Array.isArray(g[key])) ? groups.reduce((n, g) => n + g[key].length, 0) : undefined;
     return {
       repo: board.repo, ...header(panels, board, !project && groups.length > 1),
-      ...dock(board.repo ? board : {}), groups, belt, needs, landed, total, foremen, limit: data('health')?.limit,
+      ...dock(board.repo ? board : {}), groups, belt, needs, landed, total, foremen, faults, limit: data('health')?.limit,
       counts: [belt.length, count('queue'), count('waits'), needs.length, total],
       machineState: machine?.state, board, release: rows(data('release')?.records).find(r => r.repo === board.repo)?.release,
     };
@@ -180,11 +203,12 @@
     const kept = new Set(fallback.filter(c => c.stays && c.card).map(c => c.card));
     return source.filter(c => !c.landed).map(c => worker({ ...c, stays: c.stays ?? kept.has(c.card) }, repo));
   }
-  function group(b, p, data) {
+  function group(b, p, data, faults = []) {
     const repo = b.repo, here = c => c.repo === repo;
     const belt = workers(b, p, data);
     const projectTests = forRepo(data('tests'), repo);
     const map = projectTests?.testMap;
+    const testsFault = faultOf(faults, 'tests', repo);
     const lanes = rows(data('lanes')?.records).find(here);
     const paused = p?.mode === 'pause' || b.control?.mode === 'pause' || p?.state === 'paused';
     const mode = b.control?.mode ?? p?.mode;
@@ -192,7 +216,7 @@
       debug: rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
       ...stoppedCards(b, p, data('needs')), ...today(b, p, data('landed')),
       slots: (p?.used ?? belt.length) + '/' + (p?.cap ?? b.cap ?? '—'),
-      ...pick(b, p, belt), push: pushLine(b), map: mapText(map), lanes: laneRows(lanes) };
+      ...pick(b, p, belt), push: pushLine(b), map: mapText(map), testsFault, lanes: laneRows(lanes) };
   }
   function header(panels, board, all) {
     const machine = panels.machine?.data;
@@ -220,5 +244,5 @@
       action: mode === 'run' ? 'pause' : ['pause', 'stop'].includes(mode) ? 'resume' : null,
     };
   }
-  window.UNITS = { read, id, join };
+  window.UNITS = { read, id, join, partReply };
 })();

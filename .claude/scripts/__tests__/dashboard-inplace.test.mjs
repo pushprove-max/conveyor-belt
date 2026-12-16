@@ -8,8 +8,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { v2, coreOf, telemetryPage } from './dashboard-view.ct2-helpers.mjs';
-import { panel, expand, deliver, next, full, clone, seen, tick, frames, P, VIEW, cases, factText } from './dashboard-view.helpers.mjs';
+import { v2, coreOf, telemetryPage, shown } from './dashboard-view.ct2-helpers.mjs';
+import { panel, expand, deliver, next, full, clone, seen, tick, frames, settle, P, VIEW, cases, factText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const RENAMED = ' (renamed)';
@@ -441,7 +441,7 @@ for (const p of PANELS) {
     expand(w, p.id);  // collapsed, a panel is not drawn until it opens
     if (p.base) p.base(data);
     deliver(w, data);
-    const body = panel(w, p.id).querySelector('.panel-body'), was = p.rows(body);
+    const body = shown(w, p.id).querySelector('.panel-body'), was = p.rows(body);
     assert.ok(was.size >= (p.least || 2) && p.gone.every((k) => was.has(k)), `${p.id} draws ${p.least || 2} rows or more, ${p.gone} among them: ${[...was.keys()].join(', ')}`);
     // A row with no title of its own (a label, a figure or a button: the panel's untitled) is checked as the node it was.
     const titles = new Map([...was].map(([k, row]) => {
@@ -564,7 +564,7 @@ function scrolledDown(w) {
 // open fold as they were. said: the round, for the failure text.
 function keeps(w, was, said) {
   frames(w);
-  assert.ok(panel(w, 'belt').textContent.includes(GROWN), `${said}: the new card shows`);
+  if (!panel(w, 'belt').hasAttribute('data-ct-off')) assert.ok(panel(w, 'belt').textContent.includes(GROWN), `${said}: the new card shows`);
   const lost = was.nodes.filter((n) => !n.isConnected).map((n) => n.dataset.panel || n.dataset.key || n.dataset.check || n.className);
   assert.deepEqual(lost, [], `${said}: each panel, its body and its rows are the nodes they were`);
   assert.deepEqual(w.scrolls, [], `${said}: the Board does not scroll the page`);
@@ -638,6 +638,8 @@ test('the page shown again after Belt grows and Health adds a warning keeps ever
   const now = checkTops(w), movedChecks = [...tops].filter(([k, t]) => now.has(k) && now.get(k) !== t).map(([k]) => k);
   assert.ok(movedChecks.includes(readCheck), `the Health check read (${readCheck}) moves under the new warning: ${movedChecks.join(' | ')}`);
   keeps(w, was, 'shown again: Belt grown, Health warning added, a Health check read');
+  assert.ok(!panel(w, 'belt').textContent.includes(GROWN), 'hidden Belt skips redraw while data-ct-off');
+  assert.ok(shown(w, 'belt').textContent.includes(GROWN), 'reopening Belt draws the new card immediately');
 });
 
 // Bug it catches: a refresh that changed the values of every panel at once moved the page or closed an open fold: only
@@ -646,8 +648,6 @@ test('the page shown again after Belt grows and Health adds a warning keeps ever
 // forecast, which have no rename, and Bench's presets) and Belt grows.
 test('a polled refresh that changes the values of every panel keeps the page scroll and the open fold, with nothing to put them back', () => {
   const w = v2({ width: 600 }), data = full();
-  // Each panel of the Overview tab, as the Board lists them (app.idsOf, which parts/ct-shell.js reads too), drawn also
-  // where the view hides it.
   const overview = coreOf(w).idsOf('overview').map((id) => panel(w, id));
   overview.forEach((el) => expand(w, el.dataset.panel));  // collapsed, a panel is not drawn until it opens
   PANELS.forEach((p) => p.base && p.base(data));
@@ -656,12 +656,8 @@ test('a polled refresh that changes the values of every panel keeps the page scr
   frames(w);
   w.relayout = () => { next(w, data); frames(w); };
   const was = scrolledDown(w);
-  const texts = new Map(overview.map((el) => [el.dataset.panel, el.textContent]));
-  // Bug it catches (F2 of #2858's review): with only the shown panels (board-loop, belt) recorded, a refresh that left
-  // Push & Checks and every other Overview panel unchanged passed; a list of PANELS left out the panels with no entry
-  // there, All open issues and Queue forecast (rules-issues, rules-produce), whose issues change below.
-  const want = ['board-push', 'health', 'rules-issues', 'rules-produce'];
-  assert.deepEqual(want.filter((id) => !texts.has(id)), [], `each Overview panel's text is recorded: ${[...texts.keys()]}`);
+  const liveIds = overview.filter((el) => !el.hasAttribute('data-ct-off') || el.dataset.panel === 'health').map((el) => el.dataset.panel);
+  const texts = new Map(liveIds.map((id) => [id, panel(w, id).textContent]));
   const changed = clone(data);
   PANELS.forEach((p) => p.rename(changed));
   const rules = changed.panels.rules.data;
@@ -674,7 +670,11 @@ test('a polled refresh that changes the values of every panel keeps the page scr
   next(w, changed);
   keeps(w, was, 'polled refresh: every panel changed');
   const unchanged = [...texts].filter(([id, text]) => panel(w, id).textContent === text).map(([id]) => id);
-  assert.deepEqual(unchanged, [], 'each Overview panel, shown or not, shows its new values');
+  assert.deepEqual(unchanged, [], 'each shown Overview panel (and Health via keepHealth) shows its new values');
+  for (const id of ['board-push', 'rules-issues', 'rules-produce', 'landed']) {
+    assert.equal(Number(panel(w, id).dataset.renders || 0), 0, `${id} skips redraw while hidden under data-ct-off`);
+    assert.ok(shown(w, id).textContent.includes(RENAMED), `${id} shows its new values immediately on reopen`);
+  }
 });
 // ---- Belt's inner scroll through a round that takes its first card off. Belt starts with seven cards, more than its
 // own length of five (rows in panels/belt.js; v2's layout is fixed, with no saved length), so arrange() cuts its body
@@ -744,6 +744,82 @@ for (const [said, start, opts] of innerRounds) {
     assert.deepEqual(w.scrolls, [], `${said}: the Board does not scroll the page`);
   });
 }
+
+// Bug it catches: put() in parts/rules-place.js read n.outerHTML === f.outerHTML before checking control eligibility,
+// serializing excluded nested Rules containers that hold controls even though the fast path always rejects them.
+test('rules-place: excluded nested Rules containers skip outerHTML while keeping values, handlers, updates and focus', async () => {
+  const w = v2({ query: '?tab=rules&group=spend' }), data = full(), d = w.document;
+  data.panels.rules.data.control.rules = { ...data.panels.rules.data.control.rules, cardusd: 20 };
+  deliver(w, data);
+  const body = panel(w, 'rules').querySelector('.panel-body');
+  const spendSet = body.querySelector('section.rules-set[data-set="spend"]');
+  const guardRow = body.querySelector('.rules-row[data-rule="guard"]');
+  const guard5hRow = body.querySelector('.rules-row[data-rule="guard5h"]');
+  const cardUsdRow = body.querySelector('.rules-row[data-rule="cardusd"]');
+  const guard5hSel = guard5hRow && guard5hRow.querySelector('select[data-act="guard-5h"]');
+  assert.ok(spendSet && guardRow && guard5hRow && cardUsdRow && guard5hSel, 'the Spend rules group, rows and 5-hour guard select are drawn');
+
+  // Focus the 5-hour guard select before the refresh; its row is a nonfocused nested container holding controls.
+  guard5hSel.focus();
+  assert.equal(d.activeElement, guard5hSel, 'the 5-hour guard select holds focus before the refresh');
+  assert.equal(guard5hSel.value, 'off', 'the 5-hour guard select starts at off');
+
+  // Refresh: change guard (nonfocused row with controls) and guard5h (focused select value), leave cardusd unchanged.
+  const updated = clone(data);
+  updated.panels.rules.data.control.guard = 80;
+  updated.panels.rules.data.limit.pct = 52;
+  updated.panels.rules.data.control.guard5h = 80;
+
+  // Instrument outerHTML reads only on the watched excluded nested Rules containers (live and fresh copies),
+  // rather than asserting a brittle whole-page outerHTML count.
+  const outerDesc = Object.getOwnPropertyDescriptor(w.Element.prototype, 'outerHTML');
+  assert.ok(outerDesc && outerDesc.get, 'Element.prototype.outerHTML has a getter');
+  const watched = new Set([spendSet, guardRow, guard5hRow, cardUsdRow]);
+  const watchedSel = 'section.rules-set[data-set="spend"], .rules-row[data-rule="guard"], .rules-row[data-rule="guard5h"], .rules-row[data-rule="cardusd"]';
+  const serialized = [];
+  Object.defineProperty(w.Element.prototype, 'outerHTML', {
+    configurable: true,
+    enumerable: outerDesc.enumerable,
+    get() {
+      if (watched.has(this) || this.matches(watchedSel)) {
+        serialized.push(`${this.isConnected ? 'live' : 'fresh'}:${this.dataset.rule || this.dataset.set}`);
+      }
+      return outerDesc.get.call(this);
+    },
+    set: outerDesc.set,
+  });
+  try {
+    next(w, updated);
+  } finally {
+    Object.defineProperty(w.Element.prototype, 'outerHTML', outerDesc);
+  }
+
+  assert.deepEqual(serialized, [], 'excluded nested Rules containers with controls do not read outerHTML');
+  assert.equal(body.querySelector('section.rules-set[data-set="spend"]'), spendSet, 'the Spend section keeps its node');
+  assert.equal(body.querySelector('.rules-row[data-rule="guard"]'), guardRow, 'the weekly guard row keeps its node');
+  assert.equal(body.querySelector('.rules-row[data-rule="guard5h"]'), guard5hRow, 'the 5-hour guard row keeps its node');
+  assert.equal(body.querySelector('.rules-row[data-rule="cardusd"]'), cardUsdRow, 'the unchanged dollar limit row keeps its node');
+
+  // Focus, node identity, and updated control values survive reconciliation; descendant updates appear.
+  assert.equal(d.activeElement, guard5hSel, 'focus stays on the 5-hour guard select node');
+  assert.equal(guard5hRow.querySelector('select[data-act="guard-5h"]'), guard5hSel, 'the focused select keeps its node');
+  assert.equal(guard5hSel.value, '80', 'the focused select takes its refreshed control value');
+  assert.equal(guardRow.querySelector('[data-act="guard-80"]').getAttribute('aria-pressed'), 'true', 'the 80% guard button shows its refreshed state');
+  assert.equal(guardRow.querySelector('[data-act="guard-90"]').getAttribute('aria-pressed'), 'false', 'the 90% guard button clears its old pressed state');
+  assert.match(factText(guardRow), /Used\s*52%/, 'the weekly guard row shows its updated descendant reading');
+
+  // Handler freshness: clicking 90% would have been a no-op under the old snapshot (guard=90), and changing the kept
+  // select runs its carried handler against the current panel state.
+  guardRow.querySelector('[data-act="guard-90"]').click();
+  await settle();
+  guard5hSel.value = '60';
+  guard5hSel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [
+    { action: 'guard', args: ['90'], repo: 'sample' },
+    { action: 'guard-5h', args: ['60'], repo: 'sample' },
+  ], 'refreshed button and kept select both run fresh handlers');
+});
 
 // Bug it catches: holdPlace() or putPlace() left in a file of the Board, or brought back, scrolls the page again at a
 // refresh. The names are read from the files, as a function no round calls leaves no behaviour to run.

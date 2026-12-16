@@ -6,6 +6,10 @@ control call. A shape POST /control refuses is answered with the action and argu
 Board's Merge): a merge made with a failed follow-up (`pr merge` exit 3) is answered as done, with both lines."""
 import json
 import os
+import signal
+import subprocess
+import sys
+import time
 import unittest
 from unittest import mock
 
@@ -95,6 +99,43 @@ class PlainRelease(unittest.TestCase):
         script = dh.ds.control_script('release-run', ['skip', '1.2.3'], '/eng', 'alice', '/main')
         self.assertIn('CONVEYOR_RELSKIP_WAIT=30 ', script, f'release-run skip script lacked wait bound: {script!r}')
         self.assertIn('release-run skip 1.2.3', script, f'release-run skip script wrong: {script!r}')
+
+    def test_run_script_timeout_does_not_block_on_escaped_child_pipes(self):
+        # Bug it catches (self-heals h33ace5c12547): run_script() called unbounded p.communicate() after killpg(),
+        # blocking until a grandchild in its own process group (like GNU timeout) closed stdout/stderr.
+        # watchdog: exercises real run_script() timeout when a separate-pgrp grandchild holds stdout/stderr open.
+        pidfile = os.path.join(dh.F, 'escaped-child.pid')
+        child = (
+            'import os, sys, time; '
+            'r, w = os.pipe(); '
+            'pid = os.fork(); '
+            '(os.close(r), os.setpgrp(), os.write(w, b"1"), os.close(w), time.sleep(5), os._exit(0)) if pid == 0 else None; '
+            'os.close(w); os.read(r, 1); os.close(r); '
+            'open(sys.argv[1], "w").write(str(pid)); '
+            'print("conveyor: pull request #5 is merged into origin/main", flush=True); '
+            'time.sleep(5)'
+        )
+        t0 = time.monotonic()
+        try:
+            with self.assertRaises(subprocess.TimeoutExpired) as ctx:
+                dh.ds.run_script([sys.executable, '-c', child, pidfile], 0.3)
+            elapsed = time.monotonic() - t0
+            exc = ctx.exception
+            self.assertLess(elapsed, 2.0, f'run_script blocked {elapsed:.2f}s waiting on escaped child pipes')
+            self.assertEqual(exc.timeout, 0.3, f'run_script lost caller timeout: {exc.timeout!r}')
+            self.assertIsInstance(exc.stdout, str, f'run_script stdout not str: {type(exc.stdout)}')
+            self.assertIn('conveyor: pull request #5 is merged into origin/main', exc.stdout,
+                          f'run_script dropped pre-stall stdout: {exc.stdout!r}')
+            self.assertEqual(exc.stderr, '', f'run_script empty stderr not str: {exc.stderr!r}')
+        finally:
+            try:
+                os.kill(int(dh.read(pidfile)), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+            try:
+                os.remove(pidfile)
+            except OSError:
+                pass
 
 
 if __name__ == '__main__':

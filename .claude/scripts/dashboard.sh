@@ -397,17 +397,36 @@ latest_cwd() {
   grep -aF '"cwd":' -- "$f" 2>/dev/null | jq -rRn "$jqf" 2>/dev/null || true
 }
 
-# One lane's worktree on this machine: {present, branch, ahead, subject, first, dirty, tracked, run}. ahead is the commits it
+# Whether an untracked or ignored file in lane worktree <dir> collides with a path that main tracks (and HEAD does not),
+# so `git checkout --no-overwrite-ignore -B <branch> main` (conveyor/lib/lane.sh lanereset()) would refuse.
+lane_reset_blocked() { # <worktree>
+  local d=$1 p q
+  while IFS= read -r -d '' p; do
+    [ -n "$p" ] || continue
+    if [ -L "$d/$p" ] || { [ -e "$d/$p" ] && [ ! -d "$d/$p" ]; }; then return 0; fi
+    if [ -d "$d/$p" ] && IFS= read -r _ < <(git -C "$d" ls-files --others -- "$p" 2>/dev/null); then return 0; fi
+    q=$p
+    while [[ $q == */* ]]; do
+      q=${q%/*}
+      if { [ -L "$d/$q" ] || { [ -e "$d/$q" ] && [ ! -d "$d/$q" ]; }; } && ! git -C "$d" cat-file -e "HEAD:$q" 2>/dev/null; then return 0; fi
+    done
+  done < <(git -C "$d" diff --no-renames -z --name-only --diff-filter=A HEAD main 2>/dev/null)
+  return 1
+}
+
+# One lane's worktree on this machine: {present, branch, ahead, subject, first, dirty, tracked, resetBlocked, run}. ahead is the commits it
 # has that main does not, subject the newest of them and first the oldest (the title Conveyor gives a card of a
-# branch that names no issue); dirty counts its files with an uncommitted change, new files too, and tracked those of
-# them git already tracks (the changes lane fast land and reset refuse: lanehere, conveyor/lib/lane.sh). run is the
-# session updated last across all four CLIs. A folder that is not there is {present: false}.
+# branch that names no issue); dirty counts its files with an uncommitted change, new files too, tracked those of
+# them git already tracks (the changes lane fast land and reset refuse: lanehere, conveyor/lib/lane.sh), and
+# resetBlocked is true when an untracked or ignored file collides with a path main tracks (checkout -B refuses it).
+# run is the session updated last across all four CLIs. A folder that is not there is {present: false}.
 lane() { # <worktree>
-  local d=$1 br ahead=null subj='' first='' dirty=null tracked=null st f g c cwd run=null
+  local d=$1 br ahead=null subj='' first='' dirty=null tracked=null rb=false st f g c cwd run=null
   [ -e "$d/.git" ] || { echo '{"present":false}'; return 0; }
   br=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null) || br=''
   if ahead=$(git -C "$d" rev-list --count main..HEAD 2>/dev/null); then
     [ "$ahead" = 0 ] || { subj=$(git -C "$d" log -1 --format=%s 2>/dev/null); first=$(git -C "$d" log --reverse --format=%s main..HEAD 2>/dev/null | head -n 1); }
+    ! lane_reset_blocked "$d" || rb=true
   else ahead=null; fi
   st=$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)
   dirty=$(grep -c . <<<"$st") || dirty=${dirty:-0}
@@ -443,10 +462,10 @@ lane() { # <worktree>
          if $o == null or (.s and .t) then ., break $done else empty end)) as $r
       | {startedAt: $r.s, lastAt: ($last | todate), active: ($now - $last < $active),
          topic: ($r.t | if . then gsub("\\s+"; " ") | .[0:160] else null end)}' "$f" 2>/dev/null) || run=null
-  jq -cn --arg b "$br" --argjson a "$ahead" --arg s "$subj" --arg f "$first" --argjson d "$dirty" --argjson t "$tracked" --argjson run "${run:-null}" \
+  jq -cn --arg b "$br" --argjson a "$ahead" --arg s "$subj" --arg f "$first" --argjson d "$dirty" --argjson t "$tracked" --argjson rb "$rb" --argjson run "${run:-null}" \
     --arg path "$d" --argjson runs "$LANE_RUNS" '
     def n: if . == "" then null else . end;
-    {present: true, branch: ($b | n), ahead: $a, subject: ($s | n), first: ($f | n), dirty: $d, tracked: $t,
+    {present: true, branch: ($b | n), ahead: $a, subject: ($s | n), first: ($f | n), dirty: $d, tracked: $t, resetBlocked: $rb,
      run: ([$runs[$path], $run] | max_by(.lastAt))}'
 }
 # The lanes of every record of the host file, in its order: {records: [{repo, fast, research}]}. A lane is read from
@@ -874,6 +893,7 @@ case "${1:-}" in
   --loop) ensure_board; ensure_out
           mkdir -p "$OUT" || exit 1
           rm -f "$OUT/.cycle"
+          scrub_install || echo "dashboard: could not clear a previous install's Dashboard code row from data.js" >&2
           # Every 15 s while this loop lives; a cycle's start and end also write it at once.
           { while kill -0 $$ 2>/dev/null; do alive; sleep 15; done; } & ALV=$!
           last=null

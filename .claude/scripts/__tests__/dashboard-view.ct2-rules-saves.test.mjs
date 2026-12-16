@@ -6,7 +6,7 @@
 // Needs you (panels/needs.js rulesLink).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, settle, act, rulesP, panel, issuesP, advance, cases } from './dashboard-view.helpers.mjs';
+import { deliver, full, settle, act, rulesP, panel, issuesP, advance, cases, record, bcard } from './dashboard-view.helpers.mjs';
 import { v2, two, showAt, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -207,4 +207,29 @@ test('Rules: a late refusal for another project keeps the Undo of the project on
   refuse(); await settle(); await settle();
   assert.deepEqual(w.posts.map((p) => p.body.repo), ['sample', 'widgetshop']);
   assert.ok(undoAt(), 'sample\'s late refusal left widgetshop\'s Undo');
+});
+
+// Self-heals entry h5e3f485c4a98. Bug it catches: clicking Rules Undo of Order first while a Board pin change is
+// Sending showed "Wait: the build machine did not answer the last change yet.", and when the Board answered,
+// rules.js hear() redrew Rules without clearing the Wait message.
+test('Rules: Wait shown while a Board pin change is Sending clears once the Board answers', async () => {
+  const d = full(), r = d.panels.rules.data;
+  r.open.issues = [{ repo: 'sample', issue: 20, title: 'Next up', priority: 'P2', labels: [], created: '2026-11-01T00:00:00Z' }];
+  r.queue = [{ repo: 'sample', card: null, issue: 20, title: 'Next up', priority: 'P2' }];
+  const w = v2({ query: '?tab=overview&view=board' });
+  deliver(w, d);
+  shown(w, 'rules-issues');
+  issuesP(w).querySelector('[data-issue="20"] [data-act="pick"]').click();
+  w.reply = record({ order: [20] });
+  act(issuesP(w), 'bulk-order').click(); await settle(); await settle();
+  const issuesNote = () => w.document.querySelector('#panel-rules-issues-body > .rules-note');
+  assert.ok(issuesNote().querySelector('[data-act="undo"]'), 'Order first Done line has Undo');
+  let answerBoard;
+  w.reply = { ok: true, status: 200, text: () => new Promise((res) => { answerBoard = () => res(JSON.stringify({ ...d.panels.board.data.control, held: [76, 20] })); }) };
+  act(bcard(w, 20), 'hold').click(); await settle();
+  issuesNote().querySelector('[data-act="undo"]').click(); await settle();
+  assert.match(issuesNote().textContent, /^Wait:/, 'Rules shows Wait while Board change is out');
+  answerBoard(); await settle(); await settle();
+  assert.doesNotMatch(issuesNote().textContent, /^Wait:/, 'Wait message must clear once the Board answers');
+  assert.ok(issuesNote().querySelector('[data-act="undo"]'), 'Undo button stays usable after Wait clears');
 });

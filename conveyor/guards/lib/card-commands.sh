@@ -61,10 +61,117 @@ Instead: write the duration as a number of seconds under ${left}, such as \`time
 Instead: give the command a timeout under ${left}s, or start no more long runs and end with what you know." >&2
   exit 2
 }
+# priv_is_check <cwd> <word>: 0 when <word> resolves to .../privacy/check.sh (normalized for .. and symlinks).
+priv_is_check() {
+  local p=$2
+  case "$p" in
+    '') return 1 ;;
+    '~') p=$HOME ;;
+    \~/*) p=$HOME/${p#\~/} ;;
+    /*) ;;
+    *) p=$1/$p ;;
+  esac
+  [ "${p##*/}" = check.sh ] || [ -L "$p" ] || return 1
+  p=$(p_realpath "$p")
+  [[ $p == */privacy/check.sh ]]
+}
+# priv_has_stdin_redir <raw segment>: 0 when the segment has an unquoted stdin redirection (<, <<, <<<, <>, <&, 0<...).
+# Non-stdin fd redirections ([1-9][0-9]*<...) and process substitutions (<(...)) do not redirect stdin.
+priv_has_stdin_redir() {
+  local s re='(^|[[:space:]({])[1-9][0-9]*<+'
+  s=$(strip_quoted "$1")
+  s=${s//'<('/' '}
+  while [[ $s =~ $re ]]; do
+    s=${s/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} "}
+  done
+  [[ $s == *'<'* ]]
+}
+# priv_strip_redirs <cwd> <word>...: fills PRIV_WORDS with non-redirection words and drops trailing subshell closers.
+priv_strip_redirs() {
+  local cwd=$1 i w skip=0 re_pair='^([0-9]+(>>?|>\||>&)|[1-9][0-9]*(<|<<-?|<<<|<>|<&))$' re_one='^([0-9]+>|[1-9][0-9]*<)'
+  shift
+  PRIV_WORDS=()
+  for ((i = 1; i <= $#; i++)); do
+    w=${!i}
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    case "$w" in
+      '>'|'>>'|'>|'|'>&'|'&>'|'&>>') skip=1 ;;
+      '>'*|'&>'*) ;;
+      *)
+        if [[ $w =~ $re_pair ]]; then skip=1
+        elif [[ $w =~ $re_one ]]; then :
+        else PRIV_WORDS+=("$w"); fi ;;
+    esac
+  done
+  while [ ${#PRIV_WORDS[@]} -gt 0 ]; do
+    w=${PRIV_WORDS[-1]}
+    if [ "$w" = ')' ] || [ "$w" = '}' ]; then unset 'PRIV_WORDS[-1]'; continue; fi
+    if [[ $w == *')' ]] && [ ! -e "$w" ] && [ ! -e "$cwd/$w" ]; then
+      PRIV_WORDS[-1]=${w%"${w##*[!)]}"}
+      [ -n "${PRIV_WORDS[-1]}" ] || { unset 'PRIV_WORDS[-1]'; continue; }
+    fi
+    break
+  done
+}
+# priv_check_guard: refuse bare privacy/check.sh (with or without --terms <file>, or --mask) when no file argument
+# (nor -) and no piped or redirected stdin is present (#3591).
+priv_check_guard() {
+  local seg raw pipe cwd=$WR_CWD keep=$WR_CWD a p mask
+  local -a stack=() SEG_WORDS=() WORDS=() PRIV_WORDS=()
+  for seg in "${COMMAND_SEGS[@]}"; do
+    pipe=${seg:0:1} raw=${seg:1}
+    case "$raw" in
+      "$SUB_OPEN") stack+=("$keep"); continue ;;
+      "$SUB_CLOSE") [ ${#stack[@]} = 0 ] || { keep=${stack[-1]}; unset 'stack[-1]'; }; continue ;;
+    esac
+    cwd=$keep
+    seg_words_into "$raw"
+    WORDS=("${SEG_WORDS[@]}")
+    while [ ${#WORDS[@]} -gt 0 ]; do
+      WORDS[0]=${WORDS[0]#"${WORDS[0]%%[!({]*}"}
+      case "${WORDS[0]}" in
+        ''|do|then|else|elif|if|while|until|'!') WORDS=("${WORDS[@]:1}") ;;
+        time) WORDS=("${WORDS[@]:1}"); [ "${WORDS[0]-}" = -p ] && WORDS=("${WORDS[@]:1}")
+              [ "${WORDS[0]-}" = -- ] && WORDS=("${WORDS[@]:1}") ;;
+        *) break ;;
+      esac
+    done
+    [ ${#WORDS[@]} -gt 0 ] || continue
+    priv_strip_redirs "$cwd" "${WORDS[@]}"
+    [ ${#PRIV_WORDS[@]} -gt 0 ] || continue
+    ENV_DIR=''
+    unwrap aws "${PRIV_WORDS[@]}"
+    if [ -n "$ENV_DIR" ]; then
+      p=$(wr_real "$cwd" "$ENV_DIR") && [ -d "$p" ] && cwd=$p
+    fi
+    [ ${#WRAP[@]} -gt 0 ] || continue
+    if [ "${WRAP[0]}" = cd ] || [ "${WRAP[0]}" = pushd ]; then
+      a=''
+      for p in "${WRAP[@]:1}"; do case "$p" in -) a=-; break ;; --) continue ;; -*) continue ;; *) a=$p; break ;; esac; done
+      a=${a:-$HOME}
+      [ "$a" = - ] || { p=$(wr_real "$cwd" "$a") && [ -d "$p" ] && keep=$p; }
+      continue
+    fi
+    [ "${PREFIX[noexec]-0}" = 0 ] || continue
+    priv_is_check "$cwd" "${WRAP[0]}" || continue
+    [ "$pipe" = 1 ] && continue
+    priv_has_stdin_redir "$raw" && continue
+    set -- "${WRAP[@]:1}"
+    mask=0
+    [ "${1-}" != --terms ] || { [ $# -ge 2 ] && shift 2 || shift $#; }
+    [ "${1-}" != --mask ] || mask=1
+    if [ "$mask" = 1 ] || [ $# -eq 0 ]; then
+      echo "BLOCKED: privacy/check.sh with no file arguments and no piped or redirected stdin waits on stdin and stalls the session.
+Instead: pass the changed file paths (bash conveyor/privacy/check.sh <file>...), pipe stdin (or pass -), or run conveyor.sh precheck." >&2
+      exit 2
+    fi
+  done
+}
+WR_CWD=$(echo "$INPUT" | jq -r '.cwd // empty'); [ -d "$WR_CWD" ] || WR_CWD=$PWD
+priv_check_guard
 if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "$GUARD_ROOT/.conveyor/project.json" 2>/dev/null); then
   mapfile -t WR_WHOLE < <(jq -r '.test.wholeCommands // [] | .[] | strings' <<<"$WR_PACK" 2>/dev/null)
   WR_CHANGED=$(jq -r '.test.changed // "" | strings' <<<"$WR_PACK" 2>/dev/null)
-  WR_CWD=$(echo "$INPUT" | jq -r '.cwd // empty'); [ -d "$WR_CWD" ] || WR_CWD=$PWD
   WR_ROOT=$GUARD_ROOT
   WR_RUNS_CHANGED=0 WR_TESTS=0 WR_PLAIN=0
   # The engine's short-summary wrapper (below, where a test command is rewritten), beside this hook.

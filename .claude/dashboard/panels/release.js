@@ -336,6 +336,11 @@
     const ran = run && (run.suiteResult === 'passed' || run.suiteResult === 'failed');
     const suite = going && !mapping && !ran && typeof run.suiteStarted === 'string' && run.suiteStarted !== '';
     const doing = going && !mapping && !suite ? openSaid(run, m, named) : null;
+    // The Full suite step's mark while a run is open (record()): failed when the suite failed (during the coverage map
+    // or status post), in progress while the suite or coverage map runs, done when the suite passed with no map running,
+    // else to do (drafting notes, checking main, setting up the suite).
+    const openSuiteState = !going ? null : (mapFailed || (!mapping && run.suiteResult === 'failed')) ? 'failed'
+      : mapping || suite ? 'now' : run.suiteResult === 'passed' ? 'done' : 'todo';
     // A release made with no suite run (`release-run skip`, its record's skipped) ran no suite, and a full test run that
     // is green later is not its suite: step 2 says Not run.
     const skipped = !!(cur && cur.ended !== null && cur.skipped && typeof cur.skipped === 'object');
@@ -353,7 +358,7 @@
     // suite first. It reads the state the run's end holds (endState while the map runs, relend() in release-prep.sh), as
     // release-run does (relstart()): a passed suite whose status post failed ends refused, and Release runs it again.
     const reuse = passed && !moved && cur.step === 'release-prep' && (cur.endState ?? cur.state) === 'passed';
-    return { cur, going, closing, mapping, mapFailed, suite, doing, passed: passed && !moved, failed, notStarted, moved, released, reuse, skipped, waiting, stoppable, stopOf, notesClosed, chip };
+    return { cur, going, closing, mapping, mapFailed, suite, doing, openSuiteState, passed: passed && !moved, failed, notStarted, moved, released, reuse, skipped, waiting, stoppable, stopOf, notesClosed, chip };
   }
 
   // Whether Release anyway shows (s: stateOf()'s state; head: main's head; notes: whether v has notes): release-prep's
@@ -674,7 +679,7 @@
         stopBox.append(sl);
       }
       // While the map is made, the suite's counts are its result (no progress bar).
-      s2 = step(h, 'Full suite', s.mapFailed ? 'failed' : s.mapping || s.suite ? 'now' : 'todo', line, ...lines, modeLine(h, run, !s.mapping),
+      s2 = step(h, 'Full suite', s.openSuiteState, line, ...lines, modeLine(h, run, !s.mapping),
         ...(s.mapping ? counts(h, ctx.text, run, false) : rerunLines(h, ctx, run)), moved, stopBox);
     } else if (s.notStarted) {
       // A run that did not start: its failed step's chip says why, with one fix line, and the two ways on.

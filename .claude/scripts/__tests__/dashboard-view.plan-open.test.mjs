@@ -2,8 +2,8 @@
 // Control Tower v2's Plan destination (parts/plan-page.js): the plan the stepper shows once Start plan is taken.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, seen, cssAt, $ } from './dashboard-view.helpers.mjs';
-import { v2, key, resizeTo } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, next, settle, full, cases, advance, seen, cssAt, $, frames, panel } from './dashboard-view.helpers.mjs';
+import { v2, key, resizeTo, snap as liveSnap, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const SAVED = { decision: false, filed: false, mockup: false, review: false };
@@ -770,4 +770,121 @@ test('stage 2 shows the category chip, revisit and open rows, the cost of More o
   $(w, '#plan-more').click();
   assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 4 more visual options of D-02/);
   $(w, '#plan-cancel').click();
+});
+
+// Bug it catches (#3550 E4 & E2): scoped Rules SSE events dropped another project's Rules while Plan's picker still
+// showed it (clearing armed confirmations and showing "Reading plans…"), and once Plan moved off that project, later
+// updates must not keep fetching GET /part?tab=rules in the background.
+test('Plan picker keeps other project workspace and armed confirmation across scoped Rules updates and stops fetching after moving off', async () => {
+  const mkSnap = (rev, studioRev, tag) => {
+    const d = full();
+    d.panels.rules.data = { ...d.panels.rules.data, repo: 'Workshop', repos: ['Workshop', 'Studio'], others: {}, tag };
+    d.panels.board.data = { ...d.panels.board.data, repo: 'Workshop', repos: ['Workshop', 'Studio'], others: {} };
+    return {
+      ...d,
+      revsRun: 'run-a',
+      revs: { ...Object.fromEntries(Object.keys(d.panels).map((k) => [k, 1])), rules: rev },
+      partRevs: { rules: { Workshop: 1, Studio: studioRev }, board: { Workshop: 1, Studio: 1 }, declined: { heals: 1 } },
+    };
+  };
+  let studioRules = { ...full().panels.rules.data, repo: 'Studio', customTag: 's1' };
+  let releaseRefresh = null;
+  let rulesCalls = 0;
+  const w = v2({ query: '?tab=plan&project=Workshop&repo=Workshop', feed: true });
+  w.plansReply = (url) => (url.includes('repo=Studio') ? reply([DECIDED])() : reply([])());
+  w.partBody = (url) => (url === 'part?repo=Studio&tab=rules' ? { panels: { rules: { error: null, data: studioRules } } } : null);
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url.includes('/talk')) return Promise.resolve(reply(TALK)());
+    if (url === 'part?repo=Studio&tab=rules') {
+      rulesCalls += 1;
+      if (rulesCalls === 2) return new Promise((r) => { releaseRefresh = () => r(baseFetch(url, opt)); });
+    }
+    return baseFetch(url, opt);
+  };
+  w.sources[0].readyState = 1; w.sources[0].emit('open'); liveSnap(w, mkSnap(1, 1, 'w1'));
+  await settle(); await settle();
+  frames(w);
+
+  // Pick Studio in Plan's local picker, open its saved plan, and arm a confirmation in stage 2.
+  const scope = $(w, '#plan-scope');
+  scope.value = 'Studio';
+  scope.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle(); await settle();
+  frames(w);
+  assert.ok(panel(w, 'plan').querySelector('[data-repo="Studio"]'), 'Plan workspace mounted for Studio');
+  $(w, `#plan-resume-${DECIDED.id}`).click();
+  $(w, '#plan-stage-2').click();
+  await settle();
+  $(w, '#plan-dec-2').click();
+  $(w, '#plan-more').click();
+  assert.match($(w, '#plan-bar').textContent, /Confirm/, 'confirmation is armed before Rules update');
+
+  // Scoped Rules event bumps Studio partRev: workspace and armed confirmation must survive while refreshing.
+  w.partAsks = [];
+  studioRules = { ...studioRules, customTag: 's2' };
+  const s2 = mkSnap(2, 2, 'w1');
+  w.sources[0].emit('panel', { id: 'rules', rev: 2, partRevs: { Workshop: 1, Studio: 2 }, part: s2.panels.rules, updatedAt: s2.updatedAt });
+  frames(w);
+  assert.ok(!panel(w, 'plan').textContent.includes('Reading plans'), 'Plan does not fall back to "Reading plans…"');
+  assert.match($(w, '#plan-bar').textContent, /Confirm/, 'armed confirmation survives scoped Rules refresh');
+  assert.ok(releaseRefresh, 'background GET /part?repo=Studio&tab=rules started');
+  releaseRefresh();
+  await settle(); await settle();
+  assert.equal(coreOf(w).last.panels.rules.data.others.Studio.customTag, 's2', 'Studio Rules updated in place');
+
+  // Move Plan picker back to Workshop: a later Studio Rules bump sends zero background fetch.
+  $(w, '#plan-back').click();
+  const scope2 = $(w, '#plan-scope');
+  scope2.value = 'Workshop';
+  scope2.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  w.partAsks = [];
+  const s3 = mkSnap(3, 3, 'w1');
+  w.sources[0].emit('panel', { id: 'rules', rev: 3, partRevs: { Workshop: 1, Studio: 3 }, part: s3.panels.rules, updatedAt: s3.updatedAt });
+  await settle();
+  assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=rules')), [], 'Plan off Studio sends zero background Rules fetch');
+});
+
+// Self-heals entry he9eee5de95d5. Bug it catches: after a lost copy reply (504 timeout), Duplicate was re-enabled at
+// once without rereading the list, so a second click sent plan copy with the unchanged source planRev and made a
+// second copy. Both the Duplicate dialog and Clone on Saved plans must refresh the list first, and Duplicate must stay
+// disabled while Cancel/Escape still closes the dialog.
+test('Lost copy reply refreshes the plan list before offering actions and keeps Duplicate disabled', async () => {
+  const p = { ...PLAN, name: 'Keep one copy', planRev: 5 };
+  const w = await onPlan([p]);
+  const fetch = w.fetch, events = [];
+  w.fetch = (url, opt) => {
+    if (url.startsWith('api/plans?') && (!opt || !opt.method || opt.method === 'GET')) {
+      events.push('reread');
+      return fetch(url, opt);
+    }
+    if (opt && url === `api/plans/${p.id}/copy`) {
+      events.push('copy');
+      w.listNow = [p, { ...OLDER, name: 'Keep one copy (Copy)' }];
+      return Promise.resolve({ ok: false, status: 504, text: async () => 'host did not answer in 30 s; the plan may or may not have changed' });
+    }
+    return fetch(url, opt);
+  };
+  $(w, `#plan-copy-${p.id}`).click();
+  $(w, '#plan-save-name').click();
+  await settle(); await settle();
+  assert.deepEqual(events, ['copy', 'reread'], 'Duplicate 504 must reread the list before settling');
+  assert.equal($(w, '#plan-save-name').disabled, true, 'Duplicate stays disabled after a lost copy reply');
+  assert.equal($(w, 'dialog input').disabled, true, 'name input stays disabled after a lost copy reply');
+  assert.equal($(w, '#plan-cancel').disabled, false, 'Cancel is enabled after reread finishes');
+  assert.match($(w, 'dialog [role=alert]').textContent, /may or may not have changed.*Check Saved plans/i);
+  $(w, '#plan-save-name').click();
+  await settle();
+  assert.deepEqual(events, ['copy', 'reread'], 'clicking disabled Duplicate sends no second copy');
+  // Escape (cancel event) still closes the dialog even though Save stays disabled.
+  $(w, 'dialog').dispatchEvent(new w.Event('cancel', { cancelable: true }));
+  assert.equal(w.document.querySelector('dialog'), null, 'Escape closes the dialog after a lost copy reply');
+  // Clone from Saved plans list also rereads before clearing busy.
+  $(w, '#plan-back').click();
+  events.length = 0;
+  $(w, `#plan-copy-${p.id}`).click();
+  await settle(); await settle();
+  assert.deepEqual(events, ['copy', 'reread'], 'Clone 504 on Saved plans must reread the list');
+  assert.match($(w, '.toast-stack').textContent, /Check Saved plans/i);
 });

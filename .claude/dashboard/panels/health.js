@@ -269,7 +269,7 @@ window.DASH_APP.panel({
       // check()): the loop reads on without them, and the owner decides what each was. A line the check accepts again
       // goes back by itself (putback()), so the next step keeps a right record in place for that. The next step is drawn
       // by ctx.text.fill, its file names as code spans: one sentence as a plain string kept its backticks (sentenceList).
-      // Its line is a text-sentence-line, inline beside the Next label: a why-line is a block (ct-shell.css).
+      // Its line is a text-sentence-line, inline beside the Next label: a why-line is a block (ct-panels.css).
       const quarantined = Array.isArray(r.quarantined) ? r.quarantined.filter((q) => q && typeof q === 'object') : [];
       if (quarantined.length) check(`Records set aside${of}`, ctx.chip(`${quarantined.length} line${quarantined.length === 1 ? '' : 's'}`, 'warn'),
         plain(quarantined.map((q) => `line ${q.line}: ${q.field} refused, ${q.time}`).join('; '))).next = ctx.text.fill(h('span'),
@@ -502,7 +502,8 @@ window.DASH_APP.panel({
     // A Live not heard from in time turns into its age, with no new data to say so, as a row does when alive.js brings
     // another heard time; a row whose rank changes, in the fold or pinned out of it, moves: the panel is drawn again.
     let moved = false;
-    const heardAt = typeof ctx.feed === 'function' ? ctx.feed().heardAt || '' : '';
+    const f = typeof ctx.feed === 'function' ? ctx.feed() : { heardAt: null, lastHeardAt: null };
+    const heardAt = `${f.heardAt || ''}|${f.lastHeardAt || ''}`;
     el.querySelectorAll('dd[data-heard-at]').forEach((dd) => {
       if (dd.dataset.heardAt === heardAt && !(Date.now() > Number(dd.dataset.liveUntil))) return;  // no liveUntil: NaN
       const was = healthRank(dd); dataRow(dd, dd.stream, ctx);
@@ -814,10 +815,12 @@ function dataRow(dd, s, ctx) {
   const h = ctx.h;
   const f = typeof ctx.feed === 'function' ? ctx.feed() : { open: false, updatedAt: null, heardAt: null };
   const heardAt = typeof f.heardAt === 'string' ? f.heardAt : null, heard = heardAt === null ? NaN : Date.parse(heardAt);
+  const lastAt = typeof f.lastHeardAt === 'string' ? f.lastHeardAt : null, lastMs = lastAt === null ? NaN : Date.parse(lastAt);
+  if (!Number.isNaN(lastMs) && !(Date.parse(STREAM_HEARD.at) >= lastMs)) Object.assign(STREAM_HEARD, { at: lastAt, seen: typeof f.lastHeardSeen === 'number' ? f.lastHeardSeen : Date.now() });
   if (!Number.isNaN(heard) && !(Date.parse(STREAM_HEARD.at) >= heard)) Object.assign(STREAM_HEARD, { at: heardAt, seen: Date.now() });
   const until = Number.isNaN(heard) ? 0 : heard + STREAM_EXPIRE_MS, live = !!s.live && Date.now() <= until;
   dd.stream = s;
-  dd.dataset.heardAt = heardAt || '';  // tick() draws the row again when alive.js brings another time
+  dd.dataset.heardAt = `${heardAt || ''}|${lastAt || ''}`;  // tick() draws the row again when alive.js brings another time
   delete dd.dataset.liveUntil;
   // A record whose host's snapshot is rebuilding past its time limit (dashboard_stream.py stream.rebuilding): its
   // counts come live, the rest is as old as the kept snapshot. Said when it is more than a minute behind. The list

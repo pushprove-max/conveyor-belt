@@ -40,7 +40,11 @@
       field('Waiter', dim(join(w?.state || 'State not read', w?.pid && 'pid ' + w.pid, w?.commit)));
       field('Watchers', dim(f.watchers?.map(x => x.name + ' watcher · ' + x.state).join(' · ') || 'Not read'));
     }
-    for (const g of v.groups) field('Test map', part('', join(v.groups.length > 1 && g.repo, g.map || 'Not read')));
+    for (const g of v.groups) {
+      field('Test map', g.testsFault
+        ? part('bad', join(v.groups.length > 1 && g.repo, 'Fault: ' + g.testsFault))
+        : part('', join(v.groups.length > 1 && g.repo, g.map || 'Not read')));
+    }
     const l = v.limit;
     const left = l?.resetsAt ? secondsLeft(l.resetsAt) : l?.timeLeftSec;
     const reset = Number.isFinite(left) ? ago(left * 1000) : '—';
@@ -230,10 +234,20 @@
       part(c.verdict.startsWith('NO-GO') ? 'tag warn' : 'tag ok', c.verdict), cost(c)));
     if (full && v.total > list.length) out.append(row(dim('+' + (v.total - list.length) + ' more landed earlier today')));
   }
+  function partFaults(out, v) {
+    for (const f of v.faults || []) {
+      const box = line('stack accent-bad part-fault',
+        line('inline', part('tag bad', 'Fault'), part('grow', join(f.repo, f.label))),
+        part('bad', f.why));
+      box.setAttribute('role', 'alert');
+      out.append(box);
+    }
+  }
   window.UNITS.draw = (body, machine, v, tab, select) => {
     const out = document.createDocumentFragment();
     machineDetails(machine, v);
     if (tab === 'board') status(out, v);
+    partFaults(out, v);
     out.append(machine);
     if (tab === 'needs' || tab === 'board') needs(out, v, select, tab === 'board');
     if (tab === 'belt' || tab === 'board') builds(out, v, tab === 'belt');

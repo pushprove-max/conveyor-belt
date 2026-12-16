@@ -251,15 +251,17 @@ const V2_FILES = (() => {
   assert.ok(from >= 0 && to > from, `index.html loads panels/index.js and then boot.js: ${all.join(', ')}`);
   return all.slice(from + 1, to);
 })();
-// index.html's one stylesheet, ct-shell.css: the Board's look first, then Control Tower v2's shell.
-export const css = read('ct-shell.css');
+// index.html's stylesheets, in document order: the Board's look (ct-base.css through ct-floor.css) first, then Control
+// Tower v2's shell (ct-shell.css).
+const cssHrefs = (src) => Array.from(src.matchAll(/<link rel="stylesheet" href="([^"]+)">/g), (m) => m[1]);
+export const css = cssHrefs(html).map((href) => read(href)).join('\n');
 // Its first part, the Board's look, before the section "Control Tower v2's shell": the rules its header comment states
 // (the motion and the colour variables) hold there.
 const SHELL_MARK = "/* ---- Control Tower v2's shell ---- */";
-assert.ok(css.includes(SHELL_MARK), `ct-shell.css has its section ${SHELL_MARK}`);
+assert.ok(css.includes(SHELL_MARK), `index.html's stylesheets include ${SHELL_MARK}`);
 export const lookCss = css.slice(0, css.indexOf(SHELL_MARK));
 // jsdom lays nothing out and applies every @media rule as if it matched, so a case that reads the styles of a window
-// of a given width uses cssAt(): each @media block of ct-shell.css (or of the sheet given) that matches a window `width` px wide, unwrapped, and
+// of a given width uses cssAt(): each @media block of index.html's stylesheets (or of the sheet given) that matches a window `width` px wide, unwrapped, and
 // none of the others. A media condition is a comma list of `(min-width: Npx)` and `(max-width: Npx)` joined by `and`;
 // any other feature (prefers-color-scheme, prefers-reduced-motion) is false: the page is checked with the defaults.
 // boot()'s and resizeTo()'s window.matchMedia answer by it too.
@@ -281,15 +283,15 @@ export function cssAt(width, sheet = css) {
   }
   return out + src.slice(i);
 }
-// The declarations of the first rule of ct-shell.css whose selector list names sel, as { property: value }: for a
-// stylesheet test, as jsdom lays nothing out. It fails the case when ct-shell.css has no such rule.
+// The declarations of the first rule of index.html's stylesheets whose selector list names sel, as { property: value }: for a
+// stylesheet test, as jsdom lays nothing out. It fails the case when the stylesheets have no such rule.
 export function cssRule(sel) {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const block = plain.split('}').map((b) => b.split('{')).find((p) => p.length === 2 && p[0].split(',').map((s) => s.trim()).includes(sel));
-  assert.ok(block, `ct-shell.css has a rule for ${sel}`);
+  assert.ok(block, `index.html's stylesheets have a rule for ${sel}`);
   return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
 }
-// The text of ct-shell.css's first block that starts with `start` (a theme's :root), and the --variables it sets, as
+// The text of the first block in index.html's stylesheets that starts with `start` (a theme's :root), and the --variables it sets, as
 // { name: value }; and the WCAG contrast ratio of two #rrggbb colours, for the cases that check text against its ground.
 export const cssBlock = (start) => { const i = css.indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
 export const cssVars = (text) => Object.fromEntries(Array.from(text.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g), (m) => [m[1], m[2].trim()]));

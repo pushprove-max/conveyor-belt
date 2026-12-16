@@ -524,7 +524,9 @@ class Stream:
 
     def check_loop(self, ask_ps):
         # Read and sent as one: a lag line (snapshots) reads loop.json under emit too, so a read made before a newer
-        # lag line can never be sent after it and lay older counts over its newer ones.
+        # lag line can never be sent after it and lay older counts over its newer ones. Returns True when it asked for
+        # a snapshot (a change in whether the loop runs).
+        asked = False
         with self.emit:
             self.loop_read = UNREAD  # loop_runs sets it to the loop.json it read: the counts come from that one read
             runs = self.loop_runs(ask_ps)
@@ -532,9 +534,11 @@ class Stream:
                 self.loop = runs
                 if self.started:
                     self.ask('loop')
+                    asked = True
             # A loop line when what loop.json says changed since the last loop or lag line (watchloop.py).
             if self.started and (now := self.loops.changed(self.loop, self.loop_read)) is not None:
                 Out.send('loop', loopNow=now)
+        return asked
 
     def snapshots(self):
         while True:
@@ -865,10 +869,13 @@ class Stream:
             if not self.started:
                 wait = min(wait, 0.05)
             time.sleep(max(0.0, wait))
+            loop_checked = False
             for kind, name in files.read():
                 if kind == 'state':
                     if name == 'loop.json':
-                        self.loop = self.loop_runs(True)  # its snapshot follows, as for any state file
+                        loop_checked = True
+                        if self.check_loop(True):  # reads loop.json once; its snapshot follows when the run state did not ask
+                            continue
                     if name in ('retried.jsonl', 'control.json') and self.started:
                         self.send_retried()  # before the snapshot, which can take long after a retry
                     if STATE_FILES[name] == 'kept':
@@ -893,17 +900,18 @@ class Stream:
                     if kind == 'proof':
                         proofs = {n for k, n in files.seen if k == 'proof'}
                     live_due = True
-            self.check_loop(False)  # a loop whose process ended changes no file
             now = time.monotonic()
+            beat_due = now >= beat
+            if not loop_checked:
+                self.check_loop(beat_due)  # a loop whose process ended changes no file; on beat, ps checks pid reuse
             if live_due and now >= live_last + LIVE_EVERY:
                 live_due, live_last = False, now
                 self.send_live()
             if self.started and now >= self.snapped + self.refresh_every():
                 self.snapped = now  # asked once: the snapshot thread sets it again when it begins
                 self.ask('refresh')
-            if now >= beat:
+            if beat_due:
                 beat = now + BEAT
-                self.check_loop(True)  # a pid that ended and was used again since the last poll is found here
                 Out.send('beat')
 
 

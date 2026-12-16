@@ -13,6 +13,7 @@ It looks like a window with a shaded pane on the right.
 At 1100 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
 You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
 The pane shows all projects. The controls act on the primary project unless you select a project.
+If Pulse cannot read another project's Board or Tests part, it shows a fault mark with the reason until that part updates.
 Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 
 If you use SSH and the host's checkout is absent from this machine, the Board looks for a local checkout
@@ -867,6 +868,8 @@ After the planner replies, click **Clone** to add a copy to **Active**. Wait for
 finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
 The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
 Drafts, reviews and issues stay with the original.
+If the Board loses the reply from **Clone**, it reads the plan list again and tells you to check **Saved plans** before cloning again.
+If it loses the reply from **Duplicate**, it reads the plan list again and keeps **Duplicate** and the name field off. It also tells you to check **Saved plans** before duplicating again.
 
 **Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**.
 **Delete** moves a plan to **Trash**. In an open plan, confirm with **Move to Trash**.
@@ -1450,7 +1453,7 @@ The Board records each successful action in the ruling log.
   Under the counts is the command for the lane now,
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
   command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
-  `land` or `reset` command: commit the change first. A new file alone does not stop them. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
+  `land` or `reset` command: commit the change first. A new file alone does not stop `land`, and stops `reset` only when `main` tracks that path. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
   The landing of the Fast lane shows the card that lands it, and code in its reason shows as code. While its card is
   in review, the measure **Review** shows the round, such as "1 of 3", with a bar. A landing that waits for your yes
   shows its reason in a reason block under its chip.
@@ -2338,8 +2341,9 @@ issue. Conveyor releases the issue and builds it at the first pick with room for
 a free slot under **Cards at once**, or else a slot beyond it. Only a few **Start now** cards run beyond **Cards at
 once** at a time. When that many already run and no slot under **Cards at once** is free, the issue waits for a slot to free. The line above the Held and Queue
 columns says this rule. It does not promise a pick, because the Board cannot see each slot that is in use. When the
-Board shows that many **Start now** cards beyond **Cards at once**, the line also says what frees room: a free slot
-under **Cards at once**, for example after you raise it, or a card that ends. The
+Board shows that many **Start now** cards beyond **Cards at once**, the line also says that the issue starts in queue
+order and what frees room: fewer running cards than **Cards at once** (for example after you raise it or enough cards
+end), or one of those **Start now** cards ending. The
 umbrella of a split has no **Start now**. An issue that waits on
 an open issue in its `Depends on:` lines has none either, unless `control force` sent it past them. When Conveyor
 refuses the issue, the line above the Held and Queue columns shows its message. **Pause all projects**, a paused or
@@ -2968,7 +2972,7 @@ a proposed pattern in four ways:
 
 - The file that the pattern targets is no longer in the project.
 - The scan gives a line `GONE: <pattern id> | <reason>` for it.
-- A scan that is not **Area / file** or **Diff scan**, with the source **Commits + Self-heals**, does not find it
+- An **All commits** scan, or an **Incremental** scan when no **All commits** or **Incremental** scan ran yet, with the source **Commits + Self-heals**, does not find it
   again, and no scan found it in the 14 days before. The reason is "not found again by the scan of <date>".
 - An **All commits** scan, or an **Incremental** scan when no **All commits** or **Incremental** scan ran yet, with any source, does not find it again
   with a card it can read, and the scan's prompt named it as a known pattern. The reason is "the newest scan did not find it again".
@@ -3010,7 +3014,8 @@ When the scan read the self-heals, its drawer has four more parts:
   the entries that you checked off the list (`conveyor.sh heals drop`). Click it, then click it again.
 - **Root-cause clusters**: the groups of self-heals that the scan finds to have one root cause, with their area (or
   many areas), their ids and the cause. When a card of a pattern in a tier cites an entry of the group in its proof, **File
-  prevention card** files that card. Otherwise, **Batch-fix cluster** files batch cards of the entries
+  prevention card** files that card. When batch cards already hold or fixed every entry of the group, the row shows
+  **Batch cards filed** even after a reload. Otherwise, **Batch-fix cluster** files batch cards of the remaining entries
   (`conveyor.sh heals batch`). Click it, then click it again. A large group gets more than one batch card.
 - **Escalation radar**: how many self-heals were moved up to harm before, by area, by file and by kind of defect. The
   scan puts the patterns of these places before P3 cleanup.
@@ -3262,11 +3267,20 @@ shows the mutation check of the file. A tab's content is never taller than the w
 one scrolls inside its tab.
 
 Judge (Judge this test) and Run (Run this file now) start at once.
-Optimize shows the issue first, with the title "Optimize the test file <file>", the file's numbers, its hollow cases,
-its surviving mutants (so that the card adds the assertions that catch them) and the newest verdict of Judge, with
-the end of its text as a quote. It ends with a "## Done when" section with no run count and no time target: the file is sped up,
-split, merged into another or deleted, and what it tested is still tested. Keep that section when you edit: Conveyor files no
-issue without it. Edit it, then click "File this issue". Cancel files nothing. More holds Explain the slowdown,
+Optimize shows the issue first, with the title "Optimize the test file <file>". Its draft starts with instructions to
+find the real bottleneck first and map each case to its behaviour and real caller. It tells the card to delete or merge
+only redundant cases, and otherwise rebuild around the bottleneck without weakening assertions or copying production
+logic. Next come the file's numbers, its hollow cases, its surviving mutants (so that the card adds the assertions that
+catch them), and the newest verdict of Judge with the end of its text quoted safely. The Board reserves the required
+sections, headings, verdict line, and "## Done when" section inside the 2,500-character printable body limit before
+adding optional evidence. Quoted judge output neutralizes code fences and headings so they cannot break "## Done when".
+The draft ends with a "## Done when" section of three bullets with no run count and no time target. They require the
+change to address the real bottleneck by speeding up, splitting, merging, or deleting the file. Every protected
+behaviour, real caller, and error or concurrency path must stay covered, with no weakened assertions or copied
+production logic. Any deleted or merged case must name the kept test that proves it, and the result must follow the
+repository's isolation, runner, and size limits.
+Keep that section when you edit: Conveyor files no issue without it. Edit it, then click "File this issue". Cancel
+files nothing. More holds Explain the slowdown,
 Mutation check, Split it, Keep a case off, Close its issue as done and Mark as slow on purpose
 (`conveyor.sh test-settings`). Use the arrow keys to move in the More menu, and Escape to close it.
 
@@ -3404,8 +3418,12 @@ For each Mutation check, the bar shows the state of the check of that file. One 
 When no reply comes back from the Board for Judge, Run or Optimize, the bar marks no file as refused. It says that
 the build machine may have done some of them, and that you must check the row of each file before you click again. When no reply comes back for Mutation check, the bar shows each file as refused.
 
-An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. It does
-not need a test that fails on main. The card must do what the judge's verdict in the issue asks. A file it keeps runs
+An Optimize card picks the fix: speed the file up, split it, merge it into another test file, or delete it. Row
+Optimize, Bulk Optimize, and "Optimize with this verdict" (for speed up, split, merge, or delete) all use the same
+bottleneck-first, invariant-preserving Optimize draft. Fix failures and a Judge verdict of stabilise stay on the
+separate Fix failures draft. An Optimize card does not need a test that fails on main. The card must do what the
+judge's verdict in the issue asks, address the real bottleneck, and keep every protected behaviour and real caller
+covered without weakening assertions or copying production logic. A file it keeps runs
 alone on main's code and then with the change, in the same step. Other cards can start or end between the two runs, so
 the load on the machine can be different for each run. With the change, it
 must pass in fewer CPU seconds than on main's code, else the card is blocked with a reason that names the verdict and

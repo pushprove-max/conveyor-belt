@@ -244,10 +244,12 @@ RECHECK = (r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == tr
         ''' + f"elif (($nowblocked and {HAS_NOWBLOCKED}) | not) and $n and $b"
            r''' and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
       | if (.health.stuck | type) != "array" then .
-        elif $s then [.health.stuck[] | objects | {card, step}] as $k | .health.stuck = [$s[] | select({card, step} | IN($k[]))]
+        elif $s then [.health.stuck[] | objects | {card, step}] as $k
+          | .health.stuck = [$s[] | select({card, step} | IN($k[]))]
+          | .stuckAt = ([$h.time | strings | select(. != "")] | first // null)
         else .health.stuck |= map(objects | select(.late == true and .process != "gone" and ((.process | type) == "string" or (.alive | type) == "object")
             and ([.stopped, .waitsOn, .cases, .did] | all(. == null)) | not))
-          | ([.snapshotAt | strings] | first) as $at
+          | (if has("stuckAt") then [.stuckAt | strings | select(. != "")] else [.snapshotAt | strings | select(. != "")] end | first) as $at
           | if $at then .health.stuck |= map(if (.cases | type) == "array" then .casesAsOf = $at else . end) else . end
           | if $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end end
       | ([$h.longWait | arrays | map(objects)] | first) as $w
@@ -274,12 +276,13 @@ def recheck(repo, main, rec, err, refresh=False, nowblocked=False):
     live output can clear: each but one late for silence alone (no stop, wait, overdue test case or stall retry named)
     whose own process is alive (a session's process not gone, or another step's alive): a live process is never named
     stuck from an old snapshot, and a card whose process is gone, in any step, still is. An overdue test case kept so
-    gets casesAsOf, the snapshot's snapshotAt, as the step's .live file can have changed its cases since without a card
-    record: its line says when it was read (watch_jq PROBLEMS). And of a snapshot older than the records, only those
-    with no line since (recordsNow's lines); rec itself when health is not needed or the snapshot does not read so.
-    Health's stderr goes to err, as _limited takes it: a file its notes are added to, or a function given each line as
-    it comes: its read marks a moved card's note said (qsay(), lib/views.sh; over ssh too), and only a file the next
-    poll reads (heard()) keeps one a stop mid-read cuts."""
+    gets casesAsOf, the last health read's time when an earlier recheck() replaced stuck (stuckAt), else the snapshot's
+    snapshotAt, as the step's .live file can have changed its cases since without a card record: its line says when it
+    was read (watch_jq PROBLEMS). And of a snapshot older than the records, only those with no line since
+    (recordsNow's lines); rec itself when health is not needed or the snapshot does not read so. Health's stderr goes
+    to err, as _limited takes it: a file its notes are added to, or a function given each line as it comes: its read
+    marks a moved card's note said (qsay(), lib/views.sh; over ssh too), and only a file the next poll reads (heard())
+    keeps one a stop mid-read cuts."""
     if not refresh and jq(RECHECK_NEED, rec, "-e")[0] != 0:
         return rec
     rc, h = ask(repo, main, "health", limit=ask_limit(), err=err)
@@ -666,8 +669,10 @@ def down_since(state):
     killed with no time to say why. With the waiter listening: the time watchers.down was written, when it names
     watch-conveyor.sh (the waiter gave up on it, or a held waiter leaves it out). With none: the time of the first end
     line or move line (MOVES: the watchers stopped, and the new copy may end with no end line) after the last start
-    line (STARTED, written once the watchers run). Each other line (a try of `waiter.sh --revive`, a hook's note, a
-    waiter that ends before it starts its watchers) leaves it as it is, so it does not move the start of one outage."""
+    line (STARTED, written once the watchers run; a pre-fix waiter wrote STARTED before mktemp, so when that pid ends
+    with `ended: no temporary file could be made`, its watchers never ran and the outage time from before that STARTED
+    line is kept). Each other line (a try of `waiter.sh --revive`, a hook's note, a waiter that ends before it starts
+    its watchers) leaves it as it is, so it does not move the start of one outage."""
     if state == "listening":
         p = common.FD + "/watchers.down"
         if "watch-conveyor.sh" not in _read(p).split("\n"):
@@ -676,12 +681,23 @@ def down_since(state):
             return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(os.stat(p).st_mtime))
         except OSError:
             return ""
-    since = ""
+    since = prev = spid = ""
     for line in _read(common.FD + "/waiter.log").split("\n")[-100:]:
-        if _ended(line) or _cut(line, ".*? .*? ").startswith(MOVES):
-            since = since or line.split(" ", 1)[0]
-        elif _cut(line, ".*? .*? ").startswith(STARTED):
-            since = ""
+        rest = _cut(line, ".*? .*? ")
+        parts = line.split(" ", 2)
+        pid = parts[1] if len(parts) > 1 else ""
+        if _ended(line):
+            # A pre-fix waiter wrote "started from" before mktemp, so its mktemp failure never ran watchers.
+            if rest == "ended: no temporary file could be made" and spid and pid == spid:
+                since = since or prev or parts[0]
+            else:
+                since = since or parts[0]
+            prev = spid = ""
+        elif rest.startswith(MOVES):
+            since = since or parts[0]
+            prev = spid = ""
+        elif rest.startswith(STARTED):
+            prev, spid, since = since, pid, ""
     return since
 
 

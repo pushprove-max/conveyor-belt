@@ -392,7 +392,7 @@
     tick(el, ctx) {
       let moved = typeof el.nextLeave === 'number' && el.nextLeave <= ctx.now();
       if (moved) el.nextLeave = nextLeave(el.leaving || [], ctx.now());
-      if (el.hidden) { if (moved) ctx.redraw(); return; }
+      if (el.hidden || el.closest('[data-ct-off]')) { if (moved) ctx.redraw(); return; }
       el.querySelectorAll('.rows > .row[data-leaves]').forEach((li) => {
         const left = Number(li.dataset.leaves) - ctx.now();
         const note = li.querySelector(':scope > .expires');

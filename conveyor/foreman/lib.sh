@@ -259,17 +259,28 @@ waiter_state() {
 }
 # down_since: with no waiter running, since when, UTC: the time of the first end line or move line (`moves to the
 # install`: the watchers stopped, and the new copy may end with no end line) after the last `started from` line, which
-# a waiter writes once its watchers run. Each other line (a try of `waiter.sh --revive`, a hook's note, a waiter that
-# ends before it starts its watchers) leaves it as it is, so it does not move the start of one outage; empty when
-# unknown. Read after waiter_state, which writes the end line of a waiter
-# killed with no time to say why (common_wake.down_since).
+# a waiter writes once its watchers run (a pre-fix waiter wrote `started from` before mktemp, so when that pid ends
+# with `ended: no temporary file could be made`, its watchers never ran and the outage time from before that `started
+# from` line is kept). Each other line (a try of `waiter.sh --revive`, a hook's note, a waiter that ends before it
+# starts its watchers) leaves it as it is, so it does not move the start of one outage; empty when unknown. Read after
+# waiter_state, which writes the end line of a waiter killed with no time to say why (common_wake.down_since).
 down_since() {
-  local line since=''
+  local line since='' prev='' spid='' rest pid
   while IFS= read -r line; do
-    ! ended_line "$line" || { [ -n "$since" ] || since=${line%% *}; continue; }
-    case ${line#* * } in
-      'moves to the install '*) [ -n "$since" ] || since=${line%% *} ;;
-      'started from '*) since='' ;;
+    rest=${line#* * }
+    pid=${line#* }; pid=${pid%% *}
+    if ended_line "$line"; then
+      if [ "$rest" = 'ended: no temporary file could be made' ] && [ -n "$spid" ] && [ "$pid" = "$spid" ]; then
+        [ -n "$since" ] || since=${prev:-${line%% *}}
+      else
+        [ -n "$since" ] || since=${line%% *}
+      fi
+      prev='' spid=''
+      continue
+    fi
+    case $rest in
+      'moves to the install '*) [ -n "$since" ] || since=${line%% *}; prev='' spid='' ;;
+      'started from '*) prev=$since spid=$pid since='' ;;
     esac
   done < <(tail -n 100 "$FD/waiter.log" 2>/dev/null)
   printf '%s\n' "$since"

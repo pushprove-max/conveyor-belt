@@ -835,7 +835,7 @@ turnask() {
     t=$(printf '%s\n' "${!shuts[@]}" | jq -cs .)
     [ -z "$issues" ] || issues=$(jq -c --argjson s "$t" 'map(select(.number | IN($s[]) | not))' <<<"$issues")
     [ -z "$NOWISSUES" ] || NOWISSUES=$(jq -c --argjson s "$t" 'map(select(.number | IN($s[]) | not))' <<<"$NOWISSUES")
-    [ ! -s "$ISSUES" ] || { jq -c --argjson s "$t" 'map(select(.number | IN($s[]) | not))' "$ISSUES" > "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES"; } 2>/dev/null
+    [ ! -s "$ISSUES" ] || { jq -c --argjson s "$t" 'map(select(.number | IN($s[]) | not))' "$ISSUES" > "$ISSUES.new" && touch -r "$ISSUES" "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES"; } 2>/dev/null
     ! locked shut "$t" || shuts=(); stdbkeeps
   fi
   # A shut card's issue opened again is given back as `retry` gives it, before this turn's pick reads the open list.

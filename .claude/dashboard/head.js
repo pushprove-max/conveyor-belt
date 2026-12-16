@@ -101,7 +101,7 @@
       b.type = 'button'; b.dataset.act = `machine-${act}`;
       b.title = act === 'pause' ? 'No project starts a new card; cards running finish. No project\'s own pause or cap changes.' : 'Each project picks again as its own record says.';
       b.addEventListener('click', () => { b.disabled = true; send(act); });
-      // What it does, printed at phone width (ct-shell.css, .phone-note), where no hover text shows.
+      // What it does, printed at phone width (ct-base.css, .phone-note), where no hover text shows.
       parts.push(b, h('span', 'phone-note', b.title));
     }
     // Paused: who paused it and how to start it again, in one line. By the all-projects limit, a link to where it is
@@ -174,15 +174,24 @@
         } },
       // Issues ready to be picked, then those held: by the owner, by a label or by a rule, as the Board splits the open
       // issues, summed over every project on the host (the record the Board steers, when one is, and each of its
-      // others); without a project's split (GitHub did not list its issues), a dash. So too while a project of its list
-      // is not held (the live feed's snapshot holds the shown project's alone): a sum of fewer projects is no count.
-      // It links to Held and queued issues.
+      // others, or compact openSplits on scoped SSE events); without a project's split (GitHub did not list its
+      // issues), a dash. So too while a project of its list is neither held nor in openSplits: a sum of fewer projects
+      // is no count. It links to Held and queued issues.
       { key: 'queued', label: 'Waiting to build', panel: 'board', drop: 4,
         read: (part) => {
           const board = part('board');
-          if (board && Array.isArray(board.repos) && board.repos.some((r) => r !== board.repo && !Object.prototype.hasOwnProperty.call(board.others || {}, r))) return { value: null, sub: null };
-          const recs = board ? [board.repo ? board : null].concat(Object.values(board.others || {})).filter(Boolean) : [];
-          const splits = recs.map((r) => (r && r.open && r.open.split) || {});
+          const by = board && board.openSplits && typeof board.openSplits === 'object' ? board.openSplits : null;
+          const repos = board && Array.isArray(board.repos) ? board.repos : [];
+          const has = (r) => r === board.repo || Object.prototype.hasOwnProperty.call(board.others || {}, r)
+            || Boolean(by && Object.prototype.hasOwnProperty.call(by, r));
+          if (board && repos.some((r) => !has(r))) return { value: null, sub: null };
+          const splitOf = (r) => {
+            if (r === board.repo) return (board.open && board.open.split) || {};
+            if (by && Object.prototype.hasOwnProperty.call(by, r)) return by[r] || {};
+            return (board.others && board.others[r] && board.others[r].open && board.others[r].open.split) || {};
+          };
+          const splits = !board ? [] : repos.length ? repos.map(splitOf)
+            : [board.repo ? board : null].concat(Object.values(board.others || {})).filter(Boolean).map((r) => (r && r.open && r.open.split) || {});
           const sum = (f) => (splits.length && splits.every((s) => f(s) !== null) ? splits.reduce((k, s) => k + f(s), 0) : null);
           const queued = sum((s) => n(s.queued));
           const held = sum((s) => (n(s.you) !== null && n(s.labelOrRule) !== null ? s.you + s.labelOrRule : null));

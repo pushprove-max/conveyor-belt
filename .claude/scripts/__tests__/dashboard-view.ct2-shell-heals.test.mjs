@@ -132,3 +132,23 @@ test('a draw with the dock closed and nothing to answer writes no hidden attribu
   seen.disconnect();
   assert.deepEqual(wrote, [], 'a new snapshot wrote the hidden attribute of the closed dock or the empty filter bar again');
 });
+
+// Bug it catches (hcb36da54ad49): changing Date in Preferences on Diff Scan runs redrawAll() with the same Tests part
+// object, drawing every Tests section into the hidden panel; returning to File Explorer compared p.part !== testsPart,
+// skipped the redraw, and left Commit patterns and Suite speed visible in File Explorer.
+test('returning from Diff Scan to File Explorer after a Date preference change hides Commit patterns and Suite speed', () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  next(w, TA.snap());
+  const p = panel(w, 'tests');
+  assert.ok(p.querySelector('.tests-table'), 'File Explorer shows the table');
+  assert.equal(p.querySelector('.tests-patterns'), null, 'File Explorer does not show Commit patterns');
+  $(w, '#sub-diffscan').click();
+  const otherDate = Array.from(w.document.querySelectorAll('#customize-body input[name="choice-date"]')).find((i) => !i.checked);
+  assert.ok(otherDate, 'Preferences has another Date option');
+  otherDate.checked = true;
+  otherDate.dispatchEvent(new w.Event('change', { bubbles: true }));
+  $(w, '#sub-explorer').click();
+  assert.equal(p.querySelector('.tests-patterns'), null, 'File Explorer shows Commit patterns after Date change on Diff Scan');
+  assert.equal(p.querySelector('.tests-suite'), null, 'File Explorer shows Suite speed after Date change on Diff Scan');
+  assert.ok(p.querySelector('.tests-table'), 'File Explorer still shows the table');
+});

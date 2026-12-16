@@ -60,3 +60,43 @@ test('Collapsed: a line of a part given while collapsed drops the count when it 
   await settle();
   assert.equal(count.textContent, '1', 'the heading drops b0 when it leaves');
 });
+
+// Bug it catches (h34983e4763bf): app-feed.js tick() skipped panels whose p.state was still 'loading' (started
+// collapsed) or 'empty' (empty before collapsing), so expired findings stayed in Declined's heading count until refresh.
+test('Collapsed from start (loading): an expiring finding drops the heading count on the clock', async () => {
+  const w = v2({ tab: TAB('declined') }), d = full();
+  d.panels.declined.data = { lines: [line('c0', T0 - KEEP + 1800000)], rest: [] };
+  deliver(w, d);
+  await settle();
+  const p = w.document.getElementById('panel-declined');
+  assert.equal(p.querySelector(':scope > .panel-body').hidden, true, 'Declined starts collapsed');
+  assert.equal(p.dataset.state, 'loading', 'Declined was never rendered, so p.state is still loading');
+  const count = p.querySelector('.panel-count');
+  assert.equal(count.textContent, '1', 'heading counts the expiring finding');
+  tick(w, 1800000);
+  await settle();
+  assert.equal(count.textContent, '0', 'heading drops the expired finding even while p.state is loading');
+});
+
+// Bug it catches (h34983e4763bf): Declined collapsed while empty stayed in p.state === 'empty', so a finding delivered
+// while collapsed stayed in the heading count after it expired.
+test('Collapsed from empty: a finding delivered while collapsed drops from the heading count when it expires', async () => {
+  const w = v2({ tab: TAB('declined') }), d = full();
+  d.panels.declined.data = { lines: [], rest: [] };
+  deliver(w, d);
+  await settle();
+  const p = shown(w, 'declined');
+  assert.equal(p.dataset.state, 'empty', 'Declined rendered empty');
+  p.querySelector('.tool.collapse').click();
+  later(w);
+  await settle();
+  const b = clone(d);
+  b.panels.declined.data = { lines: [line('e0', T0 - KEEP + 1800000)], rest: [] };
+  next(w, b);
+  await settle();
+  const count = p.querySelector('.panel-count');
+  assert.equal(count.textContent, '1', 'heading counts the finding delivered while collapsed');
+  tick(w, 1800000);
+  await settle();
+  assert.equal(count.textContent, '0', 'heading drops the expired finding even while p.state is empty');
+});

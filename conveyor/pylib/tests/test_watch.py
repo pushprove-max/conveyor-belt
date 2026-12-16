@@ -299,6 +299,53 @@ class LoopNow(Base):
         got = [c.kwargs['loopNow'] for c in self.send.call_args_list if c.args == ('loop',)]
         self.assertEqual(got, [{'loop': True, 'building': 1, 'waitingCount': 0}], f'the loop lines were {got}')
 
+    def test_run_parses_loop_json_once_on_count_change_and_heartbeat(self):
+        # Bug caught (self-heals hbf48527ca2d6): Stream.run() parsed loop.json in its file-change branch and again in
+        # check_loop(False), and on a heartbeat parsed it again in check_loop(True). Both paths must read it once.
+        pid = os.getpid()
+
+        def run_one(mode, beat):
+            self.send.reset_mock()
+            self.loop_json(json.dumps({'pid': pid, 'started': 's0', 'building': 1, 'waiting': 0}))
+            with mock.patch.object(watch, 'started', return_value='s0') as ps:
+                s = self.stream()
+                s.snapshots = lambda: None
+                s.githubs = s.first_github.set
+                s.belt, s.models, s.started = {}, {}, True
+                asked, reads, step = [], [], [0]
+                s.ask = asked.append
+                real = watch.read_loop
+
+                def spy(st):
+                    reads.append(step[0])
+                    return real(st)
+
+                def sleep(_):
+                    step[0] += 1
+                    if step[0] == 1:
+                        if mode == 'change':
+                            self.loop_json(json.dumps({'pid': pid, 'started': 's0', 'building': 0, 'waiting': 0}))
+                    else:
+                        raise Stop
+
+                ps.reset_mock()
+                with mock.patch.object(watch, 'read_loop', spy), mock.patch.object(watch.time, 'sleep', sleep), \
+                        mock.patch.object(watch, 'BEAT', beat), mock.patch.object(watch, 'REFRESH', 600), \
+                        mock.patch.object(watch, 'IDLE_REFRESH', 600), self.assertRaises(Stop):
+                    s.run()
+            self.assertEqual(len(reads), 1, f'{mode} poll parsed loop.json {len(reads)} times')
+            if mode == 'change':
+                self.assertIn('record', asked)
+                self.assertEqual([c.kwargs['loopNow'] for c in self.send.call_args_list if c.args == ('loop',)],
+                                 [{'loop': True, 'building': 0, 'waitingCount': 0}])
+            else:
+                self.assertTrue(ps.called, 'heartbeat poll must confirm the loop pid with ps')
+                self.assertIn(('beat',), [c.args for c in self.send.call_args_list])
+
+        for mode, beat in (('change', 600), ('beat', 0)):
+            with self.subTest(mode=mode):
+                run_one(mode, beat)
+
     @staticmethod
     def _emit_free(s):
         """Whether another thread can take s.emit now: only tells whether the lag line can go first."""

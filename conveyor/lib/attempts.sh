@@ -182,8 +182,9 @@ testsigseen() { # <worktree> [<failures json>] [<verdicts json>]
   [ -s "$1.testsigs" ] && ! jq -e 'any(.verdicts[]?; .verdict == "flaky")' <<<"${3:-null}" >/dev/null 2>&1 && s=$(testsig "$1" "${2:-}") || return 1
   jq -en --argjson s "$s" 'any(inputs; . == $s)' "$1.testsigs" >/dev/null 2>&1
 }
-# Prints the block reason's words for such a run (cardfailed()), after "the changed tests failed again ".
-testrepeatwhy() { printf '%s' 'the same way as before an earlier test-fix round: on the same base commit and main, with the same staged tree and the same failing cases and output, so another round would see the same failure'; }
+# Prints the block reason's words for such a run (cardfailed(), hiddenfailed()), after "the changed tests failed again "
+# (or "a hidden test failed again "), naming the fix rounds ($1) when positive. Kept on one line (rerunkept.test.sh).
+testrepeatwhy() { printf '%s%s' 'the same way as before an earlier test-fix round: on the same base commit and main, with the same staged tree and the same failing cases and output, so another round would see the same failure' "$([[ ${1:-} =~ ^[1-9][0-9]*$ ]] && printf ', after %s fix round%s' "$1" "$([ "$1" = 1 ] || echo s)" || :)"; }
 # The entry of a block of <card>, before its evidence moves: the reason's first line, the last session's reply and the
 # last test run's failing cases (testfails(), lib/testrun.sh, which reads them from <worktree>.testlog) and the end of
 # its output, when there are any; its round the fix sessions it ran (card()'s fixed, 0 outside it).

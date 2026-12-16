@@ -107,3 +107,22 @@ test('Machine tuning: a failed read on one machine offers no Build machine | Thi
   assert.match(panel(w, 'health').textContent, /could not read the machine tuning/);
   assert.equal(panel(w, 'health').querySelector('.metrics-tabs[aria-label="Machine"]'), null);
 });
+
+// Self-heals entry h95d14fc1c98d. Bug it catches: STREAM_HEARD was updated only inside dataRow(), so a heartbeat read
+// by alive.js while Health was not open was forgotten once alive.js dropped it, and opening Health counted from the
+// older data.js content time instead.
+test('the Data row remembers a heartbeat read before Health opened, after alive.js drops it', () => {
+  const d = full();
+  health(d).stream = { live: true, heardAt: iso(T0 - 600000), since: null, error: null };
+  const w = v2({ query: '?tab=overview' });
+  deliver(w, d);
+  w.clock = T0 + 10000;
+  beat(w, iso(w.clock));
+  w.clock += 100000;
+  beat(w, null);
+  w.document.querySelector('[data-tab="telemetry"]')?.click();
+  w.document.querySelector('[data-ct-sub="health"]')?.click();
+  tick(w, 0);
+  const age = dataRow(w).querySelector('.chip').textContent;
+  assert.equal(age, '100 s old', `Health fell back to the 10-minute-old content time instead of the heartbeat 100 s ago: ${age}`);
+});

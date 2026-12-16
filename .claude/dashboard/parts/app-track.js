@@ -46,7 +46,7 @@
     return fixName(s, n) || s.name;
   }
   // A running Build step that rebuilds or ports the card's change after a landing conflict (track.jq back): drawn in
-  // the warning colour (ct-shell.css .step6[data-back]) with the mark ↩.
+  // the warning colour (ct-panels.css .step6[data-back]) with the mark ↩.
   const backNow = (s) => s.name === 'Build' && s.back === true && s.state === 'now';
   // Build step s's name in its reply check fix or lint fix, or after it, or in a rebuild; null for another step or state.
   function buildFixName(s) {
@@ -300,10 +300,12 @@
     det.hidden = !ol.children.length && !before.length;
     det.open = Boolean(was && was.open);
     det.dataset.form = form();
-    det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed, testSkip, cost);
+    det.drawn = drawnOf(t, earlier, testSkip, det.dataset.form);
+    det.redraw = (live = det) => trackDetail(t, card, live, earlier, repoUrl, repo, filed, testSkip, cost);
     // Closed, a card's own timeline (not an earlier attempt's line in it) is what its shell takes back (FILLED).
+    // Reading det.drawn keeps the key current after ctx.patch morphs the open timeline in place.
     det.addEventListener('toggle', () => {
-      if (!det.open && !det.classList.contains('tl-earlier')) keepFilled(det, card, drawnOf(t, earlier, testSkip, det.dataset.form));
+      if (!det.open && !det.classList.contains('tl-earlier') && det.drawn) keepFilled(det, det.dataset.card, det.drawn);
     });
     return det;
   }
@@ -379,7 +381,7 @@
     const bars = groups.map((g) => { const b = barOf(g), i = all.indexOf(g[0]), f = g.length !== 1 ? null : i === all.length - 1 && g[0].state === 'now' ? fixNow(t) : fixOf(all, i); return f ? Object.assign(b, { name: f.name, said: f.why }) : b; });
     return { bars, wait };
   }
-  // The row of bar b in "Show the time of every step": its name, a chip of its state, its pills (metaPills), its time and its lane on the time axis (ct-shell.css,
+  // The row of bar b in "Show the time of every step": its name, a chip of its state, its pills (metaPills), its time and its lane on the time axis (ct-panels.css,
   // .tl-item), then what its steps say. at: the track (t), the card, the timeline drawn before (mine), the steps
   // (all), and the repository for the findings (repoUrl, repo).
   // A step between a review and the landing (Fits main, Lint, Between steps): its result chip (track.py records),
@@ -506,7 +508,7 @@
     const text = (timed ? `${took(span / 1000)} from ${at(from)} to ${open ? 'now' : at(to)}${work < span / 1000 - 60 ? `, ${took(work)} of it in steps` : ''}` : `${took(work)} in steps`)
       + (num(wait) ? ` · waited ${took(wait)} in the queue before` : '')
       + (cost && num(cost.usd) ? ` · ${money(cost.usd)}${ended ? '' : ' so far'}` : '');
-    // The line is one line high and may be cut (ct-shell.css, .tl-total): its full text is its tip.
+    // The line is one line high and may be cut (ct-panels.css, .tl-total): its full text is its tip.
     if (total.textContent !== text) { total.textContent = text; tip(total, text); }
   }
   // Each bar's time, place and length on the axis and its words, at the draw. The axis is fixed then: while a step
@@ -533,16 +535,22 @@
     });
     said();
     // Each second: the running bar grows, to the axis's end at most, and the texts count on; no node moves (a node
-    // moved under the reader moves the page).
+    // moved under the reader moves the page). live lets a kept node morphed by ctx.patch retime its own children.
     if (open) {
-      det.retime = () => {
-        bars.filter(barRunning).forEach((b) => {
+      det.retime = (live = det) => {
+        const tot = live.querySelector(':scope > p.tl-total'), items = live.querySelector(':scope > ol.timeline')?.children;
+        if (!tot || !items) return;
+        bars.forEach((b, i) => {
+          if (!barRunning(b) || !items[i]) return;
+          const li = items[i], dur = li.querySelector(':scope > .tl-dur'), bar = li.querySelector(':scope > .tl-lane > .tl-bar'), tipEl = li.querySelector(':scope > .tl-tip');
+          if (!dur || !bar || !tipEl) return;
+          Object.assign(b, { dur, bar, tip: tipEl });
           measureBar(b, t);
           b.width = Math.min(100 - b.left, share(b.secs * 1000));
           b.bar.style.width = `${b.width.toFixed(2)}%`;
           barWords(b);
         });
-        said();
+        totalSaid(tot, { bars, from, timed, open, wait, cost, t });
       };
     }
   }
@@ -564,9 +572,8 @@
     const prior = Array.isArray(earlier) && earlier.some((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object');
     det.hidden = !stepsOf(t).some((s) => s.name !== 'queued') && !prior;
     if (typeof newest === 'function') {
-      let filled = null;
       det.addEventListener('toggle', () => {
-        if (!det.open) { if (filled) keepFilled(det, card, filled); return; }
+        if (!det.open) { if (det.drawn) keepFilled(det, det.dataset.card, det.drawn); return; }
         if (det.querySelector(':scope > ol.timeline')) return;
         const c = newest(det), drawn = drawnOf(c.track, c.earlier, c.testSkip, form()), kept = typeof card === 'string' ? FILLED.get(card) : null;
         const back = !!kept && kept.parts.every((n) => !n.isConnected);
@@ -576,7 +583,7 @@
           full.open = true;
           refill(det, full);
         }
-        filled = drawn;
+        det.drawn = drawn;
         keepFilled(det, card, drawn);
       });
     }
@@ -651,7 +658,8 @@
       if (s.failures.timeout && typeof s.failures.timeout === 'object') timeout = s.failures.timeout;
       fails = s.failures;
     });
-    const n = (/\bthe changed tests failed again after their (\d+) fix rounds?\b/.exec(full.split('\n')[0]) || [])[1];
+    const m = /\bthe changed tests failed again (?:after their (\d+) fix rounds?|the same way as before an earlier test-fix round[^(\n]*,\s*after (\d+) fix rounds?)\b/.exec(full.split('\n')[0]);
+    const n = m ? m[1] || m[2] : undefined;
     return { names, timeout, fails, rounds: n ? ` after ${n} fix round${n === '1' ? '' : 's'}` : '', fixes: n ? Number(n) : 0 };
   }
   // The sentence of a card whose push was refused (failure): the check that failed, else the reason's first sentence.
@@ -667,7 +675,7 @@
     return `${(sp > 60 ? cut.slice(0, sp) : cut).replace(/[\s,:;]+$/, '')}…`;
   }
   // The sentence a blocked card leads with, then its explanation, shown without a tap in a block labelled "Why it
-  // blocked" (ct-shell.css .why-block), by the kind of block: a review block ("the fix for [P1] ... did not hold after 1
+  // blocked" (ct-panels.css .why-block), by the kind of block: a review block ("the fix for [P1] ... did not hold after 1
   // round") draws its finding as the Declined panel does (level, linked place, claim, proof); a test block its failing
   // files and cases with their first failure lines (testFails); any other the reason as recorded, in full. A sentence
   // that already says the whole reason has no block. Code spans and file paths are drawn as fill draws them, linked in

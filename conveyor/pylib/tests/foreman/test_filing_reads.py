@@ -78,6 +78,25 @@ class Verdict(unittest.TestCase):
         # the search's quoted pattern was read as a testissue filing and the search refused.
         self.assertEqual(self.run_main(hook("rg -n 'conveyor.sh testissue' docs/*.md 2>/dev/null")), (3, ""))
 
+    def test_search_with_line_continuation_is_no_filing(self):
+        # Bug caught (self-heals h594cbc163060): _command_parts() split at a Bash line continuation (\ + newline), so
+        # strict_words() refused the trailing backslash and card_text() exposed the search pattern as a filing.
+        for cmd in ("rg -n 'conveyor.sh testissue' \\\n docs/*.md 2>/dev/null",
+                    "rg -n 'conveyor.sh testissue' docs/*.md \\\n 2>/dev/null"):
+            self.assertEqual(self.run_main(hook(cmd)), (3, ""), cmd)
+
+    def test_line_continuation_hides_no_filing(self):
+        # Guard check: escaped backslash before newline, backslash in double quotes, command separators after a
+        # continuation, pipes and heredocs must not hide a real filing command.
+        for cmd in ("rg -n 'conveyor.sh testissue' \\\\\nforeman.sh ask alpha testissue t.test.sh 'Title' 'body'",
+                    "rg -n x docs/*.md \\\n && foreman.sh ask alpha testissue t.test.sh 'Title' 'body'",
+                    "rg -n x docs/*.md \\\n ; foreman.sh ask alpha testissue t.test.sh 'Title' 'body'",
+                    "rg -n x docs/*.md \\\n | foreman.sh ask alpha testissue t.test.sh 'Title' 'body'",
+                    'rg -n "foo\\" ; foreman.sh ask alpha testissue t.test.sh Title body',
+                    "rg -n x <<EOF\nforeman.sh ask alpha testissue t.test.sh 'Title' 'body'\nEOF"):
+            rc, out = self.run_main(hook(cmd))
+            self.assertTrue(rc == 0 and out, f"{cmd}: {(rc, out)}")
+
     def test_redirection_hides_no_filing(self):
         # Catches a SEARCH_REDIR read that hid a real command: a testissue in a search's command substitution, and one
         # with a redirection that is no search, are still checked filings (refused here: no Cause in their body).

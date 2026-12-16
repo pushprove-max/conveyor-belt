@@ -72,9 +72,16 @@ t_mockupdiffplanlist() {
   mine=$(sed -n '1,/^page /p' <<<"$out")
   grep -qx '  heading Decisions' <<<"$mine" && ! grep -qx 'only in page: heading Decisions' <<<"$out" \
     || fail "mockup-diff.mjs did not list the Decisions heading the mockup's script draws: $out"
-  rc=0; out=$(node "$md" --inert "$d/mock.html" "$b" --data "$d/snap.json" 2>&1) || rc=$?
-  [ "$rc" = 2 ] && grep -qF "run mockup-diff.mjs $d/mock.html $b --data $d/snap.json (with no --inert)" <<<"$out" \
-    || fail "mockup-diff.mjs --inert with --data did not name the command with no --inert (rc $rc): $out"
+  # Bug it catches (h5de295df07ec): --inert with --data suggested running mockup-diff.mjs without `node` and with
+  # unquoted query arguments like ?tab=rules&group=models, which Bash splits at &.
+  local md_abs; md_abs=$(cd "${md%/*}" && printf '%s/%s' "$PWD" "${md##*/}")
+  rc=0; out=$(node "$md" --inert "$d/mock.html" "$b?tab=rules&group=models" --data "$d/snap.json" 2>&1) || rc=$?
+  [ "$rc" = 2 ] && grep -qF "run node $md_abs $d/mock.html '$b?tab=rules&group=models' --data $d/snap.json (with no --inert)" <<<"$out" \
+    || fail "mockup-diff.mjs --inert with --data did not print a runnable quoted node command (rc $rc): $out"
+  local cmd; cmd=${out#*run }; cmd=${cmd% (with no --inert)}
+  rc=0; out=$(bash -c "$cmd" 2>&1) || rc=$?
+  [ "$rc" = 1 ] && grep -q '^page ' <<<"$out" \
+    || fail "the replacement command printed by --inert with --data did not run as shown (rc $rc): $cmd -> $out"
 }
 
 # The snapshot must serve each mockup source to the page by digest.

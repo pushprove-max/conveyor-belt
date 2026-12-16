@@ -153,22 +153,26 @@ AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 st() { jq -r "$1" "$ST/cards.jsonl"; }
-# Event barriers, with no poll: ev_signal <name> writes a line to the pipe $T/$CASE/ev/<name>; ev_wait <name> [<seconds>]
-# takes one, blocked in `read -t` at 0% CPU, or at its ceiling (else WAIT_CEILING, 120) names the event and returns 1.
-# A shell's first ev_wait of a name keeps its pipe open until that shell ends, or until the pipe at its path is made anew
-# (its folder removed), when the next ev_wait opens the new one: a signal is kept for its next ev_wait; with no shell, it
-# waits for an ev_wait. A name not of [A-Za-z0-9_-], or a ceiling not over 0 (`read -t 0` takes none): 2.
-declare -gA EV_FD=() # each pipe ev_wait keeps open, by its path
+# Event barriers, with no poll: ev_signal <name> writes a line to the pipe $T/$CASE/ev/<name>; ev_open <name> opens it
+# in EV_FD (reopening when its path was made anew) so writes never block or drop; ev_wait <name> [<seconds>] takes one,
+# blocked in `read -t` at 0% CPU, or at its ceiling (else WAIT_CEILING, 120) names the event and returns 1.
+# A shell's first ev_open or ev_wait of a name keeps its pipe open until that shell ends, or until the pipe at its path
+# is made anew (its folder removed), when the next call opens the new one: a signal is kept for its next ev_wait; with
+# no shell, it waits for an ev_wait. A name not of [A-Za-z0-9_-], or a ceiling not over 0 (`read -t 0` takes none): 2.
+declare -gA EV_FD=() # each pipe ev_open/ev_wait keeps open, by its path
 ev_pipe() { # <name>: sets the caller's evp to that pipe, made when no process has
   [[ $1 =~ ^[A-Za-z0-9_-]+$ ]] || { echo "ev: the event name '$1' is not letters, digits, _ and -" >&2; return 2; }
   evp=$T/$CASE/ev/$1; mkdir -p "${evp%/*}" && { [ -p "$evp" ] || mkfifo "$evp" 2>/dev/null || [ -p "$evp" ]; } \
     || { echo "ev: $evp is not a named pipe and could not be made one" >&2; return 2; }; }
-ev_signal() { local evp; ev_pipe "$1" && echo "$1" > "$evp"; }
-ev_wait() { local evp fd t=${2:-${WAIT_CEILING:-120}} # a kept pipe no longer at its path (the folder made anew) is opened again
-  [[ $t =~ ^[0-9]*\.?[0-9]+$ && $t =~ [1-9] ]] || { echo "ev_wait: the ceiling '$t' of $1 is not a number of seconds over 0" >&2; return 2; }
+ev_open() { # <name>: sets the caller's evp and keeps its pipe open in EV_FD (reopening when its path was made anew)
+  local fd
   ev_pipe "$1" || return; fd=${EV_FD[$evp]:-}
-  [ -n "$fd" ] && [ "/dev/fd/$fd" -ef "$evp" ] || { [ -z "$fd" ] || exec {fd}<&-; exec {fd}<> "$evp" || return 2; EV_FD[$evp]=$fd; }
-  read -r -t "$t" -u "$fd" _ || { echo "ev_wait: no ev_signal $1 within $t s ($evp)" >&2; return 1; }; }
+  [ -n "$fd" ] && p_fdis "$fd" "$evp" || { [ -z "$fd" ] || exec {fd}<&-; exec {fd}<> "$evp" || return 2; EV_FD[$evp]=$fd; }; }
+ev_signal() { local evp; ev_pipe "$1" && echo "$1" > "$evp"; }
+ev_wait() { local evp t=${2:-${WAIT_CEILING:-120}}
+  [[ $t =~ ^[0-9]*\.?[0-9]+$ && $t =~ [1-9] ]] || { echo "ev_wait: the ceiling '$t' of $1 is not a number of seconds over 0" >&2; return 2; }
+  ev_open "$1" || return
+  read -r -t "$t" -u "${EV_FD[$evp]}" _ || { echo "ev_wait: no ev_signal $1 within $t s ($evp)" >&2; return 1; }; }
 # The virtual clock: clock_advance <sec> moves CONVEYOR_NOW (what clock() in lib/control.sh reads) on by <sec> whole seconds at once, with no wait; unset or empty, it starts at now. Seconds or a CONVEYOR_NOW that are not whole: 2.
 clock_advance() { [[ $1 =~ ^[0-9]+$ && ${CONVEYOR_NOW:-0} =~ ^[0-9]+$ ]] || { echo "clock_advance: '$1' s on from CONVEYOR_NOW '${CONVEYOR_NOW:-}': each must be whole seconds" >&2; return 2; }; export CONVEYOR_NOW=$((10#${CONVEYOR_NOW:-$EPOCHSECONDS} + 10#$1)); }
 # Fails naming each line of the records file the record check refuses, with its field. A case that proves a writer's
@@ -424,16 +428,19 @@ setup() { # <issues json>: a fresh main repo, the three stubs, one billing and o
   mkdir -p "$T/$CASE" && cp -a "$FIXTURE/main" "$FIXTURE/stub" "$FIXTURE/origin" "$T/$CASE/" \
     || fail "the run's fixture could not be copied into the case's folder"
   caseown
-  # The state folder, as every reader finds it: with no host file (a case writes one into its own folder before
-  # setup, if any), it is the checkout's conveyor/state (lib/paths.sh), where the fixture seeded it, and asking the
-  # engine cost each case 0.08 s. With one, the seeded state moves to the folder the engine names.
+  casestate
+  echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH
+}
+# The state folder of a case's fixture copy, as every reader finds it: with no host file (a case writes one into its
+# own folder before setup, if any), it is $R/conveyor/state (lib/paths.sh), where the fixture seeded it, and asking the
+# engine cost each case 0.08 s. With one, the seeded state moves to the folder the engine names.
+casestate() {
   ST=$R/conveyor/state
   if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json" ]; then
     ST=$(loop state-dir) && [ -n "$ST" ] || fail "loop state-dir named no state folder for the case's host file"
     [ "$ST" = "$R/conveyor/state" ] || { mkdir -p "$ST" && cp -a "$R/conveyor/state/." "$ST/" && rm -rf "$R/conveyor/state"; } \
       || fail "the fixture's state could not be moved to $ST, the state folder of the case's host file"
   fi
-  echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH
 }
 # Main's origin and pack made the case's own, in a copy of the fixture (setup) or of a checkpoint (ckpt, tests/ckpt.sh)
 # in $T/$CASE, which names origin as ../origin and has no pack of its own. Starts no git and no jq (setupspawn.test.sh).

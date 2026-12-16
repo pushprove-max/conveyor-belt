@@ -42,12 +42,16 @@ cr_payload() {
 # ended with (a signal's stub, whose EXIT trap would see 0, adds it just before it kills itself), so a caller can see
 # every CLI and exit was run.
 cr_check() {
-  local d=$2 cli rc s f end log
+  local d=$2 cli rc s f end log payload tok
   [ -n "$d" ] && mkdir -p "$d/bin" "$d/run" && : > "$d/ran" || { echo "cr_check: no folder for the stubs: '$d'" >&2; return 1; }
   [ -z "${3:-}" ] || [[ " $CR_CLIS " == *" $3 "* ]] || { echo "cr_check: no CLI $3; one of: $CR_CLIS" >&2; return 1; }
+  log=$(printf %q "$d/run/ran")
+  tok=${CR_MARK#Bearer }
   for cli in ${3:-$CR_CLIS}; do
+    payload=$(cr_payload "$cli") || return 1
+    [ -n "$payload" ] || { echo "cr_check: cr_payload returned empty output for $cli" >&2; return 1; }
+    s=$d/bin/$cli
     for rc in $CR_CODES; do
-      s=$d/bin/$cli log=$(printf %q "$d/run/ran")
       # Its EXIT trap logs the exit it ends with, not the one it was made for: a stub that exits wrong is then seen.
       case $rc in
         143) end="echo $cli 143 >> $log; kill -TERM \$\$" ;;
@@ -56,17 +60,19 @@ cr_check() {
       esac
       # stub: a CLI that ends with an error carrying the token, so no real CLI or provider is called
       printf '#!/usr/bin/env bash\n[ -z "${CR_BEFORE:-}" ] || "$CR_BEFORE" "$@"\nprintf "%%s\\n" %q >&2\n[ %d = 0 ] || printf "%%s\\n" %q\n%s\n' \
-        "$(cr_payload "$cli")" "$rc" "$(cr_payload "$cli")" "$end" > "$s" \
-        && chmod +x "$s" && : > "$d/run/record" && : > "$d/run/ran" || { echo "cr_check: could not write the stub $s" >&2; return 1; }
+        "$payload" "$rc" "$payload" "$end" > "$s" \
+        && { [ -x "$s" ] || chmod +x "$s"; } && : > "$d/run/record" && : > "$d/run/ran" || { echo "cr_check: could not write the stub $s" >&2; return 1; }
       "$1" "$cli" "$s" "$d/run/record" "$rc" > "$d/run/out" 2> "$d/run/err"
       grep -qx -- "$cli $rc" "$d/run/ran" \
         || { echo "cr_check: $1 did not run the $cli stub to its end on exit $rc; the runs it made ended: $(paste -sd, "$d/run/ran" | grep . || echo none)" >&2; return 1; }
       [ -s "$d/run/record" ] || { echo "cr_check: $1 wrote no record for $cli (exit $rc): $(tail -c 300 "$d/run/err")" >&2; return 1; }
       cat -- "$d/run/ran" >> "$d/ran"
-      for f in out err record; do
-        ! grep -qF -- "${CR_MARK#Bearer }" "$d/run/$f" \
-          || { echo "cr_check: $1 showed the token of $cli (exit $rc) in its $f: $(head -c 300 "$d/run/$f")" >&2; return 1; }
-      done
+      if grep -qF -- "$tok" "$d/run/out" "$d/run/err" "$d/run/record"; then
+        for f in out err record; do
+          ! grep -qF -- "$tok" "$d/run/$f" \
+            || { echo "cr_check: $1 showed the token of $cli (exit $rc) in its $f: $(head -c 300 "$d/run/$f")" >&2; return 1; }
+        done
+      fi
     done
   done
 }

@@ -126,13 +126,14 @@ umbrellaparts() { # <issue>...
     | def ended($k): [$l[] | select(.card == $k and (.step | IN("landed", "closed", "blocked")))] | last;
     $ARGS.positional[] | tonumber as $n | [$r[] | select(.parent == $n and .label == "Split part of #\($n)")
       | ([.body = (.body // "") + "\n" + (.pdeps // "") | carddeps[] | select(tadeplanded($r; $landed; $entrylanded) | not)] | join(", ")) as $w
+      | (if (.card | type) == "string" then ended(.card) else null end) as $end
       | if .held == true and .filedheld == true then "\(if $w == "" then "rel" else "relwait" end)\u001f\(.id)\u001f\($n)\u001f\($w)"
         elif .held == true then "own\u001f\(.id)\u001f\($n)\u001f"
-        elif (.card | type) == "string" and (ended(.card) | .step == "blocked" and ((.reason | strings) // "" | startswith($yes)))
+        elif $end != null and $end.step == "blocked" and (($end.reason | strings) // "" | startswith($yes))
         then "yes\u001f\(.id)\u001f\($n)\u001f\(.card)"
-        elif (.card | type) == "string" and $w != "" and (ended(.card) | .step == "blocked" and (.waitsOn | type) == "string")
-        then "shut\u001f\(.id)\u001f\($n)\u001f\(ended(.card).waitsOn)"
-        elif .card == null and $w != "" then "wait\u001f\(.id)\u001f\($n)\u001f\($w)" else empty end] as $p
+        elif $end != null and $w != "" and $end.step == "blocked" and ($end.waitsOn | type) == "string" and ($end.waitsOn | tadeplanded($r; $landed; $entrylanded) | not)
+        then "shut\u001f\(.id)\u001f\($n)\u001f\($end.waitsOn)"
+        elif (.card == null or ($end != null and $end.step == "blocked" and ($end.waitsOn | type) == "string")) and $w != "" then "wait\u001f\(.id)\u001f\($n)\u001f\($w)" else empty end] as $p
       | if $p == [] then "none\u001f\u001f\($n)\u001f" else $p[] end' --args "$@") \
     || { echo "conveyor: the parts of #$* could not be read, so none was released; run the release again" >&2; return 1; }
   while IFS=$'\x1f' read -r t id n w; do

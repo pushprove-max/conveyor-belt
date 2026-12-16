@@ -10,7 +10,7 @@
 // - The list, on the left: Find, All / Built-in / Saved, and a card for each preset (its kind, Active when in use here,
 //   what it does in full, up to 4 summary chips of its rules, its changes against the rules now, the projects that use
 //   it, Delete on yours). A press on a card picks it; a press on its Delete does not.
-// - The preset picked, on the right (it stays in view on a wide screen as the cards scroll: ct-shell.css): each rule it
+// - The preset picked, on the right (it stays in view on a wide screen as the cards scroll: ct-board.css): each rule it
 //   would change, by group, its value now and with the preset, a box to skip it, Apply (Also apply to: each other
 //   project its own write and its own Undo), Edit and Delete or Duplicate to edit, Export, Copy the command, Used by. A
 //   seat whose CLI the build machine lacks (fix and testFix too) and an account the host file does not list are kept:
@@ -177,7 +177,7 @@
   // is the one the host last answered with (heard()) while the snapshot still holds the record it was answered over.
   const partNow = () => (S.raw && S.raw[0]) || S.d;
   const othersOf = (part) => (part.others && typeof part.others === 'object' ? part.others : {});
-  const viewOf = (part, r) => { const v = r === part.repo ? part : othersOf(part)[r]; return v && typeof v === 'object' ? v : null; };
+  const viewOf = (part, r) => { if (!part) return null; const v = r === part.repo ? part : othersOf(part)[r]; return v && typeof v === 'object' ? v : null; };
   const snapRec = (part, r) => { const v = viewOf(part, r); return v && v.control && typeof v.control === 'object' ? v.control : null; };
   function projects() {
     const part = partNow(), o = othersOf(part);
@@ -188,19 +188,23 @@
     return out.filter(([r]) => typeof r === 'string');
   }
   const ctlNow = () => S.ctl || (S.d.control && typeof S.d.control === 'object' ? S.d.control : null);
-  // The records the host answered with for a project not on screen (a Change preset there, its Undo, a save from
-  // another panel): HEARD, {repo: {rec, at: the answer's time, over: the snapshot's record of it then}}. A snapshot
-  // read at or after the answer (readOf(), as the shown project's answer gives way: render() in panels/rules.js), or
-  // one with another record, is newer, and drops it: a later change by the command (preset undo) then shows.
+  // The records the host answered with (a Change preset, its Undo, a save from another panel): HEARD, {repo: {rec,
+  // at: the answer's time, over: the snapshot's record of it then}}. When both the answer and the snapshot have a read
+  // time (readOf()), a snapshot read before the answer keeps the answer even if its record differs from over (an
+  // earlier CLI change or an earlier apply in flight), and one read at or after the answer drops it (a later CLI
+  // preset undo then shows). Without both times, a snapshot with another record than over drops it.
   const HEARD = new Map();
   function heard(repo, rec, at) {
-    if (!S.d || repo === S.d.repo || !rec || typeof rec !== 'object') return;
-    HEARD.set(repo, { rec, at: Number.isFinite(at) ? at : null, over: snapRec(partNow(), repo) });
+    if (!S.d || !rec || typeof rec !== 'object') return;
+    const ts = Number.isFinite(at) ? at : null, over = snapRec(partNow(), repo);
+    if (ts === null && same(rec, over)) { HEARD.delete(repo); return; }
+    HEARD.set(repo, { rec, at: ts, over });
   }
   // Project r's record as part (a snapshot, read as ctx says) and HEARD show it.
   function heardOver(r, part, ctx) {
     const x = HEARD.get(r), snap = snapRec(part, r), read = ctx ? readOf(viewOf(part, r), ctx) : null;
-    if (x && same(x.over, snap) && !(x.at !== null && Number.isFinite(read) && read >= x.at)) return x.rec;
+    const stale = x && (x.at !== null && Number.isFinite(read) ? read < x.at : same(x.over, snap));
+    if (stale) return x.rec;
     HEARD.delete(r);
     return snap;
   }
@@ -386,7 +390,7 @@
     return f ? { name: named(f), drift: Object.values(ROWS).filter((ks) => ks.some((k) => f.changed.includes(k))).length } : null;
   }
   // ---- Presets: one panel above the rules (redesign B, #1885) ----
-  // The panel: the line Preset in use, then the list and the preset picked side by side (one under the other on a tablet or a phone: ct-shell.css). With no presets in the snapshot (an older Conveyor) it says so.
+  // The panel: the line Preset in use, then the list and the preset picked side by side (one under the other on a tablet or a phone: ct-board.css). With no presets in the snapshot (an older Conveyor) it says so.
   function presetsPanel() {
     const h = S.ctx.h, el = h('section', 'pre-area'), bk = book(), rec = ctlNow(), left = h('div', 'pre-listbox'), two = h('div', 'pre-two');
     // The panel's own line (what an action here did, with its Undo: say()) is moved above the list; it is the same element on every draw, so its text
@@ -437,7 +441,7 @@
   // The line Preset in use: its chip (None with none; one no longer in the list by its id, said so: goneSaid()), what this project has, Put back with rules changed since,
   // and the actions that start from the rules now or from nothing. Overwrite (overwrite(), with a preset of yours) saves the rules now over the one chosen (P.over)
   // as its next version: `preset save <name> --id <id> --version <n>`, no --set, which the host refuses after a save since. A built-in is not in its menu: the host refuses one.
-  // Overwrite's box is last, where a phone draws it on a line of its own (ct-shell.css), so the keyboard reaches it last too.
+  // Overwrite's box is last, where a phone draws it on a line of its own (ct-board.css), so the keyboard reaches it last too.
   function inUseLine(rec, f) {
     const h = S.ctx.h, b = h('div', 'pre-bar'), repo = S.d.repo, on = !!f;
     b.append(h('span', 'board-label', 'Preset in use'), on ? S.ctx.chip(named(f), 'info') : S.ctx.chip('None', 'quiet'));

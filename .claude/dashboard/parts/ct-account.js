@@ -72,7 +72,7 @@
   // ends, as the server gave it. No prototype: a user may be named __proto__), fresh (the user whose link was given
   // last: it shows under Add user too), opened (a count of the dialog's openings: a read started before the last one is
   // dropped) and read (/me has answered since the dialog opened).
-  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null, opened: 0, read: false, offs: 0 };
+  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null, opened: 0, read: false, offs: 0, mfaOff: 0 };
   const h = (tag, cls, text) => app.h(tag, cls, text);
   const say = (el, text) => { DA.text.fill(el, String(text), null, new Set(), 'notes'); return el; };
   const at = (t) => (t ? app.when(t) : 'never');
@@ -246,28 +246,39 @@
     const head = h('div', 'ct-between'), words = h('div'), acts = h('div', 'ct-row-wrap');
     words.append(h('h3', 'acc-card-title', 'Authenticator codes (MFA)'), h('p', 'ct-muted', 'TOTP 6-digit codes plus 10 one-time recovery codes.'));
     if (me.mfa) {
-      acts.append(twice('Re-enroll authenticator', 'Re-enroll your authenticator', 'final', 'Click again: start a new setup; your codes work until it is verified', mfaStart),
-        twice('Turn off authenticator codes', 'Turn off your authenticator codes', 'final', 'Click again: turn off your authenticator codes', mfaOff));
-    } else if (!st.wiz) acts.append(btn('Set up authenticator', 'btn-xs', mfaStart));
+      const re = twice('Re-enroll authenticator', 'Re-enroll your authenticator', 'final', 'Click again: start a new setup; your codes work until it is verified', mfaStart);
+      const off = twice('Turn off authenticator codes', 'Turn off your authenticator codes', 'final', 'Click again: turn off your authenticator codes', mfaOff);
+      re.disabled = off.disabled = st.mfaOff > 0;
+      acts.append(re, off);
+    } else if (!st.wiz) {
+      const b = btn('Set up authenticator', 'btn-xs', mfaStart);
+      b.disabled = st.mfaOff > 0;
+      acts.append(b);
+    }
     head.append(words, acts);
     // The setup under way is the same node at each draw: a read of the account keeps its code and its recovery codes.
     return card(null, head, st.wiz && st.wiz.el);
   }
   // The server drops a setup under way with the codes (its pending secret), so the dialog drops it too: its QR and
-  // Verify & enable would be refused. st.offs counts the Turn offs sent: a setup asked before one (mfaStart) can be
-  // dropped by it, though its answer comes after.
+  // Verify & enable would be refused. st.offs counts the Turn offs sent and st.mfaOff tracks one in flight, so
+  // Re-enroll cannot overlap an in-flight Turn off and a setup started before one is dropped.
   function mfaOff() {
+    if (st.mfaOff) return;
     st.offs += 1;
+    st.mfaOff += 1;
+    draw();
     send('me', { action: 'mfa-off' }).then((r) => {
+      st.mfaOff -= 1;
       if (r.ok) st.wiz = null;
       OV.toast(r.ok ? 'Authenticator codes are off.' : `Authenticator codes not changed: ${r.text || 'refused'}`, r.ok ? 'warn' : 'bad');
       load();
     });
   }
   // Set up authenticator, and Re-enroll authenticator with the codes on: the server keeps the codes in use until mfa-on
-  // verifies the new secret, so Cancel leaves them as they were. A Turn off sent after it may have dropped its secret
-  // on the server: its answer is not shown.
+  // verifies the new secret, so Cancel leaves them as they were. Blocked while a Turn off is in flight; a Turn off
+  // sent after it may have dropped its secret on the server, so its answer is not shown.
   function mfaStart() {
+    if (st.mfaOff) return Promise.resolve();
     const mine = sentAs(), offs = st.offs;
     return send('me', { action: 'mfa-setup' }).then((r) => {
       if (!mine() || offs !== st.offs) return;

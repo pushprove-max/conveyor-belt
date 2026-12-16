@@ -249,7 +249,7 @@
     const usd = parts.some((p) => p.usd === null) ? null : K.sum(parts.map((p) => p.usd)), mins = K.sum(parts.map((p) => p.minutes)), g = K.obj(K.hist().guard) || {};
     const held = arms.some((a) => a.guard && g[a.guard] === true), b = startButton(n, arms, usd);
     // A guard reached now would stop the run; else the plan's use of the week against the share left (weekChip). An arm
-    // with no guard (swe_guards: a Codex arm) has none to reach. A short chip: the chip keeps its text on one line (ct-shell.css .chip).
+    // with no guard (swe_guards: a Codex arm) has none to reach. A short chip: the chip keeps its text on one line (ct-base.css .chip).
     const guardSaid = held ? K.chip('would reach the guard; the run stops there', 'bad') : arms.some((a) => a.guard) ? weekChip(arms, parts) : K.chip(K.NOT_KEPT, 'quiet');
     const todo = K.sum(parts.map((p) => p.todo)), cmd = `conveyor.sh bench swe ${argsOf(n, arms).map(shellSaid).join(' ')}`;
     // The usage guard in the heading, as the mockup's; then the size, the four estimate tiles, the Arm check report, the

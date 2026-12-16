@@ -39,3 +39,15 @@ test('reasonRef: no link before the Push step is done, the default branch once i
   assert.equal(reasonRef({ records: [] }), null, 'a track with no six steps');
   assert.equal(reasonRef(six('done')), undefined, 'a pushed card');
 });
+
+// Bug it catches (h2e17e8e0dc3d): failedTests() matched only "after their N fix rounds", so a repeat test block
+// (cardland.sh + testrepeatwhy) reported 0 fix rounds and hid the count on the Board.
+test('failure: a repeat test block reports its fix-round count', () => {
+  const track = { records: [{ name: 'tests', state: 'failed', failures: { of: 1, files: [{ file: 'b.test', cases: [{ name: 'flaky' }] }] } }] };
+  const one = app.failure({ track, reason: 'the changed tests failed again the same way as before an earlier test-fix round: on the same base commit and main, with the same staged tree and the same failing cases and output, so another round would see the same failure, after 1 fix round (exit 1); nothing landed.' });
+  assert.equal(one.tests.fixes, 1, '1 fix round counted');
+  assert.match(one.said, /after 1 fix round: flaky$/, `1 fix round named: ${one.said}`);
+  const two = app.failure({ track, reason: 'the changed tests failed again the same way as before an earlier test-fix round: on the same base commit and main, with the same staged tree and the same failing cases and output, so another round would see the same failure, after 2 fix rounds (exit 1); nothing landed.' });
+  assert.equal(two.tests.fixes, 2, '2 fix rounds counted');
+  assert.match(two.said, /after 2 fix rounds: flaky$/, `2 fix rounds named: ${two.said}`);
+});

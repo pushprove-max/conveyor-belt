@@ -120,7 +120,13 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
         split: "The change splits the file: it changes or removes the file and adds test files.",
         merge: "The change merges the file with another test file: it removes one of the two and changes the other, and adds no test file. When the file stays, it and the test files the change keeps must not cost more, run alone with the change, than they and the test files merged into it cost without it.",
         delete: "The change deletes the file and adds or changes no other test file.",
-        indirect: "The change rewrites each proxy part the issue names on a DIRECT line as the direct check it names. It keeps the file and every case those lines name, adds or removes no other test file, and must make the file cost less than \($m)."}[$v] end'
+        indirect: "The change rewrites each proxy part the issue names on a DIRECT line as the direct check it names. It keeps the file and every case those lines name, adds or removes no other test file, and must make the file cost less than \($m)."}[$v] end,
+      "",
+      "## Rebuild protocol",
+      "1. Diagnose the real bottleneck before editing: locate where CPU and wall time are spent (repeated setup, process spawns, heavy fixtures, polling or sleeps, serialization) instead of guessing.",
+      "2. Map every case to its protected behaviour, failure mode and real caller before changing code so no invariant is dropped.",
+      "3. Decide redundancy versus structural rebuild: delete or merge a case only when another test already proves the same behaviour; otherwise rebuild around the bottleneck using shared fixture reuse, eliminated redundant setup, deterministic sync in place of waits, the narrowest real caller that exercises the boundary, full test isolation and the repository'"'"'s file, runner and size limits.",
+      "4. Never weaken assertions, skip required process, concurrency or error paths, bypass the real caller or copy production logic into test helpers."'
 }
 NOCASE=conveyor-no-case
 # The start-up allowance of each file a split adds (speedproof()): the CPU seconds of a run of <file>, the first file
@@ -244,8 +250,8 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
   # A merge into the file (the change removes test files) is timed, not read from records (#1573): without the change the
   # file, each other test file the change changes and each it removes run alone (mrg, mergecpu()); with it, those it keeps.
   if [ "$v" = merge ] && [ $# = 4 ]; then
-    mapfile -t gone < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=D HEAD 2>/dev/null | testpaths | grep -vxF -- "$f")
-    mapfile -t mi < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=M HEAD 2>/dev/null | testpaths | grep -vxF -- "$f")
+    mapfile -t gone < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=D HEAD 2>/dev/null | testrunnable | grep -vxF -- "$f")
+    mapfile -t mi < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=M HEAD 2>/dev/null | testrunnable | grep -vxF -- "$f")
     [ ${#gone[@]} = 0 ] || { mrg=("$f" "${mi[@]}" "${gone[@]}"); ml=$(printf '%s, ' "${mrg[@]}"); ml=${ml%, }; before=''; bw="what $ml took run alone on main's code without the change, summed"; }
   fi
   if ! packget test.splitAllowance sa; then why="the pack could not be read for the split allowance of $f"
@@ -343,10 +349,10 @@ optproof() { # <card> <worktree> <issue json> <test file>
   local mwt=$CARDS/mainrun/$1.speed f=$4 sha='' out='' rc='' before bw cs='' add=() into=() gone=() v why='' fix mb='' ma='' lim='' t
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   cardchange "$2" HEAD ||{ rm -f "$2.unfixed"; return 0; }
-  mapfile -t add < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=A HEAD 2>/dev/null | testpaths \
+  mapfile -t add < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=A HEAD 2>/dev/null | testrunnable \
     | while IFS= read -r x; do [[ $x != "$f" ]] && printf '%s\n' "$x"; done)
-  mapfile -t into < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=M HEAD 2>/dev/null | testpaths)
-  mapfile -t gone < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=D HEAD 2>/dev/null | testpaths)
+  mapfile -t into < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=M HEAD 2>/dev/null | testrunnable)
+  mapfile -t gone < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=D HEAD 2>/dev/null | testrunnable)
   # The change does what the issue's verdict asks (optverdict()): a split changes or removes the file and adds test
   # files; a delete removes the file and adds or changes no other test file; a merge removes the file and changes
   # another test file, or changes the file and removes another, and adds none; speed up, keep, stabilise and indirect

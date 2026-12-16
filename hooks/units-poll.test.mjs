@@ -304,3 +304,69 @@ test('with the pane off a named key after the host file renames the record fetch
   assert.ok(asked.includes('act oven pause'), `Pause after current was not sent: fetches ${JSON.stringify(asked)}, toasts ${JSON.stringify(toasts)}`)
   assert.deepEqual(toasts.filter(t => t.includes('not on the Actions tab')), [], 'the key refused Pause after current')
 })
+
+test('after a newer feed shows the finished map, a later down-stream refresh with no testmap does not bring back the old progress map', async () => {
+  // Bug (hfeed5eb9f577): a fetch while the SSH stream was down cached 3 of 4 in mapGot; after a newer feed showed the
+  // finished map, SSH dropped again and a refresh printed maprec/maphost with no testmap, bringing back the stale 3 of 4.
+  const DONE = { state: 'made', sources: 4, tests: 4, age: null }
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }) } }
+  let phase = 1
+  const { state, fire } = await load({
+    files,
+    fetch: mode => {
+      if (!mode.startsWith('feed')) return null
+      if (phase === 1) return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP2)}\nhost\t\tfeed\t0\n`
+      return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\nhost\t\tfeed\t0\n`
+    },
+  })
+  assert.deepEqual((await state())?.testMap, MAP2)
+  // A newer live feed shows the finished map (drawn via feedTick, before the next poll).
+  files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', map: DONE, readAt: T + 1, clocked: true }), at: T + 1 }
+  await fire(1000)
+  assert.deepEqual((await state())?.testMap, DONE)
+  // SSH drops again: the next refresh still names maprec/maphost but gets no testmap line from conveyor.sh testmap.
+  phase = 2
+  files[`${FEED}/units-feed.json`] = { text: feedOf({ live: false, ssh: 'owner@lab', map: DONE, readAt: T + 1, clocked: true }), at: T + 2 }
+  await fire(60_000)
+  assert.equal((await state())?.testMap, null, `stale progress map came back after finished feed: ${JSON.stringify((await state())?.testMap)}`)
+})
+
+test("when the plugin's map fetch reaches no machine under a down feed, the older fetch's unattributed map is not shown", async () => {
+  // Bug (hf37a2b21c992): an older pinned fetch printed machine A's testmap and maprec with no maphost while machine B's
+  // stream was down; when map mode failed to reach B, mapOfOwn kept A's testmap and showed it under B's down feed.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@box-b', map: MAP1 }) } }
+  const { asked, state } = await load({
+    files,
+    fetch: mode => (mode.startsWith('map') ? PATHS
+      : mode.startsWith('feed') ? `${PATHS}testmap\t${JSON.stringify(MAP2)}\nmaprec\t${MAIN}\nhost\t\tfeed\t0\n` : null),
+  })
+  assert.ok(asked.some(m => m.startsWith('map')), `map mode was not asked: ${JSON.stringify(asked)}`)
+  assert.equal((await state())?.testMap, null, `older fetch's unattributed map stayed under down feed: ${JSON.stringify((await state())?.testMap)}`)
+})
+
+test("a clocked ssh feed's older kept snapshot with a skewed host clock leaves the fetch's map across a second refresh", async () => {
+  // Bug (h2c1393c05429): no checked-in regression covered a clocked SSH feed with host clock skew (snapshotAt ahead,
+  // Board-clocked readAt before the fetch) and a second refresh whose fetch skips testmap (keeping mapGot).
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }) } }
+  let polls = 0
+  const { state, fire } = await load({
+    files,
+    fetch: mode => {
+      if (!mode.startsWith('feed')) return null
+      polls++
+      if (polls === 1) {
+        files[`${FEED}/units-feed.json`] = {
+          text: feedOf({ live: true, ssh: 'owner@lab', map: MAP1, at: new Date(T + 10_000).toISOString().replace(/\.\d+Z$/, 'Z'), readAt: T - 60_000, clocked: true }),
+          at: T + 1,
+        }
+        return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP2)}\nhost\t\tfeed\t0\n`
+      }
+      // Second refresh sees the live feed with testMap and prints no testmap line.
+      return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\nhost\t\tfeed\t0\n`
+    },
+  })
+  assert.deepEqual((await state())?.testMap, MAP2, 'first refresh did not keep fetched map over skewed kept snapshot')
+  await fire(60_000)
+  assert.equal(polls, 2, 'second refresh did not run')
+  assert.deepEqual((await state())?.testMap, MAP2, 'second refresh with no testmap line did not keep fetched map')
+})

@@ -108,3 +108,33 @@ test('the compact list excludes Foreman-owned blocks, forced waits and split par
   assert.equal(view.total, 1);
   assert.equal(view.landed[0].verdict, 'GO r2');
 });
+
+// Bug it catches (units.js:149): failed or malformed GET /part replies were silently turned into null with no error
+// reason or fault entry, hiding missing project parts on Pulse.
+test('partReply rejects malformed or error /part payloads and read exposes filtered part faults', () => {
+  const { partReply, read } = window.UNITS;
+  assert.equal(partReply({ panels: { tests: { error: null, data: { repo: 'widgetshop', testMap: {} } } } }, 'tests', 'widgetshop').data.repo, 'widgetshop');
+  assert.match(partReply(null, 'tests', 'widgetshop').error, /no parts/i);
+  assert.match(partReply({ panels: [] }, 'tests', 'widgetshop').error, /no parts/i);
+  assert.match(partReply({ panels: {} }, 'tests', 'widgetshop').error, /no tests part/i);
+  assert.equal(partReply({ panels: { tests: { error: 'data.js has no tests part', data: null } } }, 'tests', 'widgetshop').error, 'data.js has no tests part');
+  assert.match(partReply({ panels: { tests: { error: null, data: [] } } }, 'tests', 'widgetshop').error, /no tests data/i);
+  assert.match(partReply({ panels: { tests: { error: null, data: { repo: 'sample' } } } }, 'tests', 'widgetshop').error, /another project/i);
+
+  const panels = {
+    board: { data: { repo: 'sample', others: { widgetshop: { repo: 'widgetshop' } } } },
+  };
+  assert.deepEqual(Array.from(read(panels).faults), []);
+  const failed = new Map([
+    ['tests widgetshop', { id: 'tests', repo: 'widgetshop', why: 'the Board holds no project widgetshop' }],
+    ['board widgetshop', { id: 'board', repo: 'widgetshop', why: '' }],
+  ]);
+  const all = read(panels, null, failed);
+  assert.deepEqual(Array.from(all.faults, (f) => [f.id, f.repo, f.label, f.why]), [
+    ['tests', 'widgetshop', 'Tests', 'the Board holds no project widgetshop'],
+    ['board', 'widgetshop', 'Board', 'Could not read part'],
+  ]);
+  assert.equal(all.groups.find((g) => g.repo === 'widgetshop').testsFault, 'the Board holds no project widgetshop');
+  assert.equal(all.groups.find((g) => g.repo === 'sample').testsFault, '');
+  assert.deepEqual(Array.from(read(panels, 'sample', failed).faults), []);
+});

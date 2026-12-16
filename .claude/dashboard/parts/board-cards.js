@@ -135,10 +135,10 @@
     if (ps.st === 'resuming') return `${ps.why} ${go}`;
     const own = ownCols(S.d), beyond = own.building.concat(own.review).filter((x) => x && x.beyond === 'control now').length;
     if (num(S.d.nowMax) === null || beyond < S.d.nowMax) return go;
-    return `${t} starts at the first pick with room for it. ${beyond} Start now cards already run beyond the cap, the most`
-      + ' Conveyor runs there. When a slot under the cap is free now, as after you raise Cards at once, that is the next pick.'
-      + ' When a card under the cap ends first, the pick after it starts the issue.'
-      + ' Else it starts beyond the cap at the first pick after one of those cards ends.';
+    return `${t} starts in queue order when a pick has room for it. ${beyond} Start now cards already run beyond the cap, the most`
+      + ' Conveyor runs there. Room is a free slot under Cards at once (fewer running cards than Cards at once, as after you'
+      + ' raise Cards at once or enough cards end), or a slot beyond the cap after one of those Start now cards ends.'
+      + ' The Board shows its card when it starts.';
   }
   // The card's keys, its drag and Queue act on the card as the last draw gave it (card.item): the Board keeps a card's
   // node through a refresh (rows(), parts/board-rows.js).
@@ -157,7 +157,7 @@
     const dep = button('Depends on…', 'btn-quiet', 'depends', `Set the issues ${t} depends on`, () => { S.dep = open ? null : item.issue; S.depText = ''; draw(); });
     dep.setAttribute('aria-expanded', String(open));
     // Start now and Depends on… have no drag in their place, so they are on the card at every width, not in the moves
-    // (ct-shell.css shows .board-moves at phone width only).
+    // (ct-floor.css shows .board-moves at phone width only).
     if (startable(item)) card.append(startNow(item));
     const own = h('div', 'board-acts');
     own.append(dep);
@@ -276,9 +276,12 @@
       if (st === WAIT_YES) return [' ', ctx.chip(st, 'warn')];
       const m = /^waiting for (.+)$/.exec(st), rs = m ? m[1].split(', ') : [];
       const ks = rs.map((r) => waitName(r, ctx.text.issueRef(url, r)));
-      if (m && !ks.includes(null)) {
-        const ref = (r) => { const k = ks[rs.indexOf(r)]; return k === 'issue' ? link(r) : k === 'card' ? ctx.text.named('card', r) : r; };
-        return [' ', ctx.chip('waiting for', 'warn'), ' ', ctx.text.names(rs, null, ref, `${url} waits: ${n} waits for`)];
+      if (m) {
+        if (!ks.includes(null)) {
+          const ref = (r) => { const k = ks[rs.indexOf(r)]; return k === 'issue' ? link(r) : k === 'card' ? ctx.text.named('card', r) : r; };
+          return [' ', ctx.chip('waiting for', 'warn'), ' ', ctx.text.names(rs, null, ref, `${url} waits: ${n} waits for`)];
+        }
+        return [' ', ctx.chip(st, 'warn')];
       }
       return st ? [' ', partChip({ state: st })] : [];
     };
