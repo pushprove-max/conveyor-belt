@@ -13,14 +13,27 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/cliredact.sh"
 
+CE_ISS7=$(issue 7 2026-01-01) && [ -n "$CE_ISS7" ] && CE_ISS7="[$CE_ISS7]" || CE_ISS7=''
+CE_ENG_KEY=''
+CE_N=0
+# ce_freshvis: stamp a fresh private visibility cache for $T/$CASE/origin so privmode() uses it without a stale gh lookup.
+ce_freshvis() {
+  local og now
+  jsonstr og "$T/$CASE/origin"
+  TZ=UTC printf -v now '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 1))"
+  printf '{"repo":%s,"visibility":"private","at":"%s"}\n' "$og" "$now" > "$ST/privacy-visibility.json"
+}
 # ce_agy <response> <output tokens>: the shared agy stub, which ends a run with a SUCCESS result of that response and
 # output token count after its init event.
 ce_agy() {
+  local r
+  [[ $2 =~ ^[0-9]+$ ]] || fail "ce_agy: output token count '$2' is not a whole number"
+  jsonstr r "$1"
   # stub: agy is not installed where the tests run, and a real one would call Google's API; it lists gem-1, cleans a
   # conversation, and ends a run with the result above
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != models ] || { echo "gem-1                Gem 1"; exit 0; }' '[ "$1" != conversations ] || exit 0' \
     'cat > /dev/null; echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\",\"init\":{\"model\":\"gem-1\"}}"' \
-    "echo $(printf %q "$(jq -cn --arg r "$1" --argjson o "$2" '{event: "result", result: {status: "SUCCESS", response: $r, num_turns: 1, usage: {input_tokens: 30, output_tokens: $o}}}')")" \
+    "echo $(printf %q "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":$r,\"num_turns\":1,\"usage\":{\"input_tokens\":30,\"output_tokens\":$2}}}")" \
     > "$STUB/agy.shared" && chmod +x "$STUB/agy.shared"
 }
 # ce_row <cli> <model|reviewer>: issue 7 open, the seat (the builder's or the reviewer's) on the table's CLI <cli>, and
@@ -28,26 +41,64 @@ ce_agy() {
 # to the table's stub of the cell cr_check runs, $T/$CASE/table/bin/<cli>, with the CLI's shared stub as CR_BEFORE, so
 # the run does its work and then ends on the cell's exit; the probes go to the shared stub alone.
 ce_row() {
-  local n=$1 real
-  setup "[$(issue 7 2026-01-01)]"; tune '.tunables.apiPause = 0'; mkdir -p "$T/$CASE/cards"
+  local n=$1 real pack_jq='.tunables.apiPause = 0 | .tunables.live = 60' ctl_jq='.rules.cardusd = 0 | .rules.issueusd = 0'
+  CE_N=0
+  [ -n "$CE_ISS7" ] || fail "ce_row: issue 7 fixture was not built"
+  setup "$CE_ISS7"; mkdir -p "$T/$CASE/cards"
+  ce_freshvis || fail "the fresh visibility fixture"
   case $1 in
     # A review's answer on each CLI is one verdict() reads, so a review that ends on exit 0 is one reviewed() takes.
-    claude) [ "$2" = model ] || { seatset reviewer claude-opus-5-5
-      jq -cn '{type: "result", is_error: false, result: "VERDICT: GO", usage: {input_tokens: 10, output_tokens: 5}}' > "$STUB/claude-usage"; } ;;
+    claude) [ "$2" = model ] || { ctl_jq+=' | .reviewer.model = "claude-opus-5-5"'
+      printf '%s\n' '{"type":"result","is_error":false,"result":"VERDICT: GO","usage":{"input_tokens":10,"output_tokens":5}}' > "$STUB/claude-usage"; } ;;
     codex) export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME"; echo 'VERDICT: GO' > "$STUB/codex-answer"
-      tune '.models.allowed["codex-builder"] = ["cx-1"] | .models.allowed.codex += ["cx-1"]'; seatset "$2" cx-1 ;;
+      pack_jq+=' | .models.allowed["codex-builder"] = ["cx-1"] | .models.allowed.codex += ["cx-1"]'
+      ctl_jq+=' | .[$k].model = "cx-1"' ;;
     opencode-v2) n=opencode; echo 'VERDICT: GO' > "$STUB/opencode-answer"; echo 'opencode v2.4.1' > "$STUB/opencode-version"
-      tune '.models.allowed.opencode = ["opencode:p/m"]'; seatset "$2" opencode:p/m ;;
-    agy) jq -c --arg k "$2" '.[$k] = {cli: "antigravity", model: "gem-1"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+      pack_jq+=' | .models.allowed.opencode = ["opencode:p/m"]'
+      ctl_jq+=' | .[$k].model = "opencode:p/m"' ;;
+    agy) ctl_jq+=' | .[$k] = {cli: "antigravity", model: "gem-1"}'
       ce_agy 'VERDICT: GO' 4 || fail "the agy stub" ;;
     *) fail "ce_row: no CLI $1 in the table" ;;
   esac
+  tune "$pack_jq" || fail "the pack for $1"
+  jq -c --arg k "$2" "$ctl_jq" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control record for $1"
   real=$STUB/$n.shared
   # stub: the shared stub stays for the probes and does the work of each run before the cell's stub ends it
   [ -e "$real" ] || mv "$STUB/$n" "$real" || fail "the shared $n stub"
   # stub: sends each run but a probe to the cell's stub, which runs the shared stub's work and then ends on its exit
   printf '#!/usr/bin/env bash\ncase " $* " in *" --version "* | *" --help "* | " models "* | " debug "* | " conversations "*) exec %q "$@" ;; esac\nCR_BEFORE=%q exec %q "$@"\n' \
     "$real" "$real" "$T/$CASE/table/bin/$1" > "$STUB/$n" && chmod +x "$STUB/$n" || fail "the $n stub"
+}
+# ce_key <cli> <stdb> <pack> <ctl>: cache key covering CLI, step, paths, env, zyg_stdb eligibility, pack and control record.
+ce_key() {
+  printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s' \
+    "$1" "$CE_STEP" "$R" "$T/$CASE" "$ST" "$PATH" "$2" "${CODEX_HOME:-}" "${XDG_CONFIG_HOME:-}" \
+    "${CONVEYOR_STDB_DIRECT:-}" "${CONVEYOR_ZYGOTE:-}" "${CONVEYOR_NOW:-}" "${CONVEYOR_CLAUDEAPPEND:-}" \
+    "${CONVEYOR_CLAUDEDYN:-}" "${CONVEYOR_CLAUDESCHEMA:-}" "${CONVEYOR_CLAUDEHEADLESS:-}" \
+    "${GH_HOST:-}" "${GH_REPO:-}" "$3" "$4"
+}
+# ce_ensure <cli>: loads the engine once in the row's shell (reusing zyg_ok/zyg_stdb eligibility) and warms the engine's
+# control, seat and host-CLI caches; invalidates and reloads whenever CLI, model, env or pack changes. Restores PWD and
+# closes the load-time LOGFD so each cell subshell binds its own real LOGFD to its stderr.
+ce_ensure() { # <cli>
+  local stdb='' pack='' ctl='' key role=builder oldpwd=$PWD
+  [ "$CE_STEP" = build ] || role=reviewer
+  if zyg_ok; then stdb=$(zyg_stdb); else stdb='unset CONVEYOR_STDB_SOCK'; fi
+  [ -r "$R/.conveyor/project.json" ] && pack=$(<"$R/.conveyor/project.json") || return 9
+  [ -r "$ST/control.json" ] && ctl=$(<"$ST/control.json") || return 9
+  key=$(ce_key "$1" "$stdb" "$pack" "$ctl")
+  [ "$CE_ENG_KEY" != "$key" ] || return 0
+  CE_ENG_KEY=''
+  # Reset in-memory engine caches so a CLI, model, env or pack change never reuses stale state.
+  unset CTL_K HOST_K SEAT_K SEAT_V READY_H READY_V PACK_K PACK_V
+  export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+  eval "$stdb"
+  # shellcheck disable=SC1091 # SRC is set by conveyor/tests/lib.sh
+  . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || { cd "$oldpwd" || :; return 9; }
+  ctlread >/dev/null 2>&1 && seat "$role" >/dev/null 2>&1 && seatready "$role" "${SEAT_V[$role]}" >/dev/null 2>&1 || :
+  [ -z "${LOGFD:-}" ] || { exec {LOGFD}>&-; LOGFD=''; }
+  cd "$oldpwd" || return 9
+  CE_ENG_KEY=$(ce_key "$1" "$stdb" "$pack" "$ctl")
 }
 # The table's runner (cr_check <runner> <folder> [<cli>]) of the step CE_STEP (build or review): the step on a fresh card
 # c<n>-7, on a worktree of main with the card's change staged (a review reviews one, and block() keeps it as a patch and
@@ -56,26 +107,35 @@ ce_row() {
 # for a review, the verdict it wrote (verdict(), as reviewed() reads it); on any other exit the card's lines and the
 # comment on issue 7. Writes none, saying why, when the step did not end as the cell's exit makes it end.
 ce_run() { # <cli> <stub> <record file> <exit>
-  local c run
-  echo "$1" >> "$STUB/runs"; c=c$(wc -l < "$STUB/runs")-7; rm -f "$STUB/comments"
-  if [ "$CE_STEP" = build ]; then run="CONVEYOR_CLAUDEAPPEND=1 session \"\$w\" 'Build the issue.'"; else run="review \"\$w\" 'Review the change.'"; fi
-  # A fork of the case's one engine load (its pack set by ce_row), on the slot's state daemon as fx_in's (zyg_stdb).
-  engine_once "$(! zyg_ok || zyg_stdb)
-    w=\$CONVEYOR_CARDS/$c; git -C \"\$CONVEYOR_MAIN\" worktree add -q --detach \"\$w\" && echo '{}' > \"\$w.settings\" \
-      && echo change > \"\$w/ce.txt\" && git -C \"\$w\" add ce.txt || exit 9
-    if r=\$($run); then printf '%s\n' \"\$r\" > $(printf %q "$3"); [ $CE_STEP = build ] || echo \"verdict \$(verdict \"\$w.review\")\" >> $(printf %q "$3")
-    else block $c 7 \"\$w\" \"$CE_STEP: \$r\"; fi" 2>&1 || { echo "ce_run: the $CE_STEP of $c did not run (exit $?)" >&2; return 1; }
+  local c rec='' l=''
+  CE_N=$((${CE_N:-0} + 1)); c=c$CE_N-7; rm -f "$STUB/comments"
+  ce_ensure "$1" || { echo "ce_run: the $CE_STEP of $c did not run (exit $?)" >&2; return 1; }
+  # A direct fork of the row's loaded engine, with LOGFD bound to this cell's stderr.
+  ( exec {LOGFD}>&2
+    w=$CONVEYOR_CARDS/$c rc=0
+    git -C "$CONVEYOR_MAIN" worktree add -q --detach "$w" && echo '{}' > "$w.settings" \
+      && echo change > "$w/ce.txt" && git -C "$w" add ce.txt || exit 9
+    if [ "$CE_STEP" = build ]; then r=$(CONVEYOR_CLAUDEAPPEND=1 session "$w" 'Build the issue.') || rc=$?
+    else r=$(review "$w" 'Review the change.') || rc=$?; fi
+    if [ "$rc" = 0 ]; then
+      printf '%s\n' "$r" > "$3"
+      [ "$CE_STEP" = build ] || echo "verdict $(verdict "$w.review")" >> "$3"
+    else
+      block "$c" 7 "$w" "$CE_STEP: $r"
+    fi ) 2>&1 || { echo "ce_run: the $CE_STEP of $c did not run (exit $?)" >&2; return 1; }
+  [ ! -r "$3" ] || rec=$(<"$3")
   if [ "$4" = 0 ]; then
     # Exit 0: the step succeeded with its fields, and a review wrote a verdict reviewed() takes (not none).
-    { grep -q '"input' "$3" && { [ "$CE_STEP" = build ] || { grep -q '^verdict ' "$3" && ! grep -qx 'verdict none' "$3"; }; }; } \
-      || { echo "ce_run: the $CE_STEP of $c did not succeed on exit 0: $(head -c 300 "$3" 2>/dev/null)" >&2; : > "$3"; return 1; }
+    { [[ $rec == *'"input'* ]] && { [ "$CE_STEP" = build ] || { [[ $'\n'$rec$'\n' == *$'\nverdict '* ]] && [[ $'\n'$rec$'\n' != *$'\nverdict none\n'* ]]; }; }; } \
+      || { echo "ce_run: the $CE_STEP of $c did not succeed on exit 0: ${rec:0:300}" >&2; : > "$3"; return 1; }
     return 0
   fi
   # Any other exit: the step failed, the card was blocked with its reason, and the reason was posted on issue 7.
-  [ ! -s "$3" ] || { echo "ce_run: the $CE_STEP of $c succeeded on exit $4: $(head -c 300 "$3")" >&2; : > "$3"; return 1; }
+  [ ! -s "$3" ] || { echo "ce_run: the $CE_STEP of $c succeeded on exit $4: ${rec:0:300}" >&2; : > "$3"; return 1; }
   jq -c --arg c "$c" 'select(.card == $c)' "$ST/cards.jsonl" > "$3"
-  grep -qF "$CE_STEP: " "$3" && grep -q '^7 ' <<<"$(head -n 1 "$STUB/comments" 2>/dev/null)" \
-    || { echo "ce_run: no $CE_STEP reason for $c, or no comment on issue 7: $(head -c 300 "$3"); $(head -c 300 "$STUB/comments" 2>/dev/null)" >&2; : > "$3"; return 1; }
+  rec=$(<"$3")
+  { [[ $rec == *"$CE_STEP: "* ]] && IFS= read -r l < "$STUB/comments" 2>/dev/null && [[ $l == "7 "* ]]; } \
+    || { echo "ce_run: no $CE_STEP reason for $c, or no comment on issue 7: ${rec:0:300}; $(head -c 300 "$STUB/comments" 2>/dev/null)" >&2; : > "$3"; return 1; }
   cat "$STUB/comments" >> "$3"
 }
 # ce_table <build|review> <cli>: the table's row of <cli>, each exit path run on the step.
@@ -110,7 +170,7 @@ ce_noout() {
   local e CE_STEP=build CR_CODES=0
   ce_row "$1" model
   case $1 in
-    claude) : > "$STUB/build"; jq -cn '{type: "result", is_error: false, result: "", usage: {input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0}}' > "$STUB/claude-usage" ;;
+    claude) : > "$STUB/build"; printf '%s\n' '{"type":"result","is_error":false,"result":"","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}' > "$STUB/claude-usage" ;;
     codex) echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":0}}' > "$STUB/codex-usage" ;;
     opencode-v2) : > "$STUB/opencode-answer"; echo '{"input":100,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}' > "$STUB/opencode-usage" ;;
     agy) ce_agy '' 0 || fail "the agy stub" ;;
@@ -159,7 +219,10 @@ t_cliexitrevagy() { ce_table review agy; }
 # the queue and the retry went on before the reset.
 t_cliexitlimitclaude() {
   local d
-  setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  setup '[]'; ce_freshvis || fail "the fresh visibility fixture"
+  tune '.tunables.apiPause = 0.02 | .tunables.live = 60'
+  jq -c '.rules.cardusd = 0 | .rules.issueusd = 0' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
   d=$(TZ=America/New_York date -d '+2 days' '+%b %-d') # d: a reset two days ahead, so the try must wait for it, not its backoff
   jq -cn --arg d "$d" '{type: "result", subtype: "success", is_error: true, num_turns: 23, result: "You'"'"'ve hit your weekly limit · resets \($d), 1am (America/New_York)"}' > "$STUB/limit.json"
   # The first session prints the limit's result and ends on exit 1, as Claude Code does; the next one ends well.
@@ -171,7 +234,7 @@ t_cliexitlimitclaude() {
   local clock='sleep() { case ${FUNCNAME[1]} in apitries) apimark 0 ;; apihold) ;; *) false ;; esac || { clocked "$@"; return; }
     jq -cn --arg f "${FUNCNAME[1]}" --arg s "$1" --slurpfile u "$APIERR" --argjson r "$(cat "$APIRESET" 2>/dev/null || echo 0)" --argjson q "$(apifresh && echo true || echo false)" "{f: \$f, s: (\$s | tonumber), u: \$u, r: \$r, q: \$q}" >> "$STUB/waits"
     [ "${FUNCNAME[1]}" != apihold ] || { echo 0 > "$APIERR"; echo 0 > "$APIRESET"; }; }; clocked() { command sleep "$@"; }; ' # sleep: the virtual clock above; any other wait is the engine's own, passed on
-  fx_in "$clock"'session "$FXWT" "Fix the findings." fix fix; echo "rc=$?"'
+  fx_in "$clock"'ctlread >/dev/null 2>&1 && seat fix >/dev/null 2>&1 && seatready fix "${SEAT_V[fix]}" >/dev/null 2>&1 || :; session "$FXWT" "Fix the findings." fix fix; echo "rc=$?"'
   [ "$(wc -l < "$STUB/sessions")" = 2 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] \
     || fail "a fix session that hit the usage limit was not run again: $(wc -l < "$STUB/sessions") sessions, $(cat "$T/$CASE/run.out")"
   # The waits: the backoff, then apihold() for the reset, over a day ahead, still the queue's mark after the other 429.
@@ -185,13 +248,16 @@ t_cliexitlimitclaude() {
 # session leaves is the one block() records; turncards gives it to startagain() as that card's blocked line, an hour
 # old, and the check session on the fix seat starts, so the issue is retried once.
 t_cliexitapiback() {
-  setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
-  jq -cn '{type: "result", subtype: "success", is_error: true, num_turns: 1, result: "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"}' > "$STUB/r429.json"
+  setup '[]'; ce_freshvis || fail "the fresh visibility fixture"
+  tune '.tunables.apiPause = 0.02 | .tunables.live = 60'
+  jq -c '.rules.cardusd = 0 | .rules.issueusd = 0' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"num_turns":1,"result":"API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"}' > "$STUB/r429.json"
   echo 'cat "$STUB/r429.json"; exit 1' > "$STUB/build"
   # shellcheck disable=SC2016 # expanded in the engine shell
   local clock='sleep() { case ${FUNCNAME[1]} in apitries | apihold) echo 0 > "$APIERR" ;; *) command sleep "$@" ;; esac; }; ' # sleep: a virtual clock, no real wait in the backoff or the queue's hold; any other wait is the engine's own
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in "$clock"'session "$FXWT" "Fix the findings." fix fix > "$T/$CASE/reason"; echo "rc=$?"; cp "$FXWT.spent" "$T/$CASE/spent"
+  fx_in "$clock"'ctlread >/dev/null 2>&1 && seat fix >/dev/null 2>&1 && seatready fix "${SEAT_V[fix]}" >/dev/null 2>&1 || :; session "$FXWT" "Fix the findings." fix fix > "$T/$CASE/reason"; echo "rc=$?"; cp "$FXWT.spent" "$T/$CASE/spent"
     turncards() { jq -c --slurpfile s "$T/$CASE/spent" -n "{card: \"c1-7\", issue: 7, step: \"blocked\", time: (now - 3600 | todate), spent: \$s[0]}"; }
     startcheck() { printf "%s\n" "$1" >> "$T/$CASE/checks"; }; retry() { echo "retried $1"; }
     startagain "[{\"number\": 7}]"'
