@@ -486,13 +486,15 @@ blocked_now() {
 PENDING_DROPPED=0
 # fresh_alias: {<this checkout's folder name>: <this checkout's own record, as mine own matches it>} as JSON, so a
 # wake the checkout queued under its folder name before a record named it reads that record's health; {} when no
-# record is this checkout's, or the folder name is a record's own name.
+# record is this checkout's, or the folder name is a record's own name (shared with pylib/foreman/unreported.py).
 fresh_alias() {
-  local recs own folder=${CONVEYOR_MAIN##*/}
-  recs=$(records 2>/dev/null) && own=$(mine own 2>/dev/null) || return 1
-  # The names compare in jq: awk -v would read a backslash in the folder name as an escape (Alpha\056Work as Alpha.Work).
-  jq -cn --arg f "$folder" --arg r "${own%%$'\t'*}" --arg recs "$recs" \
-    'if $r == $f or any($recs | split("\n")[] | split("\t")[0]; . == $f) then {} else {($f): $r} end'
+  CONVEYOR_FOREMAN_DIR="$FD" CONVEYOR_MAIN="$CONVEYOR_MAIN" python3 -IS -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pylib.foreman import common, unreported
+common.init()
+print(json.dumps(unreported.folder_alias(), separators=(",", ":"), ensure_ascii=False))
+' "$FHERE/.."
 }
 pending_fresh() {
   local f repos now wnow t known alias

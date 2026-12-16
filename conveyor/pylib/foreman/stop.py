@@ -293,7 +293,9 @@ def wake_hit(rest):
 # closing mark), so a single quote's text is one clause: it never holds a sentence end (".", "!", "?") or a clause end
 # (";", ":", ",") before a space. But a single quote whose closing mark comes right after a sentence end can hold
 # clause ends ('Yes, but want me to file it?'), as no possessive ends in one; so can one whose mark comes right after
-# a letter or digit other than "s", "x" or "z" ('Yes, but want me to file it'), the letters a possessive's mark follows. Each straight-quote removal runs again until none is left, as a match takes the
+# a letter or digit other than "s", "x" or "z" ('Yes, but want me to file it'), the letters a possessive's mark follows,
+# and any item of a list joined by "," (',' or ']', neither of which ends a possessive: ['Yes, changes','x'],
+# ['x','Yes, the changes']). Each straight-quote removal runs again until none is left, as a match takes the
 # space after it that the next quote opens after ('not yet' 'I haven't filed it'). A closing backtick, "*" or "_" ends
 # a sentence too, so "I logged **`No action.`** I haven't filed it." is two.
 LQ, RQ, LS, RS, AP = "\u201c", "\u201d", "\u2018", "\u2019", "\x01"

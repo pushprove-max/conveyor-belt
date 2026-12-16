@@ -206,8 +206,9 @@ def keepkeys(rec, hist=True):
     while a card is open on the belt (belt, landed not true), its longwait:<card> key, so an intervening poll while it
     runs between waits does not drop the key and let a later wait (with carried wait time) wake again."""
     v = _last(rec)
-    # A new held issue's key stays always: the engine keeps its hold while it is closed, so it reopened held as new
-    # and woke again.
+    # A new held issue's key stays always: while it is closed, its hold either stays (until a fresh read sees a
+    # higher-numbered open issue, snapshot/records.py) or is added again when it reopens (stateReason REOPENED), so
+    # dropping the key would wake again on reopen.
     keep = ["newheld:"] + ([] if hist else ["owed:"])
     if v is None:
         return "|".join(keep)

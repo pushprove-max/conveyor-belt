@@ -65,8 +65,8 @@ def line_repo(line, repos):
 
 
 def folder_alias():
-    """{<this checkout's folder name>: <its own record's name>}, as lib.sh fresh_alias gives it (mine own): a wake the
-    checkout queued under its folder name before a record named it is that record's. {} when no record is this
+    """{<this checkout's folder name>: <its own record's name>} (mine own; lib.sh fresh_alias calls this too): a wake
+    the checkout queued under its folder name before a record named it is that record's. {} when no record is this
     checkout's, or the folder name is a record's own name."""
     f = common.CONVEYOR_MAIN.split("/")[-1]
     recs, own = common.records(quiet=True), common.mine(quiet=True, own_only=True)

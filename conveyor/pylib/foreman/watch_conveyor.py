@@ -593,7 +593,7 @@ def status_one(repo, main, errf):
     def say(line):
         if common_wake.HEARD in line:
             print(f"{repo}: {line}", flush=True)
-    rec = common_wake.recheck(repo, main, rec, say)
+    rec = common_wake.recheck(repo, main, rec, say, nowblocked=True)
     eng, rec = engine(repo, rec)
     status_belt(repo, rec, now, kept)
     if eng:
@@ -659,8 +659,9 @@ def status_needs(repo, rec, now):
 
 
 def status(want):
-    """--status [<project>] (`conveyor.sh foreman status`): each record's state now as short plain text, read from one
-    snapshot, with no wake put and nothing marked reported: the belt (its count, "as of <snapshotAt>, the belt has
+    """--status [<project>] (`conveyor.sh foreman status`): each record's state now as short plain text, read from its
+    snapshot (with `health` when `recheck()` needs it, and `relheld.lines()` reading state files plus `health` and
+    `snapshot --fresh` when a released-but-held candidate is found), with no wake put and nothing marked reported: the belt (its count, "as of <snapshotAt>, the belt has
     changed since" when the card records changed after the snapshot was made, or, while the loop runs then, the count
     now (loop.json's cards and the landed cards not yet pushed, recordsNow), with "the snapshot, as of <snapshotAt>, is
     behind the card records" only once the snapshot is older than old_after() (status_belt()), and while the loop runs

@@ -285,6 +285,60 @@ class Recheck(unittest.TestCase):
             out = json.loads(common_wake.recheck("alpha", "/x", rec, os.devnull))
         self.assertEqual(out["health"]["longWait"], [], "the snapshot's long wait was kept, though health lists none now")
 
+    def test_recheck_nowblocked_skips_redundant_blocked_filter(self):
+        # Bug caught (self-heals h9f8eaa653a77 / E1): with both recordsNow.blocked and recordsNow.waiting present,
+        # foreman status redundantly filtered .health.blocked in recheck() before status_needs() replaced both lists
+        # with NOWBLOCKED, while still needing the health read so set-aside notes (qsay) are restored and printed.
+        b1 = {"card": "c1", "issue": 1, "since": "2026-12-08T09:00:00Z", "reason": "stale"}
+        b2 = {"card": "c2", "issue": 2, "since": "2026-12-08T09:05:00Z", "reason": "fresh"}
+        base = {"snapshotAt": "2026-12-08T09:00:00Z", "recordsNewer": True, "belt": [],
+                "health": {"loop": True, "gh": True, "time": "2026-12-08T09:00:00Z", "pushFailingSince": None,
+                           "blocked": [b1], "waiting": [], "stuck": []},
+                "recordsNow": {"blocked": [b2], "waiting": []}}
+        with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps({"blocked": [], "stuck": []}))) as ask:
+            out = json.loads(common_wake.recheck("alpha", "/x", json.dumps(base), os.devnull, nowblocked=True))
+        ask.assert_called_once()
+        self.assertEqual(out["health"]["blocked"], [b1])
+        # With a stuck card too, health is read for stuck, and .health.blocked is still left for NOWBLOCKED.
+        with_stuck = {**base, "health": {**base["health"], "stuck": [{"card": "c3", "issue": 3, "step": "build", "since": "2026-12-08T09:00:00Z"}]}}
+        with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps({"blocked": [], "stuck": []}))):
+            out = json.loads(common_wake.recheck("alpha", "/x", json.dumps(with_stuck), os.devnull, nowblocked=True))
+        self.assertEqual(out["health"]["stuck"], [])
+        self.assertEqual(out["health"]["blocked"], [b1])
+        # Without recordsNow.waiting, NOWBLOCKED does not apply, so recheck() still filters .health.blocked.
+        partial = {**base, "recordsNow": {"blocked": [b2]}}
+        with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps({"blocked": [], "stuck": []}))):
+            out = json.loads(common_wake.recheck("alpha", "/x", json.dumps(partial), os.devnull, nowblocked=True))
+        self.assertEqual(out["health"]["blocked"], [])
+        # Through the real caller watch_conveyor.status_one(): health is still read (so set-aside notes print via say),
+        # and status prints NOWBLOCKED's c2.
+        watch_jq = importlib.import_module("pylib.foreman.watch_jq")
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        for m, k in ((common, "FD"), (R, "KINDS"), (R, "PROBLEMS"), (R, "SEEN"), (R, "RECS")):
+            self.addCleanup(setattr, m, k, getattr(m, k))
+        common.FD, R.SEEN, R.RECS = t, t + "/conveyor-reported.txt", [("alpha", "/x")]
+        R.KINDS, R.PROBLEMS = ROOT + "/.claude/scripts/dashboard_needs.json", watch_jq.problems()
+        errf = t + "/err"
+        open(errf, "w", encoding="utf-8").close()
+        note = common_wake.HEARD + "c9 passes the record check now"
+
+        def fake_health(_r, _m, _cmd, **_k):
+            _k["err"](note)
+            return 0, json.dumps({"blocked": [], "stuck": []})
+
+        buf = io.StringIO()
+        with mock.patch.object(R, "ask", return_value=(0, json.dumps(base))), \
+                mock.patch.object(common_wake, "ask", side_effect=fake_health) as ask, \
+                mock.patch.object(watch_conveyor.relheld, "lines", return_value=[]), \
+                mock.patch.object(common, "filed_of", return_value=[]), \
+                contextlib.redirect_stdout(buf):
+            watch_conveyor.status_one("alpha", "/x", errf)
+        ask.assert_called_once()
+        self.assertIn(f"alpha: {note}", buf.getvalue())
+        self.assertIn("#2 is blocked since 2026-12-08T09:05:00Z: fresh", buf.getvalue())
+        self.assertNotIn("#1 is blocked", buf.getvalue())
+
 
 class FreshGone(unittest.TestCase):
     def test_fresh_gone_reads_a_repo_name_with_a_colon(self):

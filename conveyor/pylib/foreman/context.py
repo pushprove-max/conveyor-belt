@@ -32,6 +32,10 @@ from .live import live
 FIT = "did not fit in this start (Claude Code cuts a start over 10,000 characters)"
 
 
+def _fit(terminal):
+    return "did not fit in this start" if terminal else FIT
+
+
 def filed_note():
     """The test of a plugin-problem note that names its issue, as hooks/units-fetch.sh's pluginbugs count reads it
     (foreman/filed-note.ere, a POSIX ERE): its one class [[:space:]] is Python's \\s."""
@@ -266,7 +270,7 @@ def context_head(terminal=False):
     return out
 
 
-def context_notes(room):
+def context_notes(room, terminal=False):
     """In the plugin's own repository (plugin_home), each noted plugin problem that names no issue (no "filed as
     #<n>"), so an older one is not lost, with the line that marks it filed: in the form, its own text (between its card
     and its evidence) with the note's card and evidence fields after it, unless the text already ends with them; said,
@@ -288,7 +292,7 @@ def context_notes(room):
             "entry is marked filed.")
 
     def more(k):
-        return (f"# {k} more such notes {FIT}: Read {f} now. For each note in it with no \"filed as #<n>\", the line to "
+        return (f"# {k} more such notes {_fit(terminal)}: Read {f} now. For each note in it with no \"filed as #<n>\", the line to "
                 "say is \"Plugin problem (for the conveyor-belt repo): <its text>, card <its card>, evidence <its "
                 "evidence>, filed as #<n>\", with the note's text, card and evidence word for word (no card and evidence "
                 "a second time when its text already ends with them).\n")
@@ -438,10 +442,9 @@ def context(checks=None):
 
     def room_of(m):
         room = run.CTX_LIMIT - nb(f"{head}\n{m}{stl}\n{rdl}\n\n")
-        return room, room - nb(context_notes(0)) - 1 - lcut
+        return room, room - nb(context_notes(0, terminal)) - 1 - lcut
 
-    fit = "did not fit in this start" if terminal else FIT
-    mrd = (f"\n# {fd}/start-rest.md (auto's rules and the standing kinds of routine yes) {fit}: Read it now, before "
+    mrd = (f"\n# {fd}/start-rest.md (auto's rules and the standing kinds of routine yes) {_fit(terminal)}: Read it now, before "
            "you act.\n\n")
     room, cap = room_of(mid)
     if (cap < 0 or tier(cap + nb(mid) - nb(mrd)) < tier(cap)) and _rest(mid):
@@ -453,7 +456,7 @@ def context(checks=None):
     if terminal:
         print(lv, flush=True)
     mid += lv
-    notes = run.sub(context_notes(room - res - nb(lv + "\n") - 1))
+    notes = run.sub(context_notes(room - res - nb(lv + "\n") - 1, terminal))
     if notes:
         head += "\n" + notes
     if nb(f"{head}\n{mid}\n{st}\n") > run.CTX_LIMIT - own:

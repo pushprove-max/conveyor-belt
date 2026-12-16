@@ -3,6 +3,8 @@
 another project searched the code and its history for what a release fixed, and named fixed problems as open. Each
 case runs in a folder of its own and puts back the module's globals and the environment. Run by conveyor/unit/unit.sh
 when pylib/foreman/context.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -119,6 +121,32 @@ class PluginNotes(unittest.TestCase):
         got = context.context_notes(10_000)
         self.assertIn("review stops", got, f"the open note is not listed: {got}")
         self.assertNotIn("setup fails", got, f"the note filed as #12 is listed to file again: {got}")
+
+    def test_terminal_start_notes_overflow_omits_claude_code_text(self):
+        # Bug caught (self-heals h227fc1c16da1): a terminal start (`foreman --cli codex`) with more open plugin notes
+        # than fit still used Claude-only FIT text ("Claude Code cuts a start over 10,000 characters") on the overflow
+        # line.
+        t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, t, True)
+        saved = (common.FD, common.NAME)
+        self.addCleanup(lambda: setattr(common, "FD", saved[0]) or setattr(common, "NAME", saved[1]))
+        common.FD, common.NAME = t, "Foreman"
+        with open(t + "/plugin-bugs.md", "w", encoding="utf-8") as f:
+            f.write("# Plugin problems\n" + "".join(
+                f"- 2026-12-01T00:00:00Z · card c{i} · {'x' * 300} note {i} · evidence: e{i}.log\n" for i in range(40)))
+        with mock.patch.object(common, "plugin_home", return_value=True), \
+                mock.patch.object(context, "names", return_value="alpha"), \
+                mock.patch.object(context, "launcher", return_value=""), \
+                mock.patch.object(context, "_subagent_warning", return_value=""), \
+                mock.patch.object(context, "context_mid", return_value="\n"), \
+                mock.patch.object(context, "live", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            got = context.context(checks="")
+        self.assertIn("more such notes did not fit in this start: Read ", got)
+        self.assertNotIn("Claude Code cuts", got)
+        with mock.patch.object(common, "plugin_home", return_value=True):
+            claude_notes = context.context_notes(2000)
+        self.assertIn(context.FIT, claude_notes)
 
 
 if __name__ == "__main__":

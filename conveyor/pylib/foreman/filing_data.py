@@ -148,7 +148,7 @@ def _host_read():
     nofollow.read, by their own source, so no copy of either is kept; exit 3 when main is not a folder there. It holds
     source alone, no value worked out on this machine: nofollow.py runs whole on the host (not as __main__), so its
     open flags (NO) are the host's own. A macOS Foreman's O_NOFOLLOW value does not stop a link on a Linux host."""
-    return "\n".join(["import os, stat, subprocess, sys", "_NF = {'__name__': 'nofollow'}",
+    return "\n".join(["import os, subprocess, sys", "_NF = {'__name__': 'nofollow'}",
                       f"exec({inspect.getsource(nofollow)!r}, _NF)", "_read = _NF['read']", f"_LS = {_LS!r}",
                       inspect.getsource(_kind), "p, f = sys.argv[1:]",
                       "ls = subprocess.run(_LS + [':(literal)' + p], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)",

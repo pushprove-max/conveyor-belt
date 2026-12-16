@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from ..rowsview import JqError, g, jcmp
+from ..rowsview import JqError, g, jcmp, unique
 from ..snapshot.acts import interp, values
 from ..snapshot.facts import writeatomic
 from ..views import enc
@@ -63,13 +63,7 @@ def rules(limit, decisions, steps=()):
 def _choices(opts):
     """The options of a decision as a set of choices, as jq's unique: in jq's order, each once. Two asks of one question
     with the same choices in another order are the same question; a value that is not an array is kept as it is."""
-    if not isinstance(opts, list):
-        return opts
-    out = []
-    for o in sorted(opts, key=functools.cmp_to_key(jcmp)):
-        if not out or jcmp(out[-1], o) != 0:
-            out.append(o)
-    return out
+    return unique(opts) if isinstance(opts, list) else opts
 
 
 def ledger_open(repo, path):

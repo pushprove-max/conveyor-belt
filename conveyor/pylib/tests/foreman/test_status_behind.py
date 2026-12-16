@@ -182,7 +182,7 @@ class StatusClock(unittest.TestCase):
         def ask(*_a, **_k):
             os.environ["CONVEYOR_FOREMAN_NOW"] = str(NOW + 45)
             return ask_rc, rec if ask_rc == 0 else ""
-        with mock.patch.object(R, "ask", side_effect=ask), mock.patch.object(common_wake, "recheck", lambda _r, _m, rec, _s: rec), \
+        with mock.patch.object(R, "ask", side_effect=ask), mock.patch.object(common_wake, "recheck", lambda _r, _m, rec, _s, **_k: rec), \
                 mock.patch.object(common_wake, "status_tail"), contextlib.redirect_stdout(io.StringIO()) as o:
             self.assertEqual(watch_conveyor.status("acme"), 0)
         return o.getvalue().splitlines()
