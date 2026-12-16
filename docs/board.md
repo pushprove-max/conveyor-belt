@@ -1001,7 +1001,7 @@ The planner gives each decision as a decision block in its answer.
 When the turn ends, the engine saves each block that it can read as a decision of the plan
 (`conveyor.sh plan step`), and the next read of the plans shows it here. The engine does not save a block that is too
 long, not of the correct form, or over the limit of blocks in one turn or of decisions in one plan.
-If the Board cannot read a decision, it tells you how many it left out.
+If the Board cannot read a decision, it tells you how many it left out. It also disables **Send choices** and notes the unreadable decisions beside the button.
 
 To start the first draft, click **Draft Plan →** on the last decision. You can also open **3. Draft & Review** and click **Draft Plan & Issues**.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.

@@ -1030,3 +1030,14 @@ test('PLAN_START.formatPricePerMillion: formats built-in, override, Antigravity,
     assert.equal(formatPricePerMillion(data, seat), null);
   }
 });
+
+// Bug it catches: sendChoicesHelp only took ready (false when bad > 0), so a plan with unreadable decisions told
+// the user to pick every decision first instead of naming the unreadable decisions.
+test('plan decisions sendChoicesHelp names unreadable decisions instead of asking to pick every decision', () => {
+  const D = rvCtx.window.PLAN_DEC;
+  assert.equal(D.sendChoicesHelp(false, 1), 'Cannot send choices while 1 decision of the plan could not be read.');
+  assert.equal(D.sendChoicesHelp(false, 2), 'Cannot send choices while 2 decisions of the plan could not be read.');
+  assert.equal(D.sendChoicesHelp(true, 1), 'Cannot send choices while 1 decision of the plan could not be read.');
+  assert.match(D.sendChoicesHelp(false, 0), /Pick every decision first/);
+  assert.match(D.sendChoicesHelp(true, 0), /follow-up questions before drafting/);
+});

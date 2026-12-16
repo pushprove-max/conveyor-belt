@@ -529,3 +529,21 @@ test('a timed list read keeps the caret where it was in the brief', async () => 
   assert.equal(w.document.activeElement, g, id);
   assert.deepEqual([g.value, g.selectionStart, g.selectionEnd], ['keep the queue', 5, 8], id);
 });
+
+// Bug it catches: when a plan has an unreadable decision and every shown decision has a saved pick, the Send choices
+// note still told the owner to "Pick every decision first" because el() passed only ready to sendChoicesHelp().
+test('unreadable decision shows unreadable Send choices note after every shown decision is picked', async () => {
+  const w = await page();
+  $(w, '#plan-stage-2').click();
+  $(w, '#plan-dec-next').click();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{
+    ...PLAN, planRev: 2, decisions: [DECISIONS[0], { ...DECISIONS[1], chosen: 'A' }, null],
+  }]) });
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-decisions').textContent, /1 decision of the plan could not be read, so it is not shown\./);
+  assert.equal($(w, '#plan-send-choices').disabled, true, 'Send choices stays disabled while a decision is unreadable');
+  const note = $(w, '.plan-dec-send-note').textContent;
+  assert.match(note, /Cannot send choices while 1 decision of the plan could not be read\./);
+  assert.doesNotMatch(note, /Pick every decision first/i);
+});

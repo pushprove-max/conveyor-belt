@@ -164,9 +164,13 @@
     if (target?.closest?.('button, a, input, textarea, select')) return true;
     return Boolean(typeof selectionText === 'string' && selectionText.length > 0);
   }
-  const sendChoicesHelp = (ready) => (ready
-    ? 'Send all picks and notes to the planner for follow-up questions before drafting (paid).'
-    : 'Pick every decision first to send all choices to the planner for follow-up questions before drafting.');
+  function sendChoicesHelp(ready, bad = 0) {
+    const n = Number.isInteger(bad) && bad > 0 ? bad : 0;
+    if (n) return `Cannot send choices while ${n} decision${n === 1 ? '' : 's'} of the plan could not be read.`;
+    return ready
+      ? 'Send all picks and notes to the planner for follow-up questions before drafting (paid).'
+      : 'Pick every decision first to send all choices to the planner for follow-up questions before drafting.';
+  }
   function rail(h, ctx, list, d, api, again, st) {
     const nav = h('nav', 'plan-dec-rail step-pills');
     nav.setAttribute('aria-label', 'Decisions');
@@ -365,7 +369,7 @@ body>* { max-width:100% }
     btns.append(api.button(h, 'Clear pick', 'btn btn-quiet', 'plan-clear', api.busy || !chosen, () => api.pick(d.id, 'none')));
     const sendBtn = api.button(h, 'Send choices', 'btn btn-cost', 'plan-send-choices', api.busy || !ready, () => sendChoices(api, st, list));
     sendBtn.title = 'Send all saved picks and notes to the planner for follow-up questions before drafting (paid run).';
-    sendBox.append(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(ready), '', new Set(), 'why'), sendBtn);
+    sendBox.append(ctx.text.fill(h('span', 'plan-dec-send-note'), sendChoicesHelp(ready, bad), '', new Set(), 'why'), sendBtn);
     footer.append(btns, sendBox);
     main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, api), footer);
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan), st), main);
