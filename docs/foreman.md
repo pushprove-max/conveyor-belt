@@ -31,8 +31,6 @@ stays in the queue. If the conversation is missing, run `conveyor.sh foreman --c
 For interactive Antigravity, check the Foreman on the Board or in `/pulse`. `Watching` means the
 chat can receive wakes. `Watching · Chat disconnected` means monitoring continues without the chat.
 When wakes wait, you see how many. If monitoring stops, you see how many wakes Conveyor saved.
-Use **Copy wake** to copy the first line of a wake (up to 200 characters). **Copy terminal command**
-copies `conveyor.sh foreman --cli antigravity`. Neither button removes a wake.
 Run `conveyor.sh foreman status` to see the same details on the delivery line.
 
 To test an older build, get the owner's approval for a [live check](../CONTRIBUTING.md#foreman-live-check)
