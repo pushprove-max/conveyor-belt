@@ -582,3 +582,121 @@ test('/pulse without ?project= hydrates all projects via GET /part and preserves
     w.close();
   }
 });
+
+// Bug it catches (units.js:149): /pulse without ?project= turned non-OK GET /part replies into null and dropped
+// rejected fetches with no fault mark, then re-sent the failing request on every later snapshot or panel event.
+test('/pulse without ?project= surfaces failed GET /part faults without re-sending on later events and clears on recovery', async () => {
+  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const fetches = [];
+    let boardMode = 'ok', testsMode = 'missing';
+    w.fetch = async (url) => {
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      fetches.push(url);
+      if (url === '/part?repo=widgetshop&tab=overview') {
+        if (boardMode === 'reject') throw new Error('connection reset');
+        return { ok: true, json: async () => ({ panels: { board: { error: null, data: {
+          repo: 'widgetshop', repos: ['sample', 'widgetshop'], others: {},
+          control: { mode: 'run' }, queue: [{ issue: 42, title: `Widget ${boardMode} pick` }], waits: [], landed: [], unpushed: [],
+        } } } }) };
+      }
+      if (url === '/part?repo=widgetshop&tab=tests') {
+        if (testsMode === 'missing') {
+          return { ok: false, status: 404, text: async () => 'the Board holds no project widgetshop' };
+        }
+        return { ok: true, json: async () => ({ panels: { tests: { error: null, data: {
+          repo: 'widgetshop', repos: ['sample', 'widgetshop'], others: {},
+          testMap: { state: 'made', sources: 13, tests: 9, age: 0 },
+        } } } }) };
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    };
+    let feed;
+    w.EventSource = class extends w.EventTarget {
+      constructor(url) { super(); this.url = url; feed = this; }
+    };
+    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    for (const script of [...doc.scripts]) {
+      const file = script.getAttribute('src').slice(1);
+      if (file !== 'data.js') w.eval(read(file));
+    }
+
+    const scoped = (run, bRev, sRev, wRev, tRev, tScopes) => {
+      const s = full();
+      s.panels.board.data = { ...s.panels.board.data, repo: 'sample', repos: ['sample', 'widgetshop'], others: {},
+        queue: [{ issue: 1, title: 'Sample pick' }] };
+      s.panels.tests.data = { ...s.panels.tests.data, repo: 'sample', repos: ['sample', 'widgetshop'], others: {},
+        testMap: { state: 'made', sources: 5, tests: 3, age: 0 } };
+      s.panels.machine.data.projects = [
+        { repo: 'sample', mode: 'run', used: 0, cap: 2 },
+        { repo: 'widgetshop', mode: 'run', used: 0, cap: 2 },
+      ];
+      return {
+        ...s,
+        revsRun: run,
+        revs: { ...Object.fromEntries(Object.keys(s.panels).map((k) => [k, 1])), board: bRev, tests: tRev },
+        partRevs: { board: { sample: sRev, widgetshop: wRev }, tests: tScopes },
+      };
+    };
+
+    // Proof input: host whose tests part does not hold widgetshop (part_of returns None -> 404).
+    emit('snapshot', scoped('run-a', 1, 1, 1, 1, { sample: 1 }));
+    await settle(); await settle();
+    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=overview', '/part?repo=widgetshop&tab=tests']);
+    const faults = () => [...doc.querySelectorAll('.part-fault')].map((el) => el.textContent);
+    assert.equal(faults().length, 1, 'failed tests GET /part must show a fault mark');
+    assert.match(faults()[0], /Fault/);
+    assert.match(faults()[0], /widgetshop.*Tests/);
+    assert.match(faults()[0], /the Board holds no project widgetshop/);
+    assert.match($('#machine').textContent, /widgetshop.*the Board holds no project widgetshop/);
+
+    // Later unrelated panel event, sample-only tests panel event, and same-run snapshot must not re-send the failing fetch.
+    const s2 = scoped('run-a', 2, 2, 1, 1, { sample: 1 });
+    emit('panel', { id: 'board', rev: 2, partRevs: { sample: 2, widgetshop: 1 }, part: s2.panels.board, updatedAt: s2.updatedAt });
+    const s3 = scoped('run-a', 2, 2, 1, 2, { sample: 2 });
+    emit('panel', { id: 'tests', rev: 2, partRevs: { sample: 2 }, part: s3.panels.tests, updatedAt: s3.updatedAt });
+    emit('snapshot', s3);
+    await settle(); await settle();
+    assert.deepEqual(fetches, [], 'later panel and snapshot events with unchanged scope must not re-send failed GET /part');
+    assert.equal(faults().length, 1, 'fault mark stays visible after later events');
+
+    // A rejected fetch on a changed board scope also surfaces a fault mark without re-sending on later events.
+    boardMode = 'reject';
+    const s4 = scoped('run-a', 3, 2, 2, 2, { sample: 2 });
+    emit('panel', { id: 'board', rev: 3, partRevs: { sample: 2, widgetshop: 2 }, part: s4.panels.board, updatedAt: s4.updatedAt });
+    await settle(); await settle();
+    assert.deepEqual(fetches.splice(0), ['/part?repo=widgetshop&tab=overview']);
+    assert.equal(faults().length, 2, 'both failed board and failed tests parts must show fault marks');
+    assert.ok(faults().some((t) => /widgetshop.*Board/.test(t) && /connection reset/.test(t)));
+    emit('panel', { id: 'belt', rev: 2, part: s4.panels.belt, updatedAt: s4.updatedAt });
+    await settle();
+    assert.deepEqual(fetches, [], 'unrelated panel event must not re-send rejected GET /part');
+
+    // Fault mark stays visible on other Pulse tabs too.
+    $('.tab[data-tab="belt"]').click();
+    assert.equal(faults().length, 2);
+    $('.tab[data-tab="board"]').click();
+
+    // Recovery: when widgetshop appears in tests partRevs, tests retries and clears its fault while board fault remains.
+    testsMode = 'ok';
+    const s5 = scoped('run-a', 3, 2, 2, 3, { sample: 2, widgetshop: 1 });
+    emit('panel', { id: 'tests', rev: 3, partRevs: { sample: 2, widgetshop: 1 }, part: s5.panels.tests, updatedAt: s5.updatedAt });
+    await settle(); await settle();
+    assert.deepEqual(fetches.splice(0), ['/part?repo=widgetshop&tab=tests']);
+    assert.equal(faults().length, 1, 'tests fault clears on recovery while board fault remains');
+    assert.match($('#machine').textContent, /13 src · 9 tests/);
+
+    // Server restart (new revsRun) retries board and clears the remaining fault.
+    boardMode = 'recovered';
+    emit('snapshot', scoped('run-b', 1, 1, 1, 1, { sample: 1, widgetshop: 1 }));
+    await settle(); await settle();
+    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=overview', '/part?repo=widgetshop&tab=tests']);
+    assert.equal(faults().length, 0, 'all fault marks clear once all parts succeed');
+    assert.match($('main').textContent, /Widget recovered pick/);
+  } finally {
+    w.close();
+  }
+});

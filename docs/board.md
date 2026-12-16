@@ -13,6 +13,7 @@ It looks like a window with a shaded pane on the right.
 At 1100 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
 You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
 The pane shows all projects. The controls act on the primary project unless you select a project.
+If Pulse cannot read another project's Board or Tests part, it shows a fault mark with the reason until that part updates.
 Open `/pulse?project=sample` to see `sample` and its Foreman. The link keeps the project when you sign in.
 
 If you use SSH and the host's checkout is absent from this machine, the Board looks for a local checkout
