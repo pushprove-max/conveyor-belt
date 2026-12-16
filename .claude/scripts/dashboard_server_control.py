@@ -204,8 +204,9 @@ def control_ok(body):
             return n in (2, 3) and v[0] in HEALS_STEPS and globals()['MODEL'].fullmatch(v[1]) is not None and (n == 2 or (v[1] != 'default' and v[2] in globals()['EFFORTS']))  # the Rules tab's Self-heals rows: one step's model [effort], or default
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
         rest = v[2:]
+        entry = globals()['DOCS_ID'] if v[0] == 'docs' else globals()['HEALS_ID']  # the base part's
         if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
-            return v[0] == 'batch' and 1 <= len(rest) - 1 <= 400 and all(globals()['HEALS_ID'].fullmatch(x) for x in rest[1:])  # the base part's
+            return 1 <= len(rest) - 1 <= 400 and all(entry.fullmatch(x) for x in rest[1:])
         if rest[:1] in (['--held'], ['--queue']):
             rest = rest[1:]
         if rest[:1] == ['--prio']:
@@ -216,7 +217,6 @@ def control_ok(body):
             if len(rest) < 2 or not globals()['said_ok'](rest[1]) or len(rest[1]) > 200:  # the base part's
                 return False
             rest = rest[2:]
-        entry = globals()['DOCS_ID'] if v[0] == 'docs' else globals()['HEALS_ID']  # the base part's
         return len(rest) <= 400 and all(entry.fullmatch(x) for x in rest)
     if a in ('approve', 'decline'):  # the issue (or the card id of a card with no issue), then a condition (approve) or a reason (decline), if any
         g = globals()  # the base part's names
@@ -627,8 +627,8 @@ def control_script(action, args, main, today, record=None, user=None):
     held there, once the owner confirmed it) closes the issue with a comment that says so, then shuts its blocked card, if any (conveyor.sh shut). close-issue (the Queue page's Close issue, one issue a call) shuts the issue's card first when one waits or runs (conveyor.sh shut), then closes the issue with its comment. build files a declined finding of the record's list
     as an ordinary issue (conveyor.sh declined build: once, however often it is asked); dismiss marks lines of that list
     dismissed by the Board user, so they leave the Declined panel (conveyor.sh declined dismiss); heals batch files
-    cards of at most rules.batchsize entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs one docs
-    sweep card with an area's entries of the docs list (conveyor.sh heals docs); heals harm files each entry of the
+    cards of at most rules.batchsize entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs docs
+    sweep cards in the same way with an area's entries of the docs list (conveyor.sh heals docs); heals harm files each entry of the
     self-heals list named as its own follow-up and takes it off the list, heals drop takes them off (conveyor.sh heals
     harm, heals drop), heals harm --again gives back a dropped harm entry's blocked card or files its card with no record again (conveyor.sh heals harm --again), heals fixed takes entries a check marked fixed-unchanged off as fixed and heals keep keeps them open (conveyor.sh heals fixed, heals check keep); heals-check starts a check of the self-heals list against main and heals-check-stop stops it (conveyor.sh heals check, heals check stop); heals-fix starts a fix of the open comment and doc cleanups and heals-fix-stop stops it (conveyor.sh heals fix, heals fix stop).record is the checkout of the record the action
     is for: every action runs on its Conveyor record (and approve, decline and unlabel in its GitHub repository), never

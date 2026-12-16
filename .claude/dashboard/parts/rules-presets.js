@@ -81,7 +81,7 @@
     ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]], ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', []],
     ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, does not expire.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
-    ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
+    ['docsweeps', 'Auto-file docs sweeps', 'The loop files docs sweep cards for each area of the Docs list with an open entry and no open sweep card, at most one sweep a day for each area.', 'automation', ON],
     // The choices of Batch card size are the Rules tab's own (BATCH_SIZES, panels/rules.js), filled when rules.js asks for the part.
     ['batchsize', null, null, 'automation', []], ['harmbatch', null, null, 'automation', ON], ['healbatch', null, null, 'automation', ON],
     ['push', 'Auto-push landed cards', 'The loop pushes each landing, or the landings together after their combined test run when Batch pushes after combined tests is On.', 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],

@@ -1870,7 +1870,7 @@ one control, and the value in force is the selected part.
      no GitHub issue, each On or Off.
    - **Self-heals & maintenance**: **Self-heals expiry** (the days an entry of the Self-heals list can go unfixed and
      unseen before it leaves the list. A **Real bug** does not expire), **Auto-file docs sweeps** (On or Off: `conveyor.sh control rules
-     docsweeps=on|off`), **Batch card size** (the most entries one batch card of the Self-heals list holds: 1, 3, 5 or
+     docsweeps=on|off`), **Batch card size** (the most entries one batch card or docs sweep card holds: 1, 3, 5 or
      10 entries, and the number in force when it is another; `conveyor.sh control rules batchsize=<1-20>`, 10 at first),
      **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
      files a harm batch card for each area of the Self-heals list with no open harm batch card. The card holds parked
@@ -3928,13 +3928,13 @@ With no entry, the tab says what the list is for.
   after the area with the most of them; the checked entries of other areas go in too. Rows checked in two projects
   turn the button off, as a docs sweep card is for one project. **Clear** unchecks every row. On a phone the sub-tabs
   and the bar wrap, and each check box and button is 44 px high or more. The Rules setting **Auto-file docs sweeps**, in
-  the group Automation & Foreman, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
-  Docs list with an open entry, at most one card in a day for each area. While a docs sweep card of an area is still
-  open, the loop files no other docs sweep card for that area. Off, the loop files none.
+  the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
+  Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
+  open, the loop files no other docs sweep for that area. Off, the loop files none.
 
 ### Batch sheet
 
-The batch sheet files the entries you keep in batch cards of at most `rules.batchsize` (10 at first) entries each. A docs sweep is one card. It opens from an area card's
+The batch sheet files the entries you keep in batch cards or docs sweep cards of at most `rules.batchsize` (10 at first) entries each. It opens from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
 the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
@@ -3948,11 +3948,11 @@ the bar says to check the entries of one project only.
 - **Bottom**: a bar at the bottom of the drawer that stays in view while you scroll the entries. It shows the measure **Project**, a count tile
   of the entries you keep, such as **2** entries kept, and once they are counted a count tile of the cards they make,
   such as **1** card estimated. It holds **Cancel**, **File held** and **File N batch cards and
-  queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
-  The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
+  queue** (**File N docs sweep cards and queue** for a docs sweep), where N is the number of cards that the kept entries make.
+  The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` or `conveyor.sh heals docs <area> --count` with the ids of the kept entries
   one time for each set of kept entries. New data from the Board asks again only when it changes that set, such as
   when a kept entry leaves the list. The sheet does not ask while a filing is on its way. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
-  answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
+  answer does not cancel a first click on **File held**, **File N batch cards and queue** or **File N docs sweep cards and queue**.
   One filing takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
   buttons are off, the bar says how many entries to leave out, and the sheet does not ask for N.
   **Cancel** and **Self-heals list** go back to the page. The focus goes back to the control that opened the sheet. When a reload or **Forward** opened it, the focus goes to the area's **Review batch**, or to its **File docs sweep card**.
@@ -3970,7 +3970,7 @@ the bar says to check the entries of one project only.
 **File and queue** files the card, or cards, with only the entries you keep, and the loop builds each in its turn,
 also when new issues start in Held. **File held**
 files them held: the loop does not build them until you release them. Click the button, then click it again. With
-`followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than `rules.batchsize` entries (10 at first) files cards
+`followupissues` off in Rules, the card has no GitHub issue. A self-heals batch or docs sweep of more than `rules.batchsize` entries (10 at first) files cards
 of at most that many entries. The `cleanup` entries go on cards of their own. Each card holds entries that touch the
 same code:
 
@@ -3987,10 +3987,10 @@ all of them. A clock time, such as 10:02, is not a file:line. A path in a card's
 path from the repository root. Each of these entries goes in the card and leaves the list. The note on the page counts
 the finding lines, not the entries.
 
-**File N batch cards and queue** shows the number of cards that the batch files by these rules, for the entries you
+**File N batch cards and queue** (**File N docs sweep cards and queue** for a docs sweep) shows the number of cards that the filing makes by these rules, for the entries you
 keep. An entry whose card has not landed or closed is not in that number. The sheet asks the build machine for this
 number one time for each set of entries you keep. A new read of the list asks again only when it changes that set, and
-the sheet does not ask while a filing is on its way. Until the number comes, the button reads **File batch cards and queue**. Each card gets the title with
+the sheet does not ask while a filing is on its way. Until the number comes, the button reads **File batch cards and queue** (or **File docs sweep cards and queue**). Each card gets the title with
 "(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.

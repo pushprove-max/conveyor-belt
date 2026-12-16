@@ -159,11 +159,11 @@
   // parts/heals-cards.js), no title or a filing on its way.
   const over = (v) => window.DASH_APP.use('heals-cards').overBy(v.kept.length);
   const fileOff = (v) => S.busy || !v.kept.length || over(v) > 0 || !titleSaid(v);
-  // n: the cards it files, as `heals batch --count` gives it (parts/heals-cards.js), null until it comes; a docs sweep is one card. Asked
+  // n: the cards it files, as `heals batch|docs --count` gives it (parts/heals-cards.js), null until it comes. Asked
   // once for each set of entries kept, never while the filing (S.busy) is on its way.
   const countNow = (v) => window.DASH_APP.use('heals-cards').countOf(v.sh, v.kept.map((r) => r.e.id), S.busy, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
   function sheetEl(m) {
-    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = docs ? 1 : countNow(v);
+    const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = countNow(v);
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
     const crumb = h('nav', 'sh-crumb'), back = h('button', 'btn btn-quiet sh-crumb-list', 'Self-heals list');
     crumb.setAttribute('aria-label', 'Where this sheet is');
@@ -172,9 +172,9 @@
     const head = h('div', 'sh-sheet-head'), main = h('div', 'sh-head-main'), acts = h('div', 'sh-acts'), foot = h('footer', 'sh-sheet-bar');
     const title = h('h3', 'sh-title sh-sheet-title', docs ? 'File a docs sweep card' : 'File a batch card');
     title.tabIndex = -1;
-    main.append(title, h('p', 'sh-lede', docs ? 'One card makes the docs match what users see, for the entries you keep here.'
+    main.append(title, h('p', 'sh-lede', docs ? 'The entries you keep here are filed in docs sweep cards, as many as the build machine makes of them, to make the docs match what users see. An entry you leave out stays on the docs list.'
       : 'The entries you keep here are filed in batch cards, as many as the build machine makes of them. An entry you leave out stays on the list.'));
-    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File and queue · ${plural(v.kept.length, 'entry', 'entries')}` : `File ${n === null ? 'batch cards' : plural(n, 'batch card', 'batch cards')} and queue`);
+    const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File ${n === null ? 'docs sweep cards' : plural(n, 'docs sweep card', 'docs sweep cards')} and queue` : `File ${n === null ? 'batch cards' : plural(n, 'batch card', 'batch cards')} and queue`);
     cancel.type = 'button'; cancel.dataset.act = 'sheet-cancel'; cancel.addEventListener('click', closeSheet);
     [[held, 'held', 'Click again to file it held'], [queue, 'queue', 'Click again to file and queue it']].forEach(([b, how, ask]) => {
       b.type = 'button'; b.dataset.act = `sheet-${how}`; b.dataset.focus = `sheet-${how}`; b.dataset.label = b.textContent; b.disabled = fileOff(v);
@@ -186,7 +186,7 @@
     // The footer (sticky, ct-shell.css: it stays in view as the entries scroll): the project, the entries kept, the cards
     // they make once counted, and the filing buttons: the project a measure, the entries and the cards count tiles.
     const T = S.ctx.text, facts = h('p', 'sh-sheet-said fact-row');
-    facts.append(T.measure('Project', sh.repo), T.count(v.kept.length, `${v.kept.length === 1 ? 'entry' : 'entries'} kept`), ...(docs || n === null ? [] : [T.count(n, `${n === 1 ? 'card' : 'cards'} estimated`)]));
+    facts.append(T.measure('Project', sh.repo), T.count(v.kept.length, `${v.kept.length === 1 ? 'entry' : 'entries'} kept`), ...(n === null ? [] : [T.count(n, `${n === 1 ? 'card' : 'cards'} estimated`)]));
     foot.append(facts, acts);
     if (over(v)) foot.append(h('p', 'sh-hint sh-sheet-over', `A filing takes at most ${window.DASH_APP.use('heals-cards').MOST} entries. Leave out ${plural(over(v), 'entry', 'entries')} to file it.`));
     // The host's answer, its backticks as code spans (said, linkless), as the page's note draws it.

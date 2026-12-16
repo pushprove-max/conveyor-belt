@@ -177,3 +177,62 @@ t_sweepduproot() {
   [ "$(grep -c '^- \[P2\] LICENSE:1' <<<"$b")" = 1 ] && grep -qF '(list entries h00000000000a, h00000000000b)' <<<"$b" \
     || fail "heals batch of the same finding at LICENSE:1 twice did not give one finding line with both ids: $b"
 }
+
+# Issue 3539. Bug it catches: healsbatch() packed the docs list as a single card (`jq -c '[.]'`), ignoring
+# rules.batchsize and healsgroups(), so a large Docs sweep built one oversized prompt and `heals docs --count` always
+# printed 1. With batchsize=2 and 5 entries across docs/a.md (3) and docs/b.md (2), both --count and `heals docs` must
+# split them into 3 file-grouped cards of at most 2 entries each, with (i of 3) titles and .batched/.swept on every entry.
+t_sweepbatchsplit() {
+  local cnt out titles bodies marks
+  setup '[]'
+  loop control rules followupissues=off batchsize=2 >/dev/null || fail "control rules did not take followupissues=off batchsize=2"
+  { swentry d0000000000a1 area:board '{time: "2026-11-20T00:00:00Z", finding: "[P3] docs/a.md:1 a1. Proof: docs/a.md:1"}'
+    swentry d0000000000a2 area:board '{time: "2026-11-20T00:01:00Z", finding: "[P3] docs/a.md:2 a2. Proof: docs/a.md:2"}'
+    swentry d0000000000a3 area:board '{time: "2026-11-20T00:02:00Z", finding: "[P3] docs/a.md:3 a3. Proof: docs/a.md:3"}'
+    swentry d0000000000b1 area:board '{time: "2026-11-21T00:00:00Z", finding: "[P3] docs/b.md:1 b1. Proof: docs/b.md:1"}'
+    swentry d0000000000b2 area:board '{time: "2026-11-21T00:01:00Z", finding: "[P3] docs/b.md:2 b2. Proof: docs/b.md:2"}'; } > "$ST/docsdrift.jsonl"
+  cnt=$(loop heals docs area:board --count 2>&1) || fail "heals docs area:board --count failed: $cnt"
+  [ "$cnt" = 3 ] || fail "heals docs area:board --count with 5 entries and batchsize 2 printed [$cnt], not 3"
+  out=$(loop heals docs area:board 2>&1) || fail "heals docs area:board failed: $out"
+  titles=$(swcards)
+  [ "$titles" = '["Docs sweep: area:board (1 of 3, 2 findings)","Docs sweep: area:board (2 of 3, 1 finding)","Docs sweep: area:board (3 of 3, 2 findings)"]' ] \
+    || fail "heals docs area:board did not file 3 split cards with (i of 3) titles: $titles ($out)"
+  # File grouping: docs/b.md's 2 entries stay together on card 3, and every card holds at most 2 entries.
+  bodies=$(jq -c '[.cards[] | [(.body | scan("list entry (d[0-9a-z]+)")[0])]]' "$ST/testactions/cards.json")
+  [ "$bodies" = '[["d0000000000a1","d0000000000a2"],["d0000000000a3"],["d0000000000b1","d0000000000b2"]]' ] \
+    || fail "heals docs area:board did not group entries by file within batchsize 2: $bodies"
+  marks=$(jq -cs 'length == 5 and all(.[]; .batched != null and (.swept | type) == "object" and .swept.area == "area:board" and .swept.batched == .batched and (.swept.time | type) == "string") and ([.[].batched] | unique | length) == 3 and ([group_by(.batched)[] | length] | max) <= 2' "$ST/docsdrift.jsonl")
+  [ "$marks" = true ] || fail "heals docs area:board did not mark .batched and .swept on all 5 entries across 3 cards: $(cat "$ST/docsdrift.jsonl")"
+}
+
+# Issue 3539. Bug it catches: healssweep() filed one oversized card instead of splitting by rules.batchsize, or a
+# multi-card sweep failed to block duplicate sweeps while any of its cards remained open or within HEALSSWEEPGAP.
+t_sweepmultiopen() {
+  local c1 c2
+  setup '[]'
+  loop control rules followupissues=off docsweeps=on batchsize=2 >/dev/null || fail "control rules did not take followupissues=off docsweeps=on batchsize=2"
+  { swentry d0000000000a1 area:board '{time: "2026-11-20T00:00:00Z", finding: "[P3] docs/a.md:1 a1. Proof: docs/a.md:1"}'
+    swentry d0000000000a2 area:board '{time: "2026-11-20T00:01:00Z", finding: "[P3] docs/a.md:2 a2. Proof: docs/a.md:2"}'
+    swentry d0000000000b1 area:board '{time: "2026-11-21T00:00:00Z", finding: "[P3] docs/b.md:1 b1. Proof: docs/b.md:1"}'; } > "$ST/docsdrift.jsonl"
+  fx_in 'healssweep'
+  [ "$(swcards)" = '["Docs sweep: area:board (1 of 2, 2 findings)","Docs sweep: area:board (2 of 2, 1 finding)"]' ] \
+    || fail "healssweep with 3 entries and batchsize 2 did not file 2 split docs sweep cards: $(swcards) $(cat "$T/$CASE/run.out")"
+  # A new entry within HEALSSWEEPGAP files no second sweep.
+  swentry d0000000000c1 area:board '{time: "2026-11-22T00:00:00Z", finding: "[P3] docs/c.md:1 c1. Proof: docs/c.md:1"}' >> "$ST/docsdrift.jsonl"
+  fx_in 'healssweep'
+  [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 2 ] && [ "$(swdocs 'select(.id == "d0000000000c1") | .batched')" = null ] \
+    || fail "healssweep filed a duplicate sweep within HEALSSWEEPGAP: $(swcards) $(cat "$ST/docsdrift.jsonl")"
+  # Past HEALSSWEEPGAP, with card 1 landed and card 2 still open, healssweepopen() still holds the area open.
+  c1=$(jq -r '.cards[0].id' "$ST/testactions/cards.json") c2=$(jq -r '.cards[1].id' "$ST/testactions/cards.json")
+  jq -c '.cards |= map(.card = .id)' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" && mv "$ST/testactions/cards.new" "$ST/testactions/cards.json"
+  jq -c 'if .swept then .swept.time = (now - 90000 | todate) else . end' "$ST/docsdrift.jsonl" > "$ST/docsdrift.new" && mv "$ST/docsdrift.new" "$ST/docsdrift.jsonl"
+  landed 0 | jq -c --arg c "$c1" '.card = $c' >> "$ST/cards.jsonl"
+  fx_in 'healssweepopen area:board && echo "open 0" || echo "open 1"; healssweep'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = 'open 0' ] && [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 2 ] \
+    || fail "with 1 of 2 docs sweep cards still open past HEALSSWEEPGAP, healssweepopen/healssweep did not hold area:board: $(cat "$T/$CASE/run.out") $(swcards)"
+  # Once card 2 also lands, healssweepopen() clears and healssweep() files the new entry.
+  landed 0 | jq -c --arg c "$c2" '.card = $c' >> "$ST/cards.jsonl"
+  fx_in 'healssweepopen area:board && echo "open 0" || echo "open 1"; healssweep'
+  grep -qxF 'open 1' "$T/$CASE/run.out" && [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 3 ] && [ "$(swdocs 'select(.id == "d0000000000c1") | .batched')" != null ] \
+    || fail "once both cards of the multi-card sweep landed past HEALSSWEEPGAP, healssweep did not file the new entry: $(cat "$T/$CASE/run.out") $(swcards)"
+}

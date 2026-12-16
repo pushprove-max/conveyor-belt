@@ -79,6 +79,24 @@ class HealsHarmAgain(unittest.TestCase):
                 body = act('heals', *args)
                 self.assertEqual((self.ctl(body), calls()), (400, ''), f'heals_step_model_refused: POST /control {body} answered {self.out!r}')
 
+    def test_docs_count_reaches_its_command_and_writes_no_ruling(self):
+        # Bug it catches (issue 3539): POST /control refused `heals docs <area> --count <docs id>...` or logged a
+        # ruling row for it, so the Board's Docs batch sheet could not show its multi-card count.
+        docs = 'd0123456789ab'
+        for args, want in ((('docs', 'area:docs', '--count', docs), ['heals', 'docs', 'area:docs', '--count', docs]),
+                           (('batch', 'area:board', '--count', ID), ['heals', 'batch', 'area:board', '--count', ID])):
+            with self.subTest(args=args):
+                fresh_control()
+                dh.write(dh.RULINGS, '')
+                body = act('heals', *args)
+                self.assertEqual((self.ctl(body), self.ran(), dh.read(dh.RULINGS)), (200, want, ''),
+                                 f'heals_count_accepted: POST /control {body} answered {self.out!r}')
+        for args in (('docs', 'area:docs', '--count'), ('docs', 'area:docs', '--count', ID), ('batch', 'area:board', '--count', docs)):
+            with self.subTest(args=args):
+                fresh_control()
+                body = act('heals', *args)
+                self.assertEqual((self.ctl(body), calls()), (400, ''), f'heals_count_refused: POST /control {body} answered {self.out!r}')
+
 
 class _Feed:
     """The live feed as part() reads it: data.js as it is now."""

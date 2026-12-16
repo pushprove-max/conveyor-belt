@@ -793,14 +793,14 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   keeps the area's label. When an id is not an open entry of the list, it files nothing and exits 2. `--count`, in
   place of `--held` or `--queue`, files nothing: it prints the number of cards that the same command files now, or 0
   when no entry is ready. It does not wait for a filing of the list that is still running.
-- `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
+- `heals docs <area | ->` files docs sweep cards of at most `rules.batchsize` entries each (10 at first) with the area's open entries of the docs list, grouped by file in the same way,
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
-  (`control rules docsweeps=on`), the loop files them too, at most one for each area in 24 hours.
+  (`control rules docsweeps=on`), the loop files them too, at most one sweep for each area in 24 hours.
 - The rule Auto-file self-heals batches (`control rules healbatch=on|off`, off at first) decides if the loop files a
   `heals batch` card for each area of the self-heals list with ready entries that are not harm entries and no open
   Self-heals batch card. The card holds up to `rules.batchsize` entries (10 at first) and goes to the queue.
 - The rule Batch card size (`control rules batchsize=<1-20>`, 10 at first) sets `rules.batchsize`: the most entries one
-  batch card of the self-heals list holds, for `heals batch`, its `--count`, and the rules Auto-file harm batches and
+  batch card or docs sweep card holds, for `heals batch`, `heals docs`, their `--count`, and the rules Auto-file docs sweeps, Auto-file harm batches and
   Auto-file self-heals batches. Any other value is refused with the usage text, and the record keeps its value. A card
   filed before a change keeps its entries ([Batch card size](configuration.md#batch-card-size)).
 - `heals harm <id>...` moves entries of the self-heals list up to harm: each gets its own follow-up card at once and

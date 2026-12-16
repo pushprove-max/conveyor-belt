@@ -3,7 +3,7 @@
 # lists existed. The judge sorts each finding by what its failure does, never by how likely it is (HARMRULE, lib/review.sh): a harm finding
 # is built at once, as a follow-up; a self-heals, cleanup or already guarded one goes to the self-heals list, and a docs drift one to the docs
 # list (healsadd(), lib/followups.sh). Each list is fixed one area at a time: healsbatch() files cards with an area's entries as their scope
-# (the self-heals list's at most the rule Batch card size, healsbatchmax(), a card; the docs list's in one card).
+# (both the self-heals list's and the docs list's at most the rule Batch card size, healsbatchmax(), a card).
 . "${BASH_SOURCE[0]%/*}/healspos.sh" && . "${BASH_SOURCE[0]%/*}/healsharmagain.sh" || return 1 # healsmap(), HEALSPOSJQ: where an entry points (healsgroups()); healsharmone(): healsharm()'s card of one entry; healsharmagain(): `heals harm --again`
 . "${BASH_SOURCE[0]%/*}/healsharmbatch.sh" && . "${BASH_SOURCE[0]%/*}/healsrejudge.sh" || return 1 # healsharmbatch(): the loop's harm batch cards; healsrejudge(): the one-time fill of heal; healsfixed(): the close of entries main fixes; healsbatchgone(): the close of an ended batch card's entries
 . "${BASH_SOURCE[0]%/*}/healsselfbatch.sh" || return 1 # healsselfbatch(): the loop's Self-heals batch cards
@@ -38,8 +38,8 @@ healslocks() {
 # most that many each, grouped by file, line and test file (healsgroups()), each filed as below with its own entries, its title
 # "<kind>: <area> (<i> of <n>, <k> findings)" (or --title's text and " (<i> of <n>)"), a line each, then a line of
 # them all. With docs (`conveyor.sh heals docs <area | ->`, the
-# Board's "File a docs sweep card", and the loop: healssweep()), one docs sweep card for the entries of the docs
-# list in <area>. With the control record's rules.followupissues false it is a card with no GitHub issue (tcput(),
+# Board's "File a docs sweep card", and the loop: healssweep()), docs sweep cards for the entries of the docs
+# list in <area>, packed in the same way into cards of at most healsbatchmax() entries each (healsgroups()). With the control record's rules.followupissues false it is a card with no GitHub issue (tcput(),
 # lib/testaction.sh, under the cards lock, taken before the list's), as a review follow-up is; else an issue. Either way
 # it has the pack's last priority and the area's label, and no follow-up depth: it is a first card, whose own review
 # fixes its findings. A batch card with a self-heals or harm entry has the pack's type label (a bug card: its fix has a test
@@ -61,8 +61,8 @@ healslocks() {
 healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...]
   local use="usage: conveyor.sh heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same]"
   [[ $# -ge 1 && -n $1 && $1 != *$'\n'* && ${2:-docs} =~ ^(docs)?$ ]] || { echo "$use" >&2; return 2; }
-  local a=$1 lf=$SELFHEALS what='self-heals list' kind='Self-heals batch' held='' queued='' count='' lvl='' name='' x; [ "$a" != - ] || a=''
-  [ -z "${2:-}" ] || lf=$DOCSDRIFT what='docs list' kind='Docs sweep'
+  local a=$1 lf=$SELFHEALS what='self-heals list' kind='Self-heals batch' pack=healsparts held='' queued='' count='' lvl='' name='' x; [ "$a" != - ] || a=''
+  [ -z "${2:-}" ] || lf=$DOCSDRIFT what='docs list' kind='Docs sweep' pack=healsgroups
   shift; [ $# = 0 ] || shift
   while [ $# -gt 0 ]; do case $1 in
     --held) [ -z "$queued$count" ] || { echo "$use" >&2; return 2; }; held=held; shift ;;
@@ -148,17 +148,17 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     k=$(jq length <<<"$es")
     [ "$k" -gt 0 ] || [ -z "$count" ] || { echo 0; exit 0; }
     [ "$k" -gt 0 ] || { echo "conveyor: the $what holds no open entry in ${a:-no area}$([ "$w" = 0 ] || echo " whose card has ended ($w wait for theirs to land or close)"); nothing filed" >&2; exit 2; }
-    # The self-heals list's entries go to cards of at most healsbatchmax() entries (healsparts()); a docs sweep is one card.
-    if [ "$lf" = "$DOCSDRIFT" ]; then cards=$(jq -c '[.]' <<<"$es"); else cards=$(healsparts "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }; fi
+    # Both lists go to cards of at most healsbatchmax() entries: self-heals via healsparts() (cleanup apart), docs via healsgroups().
+    cards=$("$pack" "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }
     m=$k n=$(jq length <<<"$cards") said="$([ "$w" = 0 ] || echo "; $w wait for their card to land or close and stay on the list")"
     [ -z "$count" ] || { echo "$n"; exit 0; }
     for ((i = 1; i <= n; i++)); do
       es=$(jq -c --argjson i "$i" '.[$i - 1]' <<<"$cards") || exit 1
       healsbatchone "$([ "$n" -gt 1 ] || printf '%s' "$said")"
     done
-    [ "$n" = 1 ] || echo "conveyor: filed $n batch cards for $m entries of ${a:-no area}$said" ) 9>>"$lf.lock"
+    [ "$n" = 1 ] || echo "conveyor: filed $n $([ "$lf" = "$DOCSDRIFT" ] && echo 'docs sweep' || echo batch) cards for $m entries of ${a:-no area}$said" ) 9>>"$lf.lock"
 }
-# The rule Batch card size: the most entries one batch card of the self-heals list holds, the control record's
+# The rule Batch card size: the most entries one batch card of the self-heals list or docs sweep card holds, the control record's
 # rules.batchsize (a whole number from 1 to 20, which ctlcheck(), lib/control.sh, tests; control-defaults.json's 10 in
 # a record with no such key), or 10 when the record cannot be read. A whole number written with a point (5.0, which
 # ctlcheck() takes) reads as that number. Each filing reads it once: healsparts(), healsgroups(), or healsbatchareas()
@@ -188,7 +188,7 @@ healsbatchmax() {
 #   file that has room, even a later one, and a small cluster does not take the only room a larger one fits.
 # - Cards: a card takes the group soonest to leave whole, then, while one fits, the group whose files share the most
 #   leading path segments with the files of its first group, the soonest to leave of those that share as many.
-# The Board's batch sheet gets its card count from this rule too: it asks `heals batch --count` (healsbatch(),
+# The Board's batch sheet gets its card count from this rule too: it asks `heals batch|docs --count` (healsbatch(),
 # .claude/dashboard/parts/heals-cards.js), which packs the same entries and files nothing.
 # A test map that is off, not made or cannot be read pairs no file and clusters no line. Fails when the area map
 # cannot be read.
@@ -445,15 +445,15 @@ healsholdnow() { # <n>...
 # the minute, so the run does not end with a sweep ready),
 # only while the control record's rules.docsweeps is true (`control rules docsweeps=on`; false at first
 # and in a record with no such key): for each area of the docs list with an open entry, no docs sweep card of that area open
-# (healssweepopen()) and none filed in the last HEALSSWEEPGAP seconds (healssweptnow()), one docs sweep card
-# (healsbatch() docs) with all the area's open entries, so docs drift is fixed between releases, never all at once by
-# release-prep, and an area gets at most one sweep card a day. healsbatch() checks both again under the docs list's
+# (healssweepopen()) and none filed in the last HEALSSWEEPGAP seconds (healssweptnow()), docs sweep cards
+# (healsbatch() docs, packed via healsgroups() into cards of at most healsbatchmax() entries each) with all the area's open entries, so docs drift is fixed between releases, never all at once by
+# release-prep, and an area gets at most one sweep a day. healsbatch() checks both again under the docs list's
 # lock (HEALSRECHECK), as the Board's sweep can file while this waits for it. An area whose entries all wait for their
 # card, or that the check under the lock holds back (exit 2), files none. Prints what it filed; a card that could not be
 # filed is said on stderr, and a later turn tries again.
 # The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSSWEPT=-1000000
-HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep card per area in this time
+HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep per area in this time
 declare -gA HEALSENDED=() # the docs sweep and harm batch cards with no GitHub issue (TACARDS ids) seen ended in the card records (landed or closed), not asked again
 healssweep() {
   [ -s "$DOCSDRIFT" ] && { [ $((SECONDS - HEALSSWEPT)) -ge 60 ] || { [ -z "${serve-x}" ] && runends; }; } || return 0

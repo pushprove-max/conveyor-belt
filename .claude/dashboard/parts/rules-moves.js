@@ -501,7 +501,7 @@
     wOn.disabled = wOff.disabled = !swKnown;
     const swLine = !swKnown ? S.ctx.h('span', 'board-from', 'needs a newer Conveyor')
       : swOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and File docs sweep card on the Self-heals tab still files one');
-    el.append(row('docsweeps', sw, 'the loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area',
+    el.append(row('docsweeps', sw, 'the loop files docs sweep cards for each area of the Docs list with an open entry and no open sweep card, at most one sweep a day for each area',
       seg(sw, wOn, wOff), swLine));
     const size = num(r.batchsize), sizeKnown = size !== null, upTo = batchSize(r);
     const sizes = BATCH_SIZES.concat(sizeKnown && !BATCH_SIZES.includes(size) ? [size] : []).sort((a, b) => a - b);

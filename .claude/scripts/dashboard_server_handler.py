@@ -174,10 +174,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         if results is None and merged_after(run):
             answer = '\n'.join([said] + run.stderr.strip().splitlines())
-        # The batch sheet's card count (heals batch <area> --count <id>...) changes nothing and is asked each time the
+        # The batch sheet's card count (heals batch|docs <area> --count <id>...) changes nothing and is asked each time the
         # sheet draws new entries: it is no ruling, so it writes no row. Nor is a preset's preview (preset diff <id>),
         # asked when a preset is picked, before any Apply. Nor is a read of the record (record).
-        if (action == 'heals' and args[:1] == ['batch'] and args[2:3] == ['--count']) or (action == 'preset' and args[:1] == ['diff']) or action == 'record':
+        if (action == 'heals' and args[:1] in (['batch'], ['docs']) and args[2:3] == ['--count']) or (action == 'preset' and args[:1] == ['diff']) or action == 'record':
             return self.reply(200, answer)
         # When the host's answer was in, by this machine's clock in whole seconds rounded up. The collector on
         # this machine stamps a snapshot (updatedAt) before it reads the host, and each record the live feed's

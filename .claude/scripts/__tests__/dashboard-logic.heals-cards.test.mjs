@@ -86,6 +86,14 @@ test('countOf: a set past the host\'s limit asks nothing; one at the limit asks 
   assert.equal(asks[0][1].args.length, 3 + 5);
 }));
 
+// Bug it catches (issue 3539): countOf hardcoded 'batch', so a Docs batch sheet could never ask `heals docs --count`.
+test('countOf: sends docs for a Docs sheet and batch for a Self-heals sheet', () => {
+  const asks = [], post = (...a) => { asks.push(a); return new Promise(() => {}); };
+  countOf({ list: 'docs', repo: 'r', area: 'area:docs' }, ['d1', 'd2'], false, post, () => {});
+  countOf({ list: 'batch', repo: 'r', area: 'area:board' }, ['h1'], false, post, () => {});
+  assert.deepEqual(asks.map((a) => [...a[1].args]), [['docs', 'area:docs', '--count', 'd1', 'd2'], ['batch', 'area:board', '--count', 'h1']]);
+});
+
 const { ageParts } = parts['heals-cards']();
 const HOURS = (n) => n / 24;
 // Bug it catches: with entries staying 1 day the parts ended at 1 and 2 days, so every live entry (healsexpiry() takes

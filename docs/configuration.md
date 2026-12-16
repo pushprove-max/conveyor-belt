@@ -928,12 +928,12 @@ when Conveyor first checks the list, so it stays for the whole number of days. C
 ## Batch card size
 
 The rule `batchsize` (`rules.batchsize` in the control record) sets the most entries one batch card of the Self-heals
-list holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
+list or one docs sweep card holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
 that does not read, gives 10. `conveyor.sh control rules batchsize=<1-20>` sets it and refuses any other value. The
 row **Batch card size** on the Rules tab sets 1, 3, 5 or 10 entries, and also shows the number in force when it is
-another. The rule applies to each batch card filed after you set it: by **File a batch card** on the Board, by
-`conveyor.sh heals batch`, and by the rules **Auto-file harm batches** and **Auto-file self-heals batches**. A card
-filed before keeps its entries. A docs sweep stays one card for its area.
+another. The rule applies to each batch card and docs sweep card filed after you set it: by **File a batch card** and **File docs sweep card** on the Board, by
+`conveyor.sh heals batch` and `conveyor.sh heals docs`, and by the rules **Auto-file docs sweeps**, **Auto-file harm batches** and **Auto-file self-heals batches**. A card
+filed before keeps its entries.
 
 ## Self-heals fix
 
@@ -1756,9 +1756,9 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   (`conveyor.sh control start held`), it starts held as any new issue does. `conveyor.sh control flakyheld on|off` sets
   it, as does `conveyor.sh control rules flakyheld=on|off`,
 - `rules.docsweeps`: whether the loop files docs sweep cards. It is off at first, and a control record with no
-  `rules.docsweeps` reads as off. When it is on, the loop files one docs sweep card for each area of the docs list that
-  has entries and no open docs sweep card, at most one card for each area in 24 hours. When it is off, only
-  `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files one.
+  `rules.docsweeps` reads as off. When it is on, the loop files docs sweep cards of at most `rules.batchsize` entries each for each area of the docs list that
+  has entries and no open docs sweep card, at most one sweep for each area in 24 hours. When it is off, only
+  `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files them.
   `conveyor.sh control rules docsweeps=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
 - `rules.nightly`: whether the loop runs the nightly whole-suite test, the pack's `test.main` on main. It is opt-in:

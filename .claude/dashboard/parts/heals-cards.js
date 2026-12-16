@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// How many cards a batch of the self-heals list files, for the batch sheet's button (parts/heals-page.js, which asks
-// for it by name: DASH_APP.use). The page does not count them: it asks the build machine, `conveyor.sh heals batch
+// How many cards a batch of the self-heals list or a docs sweep files, for the batch sheet's button (parts/heals-page.js, which asks
+// for it by name: DASH_APP.use). The page does not count them: it asks the build machine, `conveyor.sh heals batch|docs
 // <area | -> --count <id>...` (healsbatch(), lib/heals.sh), which prints the number from the batch's own packing and
 // waits, and files nothing. A count of a large batch takes the build machine many seconds, under the list's lock that a
 // filing takes too, so the sheet asks it once for each set of ids kept: the answer is kept in the sheet (sh.count) by
@@ -21,7 +21,7 @@
     if (c.key === key) return c.n;
     if (c.flying || filing) return null;
     Object.assign(c, { key, n: null, flying: true });
-    post('control', { action: 'heals', args: ['batch', sh.area || '-', '--count', ...ids], repo: sh.repo })
+    post('control', { action: 'heals', args: [sh.list === 'docs' ? 'docs' : 'batch', sh.area || '-', '--count', ...ids], repo: sh.repo })
       .then((res) => res.text().then((t) => (res.ok && /^[0-9]+$/.test(String(t).trim()) ? Number(String(t).trim()) : null)))
       .catch(() => null)
       .then((n) => { c.flying = false; c.n = n; redraw(); });

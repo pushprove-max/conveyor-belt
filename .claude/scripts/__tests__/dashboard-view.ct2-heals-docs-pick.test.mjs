@@ -99,7 +99,7 @@ test('Docs multi-select: 412 entries checked open a sheet that files none until 
   assert.equal(sheetBtn('queue').disabled, false, 'Queue is on with 400 kept');
   await click(sheetBtn('queue'));
   await click(sheetBtn('queue'));
-  const sent = w.posts.splice(0).filter((p) => p.body.args && p.body.args[0] === 'docs');
+  const sent = w.posts.splice(0).filter((p) => p.body.args && p.body.args[0] === 'docs' && !p.body.args.includes('--count'));
   assert.equal(sent.length, 1);
   assert.equal(sent[0].body.args.slice(7).length, 400, 'the 400 kept ids are sent');
 });

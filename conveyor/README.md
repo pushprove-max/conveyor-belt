@@ -182,7 +182,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   seats, but a seat that you set for the issue keeps your setting ([Pick settings](../docs/configuration.md#pick-settings)).
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
-- `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list holds, a whole number
+- `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list or one docs sweep card holds, a whole number
   from 1 to 20, 10 at first (`conveyor.sh control rules batchsize=<1-20>`, or Batch card size on the Board's Rules tab; [Batch card size](../docs/configuration.md#batch-card-size)). A card filed before a change keeps its entries.
 - `healbatch`: the rule Auto-file self-heals batches, off by default. On, the loop files a Self-heals batch card of up
   to `rules.batchsize` (10 at first) self-heals entries for each area of the self-heals list with no open Self-heals batch card
@@ -585,9 +585,9 @@ the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals ba
 card", `-` for the entries with no area) files an area's open entries in batch cards of at most `rules.batchsize` (10 at first) entries each, each
 card with its entries as its scope, and marks each entry with its card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
-list, also while the control record's rule `rules.docsweeps` is off. That rule (`control rules docsweeps=on|off`,
-off at first and in a record with no such key) decides if the loop files a docs sweep card for each area with open
-entries and no open sweep card, at most one for each area in 24 hours. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card.
+list, packing entries into docs sweep cards of at most `rules.batchsize` (10 at first) entries each, also while the control record's rule `rules.docsweeps` is off. That rule (`control rules docsweeps=on|off`,
+off at first and in a record with no such key) decides if the loop files docs sweep cards for each area with open
+entries and no open sweep card, at most one sweep for each area in 24 hours. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card.
 After `retry`, the issue's review entries wait until its next card lands or closes.
 Before Conveyor picks the issue again, the entries wait while the issue is open on GitHub or Conveyor cannot
 read the list of open issues. If the issue is closed on GitHub and has no open card, the entries are ready for a batch.
