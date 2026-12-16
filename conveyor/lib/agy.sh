@@ -43,7 +43,7 @@ AGYANSWER=$AGYRESP' | .result | select(. != "")'
 # One agy run, headless (agy -p), in the folder it is called in: the prompt on stdin, given to agy as one user message
 # of stream-JSON input (stdin then ends, so agy ends after that turn), with an empty -p prompt, as agy refuses a prompt
 # of words with stream-JSON input and takes the next flag for the prompt when -p has no value, its events as stream-JSON lines on stdout, on
-# the model, at the effort when one is given (else agy's default for the model), then the flags given after it. Slash
+# the model, at the effort when one is given and does not conflict with an effort suffix on the model name (else agy's default for the model), then the flags given after it. Slash
 # commands are off, and its settings (AGYSETTINGS) ask nothing of a user: in print mode nobody answers. Its time limit
 # (--print-timeout) is the one given, under which timeout also ends it, as it ends the other CLIs: a tool call that
 # would ask for a permission can stall agy's print mode with no output and no end. The guards run before each of its
@@ -51,7 +51,10 @@ AGYANSWER=$AGYRESP' | .result | select(. != "")'
 AGYSETTINGS='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips":false,"showFeedbackSurvey":false,"historySize":0}'
 agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin())> [effort] [flag ...]
   local m e=() mo=() t=$1; m=$(jq -Rsc '{event: "user", message: {content: sub("\n$"; "")}}') || exit 1
-  [ -z "$2" ] || mo=(--model "$2"); [ -z "${3:-}" ] || e=(--effort "$3")
+  [ -z "$2" ] || mo=(--model "$2")
+  if [ -n "${3:-}" ] && ! { [[ $2 =~ .+-(minimal|low|medium|high|xhigh|max)$ ]] && [ "${BASH_REMATCH[1]}" != "$3" ]; }; then
+    e=(--effort "$3")
+  fi
   shift $(($# < 3 ? $# : 3))
   clifallback antigravity || exit 1
   unset CONVEYOR_AGY_FORM
