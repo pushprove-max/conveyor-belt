@@ -53,6 +53,7 @@
       app.setAttr(p.el, 'data-ct-off', on.has(id) ? null : '');
       app.setAttr(p.el, 'aria-hidden', on.has(id) ? null : 'true');
     });
+    app.pruneStale(null);
     if (cur.sub) last[cur.dest] = cur.sub;
     Object.assign(dock, CT.dockMove(dock, cur.dest));  // the Action Dock folds on Plan, and comes back as it was after it
     document.documentElement.dataset.ctDest = cur.dest;
@@ -400,6 +401,7 @@
   }
   function steer(repo) {
     app.params({ repo });
+    app.refollow();
     app.askParts();
     app.redrawAll();
     app.say(`Steering ${repo}`);

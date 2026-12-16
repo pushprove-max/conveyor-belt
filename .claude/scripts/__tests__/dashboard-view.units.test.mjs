@@ -487,3 +487,98 @@ test('/pulse keeps clicks, hotkeys and live updates on the selected project thro
     w.close();
   }
 });
+
+// Bug it catches (#3550): scoped SSE snapshot and panel events send empty board.others and tests.others, so /pulse
+// opened with no ?project= lost every non-steered project's queue, pick, push and test map unless it hydrates and
+// refreshes them via GET /part using partRevs and revsRun.
+test('/pulse without ?project= hydrates all projects via GET /part and preserves or refreshes them across scoped SSE events', async () => {
+  const w = new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window;
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const fetches = [];
+    let widgetQueueTitle = 'Widget v1 pick', widgetSources = 11;
+    w.fetch = async (url) => {
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      fetches.push(url);
+      if (url === '/part?repo=widgetshop&tab=overview') {
+        return { ok: true, json: async () => ({ panels: { board: { error: null, data: {
+          repo: 'widgetshop', repos: ['sample', 'widgetshop'], others: {},
+          control: { mode: 'run' }, queue: [{ issue: 42, title: widgetQueueTitle }], waits: [], landed: [], unpushed: [],
+        } } } }) };
+      }
+      if (url === '/part?repo=widgetshop&tab=tests') {
+        return { ok: true, json: async () => ({ panels: { tests: { error: null, data: {
+          repo: 'widgetshop', repos: ['sample', 'widgetshop'], others: {},
+          testMap: { state: 'made', sources: widgetSources, tests: 7, age: 0 },
+        } } } }) };
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    };
+    let feed;
+    w.EventSource = class extends w.EventTarget {
+      constructor(url) { super(); this.url = url; feed = this; }
+    };
+    const emit = (type, data) => feed.dispatchEvent(new w.MessageEvent(type, { data: JSON.stringify(data) }));
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    for (const script of [...doc.scripts]) {
+      const file = script.getAttribute('src').slice(1);
+      if (file !== 'data.js') w.eval(read(file));
+    }
+    assert.equal(feed.url, '/events');
+
+    const scoped = (run, bRev, sRev, wRev, sTitle) => {
+      const s = full();
+      s.panels.board.data = { ...s.panels.board.data, repo: 'sample', repos: ['sample', 'widgetshop'], others: {},
+        queue: [{ issue: 1, title: sTitle }] };
+      s.panels.tests.data = { ...s.panels.tests.data, repo: 'sample', repos: ['sample', 'widgetshop'], others: {},
+        testMap: { state: 'made', sources: 5, tests: 3, age: 0 } };
+      s.panels.machine.data.projects = [
+        { repo: 'sample', mode: 'run', used: 0, cap: 2 },
+        { repo: 'widgetshop', mode: 'run', used: 0, cap: 2 },
+      ];
+      return {
+        ...s,
+        revsRun: run,
+        revs: { ...Object.fromEntries(Object.keys(s.panels).map((k) => [k, 1])), board: bRev },
+        partRevs: { board: { sample: sRev, widgetshop: wRev }, tests: { sample: 1, widgetshop: 1 } },
+      };
+    };
+
+    // Initial scoped snapshot hydrates widgetshop board and tests via GET /part.
+    emit('snapshot', scoped('run-a', 1, 1, 1, 'Sample v1 pick'));
+    await settle(); await settle();
+    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=overview', '/part?repo=widgetshop&tab=tests']);
+    assert.match($('main').textContent, /Sample v1 pick/);
+    assert.match($('main').textContent, /Widget v1 pick/);
+    assert.match($('#machine').textContent, /11 src · 7 tests/);
+
+    // Sample-only incremental board panel event (widgetshop partRev stays 1) preserves widgetshop with zero fetch.
+    const s2 = scoped('run-a', 2, 2, 1, 'Sample v2 pick');
+    emit('panel', { id: 'board', rev: 2, partRevs: { sample: 2, widgetshop: 1 }, part: s2.panels.board, updatedAt: s2.updatedAt });
+    await settle();
+    assert.deepEqual(fetches, [], 'sample-only board update must not re-fetch widgetshop');
+    assert.match($('main').textContent, /Sample v2 pick/);
+    assert.match($('main').textContent, /Widget v1 pick/);
+
+    // Widgetshop partRev bump (1 -> 2) refreshes widgetshop board via GET /part without dropping it mid-flight.
+    widgetQueueTitle = 'Widget v2 pick';
+    const s3 = scoped('run-a', 3, 2, 2, 'Sample v2 pick');
+    emit('panel', { id: 'board', rev: 3, partRevs: { sample: 2, widgetshop: 2 }, part: s3.panels.board, updatedAt: s3.updatedAt });
+    assert.match($('main').textContent, /Widget v1 pick/, 'keeps widgetshop visible while refreshing');
+    await settle(); await settle();
+    assert.deepEqual(fetches.splice(0), ['/part?repo=widgetshop&tab=overview']);
+    assert.match($('main').textContent, /Widget v2 pick/);
+
+    // Server restart (new revsRun 'run-b', revs reset to 1) invalidates cached widgetshop parts and re-fetches both.
+    widgetQueueTitle = 'Widget run-b pick';
+    widgetSources = 19;
+    emit('snapshot', scoped('run-b', 1, 1, 1, 'Sample run-b pick'));
+    await settle(); await settle();
+    assert.deepEqual(fetches.splice(0).sort(), ['/part?repo=widgetshop&tab=overview', '/part?repo=widgetshop&tab=tests']);
+    assert.match($('main').textContent, /Widget run-b pick/);
+    assert.match($('#machine').textContent, /19 src · 7 tests/);
+  } finally {
+    w.close();
+  }
+});

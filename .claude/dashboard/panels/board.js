@@ -865,6 +865,14 @@
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;
+  window.DASH_APP.watchParts?.(() => {
+    const pushes = elOf(PUSH), whole = window.DASH_APP.partData('board');
+    if (window.DASH_APP.tab !== 'overview' || !pushes || !pushes.isConnected || pushes.closest('[data-ct-off]') || !S.ctx || S.ctx.picking() || !whole || !whole.repo) return [];
+    const only = S.ctx.param('project');
+    const repos = Array.isArray(whole.repos) ? whole.repos.filter((r) => typeof r === 'string' && r) : [];
+    if ((only && repos.includes(only)) || repos.length < 2) return [];
+    return repos.filter((r) => r !== whole.repo).map((r) => ['overview', r]);
+  });
 
   PANELS.forEach(([id, title, order]) => window.DASH_APP.panel({
     id,

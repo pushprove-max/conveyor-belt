@@ -1,0 +1,419 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Live SSE feed tests (dashboard_server_feed.py Events/Feed and dashboard_server_handler.py Handler.events()):
+project-scoped snapshot and incremental panel events, cross-project Rules model names, compact Self-heals summaries,
+idle-feed pause and on-demand refresh, reconnect rev monotonicity, and SEND_GAP coalescing."""
+import io
+import json
+import os
+import queue
+import threading
+import time
+import unittest
+from unittest import mock
+
+import dashboard_handlers as dh
+
+
+class _IdleCond(threading.Condition):
+    """Condition that signals an Event whenever a thread blocks with no timeout (Feed.run() idle wait)."""
+    def __init__(self):
+        super().__init__()
+        self.idle = threading.Event()
+
+    def wait(self, timeout=None):
+        if timeout is None:
+            self.idle.set()
+        return super().wait(timeout)
+
+
+class _EventStream:
+    """In-memory wfile for Handler.events(): queues each SSE frame and closes after `limit` frames."""
+    def __init__(self, limit):
+        self.limit, self.frames, self.closed = limit, queue.Queue(), threading.Event()
+        self._buf, self._head_done, self._sent = bytearray(), False, 0
+
+    def write(self, data):
+        if self.closed.is_set():
+            raise BrokenPipeError
+        self._buf.extend(data)
+        return len(data)
+
+    def flush(self):
+        if self.closed.is_set():
+            raise BrokenPipeError
+        if not self._head_done:
+            sep = self._buf.find(b'\r\n\r\n')
+            if sep < 0:
+                return
+            self._head_done = True
+            del self._buf[:sep + 4]
+        while (end := self._buf.find(b'\n\n')) >= 0:
+            raw = bytes(self._buf[:end]).decode()
+            del self._buf[:end + 2]
+            if raw.startswith(':'):
+                continue
+            ev, body = None, None
+            for line in raw.splitlines():
+                if line.startswith('event: '):
+                    ev = line[7:]
+                elif line.startswith('data: '):
+                    body = json.loads(line[6:])
+            self.frames.put((ev, body))
+            self._sent += 1
+            if self._sent >= self.limit:
+                raise BrokenPipeError
+
+
+class _JsonSpy:
+    """Proxy over json counting loads() and dumps() calls inside dashboard_server's namespace."""
+    def __init__(self, mod):
+        self._mod, self.loads_count, self.dumps_count = mod, 0, 0
+
+    def loads(self, *a, **k):
+        self.loads_count += 1
+        return self._mod.loads(*a, **k)
+
+    def dumps(self, *a, **k):
+        self.dumps_count += 1
+        return self._mod.dumps(*a, **k)
+
+    def __getattr__(self, name):
+        return getattr(self._mod, name)
+
+
+class _ClockProxy:
+    """Proxy over time exposing a controllable monotonic() clock for deterministic SEND_GAP checks."""
+    def __init__(self, mod, now):
+        self._mod, self._now = mod, now
+
+    def monotonic(self):
+        return self._now[0]
+
+    def __getattr__(self, name):
+        return getattr(self._mod, name)
+
+
+class SnapshotModelNames(unittest.TestCase):
+    def test_snapshot_keeps_each_projects_model_names(self):
+        # Bug it catches: the snapshot event left out other projects' Rules part (others empty), so the Belt named a
+        # card of project b by the shown project a's pack; it keeps each project's names (modelNames) for modelName.
+        rules = {'repo': 'a', 'repos': ['a', 'b'], 'prices': {'overrides': {'m1': {'name': 'Alpha'}}, 'names': {}, 'rates': {}},
+                 'others': {'b': {'repo': 'b', 'prices': {'overrides': {'m1': {'name': 'Beta'}}, 'names': None}}}}
+        data = {'updatedAt': '2026-12-08T00:00:00Z', 'panels': {'rules': {'error': None, 'data': rules}}}
+        body = dh.ds.Events(data, {'rules': 1}).event('snapshot', 'a').decode()
+        got = json.loads(body.split('data: ', 1)[1])['panels']['rules']['data']
+        want = {'a': {'overrides': {'m1': {'name': 'Alpha'}}, 'names': {}}, 'b': {'overrides': {'m1': {'name': 'Beta'}}, 'names': None}}
+        self.assertEqual((got['others'], got.get('modelNames')), ({}, want), f'snapshot of project a: rules data {got!r}')
+
+    def test_snapshot_sends_heals_summary_and_omits_heals_list(self):
+        # Bug it catches (#3549): shown_only() stripped heals without attaching a compact active-entry summary, forcing
+        # non-Self-heals tabs to eagerly fetch GET /part?tab=heals on startup just to paint the badge.
+        heals = [
+            {'repo': 'sample', 'entries': [{'id': 'a1'}, {'id': 'a2'}],
+             'docs': {'entries': [{'id': 'd1'}]}, 'dropped': [{'id': 'x1'}]},
+            {'repo': 'widgetshop', 'entries': [{'id': 'b1'}, None]},
+            {'repo': 'emptyrepo', 'entries': []},
+        ]
+        data = {'updatedAt': '2026-12-16T00:00:00Z', 'panels': {
+            'board': {'error': None, 'data': {'repo': 'sample', 'repos': ['sample', 'widgetshop', 'emptyrepo'], 'others': {}}},
+            'declined': {'error': None, 'data': {'lines': [{'id': 'l1'}], 'rest': [], 'heals': heals}},
+        }}
+        for repo in ('sample', 'widgetshop'):
+            body = dh.ds.Events(data, {'board': 1, 'declined': 1}).event('snapshot', repo).decode()
+            got = json.loads(body.split('data: ', 1)[1])['panels']['declined']['data']
+            self.assertNotIn('heals', got, f'snapshot of {repo} must omit full heals list')
+            self.assertEqual(got['lines'], [{'id': 'l1'}])
+            self.assertEqual(got.get('healsSummary'), {'active': 3, 'byRepo': {'sample': 2, 'widgetshop': 1, 'emptyrepo': 0}},
+                             f'snapshot of {repo}: healsSummary {got!r}')
+        # Full heals list stays intact for GET /part?tab=heals.
+        part = dh.ds.part_of(data['panels'], 'sample', 'heals')
+        self.assertEqual(part['declined']['data']['heals'], heals)
+        # Empty heals list still carries a zero summary; missing heals list carries no fabricated summary.
+        empty_data = {'updatedAt': '2026-12-16T00:00:00Z', 'panels': {'declined': {'error': None, 'data': {'lines': [], 'heals': []}}}}
+        empty_got = json.loads(dh.ds.Events(empty_data, {'declined': 1}).event('snapshot', None).decode().split('data: ', 1)[1])['panels']['declined']['data']
+        self.assertEqual(empty_got, {'lines': [], 'healsSummary': {'active': 0, 'byRepo': {}}})
+        no_heals = {'updatedAt': '2026-12-16T00:00:00Z', 'panels': {'declined': {'error': None, 'data': {'lines': []}}}}
+        no_heals_got = json.loads(dh.ds.Events(no_heals, {'declined': 1}).event('snapshot', None).decode().split('data: ', 1)[1])['panels']['declined']['data']
+        self.assertNotIn('healsSummary', no_heals_got)
+
+    def test_panel_event_scopes_project_parts_model_names_and_heals_summary(self):
+        # Bug it catches (#3550): Events.event('panel', ...) sent untrimmed others on PROJECT_PARTS and full heals
+        # (including dropped/docs) on declined instead of applying the same scoping as snapshot events.
+        heals = [
+            {'repo': 'sample', 'entries': [{'id': 'a1'}], 'docs': {'entries': [{'id': 'd1'}]}, 'dropped': [{'id': 'x1'}]},
+            {'repo': 'widgetshop', 'entries': [{'id': 'b1'}], 'dropped': []},
+        ]
+        board = {'repo': 'sample', 'repos': ['sample', 'widgetshop'], 'queue': [{'issue': 1}],
+                 'open': {'split': {'queued': 3, 'you': 1, 'labelOrRule': 2}},
+                 'others': {'widgetshop': {'repo': 'widgetshop', 'queue': [{'issue': 2}],
+                                           'open': {'split': {'queued': 4, 'you': 0, 'labelOrRule': 1}}}}}
+        rules = {'repo': 'sample', 'repos': ['sample', 'widgetshop'], 'cores': {'slots': 2},
+                 'prices': {'overrides': {'m1': {'name': 'Alpha'}}, 'names': {}},
+                 'others': {'widgetshop': {'repo': 'widgetshop', 'prices': {'overrides': {'m1': {'name': 'Beta'}}, 'names': {}}}}}
+        data = {'updatedAt': '2026-12-16T00:00:00Z', 'panels': {
+            'board': {'error': None, 'data': board},
+            'rules': {'error': None, 'data': rules},
+            'declined': {'error': None, 'data': {'lines': [{'id': 'l1'}], 'heals': heals}},
+            'tests': {'error': 'boom', 'data': None},
+        }}
+        ev = dh.ds.Events(data, {'board': 2, 'rules': 3, 'declined': 4, 'tests': 5})
+
+        def parse(b):
+            return json.loads(b.decode().split('data: ', 1)[1])
+
+        b_w = parse(ev.event('panel', 'board', 'widgetshop'))
+        b_s = parse(ev.event('panel', 'board', 'sample'))
+        b_g = parse(ev.event('panel', 'board', 'ghost'))
+        want_splits = {'sample': {'queued': 3, 'you': 1, 'labelOrRule': 2},
+                       'widgetshop': {'queued': 4, 'you': 0, 'labelOrRule': 1}}
+        self.assertEqual((b_w['id'], b_w['rev'], b_w['part']['data']),
+                         ('board', 2, {'repo': 'widgetshop', 'repos': ['sample', 'widgetshop'], 'queue': [{'issue': 2}],
+                                       'open': {'split': {'queued': 4, 'you': 0, 'labelOrRule': 1}},
+                                       'others': {}, 'openSplits': want_splits}))
+        self.assertEqual((b_s['part']['data']['repo'], b_s['part']['data']['others'], b_s['part']['data']['openSplits']),
+                         ('sample', {}, want_splits))
+        self.assertEqual((b_g['part']['data']['repo'], b_g['part']['data']['others'], b_g['part']['data']['openSplits']),
+                         ('sample', {}, want_splits))
+        # Missing open.split for a project still records an empty split entry so head.js shows a dash instead of a partial sum.
+        missing_split = {'updatedAt': 't', 'panels': {'board': {'error': None, 'data': {
+            'repo': 'sample', 'repos': ['sample', 'widgetshop'], 'open': {'split': {'queued': 2, 'you': 1, 'labelOrRule': 0}},
+            'others': {'widgetshop': {'repo': 'widgetshop'}},
+        }}}}
+        ms_got = parse(dh.ds.Events(missing_split, {'board': 1}).event('panel', 'board', 'sample'))['part']['data']
+        self.assertEqual(ms_got['openSplits'], {'sample': {'queued': 2, 'you': 1, 'labelOrRule': 0}, 'widgetshop': {}})
+        r_w = parse(ev.event('panel', 'rules', 'widgetshop'))['part']['data']
+        self.assertEqual((r_w['repo'], r_w['others'], r_w['cores']), ('widgetshop', {}, {'slots': 2}))
+        self.assertEqual(r_w['modelNames'], {
+            'sample': {'overrides': {'m1': {'name': 'Alpha'}}, 'names': {}},
+            'widgetshop': {'overrides': {'m1': {'name': 'Beta'}}, 'names': {}},
+        })
+        dec = parse(ev.event('panel', 'declined', 'widgetshop'))['part']['data']
+        self.assertNotIn('heals', dec)
+        self.assertEqual(dec, {'lines': [{'id': 'l1'}], 'healsSummary': {'active': 2, 'byRepo': {'sample': 1, 'widgetshop': 1}}})
+        self.assertEqual(parse(ev.event('panel', 'tests', 'widgetshop'))['part'], {'error': 'boom', 'data': None})
+        # Odd data: empty heals yields zero summary, missing heals omits healsSummary.
+        empty_dec = parse(dh.ds.Events({'updatedAt': 't', 'panels': {'declined': {'error': None, 'data': {'lines': [], 'heals': []}}}},
+                                       {'declined': 1}).event('panel', 'declined', 'sample'))['part']['data']
+        self.assertEqual(empty_dec, {'lines': [], 'healsSummary': {'active': 0, 'byRepo': {}}})
+        no_heals = parse(dh.ds.Events({'updatedAt': 't', 'panels': {'declined': {'error': None, 'data': {'lines': []}}}},
+                                      {'declined': 1}).event('panel', 'declined', 'sample'))['part']['data']
+        self.assertNotIn('healsSummary', no_heals)
+
+
+class FeedEvents(unittest.TestCase):
+    def setUp(self):
+        dh.fresh()
+        self.jar = dh.login(trust=True, label='events-test')[1]
+        dh.ds.drop_reads()
+        self.addCleanup(dh.ds.drop_reads)
+
+    def _start_feed(self, name, initial=None):
+        """Creates a Feed with an _IdleCond in a fresh subdir, starts its background thread, and registers cleanup."""
+        d = os.path.join(dh.TOP, name)
+        os.makedirs(d)
+        feed = dh.ds.Feed(d)
+        if initial is not None:
+            self._replace_data(feed, initial)
+        cond = _IdleCond()
+        feed.cond = cond
+        runner = threading.Thread(target=feed.run, daemon=True)
+        runner.start()
+        self.addCleanup(lambda: (feed.stop(), runner.join(5)))
+        self.assertTrue(cond.idle.wait(5), 'Feed.run() did not enter idle wait with zero followers')
+        return feed, cond
+
+    @staticmethod
+    def _replace_data(feed, raw):
+        tmp = feed.path + '.tmp'
+        dh.write(tmp, raw)
+        os.replace(tmp, feed.path)
+
+    def _open_events(self, feed, limit, path='/events'):
+        """Runs a real Handler.events() request in a background thread and returns (stream, thread)."""
+        stream = _EventStream(limit)
+        raw = f'GET {path} HTTP/1.1\r\nHost: {dh.H}\r\nCookie: {self.jar.header()}\r\n\r\n'.encode()
+        h = dh.ds.Handler.__new__(dh.ds.Handler)
+        h.server, h.client_address, h.directory, h.request = dh.SERVER, ('127.0.0.1', 50000), dh.OUT, None
+        h.rfile, h.wfile, h.close_connection = io.BytesIO(raw), stream, True
+        t = threading.Thread(target=h.handle_one_request, daemon=True)
+        t.start()
+
+        def close():
+            stream.closed.set()
+            with feed.cond:
+                feed.version += 1
+                feed.cond.notify_all()
+            t.join(5)
+
+        self.addCleanup(close)
+        return stream, t
+
+    def test_idle_feed_skips_background_parsing_and_refreshes_on_demand(self):
+        # Bug it catches (#3548): Feed.run() parsed and serialized data.js in the background even with zero SSE
+        # followers; idle updates must not parse, while GET /part, bench_tag(), and GET /events refresh synchronously
+        # and keep last-good data on invalid input.
+        def snap(v, runs_key):
+            return 'window.DATA = ' + json.dumps({
+                'updatedAt': f'2026-12-16T00:00:0{v}Z',
+                'panels': {'bench': {'error': None, 'data': {
+                    'repo': 'sample', 'repos': ['sample'], 'others': {}, 'runsKey': runs_key, 'v': v,
+                }}},
+            }) + ';\n'
+
+        spy = _JsonSpy(json)
+        with mock.patch.object(dh.ds, 'json', spy):
+            feed, cond = self._start_feed('feed-idle', initial=snap(0, 'k0'))
+            with mock.patch.object(dh.ds, 'FEED', [feed]):
+                # Startup and stream updates with zero followers trigger zero background parsing or panel serialization.
+                self._replace_data(feed, snap(1, 'k1'))
+                self._replace_data(feed, snap(2, 'k2'))
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version, feed.data), (0, 0, 0, None),
+                                 'zero-follower updates must not trigger background Feed parsing or serialization')
+
+                # Direct GET /part synchronously refreshes to the newest snapshot and leaves Feed.run() idle.
+                cond.idle.clear()
+                r = dh.get('/part?repo=sample&tab=bench', self.jar)
+                self.assertEqual((r.status, r.json()['panels']['bench']['data']['v'], feed.version), (200, 2, 1))
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not stay idle after GET /part refresh')
+
+                # Another update while still idle is not parsed in the background; bench_tag() refreshes it on demand.
+                before_bench = (spy.loads_count, spy.dumps_count)
+                self._replace_data(feed, snap(3, 'k3'))
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_bench, 1))
+                cond.idle.clear()
+                tag = dh.ds.bench_tag()
+                self.assertEqual((json.loads(tag)['data']['runsKey'], feed.version), ('k3', 2))
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not stay idle after bench_tag() refresh')
+
+                # Invalid data.js while idle is skipped in the background and retains last-good data for /part and /events.
+                before_bad = (spy.loads_count, spy.dumps_count)
+                self._replace_data(feed, 'window.DATA = {broken')
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_bad, 2))
+                r_bad = dh.get('/part?repo=sample&tab=bench', self.jar)
+                self.assertEqual((r_bad.status, r_bad.json()['panels']['bench']['data']['v']), (200, 3))
+
+                cond.idle.clear()
+                s1, t1 = self._open_events(feed, limit=1)
+                ev1, body1 = s1.frames.get(timeout=5)
+                t1.join(5)
+                self.assertEqual((ev1, body1['panels']['bench']['data']['v'], body1['revs'], body1['revsRun']),
+                                 ('snapshot', 3, {'bench': 2}, feed.revs_run))
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not return to idle after SSE follower disconnected')
+
+                # Repairing data.js while idle skips background parsing; subscribing parses it once and refreshes.
+                before_ok = (spy.loads_count, spy.dumps_count)
+                self._replace_data(feed, snap(4, 'k4'))
+                self.assertEqual((spy.loads_count, spy.dumps_count, feed.version), (*before_ok, 2))
+                cond.idle.clear()
+                s2, t2 = self._open_events(feed, limit=1)
+                ev2, body2 = s2.frames.get(timeout=5)
+                t2.join(5)
+                self.assertEqual((ev2, body2['panels']['bench']['data']['v'], body2['revs'], body2['revsRun']),
+                                 ('snapshot', 4, {'bench': 3}, feed.revs_run))
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not return to idle after second SSE follower left')
+                self.assertEqual(spy.loads_count - before_ok[0], 1, 'subscribe + woken run() must parse data.js once')
+
+    def test_feed_reconnect_preserves_revs_revs_run_and_held_panel_timing(self):
+        # Bug it catches (#3548): reconnecting SSE followers after an idle pause must keep revsRun, advance panel revs
+        # monotonically across disappearance and return, hold fast updates for SEND_GAP and release the newest data,
+        # and still enforce MAX_FOLLOWERS.
+        now = [100.0]
+        clock = _ClockProxy(time, now)
+        with mock.patch.object(dh.ds, 'time', clock):
+            feed, cond = self._start_feed('feed-revs')
+            with mock.patch.object(dh.ds, 'FEED', [feed]):
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t1","panels":{"a":1,"b":1}};\n')
+                s1, t1 = self._open_events(feed, limit=2)
+                ev1, snap1 = s1.frames.get(timeout=5)
+                self.assertEqual((ev1, snap1['panels'], snap1['revs']), ('snapshot', {'a': 1, 'b': 1}, {'a': 1, 'b': 1}))
+                run_id = snap1['revsRun']
+                self.assertEqual(run_id, feed.revs_run)
+
+                # While follower 1 is connected, panel `a` disappears; Feed.run() delivers the update and then idles
+                # once follower 1 disconnects.
+                cond.idle.clear()
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t2","panels":{"b":1}};\n')
+                self.assertEqual(s1.frames.get(timeout=5), ('updated', {'updatedAt': 't2'}))
+                t1.join(5)
+                self.assertEqual(feed.followers, 0)
+                self.assertTrue(cond.idle.wait(5), 'Feed.run() did not idle after follower 1 disconnected')
+
+                # While idle, panel `a` returns with its original value; nothing parses until follower 2 subscribes,
+                # and when it does `a` gets rev 2 (never reusing rev 1) under the same revsRun.
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t3","panels":{"a":1,"b":1}};\n')
+                self.assertEqual(feed.version, 2)
+                now[0] = 102.0
+                s2, t2 = self._open_events(feed, limit=4)
+                ev2, snap2 = s2.frames.get(timeout=5)
+                self.assertEqual((ev2, snap2['panels'], snap2['revs'], snap2['revsRun']),
+                                 ('snapshot', {'a': 1, 'b': 1}, {'a': 2, 'b': 1}, run_id))
+
+                # MAX_FOLLOWERS cap still refuses excess SSE connections with 503.
+                with mock.patch.object(dh.ds, 'MAX_FOLLOWERS', 1):
+                    cap = dh.get('/events', self.jar)
+                self.assertEqual((cap.status, feed.followers), (503, 1))
+
+                # Two updates within SEND_GAP hold panel `a`, then release only its newest value once SEND_GAP passes.
+                now[0] = 102.2
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t4","panels":{"a":2,"b":1}};\n')
+                self.assertEqual(s2.frames.get(timeout=5), ('updated', {'updatedAt': 't4'}))
+
+                now[0] = 102.5
+                self._replace_data(feed, 'window.DATA = {"updatedAt":"t5","panels":{"a":3,"b":1}};\n')
+                self.assertEqual(s2.frames.get(timeout=5), ('updated', {'updatedAt': 't5'}))
+
+                now[0] = 103.0
+                self.assertEqual(s2.frames.get(timeout=5),
+                                 ('panel', {'id': 'a', 'part': 3, 'rev': 4, 'updatedAt': 't5'}))
+                t2.join(5)
+                self.assertEqual(feed.followers, 0)
+
+    def test_events_stream_scopes_incremental_panel_events_per_client_repo(self):
+        # Bug it catches (#3550): Handler.events() sent incremental panel events without the follower's active ?repo=,
+        # leaking other projects' parts and full Self-heals history over SSE.
+        def snap(at, q_s, q_w, w_model, h_n):
+            payload = {'updatedAt': at, 'panels': {
+                'board': {'error': None, 'data': {
+                    'repo': 'sample', 'repos': ['sample', 'widgetshop'], 'queue': [{'issue': q_s}],
+                    'others': {'widgetshop': {'repo': 'widgetshop', 'queue': [{'issue': q_w}]}},
+                }},
+                'rules': {'error': None, 'data': {
+                    'repo': 'sample', 'repos': ['sample', 'widgetshop'],
+                    'prices': {'overrides': {'m1': {'name': 'Alpha'}}, 'names': {}},
+                    'others': {'widgetshop': {'repo': 'widgetshop', 'prices': {'overrides': {'m1': {'name': w_model}}, 'names': {}}}},
+                }},
+                'declined': {'error': None, 'data': {
+                    'lines': [{'id': f'l{h_n}'}],
+                    'heals': [{'repo': 'sample', 'entries': [{'id': f'e{i}'} for i in range(h_n)], 'dropped': [{'id': 'old'}]}],
+                }},
+            }}
+            return f'window.DATA = {json.dumps(payload)};\n'
+
+        now = [200.0]
+        with mock.patch.object(dh.ds, 'time', _ClockProxy(time, now)):
+            feed, _cond = self._start_feed('feed-scoped')
+            with mock.patch.object(dh.ds, 'FEED', [feed]):
+                self._replace_data(feed, snap('t1', 1, 10, 'Beta', 1))
+                s1, t1 = self._open_events(feed, limit=4, path='/events?repo=sample')
+                s2, t2 = self._open_events(feed, limit=4, path='/events?repo=widgetshop')
+                self.assertEqual(s1.frames.get(timeout=5)[0], 'snapshot')
+                self.assertEqual(s2.frames.get(timeout=5)[0], 'snapshot')
+                now[0] = 202.0
+                self._replace_data(feed, snap('t2', 2, 20, 'Beta Two', 2))
+                got1 = {b['id']: b['part']['data'] for _e, b in (s1.frames.get(timeout=5) for _ in range(3))}
+                got2 = {b['id']: b['part']['data'] for _e, b in (s2.frames.get(timeout=5) for _ in range(3))}
+                t1.join(5)
+                t2.join(5)
+                self.assertEqual((got1['board']['repo'], got1['board']['queue'], got1['board']['others']), ('sample', [{'issue': 2}], {}))
+                self.assertEqual((got2['board']['repo'], got2['board']['queue'], got2['board']['others']), ('widgetshop', [{'issue': 20}], {}))
+                self.assertEqual((got1['rules']['repo'], got1['rules']['others'], got1['rules']['modelNames']['widgetshop']['overrides']['m1']['name']),
+                                 ('sample', {}, 'Beta Two'))
+                self.assertEqual((got2['rules']['repo'], got2['rules']['others'], got2['rules']['modelNames']['sample']['overrides']['m1']['name']),
+                                 ('widgetshop', {}, 'Alpha'))
+                for g in (got1, got2):
+                    self.assertNotIn('heals', g['declined'])
+                    self.assertEqual(g['declined']['healsSummary'], {'active': 2, 'byRepo': {'sample': 2}})
+
+
+if __name__ == '__main__':
+    unittest.main()

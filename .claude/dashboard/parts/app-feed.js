@@ -5,13 +5,13 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
+  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow,
     arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
     dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
     setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when, withOlder;
-  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
+  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, panelUpdated, lacks, feedAsk, refollow,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
@@ -27,10 +27,11 @@
     if (typeof p.mod.older === 'function' && histDue() && olderShown()) readHistory();
     const older = typeof p.mod.older === 'function' && p.hist !== app.histVer;
     p.hist = app.histVer;
-    // The model names (modelName) and the project choice (pickKey: another part's project list decides it) are part of
-    // what a panel shows: a new alias or name, or a choice that changed, draws it again, whole.
+    // The model names (modelName), project choice (pickKey) and waiting state (waiting: a same-rev snapshot after a
+    // project switch leaves loading) are part of what a panel shows: any change draws it again, whole.
     // The part drawn, and each part the panel reads (reads, panel()), is known by its rev from the live feed (revOf); one with none (data.js) by its text.
-    const names = namesKey() + pickKey(p.mod), rev = revOf(partOf(p.mod.id), part), known = (x, r) => (r === null ? `json ${JSON.stringify(x === undefined ? null : x)}` : `rev ${r}`);
+    const wait = waiting(p.mod), waitKey = wait ? `|wait:${wait.failed || ''}` : '';
+    const names = namesKey() + pickKey(p.mod) + waitKey, rev = revOf(partOf(p.mod.id), part), known = (x, r) => (r === null ? `json ${JSON.stringify(x === undefined ? null : x)}` : `rev ${r}`);
     const drawn = [known(part, rev)].concat(app.readsOf(p.mod.id).map((id) => { const x = app.last ? app.last.panels[id] : null; return known(x, revOf(id, x)); })).join('\n');
     if (p.drawn === drawn && p.names === names && !older && !stale) {
       if (p.state === 'ready' && !p.note && typeof p.mod.same === 'function') {
@@ -59,6 +60,8 @@
   // The revs of a snapshot's panels (revs: {panel id: rev}): only a whole number from 1 is a rev.
   const revOk = (v) => Number.isInteger(v) && v >= 1;
   const revsOf = (revs) => new Map(revs && typeof revs === 'object' && !Array.isArray(revs) ? Object.entries(revs).filter(([, v]) => revOk(v)) : []);
+  const partRevsOf = (m) => new Map(m && typeof m === 'object' && !Array.isArray(m)
+    ? Object.entries(m).filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v)).map(([k, v]) => [k, revsOf(v)]) : []);
   // What is wrong with a panel's part, {state, message, raw}: the state 'error' with what the panel says, or 'ready'.
   function partFault(part) {
     const from = remote() ? 'the build machine' : 'Conveyor', From = remote() ? 'The build machine' : 'Conveyor';
@@ -579,10 +582,10 @@
     if (!data || typeof data !== 'object' || !data.panels || typeof data.panels !== 'object') { failed(); return; }
     app.loaded = true; app.failedLoads = 0;
     const was = app.last;
-    // run: the server's run the revs count in (revsRun, dashboard_server_base.py Events); null when it names none.
+    // run: the server's run the revs count in (revsRun, dashboard_server_feed.py Events); null when it names none.
     const run = typeof data.revsRun === 'string' && data.revsRun ? data.revsRun : null;
     const idleCycleMs = secMs(data.idleCycleSec, null);
-    app.last = { updatedAt: data.updatedAt, idleCycleMs, panels: Object.assign({}, data.panels), revs: revsOf(data.revs), run, cut: cut === true };
+    app.last = { updatedAt: data.updatedAt, idleCycleMs, panels: Object.assign({}, data.panels), revs: revsOf(data.revs), partRevs: partRevsOf(data.partRevs), run, cut: cut === true };
     keepAsked(was); askParts();
     // A panel event the scroll holds (app-hold.js) is older than this snapshot: drawn when the hold ends, it would undo it.
     dropHeld('panel:');
@@ -622,9 +625,16 @@
       && (panels.has(msg.id) || (!app.grid && Object.prototype.hasOwnProperty.call(app.last.panels, msg.id)));
     const names = namesKey();
     if (known) {
+      const wasPart = app.last.panels[msg.id], wasRev = app.last.revs.get(msg.id);
+      const wasPartRevs = app.last.partRevs instanceof Map ? app.last.partRevs.get(msg.id) : null;
       app.last.panels[msg.id] = msg.part;
       // A part with no rev is compared by its text, as a part of data.js is.
       if (revOk(msg.rev)) app.last.revs.set(msg.id, msg.rev); else app.last.revs.delete(msg.id);
+      if (app.last.partRevs instanceof Map) {
+        if (msg.partRevs && typeof msg.partRevs === 'object' && !Array.isArray(msg.partRevs)) app.last.partRevs.set(msg.id, revsOf(msg.partRevs));
+        else app.last.partRevs.delete(msg.id);
+      }
+      panelUpdated(msg.id, wasPart, wasRev, wasPartRevs);
     }
     title();
     if (doc.hidden) return;
@@ -696,21 +706,23 @@
     if (typeof window.EventSource !== 'function' || !/^https?:$/.test(window.location.protocol)) return false;
     const es = new window.EventSource(feedAsk());  // the project in view's snapshot (app-tabs.js)
     app.feed = es;
-    const read = (fn) => (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } fn(m); };
-    es.addEventListener('open', () => feedChanged(true));
+    // Ignore late events from an earlier EventSource closed by a project switch (refollow()).
+    const live = (fn) => (...a) => { if (app.feed === es) fn(...a); };
+    const read = (fn) => live((e) => { let m; try { m = JSON.parse(e.data); } catch { return; } fn(m); });
+    es.addEventListener('open', live(() => feedChanged(true)));
     es.addEventListener('snapshot', read((m) => { app.feedSeq += 1; feedChanged(true); apply(m, true); }));
-    const onPanel = (m) => hold(`panel:${m && m.id}`,() => applyPanel(m));
+    const onPanel = (m) => hold(`panel:${m && m.id}`, () => { if (app.feed === es) applyPanel(m); });
     es.addEventListener('panel', read(onPanel));
     es.addEventListener('updated', read(onPanel));
-    es.addEventListener('error', () => {
+    es.addEventListener('error', live(() => {
       feedChanged(false);
       // The feed did not open at start: the page draws from data.js now, not at the next refresh.
       if (!app.loaded && !app.dataAsked) readData();
       // A feed the server refused (logged out, too many followers) is closed for good: data.js is read meanwhile,
       // which also finds a lost login, and the feed is asked for again later.
-      if (es.readyState === 2 && app.feed === es) { app.feed = null; window.setTimeout(follow, RETRY_MS); }
-      else if (app.feed === es) refollow();
-    });
+      if (es.readyState === 2) { app.feed = null; window.setTimeout(follow, RETRY_MS); }
+      else refollow();
+    }));
     return true;
   }
   function failed() {

@@ -86,3 +86,304 @@ test('app-pins: broadcasts omitting holds are delivered as holds false; non-bool
     [null, 'sample', rec, 1236, false],
   ]));
 });
+
+// Helper: fresh in-process parts/app-tabs.js instance with a controllable fetch stub, URL, tab, and parts.
+function tabsHarness({ query = '?tab=selfheals&project=sample&repo=sample', tab = 'selfheals', fetchImpl } = {}) {
+  const asks = [], url = { href: `http://localhost/${query}` };
+  const fetch = (u) => {
+    asks.push(u);
+    return fetchImpl(u);
+  };
+  const win = {
+    location: { protocol: 'http:', get href() { return url.href; } },
+    history: { state: null, replaceState(_s, _t, u) { url.href = String(u); }, pushState(_s, _t, u) { url.href = String(u); } },
+    localStorage: { setItem() {}, getItem() { return null; } },
+    fetch,
+    DASH_APP: { core(fn) { Object.assign(core, fn(core)); } },
+  };
+  const core = {
+    tab,
+    last: null,
+    feed: null,
+    steers: false,
+    alsoAsks: [],
+    TABS: [['overview', 'Overview'], ['rules', 'Rules'], ['tests', 'Tests'], ['bench', 'Benchmarks'], ['selfheals', 'Self-heals'], ['plan', 'Plan']],
+    TAB_KEY: 't',
+    panels: new Map(),
+    modules: new Map(),
+    headMod: { machine: { part: 'board' } },
+    layouts: { overview: { collapsed: [], hidden: [] }, rules: { collapsed: [], hidden: [] }, selfheals: { collapsed: [], hidden: [] }, plan: { collapsed: [], hidden: [] } },
+    grid: { classList: { remove() {} } },
+    bind: (f) => f(),
+    idsOf: () => [],
+    readsOf: () => [],
+    drawsFrom: () => false,
+    partOf: (id) => (id === 'selfheals' ? 'declined' : id),
+    tabOf: (id) => (id === 'selfheals' ? 'selfheals' : id === 'rules' ? 'rules' : 'overview'),
+    draw() {},
+    drawHead() {},
+    drawTabs() {},
+    applyLayout() {},
+    arrange() {},
+    arrangeSoon() {},
+    follow() {},
+    say() {},
+  };
+  vm.runInNewContext(read('parts/app-tabs.js'), { window: win, URL, Map, Set, Array, Object, Number, Boolean, String, JSON, encodeURIComponent, decodeURIComponent });
+  return { core, asks, win, url };
+}
+const okJson = (body) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+const errResp = (code, msg) => Promise.resolve({ ok: false, status: code, text: () => Promise.resolve(msg) });
+const tick = () => new Promise((r) => setImmediate(r));
+
+// Bug it catches (#3550 E1): real incremental panel events always carry a bumped panel rev, so panelUpdated() dropped
+// loaded Self-heals, Rules others, and Card Inspector project data on every live change, flashing skeletons or errors.
+test('incremental panel events with bumped rev keep unchanged scopes without re-fetch and keep active changed scopes across refresh or failure', async () => {
+  let healsResp = () => okJson({ panels: { declined: { error: null, data: { heals: [{ repo: 'sample', entries: [{ id: 'h1' }] }] } } } });
+  let rulesResp = () => okJson({ panels: { rules: { error: null, data: { repo: 'widgetshop', tag: 'w1' } } } });
+  let overviewResp = () => okJson({ panels: { board: { error: null, data: { repo: 'widgetshop', q: 'w1' } }, rules: { error: null, data: { repo: 'widgetshop', tag: 'w1' } } } });
+  const { core, asks } = tabsHarness({
+    fetchImpl: (u) => (u.includes('tab=heals') ? healsResp() : u.includes('tab=rules') ? rulesResp() : overviewResp()),
+  });
+
+  // Seed initial cut snapshot with per-scope partRevs and load Self-heals.
+  core.last = {
+    cut: true,
+    run: 'run-a',
+    revs: new Map([['declined', 1], ['rules', 1], ['board', 1]]),
+    partRevs: new Map([['declined', new Map([['heals', 1]])], ['rules', new Map([['sample', 1], ['widgetshop', 1]])], ['board', new Map([['sample', 1], ['widgetshop', 1]])]]),
+    panels: {
+      board: { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {}, q: 's1' } },
+      rules: { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {}, tag: 's1' } },
+      declined: { error: null, data: { lines: [{ id: 'l1' }], healsSummary: { active: 1, byRepo: { sample: 1 } } } },
+    },
+  };
+  core.askParts();
+  await tick(); await tick();
+  assert.deepEqual(asks, ['part?repo=sample&tab=heals']);
+  assert.equal(core.last.panels.declined.data.heals[0].entries[0].id, 'h1');
+  assert.equal(core.waiting({ id: 'selfheals' }), null);
+
+  // 1) Real bumped-rev declined event where only lines changed (partRevs.heals stays 1): keeps heals with zero fetch.
+  asks.length = 0;
+  let wasPart = core.last.panels.declined, wasRev = 1, wasPartRevs = core.last.partRevs.get('declined');
+  core.last.panels.declined = { error: null, data: { lines: [{ id: 'l2' }], healsSummary: { active: 1, byRepo: { sample: 1 } } } };
+  core.last.revs.set('declined', 2);
+  core.last.partRevs.set('declined', new Map([['heals', 1]]));
+  core.panelUpdated('declined', wasPart, wasRev, wasPartRevs);
+  assert.deepEqual(asks, [], 'unchanged heals partRev must not re-fetch heals');
+  assert.equal(core.last.panels.declined.data.heals[0].entries[0].id, 'h1', 'loaded heals kept on bumped declined rev');
+  assert.equal(core.waiting({ id: 'selfheals' }), null, 'no loading state when heals kept');
+
+  // 2) Real bumped-rev declined event where heals changed (partRevs.heals 1 -> 2) and GET /part fails: keeps loaded
+  // heals (no loading skeleton, no error state discarding the list), then updates in place when a later fetch succeeds.
+  let releaseFail;
+  const failGate = new Promise((r) => { releaseFail = r; });
+  healsResp = () => failGate.then(() => errResp(502, 'offline'));
+  wasPart = core.last.panels.declined; wasRev = 2; wasPartRevs = core.last.partRevs.get('declined');
+  core.last.panels.declined = { error: null, data: { lines: [{ id: 'l2' }], healsSummary: { active: 2, byRepo: { sample: 2 } } } };
+  core.last.revs.set('declined', 3);
+  core.last.partRevs.set('declined', new Map([['heals', 2]]));
+  core.panelUpdated('declined', wasPart, wasRev, wasPartRevs);
+  assert.deepEqual(asks, ['part?repo=sample&tab=heals'], 'changed heals partRev triggers background refresh');
+  assert.equal(core.waiting({ id: 'selfheals' }), null, 'no skeleton while heals refresh is in flight');
+  assert.equal(core.last.panels.declined.data.heals[0].entries[0].id, 'h1', 'previous heals stays visible while refreshing');
+  releaseFail();
+  await tick(); await tick();
+  assert.equal(core.waiting({ id: 'selfheals' }), null, 'failed heals refresh does not discard open list to error state');
+  assert.equal(core.last.panels.declined.data.heals[0].entries[0].id, 'h1');
+
+  // Next declined event (even with same heals partRev 2) retries because heals is still stale, and updates in place.
+  asks.length = 0;
+  healsResp = () => okJson({ panels: { declined: { error: null, data: { heals: [{ repo: 'sample', entries: [{ id: 'h2' }] }] } } } });
+  wasPart = core.last.panels.declined; wasRev = 3; wasPartRevs = core.last.partRevs.get('declined');
+  core.last.panels.declined = { error: null, data: { lines: [{ id: 'l3' }], healsSummary: { active: 2, byRepo: { sample: 2 } } } };
+  core.last.revs.set('declined', 4);
+  core.last.partRevs.set('declined', new Map([['heals', 2]]));
+  core.panelUpdated('declined', wasPart, wasRev, wasPartRevs);
+  await tick(); await tick();
+  assert.deepEqual(asks, ['part?repo=sample&tab=heals']);
+  assert.equal(core.last.panels.declined.data.heals[0].entries[0].id, 'h2', 'heals updates in place on recovery');
+
+  // 3) Rules tab: sample-only rules event keeps others.widgetshop with zero fetch; widgetshop change keeps it visible
+  // while refreshing in background and updates in place.
+  core.setTab('rules', false);
+  await tick(); await tick();
+  assert.equal(core.last.panels.rules.data.others.widgetshop.tag, 'w1');
+  asks.length = 0;
+  wasPart = core.last.panels.rules; wasRev = 1; wasPartRevs = core.last.partRevs.get('rules');
+  core.last.panels.rules = { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {}, tag: 's2' } };
+  core.last.revs.set('rules', 2);
+  core.last.partRevs.set('rules', new Map([['sample', 2], ['widgetshop', 1]]));
+  core.panelUpdated('rules', wasPart, wasRev, wasPartRevs);
+  assert.deepEqual(asks, [], 'sample-only rules change does not re-fetch widgetshop');
+  assert.equal(core.last.panels.rules.data.others.widgetshop.tag, 'w1');
+  assert.equal(core.waiting({ id: 'rules' }), null);
+
+  let releaseRules;
+  const rulesGate = new Promise((r) => { releaseRules = r; });
+  rulesResp = () => rulesGate.then(() => okJson({ panels: { rules: { error: null, data: { repo: 'widgetshop', tag: 'w2' } } } }));
+  wasPart = core.last.panels.rules; wasRev = 2; wasPartRevs = core.last.partRevs.get('rules');
+  core.last.panels.rules = { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {}, tag: 's2' } };
+  core.last.revs.set('rules', 3);
+  core.last.partRevs.set('rules', new Map([['sample', 2], ['widgetshop', 2]]));
+  core.panelUpdated('rules', wasPart, wasRev, wasPartRevs);
+  assert.deepEqual(asks, ['part?repo=widgetshop&tab=rules']);
+  assert.equal(core.waiting({ id: 'rules' }), null, 'Rules tab never flashes loading skeleton while widgetshop refreshes');
+  assert.equal(core.last.panels.rules.data.others.widgetshop.tag, 'w1', 'loaded widgetshop Rules kept while refreshing');
+  releaseRules();
+  await tick(); await tick();
+  assert.equal(core.last.panels.rules.data.others.widgetshop.tag, 'w2', 'widgetshop Rules updates in place');
+
+  // 4) Card Inspector (askProject('widgetshop')) on Overview: sample-only board event keeps widgetshop with zero fetch;
+  // once loaded, projectWanted shrinks so later widgetshop board updates on another tab (or after Inspector closes)
+  // drop stale widgetshop with zero background GET /part?tab=overview fetch (#3550 E2), and re-opening fetches fresh data.
+  core.setTab('overview', false);
+  asks.length = 0;
+  assert.equal(core.askProject('widgetshop'), '');
+  await tick(); await tick();
+  assert.deepEqual(asks, ['part?repo=widgetshop&tab=overview']);
+  assert.equal(core.last.panels.board.data.others.widgetshop.q, 'w1');
+
+  asks.length = 0;
+  wasPart = core.last.panels.board; wasRev = 1; wasPartRevs = core.last.partRevs.get('board');
+  core.last.panels.board = { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {}, q: 's2' } };
+  core.last.revs.set('board', 2);
+  core.last.partRevs.set('board', new Map([['sample', 2], ['widgetshop', 1]]));
+  core.panelUpdated('board', wasPart, wasRev, wasPartRevs);
+  assert.deepEqual(asks, [], 'sample-only board event does not re-fetch askProject(widgetshop)');
+  assert.equal(core.last.panels.board.data.others.widgetshop.q, 'w1');
+
+  // Close Inspector and move to Rules tab: a widgetshop board update drops stale widgetshop without sending tab=overview.
+  core.setTab('rules', false);
+  asks.length = 0;
+  overviewResp = () => okJson({ panels: { board: { error: null, data: { repo: 'widgetshop', q: 'w2' } }, rules: { error: null, data: { repo: 'widgetshop', tag: 'w2' } } } });
+  wasPart = core.last.panels.board; wasRev = 2; wasPartRevs = core.last.partRevs.get('board');
+  core.last.panels.board = { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {}, q: 's2' } };
+  core.last.revs.set('board', 3);
+  core.last.partRevs.set('board', new Map([['sample', 2], ['widgetshop', 2]]));
+  core.panelUpdated('board', wasPart, wasRev, wasPartRevs);
+  assert.deepEqual(asks, [], 'projectWanted shrank after load: later board event sends no background tab=overview fetch');
+  assert.equal('widgetshop' in core.last.panels.board.data.others, false, 'stale widgetshop board copy is dropped');
+
+  // If Inspector opens on widgetshop again, askProject fetches the fresh rev-2 overview data and shrinks again.
+  core.setTab('overview', false);
+  asks.length = 0;
+  assert.equal(core.askProject('widgetshop'), '');
+  await tick(); await tick();
+  assert.deepEqual(asks, ['part?repo=widgetshop&tab=overview']);
+  assert.equal(core.last.panels.board.data.others.widgetshop.q, 'w2');
+
+  // Same check for Plan tab's askRules('widgetshop'): once loaded, a widgetshop rules update does not trigger an
+  // unsolicited background fetch when Plan is no longer viewing widgetshop.
+  core.setTab('plan', false);
+  delete core.last.panels.rules.data.others.widgetshop;
+  asks.length = 0;
+  rulesResp = () => okJson({ panels: { rules: { error: null, data: { repo: 'widgetshop', tag: 'p1' } } } });
+  assert.equal(core.askRules('widgetshop', true), '');
+  await tick(); await tick();
+  assert.deepEqual(asks, ['part?repo=widgetshop&tab=rules']);
+  assert.equal(core.last.panels.rules.data.others.widgetshop.tag, 'p1');
+  asks.length = 0;
+  wasPart = core.last.panels.rules; wasRev = 3; wasPartRevs = core.last.partRevs.get('rules');
+  core.last.panels.rules = { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {}, tag: 's3' } };
+  core.last.revs.set('rules', 4);
+  core.last.partRevs.set('rules', new Map([['sample', 2], ['widgetshop', 3]]));
+  core.panelUpdated('rules', wasPart, wasRev, wasPartRevs);
+  assert.deepEqual(asks, [], 'Plan tab askRules does not keep fetching changed rules in background');
+  assert.equal('widgetshop' in core.last.panels.rules.data.others, false, 'stale widgetshop rules copy is dropped on Plan');
+});
+
+// Bug it catches (#3550 E1): stale carried-forward details must be pruned when leaving a tab or switching to that
+// project (never showing stale data as the active project or stale heals count on Overview), while server restarts keep
+// open Self-heals visible and cancel stale old-run fetches.
+test('pruneStale drops unused or newly-active stale details and server restart refreshes without discarding open Self-heals', async () => {
+  let healsResp = () => errResp(502, 'offline');
+  let rulesResp = () => errResp(502, 'offline');
+  const { core, asks } = tabsHarness({
+    fetchImpl: (u) => (u.includes('tab=heals') ? healsResp() : rulesResp()),
+  });
+  core.last = {
+    cut: true,
+    run: 'run-a',
+    revs: new Map([['declined', 1], ['rules', 1], ['board', 1]]),
+    partRevs: new Map([['declined', new Map([['heals', 1]])], ['rules', new Map([['sample', 1], ['widgetshop', 1]])], ['board', new Map([['sample', 1], ['widgetshop', 1]])]]),
+    panels: {
+      board: { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {} } },
+      rules: { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: { widgetshop: { repo: 'widgetshop', tag: 'stale-w1' } } } },
+      declined: { error: null, data: { lines: [], heals: [{ repo: 'sample', entries: [{ id: 'old-h1' }] }], healsSummary: { active: 1, byRepo: { sample: 1 } } } },
+    },
+  };
+
+  // On Self-heals, heals rev bumps 1 -> 2 and fetch fails: heals stays visible as stale while on Self-heals.
+  let wasPart = core.last.panels.declined, wasPartRevs = core.last.partRevs.get('declined');
+  core.last.panels.declined = { error: null, data: { lines: [], healsSummary: { active: 4, byRepo: { sample: 4 } } } };
+  core.last.revs.set('declined', 2);
+  core.last.partRevs.set('declined', new Map([['heals', 2]]));
+  core.panelUpdated('declined', wasPart, 1, wasPartRevs);
+  await tick(); await tick();
+  assert.equal(core.waiting({ id: 'selfheals' }), null);
+  assert.equal(core.last.panels.declined.data.heals[0].entries[0].id, 'old-h1');
+
+  // Switching to Overview prunes stale heals so Overview immediately reads fresh healsSummary (4).
+  core.setTab('overview', false);
+  assert.equal('heals' in core.last.panels.declined.data, false, 'leaving Self-heals prunes stale heals');
+  assert.equal(core.healsSummaryCount(core.last.panels.declined.data), 4);
+
+  // On Rules, widgetshop rev bumps 1 -> 2 and fetch fails: stale widgetshop stays visible on Rules...
+  core.setTab('rules', false);
+  wasPart = core.last.panels.rules; wasPartRevs = core.last.partRevs.get('rules');
+  core.last.panels.rules = { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {} } };
+  core.last.revs.set('rules', 2);
+  core.last.partRevs.set('rules', new Map([['sample', 1], ['widgetshop', 2]]));
+  core.panelUpdated('rules', wasPart, 1, wasPartRevs);
+  await tick(); await tick();
+  assert.equal(core.last.panels.rules.data.others.widgetshop.tag, 'stale-w1');
+
+  // ...but switching the active project to widgetshop prunes stale widgetshop so it is never rendered as active.
+  core.feedAsk();
+  core.setProject('widgetshop');
+  assert.equal('widgetshop' in core.last.panels.rules.data.others, false, 'switching to widgetshop prunes stale widgetshop');
+
+  // Server restart (run-a -> run-b, same numeric rev 1) on Self-heals cancels an in-flight run-a fetch, keeps open
+  // heals visible, and refreshes cleanly from run-b.
+  core.setTab('selfheals', false);
+  core.last.panels.declined = { error: null, data: { lines: [], heals: [{ repo: 'sample', entries: [{ id: 'run-a-h1' }] }], healsSummary: { active: 1, byRepo: { sample: 1 } } } };
+  let releaseOld;
+  const oldGate = new Promise((r) => { releaseOld = r; });
+  let calls = 0;
+  healsResp = () => {
+    calls += 1;
+    return calls === 1
+      ? oldGate.then(() => okJson({ panels: { declined: { error: null, data: { heals: [{ repo: 'sample', entries: [{ id: 'late-run-a' }] }] } } } }))
+      : okJson({ panels: { declined: { error: null, data: { heals: [{ repo: 'sample', entries: [{ id: 'run-b-h1' }] }] } } } });
+  };
+  wasPart = core.last.panels.declined; wasPartRevs = core.last.partRevs.get('declined');
+  core.last.panels.declined = { error: null, data: { lines: [], healsSummary: { active: 1, byRepo: { sample: 1 } } } };
+  core.last.revs.set('declined', 3);
+  core.last.partRevs.set('declined', new Map([['heals', 3]]));
+  core.panelUpdated('declined', wasPart, 2, wasPartRevs);  // starts slow run-a fetch (call 1)
+
+  asks.length = 0;
+  const was = core.last;
+  core.last = {
+    cut: true,
+    run: 'run-b',
+    revs: new Map([['declined', 1], ['rules', 1], ['board', 1]]),
+    partRevs: new Map([['declined', new Map([['heals', 1]])]]),
+    panels: {
+      board: { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {} } },
+      rules: { error: null, data: { repo: 'sample', repos: ['sample', 'widgetshop'], others: {} } },
+      declined: { error: null, data: { lines: [], healsSummary: { active: 1, byRepo: { sample: 1 } } } },
+    },
+  };
+  core.keepAsked(was);
+  core.askParts();
+  assert.equal(core.waiting({ id: 'selfheals' }), null, 'server restart keeps open Self-heals visible while re-fetching');
+  assert.equal(core.last.panels.declined.data.heals[0].entries[0].id, 'run-a-h1');
+  await tick(); await tick();
+  assert.equal(core.last.panels.declined.data.heals[0].entries[0].id, 'run-b-h1', 'restart loads run-b heals');
+  releaseOld();
+  await tick(); await tick();
+  assert.equal(core.last.panels.declined.data.heals[0].entries[0].id, 'run-b-h1', 'late run-a reply ignored after restart');
+});

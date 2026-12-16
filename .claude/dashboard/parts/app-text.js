@@ -30,7 +30,7 @@
   // Worked out again only for new data (a snapshot or a data.js read: app.last) or another Rules part (a Rules event
   // puts a new part in; no one changes a part in place): each panel's draw reads it, and it was turned into text once a draw.
   // Normalizes held prices (prices, others) and unheld modelNames into one sorted per-project list so moving a project
-  // from snapshot modelNames into a Rules event's others does not change the key without a rename.
+  // between feed modelNames and held others does not change the key without a rename.
   let namesFor = null;
   function namesKey() {
     const last = app.last, r = last && last.panels ? last.panels.rules : undefined;
@@ -64,7 +64,7 @@
   }
   // repo: the project of the card or row the ID is shown for; its own pack's name comes first, as two packs can name one ID differently.
   // A project whose part the page does not hold (the live snapshot holds the shown one's alone) has its names in the
-  // snapshot's modelNames (dashboard_server_base.py model_names).
+  // feed's modelNames (dashboard_server_feed.py model_names).
   function modelName(id, repo) {
     if (typeof id !== 'string') return id;
     const r = app.last && app.last.panels && app.last.panels.rules && app.last.panels.rules.data;

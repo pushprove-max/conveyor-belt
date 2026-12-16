@@ -3,8 +3,8 @@
 // two-click button of another part still armed), and a push in progress says how far main is ahead of the remote.
 // Shared setup: dashboard-view.helpers.mjs (full(): the page's data) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, cases, full, iso, T0, settle } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, next, cases, full, iso, T0, settle, frames } from './dashboard-view.helpers.mjs';
+import { v2, two, shown, snap as liveSnap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // The page's data with the Board's part changed by fix.
@@ -99,4 +99,65 @@ test('armRedraw leaves the marker of an armed two-click button of another part',
   const S = { armed: false, armRedraw: () => {} };
   w.DASH_APP.use('board-push', { S }).armRedraw();
   assert.equal(restart.dataset.armed, '', 'it still waits for its second click after armRedraw');
+});
+
+// Bug it catches (#3550 E4 & E2): a scoped Board SSE event dropped widgetshop push controls while Push & Checks was
+// visible (flashing "Asking the build machine..."); once Push & Checks is hidden, later widgetshop updates must not
+// keep fetching GET /part?tab=overview.
+test('Push & Checks keeps other project controls visible across scoped Board updates and stops fetching when hidden', async () => {
+  const mkSnap = (rev, wRev) => {
+    const d = two();
+    d.panels.board.data = { ...d.panels.board.data, repo: 'sample', repos: ['sample', 'widgetshop'], others: {}, unpushed: [{ issue: 101, card: 'c-s101', name: '#101' }] };
+    d.panels.rules.data = { ...d.panels.rules.data, repo: 'sample', repos: ['sample', 'widgetshop'], others: {} };
+    delete d.panels.declined.data.heals;
+    d.panels.declined.data.healsSummary = { active: 0, byRepo: {} };
+    return {
+      ...d,
+      revsRun: 'run-a',
+      revs: { ...Object.fromEntries(Object.keys(d.panels).map((k) => [k, 1])), board: rev },
+      partRevs: { board: { sample: 1, widgetshop: wRev }, rules: { sample: 1, widgetshop: 1 }, declined: { heals: 1 } },
+    };
+  };
+  const widgetBoard = (name) => ({ ...two().panels.board.data, repo: 'widgetshop', repos: ['sample', 'widgetshop'], others: {}, unpushed: [{ issue: 202, card: 'c-w202', name }] });
+  let curBoard = widgetBoard('#202 push-v1');
+  let releaseRefresh = null;
+  let ovCalls = 0;
+  const w = v2({ query: '?tab=overview&view=push', feed: true });
+  w.partBody = (url) => (url === 'part?repo=widgetshop&tab=overview'
+    ? { panels: { board: { error: null, data: curBoard }, rules: { error: null, data: { ...two().panels.rules.data, repo: 'widgetshop', others: {} } } } }
+    : null);
+  const baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url === 'part?repo=widgetshop&tab=overview') {
+      ovCalls += 1;
+      if (ovCalls === 2) return new Promise((r) => { releaseRefresh = () => r(baseFetch(url, opt)); });
+    }
+    return baseFetch(url, opt);
+  };
+  w.sources[0].readyState = 1; w.sources[0].emit('open'); liveSnap(w, mkSnap(1, 1));
+  await settle(); await settle();
+  frames(w);
+  assert.ok(shown(w, 'board-push').querySelector('[data-repo="widgetshop"]'), 'Push & Checks loaded widgetshop controls');
+
+  // Scoped Board event bumps widgetshop partRev: widgetshop controls stay visible while refreshing in background.
+  w.partAsks = [];
+  curBoard = widgetBoard('#202 push-v2');
+  const s2 = mkSnap(2, 2);
+  w.sources[0].emit('panel', { id: 'board', rev: 2, partRevs: { sample: 1, widgetshop: 2 }, part: s2.panels.board, updatedAt: s2.updatedAt });
+  frames(w);
+  assert.ok(shown(w, 'board-push').querySelector('[data-repo="widgetshop"]'), 'widgetshop push controls stay visible during refresh');
+  assert.equal(shown(w, 'board-push').querySelector('[data-figure="push-asking"]'), null, 'no "Asking the build machine" flash');
+  assert.ok(releaseRefresh, 'background GET /part?repo=widgetshop&tab=overview started');
+  releaseRefresh();
+  await settle(); await settle();
+  frames(w);
+  assert.ok(shown(w, 'board-push').querySelector('[data-repo="widgetshop"]').textContent.includes('push-v2'), 'Push & Checks updates widgetshop in place');
+
+  // Leave Push & Checks for Active view: a later widgetshop Board bump sends zero background tab=overview fetch.
+  w.document.querySelector('#subribbon [data-sub="active"]').click();
+  w.partAsks = [];
+  const s3 = mkSnap(3, 3);
+  w.sources[0].emit('panel', { id: 'board', rev: 3, partRevs: { sample: 1, widgetshop: 3 }, part: s3.panels.board, updatedAt: s3.updatedAt });
+  await settle();
+  assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=overview')), [], 'hidden Push & Checks sends zero background overview fetch');
 });

@@ -38,6 +38,7 @@
     if (!s) return;
     slot = null;
     s.el.hidden = true;
+    env?.app?.pruneStale?.(null);
     if (s.button) s.button.setAttribute('aria-expanded', 'false');
     if (s.kind === 'drawer') s.button?.classList.remove('active');
     if (s.kind !== 'popover') {

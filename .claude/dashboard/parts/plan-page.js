@@ -729,8 +729,10 @@
     const machine = host?.local ? 'local' : host?.name;
     const same = view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d;
     if (view && !same) draftOf(view.repo).armed = null;
+    const prevRepo = view ? view.repo : null;
     const drawnRepos = same ? view.drawnRepos : null;
     view = { el, ctx, repo, d, global, repos, machine, drawnRepos, choose: (name) => show(el, data, ctx, name) };
+    if (prevRepo && prevRepo !== repo) window.DASH_APP.pruneStale?.();
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
   // again, or of a new Health part): the plan list is read again when it is READ_MS old, and the workspace drawn
@@ -752,6 +754,7 @@
     if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
     if (!shows(el, repo) || JSON.stringify(view.repos) !== drawn) paint();
   }
+  window.DASH_APP.watchParts?.(() => (window.DASH_APP.tab === 'plan' && view && view.repo && view.el.isConnected ? [['rules', view.repo]] : []));
   window.DASH_APP.panel({
     id: 'plan',
     title: 'Plan',
