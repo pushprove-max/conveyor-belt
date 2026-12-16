@@ -193,28 +193,28 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 <tr>
 <td width="50%" valign="middle">
 
-**Saved plans and issue refinement.** Open All Plans to start a new idea or load an existing GitHub issue to refine. Paste or drop reference screenshots into the composer, choose the planner CLI and model, and manage Active, Archived and Trash plans.
+**Saved plans and issue refinement.** Open 1. Brief on the Plan tab to start a new idea or load an existing GitHub issue to refine. Paste or drop reference screenshots into the composer, choose the planner CLI and model, and manage Active, Archived and Trash plans.
 
 [Docs](docs/board.md#control-tower-v2)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/plan-list.png" alt="All Plans on the Plan tab: planner CLI and model bar, New Idea and Load GitHub Issue composer with screenshot drop bar, Active, Archived and Trash filters and saved plan cards." width="100%">
+<img src="docs/features/plan-list.png" alt="1. Brief on the Plan tab: planner CLI and model bar, New Idea and Load GitHub Issue composer with screenshot drop bar, Active, Archived and Trash filters and saved plan cards." width="100%">
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-**Plan draft and second-model review.** Read the generated plan and attached reference screenshots on the Plan tab. Revise the draft in inline Modify Plan chat, or open the slide-over Review Drawer for a second model's findings. Preflight checks the batch before you file 1 to 40 held issues.
+**Plan draft and second-model review.** Read the generated plan and attached reference screenshots in 3. Draft & Review. Revise the draft in inline Modify Plan chat, or open the slide-over Review Drawer for a second model's findings. Open 4. Preflight & File to check the batch before you file 1 to 40 held issues.
 
 [Docs](docs/board.md#control-tower-v2)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/plan-doc.png" alt="The Plan tab showing the saved plan draft, inline Modify Plan chat, the slide-over second-model Review Drawer and held issue filing." width="100%">
+<img src="docs/features/plan-doc.png" alt="3. Draft & Review on the Plan tab showing the saved plan draft, inline Modify Plan chat, the slide-over second-model Review Drawer and held issue filing." width="100%">
 
 </td>
 </tr>

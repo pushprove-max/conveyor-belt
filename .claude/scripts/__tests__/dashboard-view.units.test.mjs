@@ -6,8 +6,10 @@ import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
+// Bug it catches (#3622): degraded or expired Foreman delivery rendered manual Copy wake and Copy terminal command
+// buttons in both /pulse and the Board's Machine panel, and appended .foreman-waiting into /pulse's status strip.
 for (const pulse of [false, true]) {
-  test(`${pulse ? '/pulse' : 'Board'} refresh replaces stale Foreman delivery and copies the selected wake`, () => {
+  test(`${pulse ? '/pulse' : 'Board'} refresh shows Foreman delivery status without Copy wake or Copy terminal command buttons`, () => {
     const w = pulse ? new JSDOM(read('pulse.html'), { url: 'https://example.com/pulse', runScripts: 'outside-only' }).window : v2();
     try {
       if (pulse) {
@@ -18,26 +20,44 @@ for (const pulse of [false, true]) {
           if (file !== 'data.js') w.eval(read(file));
         }
       } else shown(w, 'machine');
-      const copied = [];
-      Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async s => copied.push(s) } });
       const data = full(), summaries = ['first', 'blocked `card`'];
       function check(monitoring, delivery, pendingSummary, label, send = next) {
         data.panels.machine.data.foremen[0].delivery = { monitoring, delivery, pendingSummary, pendingCount: pendingSummary.length };
         send(w, data);
         const row = w.document.querySelector(pulse ? '.strip' : '.foreman.row');
         assert.ok(row.textContent.includes(label), row.textContent);
-        const actions = [...row.querySelectorAll('.output-copy')];
-        if (!pendingSummary.length) return assert.equal(actions.length, 0);
-        assert.ok(row.textContent.includes('blocked card'));
-        assert.deepEqual(actions.map(b => b.textContent), ['Copy wake', 'Copy wake', 'Copy terminal command']);
-        actions[1].click();
-        actions[2].click();
-        assert.deepEqual(copied.splice(0), [summaries[1], 'conveyor.sh foreman --cli antigravity']);
+        assert.equal(row.querySelectorAll('.output-copy').length, 0);
+        assert.doesNotMatch(row.textContent, /Copy wake|Copy terminal command/);
+        const list = row.querySelector('.foreman-waiting');
+        if (pulse) {
+          assert.equal(list, null, '/pulse status strip must stay free of .foreman-waiting');
+          assert.equal(row.querySelectorAll('button').length, 0);
+          return;
+        }
+        assert.ok(row.textContent.includes(pendingSummary.length ? `${pendingSummary.length} waiting on it` : 'nothing waiting on it'), row.textContent);
+        if (!pendingSummary.length) return assert.equal(list, null);
+        const items = [...list.querySelectorAll(':scope > li')];
+        assert.deepEqual(items.map(li => li.textContent), ['first', 'blocked card']);
+        assert.equal(items[1].querySelector('code')?.textContent, 'card');
+        assert.equal(list.querySelector('button'), null);
       }
       check('running', 'armed', [], 'Watching', deliver);
       check('running', 'missing', [], 'Watching · Chat disconnected');
       check('running', 'missing', summaries, '2 wakes waiting');
       check('expired', 'missing', summaries, 'Monitoring stopped · 2 wakes saved');
+      if (pulse) {
+        // With pluginBugs and waiting wakes together, /pulse keeps only the bug button and no .foreman-waiting list.
+        Object.assign(data.panels.machine.data.foremen[0], {
+          pluginBugs: 1,
+          delivery: { monitoring: 'running', delivery: 'missing', pendingSummary: [summaries[0]], pendingCount: 1 },
+        });
+        next(w, data);
+        const strip = w.document.querySelector('.strip');
+        assert.deepEqual([...strip.querySelectorAll('button')].map(b => b.textContent), ['! 1 bug']);
+        assert.equal(strip.querySelector('.foreman-waiting'), null);
+        assert.equal(strip.querySelectorAll('.output-copy').length, 0);
+        delete data.panels.machine.data.foremen[0].pluginBugs;
+      }
       check('running', 'armed', [], 'Watching');
     } finally {
       w.close();

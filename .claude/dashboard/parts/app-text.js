@@ -572,22 +572,16 @@
     const count = n + (n === 1 ? ' wake' : ' wakes');
     const label = stopped ? 'Monitoring stopped' + (n ? ' · ' + count + ' saved' : '')
       : !missing ? 'Watching' : n ? count + ' waiting' : 'Watching · Chat disconnected';
-    return { label, warn: stopped || missing, recover: (stopped || missing) && n > 0 };
+    return { label, warn: stopped || missing };
   }
-  function wakeList(waiting, recover) {
+  function wakeList(waiting) {
     const ul = h('ul', 'foreman-waiting'), seen = new Map();
     waiting.forEach((t) => {
       const li = fill(h('li'), String(t), null, new Set(), 'waiting'), n = seen.get(t) || 0;
       seen.set(t, n + 1);
       li.dataset.key = n ? `wait:${t}#${n}` : `wait:${t}`;
-      if (recover) li.append(copyActs(t, 'Copy wake'));
       ul.append(li);
     });
-    if (recover) {
-      const command = h('li');
-      command.append(copyActs('conveyor.sh foreman --cli antigravity', 'Copy terminal command'));
-      ul.append(command);
-    }
     return ul;
   }
   Object.assign(findingText, { deliveryStatus, wakeList });

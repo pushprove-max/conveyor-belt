@@ -594,7 +594,7 @@ unclear issue. Check each against the issue: an `Assumed:` line the issue does n
 finding is.'
 DONEWHENREVIEW='# The card'"'"'s Done-when lines
 The last checked reply ended with these lines, one for each item of the issue'"'"'s `## Done when` section or `Done when:` line. Conveyor writes a line
-`D<n> met: withdrawn: ...` in place of an item that a rule withdraws: that line is not the session'"'"'s. For each, check
+`D<n> met: withdrawn: ...` in place of an item that a rule withdraws or that Conveyor owns outside the sandbox: that line is not the session'"'"'s and needs no `DONE-WHEN:` line. For each active item, check
 whether its evidence holds: write `DONE-WHEN: D<n> holds` when it does; a claim that is false (the evidence is not
 there, or does not show the line holds) is a finding, written as any finding is. A `Note:` line names a file a D<n>
 line gives that is not in the worktree, or a met D<n> of a code change that cites no test file: judge whether it holds.'

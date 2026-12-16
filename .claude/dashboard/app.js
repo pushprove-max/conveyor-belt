@@ -480,6 +480,8 @@
       // picking(): true while this panel shows the project choice, not its data (Show at every project, a panel that
       // holds one project): a panel's own draw (a timer, a reply that came back) draws nothing then.
       picking: () => app.needsPick(mod),
+      // steering(): true while the shell's single-project steering bar is shown for this view (parts/ct-shell.js).
+      steering: () => Boolean(app.steering && app.steering()),
       // whole: whether this draw is to draw the panel whole (a new time format, project or model name), not only what
       // changed in its part: a panel that keeps its rows as they were draws each again then. rev(): the live feed's rev
       // of the part drawn now (equal revs: equal parts), or null for a part with none (data.js). unfiltered(): the data of that part before Show's filter (shownData), or null.

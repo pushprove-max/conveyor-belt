@@ -125,9 +125,9 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # proofline() and excerpts(), which card.sh (cardreview()) and replay.sh read through this file
 . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked()); checkedrest(), checkedgate()
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
-. "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # withdrawnpart(): owner and mutation withdrawals
+. "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # withdrawnpart(): owner, mutation, and Conveyor-owned full-suite withdrawals
 . "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # cardarch(), the archive's lines cardlines() reads
-DWITEMS="$DWINLINE$DWSECT$DWLINE"'def dwtexts: (.body // "") as $b
+DWITEMS="$DWINLINE$DWSECT$DWLINE$DWFULLSUITE"'def dwtexts: (.body // "") as $b
     | dwbullets($b) | if . == [] then $b | dwinline else . end;
   def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
     and test("[0-9]\\s*%|\\bpercent|\\bscores?\\b|\\bkill\\s+rates?\\b|\\bat\\s+least\\s+[0-9]|\\ball\\s+(the\\s+)?mutants\\b"; "i");
@@ -154,11 +154,13 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
     | .p |= if startswith($wt + "/") then .[($wt | length) + 1:] else . end];
   def toks($s): [refs($s)[] | .p];
   (.body // "") as $b | dwtexts as $texts | ($texts | length) as $items
-  | select($items > 0) | ($texts | dwaccepted($b)) as $accepted
-  | (($texts | dwgone($b)) + $accepted | unique) as $gone
+  | select($items > 0) | ($texts | dwaccepted($b)) as $accepted | ($texts | dwfullsuite) as $owned
+  | (($texts | dwgone($b)) + $accepted + $owned | unique) as $gone
   | [sect($r; true) // [] | .[] | . as $x | dwline # DWLINE, lib/dwwhy.sh
       | .line = $x] as $d
-  | def withdrawn: "D\(.) met: withdrawn: " + (if IN($accepted[]) then "accepted as not met by the owner" else "the rule Mutation checks is off" end);
+  | def withdrawn: "D\(.) met: withdrawn: " + (if IN($accepted[]) then "accepted as not met by the owner"
+      elif IN($owned[]) then "Conveyor-owned full-suite check (verified by Conveyor'\''s Test and Push-check stages)"
+      else "the rule Mutation checks is off" end);
     [range(1; $items + 1) as $n | ([$d[] | select(.n == $n)] | first) as $x
       | if IN($gone[]; $n) then {n: $n, met: true, paths: []}
         elif $x == null then {n: $n, why: "D\($n): no `D\($n) met:` or `D\($n) not met:` line in the `## Done when` section that ends the reply"}
@@ -336,7 +338,7 @@ donewhen() { # <worktree> <issue json> [<the reply, in place of the last session
   rm -f "$1.donewhen"
   git -C "$1" add -A 2>/dev/null && { [ "${4:-}" = any ] || ! git -C "$1" diff --cached --quiet 2>/dev/null; } || return 0
   m=$(addedmarks "$1") || { echo "addedmarks: exit $?" >&2; return 1; }
-  dwgoneargs "$2" || return 1
+  dwgoneargs "$2" || { echo "dwgoneargs: exit $?" >&2; return 1; }
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.
   # The reply is read as lastreply() reads it for the fix session (a Claude result, a Codex agent_message, OpenCode text).
   k=$(jq -c --rawfile r <(if [ $# -gt 2 ]; then printf '%s\n' "$3"; else lastreply "$1.out" whole; fi) \

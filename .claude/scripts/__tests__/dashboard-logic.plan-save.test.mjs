@@ -17,3 +17,15 @@ test('plan review: a quote of a saved name links the decision the round reviewed
   assert.deepEqual(JSON.parse(JSON.stringify(RV.linksOf(f, ['D-01', 'D-02'], RV.liveNames(now, r, 3)).decisions)), ['D-01'], 'not D-02, at the same planRev');
   assert.deepEqual(JSON.parse(JSON.stringify(RV.linksOf(f, ['D-02'], RV.liveNames(now, r, 3)).decisions)), [], 'no link once the plan has no D-01');
 });
+
+// Bug it catches (review E4 of #3600): the render key read only data-theme, missing OS prefers-color-scheme under the
+// default "system" theme (no data-theme attribute), so preview iframes kept the old color-scheme after an OS switch.
+test('PLAN_DEC.previewTheme: resolves explicit data-theme and system prefers-color-scheme identically for preview and renderKey', () => {
+  const { previewTheme } = load('plan-decisions.js', { CT_SHELL: {}, PLAN_REVIEW: RV }).PLAN_DEC;
+  const mm = (dark) => (q) => ({ matches: dark && q === '(prefers-color-scheme: dark)' });
+  assert.equal(previewTheme({ dataset: {} }, mm(false)), 'light', 'system theme follows light OS');
+  assert.equal(previewTheme({ dataset: {} }, mm(true)), 'dark', 'system theme follows dark OS');
+  assert.equal(previewTheme({ dataset: { theme: 'light' } }, mm(true)), 'light', 'explicit light overrides dark OS');
+  assert.equal(previewTheme({ dataset: { theme: 'dark' } }, mm(false)), 'dark', 'explicit dark overrides light OS');
+  assert.equal(previewTheme({ dataset: {} }, null), 'light', 'missing matchMedia defaults to light');
+});

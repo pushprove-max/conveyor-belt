@@ -27,76 +27,8 @@ from pylib.foreman import (
     watch_idle,
     watch_limit,
 )
+from pylib.snapshot import wakes
 from pylib.tests.foreman.interactive_fixture import Interactive
-
-
-class CliParity(Interactive):
-    def test_no_cli_loses_its_interactive_foreman(self):
-        """A CLI could install unusable hooks, claim a worker or lose notes and wakes."""
-        self.install()
-        for cli in ("claude", "codex", "opencode", "antigravity"):
-            with self.subTest(cli=cli):
-                self.lifecycle(cli, self.commands(cli))
-
-    def lifecycle(self, cli, commands):
-        sid = "ses_one" if cli == "opencode" else cli
-        agy = cli == "antigravity"
-        payload = {"conversationId": sid} if agy else {"session_id": sid, "source": "startup"}
-        if cli == "opencode":
-            payload["session_pid"] = os.getpid()
-
-        # Only the installed commands exercise the CLI's input translation and wake response.
-        def hook(event, **fields):
-            data = dict(payload, cwd=common.CONVEYOR_MAIN, **fields)
-            result = subprocess.run(commands[event], input=json.dumps(data), cwd=common.CONVEYOR_MAIN,
-                                    capture_output=True, text=True, timeout=20, check=False)
-            if event == "Stop":
-                self.assertEqual(result.returncode, 2, result.stderr)
-                return result.stderr
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return result.stdout
-
-        card = "c20261212T063917-alpha-7"
-        with mock.patch.dict(os.environ, CONVEYOR_CARD=card):
-            hook("SessionStart")
-            self.assertFalse(common.marked(), "headless card claimed the role")
-        # OpenCode filters parentID in the plugin, before calling the bridge.
-        if cli != "opencode":
-            parent = {"claude": "agent_id", "codex": "parent_session_id", "antigravity": "parentConversationId"}
-            hook("SessionStart", **{parent[cli]: "other"})
-            self.assertFalse(common.marked(), "subagent claimed the role")
-        self.assertIn("Foreman", hook("SessionStart"))
-        self.assertEqual(common.marked(), sid)
-        if cli == "claude":
-            Path(self.t, "sessions").mkdir()
-            Path(self.t, f"sessions/{os.getpid()}.json").write_text(json.dumps({"sessionId": sid}))
-        with mock.patch.object(common, "init"), mock.patch.object(os, "getppid", return_value=os.getpid()), \
-                mock.patch.object(common, "mine", return_value=[("alpha", common.CONVEYOR_MAIN)]), \
-                mock.patch.object(common, "ask", return_value=(0, "")) as ask:
-            self.assertEqual(note.main([card, "Checking"]), 0)
-            self.assertEqual(ask.call_args.args[2:], ("foreman", "note", sid, card, "--does", "Checking"))
-
-        if cli == "claude":
-            Path(self.t, f"sessions/{os.getpid()}.json").unlink()
-        self.assertTrue(common.pending_put("matrix wake\n"))
-        if agy:
-            reply = json.loads(hook("PreInvocation", invocationNum=0, lastUserInput="hello"))
-            wake = reply["injectSteps"][0]["systemMessage"]["systemMessage"]
-        else:
-            reply = hook("UserPromptSubmit", prompt="hello")
-            if cli == "codex":
-                wake = json.loads(reply)["hookSpecificOutput"]["additionalContext"]
-            elif cli == "opencode":
-                wake = reply
-            else:
-                # Claude delivers pending wakes at turn end through its async Stop waiter.
-                wake = hook("Stop")
-        self.assertEqual(wake.count("matrix wake"), 1)
-        self.assertFalse(list(Path(common.PENDING).glob("*.wake")))
-        self.assertEqual(start.off(sid), 0)
-        self.assertFalse(common.marked())
-        with Path(common.FD, "waiter.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 class Delivery(Interactive):
@@ -200,128 +132,6 @@ class Delivery(Interactive):
         self.assertEqual(Path(queued.stdout.strip()).read_text(), wake.stderr)
         self.assertEqual(hook("drain").stdout, wake.stderr)
         self.assertFalse(Path(queued.stdout.strip()).exists())
-
-    def relay(self, fail=False):
-        self.interactive_engine()
-        self.assertTrue(common.pending_put("wake up\n"))
-        Path(common.MARK).write_text("ses_one\n")
-        name = "codex-relay"
-        relay = Path(common.FD, name + ".pid")
-        relay.write_text(f"{os.getpid()} ses_one {os.getpid()}\n")
-        bridge = Path(common.FHERE).parents[1] / "hooks/codex-hook.sh"
-        payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN, "session_pid": os.getpid(),
-                              "stop_hook_active": False})
-        cli = Path(self.t, "codex")
-        cli.write_text("""#!/bin/bash
-printf '%s\\n' "$@" >> "$HOME/calls"
-exit "$RESULT"
-""")
-        cli.chmod(0o755)
-        # A virtual retry clock signals the restart boundary after delivery or requeue.
-        clock = Path(self.t, "sleep")
-        clock.write_text("""#!/bin/bash
-if read -r relay _ < "$HOME/fd/$RELAY.pid" && [ "$PPID" = "$relay" ]; then
-  echo "$1" >> "$HOME/delays"
-  if [ "$1" = 2 ]; then
-    if [ "$RESULT" = 1 ]; then
-      # Cross one restart with a live chat, then hold the relay through the prompt.
-      [ -e "$HOME/restarted" ] || { touch "$HOME/restarted"; exit 0; }
-      echo done > "$HOME/done"
-      read -r -t 15 _ <> "$HOME/resume"
-      : > "$HOME/fd/session"
-    else
-      : > "$HOME/fd/session"
-      echo done > "$HOME/done"
-    fi
-  fi
-else
-  exec /bin/sleep "$@"
-fi
-""")
-        clock.chmod(0o755)
-        os.environ.pop("CONVEYOR_CODEX_CMD", None)
-        os.environ.update(RELAY=name, RESULT=str(int(fail)),
-                          PATH=self.t + os.pathsep + os.environ["PATH"])
-        done = Path(self.t, "done")
-        os.mkfifo(done)
-        if fail:
-            resume = Path(self.t, "resume")
-            os.mkfifo(resume)
-            writer = os.open(resume, os.O_RDWR | os.O_NONBLOCK)
-            self.addCleanup(os.close, writer)
-            self.addCleanup(os.write, writer, b"done\n")
-        fd = os.open(done, os.O_RDWR | os.O_NONBLOCK)
-        self.addCleanup(os.close, fd)
-        # Only a separate hook proves the relay releases the chat's pipes and survives repeated checks.
-        for _ in range(2):
-            out = subprocess.check_output(["bash", bridge, "PostToolUse"],
-                                          input=payload, text=True, timeout=10)
-            self.assertEqual(out, "{}\n")
-        self.assertTrue(select.select([fd], [], [], 15)[0])
-        # A takeover before restart must not replay a delivered wake or duplicate a requeue.
-        delivery.transfer()
-        self.assertEqual(len(list(self.pending.glob("*.wake"))), 1 if fail else 0)
-        pid, sid, parent = relay.read_text().split()
-        self.assertNotEqual(pid, parent)
-        self.assertEqual((sid, parent), ("ses_one", str(os.getpid())))
-        self.assertEqual(Path(self.t, "delays").read_text().split(), ["5", "5", "2", "2"] if fail else ["2"])
-        if fail:
-            wake, = self.pending.glob(name + "-*.wake")
-            self.assertEqual(wake.read_text(), "wake up\n")
-            out = subprocess.check_output(["bash", bridge, "Stop"],
-                                          input=payload, text=True, timeout=10)
-            self.assertEqual(out.count("wake up"), 1)
-            self.assertFalse(wake.exists())
-        return Path(self.t, "calls").read_text().splitlines()
-
-    def test_relay_refreshes_waiter(self):
-        """A stale relay restarted old watchers after every wake, losing the new reported keys."""
-        versions = Path(self.t, "conveyor/versions")
-        old, new = (versions / (letter * 40) for letter in "ab")
-        hooks = old / "hooks"
-        hooks.mkdir(parents=True)
-        source = Path(common.FHERE)
-        (hooks / "relay.sh").symlink_to(source.parents[1] / "hooks/relay.sh")
-        for install in (old, new):
-            folder = install / "conveyor/foreman"
-            folder.mkdir(parents=True)
-            (folder / "waiter.sh").write_text(f'echo {install.name} >> "$HOME/calls"\necho wake >&2\nexit 2\n')
-        for name in ("lib.sh", "marks.sh"):
-            (old / "conveyor/foreman" / name).symlink_to(source / name)
-        (old / "conveyor/lib").symlink_to(source.parent / "lib")
-        pack = Path(common.CONVEYOR_MAIN, ".conveyor/project.json")
-        pack.parent.mkdir()
-        pack.write_text(json.dumps({"plugin": {"commit": old.name}}))
-        Path(common.FD).mkdir()
-        Path(common.MARK).write_text("ses_one\n")
-        # Change the pin between real relay iterations, then point it at a missing install.
-        script = """
-send_wake() { :; }
-sleep() {
-  case $((++turn)) in
-    1) pin=$NEW ;;
-    2) pin=$MISSING ;;
-    *) exit 0 ;;
-  esac
-  printf '{"plugin":{"commit":"%s"}}' "$pin" > "$CONVEYOR_MAIN/.conveyor/project.json"
-}
-. "$0"
-"""
-        subprocess.run(["bash", "-c", script, hooks / "relay.sh", "ses_one"], check=True, timeout=10,
-                       env=dict(os.environ, HOME=self.t, CONVEYOR_MAIN=common.CONVEYOR_MAIN,
-                                CONVEYOR_FOREMAN_DIR=common.FD, CONVEYOR_FOREMAN_SESSION_PID=str(os.getpid()),
-                                NEW=new.name, MISSING="c" * 40))
-        self.assertEqual(Path(self.t, "calls").read_text().splitlines(), [old.name, new.name, new.name])
-
-    def test_codex_queue(self):
-        """Repeated hooks must resume the idle thread once without waiting for a prompt."""
-        self.assertEqual(self.relay(),
-                         ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"])
-
-    def test_codex_requeue(self):
-        """Three failed sends must leave one wake for the hook and pause further sends."""
-        self.assertEqual(self.relay(fail=True),
-                         ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"] * 3)
 
     def test_interactive_codex(self):
         """Codex lost claims, filing refusals and held wakes without a synchronous bridge."""
@@ -680,6 +490,127 @@ sleep() {
             tool["tool_response"] = "second\n"
             common.locked(native._hook, "PostToolUse", "s1", "", tool)
             self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["second\n"])
+
+    def test_native_stop_settles_delivered_wake(self):
+        """Mid-turn daemon delivery followed by Stop must settle delivered wakes without printing undelivered ones."""
+        # Bug caught (#3617): Stop re-armed foreman wait without calling _settle_delivered, so the replacement
+        # daemon immediately re-emitted the same wake and status stayed delivery:missing with pendingCount >= 1.
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
+            self.assertEqual(common_claim.claim("s1"), 0)
+            self.assertTrue(common.pending_put("mid-turn wake\n"))
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("--session", "s1"), 0)
+                self.assertEqual(out.getvalue(), "mid-turn wake\n")
+            self.assertEqual(len(list(self.pending.glob("*.wake"))), 1)
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("Stop", "s1"), 0)
+                self.assertIn("foreman wait --session s1", out.getvalue())
+                self.assertNotIn("mid-turn wake", out.getvalue())
+            self.assertFalse(list(self.pending.glob("*.wake")))
+            own = {}
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertIsNone(common.locked(native._poll, "s1", own))
+                self.assertEqual(out.getvalue(), "")
+            status = wakes.status(common.FD)
+            self.assertEqual((status["delivery"], status["pendingCount"]), ("armed", 0))
+            # Reset repaired while ACTIVE, then verify Stop settles delivered wakes while leaving undelivered ones.
+            self.assertEqual(native.run("Stop", "s1"), 0)
+            self.assertTrue(common.pending_put("second delivered\n"))
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(common.locked(native._poll, "s1", own), 0)
+                self.assertEqual(out.getvalue(), "second delivered\n")
+            self.assertTrue(common.pending_put("undelivered wake\n"))
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("Stop", "s1"), 0)
+                self.assertIn("foreman wait --session s1", out.getvalue())
+                self.assertNotIn("second delivered", out.getvalue())
+                self.assertNotIn("undelivered wake", out.getvalue())
+            self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["undelivered wake\n"])
+            # After a replacement consumer immediately delivers a wake, Stop settles it and re-arms.
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("--session", "s1"), 0)
+                self.assertEqual(out.getvalue(), "undelivered wake\n")
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("Stop", "s1"), 0)
+                self.assertIn("foreman wait --session s1", out.getvalue())
+            self.assertFalse(list(self.pending.glob("*.wake")))
+
+    def test_native_stop_rearms_after_replacement_consumer(self):
+        """A replacement consumer that delivers between Stops must reset back-off instead of sticking in DEGRADED."""
+        # Bug caught (#3621): Stop left repaired=True across consecutive mid-turn deliveries, so the second Stop
+        # refused to re-arm foreman wait and left wakes piling up in DEGRADED.
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
+            self.assertEqual(common_claim.claim("s1"), 0)
+            for pid, birth, wake in ((101, "t1", "first wake\n"), (102, "t2", "second wake\n")):
+                self.assertTrue(common.pending_put(wake))
+                with mock.patch("os.getpid", return_value=pid), mock.patch.object(native, "started", return_value=birth), \
+                        mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(native.run("--session", "s1"), 0)
+                    self.assertEqual(out.getvalue(), wake)
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(native.run("Stop", "s1"), 0)
+                    self.assertIn("foreman wait --session s1", out.getvalue())
+                self.assertFalse(list(self.pending.glob("*.wake")))
+            # Even when PostToolUse already settled a replacement consumer's wake, Stop must re-arm for the new consumer.
+            self.assertTrue(common.pending_put("acked wake\n"))
+            with mock.patch("os.getpid", return_value=103), mock.patch.object(native, "started", return_value="t3"), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("--session", "s1"), 0)
+                self.assertEqual(out.getvalue(), "acked wake\n")
+            tool = {"tool_input": {"CommandLine": native._command(native.current("s1"))}, "tool_response": "acked wake\n"}
+            with mock.patch("sys.stdin", io.StringIO(json.dumps(tool))):
+                self.assertEqual(native.run("PostToolUse", "s1"), 0)
+            self.assertFalse(list(self.pending.glob("*.wake")))
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("Stop", "s1"), 0)
+                self.assertIn("foreman wait --session s1", out.getvalue())
+
+    def test_native_stop_backs_off_when_ignored(self):
+        """Ignoring Stop without starting a new consumer must back off, recover once a replacement runs, and back off again."""
+        # Bug caught (#3621): Stop must back off when ignored, still reset once a replacement consumer runs, and back off again.
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"):
+            self.assertEqual(common_claim.claim("s1"), 0)
+            self.assertTrue(common.pending_put("only wake\n"))
+            with mock.patch("os.getpid", return_value=201), mock.patch.object(native, "started", return_value="t1"), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(native.run("--session", "s1"), 0)
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("Stop", "s1"), 0)
+                self.assertIn("foreman wait --session s1", out.getvalue())
+            # No new consumer ran after the first Stop: the second Stop must stay silent.
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("Stop", "s1"), 0)
+                self.assertEqual(out.getvalue(), "")
+            # Once a replacement consumer runs after back-off, Stop must re-arm and back off again if ignored.
+            self.assertTrue(common.pending_put("recovered wake\n"))
+            with mock.patch("os.getpid", return_value=202), mock.patch.object(native, "started", return_value="t2"), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(native.run("--session", "s1"), 0)
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("Stop", "s1"), 0)
+                self.assertIn("foreman wait --session s1", out.getvalue())
+            self.assertFalse(list(self.pending.glob("*.wake")))
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(native.run("Stop", "s1"), 0)
+                self.assertEqual(out.getvalue(), "")
+
+    def test_native_ack_command_line(self):
+        """PostToolUse must acknowledge Antigravity run_command payloads that pass CommandLine."""
+        # Bug caught (#3621): _ack() only checked tool_input.command, so Antigravity CommandLine payloads never settled.
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), mock.patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(common_claim.claim("s1"), 0)
+            self.assertTrue(common.pending_put("agy wake\n"))
+            self.assertEqual(native.run("--session", "s1"), 0)
+            cmd = native._command(native.current("s1"))
+            for bad in ({"tool_input": None, "tool_response": "agy wake\n"},
+                        {"tool_input": {"CommandLine": "other"}, "tool_response": "agy wake\n"}):
+                with mock.patch("sys.stdin", io.StringIO(json.dumps(bad))):
+                    self.assertEqual(native.run("PostToolUse", "s1"), 0)
+                self.assertEqual(len(list(self.pending.glob("*.wake"))), 1)
+            tool = {"tool_input": {"CommandLine": cmd}, "tool_response": "agy wake\n"}
+            with mock.patch("sys.stdin", io.StringIO(json.dumps(tool))):
+                self.assertEqual(native.run("PostToolUse", "s1"), 0)
+            self.assertFalse(list(self.pending.glob("*.wake")))
 
     def test_interactive_waiter_owns_delivery(self):
         """A synchronous Stop must not take the pending wake of a live non-held waiter."""

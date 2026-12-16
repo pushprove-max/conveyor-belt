@@ -1073,12 +1073,14 @@ files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. C
 answer. A split part that grows past that limit goes to the judge again before its review (see the grown change below).
 In both cases, Conveyor asks the judge to give each slice only Done-when items that the build and test sessions can
 check. A slice can test how approval works. It must not require the owner to approve the slice, a reviewer to sign
-off, or anyone to merge, release or deploy the change.
+off, anyone to merge, release or deploy the change, or a repo-wide full-suite command (such as `test.full` or
+`local-checks.sh --full`) to pass inside the sandbox. Conveyor drops full-suite commands from slice Done-when lists
+and rejects a slice that holds nothing else.
 
 The judge answers keep, or split into 2 to 6 slices:
 
 - Each slice has a title, Done-when items of its own and the Done-when items of the issue that it covers.
-- Each Done-when item of the issue is in exactly one slice.
+- Each active Done-when item of the issue (other than Conveyor-owned full-suite commands) is in exactly one slice.
 - Each slice is a complete change that works alone, never half a feature.
 - A slice that changes the same code as an earlier slice gets a `Depends on:` line for that slice.
 

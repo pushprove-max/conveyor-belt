@@ -123,9 +123,9 @@
     const status = ctx.text.deliveryStatus(f.delivery);
     const waiting = f.delivery?.pendingSummary ?? f.waiting ?? [];
     if (status) head.append(ctx.chip(status.label, status.warn ? 'warn' : 'ok'));
-    if (!status?.recover) meta.append(h('span', null, waiting.length ? `${waiting.length} waiting on it` : 'nothing waiting on it'));
+    meta.append(h('span', null, waiting.length ? `${waiting.length} waiting on it` : 'nothing waiting on it'));
     li.append(head, meta);
-    if (waiting.length) li.append(ctx.text.wakeList(waiting, status?.recover));
+    if (waiting.length) li.append(ctx.text.wakeList(waiting));
     return li;
   }
 

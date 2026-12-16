@@ -344,25 +344,52 @@
     const review = window.PLAN_REVIEW.roundOf(p);
     return review.bad || review.left || review.round?.stale || review.round?.findings.some((f) => !window.PLAN_REVIEW.dispOf(f));
   }
-  function planProgress(p) {
-    const D = window.PLAN_DEC, { list, bad } = D.decisionsOf(p);
-    if (bad) return 'Unreadable';
-    const done = D.decidedOf(list, D.revisitOf(p));
-    if (done === list.length && planSaved(p).review && !planReviewNeedsWork(p)) return 'Reviewed';
-    return `${done} / ${list.length}`;
+  function planDecisionBadge(rec) {
+    const D = window.PLAN_DEC, { list, bad } = D.decisionsOf(rec);
+    if (bad) return { text: 'Unreadable', tone: 'bad' };
+    const done = D.decidedOf(list, D.revisitOf(rec));
+    if (done === list.length && planSaved(rec).review && !planReviewNeedsWork(rec)) return { text: 'Reviewed', tone: 'ok' };
+    return { text: `Decisions ${done}/${list.length}`, tone: list.length > 0 && done === list.length ? 'ok' : 'info' };
   }
-  function planCard(p, title, status) {
-    const badge = status === 'Active' ? planProgress(p) : status;
+  function planStageBadge(p, opts) {
+    const rec = obj(p) || {}, o = obj(opts) || {};
+    if (rec.deletedAt) return { text: 'Trash', tone: 'bad' };
+    if (rec.archivedAt) return { text: 'Archived', tone: 'quiet' };
+    if (rec.live || planBusy([rec])) return { text: 'Running', tone: 'info' };
+    if (rec.filing?.state === 'done' || planSaved(rec).filed) return { text: 'Filed', tone: 'ok' };
+    if (window.PLAN_FILE?.currentPreflight?.(rec, o.pre)?.ok === true) return { text: 'Preflight passed', tone: 'ok' };
+    if (Array.isArray(rec.batch) && rec.batch.length > 0 && rec.batchFresh !== false) return { text: 'Draft ready', tone: 'ok' };
+    return planDecisionBadge(rec);
+  }
+  function planCardMeta(p, opts) {
+    const rec = obj(p) || {}, o = obj(opts) || {};
+    const modelName = typeof o.modelName === 'function' ? o.modelName : (m) => m;
+    const spend = num(rec.spent) && typeof o.money === 'function' ? o.money(rec.spent) : null;
+    const cli = typeof rec.cli === 'string' && rec.cli.trim() ? rec.cli.trim() : '';
+    const rawModel = typeof rec.model === 'string' && rec.model.trim() ? bareModel(cli, rec.model.trim()) : '';
+    const model = rawModel ? modelName(rawModel) : '';
+    const seat = [cli, model].filter(Boolean).join(' · ') || null;
+    const shots = Array.isArray(rec.shots) ? rec.shots.length : 0;
+    return { spend, seat, shots };
+  }
+  function planIssueCount(shown, total, filtered) {
+    const n = Number.isInteger(total) && total >= 0 ? total : 0;
+    const m = Number.isInteger(shown) && shown >= 0 ? shown : 0;
+    const noun = n === 1 ? 'issue' : 'issues';
+    return filtered ? `Showing ${m} of ${n} open ${noun}` : `Showing ${n} open ${noun}`;
+  }
+  function planCard(p, title, opts) {
+    const pre = obj(opts?.file) && obj(opts.file[p.id]) ? opts.file[p.id].pre : null;
+    const { text: badge, tone } = planStageBadge(p, { pre });
+    const meta = planCardMeta(p, opts);
     const time = Date.parse(p.updated);
-    return { p, title, badge, time: Number.isFinite(time) ? time : -Infinity,
-      tone: status !== 'Active' ? 'bad' : badge === 'Reviewed' ? 'ok' : 'info',
+    return { p, title, badge, tone, ...meta, time: Number.isFinite(time) ? time : -Infinity,
       when: p.deletedAt || p.archivedAt || p.updated,
       label: p.deletedAt ? 'Deleted' : p.archivedAt ? 'Archived' : 'Updated',
-      locked: Boolean(p.live || planBusy([p]) || (p.filing && p.filing.state !== 'done')),
-      shots: Array.isArray(p.shots) ? p.shots.length : 0 };
+      locked: Boolean(p.live || planBusy([p]) || (p.filing && p.filing.state !== 'done')) };
   }
   const PLAN_QUERY_MAX = 128;
-  function planList(list, { q, filter }) {
+  function planList(list, { q, filter }, opts) {
     const counts = { Active: 0, Archived: 0, Trash: 0 }, rows = [];
     const query = q.slice(0, PLAN_QUERY_MAX).trim().toLowerCase();
     for (const p of list) {
@@ -371,7 +398,7 @@
       if (status !== filter) continue;
       const title = window.PLAN_ACTIONS.titleOf(p);
       if (![title, p.id, p.description, p.issueNum ? `#${p.issueNum}` : ''].some((v) => typeof v === 'string' && v.toLowerCase().includes(query))) continue;
-      rows.push(planCard(p, title, status));
+      rows.push(planCard(p, title, opts));
     }
     rows.sort((a, b) => b.time - a.time || a.p.id.localeCompare(b.p.id));
     return { counts, rows };
@@ -455,6 +482,21 @@
   const bareModel = (c, m) => (c === 'opencode' && typeof m === 'string' ? m.replace(/^opencode:/, '') : m);
   const roleModels = (s, c, o) => (!o ? [] : Array.from(new Set(strs(o.models).concat(strs(obj(s) && obj(s.allowed) ? s.allowed[c] : null)))));
   const ownEfforts = (s, cli, m) => (cli === 'antigravity' && obj(s) && obj(s.modelEfforts) && Array.isArray(s.modelEfforts[m]) ? s.modelEfforts[m] : null);
+  // Antigravity model IDs that embed their effort as a trailing suffix (e.g. gemini-4-neon-high,
+  // claude-opus-5-5-medium); returns the encoded effort or null for other CLIs and suffix-free models.
+  const MODEL_EFFORT_SUFFIX = /^[A-Za-z0-9].*-(low|medium|high|xhigh|max)$/;
+  function modelEncodesEffort(cli, model) {
+    if (cli !== 'antigravity' || typeof model !== 'string') return null;
+    const hit = MODEL_EFFORT_SUFFIX.exec(model.trim());
+    return hit ? hit[1] : null;
+  }
+  // When seat's model embeds an effort suffix accepted by efforts, returns { effort, title }; else null.
+  function planEffortLock(seat, efforts) {
+    const s = obj(seat) || {}, embedded = modelEncodesEffort(s.cli, bareModel(s.cli, s.model));
+    return embedded && Array.isArray(efforts) && efforts.includes(embedded)
+      ? { effort: embedded, title: `Effort (${embedded}) is set by the selected model.` }
+      : null;
+  }
   // A seat ({cli, model, effort, other}) from a role of the Rules part (modelSettings.<role>: agent, model, effort in
   // force; an OpenCode model bare, as its roster lists it). A role on the default names no CLI: its seat starts empty.
   function planSeatOf(role) {
@@ -479,13 +521,15 @@
     return { clis: Object.keys(clis).filter((c) => obj(clis[c])), models, efforts: own ? strs(own) : of ? strs(of.efforts) : [],
       typed, other: typed && Boolean(s.other), unlisted, cannot };
   }
-  // The seat after change ({cli}, {model, other} or {effort}). A new CLI starts on its first model. The effort is kept
-  // when the new seat takes it, else it is high, else the last one the seat takes ('' when it takes none).
+  // The seat after change ({cli}, {model, other} or {effort}). A new CLI starts on its first model. When the model
+  // embeds its effort suffix and the seat takes it, effort syncs to that suffix; else the effort is kept when the new
+  // seat takes it, else high, else the last one the seat takes ('' when it takes none).
   function planSeatMove(role, seat, change) {
     const s = Object.assign({ cli: '', model: '', effort: '', other: false }, obj(seat), obj(change));
     if (obj(change) && 'cli' in change) Object.assign(s, { model: planRoster(role, { cli: s.cli }).models[0] || '', other: false });
-    const es = planRoster(role, s).efforts;
-    s.effort = es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
+    const es = planRoster(role, s).efforts, locked = planEffortLock(s, es);
+    s.effort = locked ? locked.effort
+      : es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
     return s;
   }
   function planStartText(d) {
@@ -535,8 +579,10 @@
     if (ro.cannot) return { error: `The ${name} cannot start: ${ro.cannot}.` };
     if (!ro.models.includes(model)) return { error: `Pick a listed model for the ${name} before you ${doing}.` };
     if (!PLAN_MODEL.test(model)) return { error: 'A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.' };
-    if (!ro.efforts.includes(seat.effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
-    return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort: seat.effort } };
+    const locked = planEffortLock({ cli: seat.cli, model }, ro.efforts);
+    const effort = locked ? locked.effort : seat.effort;
+    if (!ro.efforts.includes(effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
+    return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort } };
   }
   // Model m of a seat of CLI c as a plan request sends it (planseat(), lib/planrun.sh): an OpenCode model as
   // opencode:<provider>/<model>, the opposite of bareModel(); any other as it is. Start plan's and Review plan's
@@ -594,7 +640,14 @@
   // more often while one does. A list of another shape, or none, runs nothing.
   const planBusy = (list) => (Array.isArray(list) ? list : []).some((p) => obj(p) && (p.state === 'running'
     || (obj(p.round) && p.round.state === 'running') || (obj(p.filing) && p.filing.state === 'filing' && p.filing.running === true)));
-  function planRunLabel({ kind, run }) {
+  const planIsDraftRun = (live, plan) => Boolean(obj(live)
+    && (live.kind === 'draft'
+      || (live.kind !== 'review' && live.kind !== 'mockup' && Number.isInteger(live.run) && live.run > 0 && plan?.draftRun === live.run)));
+  const planDraftInFlight = (p) => Boolean(obj(p) && p.state === 'running'
+    && (planIsDraftRun(p.live, p) || (Number.isInteger(p.run) && p.run > 0 && p.draftRun === p.run)));
+  function planRunLabel(live, plan) {
+    const { kind, run } = obj(live) ? live : {};
+    if (planIsDraftRun(live, plan)) return 'Drafting the plan and issues';
     if (kind === 'start') return 'The planner is working';
     if (kind === 'chat') return 'The planner answers the chat';
     if (kind === 'mockup') return 'The mockup is being created';
@@ -605,16 +658,158 @@
     const sec = Math.max(0, Math.floor((now - at) / 1000));
     return output ? `${sec} s ago` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
   }
+  const PLAN_PHASE_LABEL = { reading: 'Reading files', thinking: 'Thinking', writing: 'Writing answer' };
+  const planReadCount = (n) => (Number.isInteger(n) && n > 0 ? `${n} ${n === 1 ? 'read' : 'reads'}` : '');
+  // Short inline activity line from live.activity ({phase, reads, recent} for start/chat/draft or {reads, files} for mockup).
+  function planActivitySummary(live) {
+    const a = obj(live) && obj(live.activity) ? live.activity : null;
+    if (!a) return '';
+    const count = planReadCount(a.reads);
+    if (Array.isArray(a.recent)) {
+      const recent = a.recent.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
+      const latest = recent.length ? recent[recent.length - 1] : '';
+      if (latest) return count ? `${latest} · ${count}` : latest;
+      const phase = typeof a.phase === 'string' ? PLAN_PHASE_LABEL[a.phase] || '' : '';
+      if (phase) return count ? `${phase} · ${count}` : phase;
+      return count;
+    }
+    if (Array.isArray(a.files)) {
+      const files = a.files.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
+      const latest = files.length ? `Reading ${files[files.length - 1]}` : '';
+      if (latest) return count ? `${latest} · ${count}` : latest;
+      return count;
+    }
+    return count;
+  }
+  function planEventItem(e) {
+    if (!obj(e)) return null;
+    const time = typeof e.time === 'string' ? e.time : '';
+    if (e.kind === 'start') {
+      const seat = [e.cli, e.model, e.effort].filter((x) => typeof x === 'string' && x).join(' · ');
+      const detail = e.sharedAccount ? (seat ? `${seat} · shared account` : 'shared account') : seat;
+      return { kind: 'start', label: 'Start', detail: detail || 'Run started', time };
+    }
+    if (e.kind === 'saved') {
+      const art = typeof e.artifact === 'string' && e.artifact.trim() ? e.artifact.trim() : 'artifact';
+      return { kind: 'saved', label: 'Saved', detail: art, time };
+    }
+    if (e.kind === 'note' && typeof e.text === 'string' && e.text.trim()) {
+      return { kind: 'note', label: e.level === 'error' ? 'Warning' : 'Note', detail: e.text.trim(), time };
+    }
+    return null;
+  }
+  function planLiveActivityRows(live) {
+    const a = obj(live) && obj(live.activity) ? live.activity : null;
+    if (!a) return [];
+    if (Array.isArray(a.recent)) {
+      return a.recent.slice(-5).filter((s) => typeof s === 'string' && s.trim())
+        .map((s) => ({ kind: 'activity', label: 'Activity', detail: s.trim(), time: '' }));
+    }
+    if (Array.isArray(a.files)) {
+      return a.files.slice(-5).filter((f) => typeof f === 'string' && f.trim())
+        .map((f) => ({ kind: 'activity', label: 'Read', detail: `Reading ${f.trim()}`, time: '' }));
+    }
+    return [];
+  }
+  // Bounded activity rows ({kind, label, detail, time}) for the collapsible Activity drawer, combining
+  // retained events.jsonl items (start, saved, note) with live.activity recent steps or files.
+  function planActivityItems(live, events) {
+    const out = Array.isArray(events) ? events.map(planEventItem).filter(Boolean) : [];
+    out.push(...planLiveActivityRows(live));
+    return out.length > 20 ? out.slice(-20) : out;
+  }
+  const planTitleForNotice = (next, prev) => [next?.name, next?.title, prev?.name, prev?.title]
+    .find((v) => typeof v === 'string' && v.trim())?.trim() || `Plan ${next.id}`;
+  const planHasPlannerRun = (p) => p.state === 'running' || (obj(p.live) && p.live.kind !== 'review');
+  const PLAN_READY_TEXT = { draft: 'draft ready', mockup: 'mockup ready' };
+  function planCompletedKind(prev, next) {
+    const run = Number.isInteger(next.run) && next.run > 0 ? next.run : 0;
+    if (planIsDraftRun(prev.live, prev) || (run > 0 && next.draftRun === run)) return 'draft';
+    if (prev.live?.kind === 'mockup' || (run > 0 && next.mockupRun === run)) return 'mockup';
+    return prev.live?.kind || prev.kind || 'chat';
+  }
+  function planCompletedRun(prev, next, title) {
+    if (!planHasPlannerRun(prev) || planHasPlannerRun(next) || next.state === 'stopped') return null;
+    const kind = planCompletedKind(prev, next);
+    const done = next.state === 'done';
+    const suffix = done ? (PLAN_READY_TEXT[kind] || 'decisions ready') : `run ${next.state || 'ended'}`;
+    return {
+      id: next.id,
+      run: Number.isInteger(next.run) ? next.run : (prev.run || 0),
+      kind,
+      state: next.state || '',
+      title,
+      tone: done ? 'ok' : next.state === 'timed out' ? 'warn' : 'bad',
+      message: `Plan "${title}" ${suffix}`,
+      stage: kind === 'draft' || kind === 'mockup' ? 'document' : 2,
+    };
+  }
+  function planCompletedReview(prev, next, title) {
+    if (!obj(prev.round) || prev.round.state !== 'running') return null;
+    const nextRev = obj(next.round) ? next.round : null;
+    if (!nextRev || nextRev.state === 'running' || nextRev.state === 'stopped') return null;
+    const done = nextRev.state === 'done';
+    return {
+      id: next.id,
+      run: Number.isInteger(nextRev.round) ? nextRev.round : (prev.round.round || 0),
+      kind: 'review',
+      state: nextRev.state || '',
+      title,
+      tone: done ? 'ok' : 'bad',
+      message: `Plan "${title}" ${done ? 'review ready' : `review ${nextRev.state || 'ended'}`}`,
+      stage: 'document',
+    };
+  }
+  // Detect plans whose planner run or review round transitioned from running to idle between list polls.
+  // Skips manual stops and trashed plans. Returns [{id, run, kind, state, title, tone, message, stage}].
+  function planCompletedRuns(prevList, nextList) {
+    if (!Array.isArray(prevList) || !Array.isArray(nextList)) return [];
+    const byId = new Map();
+    for (const p of prevList) if (obj(p) && typeof p.id === 'string' && p.id) byId.set(p.id, p);
+    const out = [];
+    for (const next of nextList) {
+      if (!obj(next) || typeof next.id !== 'string' || !next.id || next.deletedAt) continue;
+      const prev = byId.get(next.id);
+      if (!prev) continue;
+      const title = planTitleForNotice(next, prev);
+      const runDone = planCompletedRun(prev, next, title);
+      if (runDone) out.push(runDone);
+      const revDone = planCompletedReview(prev, next, title);
+      if (revDone) out.push(revDone);
+    }
+    return out;
+  }
   const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
   const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (Copy)';
+  // Whether Plan renders its own project picker: only with 2+ Plan repos when the shell's single-project steering bar
+  // is not shown above the panel (ctx.steering(), backed by steerFacts() in parts/ct-shell.js).
+  const planShowLocalPicker = (repos, steering) => !steering && strs(repos).length > 1;
+  // Whether two seats (a plan's recorded seat and the Planner bar's active seat) pick the same CLI, model and effort.
+  function planSameSeat(a, b) {
+    if (!obj(a) || !obj(b)) return false;
+    const cliA = typeof a.cli === 'string' ? a.cli.trim() : '';
+    const cliB = typeof b.cli === 'string' ? b.cli.trim() : '';
+    const modA = bareModel(cliA, typeof a.model === 'string' ? a.model.trim() : '');
+    const modB = bareModel(cliB, typeof b.model === 'string' ? b.model.trim() : '');
+    const effA = typeof a.effort === 'string' ? a.effort.trim() : '';
+    const effB = typeof b.effort === 'string' ? b.effort.trim() : '';
+    return cliA === cliB && modA === modB && effA === effB;
+  }
   // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
   // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
   function navLeft(nav, btn, left) {
     if (![nav && nav.left, nav && nav.width, btn && btn.left, btn && btn.width, left].every(num)) return left;
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
+  // Which horizontal edges of #top-nav have hidden overflow to fade: {left, right}.
+  function navOverflow(scrollLeft, clientWidth, scrollWidth) {
+    if (![scrollLeft, clientWidth, scrollWidth].every(num) || clientWidth <= 0 || scrollWidth <= clientWidth + 1) {
+      return { left: false, right: false };
+    }
+    return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
+  }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
-    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
-    planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, activeTestFile, historicalTestFile };
+    needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
+    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();

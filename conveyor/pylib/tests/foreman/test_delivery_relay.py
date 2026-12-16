@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Codex relay wake delivery and waiter pin refresh."""
+import json
+import os
+import select
+import subprocess
+import unittest
+from pathlib import Path
+
+from pylib.foreman import common, delivery
+from pylib.tests.foreman.interactive_fixture import Interactive
+
+
+class DeliveryRelay(Interactive):
+    def setUp(self):
+        super().setUp()
+        self.pending = Path(common.PENDING)
+
+    def relay(self, fail=False):
+        self.interactive_engine()
+        self.assertTrue(common.pending_put("wake up\n"))
+        Path(common.MARK).write_text("ses_one\n")
+        name = "codex-relay"
+        relay = Path(common.FD, name + ".pid")
+        relay.write_text(f"{os.getpid()} ses_one {os.getpid()}\n")
+        bridge = Path(common.FHERE).parents[1] / "hooks/codex-hook.sh"
+        payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN, "session_pid": os.getpid(),
+                              "stop_hook_active": False})
+        cli = Path(self.t, "codex")
+        cli.write_text("""#!/bin/bash
+printf '%s\\n' "$@" >> "$HOME/calls"
+exit "$RESULT"
+""")
+        cli.chmod(0o755)
+        # A virtual retry clock signals the restart boundary after delivery or requeue.
+        clock = Path(self.t, "sleep")
+        clock.write_text("""#!/bin/bash
+if read -r relay _ < "$HOME/fd/$RELAY.pid" && [ "$PPID" = "$relay" ]; then
+  echo "$1" >> "$HOME/delays"
+  if [ "$1" = 2 ]; then
+    if [ "$RESULT" = 1 ]; then
+      # Cross one restart with a live chat, then hold the relay through the prompt.
+      [ -e "$HOME/restarted" ] || { touch "$HOME/restarted"; exit 0; }
+      echo done > "$HOME/done"
+      read -r -t 15 _ <> "$HOME/resume"
+      : > "$HOME/fd/session"
+    else
+      : > "$HOME/fd/session"
+      echo done > "$HOME/done"
+    fi
+  fi
+else
+  exec /bin/sleep "$@"
+fi
+""")
+        clock.chmod(0o755)
+        os.environ.pop("CONVEYOR_CODEX_CMD", None)
+        os.environ.update(RELAY=name, RESULT=str(int(fail)),
+                          PATH=self.t + os.pathsep + os.environ["PATH"])
+        done = Path(self.t, "done")
+        os.mkfifo(done)
+        if fail:
+            resume = Path(self.t, "resume")
+            os.mkfifo(resume)
+            writer = os.open(resume, os.O_RDWR | os.O_NONBLOCK)
+            self.addCleanup(os.close, writer)
+            self.addCleanup(os.write, writer, b"done\n")
+        fd = os.open(done, os.O_RDWR | os.O_NONBLOCK)
+        self.addCleanup(os.close, fd)
+        # Only a separate hook proves the relay releases the chat's pipes and survives repeated checks.
+        for _ in range(2):
+            out = subprocess.check_output(["bash", bridge, "PostToolUse"],
+                                          input=payload, text=True, timeout=10)
+            self.assertEqual(out, "{}\n")
+        self.assertTrue(select.select([fd], [], [], 15)[0])
+        # A takeover before restart must not replay a delivered wake or duplicate a requeue.
+        delivery.transfer()
+        self.assertEqual(len(list(self.pending.glob("*.wake"))), 1 if fail else 0)
+        pid, sid, parent = relay.read_text().split()
+        self.assertNotEqual(pid, parent)
+        self.assertEqual((sid, parent), ("ses_one", str(os.getpid())))
+        self.assertEqual(Path(self.t, "delays").read_text().split(), ["5", "5", "2", "2"] if fail else ["2"])
+        if fail:
+            wake, = self.pending.glob(name + "-*.wake")
+            self.assertEqual(wake.read_text(), "wake up\n")
+            out = subprocess.check_output(["bash", bridge, "Stop"],
+                                          input=payload, text=True, timeout=10)
+            self.assertEqual(out.count("wake up"), 1)
+            self.assertFalse(wake.exists())
+        return Path(self.t, "calls").read_text().splitlines()
+
+    def test_relay_refreshes_waiter(self):
+        """A stale relay restarted old watchers after every wake, losing the new reported keys."""
+        versions = Path(self.t, "conveyor/versions")
+        old, new = (versions / (letter * 40) for letter in "ab")
+        hooks = old / "hooks"
+        hooks.mkdir(parents=True)
+        source = Path(common.FHERE)
+        (hooks / "relay.sh").symlink_to(source.parents[1] / "hooks/relay.sh")
+        for install in (old, new):
+            folder = install / "conveyor/foreman"
+            folder.mkdir(parents=True)
+            (folder / "waiter.sh").write_text(f'echo {install.name} >> "$HOME/calls"\necho wake >&2\nexit 2\n')
+        for name in ("lib.sh", "marks.sh"):
+            (old / "conveyor/foreman" / name).symlink_to(source / name)
+        (old / "conveyor/lib").symlink_to(source.parent / "lib")
+        pack = Path(common.CONVEYOR_MAIN, ".conveyor/project.json")
+        pack.parent.mkdir()
+        pack.write_text(json.dumps({"plugin": {"commit": old.name}}))
+        Path(common.FD).mkdir()
+        Path(common.MARK).write_text("ses_one\n")
+        # Change the pin between real relay iterations, then point it at a missing install.
+        script = """
+send_wake() { :; }
+sleep() {
+  case $((++turn)) in
+    1) pin=$NEW ;;
+    2) pin=$MISSING ;;
+    *) exit 0 ;;
+  esac
+  printf '{"plugin":{"commit":"%s"}}' "$pin" > "$CONVEYOR_MAIN/.conveyor/project.json"
+}
+. "$0"
+"""
+        subprocess.run(["bash", "-c", script, hooks / "relay.sh", "ses_one"], check=True, timeout=10,
+                       env=dict(os.environ, HOME=self.t, CONVEYOR_MAIN=common.CONVEYOR_MAIN,
+                                CONVEYOR_FOREMAN_DIR=common.FD, CONVEYOR_FOREMAN_SESSION_PID=str(os.getpid()),
+                                NEW=new.name, MISSING="c" * 40))
+        self.assertEqual(Path(self.t, "calls").read_text().splitlines(), [old.name, new.name, new.name])
+
+    def test_codex_queue(self):
+        """Repeated hooks must resume the idle thread once without waiting for a prompt."""
+        self.assertEqual(self.relay(),
+                         ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"])
+
+    def test_codex_requeue(self):
+        """Three failed sends must leave one wake for the hook and pause further sends."""
+        self.assertEqual(self.relay(fail=True),
+                         ["queue", "--thread", "ses_one", "--message", "wake up", "--resume"] * 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

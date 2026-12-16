@@ -36,10 +36,10 @@ test('a live mockup must count up without a refresh and block conflicting action
   tick(w, 1000);
   assert.match(bar(), /1m 3s · process alive, last output 4 s ago/);
   assert.equal($(w, '#plan-stage-3, #plan-change-text, #plan-mock-create'), null);
-  const check = (selector, locked) => {
+  const check = (selector, locked, idleTitle = '') => {
     const b = $(w, selector);
     assert.equal(b.disabled, locked, selector);
-    assert.equal(b.title, locked ? 'A run of this plan is in flight' : '', selector);
+    assert.equal(b.title, locked ? 'A run of this plan is in flight' : idleTitle, selector);
   };
   const controls = (locked) => {
     for (const act of ['rename', 'copy', 'archive', 'delete']) check(`#plan-${act}-${PLAN.id}`, locked);
@@ -48,7 +48,7 @@ test('a live mockup must count up without a refresh and block conflicting action
     const brief = $(w, '#plan-brief');
     brief.value = 'Check run lock';
     brief.dispatchEvent(new w.Event('input', { bubbles: true }));
-    check('#plan-start', locked);
+    check('#plan-start', locked, 'Start Planning (Cmd+Enter or Ctrl+Enter)');
   };
   controls(true);
   // When the planner and review share a number, only the review owns this output and cost.
@@ -76,7 +76,7 @@ test('a live mockup must count up without a refresh and block conflicting action
   assert.equal($(w, '.plan-bar-run .chip-warn').textContent, "the run's process is gone");
   assert.doesNotMatch(bar(), /Stop run|process alive/);
   const retry = $(w, '.plan-bar-run button');
-  assert.equal(retry.textContent, 'Retry last turn');
+  assert.equal(retry.textContent, 'Retry last turn Paid run');
   retry.click();
   $(w, '#plan-confirm').click();
   await settle(); await settle();
@@ -111,4 +111,143 @@ test('a live mockup must count up without a refresh and block conflicting action
   assert.equal(w.planPosts.at(-1).url, `api/plans/${PLAN.id}/stop`);
   assert.equal(w.planPosts.at(-1).body.run, live.run);
   assert.equal(w.planPosts.at(-1).body.rev, PLAN.planRev);
+});
+
+// Bug it catches (review E1 of #3600): rebar() called syncSig() before a caller's paint(), stamping uncommitted
+// dr.source / dr.record changes into view.renderSig so switching to New Idea or picking another issue while a bar note
+// showed was skipped by paint().
+test('switching source tabs or picking another issue while a start error note shows repaints the composer', async () => {
+  const issues = [
+    { number: 1, title: 'First issue', body: 'First body', labels: [] },
+    { number: 2, title: 'Second issue', body: 'Second body', labels: [] },
+  ];
+  const d = full();
+  d.panels.rules.data.modelSettings.builder.allowed.claude = [];
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([]) });
+  w.fetch = (url, opt) => (url.startsWith('api/plans/issues?')
+    ? Promise.resolve({ ok: true, json: async () => ({ issues }) })
+    : origFetch(url, opt));
+  deliver(w, d);
+  await settle(); await settle();
+
+  $(w, '#plan-src-issue').click();
+  await settle(); await settle();
+  $(w, '#gh-1').click();
+  const refine = $(w, '#gh-refine-note');
+  refine.value = 'Old note for #1';
+  refine.dispatchEvent(new w.Event('input', { bubbles: true }));
+  // Trigger a start refusal note in #plan-bar (planner has no allowed model for the selected CLI).
+  $(w, '#plan-start').click();
+  assert.match($(w, '#plan-bar').textContent, /not started/i, 'start error note is visible');
+
+  // Picking issue #2 calls api.edited() -> rebar() then api.paint(): composer must switch to #2 and clear the note field.
+  $(w, '#gh-2').click();
+  assert.equal($(w, '#gh-sel-num').textContent, '#2', 'issue selection repainted to #2');
+  assert.equal($(w, '#gh-refine-note').value, '', 'refine note reset for newly picked issue');
+  assert.equal($(w, '#plan-bar').hidden, true, 'bar note cleared');
+
+  // Trigger another start error note, then switch to New Idea: composer must show the prompt pane and activate New Idea.
+  $(w, '#plan-start').click();
+  assert.match($(w, '#plan-bar').textContent, /not started/i, 'start error note is visible before tab switch');
+  $(w, '#plan-src-prompt').click();
+  assert.equal($(w, '#composer-issue-pane'), null, 'issue pane removed after switching to New Idea');
+  assert.ok($(w, '#plan-brief'), 'prompt brief shown after switching to New Idea');
+  assert.equal($(w, '#plan-src-prompt').getAttribute('aria-selected'), 'true', 'New Idea tab marked active');
+
+  // Typing in #plan-brief after a start error note clears the bar in place and keeps #plan-brief mounted on idle poll.
+  const brief = $(w, '#plan-brief');
+  brief.focus();
+  brief.value = 'Draft';
+  brief.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-start').click();
+  assert.match($(w, '#plan-bar').textContent, /not started/i);
+  const briefAfter = $(w, '#plan-brief');
+  briefAfter.focus();
+  briefAfter.value = 'Keep mounted';
+  briefAfter.dispatchEvent(new w.Event('input', { bubbles: true }));
+  briefAfter.setSelectionRange(4, 4);
+  assert.equal($(w, '#plan-bar').hidden, true);
+  advance(w, 30000); await settle(); await settle();
+  assert.equal($(w, '#plan-brief'), briefAfter, 'idle poll keeps #plan-brief mounted after rebar() cleared the note');
+  assert.equal(w.document.activeElement, briefAfter, 'idle poll preserves focus on #plan-brief');
+});
+
+// Bug it catches (review E3 of #3600): reusePreviews moved the old iframe into a detached .plan-studio before
+// el.replaceChildren(studio), disconnecting it from the document and causing browsers to reload srcdoc and flicker.
+test('structural redraw on Decisions patches in place so unchanged preview iframes never disconnect from the document', async () => {
+  const htmlA = '<style>.a{color:blue}</style><div class="a">Option A</div>';
+  const htmlB1 = '<div class="b">B v1</div>';
+  const htmlB2 = '<div class="b">B v2</div>';
+  const make = (overrides = {}) => ({
+    ...PLAN,
+    decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files', visualHtml: htmlA }, { id: 'B', name: 'SQLite', visualHtml: htmlB1 }] }],
+    decisionNames: ['d1'],
+    ...overrides,
+  });
+  const w = await page(make());
+  const frameA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  const frameB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.ok(frameA && frameB, 'both preview iframes mounted');
+
+  const mutations = [];
+  const obs = new w.MutationObserver((recs) => mutations.push(...recs));
+  obs.observe(w.document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['srcdoc', 'sandbox', 'inert'] });
+
+  const next = make({
+    planRev: 2,
+    decisions: [{ id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files', visualHtml: htmlA }, { id: 'B', name: 'SQLite', visualHtml: htmlB2 }] }],
+  });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([next]) });
+  advance(w, 30000);
+  await settle(); await settle();
+  mutations.push(...obs.takeRecords());
+  obs.disconnect();
+
+  const reusedA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  const updatedB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.equal(reusedA, frameA, 'unchanged iframe A keeps node identity');
+  assert.equal(frameA.isConnected, true, 'unchanged iframe A stays connected');
+  assert.equal(mutations.some((m) => Array.from(m.removedNodes).some((n) => n === frameA || n.contains(frameA))), false,
+    'unchanged iframe A and its ancestors are never detached during structural redraw');
+  assert.equal(mutations.some((m) => m.type === 'attributes' && m.target === frameA), false,
+    'unchanged iframe A attributes are never mutated during structural redraw');
+  assert.ok(reusedA.closest('.opt-card').classList.contains('chosen'), 'card A updates chosen class around kept iframe');
+  assert.ok(reusedA.closest('.opt-card').querySelector('.badge-chosen'), 'card A shows Chosen badge around kept iframe');
+  assert.equal(reusedA.getAttribute('sandbox'), '');
+  assert.equal(reusedA.getAttribute('inert'), '');
+  assert.ok(reusedA.srcdoc.endsWith(htmlA), 'visualHtml remains untouched inside sandboxed iframe');
+  assert.notEqual(updatedB, frameB, 'changed option B replaces its iframe');
+  assert.ok(updatedB.srcdoc.endsWith(htmlB2), 'updated iframe B carries new visualHtml');
+});
+
+// Bug it catches (review E4 of #3600): with the default "system" theme (no data-theme attribute), renderKey read only
+// data-theme, so an OS prefers-color-scheme switch never redrew preview iframes on the next poll.
+test('OS prefers-color-scheme change under system theme redraws preview iframes on the next poll', async () => {
+  const html = '<div class="a">Option A</div>';
+  const w = await page({
+    ...PLAN,
+    decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files', visualHtml: html }, { id: 'B', name: 'SQLite' }] }],
+    decisionNames: ['d1'],
+  });
+  assert.equal(w.document.documentElement.dataset.theme, undefined, 'default theme is system (no data-theme)');
+  const lightFrame = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.match(lightFrame.srcdoc, /<meta name="color-scheme" content="light">/, 'initial preview uses light system scheme');
+
+  const origMM = w.matchMedia;
+  w.matchMedia = (q) => (q === '(prefers-color-scheme: dark)' ? { matches: true, addEventListener() {} } : origMM(q));
+  advance(w, 30000);
+  await settle(); await settle();
+  const darkFrame = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.notEqual(darkFrame, lightFrame, 'OS scheme switch replaces preview iframe with new theme');
+  assert.match(darkFrame.srcdoc, /<meta name="color-scheme" content="dark">/, 'redrawn preview uses dark system scheme');
+  assert.equal(darkFrame.getAttribute('sandbox'), '');
+  assert.equal(darkFrame.getAttribute('inert'), '');
+  assert.ok(darkFrame.srcdoc.endsWith(html), 'visualHtml remains untouched after theme redraw');
+
+  // Subsequent idle poll under the same dark system scheme stays a no-op and keeps the iframe mounted.
+  advance(w, 30000);
+  await settle(); await settle();
+  assert.equal($(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe'), darkFrame,
+    'unchanged dark system poll preserves preview iframe identity');
 });

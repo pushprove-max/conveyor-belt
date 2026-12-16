@@ -118,11 +118,11 @@ test('Decisions rereads each pick and clear, focuses questions and keeps unsent 
   focus('✓ Where should Clear filter go?', 1);
   assert.equal($(w, '#plan-dec-custom').value, 'Keep it visible.');
   await save(menu.replace('menu', 'menu Chosen'), 1, 'B');
-  click('+ 4 More');
+  click('+ 4 More Paid run');
   assert.match(barText(w), /Ask the planner for 4 more visual options of D2/);
   assert.match(barText(w), /Final cost unknown/);
   $(w, '#plan-cancel').click();
-  click('Send choices');
+  click('Send choices Paid run');
   assert.match(barText(w), /Keep it visible/);
   assert.match(barText(w), /Final cost unknown/);
   $(w, '#plan-cancel').click();
@@ -165,7 +165,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
   input.value = 'Snooze one hour';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
   for (const [label, message, ids] of [['Apply', /D3.*Option D.*Snooze one hour/, 'ABCD'], ['+ 4 More', /4 more visual options.*D3/, 'ABCDEFGH']]) {
-    click(label);
+    click(`${label} Paid run`);
     w.logReply = { events: [], cursor: plan.planRev, more: false };
     $(w, '#plan-confirm').click();
     await settle(); await settle();
@@ -229,7 +229,8 @@ test('More options must show the isolated preview and tradeoffs and let Alt+8 pi
 });
 
 // Bug it catches: a pick kept only in the page's memory, so the engine never had it (a reload, or the CLI's next
-// `plan pick`, lost it); a card shown as Saved before the plan list read after the pick says so; Alt+n read by e.key
+// `plan pick`, lost it); a card that fails to highlight optimistically while POST /pick runs or fails to reflect the
+// list read after it; Alt+n read by e.key
 // (a layout's own character, here ¡), a key of the 4 that sends no pick or another card's option, or one let through
 // from a field or an overlay; the comparison table's column left on the old option, or a review not marked stale by a
 // new pick (or a click on the option already chosen sent as a pick); a card with no picture of its option's layout
@@ -253,7 +254,7 @@ test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Chosen fr
   $(w, '#plan-opt-B').click();
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/pick`, body: { repo: 'sample', decision: 'd1', option: 'B', rev: 1 } }],
     'the pick goes to the engine under the decision\'s saved name, on the planRev shown');
-  assert.deepEqual([pressed(w), chip(w, 'B')], [['A'], false], 'no Saved until the list says so');
+  assert.deepEqual([pressed(w), chip(w, 'B')], [['B'], true], 'optimistic highlight appears before /pick returns');
   await settle(); await settle();
   assert.deepEqual([pressed(w), chosenCol(w), chip(w, 'B'), chip(w, 'A')], [['B'], ['Option B: SQLite', 'one file'], true, false], 'the list read after the pick gives B');
   assert.equal(stale(w), false, 'a new pick on a brand-new plan without draft or review shows no stale review chip');
@@ -515,9 +516,34 @@ test('a timed list read keeps the caret where it was in the brief', async () => 
   assert.ok(f, `${id} is on the page`);
   f.value = 'keep the queue'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
   f.focus(); f.setSelectionRange(5, 8);
-  advance(w, 5000); await settle(); await settle();  // the page's own 2 s list read, while a plan runs
+  advance(w, 5000); await settle(); await settle();  // unchanged 2 s list read keeps the field mounted
+  const same = $(w, id);
+  assert.equal(same, f, `${id}: unchanged timed read leaves the field mounted`);
+  assert.equal(w.document.activeElement, same, id);
+  assert.deepEqual([same.value, same.selectionStart, same.selectionEnd], ['keep the queue', 5, 8], id);
+  // When a timed list read brings a real structural change, the redrawn field still keeps focus and caret.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, state: 'running', run: 2, planRev: 2 }]) });
+  advance(w, 2000); await settle(); await settle();
   const g = $(w, id);
-  assert.notEqual(g, f, `${id}: the read drew the field again`);
+  assert.notEqual(g, f, `${id}: structural list change drew the field again`);
   assert.equal(w.document.activeElement, g, id);
   assert.deepEqual([g.value, g.selectionStart, g.selectionEnd], ['keep the queue', 5, 8], id);
+});
+
+// Bug it catches: when a plan has an unreadable decision and every shown decision has a saved pick, the Send choices
+// note still told the owner to "Pick every decision first" because el() passed only ready to sendChoicesHelp().
+test('unreadable decision shows unreadable Send choices note after every shown decision is picked', async () => {
+  const w = await page();
+  $(w, '#plan-stage-2').click();
+  $(w, '#plan-dec-next').click();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{
+    ...PLAN, planRev: 2, decisions: [DECISIONS[0], { ...DECISIONS[1], chosen: 'A' }, null],
+  }]) });
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-decisions').textContent, /1 decision of the plan could not be read, so it is not shown\./);
+  assert.equal($(w, '#plan-send-choices').disabled, true, 'Send choices stays disabled while a decision is unreadable');
+  const note = $(w, '.plan-dec-send-note').textContent;
+  assert.match(note, /Cannot send choices while 1 decision of the plan could not be read\./);
+  assert.doesNotMatch(note, /Pick every decision first/i);
 });

@@ -46,7 +46,7 @@ test('Start plan opens the plan the server says it started, not the list\'s newe
   const brief = $(w, '#plan-brief');
   brief.value = 'Add a retry list';
   brief.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.equal($(w, '#plan-start').textContent, 'Start Planning →');
+  assert.equal($(w, '#plan-start').textContent, 'Start Planning → Paid run');
   assert.match($(w, '.composer-foot').textContent, /claude-opus-5-5 \(medium\)/);
   assert.deepEqual(w.planPosts, []);
   $(w, '#plan-start').click();
@@ -120,7 +120,8 @@ test('All Plans keeps the decision count, Planner menus follow the roster and St
   const p = { ...RUNNING, decisions, cli: 'codex', model: 'gpt-6.1-sol', effort: 'low' };
   const w = await onPlan([p]);
   const tabs = () => Array.from(w.document.querySelectorAll('.subtabs button'));
-  assert.deepEqual(tabs().map((b) => b.textContent), ['All Plans', 'Decisions (4/5)', 'Plan']);
+  assert.deepEqual(tabs().map((b) => b.textContent), ['1. Brief', '2. Decisions (4/5)', '3. Draft & Review', '4. Preflight & File']);
+  assert.equal(tabs()[3].disabled, true);
   tabs()[0].click();
   assert.ok($(w, '.plan-resume'));
   tabs()[1].click();
@@ -349,7 +350,7 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
 test('the panel frees the fixed dock, the canvas excludes the subbar and decision categories keep distinct pills', async () => {
   const labels = ['Technical', 'Visual', 'Information Architecture', 'Interaction', 'Other'];
   const decisions = labels.map((category, i) => ({ ...DECIDED.decisions[1], id: 'D-0' + (i + 1), category }));
-  const w = await onPlan([{ ...PLAN, cli: 'antigravity', decisions }]);
+  const w = await onPlan([{ ...PLAN, decisions }]);
   $(w, '#plan-stage-2').click();
   const style = w.document.createElement('style');
   style.textContent = cssAt(1440);
@@ -358,11 +359,14 @@ test('the panel frees the fixed dock, the canvas excludes the subbar and decisio
   assert.equal(w.getComputedStyle(canvas).maxWidth, '1080px');
   assert.equal(w.getComputedStyle(canvas.closest('.panel')).contain, 'none');
   assert.equal(w.getComputedStyle(canvas.querySelector('.float-dock')).position, 'fixed');
-  const cli = $(w, '.subbar .cli-antigravity');
-  const other = cli.cloneNode(false);
-  other.classList.replace('cli-antigravity', 'cli-opencode');
-  cli.after(other);
+  assert.equal($(w, '.subbar .cli-tag'), null);
+  const cli = w.document.createElement('span');
+  cli.className = 'chip cli-antigravity';
+  const other = w.document.createElement('span');
+  other.className = 'chip cli-opencode';
+  w.document.body.append(cli, other);
   const backgrounds = [cli, other].map((el) => w.getComputedStyle(el).backgroundColor);
+  cli.remove(); other.remove();
   assert.equal(new Set(backgrounds).size, 2);
   assert.ok(!backgrounds.includes('rgba(0, 0, 0, 0)'));
   const tones = labels.map((label, i) => {
@@ -440,7 +444,7 @@ test('long names and four choices wrap without losing the comparison, note or re
     // An unclosed Plan rule nested the rest of the sheet and stripped the Board header of its layout.
     assert.equal(css('.topbar').display, 'flex');
     assert.equal($(w, '#plan-back').tabIndex, 0);
-    click('#plan-back', 'All Plans');
+    click('#plan-back', '1. Brief');
     assert.equal(w.document.activeElement.id, 'plan-brief');
     assert.equal($(w, '.plan-title').textContent, p.name);
     assert.equal(css('.plan-title').overflowWrap, 'anywhere');
@@ -473,11 +477,11 @@ test('long names and four choices wrap without losing the comparison, note or re
   assert.equal(comparison().scrollLeft, 35);
   const kept = w.document.activeElement;
   assert.deepEqual([kept.id, kept.value, kept.selectionStart, kept.selectionEnd], ['plan-dec-custom', 'Keep it visible.', 2, 6]);
-  click('#plan-send-choices', 'Send choices');
+  click('#plan-send-choices', 'Send choices Paid run');
   assert.match($(w, 'dialog.plan-confirm').textContent, /Option C, changed: Keep it visible/);
   click('#plan-cancel', 'Cancel');
   assert.equal(w.document.activeElement.id, 'plan-send-choices');
-  click('#plan-document', 'Plan');
+  click('#plan-document', '3. Draft & Review');
   assert.ok($(w, '#plan-document-view'));
   $(w, '#plan-stage-2').click();
   await pick('#plan-clear', 'Clear pick');
@@ -544,7 +548,7 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
   $(w, '#plan-save-name').click();
   await settle(); await settle();
   assert.equal($(w, '.plan-head .plan-title').textContent, title + ' (Copy)');
-  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'page');
+  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step');
   assert.match($(w, '#plan-dec-2').textContent, /✓ Where should Clear filter go/);
   $(w, '#plan-dec-2').click();
   assert.match($(w, '.plan-dec-main').textContent, /Where should Clear filter go/);
@@ -726,7 +730,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   assert.equal($(w, `#plan-restore-${p.id}`), null);
   click('Active (3)');
   click('Open →', '.saved-card:has(#plan-title-dddddddddddd)');
-  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'page');
+  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step');
   assert.equal($(w, '.plan-head .plan-title').textContent, 'Release (Copy)');
 });
 
@@ -768,7 +772,7 @@ test('stage 2 shows the category chip, revisit and open rows, the cost of More o
   const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail button'), (li) => li.textContent);
   assert.deepEqual(Array.from(sec.querySelectorAll('.cat-pill'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
   assert.deepEqual(rows, ['! revisit Store', '2 Pager']);
-  assert.equal($(w, '#plan-more').title, 'More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
+  assert.equal($(w, '#plan-more').title, 'Generate 4 more options with the planner (paid run, ~$0.08)', 'the mean of runs of 0.06 and 0.10');
   $(w, '#plan-dec-2').click();
   assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.cat-pill'), (c) => c.textContent), ['Layout']);
   $(w, '#plan-more').click();
@@ -912,7 +916,7 @@ test('final decision Draft Plan confirms with reseated seat, budget and unsent n
     return Promise.resolve({ ok: true, status: 202, text: async () => `{"plan":"${base.id}","run":2,"runId":"${base.id}.2"}` });
   };
   $(w, '#plan-dec-2').click();
-  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan →');
+  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan → Paid run');
   // Type an unsent custom note on D-02 and reseat the planner effort to medium.
   const note = $(w, '#plan-dec-custom');
   note.value = 'Keep cards compact';
@@ -1016,4 +1020,721 @@ test('picking options on a brand-new plan never shows Review stale, while prior 
   $(w, '#plan-opt-A').click();
   await settle(); await settle();
   assert.match($(w, '.plan-decisions').textContent, /Review stale\. Update the draft and review it again\./);
+});
+
+// Bug it catches (#3600): an idle 30-second poll rebuilt .plan-studio and called replaceChildren(), snapping closed
+// open <select> menus, clearing text selections, dropping focus, and reloading .opt-preview iframes.
+test('idle 30-second poll preserves .plan-studio, open select, text selection, and preview iframe identity', async () => {
+  const visualHtml = '<style>.box{color:red}</style><button class="box">Pick</button><svg viewBox="0 0 10 10"><circle r="4"/></svg>';
+  const p = {
+    ...PLAN,
+    decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files', visualHtml }, { id: 'B', name: 'SQLite' }] }],
+    decisionNames: ['d1'],
+  };
+  const w = await onPlan([p]);
+  const studio = $(w, '.plan-studio');
+  const select = $(w, '#plan-planner-model');
+  const frame = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.ok(frame, 'preview iframe mounted');
+  select.focus();
+  const range = w.document.createRange();
+  const titleNode = $(w, '.plan-head .plan-title');
+  range.selectNodeContents(titleNode);
+  const sel = w.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  const beforeReads = reads(w);
+
+  advance(w, 30000);
+  await settle(); await settle();
+  assert.equal(reads(w), beforeReads + 1, '30-second idle poll ran');
+  assert.equal($(w, '.plan-studio'), studio, 'unchanged idle poll does not replace .plan-studio');
+  assert.equal($(w, '#plan-planner-model'), select, 'select menu node stays mounted');
+  assert.equal(w.document.activeElement, select, 'select keeps focus across idle poll');
+  assert.equal(w.getSelection().toString(), titleNode.textContent, 'text selection survives idle poll');
+  const frameAfter = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.equal(frameAfter, frame, 'preview iframe node stays mounted');
+  assert.equal(frameAfter.getAttribute('sandbox'), '');
+  assert.equal(frameAfter.getAttribute('inert'), '');
+  assert.ok(frameAfter.srcdoc.startsWith(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">`));
+  assert.ok(frameAfter.srcdoc.endsWith(visualHtml), 'visualHtml remains untouched');
+});
+
+// Bug it catches (#3600): a 2-second poll while running replaced .plan-studio on every tick (breaking <select> menus
+// and reloading preview iframes), structural redraws on Decisions recreated unchanged preview iframes, and
+// restoreFocus dropped focus on controls without an id.
+test('live 2-second poll patches banner and spend in place, structural redraw reuses unchanged iframes and keeps non-id focus', async () => {
+  const htmlA = '<style>div{padding:4px}</style><div class="a">Option A</div>';
+  const htmlB1 = '<div class="b">B v1</div>';
+  const htmlB2 = '<div class="b">B v2</div>';
+  const t0 = new Date(Date.now() - 10000).toISOString();
+  const tOut1 = new Date(Date.now() - 4000).toISOString();
+  const makeRunning = (overrides = {}) => ({
+    ...RUNNING,
+    spent: 0.25,
+    planusd: 5,
+    decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files', visualHtml: htmlA }, { id: 'B', name: 'SQLite', visualHtml: htmlB1 }] }],
+    decisionNames: ['d1'],
+    live: { kind: 'start', run: 2, startedAt: t0, alive: true, lastOutputAt: tOut1, usd: 0.12 },
+    ...overrides,
+  });
+  const w = await onPlan([makeRunning()]);
+  const studio = $(w, '.plan-studio');
+  const select = $(w, '#plan-planner-model');
+  const banner = $(w, '.run-banner');
+  const stopBtn = $(w, '.run-banner button');
+  const frameA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  const frameB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');
+  const spendText = () => $(w, '.plan-tools .fact-measure .fact-value').textContent;
+  assert.equal(spendText(), '$0.37 / $5.00');
+  select.focus();
+
+  const tOut2 = new Date(w.Date.now() + 2000).toISOString();
+  w.listNow = [makeRunning({ spent: 0.42, live: { kind: 'start', run: 2, startedAt: t0, alive: true, lastOutputAt: tOut2, usd: 0.29 } })];
+  const beforeReads = reads(w);
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.ok(reads(w) > beforeReads, '2-second live poll ran');
+  assert.equal($(w, '.plan-studio'), studio, 'live tick patches in place without replacing .plan-studio');
+  assert.equal($(w, '#plan-planner-model'), select, 'select stays mounted across live tick');
+  assert.equal(w.document.activeElement, select, 'select keeps focus across live tick');
+  assert.equal($(w, '.run-banner'), banner, 'run banner stays mounted');
+  assert.equal($(w, '.run-banner button'), stopBtn, 'stop button stays mounted');
+  assert.equal($(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe'), frameA, 'iframe A stays mounted');
+  assert.match($(w, '.run-banner').textContent, /\$0\.29 so far/);
+  assert.match($(w, '#plan-output-age').textContent, /0 s ago/);
+  assert.equal(spendText(), '$0.71 / $5.00', 'spend updates in place');
+
+  // Structural redraw (plan finishes, rev bumps, option B visualHtml changes): iframe A is reused, iframe B updates.
+  w.listNow = [{
+    ...makeRunning({
+      state: 'done',
+      planRev: 2,
+      live: null,
+      spent: 0.5,
+      decisions: [{ id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files', visualHtml: htmlA }, { id: 'B', name: 'SQLite', visualHtml: htmlB2 }] }],
+    }),
+  }];
+  advance(w, 2000);
+  await settle(); await settle();
+  const reusedA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
+  const updatedB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');
+  assert.equal(reusedA, frameA, 'structural redraw reuses unchanged preview iframe A');
+  assert.equal(reusedA.getAttribute('sandbox'), '');
+  assert.equal(reusedA.getAttribute('inert'), '');
+  assert.ok(reusedA.srcdoc.endsWith(htmlA), 'reused iframe keeps exact visualHtml');
+  assert.notEqual(updatedB, frameB, 'changed visualHtml replaces iframe B');
+  assert.ok(updatedB.srcdoc.endsWith(htmlB2), 'updated iframe carries new visualHtml');
+
+  // Non-id focus fallback across a structural redraw (e.g. a <summary> without an id on the Plan document view).
+  const batch = [{ at: 1, title: 'Task 1', body: 'Body text', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  w.listNow = [{ ...w.listNow[0], planRev: 3, batch, batchFresh: true }];
+  advance(w, 30000);
+  await settle(); await settle();
+  $(w, '#plan-document').click();
+  await settle();
+  const summary = $(w, '[data-markdown="@1"] summary');
+  assert.equal(summary.id, '', 'summary control has no id');
+  summary.focus();
+  assert.equal(w.document.activeElement, summary);
+  w.listNow = [{ ...w.listNow[0], planRev: 4 }];
+  advance(w, 30000);
+  await settle(); await settle();
+  const nextSummary = $(w, '[data-markdown="@1"] summary');
+  assert.equal(w.document.activeElement, nextSummary, 'non-id summary keeps focus after structural redraw');
+});
+
+// Bug it catches (#3605): clicking an option card or quick-pick waited for POST /pick and reread before highlighting,
+// and failed picks did not roll back cleanly with an inline error.
+test('optimistic pick highlights option card and quick-pick immediately before /pick returns and rolls back on error', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', chosen: '', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+  ];
+  const p = { ...PLAN, planRev: 1, decisions, decisionNames: ['d1', 'd2'] };
+  const w = await onPlan([p]);
+  const baseFetch = w.fetch;
+  let finishPick;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${p.id}/pick`) {
+      const body = JSON.parse(opt.body);
+      return new Promise((resolve) => { finishPick = (ok, status, text, update) => { if (update) update(body); resolve({ ok, status, text: async () => text }); }; });
+    }
+    return baseFetch(url, opt);
+  };
+  $(w, '#plan-opt-B').click();
+  assert.ok($(w, '#plan-opt-B').closest('.opt-card').classList.contains('chosen'), 'card B highlights immediately before /pick resolves');
+  assert.equal($(w, '#quick-B').getAttribute('aria-pressed'), 'true', 'quick-pick B highlights immediately');
+  assert.equal($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), false, 'card A clears immediately');
+  finishPick(false, 409, 'rev mismatch');
+  await settle(); await settle();
+  assert.ok($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), 'refusal rolls back highlight to saved option A');
+  assert.equal($(w, '#plan-opt-B').closest('.opt-card').classList.contains('chosen'), false, 'refused option B un-highlights');
+  assert.match($(w, '#plan-bar').textContent, /D-01: Option B was not stored: rev mismatch/);
+
+  // Quick-pick on an undecided decision highlights immediately, turns Next Decision green, and persists after reread.
+  $(w, '#plan-dec-2').click();
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-sm', 'Next Decision starts neutral on unpicked decision');
+  $(w, '#quick-A').click();
+  assert.ok($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), 'quick-pick highlights card immediately');
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-ok btn-sm', 'Next Decision turns green optimistically');
+  finishPick(true, 200, 'ok', () => {
+    w.listNow = [{ ...p, planRev: 2, decisions: [decisions[0], { ...decisions[1], chosen: 'A' }] }];
+  });
+  await settle(); await settle();
+  assert.ok($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), 'saved pick stays highlighted after reread');
+});
+
+// Bug it catches (#3605): Decisions dock kept the hardcoded "Snooze 1 hour" placeholder, lacked Previous navigation,
+// styled Next Decision green before a pick, left Apply/+ 4 More/Send choices unexplained, and blocked text selection
+// inside option descriptions and tradeoffs.
+test('Decisions dock clarifies controls, supports Previous navigation, and allows selecting card text without picking', async () => {
+  const decisions = [
+    {
+      id: 'D-01', title: 'Store', chosen: '',
+      options: [
+        { id: 'A', name: 'Files', summary: 'Copyable description text.', pros: 'Fast local reads.', cons: 'No SQL queries.' },
+        { id: 'B', name: 'SQLite', summary: 'Single database file.', pros: 'Indexed lookup.', cons: 'Binary file.' },
+      ],
+    },
+    { id: 'D-02', title: 'Layout', chosen: 'A', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+  ];
+  const p = { ...PLAN, planRev: 1, decisions, decisionNames: ['d1', 'd2'] };
+  const w = await onPlan([p]);
+  const posts = [], baseFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${p.id}/pick`) {
+      const body = JSON.parse(opt.body);
+      posts.push(body);
+      w.listNow = [{ ...p, planRev: p.planRev + 1, decisions: [{ ...decisions[0], chosen: body.option }, decisions[1]] }];
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'ok' });
+    }
+    return baseFetch(url, opt);
+  };
+
+  assert.doesNotMatch($(w, '#plan-dec-custom').placeholder, /Snooze 1 hour/i, 'hardcoded Snooze placeholder is gone');
+  assert.equal($(w, '#plan-dec-prev').textContent, '← Previous');
+  assert.equal($(w, '#plan-dec-prev').disabled, true, 'Previous is disabled on Decision 1');
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-sm', 'Next Decision is neutral while unpicked');
+  assert.match($(w, '#plan-apply').title, /tweak this decision.*with or without a pick/i);
+  assert.ok($(w, '#plan-more').classList.contains('btn-cost'), '+ 4 More shows cost cue');
+  assert.match($(w, '.plan-dec-dock-help').textContent, /Apply.*tweak this decision.*\+ 4 More/i);
+  assert.match($(w, '.plan-dec-send-note').textContent, /follow-up questions before drafting/i);
+  assert.match($(w, '#plan-send-choices').title, /follow-up questions before drafting/i);
+
+  // Apply works without a pick once text is entered.
+  const input = $(w, '#plan-dec-custom');
+  input.value = 'Keep the layout compact';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal($(w, '#plan-apply').disabled, false, 'Apply enables with tweak text even before picking');
+
+  // Next Decision -> Previous navigates cleanly between Decision 1 and Decision 2.
+  $(w, '#plan-dec-next').click();
+  assert.equal($(w, '#plan-question').textContent, 'Layout');
+  assert.equal($(w, '#plan-dec-prev').disabled, false, 'Previous enables on Decision 2');
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-ok btn-sm', 'picked Decision 2 styles action green');
+  $(w, '#plan-dec-prev').click();
+  assert.equal($(w, '#plan-question').textContent, 'Store');
+
+  // .opt-pick is scoped inside .opt-head, so .opt-what and .tradeoffs stay uncovered for text selection.
+  const cardA = $(w, '#plan-opt-A').closest('.opt-card');
+  assert.equal($(w, '#plan-opt-A').parentElement, cardA.querySelector('.opt-head'), '.opt-pick lives inside .opt-head');
+  const desc = cardA.querySelector('.opt-what');
+  const range = w.document.createRange();
+  range.selectNodeContents(desc);
+  const sel = w.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  desc.click();
+  cardA.querySelector('.tradeoffs').click();
+  await settle();
+  assert.deepEqual(posts, [], 'card click with non-empty text selection does not pick');
+
+  // Explicit activation of .opt-pick still picks even while text is selected.
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].option, 'A');
+
+  // Normal card click on description/tradeoffs with empty selection picks the card.
+  sel.removeAllRanges();
+  const cardB = $(w, '#plan-opt-B').closest('.opt-card');
+  cardB.querySelector('.opt-what').click();
+  await settle(); await settle();
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].option, 'B');
+});
+
+// Bug it catches (#3605): Pick all Recommended could overwrite already-picked decisions, send parallel stale planRev
+// requests, or fail to stop cleanly when one pick is refused.
+test('Pick all Recommended saves recommended options on undecided decisions sequentially and stops cleanly on refusal', async () => {
+  const makeDecs = (c1 = '', c2 = 'B', c3 = '', c4 = '') => [
+    { id: 'D-01', title: 'Store', recommended: 'A', chosen: c1, options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', recommended: 'A', chosen: c2, options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+    { id: 'D-03', title: 'Sync', recommended: '', chosen: c3, options: [{ id: 'A', name: 'Poll' }, { id: 'B', name: 'Push' }] },
+    { id: 'D-04', title: 'Cache', recommended: 'B', chosen: c4, options: [{ id: 'A', name: 'Off' }, { id: 'B', name: 'On' }] },
+  ];
+  let rev = 1, state = makeDecs();
+  const p = { ...PLAN, planRev: rev, decisions: state, decisionNames: ['d1', 'd2', 'd3', 'd4'] };
+  const w = await onPlan([p]);
+  const posts = [], baseFetch = w.fetch;
+  let failSecond = false;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${p.id}/pick`) {
+      const body = JSON.parse(opt.body);
+      posts.push([body.decision, body.option, body.rev]);
+      if (failSecond && body.decision === 'd4') return Promise.resolve({ ok: false, status: 409, text: async () => 'stale rev' });
+      const idx = ['d1', 'd2', 'd3', 'd4'].indexOf(body.decision);
+      state = state.map((d, i) => (i === idx ? { ...d, chosen: body.option } : d));
+      rev += 1;
+      w.listNow = [{ ...p, planRev: rev, decisions: state }];
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'ok' });
+    }
+    return baseFetch(url, opt);
+  };
+
+  assert.equal($(w, '#plan-pick-recommended').textContent, 'Pick all Recommended');
+  $(w, '#plan-pick-recommended').click();
+  await settle(); await settle(); await settle(); await settle();
+  assert.deepEqual(posts, [['d1', 'A', 1], ['d4', 'B', 2]], 'only undecided decisions with recommended option are picked with sequential revs');
+  assert.equal($(w, '#plan-pick-recommended'), null, 'button disappears once no undecided recommended decisions remain');
+  assert.equal($(w, '#plan-dec-2').title, 'D-02 · B', 'already-picked D-02 keeps user choice B');
+
+  // Verify partial-failure stops cleanly and surfaces the error without rolling back earlier saved picks.
+  posts.length = 0;
+  failSecond = true;
+  state = makeDecs('', 'B', '', '');
+  rev += 1;
+  w.listNow = [{ ...p, planRev: rev, decisions: state }];
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-pick-recommended').click();
+  await settle(); await settle(); await settle(); await settle();
+  assert.deepEqual(posts, [['d1', 'A', rev - 1], ['d4', 'B', rev]], 'first pick succeeded and bumped rev before second failed');
+  assert.match($(w, '#plan-bar').textContent, /D-04: Option B was not stored: stale rev/);
+  assert.equal($(w, '#plan-dec-1').title, 'D-01 · A', 'first saved pick stays stored');
+});
+
+// Bug it catches (#3606 D1, D2, D3): multi-project Plan showed both #steer and #plan-scope, allowed collapsing the
+// sole Plan panel into a blank page, centered .plan-head on Decisions while left-aligning on Plan, narrowed .plan-doc
+// to 820px against full-width Plan · current / Issues, repeated the Planner seat 4x, and rendered a `- ` icon inside
+// the quiet plan ID chip.
+test('Plan keeps one project switcher, prevents collapsing Plan, aligns header and document widths, and deduplicates model and ID chips', async () => {
+  const d = full();
+  d.panels.machine.data.repos = ['Workshop', 'Studio'];
+  d.panels.rules.data.repo = 'Workshop';
+  d.panels.rules.data.repos = ['Workshop', 'Studio'];
+  d.panels.rules.data.others = { Studio: { ...d.panels.rules.data, repo: 'Studio' } };
+  const batch = [{ at: 1, title: 'Task 1', body: 'Benefit: clear layout', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  const plan = { ...PLAN, title: 'Streamline Plan', batchFresh: true, batch,
+    decisions: [{ id: 'D-01', title: 'Layout', chosen: 'A', options: [{ id: 'A', name: 'One' }, { id: 'B', name: 'Two' }] }] };
+  // Stale localStorage trying to collapse Plan must be ignored so Plan never opens blank.
+  const w = v2({ query: '?tab=plan', store: { 'conveyor-board-layout-2': JSON.stringify({ tabs: { plan: { collapsed: ['plan'] } } }) } });
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(1280);
+  w.document.head.append(style);
+  w.plansReply = reply([plan]);
+  w.draftReply = () => ({ rev: plan.planRev, markdown: '# Plan\n\nBody text.', issues: [{ title: 'Task 1', body: 'Benefit: clear layout' }], mockup: null });
+  deliver(w, d);
+  await settle(); await settle();
+
+  // D1: Only #steer is visible under All projects; #plan-scope is hidden. Filtering to Workshop hides #steer and shows #plan-scope.
+  assert.equal($(w, '#steer').hidden, false, 'steering bar is visible under All projects');
+  assert.equal($(w, '#plan-scope'), null, 'local Plan project picker is omitted while steering bar is visible');
+  $(w, '#steer [data-act="steer-filter"]').click();
+  await settle(); await settle();
+  assert.equal($(w, '#steer').hidden, true, 'steering bar hides once Show filters to one project');
+  assert.ok($(w, '#plan-scope'), 'local Plan project picker appears once steering bar hides');
+
+  // D1: Plan panel cannot be collapsed.
+  const p = panel(w, 'plan');
+  const fold = p.querySelector('.tool.collapse');
+  assert.equal(p.dataset.collapsed, 'false', 'stale localStorage cannot collapse Plan');
+  assert.equal(p.querySelector(':scope > .panel-body').hidden, false);
+  assert.equal(fold.hidden, true, 'Collapse Plan button is hidden');
+  assert.equal(fold.disabled, true, 'Collapse Plan button is disabled');
+  fold.click();
+  assert.equal(p.dataset.collapsed, 'false', 'clicking disabled collapse leaves Plan open');
+
+  // Open plan -> Decisions: left-aligned header, plain ID chip without leading SVG dash, no duplicate seat chip.
+  $(w, `#plan-resume-${plan.id}`).click();
+  await settle(); await settle();
+  const idChip = $(w, '.plan-head .plan-id-chip');
+  assert.ok(idChip, 'plan ID chip renders');
+  assert.equal(idChip.textContent, plan.id);
+  assert.equal(idChip.querySelector('svg'), null, 'plan ID chip has no stray quiet dash icon');
+  assert.equal($(w, '.plan-head .chip-info'), null, 'matching Planner seat is not repeated as a header chip');
+  assert.notEqual(w.getComputedStyle($(w, '.plan-head')).justifyContent, 'center', 'Decisions header stays left-aligned');
+
+  // Reseating in the Planner bar surfaces one concise recorded-seat chip in .plan-head without duplicating .plan-credit.
+  const eff = $(w, '#plan-planner-effort');
+  eff.value = 'medium';
+  eff.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal($(w, '.plan-head .chip-info')?.textContent, 'claude · claude-opus-5-5 · high');
+
+  // Switch to Plan (3. Draft & Review): header stays left-aligned, .plan-credit omitted, and all 3 cards share 1080px max-width.
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+  assert.notEqual(w.getComputedStyle($(w, '.plan-head')).justifyContent, 'center', 'Plan header stays left-aligned');
+  assert.equal($(w, '.plan-credit'), null, 'IMPLEMENTATION PLAN omits redundant Planned with subtitle');
+  const docWidth = w.getComputedStyle($(w, '.plan-doc')).maxWidth;
+  const srcWidth = w.getComputedStyle($(w, '.plan-source')).maxWidth;
+  const issWidth = w.getComputedStyle($(w, '#plan-file-preview')).maxWidth;
+  assert.equal(docWidth, '1080px', 'IMPLEMENTATION PLAN aligns to 1080px canvas');
+  assert.equal(srcWidth, docWidth, 'Plan · current shares IMPLEMENTATION PLAN max-width');
+  assert.equal(issWidth, docWidth, 'Issues shares IMPLEMENTATION PLAN max-width');
+});
+
+// Bug it catches (#3611): New Idea brief textarea ignored Cmd+Enter / Ctrl+Enter, submitted on blank brief or
+// modified Shift+Ctrl+Enter, or showed no shortcut hint in the composer footer.
+test('New Idea brief submits on Cmd+Enter and Ctrl+Enter when valid and shows a subtle shortcut hint', async () => {
+  const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+  let seq = 0;
+  w.plansReply = reply([PLAN]);
+  w.planPosts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || url !== 'api/plans') return fetch(url, opt);
+    const body = JSON.parse(opt.body);
+    w.planPosts.push({ url, body });
+    const id = seq++ === 0 ? 'fedcba987654' : 'abcdef123456';
+    return Promise.resolve({ ok: true, status: 202, text: async () => `{"plan":"${id}","run":1,"runId":"${id}.1"}` });
+  };
+  deliver(w, full());
+  await settle(); await settle();
+
+  const hint = $(w, '.composer-foot .plan-key-hint');
+  assert.ok(hint, 'composer footer shows shortcut hint');
+  assert.match(hint.textContent, /⌘Enter.*Ctrl\+Enter/);
+
+  const brief = $(w, '#plan-brief');
+  // Blank brief: Cmd+Enter and Ctrl+Enter must not submit.
+  brief.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+  brief.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, [], 'blank brief does not submit on Cmd/Ctrl+Enter');
+
+  // Non-blank brief: Shift+Ctrl+Enter does not submit; Ctrl+Enter submits and starts the plan.
+  brief.value = 'Add keyboard shortcuts to Plan';
+  brief.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.match($(w, '#plan-start').title, /Cmd\+Enter or Ctrl\+Enter/);
+  brief.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, [], 'Ctrl+Shift+Enter does not submit');
+
+  const ev = new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+  brief.dispatchEvent(ev);
+  await settle(); await settle();
+  assert.equal(ev.defaultPrevented, true);
+  assert.equal(w.planPosts.length, 1);
+  assert.equal(w.planPosts[0].url, 'api/plans');
+  assert.equal(w.planPosts[0].body.message, 'Add keyboard shortcuts to Plan');
+
+  // Return to 1. Brief and confirm Cmd+Enter also submits.
+  $(w, '#plan-back').click();
+  const brief2 = $(w, '#plan-brief');
+  brief2.value = 'Second brief via Cmd+Enter';
+  brief2.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const cmdEv = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+  brief2.dispatchEvent(cmdEv);
+  await settle(); await settle();
+  assert.equal(cmdEv.defaultPrevented, true);
+  assert.equal(w.planPosts.length, 2);
+  assert.equal(w.planPosts[1].body.message, 'Second brief via Cmd+Enter');
+});
+
+// Bug it catches (#3611): Customize input ignored Cmd+Enter / Ctrl+Enter, ArrowLeft/ArrowRight did not step between decisions
+// or fired inside fields/contenteditable/overlays/open dialogs, Alt+1 fired behind an open <dialog>, Decisions lacked
+// subtle shortcut hints, or the ? Keyboard Shortcuts modal omitted Plan shortcuts.
+test('Decisions support Cmd/Ctrl+Enter customize, guarded ArrowLeft/ArrowRight stepping, hints, and ? help entries', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Storage', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+    { id: 'D-03', title: 'Export', options: [{ id: 'A', name: 'Markdown' }, { id: 'B', name: 'JSON' }] },
+  ];
+  const base = { ...PLAN, planRev: 3, batch: null, decisions, decisionNames: ['d1', 'd2', 'd3'] };
+  const w = await onPlan([base]);
+  const picks = [], fetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt && url === `api/plans/${base.id}/pick`) {
+      picks.push(JSON.parse(opt.body));
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'ok' });
+    }
+    return fetch(url, opt);
+  };
+
+  // Subtle shortcut hint on Decisions stage.
+  const decHint = $(w, '.plan-decisions .plan-key-hint');
+  assert.ok(decHint, 'Decisions shows subtle shortcut hint');
+  assert.match(decHint.textContent, /Alt\+1.*Alt\+8.*←.*→.*⌘Enter.*Ctrl\+Enter/);
+  assert.match($(w, '#plan-apply').title, /Cmd\+Enter or Ctrl\+Enter/);
+
+  // ArrowLeft clamps at first decision; ArrowRight steps through all decisions and focuses #plan-question; ArrowRight clamps at last.
+  assert.equal($(w, '#plan-question').textContent, 'Storage');
+  const leftAtFirst = new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
+  w.document.body.dispatchEvent(leftAtFirst);
+  assert.equal(leftAtFirst.defaultPrevented, false, 'ArrowLeft at first decision does not preventDefault');
+  assert.equal($(w, '#plan-question').textContent, 'Storage');
+
+  const right1 = new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+  w.document.body.dispatchEvent(right1);
+  assert.equal(right1.defaultPrevented, true);
+  assert.equal($(w, '#plan-question').textContent, 'Layout');
+  assert.equal(w.document.activeElement, $(w, '#plan-question'));
+
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Export');
+
+  const rightAtLast = new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+  w.document.body.dispatchEvent(rightAtLast);
+  assert.equal(rightAtLast.defaultPrevented, false, 'ArrowRight at last decision does not preventDefault');
+  assert.equal($(w, '#plan-question').textContent, 'Export');
+
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout');
+
+  // Guarded inside input, textarea, select, and [contenteditable], and with modifier keys.
+  const custom = $(w, '#plan-dec-custom');
+  custom.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ignored inside input');
+
+  const select = $(w, '#plan-planner-model');
+  select.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ignored inside select');
+
+  const ta = w.document.createElement('textarea');
+  const ce = w.document.createElement('div');
+  ce.setAttribute('contenteditable', 'true');
+  w.document.body.append(ta, ce);
+  try {
+    ta.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    ce.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    assert.equal($(w, '#plan-question').textContent, 'Layout', 'ignored inside textarea and contenteditable');
+  } finally {
+    ta.remove();
+    ce.remove();
+  }
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }));
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ignored with modifier keys');
+
+  // Customize input: blank does nothing; non-blank Cmd+Enter and Ctrl+Enter arm Apply confirmation dialog.
+  custom.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+  assert.equal($(w, 'dialog.plan-confirm'), null, 'blank customize note does not arm Apply');
+
+  custom.value = 'Keep tabs compact';
+  custom.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const cmdApply = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+  custom.dispatchEvent(cmdApply);
+  assert.equal(cmdApply.defaultPrevented, true);
+  assert.ok($(w, 'dialog.plan-confirm[open]'), 'Cmd+Enter on customize input arms Apply confirmation dialog');
+
+  // While an open <dialog> is active, ArrowLeft/ArrowRight and Alt+1 must not fire.
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: '¡', code: 'Digit1', altKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ArrowRight blocked while <dialog open> is active');
+  assert.deepEqual(picks, [], 'Alt+1 blocked while <dialog open> is active');
+  $(w, '#plan-cancel').click();
+  assert.equal($(w, 'dialog.plan-confirm'), null);
+
+  // Ctrl+Enter also arms Apply confirmation dialog.
+  $(w, '#plan-dec-custom').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+  assert.ok($(w, 'dialog.plan-confirm[open]'), 'Ctrl+Enter on customize input arms Apply confirmation dialog');
+  $(w, '#plan-cancel').click();
+
+  // Board ? Keyboard Shortcuts dialog opens, documents Plan shortcuts, and blocks ArrowLeft/ArrowRight while open.
+  key(w, '?');
+  assert.equal($(w, '#overlay-bg').hidden, false);
+  assert.equal($(w, '#keys').hidden, false);
+  const keysText = $(w, '#keys').textContent;
+  assert.match(keysText, /Plan/);
+  assert.match(keysText, /Alt\+1\s*–\s*Alt\+8/);
+  assert.match(keysText, /←\s*\/\s*→/);
+  assert.match(keysText, /⌘Enter\s*\/\s*Ctrl\+Enter/);
+
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'ArrowRight blocked while #overlay-bg is visible');
+  key(w, 'Escape');
+  assert.equal($(w, '#keys').hidden, true);
+});
+
+// Bug it catches (#3610): running start/chat/draft plans showed no inline activity or collapsible event log, or
+// 2-second live polls closed the open Activity drawer, lost focus, or reset the scrolling list back to the top.
+test('running plan shows inline activity summary and collapsible Activity drawer that stays open and holds scroll across live polls', async () => {
+  const t0 = new Date(Date.now() - 8000).toISOString();
+  const makeRun = (activity, usd = 0.14) => ({
+    ...RUNNING,
+    live: { kind: 'start', run: 2, startedAt: t0, alive: true, lastOutputAt: new Date(Date.now() - 1000).toISOString(), usd, activity },
+  });
+  const w = await onPlan([makeRun({ phase: 'reading', reads: 4, recent: ['Searching planlive', 'Reading .claude/dashboard/parts/plan-file.js'] })]);
+  assert.match($(w, '.run-banner').textContent, /Reading \.claude\/dashboard\/parts\/plan-file\.js · 4 reads/);
+  assert.equal($(w, '.run-banner button').textContent, 'Stop', 'Stop remains the first button in the run banner');
+
+  // Open the collapsible Activity drawer and verify log events + activity items render without remounting on poll.
+  const details = $(w, '.run-banner .plan-activity');
+  assert.ok(details, 'Activity disclosure renders inside run banner');
+  assert.equal(details.open, false, 'Activity disclosure starts collapsed');
+  details.open = true;
+  details.dispatchEvent(new w.Event('toggle'));
+
+  const manySaved = Array.from({ length: 16 }, (_, i) => ({ run: 2, kind: 'saved', time: t0, artifact: `decision/D-${i + 1}` }));
+  w.logReply = {
+    events: [
+      { run: 2, kind: 'start', time: t0, cli: 'claude', model: 'claude-opus-5-5', effort: 'high' },
+      ...manySaved,
+      { run: 2, kind: 'note', time: t0, level: 'error', text: 'Skipped malformed block' },
+    ],
+    cursor: 18,
+    more: false,
+  };
+  w.listNow = [makeRun({ phase: 'writing', reads: 12, recent: ['Reading .claude/dashboard/parts/plan-actions.js', 'Writing decisions.'] }, 0.28)];
+  const studio = $(w, '.plan-studio');
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.plan-studio'), studio, 'live activity update patches in place');
+  assert.equal($(w, '.run-banner .plan-activity'), details, 'Activity disclosure stays mounted');
+  assert.equal(details.open, true, 'Activity disclosure stays open across live polls');
+  assert.match($(w, '.run-banner').textContent, /Writing decisions\. · 12 reads/);
+  const actText = details.textContent;
+  assert.match(actText, /claude · claude-opus-5-5 · high/);
+  assert.match(actText, /decision\/D-16/);
+  assert.match(actText, /Skipped malformed block/);
+  assert.match(actText, /Reading \.claude\/dashboard\/parts\/plan-actions\.js/);
+
+  // Scroll the 20-item Activity list and verify both a 2-second live poll and a structural redraw keep scrollTop.
+  const list = $(w, '.run-banner .plan-activity-list');
+  assert.equal(list.querySelectorAll('.plan-activity-item').length, 20);
+  list.scrollTop = 120;
+  w.logReply = { events: [], cursor: 18, more: false };
+  w.listNow = [makeRun({ phase: 'writing', reads: 13, recent: ['Reading .claude/dashboard/parts/plan-actions.js', 'Writing decisions.', 'Checking options.'] }, 0.31)];
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.run-banner .plan-activity-list'), list, 'Activity list node stays mounted across live polls');
+  assert.equal(list.scrollTop, 120, 'Activity list keeps scroll position across live polls');
+  w.listNow = [{ ...w.listNow[0], planRev: 2 }];
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.run-banner .plan-activity-list').scrollTop, 120, 'Activity list keeps scroll position across structural redraw');
+});
+
+// Bug it catches (#3610): finishing a run while on another Board tab or with the page hidden fired no completion
+// toast or opted-in browser Notification, crashed when Notification was denied or unavailable, or failed to restart
+// list polling after hiding and returning on another Board tab for a plan watched from the Plans list (no readLog).
+test('run completion fires toast with Open action and opt-in browser Notification across tabs and hidden fallback', async () => {
+  const t0 = new Date(Date.now() - 5000).toISOString();
+  const runningDraft = {
+    ...RUNNING,
+    name: 'Activity feed',
+    draftRun: 2,
+    live: { kind: 'chat', run: 2, startedAt: t0, alive: true, lastOutputAt: t0, usd: 0.2, activity: { phase: 'reading', reads: 3, recent: ['Reading plan-actions.js'] } },
+  };
+  const w = await onPlan([runningDraft]);
+  const calls = [];
+  function FakeNotification(title, opts) {
+    calls.push({ title, opts });
+    this.close = () => {};
+  }
+  FakeNotification.permission = 'granted';
+  FakeNotification.requestPermission = () => Promise.resolve('granted');
+  w.Notification = FakeNotification;
+
+  const toggle = $(w, '#plan-notify-toggle');
+  assert.ok(toggle, 'Notify when done toggle renders on active run');
+  assert.equal(toggle.checked, false);
+  toggle.checked = true;
+  toggle.dispatchEvent(new w.Event('change', { bubbles: true }));
+
+  // Switch to another Board tab (Live Floor) while the draft run is active.
+  $(w, '[data-nav="live"]').click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'live');
+
+  // Run finishes while viewing Live Floor.
+  const finishedDraft = {
+    ...runningDraft,
+    state: 'done',
+    planRev: 2,
+    live: null,
+    batch: [{ at: 1, title: 'Task 1', body: 'Body', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }],
+    batchFresh: true,
+  };
+  w.listNow = [finishedDraft];
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 2, more: false };
+  advance(w, 2000);
+  await settle(); await settle(); await settle();
+
+  const toast = $(w, '.toast-stack .toast');
+  assert.ok(toast, 'completion toast appears even while on another Board tab');
+  assert.match(toast.textContent, /Plan "Activity feed" draft ready/);
+  const openBtn = toast.querySelector('button');
+  assert.equal(openBtn.textContent, 'Open');
+  assert.equal(calls.length, 1, 'opted-in browser Notification fired once');
+  assert.equal(calls[0].title, 'Plan "Activity feed" draft ready');
+
+  // Clicking Open switches back to Plan and opens the finished draft stage.
+  openBtn.click();
+  await settle(); await settle();
+  assert.equal(w.document.documentElement.dataset.ctDest, 'plan');
+  assert.ok($(w, '#plan-document-view'), 'Open jumps to 3. Draft & Review for a finished draft');
+
+  // Plans list (unopened plan, so readLog does not follow it): switching to Live, hiding and showing the browser tab
+  // must restart the list poll so the completion toast still fires when the plan later ends.
+  const bgRun = { ...runningDraft, id: '112233445566', name: 'Background run', draftRun: null };
+  const wList = v2({ query: '?tab=plan' });
+  wList.listNow = [bgRun];
+  wList.plansReply = () => reply(wList.listNow)();
+  deliver(wList, full());
+  await settle(); await settle();
+  assert.deepEqual(wList.logAsks || [], [], 'Plans list does not start readLog for an unopened running plan');
+  $(wList, '[data-nav="live"]').click();
+  await settle();
+  seen(wList, false);
+  seen(wList, true);
+  await settle(); await settle();
+  wList.listNow = [{ ...bgRun, state: 'done', planRev: 2, live: null }];
+  advance(wList, 2000);
+  await settle(); await settle();
+  assert.match($(wList, '.toast-stack .toast')?.textContent || '', /Plan "Background run" decisions ready/,
+    'list poll restarted after hidden->visible on another Board tab');
+
+  // Plans list (unopened plan, no readLog) with Notify when done checked: browser Notification fires even while hidden,
+  // and polling stops once the run finishes.
+  const hidRun = { ...runningDraft, id: '665544332211', name: 'Hidden list run', draftRun: null };
+  const wHid = v2({ query: '?tab=plan' });
+  const hidCalls = [];
+  function HidNotification(title, opts) { hidCalls.push({ title, opts }); this.close = () => {}; }
+  HidNotification.permission = 'granted';
+  wHid.Notification = HidNotification;
+  wHid.listNow = [hidRun];
+  wHid.plansReply = () => reply(wHid.listNow)();
+  deliver(wHid, full());
+  await settle(); await settle();
+  assert.deepEqual(wHid.logAsks || [], [], 'Plans list does not start readLog before hiding');
+  const tHid = $(wHid, '#plan-notify-toggle');
+  tHid.checked = true;
+  tHid.dispatchEvent(new wHid.Event('change', { bubbles: true }));
+  seen(wHid, false);
+  wHid.listNow = [{ ...hidRun, state: 'done', planRev: 2, live: null }];
+  advance(wHid, 2000);
+  await settle(); await settle();
+  assert.equal(hidCalls.length, 1, 'opted-in Notification fires while page is hidden for an unopened running plan');
+  assert.equal(hidCalls[0].title, 'Plan "Hidden list run" decisions ready');
+  const readsAfterDone = reads(wHid);
+  advance(wHid, 6000);
+  await settle(); await settle();
+  assert.equal(reads(wHid), readsAfterDone, 'hidden polling stops once no plan is active');
+
+  // Denied / unavailable Notification must fall back silently to the in-Board toast when hidden.
+  const w2 = await onPlan([{ ...runningDraft, id: 'fedcba987654', name: 'Hidden run', draftRun: null }]);
+  w2.Notification = undefined;
+  const t2 = $(w2, '#plan-notify-toggle');
+  t2.checked = true;
+  t2.dispatchEvent(new w2.Event('change', { bubbles: true }));
+  w2.listNow = [{ ...runningDraft, id: 'fedcba987654', name: 'Hidden run', draftRun: null, state: 'done', planRev: 2, live: null }];
+  w2.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 2, more: false };
+  seen(w2, false);
+  advance(w2, 2000);
+  await settle(); await settle(); await settle();
+  assert.match($(w2, '.toast-stack .toast').textContent, /Plan "Hidden run" decisions ready/);
 });

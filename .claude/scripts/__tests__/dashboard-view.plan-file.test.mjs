@@ -53,10 +53,13 @@ async function page(plan) {
 test('a standalone draft opens filing confirmation without a parent chip or umbrella', async () => {
   const w = await page({ ...PLAN, batchFresh: true, batch: [item(1, 'Plan batch store', B3)] });
   const card = $(w, '.plan-file-issue');
-  assert.match(card.textContent, /@1 · Issue/);
+  assert.match(card.textContent, /Issue 1/);
+  assert.doesNotMatch(card.textContent, /@1/);
+  assert.equal(card.querySelector('details.plan-file-md > summary').title, '');
   assert.ok(!card.classList.contains('plan-file-umbrella'));
   const file = $(w, '#plan-file');
   assert.equal(file.textContent, 'File 1 held issue');
+  assert.match(file.title, /held.*Queue/i);
   file.click();
   await settle(); await settle();
   assert.equal(w.planPosts[0].url, `api/plans/${ID}/preflight`);
@@ -164,7 +167,7 @@ test('Plan lets a picked plan without a batch draft issues after confirmation', 
   const w = await page({ ...PLAN, batch: null });
   assert.match($(w, '.plan-doc h2:last-of-type + p').textContent, /No draft yet.*Draft Plan & Issues/);
   const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
-  assert.equal(draft.textContent, 'Draft Plan & Issues');
+  assert.equal(draft.textContent, 'Draft Plan & Issues Paid run');
   assert.equal(draft.disabled, false);
   assert.equal($(w, '#plan-document-view .plan-start-foot, #plan-file'), null);
   assert.equal($(w, '.plan-revise'), null);
@@ -180,7 +183,7 @@ test('Draft Plan on the last decision confirms before posting while the Plan tab
   const w = await page({ ...PLAN, batch: null, decisions });
   assert.deepEqual(w.planPosts, []);
   $(w, '#plan-stage-2').click();
-  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan →');
+  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan → Paid run');
   $(w, '#plan-dec-next').click();
   await settle();
   assert.ok($(w, '#plan-document-view'));
@@ -232,7 +235,7 @@ test('a refused draft shows the refusal without claiming there is no draft', asy
 test('an outdated draft at the cap explains the disabled header action, gates review until a round exists, and hides filing', async () => {
   const w = await page({ ...PLAN, batchFresh: false, spent: PLAN.planusd });
   const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
-  assert.equal(draft.textContent, 'Re-draft Plan & Issues');
+  assert.equal(draft.textContent, 'Re-draft Plan & Issues Paid run');
   assert.ok(draft.disabled);
   assert.match($(w, '.plan-doc-head').textContent, /reached its cap/);
   assert.equal($(w, '#plan-file'), null);
@@ -314,7 +317,7 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
     shots: [{ id: '111111111111', name: 'before.png' }] };
   const w = await page(plan);
   assert.equal($(w, '.plan-doc h1').textContent, plan.name);
-  assert.equal($(w, '.plan-doc-head #plan-rv-draft.btn-quiet').textContent, 'Re-draft');
+  assert.equal($(w, '.plan-doc-head #plan-rv-draft.btn-quiet').textContent, 'Re-draft Paid run');
   assert.equal($(w, '.plan-summary .chosen').textContent, 'Option B: Grid');
   assert.equal($(w, '.plan-thumb img').alt, 'before.png');
   assert.equal($(w, '.plan-review-drawer'), null);
@@ -344,7 +347,7 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
   press('File Held Issues');
   await settle(); await settle();
   assert.equal($(w, '#plan-confirm'), null);
-  assert.match($(w, '.plan-file-pre').textContent, /Approve the visible change of @2 first/);
+  assert.match($(w, '.plan-file-pre').textContent, /Approve the visible change of Issue 2 first/);
   assert.ok($(w, '#plan-file').disabled);
   $(w, '#plan-file-yes-2').click();
   press('File Held Issues');
@@ -569,4 +572,442 @@ test('Edit draft opens in a wide modal with tall editors, live Write/Split Previ
   await settle(); await settle();
   assert.equal($(w, '#plan-edit-plan'), null);
   assert.match($(w, '#plan-bar').textContent, /Draft saved · rev 4/);
+});
+
+// Bug it catches (review E2 of #3600): renderKey omitted readDoc()'s private mockup cache, so when the mockup source
+// read ended after the draft read (or on a filing-only plan with no batch list), paint() matched the old key and left
+// the Mockup control map stuck on "Reading the mockup".
+test('delayed mockup source read repaints the Mockup control map after draft read or filing-only view', async () => {
+  const sha1 = 'd'.repeat(64), sha2 = 'e'.repeat(64);
+  const withBatch = { ...PLAN, batchFresh: true, mockups: [{ name: 'v1', sha256: sha1 }] };
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  let current = withBatch, resolveMockup;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([current]) });
+  w.draftReply = () => ({ rev: current.planRev, markdown: '# Saved\n', issues: current.batch.map(({ title, body }) => ({ title, body })), mockup: 'v1' });
+  w.fetch = (url, opt) => {
+    if (url.startsWith('plan/mockup?')) {
+      return new Promise((resolve) => {
+        resolveMockup = () => resolve({ ok: true, headers: new w.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<button>Save</button>' });
+      });
+    }
+    return origFetch(url, opt);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-file-controls').textContent, /Reading the mockup/, 'draft finished first while mockup read is still pending');
+  resolveMockup();
+  await settle(); await settle();
+  assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/, 'mockup control map repaints once delayed read resolves');
+  const studio = $(w, '.plan-studio');
+  advance(w, 30000); await settle(); await settle();
+  assert.equal($(w, '.plan-studio'), studio, 'subsequent unchanged idle poll stays a no-op once mockup is ready');
+
+  // Filing-only plan (no batch list, so only readDoc starts) also repaints when mockup arrives.
+  current = { ...PLAN, planRev: 4, batch: null, filing: { state: 'done', reason: null, running: false, issues: [] }, mockups: [{ name: 'v2', sha256: sha2 }] };
+  advance(w, 30000); await settle(); await settle();
+  assert.match($(w, '.plan-file-controls').textContent, /Reading the mockup/, 'filing-only view waits for mockup read');
+  resolveMockup();
+  await settle(); await settle();
+  assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/, 'filing-only view repaints when mockup read completes');
+});
+
+// Bug it catches (#3607): Plan document hid Preflight away from File without green success styling or check breakdown,
+// showed raw MOCKUPCTL/rev/mockup jargon without tooltips, and leaked @k jargon onto non-dependency disclosures.
+test('Plan clarifies badges with tooltips, removes MOCKUPCTL, and unifies green Preflight status beside File', async () => {
+  const sha = 'b'.repeat(64);
+  const items = batch(WORDS).map((x) => ({ ...x, batchMockup: 'decisions', batchMockupSha: sha }));
+  items[2] = { ...items[2], body: items[2].body + '\nDepends on: @2' };
+  const plan = { ...PLAN, batchFresh: true, mockups: [{ name: 'decisions', sha256: sha }], batch: items };
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css');
+  w.document.head.append(st);
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [plan] });
+  w.draftReply = () => ({
+    rev: plan.planRev,
+    markdown: '# Plan',
+    mockup: 'decisions',
+    issues: items.map(({ title, body }) => ({ title, body })),
+  });
+  w.fetch = (url, opt) => {
+    if (url.startsWith('plan/mockup?')) {
+      return Promise.resolve({ ok: true, status: 200, headers: new w.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<button>Save</button>' });
+    }
+    if (opt && /^api\/plans\//.test(url)) {
+      return Promise.resolve({ ok: true, status: 200, text: async () => 'OK' });
+    }
+    return origFetch(url, opt);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+
+  // Plain-English tooltips on Plan spend, File button, rev chip, badges, and Mockup control map.
+  assert.match($(w, '.plan-tools .fact-measure').title, /\$5\.00.*stop/i);
+  const headPre = $(w, '.plan-doc-head #plan-preflight');
+  const headFile = $(w, '.plan-doc-head #plan-file');
+  assert.ok(headPre && headFile, 'Preflight sits beside File in the Plan document header');
+  assert.equal(headPre.nextElementSibling, headFile);
+  assert.match(headFile.title, /held.*Queue/i);
+  assert.equal(w.document.querySelectorAll('#plan-preflight').length, 1, 'unique #plan-preflight ID');
+  const revChip = $(w, '#plan-file-preview .chip-info');
+  assert.equal(revChip.title, 'Revision 3 of this plan');
+  const controls = $(w, '.plan-file-controls');
+  assert.equal(controls.querySelector('.why-label').textContent, 'Mockup control map');
+  assert.doesNotMatch(controls.textContent, /MOCKUPCTL/);
+
+  // Multi-issue batch with Depends on: @2 keeps @k tooltips only on dependency disclosures and clarifies badges.
+  const cards = w.document.querySelectorAll('.plan-file-issue');
+  assert.match(cards[0].querySelector('.chip-info').textContent, /@1 · Parent/);
+  assert.equal(cards[0].querySelector('details.plan-file-md > summary').title, '');
+  assert.match(cards[2].querySelector('details.plan-file-md > summary').title, /@k/);
+  assert.equal(cards[1].querySelector('[data-state="mockup"]').textContent, 'Mockup attached');
+  assert.match(cards[1].querySelector('[data-state="mockup"]').title, /decisions/);
+  assert.doesNotMatch(cards[1].textContent, /Mockup decisions to register/);
+  assert.match(cards[0].querySelector('[data-state="held"]').title, /held.*Queue/i);
+  assert.match(cards[0].querySelector('[data-state="visible"]').title, /visible-change wording/i);
+
+  // Clicking Preflight turns it green (.is-passed) with inline check breakdown in header and preview.
+  const idleBg = w.getComputedStyle(headPre).backgroundColor;
+  headPre.click();
+  await settle(); await settle();
+  const passedBtn = $(w, '.plan-doc-head #plan-preflight');
+  assert.equal(passedBtn.textContent, '✓ Preflight passed');
+  assert.ok(passedBtn.classList.contains('is-passed'));
+  const passedStyle = w.getComputedStyle(passedBtn);
+  assert.notEqual(passedStyle.backgroundColor, idleBg);
+  assert.equal(passedStyle.backgroundColor, 'rgb(224, 243, 232)');
+  assert.equal(passedStyle.borderColor, 'rgb(21, 128, 61)');
+  assert.equal(passedStyle.color, 'rgb(14, 101, 55)');
+  assert.match($(w, '.plan-preflight-summary').textContent, /3 issues valid · 1 benefit hold · 1 visible change awaiting approval · all held on create/);
+  const previewBtn = $(w, '#plan-preflight-preview');
+  assert.equal(previewBtn.textContent, '✓ Preflight passed');
+  assert.ok(previewBtn.classList.contains('is-passed'));
+  $(w, '#plan-file-yes-2').click();
+  assert.match($(w, '.plan-preflight-summary').textContent, /visible wording approved/);
+  assert.match($(w, '.plan-file-pre').textContent, /3 issues valid · 1 benefit hold · visible wording approved · all held on create/);
+});
+
+// Bug it catches (E1-E7 of #3607): a stopped filing with a filed UI child showed "Mockup attached" / "once filed",
+// single-issue UI plans showed "@1" in the Mockup control map, and dependency-free Match dialogs showed "Match @k".
+test('Plan uses filed mockup/attach badges on stopped filings and avoids @k in control map and Match dialog without deps', async () => {
+  const sha = 'c'.repeat(64);
+  const oneUi = item(1, 'Single UI', B2(WORDS), { ui: true, mockupLines: 'Mockup lines: M1-1', mockupRanges: [[1, 1]], batchMockup: 'decisions', batchMockupSha: sha });
+  const w1 = v2({ query: '?tab=plan' }), origFetch = w1.fetch;
+  w1.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...PLAN, batchFresh: true, mockups: [{ name: 'decisions', sha256: sha }], batch: [oneUi] }] });
+  w1.draftReply = () => ({ rev: PLAN.planRev, markdown: '# One', mockup: 'decisions', issues: [{ title: oneUi.title, body: oneUi.body }] });
+  w1.fetch = (url, opt) => (url.startsWith('plan/mockup?')
+    ? Promise.resolve({ ok: true, status: 200, headers: new w1.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<button>Save</button>' })
+    : origFetch(url, opt));
+  deliver(w1, full());
+  await settle(); await settle();
+  $(w1, '.saved-card .btn-primary').click();
+  $(w1, '#plan-document').click();
+  await settle(); await settle();
+  assert.equal($(w1, '.plan-file-ctl .chip-info').textContent, 'Issue 1');
+  assert.doesNotMatch($(w1, '.plan-file-controls').textContent, /@1/);
+
+  const issues = PLAN.batch.map((x) => issue(x.at, x.title));
+  Object.assign(issues[0], { state: 'filed', number: 201, url: 'https://github.com/o/r/issues/201', ready: true });
+  Object.assign(issues[1], { state: 'filed', number: 202, url: 'https://github.com/o/r/issues/202', ready: false, attached: false, ui: true, mockup: false });
+  Object.assign(issues[2], { state: 'ambiguous' });
+  const w2 = await page({ ...PLAN, filing: { state: 'stopped', reason: 'timeout', running: false, repo: 'https://github.com/o/r', digest: sha, issues } });
+  const cards = w2.document.querySelectorAll('.plan-file-issue');
+  assert.equal(cards[1].querySelector('[data-state="mockup"]').textContent, 'Mockup not registered yet');
+  assert.match(cards[1].querySelector('[data-state="mockup"]').title, /was filed.*not registered/i);
+  assert.equal(cards[1].querySelector('[data-state="attached"]').textContent, 'Not attached yet');
+  assert.match(cards[1].querySelector('[data-state="attached"]').title, /was filed.*not attached/i);
+  $(w2, '#plan-found').click();
+  assert.equal($(w2, 'dialog.plan-confirm h2').textContent, 'Match Issue 3');
+  assert.equal($(w2, 'dialog.plan-confirm').getAttribute('aria-label'), 'Match Issue 3');
+});
+
+// Bug it catches (#3599, #3606): during an in-flight draft run, the running banner said "The planner answers the chat"
+// with a bare space before cli / model, Plan spend ignored live.usd, Implementation Tasks told the user to click a
+// disabled Draft Plan & Issues button, and changing the Planner menus while running repeated the recorded seat in both
+// .plan-head and .plan-bar-run in two different formats.
+test('an in-flight draft run shows drafting status in the banner and tasks, single header seat chip when reseated, and live Plan spend', async () => {
+  const drafting = { ...PLAN, batch: null, state: 'running', run: 2, draftRun: 2, spent: 0.12,
+    live: { run: 2, kind: 'chat', startedAt: '2026-12-08T05:01:00Z', alive: true, lastOutputAt: '2026-12-08T05:01:55Z', usd: 1.26 } };
+  const w = await page(drafting);
+  const banner = $(w, '.plan-bar-run').textContent;
+  assert.ok(banner.includes('Drafting the plan and issues'), 'banner reports drafting');
+  assert.ok(!banner.includes('The planner answers the chat'), 'banner does not report chat');
+  assert.ok(banner.includes('$1.26 so far'), 'banner shows live cost');
+  assert.ok(!banner.includes('claude / claude-opus-5-5'), 'banner omits seat when it matches the Planner bar');
+  assert.equal($(w, '.plan-head .chip-info'), null, 'header omits seat chip when it matches the Planner bar');
+  const effort = $(w, '#plan-planner-effort');
+  effort.value = 'medium';
+  effort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.equal($(w, '.plan-head .chip-info')?.textContent, 'claude · claude-opus-5-5 · high',
+    'header shows single concise recorded-seat chip when Planner bar differs');
+  assert.doesNotMatch($(w, '.plan-bar-run').textContent, /claude\s*[\/·]\s*claude-opus-5-5/,
+    'running banner does not duplicate the recorded seat shown in .plan-head');
+  const spend = () => [...w.document.querySelectorAll('.plan-tools .fact-measure')].find((m) => m.querySelector('.fact-label').textContent === 'Plan spend')?.querySelector('.fact-value').textContent;
+  assert.equal(spend(), '$1.38 / $5.00', 'Plan spend includes live.usd');
+  const taskMsg = $(w, '.plan-doc h2:last-of-type + p').textContent;
+  assert.match(taskMsg, /Drafting the plan and issues/);
+  assert.doesNotMatch(taskMsg, /No draft yet|Click Draft Plan & Issues/);
+  assert.equal($(w, '#plan-rv-draft').disabled, true);
+  // Once the draft finishes and spend is settled, Plan spend must not double-count a lingering live.usd.
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...PLAN, state: 'done', run: 2, draftRun: 2, spent: 1.38, batchFresh: true, live: { ...drafting.live, alive: false } }] });
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.plan-bar-run'), null);
+  assert.equal(spend(), '$1.38 / $5.00', 'settled draft spend is not double-counted');
+});
+
+// Bug it catches (#3611): Copy Markdown and Download .md stayed enabled or lacked explanatory tooltips when no saved Markdown was loaded.
+test('Copy Markdown and Download .md disable with tooltips when no saved Markdown is loaded', async () => {
+  const noDraft = await page({ ...PLAN, batch: null, batchFresh: false });
+  assert.equal($(noDraft, '#plan-md-copy').disabled, true);
+  assert.equal($(noDraft, '#plan-md-download').disabled, true);
+  assert.equal($(noDraft, '#plan-md-copy').title, 'No saved plan Markdown is loaded.');
+  assert.equal($(noDraft, '#plan-md-download').title, 'No saved plan Markdown is loaded.');
+});
+
+// Bug it catches (#3611): PLAN_LIST.lockRun clobbered the missing-Markdown tooltip on disabled Copy Markdown and Download .md buttons during an in-flight run.
+test('in-flight run lock preserves the missing-Markdown tooltip on Copy Markdown and Download .md', async () => {
+  const inFlight = await page({ ...PLAN, batch: null, batchFresh: false, state: 'running', live: { kind: 'draft', run: 2 } });
+  assert.equal($(inFlight, '#plan-md-copy').disabled, true);
+  assert.equal($(inFlight, '#plan-md-download').disabled, true);
+  assert.equal($(inFlight, '#plan-md-copy').title, 'No saved plan Markdown is loaded.', 'lockRun must not clobber missing-Markdown tooltip');
+  assert.equal($(inFlight, '#plan-md-download').title, 'No saved plan Markdown is loaded.', 'lockRun must not clobber missing-Markdown tooltip');
+});
+
+// Bug it catches (#3611): Copy Markdown and Download .md locked out in read-only mode, fetched /draft twice,
+// lost their 2-second confirmation/error across polling redraws, or leaked Blob object URLs on Download .md.
+test('Copy Markdown and Download .md work in read-only mode across redraws and revoke Blob URLs', async () => {
+  const plan = { ...PLAN, name: 'Wide Editor / Copy: Plan?', batchFresh: true };
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  let resolveDraft;
+  w.plansReply = () => ({ ok: true, status: 200, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: async () => [plan] });
+  w.fetch = (url, opt) => {
+    if (url === `api/plans/${ID}/draft?repo=sample`) {
+      w.draftReads = (w.draftReads || 0) + 1;
+      return new Promise((res) => { resolveDraft = res; });
+    }
+    return origFetch(url, opt);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-document').click();
+  assert.equal($(w, '#plan-md-copy').disabled, true);
+  assert.equal($(w, '#plan-md-copy').title, 'Reading the saved draft…');
+  assert.equal($(w, '#plan-rv-draft').disabled, true, 'read-only lock disables write actions');
+
+  resolveDraft({ ok: true, status: 200, json: async () => ({ rev: plan.planRev, markdown: '# Saved\n',
+    issues: batch(WORDS).map(({ title, body }) => ({ title, body })), mockup: 'v1' }) });
+  await settle();
+  assert.equal(w.draftReads, 1, 'header actions reuse readSource without an extra /draft fetch');
+  assert.equal($(w, '#plan-md-copy').disabled, false, 'read-only mode keeps Copy Markdown enabled');
+  assert.equal($(w, '#plan-md-download').disabled, false, 'read-only mode keeps Download .md enabled');
+  assert.equal($(w, '#plan-edit').disabled, true, 'read-only mode keeps Edit draft disabled');
+
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: async (s) => copied.push(s) } });
+  advance(w, 29000);
+  const asksBefore = w.plansAsks.length;
+  $(w, '#plan-md-copy').click();
+  await settle();
+  assert.deepEqual(copied, ['# Saved\n']);
+  assert.equal($(w, '#plan-md-copy').textContent, '✓ Copied');
+
+  // Polling redraw at +1 s must preserve the 2-second confirmation; expiry at +2 s restores the label.
+  advance(w, 1000);
+  await settle(); await settle();
+  assert.equal(w.plansAsks.length, asksBefore + 1, 'polling refresh ran during confirmation window');
+  assert.equal($(w, '#plan-md-copy').textContent, '✓ Copied');
+  assert.equal($(w, '#plan-md-copy').disabled, false);
+  advance(w, 1000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  // Clipboard rejection and missing clipboard both surface inline error feedback for 2 seconds.
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } });
+  $(w, '#plan-md-copy').click();
+  await settle();
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy failed');
+  assert.match($(w, '#plan-md-copy').title, /Could not copy Markdown/);
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+  $(w, '#plan-md-copy').click();
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy unavailable');
+  assert.match($(w, '#plan-md-copy').title, /not available/);
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  // Download .md creates a text/markdown;charset=utf-8 Blob URL, clicks a sanitized .md anchor, removes it, and revokes the URL.
+  const events = [], origCreate = w.URL.createObjectURL, origRevoke = w.URL.revokeObjectURL, origClick = w.HTMLAnchorElement.prototype.click;
+  let createdBlob = null, clicked = null;
+  w.URL.createObjectURL = (blob) => { createdBlob = blob; events.push('create'); return 'blob:plan-md-1'; };
+  w.URL.revokeObjectURL = (url) => { events.push(`revoke:${url}`); };
+  w.HTMLAnchorElement.prototype.click = function () {
+    clicked = { href: this.getAttribute('href'), download: this.download, connected: this.isConnected };
+    events.push('click');
+  };
+  try {
+    $(w, '#plan-md-download').click();
+  } finally {
+    w.URL.createObjectURL = origCreate;
+    w.URL.revokeObjectURL = origRevoke;
+    w.HTMLAnchorElement.prototype.click = origClick;
+  }
+  assert.equal(createdBlob.type, 'text/markdown;charset=utf-8');
+  assert.equal(await createdBlob.text(), '# Saved\n');
+  assert.deepEqual(clicked, { href: 'blob:plan-md-1', download: 'wide-editor-copy-plan.md', connected: true });
+  assert.deepEqual(events, ['create', 'click', 'revoke:blob:plan-md-1']);
+  assert.equal(w.document.querySelector('a[download]'), null, 'temporary download anchor is removed');
+});
+
+// Bug it catches (review F1 of #3611): setCopyState gated api.paint() on sections[id] === 'document', so clicking
+// Copy Markdown on step 4 (Preflight & File, stage 'file') never redrew to show '✓ Copied', 'Copy failed', or
+// 'Copy unavailable' or reset after 2 seconds.
+test('Copy Markdown repaints confirmation, error, and unavailable labels on step 4 (Preflight & File)', async () => {
+  const plan = { ...PLAN, batchFresh: true };
+  const w = v2({ query: '?tab=plan' });
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [plan] });
+  w.draftReply = () => ({ rev: plan.planRev, markdown: '# Saved\n',
+    issues: batch(WORDS).map(({ title, body }) => ({ title, body })), mockup: 'v1' });
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-file-step').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-file-step').getAttribute('aria-current'), 'step');
+  assert.equal($(w, '#plan-md-copy').disabled, false);
+
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: async (s) => copied.push(s) } });
+  $(w, '#plan-md-copy').click();
+  await settle();
+  assert.deepEqual(copied, ['# Saved\n']);
+  assert.equal($(w, '#plan-md-copy').textContent, '✓ Copied');
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } });
+  $(w, '#plan-md-copy').click();
+  await settle();
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy failed');
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+  $(w, '#plan-md-copy').click();
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy unavailable');
+  advance(w, 2000);
+  assert.equal($(w, '#plan-md-copy').textContent, 'Copy Markdown');
+});
+
+// Bug it catches (#3599): clicking Run preflight gave no inline "Running preflight…" feedback on #plan-preflight
+// (or #plan-preflight-preview) while the request was in flight, and an off-screen preflight error was not scrolled into view.
+test('#plan-preflight shows Running preflight… inline while running and scrolls off-screen preflight errors into view', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  const fetch = w.fetch;
+  let finishPreflight = null;
+  let preflightMode = 'ok';
+  w.fetch = (url, opt) => {
+    if (opt && url.endsWith('/preflight')) {
+      return new Promise((resolve) => {
+        finishPreflight = () => resolve(preflightMode === 'ok'
+          ? { ok: true, status: 200, text: async () => 'OK' }
+          : { ok: false, status: 500, text: async () => 'Validator crashed' });
+      });
+    }
+    return fetch(url, opt);
+  };
+  let scrolls = 0;
+  const origRect = w.HTMLElement.prototype.getBoundingClientRect;
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.id === 'plan-bar' ? { top: -120, bottom: -70, left: 0, right: 600, width: 600, height: 50 } : origRect.call(this);
+  };
+  w.HTMLElement.prototype.scrollIntoView = function () {
+    if (this.id === 'plan-bar') scrolls += 1;
+  };
+  $(w, '#plan-preflight').click();
+  assert.equal($(w, '#plan-preflight').textContent, 'Running preflight…');
+  assert.equal($(w, '#plan-preflight').disabled, true);
+  assert.equal($(w, '#plan-preflight').getAttribute('aria-busy'), 'true');
+  assert.equal($(w, '#plan-preflight-preview').textContent, 'Running preflight…');
+  assert.equal($(w, '#plan-bar').hidden, true, 'no bare Working… bar while preflight shows inline label');
+  finishPreflight();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-preflight').textContent, '✓ Preflight passed');
+  assert.equal($(w, '#plan-preflight').getAttribute('aria-busy'), null);
+  assert.equal(scrolls, 0, 'passing preflight does not scroll #plan-bar');
+  // Re-running preflight when the server returns 500 restores the button label and scrolls the error notice into view.
+  preflightMode = 'error';
+  $(w, '#plan-preflight').click();
+  assert.equal($(w, '#plan-preflight').textContent, 'Running preflight…');
+  finishPreflight();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-preflight').textContent, 'Run preflight');
+  assert.equal($(w, '#plan-bar').dataset.tone, 'bad');
+  assert.match($(w, '#plan-bar').textContent, /Validator crashed/);
+  assert.ok($(w, '#plan-note-close'), 'preflight error notice has Close button');
+  assert.equal(scrolls, 1, 'off-screen preflight error scrolls #plan-bar into view');
+});
+
+// Bug it catches (#3605): Settled Decisions rows on the Plan tab were static <div> elements, so users could not click
+// a decision row to jump directly back to edit that decision (or navigate it in read-only mode).
+test('clicking a Settled Decisions row on the Plan tab opens that decision directly on Decisions', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', chosen: 'B', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Grid' }] },
+  ];
+  const w = await page({ ...PLAN, batchFresh: true, decisions, decisionNames: ['d1', 'd2'] });
+  const rows = Array.from(w.document.querySelectorAll('.plan-summary button.plan-file-dec'));
+  assert.equal(rows.length, 2, 'each Settled Decisions row renders as a button');
+  assert.equal(rows[1].id, 'plan-settled-2');
+  assert.equal(rows[1].dataset.decision, 'D-02');
+  rows[1].click();
+  assert.ok($(w, '.plan-decisions'), 'clicking row switches to Decisions stage');
+  assert.equal($(w, '#plan-question').textContent, 'Layout', 'opens the clicked decision directly');
+  assert.equal(w.document.activeElement, $(w, '#plan-question'), 'focuses the opened decision heading');
+
+  // Read-only mode still permits jumping from Settled Decisions and navigating with Previous.
+  w.plansReply = () => ({ ok: true, status: 200, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: async () => [{ ...PLAN, batchFresh: true, decisions, decisionNames: ['d1', 'd2'] }] });
+  advance(w, 30000); await settle(); await settle();
+  assert.equal($(w, '#plan-dec-prev').disabled, false, 'Previous stays enabled in read-only mode on Decision 2');
+  $(w, '#plan-document').click();
+  assert.equal($(w, '#plan-settled-1').disabled, false, 'Settled Decisions rows stay clickable in read-only mode');
+  $(w, '#plan-settled-1').click();
+  assert.equal($(w, '#plan-question').textContent, 'Store');
+});
+
+// Bug it catches (#3611): Revise plan showed no shortcut hint or tooltip, accepted Shift+Ctrl+Enter or blank Cmd+Enter,
+// or diverged from the shared Cmd/Ctrl+Enter submit rule.
+test('Revise plan shows a subtle shortcut hint and guards Cmd+Enter against blank or shifted submits', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  const input = $(w, '#plan-revise-input');
+  const send = $(w, '#plan-revise-send');
+  const hint = $(w, '.plan-revise .plan-key-hint');
+  assert.ok(hint, 'Revise plan shows shortcut hint');
+  assert.match(hint.textContent, /⌘Enter.*Ctrl\+Enter/);
+  assert.match(send.title, /Cmd\+Enter or Ctrl\+Enter/);
+
+  input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, [], 'blank revise input does not submit on Cmd+Enter');
+
+  input.value = 'Tighten the scope.';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.deepEqual(w.planPosts, [], 'Ctrl+Shift+Enter does not submit revision');
+
+  const cmdEv = new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true });
+  input.dispatchEvent(cmdEv);
+  await settle();
+  assert.equal(cmdEv.defaultPrevented, true);
+  assert.equal(w.planPosts.length, 1);
+  assert.equal(w.planPosts[0].body.message, 'Tighten the scope.');
 });

@@ -28,12 +28,13 @@ const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opu
   decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }, { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] }],
   mockups: [{ name: 'v1', sha256: SHA }], seatsMax: 6, round: ROUND, batchFresh: true,
   seatUsd: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 }, { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 }] };
-async function page(plan, prices) {
+async function page(plan, prices, edit) {
   const d = full();
   const { reviewer } = d.panels.rules.data.modelSettings;
   reviewer.allowed.codex.push('gpt-6.3-astra');
   reviewer.allowed.claude.push('claude-opus-5-5');
   if (prices) d.panels.rules.data.prices = prices;
+  if (edit) edit(d);
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(Array.isArray(plan) ? plan : [plan]) });
   w.planPosts = [];
@@ -183,7 +184,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.equal(w.planPosts.length, 0);
   fresh(1);
   const base = 'api/plans/' + PLAN.id;
-  assert.deepEqual(await click('Run Optional Review'), { url: base + '/review', body: { repo: 'sample', rev: PLAN.planRev, seats: [reviewer] } });
+  assert.deepEqual(await click('Run Optional Review Paid run'), { url: base + '/review', body: { repo: 'sample', rev: PLAN.planRev, seats: [reviewer] } });
   // A fast review can finish before the first list refresh and leave the start banner over its results.
   assert.equal($(w, '.plan-review-drawer[open] .finding')?.dataset.finding, 'F1');
   assert.doesNotMatch($(w, '#plan-bar').textContent, /review round 1 started/);
@@ -201,7 +202,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.match($(w, '.finding.accepted').textContent, /Accepted/);
   assert.equal($(w, '.finding button'), null, 'acceptance makes the round stale');
   fresh(2);
-  await click('Run Optional Review');
+  await click('Run Optional Review Paid run');
   plan.round.findings[1] = { ...ROUND.findings[1], disposition: { state: 'decline' } };
   // A read-only refresh must lock writes without trapping the owner in the dialog.
   w.plansReply = () => ({ ok: true, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: async () => [plan] });
@@ -254,4 +255,79 @@ test('the review drawer shows the selected reviewer model price per 1M tokens an
   choose('cli', 'codex');
   choose('model', 'gpt-6.3-astra');
   assert.equal(price(), 'No price (not listed)');
+});
+
+// Bug it catches (E1 / #3608 D1): picking an Antigravity model with an embedded effort suffix in the Review drawer
+// left #r-effort enabled as a dead control whose changes planSeatMove silently undid, with no tooltip explaining why.
+test('the review drawer locks Effort with tooltip on embedded-effort Antigravity models and unlocks on suffix-free models', async () => {
+  const plan = { ...PLAN, round: null, saved: { ...PLAN.saved, review: false } };
+  const w = await page(plan, null, (d) => {
+    const rev = d.panels.rules.data.modelSettings.reviewer;
+    rev.clis.antigravity = { models: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'] };
+    rev.allowed.antigravity = [];
+    rev.modelEfforts = {
+      'gemini-4-neon-high': ['low', 'medium', 'high'],
+      'gemini-4-neon-medium': ['low', 'medium', 'high'],
+      'gemini-3.1-pro': ['low', 'medium', 'high'],
+    };
+  });
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const choose = (id, value) => {
+    const field = $(w, '#r-' + id);
+    field.value = value;
+    field.dispatchEvent(new w.Event('change'));
+  };
+  assert.equal($(w, '#r-effort').disabled, false, 'non-embedded model keeps Reviewer Effort enabled');
+  assert.equal($(w, '#r-effort').title, '');
+  choose('cli', 'antigravity');
+  assert.equal($(w, '#r-model').value, 'gemini-4-neon-high');
+  assert.equal($(w, '#r-effort').value, 'high');
+  assert.equal($(w, '#r-effort').disabled, true, 'embedded-effort model locks Reviewer Effort');
+  assert.match($(w, '#r-effort').title, /Effort \(high\) is set by the selected model/);
+  choose('model', 'gemini-4-neon-medium');
+  assert.equal($(w, '#r-effort').value, 'medium');
+  assert.equal($(w, '#r-effort').disabled, true);
+  assert.match($(w, '#r-effort').title, /Effort \(medium\) is set by the selected model/);
+  $(w, '#btn-run-rev').click();
+  await settle(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{
+    url: `api/plans/${PLAN.id}/review`,
+    body: { repo: 'sample', rev: PLAN.planRev, seats: [{ cli: 'antigravity', model: 'gemini-4-neon-medium', effort: 'medium', lens: 'general' }] },
+  }]);
+  choose('model', 'gemini-3.1-pro');
+  assert.equal($(w, '#r-effort').disabled, false, 'suffix-free Antigravity model unlocks Reviewer Effort');
+  assert.equal($(w, '#r-effort').title, '');
+  choose('effort', 'low');
+  assert.equal($(w, '#r-effort').value, 'low');
+});
+
+// Bug it catches (#3608 D3, E1): Run Optional Review omitted its .cost-hint cue, showed the planner's runUsd instead
+// of the host's per-seat review cost (seatUsd), or attached .cost-hint to free drawer actions.
+test('Run Optional Review renders .cost-hint from seatUsd, ignores planner runUsd, and leaves free drawer actions unmarked', async () => {
+  const w = await page({ ...PLAN, runUsd: 0.15 });
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const hint = (sel) => $(w, `${sel} .cost-hint`);
+  const choose = (id, value) => {
+    const field = $(w, '#r-' + id);
+    field.value = value;
+    field.dispatchEvent(new w.Event('change'));
+  };
+  assert.equal($(w, '#r-cli').value, 'codex');
+  assert.equal(hint('#btn-run-rev')?.textContent, 'Paid run', 'unpriced codex high review seat shows Paid run');
+  choose('effort', 'medium');
+  assert.equal(hint('#btn-run-rev')?.textContent, '~$0.30', 'priced codex medium review seat shows seatUsd');
+  choose('cli', 'claude');
+  assert.equal($(w, '#r-model').value, 'claude-opus-5-5');
+  assert.equal(hint('#btn-run-rev')?.textContent, 'Paid run', 'unpriced claude medium review seat shows Paid run');
+  choose('effort', 'high');
+  assert.equal(hint('#btn-run-rev')?.textContent, '~$1.20', 'matching planner seat shows review seatUsd ($1.20), not planner runUsd ($0.15)');
+  choose('effort', 'low');
+  assert.equal(hint('#btn-run-rev')?.textContent, 'Paid run', 'unpriced reviewer effort reverts to Paid run');
+  for (const sel of ['#plan-review-close', '#accept-F1', '#decline-F1']) {
+    assert.equal(hint(sel), null, `free drawer button ${sel} has no .cost-hint`);
+  }
 });

@@ -449,10 +449,20 @@ each part as one item (a leading `and ` is dropped). An issue with neither form 
 the builder's line for it, and the reviewer's answer when the review gave one.
 
 On both `GO` and `NO-GO`, the reviewer writes `DONE-WHEN: D<n> holds` for each active item they confirm.
-They report any item they cannot confirm as a finding. Items keep their original numbers when Conveyor withdraws one.
+They report any item they cannot confirm as a finding. Items keep their original numbers when Conveyor withdraws one
+or owns it outside the sandbox.
 A `GO` requires all confirmations, even if the judge declines every finding or Conveyor sets aside all P3 findings.
 If the reviewer gives a `GO` without all confirmations, Conveyor tries once more. If the second `GO` also lacks
 a confirmation, Conveyor blocks the card. The same confirmations must be present for a saved `GO` to stand.
+
+Conveyor owns any Done-when item that asks only that a full-suite command passes, such as `test.full`, `test.main`,
+a `test.wholeCommands` runner with no case named, `test.command` (when it is not `test.changed` or `test.checkCommand`),
+or `local-checks.sh --full`. The build brief and review brief list those items under `Conveyor-owned`. The Done-when
+check counts them as met and the reviewer needs no `DONE-WHEN: D<n> holds` line for them. Outside the sandbox,
+Conveyor runs the card's Test step before landing unless the rule Skip the Test step or the Test step rule skips it.
+It runs the push check after landing, before the push, unless `push.check` or `conveyor.sh control push-check off`
+turns it off. Any item that adds another clause, names a specific test
+or case, or asks for code behavior stays active and blocks if it is not met.
 
 At landing, Conveyor counts an item as met if the build or a fix verified it, even if a later fix omitted it.
 A later report of `not met` or a failed check of the item's evidence cancels that result.
@@ -469,8 +479,8 @@ pack's `test.changed`, `test.command` or `test.checkCommand` in code marks, then
 and nothing more. When the rule skips the card's Test step and no other item is unmet, a comment names the item
 with `not run by the engine (the rule Skip the Test step is on)`. With the rule on, a card session judges
 an item that adds one more clause to such a command on that clause alone, and its `D<n>` line decides the item. An
-item that names a test file of its own is judged on that line too. With the rule off, a test-command item needs that
-line to say it is met, as before.
+item that names a test file of its own is judged on that line too. With the rule off, every non-full-suite test-command
+item needs that line to say it is met.
 
 A card session cannot ask you a question. When the issue is unclear, or two of its lines conflict, the session builds
 the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:

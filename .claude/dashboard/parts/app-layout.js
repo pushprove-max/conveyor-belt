@@ -22,6 +22,8 @@
   const drawsFrom = (id, part) => partOf(id) === part || readsOf(id).includes(part);
   // A panel that states alwaysShown (Needs you) has no hide control and no hide box, and a kept layout cannot hide it.
   const hideable = (id) => modules.get(id).alwaysShown !== true;
+  // A panel that states collapsible: false (Plan) has no collapse control, and a kept layout cannot collapse it.
+  const collapsible = (id) => modules.get(id).collapsible !== false;
   const widthsOf = (id) => modules.get(id).widths || SIZES;  // the widths a panel can take (panel(); every size for a missing one)
   const idsOf = (t) => Array.from(modules.keys()).filter((id) => tabOf(id) === t);
   // On a phone (700 px wide or less) the page is one long column: the report panels that say phoneFolded start as
@@ -30,7 +32,7 @@
   function defaults(t) {
     const ids = idsOf(t), phone = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 700px)').matches;
     return { order: ids, sizes: Object.fromEntries(ids.map((id) => [id, modules.get(id).size])), lengths: {},
-      collapsed: ids.filter((id) => modules.get(id).closed === true || (phone && modules.get(id).phoneFolded === true)), hidden: [] };
+      collapsed: ids.filter((id) => collapsible(id) && (modules.get(id).closed === true || (phone && modules.get(id).phoneFolded === true))), hidden: [] };
   }
   const lengthOk = (v) => v === 'all' || (Number.isInteger(v) && v >= 1 && v <= 1000);
   // A kept layout is read piece by piece: what the page cannot use is dropped, never a broken page.
@@ -59,7 +61,7 @@
       sizes: Object.fromEntries(d.order.map((id) => [id, s.sizes && widthsOf(id).includes(s.sizes[id]) ? s.sizes[id] : d.sizes[id]])),
       lengths: Object.fromEntries(d.order.filter((id) => lengthOk(lens[id])).map((id) => [id, lens[id]])),
       // A layout that lists no collapsed panels (nothing kept yet) has the default's: the phone's folded reports.
-      collapsed: Array.isArray(s.collapsed) ? known(s.collapsed) : d.collapsed, hidden: known(s.hidden).filter(hideable),
+      collapsed: (Array.isArray(s.collapsed) ? known(s.collapsed) : d.collapsed).filter(collapsible), hidden: known(s.hidden).filter(hideable),
     };
   }
   // This tab's preferences as it last read or saved them (readLayout(), save()). Other tabs share the store and do not
@@ -137,7 +139,7 @@
     panels.forEach((p, id) => { if (tabOf(id) !== app.tab && p.el.parentNode === app.grid) p.el.remove(); });
     l.order.forEach((id, i) => {
       const p = panels.get(id);
-      const collapsed = l.collapsed.includes(id), size = l.sizes[id];
+      const canCollapse = collapsible(id), collapsed = canCollapse && l.collapsed.includes(id), size = l.sizes[id];
       const was = p.el.dataset.collapsed;  // undefined until the layout has been applied once
       if (app.grid.children[i] !== p.el) app.grid.insertBefore(p.el, app.grid.children[i] || null);
       p.el.hidden = l.hidden.includes(id);
@@ -153,6 +155,8 @@
       }
       else if (was === 'false' && !p.el.hidden && !p.body.hidden && motion()) fold(id, p);
       else if (!p.body.classList.contains('folding')) p.body.hidden = true;
+      p.tools.collapse.hidden = !canCollapse;
+      p.tools.collapse.disabled = !canCollapse;
       p.tools.collapse.setAttribute('aria-expanded', String(!collapsed));
       p.tools.collapse.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} ${p.mod.title}`);
       p.tools.collapse.replaceChildren(icon(collapsed ? 'right' : 'down'));
@@ -205,6 +209,7 @@
     change(() => { l.order[a] = other; l.order[b] = id; }, `${modules.get(id).title} moved to place ${to + 1} of ${vis.length}`);
   }
   function toggle(key, id, on) {
+    if (key === 'collapsed' && on && !collapsible(id)) return;
     change(() => { const l = lay(); l[key] = l[key].filter((x) => x !== id).concat(on ? [id] : []); });
     // A panel with older entries expanded or shown again reads the history when it is time to (olderShown).
     if (!on && histDue() && olderShown()) readHistory();

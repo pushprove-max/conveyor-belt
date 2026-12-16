@@ -61,7 +61,7 @@ t_mockupdiffplanlist() {
   printf '%s\n' '{"panels": {"rules": {"error": null, "data": {"repo": "sample", "repos": ["sample"]}}},' \
     '"api": {"api/plans": [{"id": "0123456789ab", "planRev": 1, "cli": "claude", "model": "claude-opus-5-5", "effort": "high",' \
     '"state": "done", "run": 1, "created": "2026-12-08T05:00:00Z", "saved": {}}]}}' > "$d/snap.json" \
-    && printf '%s' '<body><script>document.body.innerHTML = `<h2>Plan</h2><button>Decisions (0/0)</button><span class="chip">0123456789ab</span>' \
+    && printf '%s' '<body><script>document.body.innerHTML = `<h2>Plan</h2><button>2. Decisions (0/0)</button><span class="chip">0123456789ab</span>' \
       '<h2>Decisions</h2>`;</script>' > "$d/mock.html" || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --page-click 'Open →' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
@@ -95,7 +95,7 @@ t_mockupdiffplanmockup() {
     echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2
     return 0
   fi
-  # Open lands on Decisions. Choose Plan to check that only the batch version has a control on M2 for the @2 chip.
+  # Open lands on Decisions. Choose Plan to check that only the batch version has a control on M2 for the Issue 2 chip.
   jq -n --rawfile source "$mock" '
     ("a" * 64) as $a | ("b" * 64) as $b |
     {panels: {rules: {error: null, data: {repo: "sample", repos: ["sample"]}}},
@@ -122,15 +122,15 @@ t_mockupdiffplanmockup() {
       await frame(window);
       const page = items(window.document);
       assert.ok(expected.some(x => x.kind === "button" && x.text === "Save mockup"));
-      for (const list of [expected, page]) assert.ok(list.some(x => x.kind === "chip" && x.text === "@2"));
+      for (const list of [expected, page]) assert.ok(list.some(x => x.kind === "chip" && x.text === "Issue 2"));
       const diff = compare(expected, page);
-      assert.ok(diff.length && !diff.includes("only in mockup: chip @2"));
+      assert.ok(diff.length && !diff.includes("only in mockup: chip Issue 2"));
       // A saved version without a source map must give Stage 5 a 404, not throw on the missing map.
       delete api["plan/mockup"];
       const missing = await window.fetch("/plan/mockup?source=1&sha256=" + "a".repeat(64));
       assert.equal(missing.status, 404);
     } finally { window.close(); }
-  ' "$mock" "$md" "$b?tab=plan" "$d/snap.json" || fail "missing control map chip @2 from the v1 plan/mockup source at M2"
+  ' "$mock" "$md" "$b?tab=plan" "$d/snap.json" || fail "missing control map chip Issue 2 from the v1 plan/mockup source at M2"
 }
 
 # Returning from a saved plan must show the inline composer without a third click.
@@ -150,7 +150,7 @@ t_mockupdiffclick() {
       ' if (t === "Open example") open = true; if (t === "+ New plan") stage = 4; draw(); }); draw();</script>' > "$d/mock.html" \
     || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
-    --mockup-click '+ New plan' --page-click 'Open →' --page-click 'All Plans' 2>&1) || rc=$?
+    --mockup-click '+ New plan' --page-click 'Open →' --page-click '1. Brief' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs with clicks of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
   for f in 'heading Plans' 'button + Attach Image' 'button Discard draft' 'button Start Planning →'; do
@@ -175,12 +175,12 @@ t_mockupdiffstepline() {
     '"saved": {"decision": false, "mockup": false, "review": false, "filed": false}, "decisions": [' \
     '{"id": "D-01", "title": "Store", "options": [{"id": "A", "name": "File"}, {"id": "B", "name": "Table"}], "chosen": "A"},' \
     '{"id": "D-02", "title": "Layout", "options": [{"id": "A", "name": "Rows"}, {"id": "B", "name": "Grid"}]}]}]}}' > "$d/snap.json" \
-    && printf '%s' '<body><button>All Plans</button><button>Decisions (1/2)</button><button>Plan</button></body>' > "$d/mock.html" \
+    && printf '%s' '<body><button>1. Brief</button><button>2. Decisions (1/2)</button><button>3. Draft &amp; Review</button><button>4. Preflight &amp; File</button></body>' > "$d/mock.html" \
     || fail "the case's files"
   rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan&dock=closed" --data "$d/snap.json" --page-click 'Open →' 2>&1) || rc=$?
   [ "$rc" = 1 ] || fail "mockup-diff.mjs of the Board's Plan page with a live plan did not exit 1 for its extra controls (rc $rc): $out"
   mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
-  grep -qx '  button Decisions (1/2)' <<<"$mine" && grep -qx '  button Decisions (1/2)' <<<"$page" \
-    && ! grep -E '^only in (mockup|page): button Decisions' <<<"$out" \
+  grep -qx '  button 2. Decisions (1/2)' <<<"$mine" && grep -qx '  button 2. Decisions (1/2)' <<<"$page" \
+    && ! grep -E '^only in (mockup|page): button 2\. Decisions' <<<"$out" \
     || fail "the Decisions tab did not match the saved count: $out"
 }

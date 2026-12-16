@@ -269,8 +269,10 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', imp
   { window: { DASH_APP: { core: (fn) => { ctx.window.DASH_APP.text = fn(textApp).findingText; } }, sessionStorage: { getItem: () => null, setItem() {} } } });
 Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-actions.js', import.meta.url), 'utf8'), ctx);
+pfCtx.window.PLAN_ACTIONS = ctx.window.PLAN_ACTIONS;
 
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-state.js', import.meta.url), 'utf8'), ctx);
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-start.js', import.meta.url), 'utf8'), ctx);
 
 test('All Plans keeps the selected plan across reordering, skips unopened archived plans, and never targets trash', () => {
   const { selected } = ctx.window.PLAN_STATE;
@@ -331,10 +333,21 @@ test('planDraftState, discardDraft, planStartGate, and planShortTitle enforce dr
   assert.equal(CT.planShortTitle('a'.repeat(10) + '🐈'.repeat(5), 12), 'a'.repeat(10) + '🐈…');
 });
 
-test('Brief omits the cap but keeps the same unpriced text as the plan header', () => {
-  const { spendOf } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
+// Bug it catches (#3599): spendOf ignored live.usd during an in-flight planner run, or could double-count settled
+// spend once a run ended, for a mismatched run, or during a review whose live.usd already includes settled seats.
+test('Brief omits the cap, spendAmount/spendOf include live planner spend without double-counting settled spend', () => {
+  const { spendOf, spendAmount } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
   assert.equal(spendOf({ money }, { spent: 0, planusd: 5 }, ''), '$0.00');
   assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
+  assert.equal(spendOf({ money }, null), 'no plan open');
+  assert.equal(spendAmount({ spent: 0, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: 1.26 } }), 1.26);
+  assert.equal(spendOf({ money }, { spent: 0.12, planusd: 5, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: 1.26 } }), '$1.38 / $5.00');
+  assert.equal(spendAmount({ spent: 1.38, state: 'done', run: 2, live: { kind: 'chat', run: 2, usd: 1.26 } }), 1.38, 'settled run does not double-count');
+  assert.equal(spendAmount({ spent: 0.5, state: 'running', run: 2, live: { kind: 'review', run: 2, usd: 0.4 } }), 0.5, 'review live.usd already includes settled seats');
+  assert.equal(spendAmount({ spent: 0.5, state: 'running', run: 3, live: { kind: 'chat', run: 2, usd: 0.4 } }), 0.5, 'stale live run ignored');
+  assert.equal(spendAmount({ spent: 0.5, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: null } }), 0.5);
+  assert.equal(spendAmount({ spent: 0.5, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: -0.2 } }), 0.5);
+  assert.equal(spendAmount({ spent: null, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: 1.26 } }), null);
 });
 
 // Bug it catches: briefPreview crashes on missing briefs, leaves raw newlines, leaves trailing space before ellipsis,
@@ -376,7 +389,7 @@ test('Saved plans breaks ties by ID without reordering the feed or marking a sta
   const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: true, filed: false } };
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa', round: { round: 1, state: 'done', stale: true, seats: [], key: { planRev: 1 } } }];
   const { rows } = CT.planList(feed, { filter: 'Active', q: p.title + 'y' });
-  assert.deepEqual(plain(rows.map((r) => [r.p.id, r.badge])), [['aaaaaaaaaaaa', '0 / 0'], ['bbbbbbbbbbbb', 'Reviewed']]);
+  assert.deepEqual(plain(rows.map((r) => [r.p.id, r.badge])), [['aaaaaaaaaaaa', 'Decisions 0/0'], ['bbbbbbbbbbbb', 'Reviewed']]);
   assert.equal(feed[0], p);
 });
 
@@ -441,10 +454,16 @@ test('plan file controlRows: each issue that holds a line, a refused range line 
     '<script>v.innerHTML = "<div class=\'x\' role="tab">" + n + "</div>"</script>'].join('\n');
   const no = 'conveyor: planissues: issue 3: "Mockup lines: L2": "L2" is not M<a>-<b> or M<a>; nothing filed';
   const r = plain(PF.controlRows(html, [x(1, [[3, 3]]), x(2, [[3, 4], [7, 7]]), x(3, no), x(4, null)]));
-  assert.deepEqual(r.rows, [{ line: 2, tag: 'button', label: 'Go now', ats: [] }, { line: 3, tag: 'nav', label: '', ats: ['@1', '@2'] },
-    { line: 4, tag: 'h2', label: 'Title', ats: ['@2'] }, { line: 5, tag: 'button', label: 'Stop', ats: [] },
-    { line: 7, tag: 'select', label: 'My issues', ats: ['@2'] }, { line: 8, tag: 'div', label: '" + n + "', ats: [] }]);
-  assert.deepEqual(r.bad, [`The filing will refuse @3: ${no}`]);
+  assert.deepEqual(r.rows, [{ line: 2, tag: 'button', label: 'Go now', ats: [] }, { line: 3, tag: 'nav', label: '', ats: ['Issue 1', 'Issue 2'] },
+    { line: 4, tag: 'h2', label: 'Title', ats: ['Issue 2'] }, { line: 5, tag: 'button', label: 'Stop', ats: [] },
+    { line: 7, tag: 'select', label: 'My issues', ats: ['Issue 2'] }, { line: 8, tag: 'div', label: '" + n + "', ats: [] }]);
+  assert.deepEqual(r.bad, [`The filing will refuse Issue 3: ${no}`]);
+  // Bug it catches (E2-E4 of #3607): control map chips and refusal lines kept raw @k outside batches with @k dependencies.
+  const dep = plain(PF.controlRows(html, [x(1, [[3, 3]]), { ...x(2, [[3, 4]]), body: 'Depends on: @1\nMockup lines: M3-4' }, x(3, no)]));
+  assert.deepEqual(dep.rows[1].ats, ['@1', '@2']);
+  assert.deepEqual(dep.bad, [`The filing will refuse @3: ${no}`]);
+  const one = plain(PF.controlRows('<button>Go</button>', [x(1, [[1, 1]])]));
+  assert.deepEqual(one.rows[0].ats, ['Issue 1']);
 });
 
 // Bug it catches: the map read each label from the whole mockup parsed as one page, so an <iframe> named in a script's
@@ -510,12 +529,26 @@ test('planStopRound: the running review round of a plan, a turn of it live or no
   assert.equal(CT.planStopRound({ ...p, round: null }), null, 'no round');
 });
 
-test('the run bar must distinguish planner work, chat, mockup and the numbered review round', () => {
+// Bug it catches (#3599): planRunLabel lacked draft detection (leaving chat draft runs as "The planner answers the
+// chat") and planDraftInFlight must distinguish an active draft from idle, failed, chat, or same-numbered review runs.
+test('the run bar must distinguish planner work, chat, draft, mockup and the numbered review round', () => {
   assert.equal(CT.planRunLabel({ kind: 'start' }), 'The planner is working');
   assert.equal(CT.planRunLabel({ kind: 'chat' }), 'The planner answers the chat');
+  assert.equal(CT.planRunLabel({ kind: 'draft' }), 'Drafting the plan and issues');
+  assert.equal(CT.planRunLabel({ kind: 'chat', run: 2 }, { draftRun: 2 }), 'Drafting the plan and issues');
+  assert.equal(CT.planRunLabel({ kind: 'chat', run: 2 }, { draftRun: 1 }), 'The planner answers the chat');
+  assert.equal(CT.planRunLabel({ kind: 'chat' }, {}), 'The planner answers the chat', 'missing run and draftRun do not match');
+  assert.equal(CT.planRunLabel({ kind: 'review', run: 2 }, { draftRun: 2 }), 'Review round 2 is running');
+  assert.equal(CT.planRunLabel({ kind: 'mockup', run: 2 }, { draftRun: 2 }), 'The mockup is being created');
   assert.equal(CT.planRunLabel({ kind: 'mockup' }), 'The mockup is being created');
   assert.equal(CT.planRunLabel({ kind: 'review', run: 3 }), 'Review round 3 is running');
   assert.equal(CT.planRunLabel({}), 'The plan is running');
+  assert.equal(CT.planDraftInFlight({ state: 'running', run: 2, draftRun: 2, live: { kind: 'chat', run: 2 } }), true);
+  assert.equal(CT.planDraftInFlight({ state: 'running', run: 2, live: { kind: 'draft', run: 2 } }), true);
+  assert.equal(CT.planDraftInFlight({ state: 'done', run: 2, draftRun: 2 }), false);
+  assert.equal(CT.planDraftInFlight({ state: 'failed', run: 2, draftRun: 2 }), false);
+  assert.equal(CT.planDraftInFlight({ state: 'running', run: 3, draftRun: 2, live: { kind: 'chat', run: 3 } }), false);
+  assert.equal(CT.planDraftInFlight({ state: 'done', run: 2, draftRun: 2, live: { kind: 'review', run: 2 } }), false);
 });
 
 test('elapsed seconds roll over at a minute but output age stays in seconds and never goes negative', () => {
@@ -646,4 +679,537 @@ test('plan decisions: unsentCustom, nextAction and staleNotice/staleOf gate draf
   assert.equal(RV.staleOf(null, true, { review: false }), '', 'no review round is never stale in staleOf');
   assert.equal(RV.staleOf(RV.roundOf({ round: { ...doneRound, state: 'running' } }).round, true, { review: true }), '');
   assert.equal(RV.staleOf(RV.roundOf({ round: doneRound }).round, true, { review: true }), 'a decision changed since the last review');
+});
+
+// Bug it catches (#3600): paint() had no structural render key, so idle 30s polls and live 2s ticks rebuilt the whole
+// .plan-studio DOM, while a too-coarse key (e.g. planRev alone) would miss review/filing/cap/busy/theme changes.
+test('PLAN_PAGE.renderKey: stable across idle/live ticks and spend updates, distinct on structural changes', () => {
+  const pageCtx = {
+    window: { CT_SHELL: CT, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
+    document: { addEventListener() {} },
+  };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-page.js', import.meta.url), 'utf8'), pageCtx);
+  const { renderKey } = pageCtx.window.PLAN_PAGE;
+  const live = { kind: 'start', run: 2, startedAt: '2026-12-16T12:00:00Z', alive: true, lastOutputAt: '2026-12-16T12:00:05Z', usd: 0.12 };
+  const plan = { id: '0123456789ab', planRev: 1, state: 'running', run: 2, spent: 0.25, planusd: 5, live, decisions: [{ id: 'D-01', chosen: '' }], round: null, filing: null };
+  const base = {
+    repo: 'sample', repos: ['sample'], theme: 'light',
+    dr: { screen: 'work', open: plan.id, sections: { [plan.id]: 2 }, busy: false, armed: null, note: null, dec: { [plan.id]: { active: 'D-01', custom: {}, stale: false } } },
+    r: { list: [plan], failed: null, readOnly: false }, plan, selected: plan,
+  };
+  const k0 = renderKey(base);
+  assert.equal(renderKey({ ...base }), k0, 'identical state yields identical key');
+  // Live-tick fields and below-cap spend must keep the same structural key so paint() patches in place.
+  const ticked = { ...plan, spent: 0.45, live: { ...live, alive: false, lastOutputAt: '2026-12-16T12:00:09Z', usd: 0.35 } };
+  assert.equal(renderKey({ ...base, plan: ticked, selected: ticked, r: { ...base.r, list: [ticked] } }), k0, 'live tick and below-cap spend keep structural key');
+  // In-place typed custom text must not force a full rebuild on the next poll.
+  assert.equal(renderKey({ ...base, dr: { ...base.dr, dec: { [plan.id]: { active: 'D-01', custom: { 'D-01': 'draft' }, stale: false } } } }), k0);
+
+  // Structural changes must change the key.
+  const atCap = { ...plan, spent: 5 };
+  assert.notEqual(renderKey({ ...base, plan: atCap, selected: atCap }), k0, 'crossing planAtCap changes key');
+  assert.notEqual(renderKey({ ...base, plan: { ...plan, live: null }, selected: { ...plan, live: null } }), k0, 'live ending changes key');
+  assert.notEqual(renderKey({ ...base, plan: { ...plan, planRev: 2 } }), k0, 'planRev bump changes key');
+  assert.notEqual(renderKey({ ...base, plan: { ...plan, round: { round: 1, state: 'done', findings: [] } } }), k0, 'round update at same planRev changes key');
+  assert.notEqual(renderKey({ ...base, plan: { ...plan, filing: { state: 'filing', running: true, issues: [] } } }), k0, 'filing update at same planRev changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, busy: true } }), k0, 'busy change changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, armed: { act: 'step', id: plan.id, rev: `${plan.id}@1`, label: 'Send' } } }), k0, 'armed action changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, note: { word: 'ok', tone: 'ok', text: 'Done' } } }), k0, 'note change changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, dec: { [plan.id]: { active: 'D-02', custom: {}, stale: false } } } }), k0, 'active decision changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, sections: { [plan.id]: 'document' } } }), k0, 'stage tab changes key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, sections: { [plan.id]: 'document' }, reviewOpen: true } }),
+    renderKey({ ...base, dr: { ...base.dr, sections: { [plan.id]: 'document' }, reviewOpen: false } }), 'review drawer toggle changes key');
+  assert.notEqual(renderKey({ ...base, theme: 'dark' }), k0, 'theme change changes key');
+
+  // Empty, missing, and multi-plan list inputs stay deterministic and distinguish unread vs empty list.
+  assert.equal(typeof renderKey(), 'string', 'empty call succeeds');
+  const unread = renderKey({ repo: 'sample', dr: { screen: 'list' }, r: { list: null } });
+  const empty = renderKey({ repo: 'sample', dr: { screen: 'list' }, r: { list: [] } });
+  assert.notEqual(unread, empty, 'unread null list differs from loaded empty list');
+  const p2 = { ...plan, id: 'fedcba987654', planRev: 1 };
+  const listBase = { repo: 'sample', dr: { screen: 'list', brief: '' }, r: { list: [plan, p2] }, selected: plan };
+  const kList = renderKey(listBase);
+  assert.equal(renderKey({ ...listBase, dr: { ...listBase.dr, brief: 'Typing a brief' } }), kList, 'typing brief keeps list structural key');
+  assert.equal(renderKey({ ...listBase, r: { list: [plan, { ...p2, live: { ...live, usd: 0.99 } }] } }), kList, 'second plan live usd tick keeps list structural key');
+  assert.notEqual(renderKey({ ...listBase, r: { list: [plan, { ...p2, planRev: 2 }] } }), kList, 'second plan rev change updates list structural key');
+  assert.notEqual(renderKey({ ...base, dr: { ...base.dr, dec: { [plan.id]: { active: 'D-01', custom: {}, stale: false, pendingPick: { id: 'D-01', option: 'B' } } } } }), k0, 'optimistic pendingPick changes structural key');
+});
+
+// Bugs it catches (#3605): (1) optimistic picks had no pure state reader so card/rail/subbar lagged until reread or
+// failed to ignore invalid/mismatched pendingPick; (2) prevOf/nextClass/recommendedPicks/shouldSkipCardClick/settledRow
+// could miscompute Previous bounds, Next tone, undecided recommended targets, text-selection skip, or settled row links.
+test('plan decisions and settled rows (#3605): optimistic chosenOf, Previous/Next helpers, recommendedPicks, selection skip and settledRow', () => {
+  const D = rvCtx.window.PLAN_DEC;
+  const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
+  const d1 = { id: 'D-01', title: 'Store', options: opts, recommended: 'A', chosen: '' };
+  const d2 = { id: 'D-02', title: 'Layout', options: opts, recommended: 'B', chosen: 'A' };
+  const d3 = { id: 'D-03', title: 'Sync', options: opts, recommended: '', chosen: '' };
+  const d4 = { id: 'D-04', title: 'Cache', options: opts, recommended: 'B', chosen: '' };
+  const list = [d1, d2, d3, d4];
+
+  assert.equal(D.chosenOf(d1, null), '', 'unpicked decision with no state');
+  assert.equal(D.chosenOf(d2, { pendingPick: { id: 'D-01', option: 'B' } }), 'A', 'other decision pendingPick does not affect d2');
+  assert.equal(D.chosenOf(d1, { pendingPick: { id: 'D-01', option: 'B' } }), 'B', 'matching pendingPick overrides unpicked');
+  assert.equal(D.chosenOf(d2, { pendingPick: { id: 'D-02', option: 'none' } }), '', 'pendingPick none clears optimistically');
+  assert.equal(D.chosenOf(d1, { pendingPick: { id: 'D-01', option: 'Z' } }), '', 'unknown pending option is ignored');
+  assert.equal(D.decidedOf(list, new Set(), { pendingPick: { id: 'D-01', option: 'A' } }), 2, 'decidedOf counts optimistic pick');
+  assert.equal(D.decidedOf(list, new Set(['D-01']), { pendingPick: { id: 'D-01', option: 'A' } }), 1, 'revisit still excluded from decidedOf');
+
+  assert.equal(D.prevOf(list, d1), undefined, 'no Previous before Decision 1');
+  assert.equal(D.prevOf(list, d2), d1, 'Previous on Decision 2 returns Decision 1');
+  assert.equal(D.prevOf([], d1), undefined, 'empty list has no Previous');
+  assert.equal(D.nextClass(''), 'btn btn-sm', 'unpicked Next Decision uses neutral styling');
+  assert.equal(D.nextClass('A'), 'btn btn-ok btn-sm', 'picked Next Decision uses green primary styling');
+
+  assert.deepEqual(plain(D.recommendedPicks(list, null)), [
+    { id: 'D-01', option: 'A' }, { id: 'D-04', option: 'B' },
+  ], 'only undecided decisions with recommended option are returned');
+  assert.deepEqual(plain(D.recommendedPicks(list, { pendingPick: { id: 'D-01', option: 'A' } })), [
+    { id: 'D-04', option: 'B' },
+  ], 'optimistically picked decision leaves recommendedPicks');
+  assert.deepEqual(plain(D.recommendedPicks(null, null)), [], 'empty/missing list returns no recommended picks');
+
+  assert.equal(D.shouldSkipCardClick({ closest: () => null }, ''), false, 'normal card click proceeds');
+  assert.equal(D.shouldSkipCardClick({ closest: () => null }, 'selected copy'), true, 'non-empty text selection skips card click');
+  assert.equal(D.shouldSkipCardClick({ closest: (s) => (s.includes('button') ? {} : null) }, ''), true, 'clicks inside nested button do not double-trigger card handler');
+
+  const moneyCtx = { money: (n) => `~$${n.toFixed(2)}` };
+  assert.equal(D.moreText(moneyCtx, null, { runUsd: 0.08 }), 'Generate 4 more options with the planner (paid run, ~$0.08)');
+  assert.equal(D.moreText(moneyCtx, null, {}), 'Generate 4 more options with the planner (paid run)');
+  assert.match(D.sendChoicesHelp(true), /follow-up questions before drafting/);
+  assert.match(D.sendChoicesHelp(false), /Pick every decision first/);
+
+  assert.deepEqual(plain(PF.settledRow(d2, 1)), {
+    id: 'D-02', title: '2. Layout', status: 'Option A: Files', chosen: true, hint: 'Open decision 2: Layout',
+  });
+  assert.deepEqual(plain(PF.settledRow(d1, 0)), {
+    id: 'D-01', title: '1. Store', status: 'Not chosen yet', chosen: false, hint: 'Open decision 1: Store',
+  });
+});
+
+// Bug it catches (#3607, E1, E5): unfiled issue chips showed cryptic "Mockup decisions to register", filed UI/child
+// issues with unregistered mockups or unattached sub-issues showed unfiled copy ("Mockup attached" / "once filed"),
+// and gate() leaked @k on dependency-free batches.
+test('plan file issueBadgeCopy and gate: separates unfiled vs filed mockup/attach badges and omits @k without dependencies', () => {
+  const x = (more) => ({ at: 1, pos: '@1', role: 'Issue', title: 'T', body: 'B', ui: true, mockupLines: 'Mockup lines: M1-2',
+    mockupRanges: [[1, 2]], batchMockup: 'decisions', seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+  const unfiled = plain(PF.issueBadgeCopy(x(), null, undefined));
+  assert.equal(unfiled.mockup.text, 'Mockup attached');
+  assert.equal(unfiled.mockup.tone, 'info');
+  assert.match(unfiled.mockup.title, /mockup "decisions".*when filed/i);
+  assert.equal(unfiled.held.text, 'Held once created');
+  assert.match(unfiled.held.title, /held.*Queue/i);
+  assert.equal(unfiled.visible.text, 'No visible change');
+  assert.match(unfiled.visible.title, /visible-change wording/i);
+  const filedPending = plain(PF.issueBadgeCopy(x(),
+    { state: 'filed', number: 41, ready: false, attached: false, ui: true, mockup: false }, undefined));
+  assert.equal(filedPending.mockup.text, 'Mockup not registered yet');
+  assert.equal(filedPending.mockup.tone, 'warn');
+  assert.match(filedPending.mockup.title, /was filed.*not registered/i);
+  assert.equal(filedPending.attached.text, 'Not attached yet');
+  assert.equal(filedPending.attached.tone, 'warn');
+  assert.match(filedPending.attached.title, /was filed.*not attached/i);
+  const filed = plain(PF.issueBadgeCopy(x({ seen: 'change', section: 'New button.' }),
+    { state: 'filed', number: 42, ready: true, attached: true, ui: true, mockup: true }, 'New button.'));
+  assert.equal(filed.created.text, 'Created #42');
+  assert.equal(filed.held.text, 'Held');
+  assert.equal(filed.attached.text, 'Attached to parent');
+  assert.equal(filed.visible.text, 'Visible wording approved');
+  assert.equal(filed.mockup.text, 'Mockup registered');
+  const singleAsk = { id: '0123456789ab', planRev: 1, batch: [x({ seen: 'change', section: 'A button.' })], filing: null };
+  const g = PF.gate(singleAsk, { pre: { rev: 1, key: PF.preKey(singleAsk), ok: true }, yes: {} });
+  assert.equal(g.why, 'Approve the visible change of Issue 1 first.');
+  const multiNoDeps = { id: '0123456789ab', planRev: 1, batch: [x({ at: 1 }), x({ at: 2, seen: 'change', section: 'A button.' })], filing: null };
+  assert.equal(PF.gate(multiNoDeps, { pre: { rev: 1, key: PF.preKey(multiNoDeps), ok: true }, yes: {} }).why,
+    'Approve the visible change of Issue 2 first.');
+  const multiWithDeps = { id: '0123456789ab', planRev: 1,
+    batch: [x({ at: 1 }), x({ at: 2, body: 'Depends on: @1', seen: 'change', section: 'A button.' })], filing: null };
+  assert.equal(PF.gate(multiWithDeps, { pre: { rev: 1, key: PF.preKey(multiWithDeps), ok: true }, yes: {} }).why,
+    'Approve the visible change of @2 first.');
+});
+
+// Bug it catches (#3607): single-issue plans and dependency-free batches exposed raw @1 / @k notation, or matched @1
+// inside fenced code blocks.
+test('plan file issueChipOf and hasDepRefs: omits @k jargon on single-issue and dependency-free batches', () => {
+  assert.deepEqual(plain(PF.issueChipOf({ at: 1, pos: '@1', role: 'Issue' }, true)), { text: 'Issue 1', title: '' });
+  assert.deepEqual(plain(PF.issueChipOf({ at: 1, pos: '@1', role: 'Parent' }, false)), { text: 'Issue 1 · Parent', title: '' });
+  const multiDep = plain(PF.issueChipOf({ at: 2, pos: '@2', role: 'Child' }, true));
+  assert.equal(multiDep.text, '@2 · Child');
+  assert.match(multiDep.title, /@2.*Depends on/);
+  assert.equal(PF.hasDepRefs('Depends on: @1'), true);
+  assert.equal(PF.hasDepRefs('Depends on: #42'), false);
+  assert.equal(PF.hasDepRefs('```md\nDepends on: @1\n```'), false);
+  assert.equal(PF.hasDepRefs(''), false);
+  assert.equal(PF.hasDepRefs(null), false);
+});
+
+// Bug it catches (#3607): passed preflight showed only "Ready. All issues will stay held." without a check breakdown,
+// or treated stale/superseded preflight results as passed.
+test('plan file currentPreflight and preflightSummary: summarizes passed checks and rejects stale or superseded results', () => {
+  const mk = (at, more) => ({ at, title: `T${at}`, body: 'B', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+  const single = { id: '0123456789ab', planRev: 3, batch: [mk(1)], filing: null };
+  const singleBatch = PF.batchOf(single);
+  const idle = plain(PF.preflightSummary(single, singleBatch, null, {}));
+  assert.equal(idle.state, 'idle');
+  assert.equal(idle.passed, false);
+  assert.equal(idle.label, 'Run preflight');
+  assert.equal(idle.pill, '');
+  const key = PF.preKey(single);
+  assert.equal(PF.currentPreflight(single, { rev: 3, key: 'stale', ok: true }), null);
+  assert.equal(PF.currentPreflight(single, { rev: 2, key: PF.preKey({ ...single, planRev: 2 }), ok: true }), null);
+  assert.equal(PF.currentPreflight(single, { rev: 3 }), null);
+  const curOk = PF.currentPreflight(single, { rev: 3, key, ok: true, text: 'OK' });
+  const passedSingle = plain(PF.preflightSummary(single, singleBatch, curOk, {}));
+  assert.equal(passedSingle.state, 'passed');
+  assert.equal(passedSingle.passed, true);
+  assert.equal(passedSingle.label, '✓ Preflight passed');
+  assert.equal(passedSingle.summary, '1 issue valid · benefit stated · no visible-change approval needed · held on create');
+  const curFail = PF.currentPreflight(single, { rev: 3, key, ok: false, text: 'bad' });
+  const failed = plain(PF.preflightSummary(single, singleBatch, curFail, {}));
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.pill, 'Preflight failed');
+  assert.equal(failed.tone, 'bad');
+  assert.equal(failed.summary, '');
+  const multi = { id: '0123456789ab', planRev: 4, batch: [mk(1), mk(2, { seen: 'change', section: 'Shows pill.' }), mk(3, { benefit: 'hold' })], filing: null };
+  const multiBatch = PF.batchOf(multi);
+  const mCur = PF.currentPreflight(multi, { rev: 4, key: PF.preKey(multi), ok: true });
+  const awaiting = plain(PF.preflightSummary(multi, multiBatch, mCur, {}));
+  assert.equal(awaiting.summary, '3 issues valid · 1 benefit hold · 1 visible change awaiting approval · all held on create');
+  const approved = plain(PF.preflightSummary(multi, multiBatch, mCur, { 2: 'Shows pill.' }));
+  assert.equal(approved.summary, '3 issues valid · 1 benefit hold · visible wording approved · all held on create');
+  assert.equal(PF.preflightSummary({ ...single, filing: { state: 'done', issues: [] } }, singleBatch, curOk, {}).state, 'filed');
+});
+
+// Bug it catches (#3607): Plan spend ($X.XX / $5.00) had no tooltip explaining budget cap behavior matching planAtCap.
+test('plan actions spendTip: explains budget cap behavior under cap, at cap, unpriced, and uncapped', () => {
+  const { spendTip } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
+  assert.equal(spendTip({ money }, null), '');
+  assert.match(spendTip({ money }, { spent: 0.12, planusd: 5 }), /\$5\.00.*stop/i);
+  assert.match(spendTip({ money }, { spent: 5, planusd: 5 }), /\$5\.00.*reached.*new plan/i);
+  assert.match(spendTip({ money }, { spent: null, planusd: 5 }), /not priced.*\$5\.00/i);
+  assert.match(spendTip({ money }, { spent: 1, planusd: 0 }), /No budget cap/i);
+});
+
+// Bug it catches (#3611): Copy Markdown enabled without loaded rev-matched Markdown, dropped its 2-second confirmation
+// or error state on redraws, failed to expire at 2 seconds or on rev change, or produced unsanitized .md filenames.
+test('plan file copyMarkdownState and markdownFilename: gate missing/stale Markdown, hold 2 s status, and sanitize filenames', () => {
+  const p = { id: '0123456789ab', planRev: 3, name: 'Wide Editor / Copy: Plan?' };
+  const ready = { rev: 3, source: { rev: 3, markdown: '# Plan\n' } };
+  assert.deepEqual(plain(PF.copyMarkdownState(null, ready, null, 1000)),
+    { disabled: true, label: 'Copy Markdown', title: 'No saved plan Markdown is loaded.', markdown: null });
+  assert.equal(PF.copyMarkdownState({ id: p.id }, { source: { markdown: '# Plan' } }, null, 1000).disabled, true);
+  assert.deepEqual(plain(PF.copyMarkdownState(p, null, null, 1000)),
+    { disabled: true, label: 'Copy Markdown', title: 'No saved plan Markdown is loaded.', markdown: null });
+  assert.equal(PF.copyMarkdownState(p, { rev: 3, message: 'Reading the saved draft…' }, null, 1000).title, 'Reading the saved draft…');
+  assert.equal(PF.copyMarkdownState(p, { rev: 3, message: 'Could not read this revision. Reload the page to try again.' }, null, 1000).disabled, true);
+  assert.equal(PF.copyMarkdownState(p, { rev: 2, source: { rev: 2, markdown: '# Old' } }, null, 1000).disabled, true);
+  assert.equal(PF.copyMarkdownState(p, { rev: 3, source: { rev: 2, markdown: '# Old' } }, null, 1000).title, 'No saved plan Markdown is loaded.');
+  assert.match(PF.copyMarkdownState(p, { rev: 3, source: { rev: 3, markdown: null } }, null, 1000).title, /another plan file/);
+  assert.equal(PF.copyMarkdownState(p, { rev: 3, source: { rev: 3, markdown: '  \n' } }, null, 1000).disabled, true);
+
+  assert.deepEqual(plain(PF.copyMarkdownState(p, ready, null, 1000)),
+    { disabled: false, label: 'Copy Markdown', title: '', markdown: '# Plan\n' });
+  assert.deepEqual(plain(PF.copyMarkdownState(p, ready, { rev: 3, status: 'ok', until: 3000 }, 2999)),
+    { disabled: false, label: '✓ Copied', title: '', markdown: '# Plan\n' });
+  assert.equal(PF.copyMarkdownState(p, ready, { rev: 3, status: 'ok', until: 3000 }, 3000).label, 'Copy Markdown', 'expires at exact boundary');
+  assert.equal(PF.copyMarkdownState(p, ready, { rev: 2, status: 'ok', until: 3000 }, 1500).label, 'Copy Markdown', 'ignores prior planRev copy state');
+  assert.equal(PF.copyMarkdownState(p, ready, { rev: 3, status: 'constructor', until: 3000 }, 1500).label, 'Copy Markdown', 'ignores inherited status keys');
+  assert.deepEqual(plain(PF.copyMarkdownState(p, ready, { rev: 3, status: 'unavailable', until: 3000 }, 1500)),
+    { disabled: false, label: 'Copy unavailable', title: 'Clipboard access is not available in this browser.', markdown: '# Plan\n' });
+  assert.deepEqual(plain(PF.copyMarkdownState(p, ready, { rev: 3, status: 'error', until: 3000 }, 1500)),
+    { disabled: false, label: 'Copy failed', title: 'Could not copy Markdown to the clipboard.', markdown: '# Plan\n' });
+
+  assert.equal(PF.markdownFilename(p), 'wide-editor-copy-plan.md');
+  assert.equal(PF.markdownFilename({ id: p.id, name: '../etc/passwd' }), 'etc-passwd.md');
+  assert.equal(PF.markdownFilename({ id: p.id, title: 'Fallback Title!' }), 'fallback-title.md');
+  assert.equal(PF.markdownFilename({ id: p.id, name: '   ???   ' }), 'plan-0123456789ab.md');
+  assert.equal(PF.markdownFilename({ id: p.id }), 'plan-0123456789ab.md');
+  assert.equal(PF.markdownFilename({ id: '///' }), 'plan.md');
+  assert.equal(PF.markdownFilename(null), 'plan.md');
+  assert.equal(PF.markdownFilename({ id: p.id, name: `${'a'.repeat(63)} tail` }), `${'a'.repeat(63)}.md`, 'caps at 64 chars with no trailing hyphen');
+});
+
+// Bug it catches (#3599): #plan-bar used one amber tone for ok/bad/warn notices with no dismiss rule or viewport check,
+// empty-brief validation had no pure rule for inline highlight/error, and preflightSummary lacked a running state.
+test('plan notice helpers, briefValidation, and running preflightSummary return tone, dismiss, scroll, and inline feedback states', () => {
+  const { barTone, barDismissible, barOffScreen } = ctx.window.PLAN_ACTIONS;
+  const { briefValidation } = ctx.window.PLAN_START;
+  assert.equal(barTone({ note: null }), null);
+  assert.equal(barTone({ note: { tone: 'ok', word: 'started', text: 'Started' } }), 'ok');
+  assert.equal(barTone({ note: { tone: 'bad', word: 'refused', text: 'Bad' } }), 'bad');
+  assert.equal(barTone({ note: { tone: 'warn', word: 'not kept', text: 'Warn' } }), 'warn');
+  assert.equal(barTone({ note: { tone: 'other', word: 'note', text: 'Fallback' } }), 'warn');
+  assert.equal(barDismissible({ note: { tone: 'bad' }, busy: false }), true);
+  assert.equal(barDismissible({ note: { tone: 'ok' }, busy: false }), true);
+  assert.equal(barDismissible({ note: { tone: 'ok' }, busy: true }), false);
+  assert.equal(barDismissible({ note: null, busy: false }), false);
+  assert.equal(barOffScreen({ top: -40, bottom: -10 }, 800), true);
+  assert.equal(barOffScreen({ top: 760, bottom: 820 }, 800), true);
+  assert.equal(barOffScreen({ top: 20, bottom: 72 }, 800), false);
+  assert.equal(barOffScreen({ top: 0, bottom: 0 }, 800), false);
+  assert.equal(barOffScreen(null, 800), false);
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: '', briefTouched: false, startError: '' })),
+    { invalid: false, error: '' });
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: '   \n ', briefTouched: false, startError: '' })),
+    { invalid: true, error: 'Write a plan brief before starting.' });
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: '', briefTouched: true, startError: '' })),
+    { invalid: true, error: 'Write a plan brief before starting.' });
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: '', briefTouched: true, startError: '' }, { running: true })),
+    { invalid: false, error: '' });
+  assert.deepEqual(plain(briefValidation({ source: 'prompt', brief: 'Build it', briefTouched: true, startError: '' })),
+    { invalid: false, error: '' });
+  assert.deepEqual(plain(briefValidation({ source: 'issue', brief: '', briefTouched: true, startError: 'Pick an issue.' })),
+    { invalid: false, error: 'Pick an issue.' });
+  const single = { id: '0123456789ab', planRev: 3, batch: [{ at: 1, title: 'T1', body: 'B', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }], filing: null };
+  const running = plain(PF.preflightSummary(single, PF.batchOf(single), null, {}, true));
+  assert.equal(running.state, 'running');
+  assert.equal(running.passed, false);
+  assert.equal(running.label, 'Running preflight…');
+});
+
+// Bug it catches (#3608 D1): Antigravity models with embedded effort suffixes (gemini-4-neon-high, claude-opus-5-5-medium)
+// were not detected, letting planSeatMove/planSeatSent drift to a contradictory effort; or non-Antigravity models such as
+// OpenCode qwen/qwen-max were misclassified as encoding effort.
+test('modelEncodesEffort, planSeatMove and planSeatSent: sync embedded Antigravity effort and leave suffix-free models enabled', () => {
+  for (const [m, want] of [['gemini-4-neon-low', 'low'], ['claude-opus-5-5-medium', 'medium'],
+    ['gemini-4-neon-high', 'high'], ['gemini-4-neon-xhigh', 'xhigh'], ['claude-opus-5-5-max', 'max'],
+    [' gemini-4-neon-high ', 'high']]) {
+    assert.equal(CT.modelEncodesEffort('antigravity', m), want, m);
+  }
+  for (const [cli, m] of [['antigravity', 'gemini-3.1-pro'], ['antigravity', '-high'], ['antigravity', ''],
+    ['claude', 'claude-opus-5-5'], ['claude', 'claude-opus-5-5-medium'], ['codex', 'gpt-6.2-sol'],
+    ['opencode', 'qwen/qwen-max'], ['opencode', 'opencode:qwen/qwen-max'], [null, null]]) {
+    assert.equal(CT.modelEncodesEffort(cli, m), null, `${cli}:${m}`);
+  }
+  const role = {
+    clis: {
+      claude: { models: ['claude-opus-5-5'], efforts: ['low', 'high'] },
+      antigravity: { models: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'] },
+    },
+    modelEfforts: { 'gemini-4-neon-high': ['low', 'medium', 'high'], 'gemini-4-neon-medium': ['low', 'medium', 'high'], 'gemini-3.1-pro': ['low', 'medium', 'high'] },
+  };
+  const fromClaude = CT.planSeatMove(role, { cli: 'claude', model: 'claude-opus-5-5', effort: 'low' }, { cli: 'antigravity' });
+  assert.deepEqual(plain(fromClaude), { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'high', other: false });
+  assert.equal(CT.planSeatMove(role, fromClaude, { model: 'gemini-4-neon-medium' }).effort, 'medium');
+  assert.equal(CT.planSeatMove(role, fromClaude, { effort: 'low' }).effort, 'high', 'embedded suffix cannot drift on effort change');
+  const unsuffixed = CT.planSeatMove(role, fromClaude, { model: 'gemini-3.1-pro' });
+  assert.equal(CT.planSeatMove(role, unsuffixed, { effort: 'low' }).effort, 'low', 'suffix-free model keeps independent effort');
+  assert.deepEqual(plain(CT.planSeatSent({ cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'low' }, role, 'Planner', 'start').seat),
+    { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'high' }, 'stale mismatched effort normalizes to embedded suffix');
+  assert.deepEqual(plain(CT.planEffortLock({ cli: 'antigravity', model: 'gemini-4-neon-high' }, ['low', 'high'])),
+    { effort: 'high', title: 'Effort (high) is set by the selected model.' });
+  assert.equal(CT.planEffortLock({ cli: 'antigravity', model: 'gemini-4-neon-high' }, ['low']), null);
+  assert.equal(CT.planEffortLock({ cli: 'antigravity', model: 'gemini-3.1-pro' }, ['low', 'high']), null);
+});
+
+// Bug it catches (#3608 D1/D2): formatPricePerMillion crashed on null seat, ignored pack overrides or Antigravity
+// base-model prices, or failed to return "No price (not listed)" for unlisted models.
+test('PLAN_START.formatPricePerMillion: formats built-in, override, Antigravity, unlisted and missing-data pricing purely from data', () => {
+  let rpInit = null;
+  const startCtx = { window: { CT_SHELL: CT, DASH_APP: { part: (name, fn) => { if (name === 'rules-prices') rpInit = fn; } } } };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-prices.js', import.meta.url), 'utf8'), startCtx);
+  rpInit({ ROLES: ['builder', 'reviewer', 'judge'], S: { priceSaved: new Map(), d: null, read: null },
+    num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null), list: (v) => (Array.isArray(v) ? v : []), ctl: () => ({}) });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-start.js', import.meta.url), 'utf8'), startCtx);
+  const { formatPricePerMillion } = startCtx.window.PLAN_START;
+  const rate = (model, input, output) => ({ model, input, output, cacheRead: input / 10 });
+  const d = { repo: 'sample', prices: {
+    builtIn: [rate('claude-opus-5-5', 4, 20), rate('gemini-4-neon', 3, 15)],
+    aliases: {}, names: {}, seen: [], missing: [],
+    overrides: { 'claude-opus-5-5': { input: 5, output: 25, cacheRead: 0.5 }, 'opencode:prov/m-2': { input: 1, output: 2, cacheRead: 0.1 } },
+  } };
+  assert.equal(formatPricePerMillion(d, { cli: 'claude', model: 'claude-opus-5-5' }), '$5 / $25 per 1M', 'pack override wins');
+  assert.equal(formatPricePerMillion(d, { cli: 'antigravity', model: 'gemini-4-neon-high' }), '$3 / $15 per 1M', 'Antigravity slug prices via base model');
+  assert.equal(formatPricePerMillion(d, { cli: 'opencode', model: 'prov/m-2' }), '$1 / $2 per 1M', 'OpenCode bare model prices via opencode: ID');
+  assert.equal(formatPricePerMillion(d, { cli: 'claude', model: 'claude-sonnet-5-5' }), 'No price (not listed)');
+  assert.equal(formatPricePerMillion(d, { cli: 'opencode', model: 'prov/unpriced' }), 'No price (not listed)');
+  for (const [data, seat] of [[null, { cli: 'claude', model: 'claude-opus-5-5' }], [{}, { cli: 'claude', model: 'claude-opus-5-5' }],
+    [d, null], [d, { cli: 'claude', model: '  ' }]]) {
+    assert.equal(formatPricePerMillion(data, seat), null);
+  }
+});
+
+// Bug it catches: sendChoicesHelp only took ready (false when bad > 0), so a plan with unreadable decisions told
+// the user to pick every decision first instead of naming the unreadable decisions.
+test('plan decisions sendChoicesHelp names unreadable decisions instead of asking to pick every decision', () => {
+  const D = rvCtx.window.PLAN_DEC;
+  assert.equal(D.sendChoicesHelp(false, 1), 'Cannot send choices while 1 decision of the plan could not be read.');
+  assert.equal(D.sendChoicesHelp(false, 2), 'Cannot send choices while 2 decisions of the plan could not be read.');
+  assert.equal(D.sendChoicesHelp(true, 1), 'Cannot send choices while 1 decision of the plan could not be read.');
+  assert.match(D.sendChoicesHelp(false, 0), /Pick every decision first/);
+  assert.match(D.sendChoicesHelp(true, 0), /follow-up questions before drafting/);
+});
+
+// Bug it catches (#3606): Plan duplicated the steering bar's project picker when All projects was active, and
+// repeated the active Planner seat across header, banner, and document even when the recorded seat matched.
+test('planShowLocalPicker and planSameSeat hide duplicate pickers and matching seat badges', () => {
+  assert.equal(CT.planShowLocalPicker(['a'], false), false);
+  assert.equal(CT.planShowLocalPicker(['a', 'b'], true), false,
+    'omits local picker when the shell steering bar is shown');
+  assert.equal(CT.planShowLocalPicker(['a', 'b'], false), true,
+    'shows local picker with 2+ repos when the shell steering bar is not shown');
+  assert.equal(CT.planShowLocalPicker([], false), false);
+  assert.equal(CT.planShowLocalPicker(null, false), false);
+  assert.equal(CT.planShowLocalPicker(['a', ''], false), false);
+
+  const claude = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high' };
+  assert.equal(CT.planSameSeat(claude, { ...claude }), true);
+  assert.equal(CT.planSameSeat(claude, { ...claude, effort: 'medium' }), false);
+  assert.equal(CT.planSameSeat(claude, { ...claude, model: 'claude-sonnet-5-5' }), false);
+  assert.equal(CT.planSameSeat(claude, { ...claude, cli: 'codex' }), false);
+  assert.equal(CT.planSameSeat(
+    { cli: 'opencode', model: 'opencode:deepseek/deepseek-r1', effort: 'high' },
+    { cli: 'opencode', model: 'deepseek/deepseek-r1', effort: 'high' },
+  ), true, 'normalizes opencode: model prefix when comparing seats');
+  assert.equal(CT.planSameSeat(claude, null), false);
+  assert.equal(CT.planSameSeat(null, claude), false);
+});
+
+// Bug it catches (#3611): Plan keyboard helpers misclassified modified/composing Enter or Arrow keys, failed to map
+// Alt+1..Alt+8 by layout-independent e.code, or wrapped/crashed when stepping decisions at bounds or with stale/empty lists.
+test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / stepDecision: classify shortcuts and clamp decision steps', () => {
+  const { isSubmitKey } = ctx.window.PLAN_STATE;
+  const { decisionKeyAction, stepDecision } = rvCtx.window.PLAN_DEC;
+
+  assert.equal(isSubmitKey({ key: 'Enter', metaKey: true }), true);
+  assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true }), true);
+  assert.equal(isSubmitKey({ key: 'Enter' }), false, 'plain Enter does not submit');
+  assert.equal(isSubmitKey({ key: 'Enter', metaKey: true, shiftKey: true }), false);
+  assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true, altKey: true }), false);
+  assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true, isComposing: true }), false);
+  assert.equal(isSubmitKey({ key: 'Enter', ctrlKey: true, defaultPrevented: true }), false);
+  assert.equal(isSubmitKey({ key: 'a', metaKey: true }), false);
+  assert.equal(isSubmitKey(null), false);
+
+  assert.deepEqual(plain(decisionKeyAction({ code: 'Digit1', altKey: true, key: '¡' })), { kind: 'pick', option: 'A' });
+  assert.deepEqual(plain(decisionKeyAction({ code: 'Digit8', altKey: true })), { kind: 'pick', option: 'H' });
+  assert.equal(decisionKeyAction({ code: 'Digit9', altKey: true }), null);
+  assert.equal(decisionKeyAction({ code: 'Digit1', altKey: true, ctrlKey: true }), null);
+  assert.equal(decisionKeyAction({ code: 'Digit1', altKey: true, metaKey: true }), null);
+  assert.deepEqual(plain(decisionKeyAction({ key: 'ArrowLeft' })), { kind: 'step', delta: -1 });
+  assert.deepEqual(plain(decisionKeyAction({ key: 'ArrowRight' })), { kind: 'step', delta: 1 });
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', shiftKey: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowLeft', altKey: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', ctrlKey: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', metaKey: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', isComposing: true }), null);
+  assert.equal(decisionKeyAction({ key: 'ArrowRight', defaultPrevented: true }), null);
+  assert.equal(decisionKeyAction(null), null);
+
+  const list = [{ id: 'D-01' }, { id: 'D-02' }, { id: 'D-03' }];
+  assert.equal(stepDecision(list, 'D-01', -1), null, 'clamps before first decision');
+  assert.equal(stepDecision(list, 'D-01', 1).id, 'D-02');
+  assert.equal(stepDecision(list, 'D-02', -1).id, 'D-01');
+  assert.equal(stepDecision(list, 'D-02', 1).id, 'D-03');
+  assert.equal(stepDecision(list, 'D-03', 1), null, 'clamps past last decision');
+  assert.equal(stepDecision(list, '', 1).id, 'D-02', 'empty activeId defaults to first decision');
+  assert.equal(stepDecision(list, 'stale', 1).id, 'D-02', 'stale activeId defaults to first decision');
+  assert.equal(stepDecision(list, 'stale', -1), null);
+  assert.equal(stepDecision([{ id: 'D-01' }], 'D-01', 1), null, 'single decision does not step');
+  assert.equal(stepDecision([], 'D-01', 1), null);
+  assert.equal(stepDecision(null, 'D-01', 1), null);
+  assert.equal(stepDecision(list, 'D-01', 0), null);
+});
+
+// Bug it catches (#3610): start/chat/draft runs lacked a pure activity formatter and event-list builder, and
+// live->idle completion transitions (including draftRun on chat kind, review rounds, and excluding stops/trash) were undetected.
+test('planActivitySummary, planActivityItems and planCompletedRuns format live activity and detect completion transitions', () => {
+  // planActivitySummary: start/chat/draft shape and mockup shape, plus empty/malformed inputs.
+  assert.equal(CT.planActivitySummary(null), '');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'starting', reads: 0, recent: [] } }), '');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'reading', reads: 1, recent: ['Reading a.js'] } }), 'Reading a.js · 1 read');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'reading', reads: 12, recent: ['Searching foo', 'Reading plan-file.js'] } }),
+    'Reading plan-file.js · 12 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'thinking', reads: 3, recent: [] } }), 'Thinking · 3 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 0, recent: [] } }), 'Writing answer');
+  assert.equal(CT.planActivitySummary({ activity: { reads: 2, files: ['a.txt', 'b.txt'] } }), 'Reading b.txt · 2 reads');
+  assert.equal(CT.planActivitySummary({ activity: { reads: 0, files: [] } }), '');
+
+  // planActivityItems: merges start/saved/note events with recent activity, skips text/end, bounds list.
+  const events = [
+    { run: 2, kind: 'start', time: '2026-12-16T10:00:00Z', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', sharedAccount: true },
+    { run: 2, kind: 'text', time: '2026-12-16T10:00:05Z', text: 'huge markdown body ignored' },
+    { run: 2, kind: 'saved', time: '2026-12-16T10:00:10Z', artifact: 'decision/D-01' },
+    { run: 2, kind: 'note', time: '2026-12-16T10:00:12Z', level: 'error', text: 'Skipped invalid block' },
+    { run: 2, kind: 'end', time: '2026-12-16T10:00:15Z', state: 'done' },
+  ];
+  const items = plain(CT.planActivityItems({ activity: { phase: 'reading', reads: 2, recent: ['Reading plan-file.js'] } }, events));
+  assert.deepEqual(items.map((x) => [x.kind, x.label, x.detail]), [
+    ['start', 'Start', 'claude · claude-opus-5-5 · high · shared account'],
+    ['saved', 'Saved', 'decision/D-01'],
+    ['note', 'Warning', 'Skipped invalid block'],
+    ['activity', 'Activity', 'Reading plan-file.js'],
+  ]);
+  const many = Array.from({ length: 30 }, (_, i) => ({ kind: 'saved', artifact: `decision/D-${i}` }));
+  assert.equal(CT.planActivityItems({ activity: { recent: ['Step A'] } }, many).length, 20, 'capped to 20 entries');
+
+  // planCompletedRuns: detects start/chat/draft/mockup/review completions, ignores manual stops, trash, and unchanged plans.
+  const base = { id: '0123456789ab', name: 'Live feed', run: 2, state: 'running', live: { kind: 'start', run: 2 } };
+  const draftPrev = { id: 'fedcba987654', title: 'Draft plan', run: 3, draftRun: 3, state: 'running', live: { kind: 'chat', run: 3 } };
+  const stopPrev = { id: 'aaaaaaaaaaaa', title: 'Stopped', run: 1, state: 'running', live: { kind: 'chat', run: 1 } };
+  const revPrev = { id: 'bbbbbbbbbbbb', title: 'Reviewed', run: 1, state: 'done', round: { round: 2, state: 'running' } };
+  const trashPrev = { id: 'cccccccccccc', title: 'Trashed', run: 1, state: 'running', live: { kind: 'start', run: 1 } };
+  const doneList = [
+    { ...base, state: 'done', live: null },
+    { ...draftPrev, state: 'done', live: null },
+    { ...stopPrev, state: 'stopped', live: null },
+    { ...revPrev, round: { round: 2, state: 'done' } },
+    { ...trashPrev, state: 'done', live: null, deletedAt: '2026-12-16T10:05:00Z' },
+  ];
+  assert.deepEqual(plain(CT.planCompletedRuns([base, draftPrev, stopPrev, revPrev, trashPrev], doneList)), [
+    { id: base.id, run: 2, kind: 'start', state: 'done', title: 'Live feed', tone: 'ok', message: 'Plan "Live feed" decisions ready', stage: 2 },
+    { id: draftPrev.id, run: 3, kind: 'draft', state: 'done', title: 'Draft plan', tone: 'ok', message: 'Plan "Draft plan" draft ready', stage: 'document' },
+    { id: revPrev.id, run: 2, kind: 'review', state: 'done', title: 'Reviewed', tone: 'ok', message: 'Plan "Reviewed" review ready', stage: 'document' },
+  ]);
+  assert.deepEqual(plain(CT.planCompletedRuns([base], [{ ...base, state: 'failed', live: null }])), [
+    { id: base.id, run: 2, kind: 'start', state: 'failed', title: 'Live feed', tone: 'bad', message: 'Plan "Live feed" run failed', stage: 2 },
+  ]);
+  assert.deepEqual(plain(CT.planCompletedRuns(null, doneList)), []);
+  assert.deepEqual(plain(CT.planCompletedRuns([], [])), []);
+});
+
+// Bug it catches (#3608 D3, E1, E2): paidActionHint and moreText quoted planner runUsd for review actions instead of
+// seatUsd, left stale runUsd in + 4 More's tooltip after reseating, or failed to normalize OpenCode and Antigravity IDs.
+test('PLAN_START.paidActionHint and PLAN_DEC.moreText: price planner runs from runUsd, reviews from seatUsd, and drop stale estimates on reseat', () => {
+  const { paidActionHint } = ctx.window.PLAN_START, D = rvCtx.window.PLAN_DEC;
+  const moneyCtx = { money: (v, est) => `${est ? '~' : ''}$${v.toFixed(2)}` };
+  assert.equal(paidActionHint(moneyCtx, { runUsd: 0.08 }, null), '~$0.08');
+  assert.equal(paidActionHint(moneyCtx, { runUsd: 0 }, null), '~$0.00');
+  const plan = {
+    cli: 'claude', model: 'claude-opus-5-5', effort: 'high', runUsd: 0.12,
+    seatUsd: [
+      { cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 },
+      { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 },
+      { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'high', usd: 0.25, n: 1 },
+      { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'high', usd: 0.45, n: 1 },
+    ],
+  };
+  const same = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high' };
+  const reseated = { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' };
+  assert.equal(paidActionHint(moneyCtx, plan, same), '~$0.12');
+  assert.equal(paidActionHint(moneyCtx, { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'high', runUsd: 0.05 },
+    { cli: 'opencode', model: 'prov/m-2', effort: 'high' }), '~$0.05', 'normalizes OpenCode prefix');
+  assert.equal(paidActionHint(moneyCtx, { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'high', runUsd: 0.09 },
+    { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'low' }), '~$0.09', 'normalizes embedded Antigravity effort');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' }), 'Paid run', 'different CLI drops stale runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }), 'Paid run', 'different model drops stale runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, reseated), 'Paid run', 'different effort drops stale runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'claude', model: '', effort: 'high' }), 'Paid run', 'unpicked model drops stale runUsd');
+  assert.equal(D.moreText(moneyCtx, null, plan, same), 'Generate 4 more options with the planner (paid run, ~$0.12)');
+  assert.equal(D.moreText(moneyCtx, null, plan, reseated), 'Generate 4 more options with the planner (paid run)', 'moreText drops stale runUsd after reseat');
+  assert.equal(D.moreUsd([{ role: 'assistant', usd: 0.08 }], { cli: 'claude', model: 'claude-opus-5-5', effort: 'high' }, reseated), null, 'legacy talk estimate drops after reseat');
+  assert.equal(paidActionHint(moneyCtx, plan, same, 'review'), '~$1.20', 'review uses seatUsd, never planner runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }, 'review'), '~$0.30');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'opencode', model: 'prov/m-2', effort: 'high' }, 'review'), '~$0.25', 'review normalizes OpenCode prefix');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'antigravity', model: 'gemini-4-neon-high', effort: 'low' }, 'review'), '~$0.45', 'review normalizes Antigravity effort');
+  assert.equal(paidActionHint(moneyCtx, plan, reseated, 'review'), 'Paid run', 'unmatched review seat falls back to Paid run');
+  assert.equal(paidActionHint(moneyCtx, { ...plan, seatUsd: [] }, same, 'review'), 'Paid run', 'empty seatUsd never falls back to runUsd');
+  assert.equal(paidActionHint(moneyCtx, plan, { cli: 'claude', model: '', effort: 'high' }, 'review'), 'Paid run', 'incomplete review seat returns Paid run');
+  assert.equal(paidActionHint(moneyCtx, { seatUsd: [{ ...same, usd: -1 }] }, same, 'review'), 'Paid run', 'negative seatUsd returns Paid run');
+  for (const [p, s] of [[null, same], [{}, null], [{ runUsd: null }, null], [{ runUsd: -0.01 }, null],
+    [{ runUsd: Number.NaN }, null], [{ runUsd: Number.POSITIVE_INFINITY }, null], [{ runUsd: '0.08' }, null]]) {
+    assert.equal(paidActionHint(moneyCtx, p, s), 'Paid run');
+  }
 });

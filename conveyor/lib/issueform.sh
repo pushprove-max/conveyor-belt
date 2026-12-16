@@ -110,6 +110,44 @@ DWSECT='def dwhead: test("^#{1,2}\\s+Done when\\s*$"; "i");
   def bulletsof($s): $s | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
     | map(select((.i | length) == $min) | .t);
   def dwbullets($t): bulletsof(sect($t; false) // []);'
+# Strict allowlist for Conveyor-owned full-suite certification Done-when items (verified by Conveyor's out-of-sandbox
+# Test and Push-check stages). Shared by lib/donewhen.sh (DWITEMS) and lib/slices.sh (SPLITREAD, GROWREAD, splitprompt).
+DWPASSRE='(?:pass(?:es|ing)?(?:\s+(?:cleanly|without\s+errors?|with\s+(?:no|zero)\s+(?:errors?|failures?)|with\s+exit\s+(?:code\s+)?0|\(exit\s+(?:code\s+)?0\)|cleanly\s+\(exit\s+(?:code\s+)?0\)))?|exits?\s+(?:with\s+)?(?:code\s+)?0|returns?\s+0|succeeds?|succeed|(?:is|remains?|stays?)\s+green|green|(?:runs?|completes?)\s+cleanly|runs?\s+and\s+pass(?:es)?)'
+# shellcheck disable=SC2034 # DWFULLSUITE is read by DWITEMS (lib/donewhen.sh) and slices (lib/slices.sh)
+DWFULLSUITE='def normcmd: gsub("^\\s+|\\s+$"; "") | gsub("\\s+"; " ") | sub("^(?:bash|sh)\\s+(?=[^-])"; "") | sub("^\\./"; "");
+  def fullsuitecmd($cmds): normcmd as $c
+    | ($c != "")
+    and ($c | test("[;&|<>`$\\r\\n]|(^|/)\\.\\.(/|$)") | not)
+    and (any($cmds[]; . as $p | ($p | IN("true", "false", ":") | not)
+           and ($c == $p or $c == ($p + " --full") or $c == ($p + " --all")))
+         or ($c | test("^(?:[A-Za-z0-9_.-]+/)*(?:local-checks\\.sh\\s+--(?:full|all)|(?:push|ci)-checks?\\.sh(?:\\s+--(?:full|all))?|(?:test-full|full-checks?)\\.sh)$"))
+         or ($c | test("^(?:npm|pnpm|yarn|bun)\\s+(?:run\\s+)?(?:test:full|check:full|ci:full|full-checks?)$"))
+         or ($c | test("^make\\s+(?:test-full|full-test|check-full|full-check)$")));
+  def fullsuiteitem($cmds): gsub("^\\s+|\\s+$"; "")
+    | sub("^\\*{0,2}[A-Za-z][A-Za-z0-9 _-]{0,40}\\*{0,2}:\\*{0,2}\\s+"; "")
+    | sub("^(?:running|run|the\\s+(?:full(?:[- ]suite)?|repo|repository|certification|push)\\s+(?:check|checks|suite|test\\s+suite|command))\\s+"; ""; "i")
+    | sub("[.!]+$"; "")
+    | if startswith("`") then
+        (capture("^`(?<cmd>[^`]+)`(?:\\s+(?<tail>.+))?$") // null) as $m
+        | $m != null and (($m.tail // "") == "" or ($m.tail | gsub("^\\s+|\\s+$"; "") | test("^'"${DWPASSRE//\\/\\\\}"'$"; "i"))) and ($m.cmd | fullsuitecmd($cmds))
+      elif fullsuitecmd($cmds) then true
+      else
+        (capture("^(?<cmd>.+?)\\s+(?<tail>'"${DWPASSRE//\\/\\\\}"')$"; "i") // null) as $m
+        | $m != null and ($m.cmd | fullsuitecmd($cmds))
+      end;
+  def dwfullsuite: ($ARGS.named.fullcmds // []) as $cmds | [range(length) as $i | select(.[$i] | fullsuiteitem($cmds)) | $i + 1];'
+# Full-suite certification commands from the project pack (test.full, test.main, test.wholeCommands, and test.command
+# when distinct from test.changed and test.checkCommand), normalized as a JSON array for DWFULLSUITE. Fails with
+# packget's diagnostic on stderr when the pack cannot be read.
+fullsuitecmds() {
+  local tf='' tm='' tc='' tg='' tk='' tw='[]'
+  packget test.full tf test.main tm test.command tc test.changed tg test.checkCommand tk test.wholeCommands tw || return 1
+  jq -cn --arg tf "$tf" --arg tm "$tm" --arg tc "$tc" --arg tg "$tg" --arg tk "$tk" --argjson tw "${tw:-[]}" "$DWFULLSUITE"'
+    ($tg | normcmd) as $chg | ($tk | normcmd) as $chk
+    | ([$tf, $tm, (if ($tc | normcmd) != "" and ($tc | normcmd) != $chg and ($tc | normcmd) != $chk then $tc else empty end)]
+       + (if ($tw | type) == "array" then [$tw[] | strings] else [] end))
+    | map(normcmd | select(. != "" and (IN("true", "false", ":") | not))) | unique'
+}
 # The text issueform() prints when an issue's body has no Done-when section with an item (gh_write(), lib/issues.sh).
 ISSUEFORM_WHY='Not run: each issue you file needs one "## Done when" section: the line "## Done when" at the start of a line, then one bullet "- <a result a test can show>" for each item, with no heading or bullet in a fenced code block among them. Add the section and file it again.'
 # The text issueform() prints when the body has more than one Done-when heading; <lines> becomes their line numbers.

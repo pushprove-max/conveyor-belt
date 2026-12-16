@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan navigation, new drafts and revision checks.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, $, LIST } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, $, LIST, read } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -76,7 +76,7 @@ test('entering Plan folds the Action Dock, n still toggles it, and leaving puts 
 test('with no saved plan the stages after Start plan cannot be opened', async () => {
   const w = await page('?tab=plan');
   assert.ok($(w, '#plan-brief'));
-  assert.ok(step(w, 2).disabled && $(w, '#plan-document').disabled);
+  assert.ok(step(w, 2).disabled && $(w, '#plan-document').disabled && $(w, '#plan-file-step').disabled);
   assert.equal($(w, '.plan-stepper, #plan-next, #plan-chat'), null);
 });
 
@@ -353,7 +353,7 @@ test('retry opens a dialog instead of an off-screen section and dismissal restor
   const w = await page('?tab=plan', { sample: [FAILED] });
   for (const label of ['Cancel', 'Close', 'Escape', 'backdrop']) {
     const id = `#plan-rerun-${PLAN.id}`, retry = $(w, id);
-    assert.equal(retry.textContent, 'Retry last turn');
+    assert.equal(retry.textContent, 'Retry last turn Paid run');
     retry.focus();
     retry.click();
     const dialog = $(w, 'dialog.plan-confirm');
@@ -440,7 +440,7 @@ test('Refine posts the reselected issue number after refresh, switching issues a
   assert.equal($(w, '#gh-loaded-box'), null);
   assert.ok($(w, '#plan-start').disabled);
   click(first);
-  click('Refine #3341 →');
+  click('Refine #3341 → Paid run');
   await settle(); await settle();
   assert.equal(w.planPosts[0].url, 'api/plans');
   assert.equal(w.planPosts[0].body.issue, 3341);
@@ -514,7 +514,7 @@ test('typing in issue search filters immediately and clearing it restores all op
   const w = await page('?tab=plan');
   $(w, '#plan-src-issue').click();
   await settle();
-  assert.equal($(w, '#plan-start').textContent, 'Load & Refine Issue →');
+  assert.equal($(w, '#plan-start').textContent, 'Load & Refine Issue → Paid run');
   assert.ok($(w, '#plan-start').disabled);
   type(w, '#gh-search', 'batch');
   assert.equal($(w, '[data-gh="3341"]'), null);
@@ -613,14 +613,19 @@ test('Start Planning sends pasted and dropped images in order and leaves out the
   click('×');
   $(w, '.plan-thumb img').click();
   assert.equal($(w, '#shot-compare img').alt, 'paste.png');
-  // A list refresh used to dismiss the lightbox when it replaced the composer.
+  // An unchanged list poll keeps the composer mounted; a changed list refresh replaces it without dismissing the lightbox.
   const composer = $(w, '.composer-card');
+  advance(w, 30000); await settle(); await settle();
+  assert.equal(composer.isConnected, true);
+  assert.equal($(w, '#shot-compare img').alt, 'paste.png');
+  const prevReply = w.plansReply;
+  w.plansReply = (url) => (w.planPosts.length ? prevReply(url) : { ok: true, status: 200, json: () => Promise.resolve([PLAN]) });
   advance(w, 30000); await settle(); await settle();
   assert.equal(composer.isConnected, false);
   assert.equal($(w, '#shot-compare img').alt, 'paste.png');
   $(w, '#shot-compare button').click();
   assert.equal(w.document.activeElement, $(w, '.shot-thumb'));
-  click('Start Planning →');
+  click('Start Planning → Paid run');
   await settle(); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: 'api/plans', body: {
     repo: 'sample', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Show the queue',
@@ -655,6 +660,24 @@ test('the workspace shows the plan in view\'s spend of its cap, and the new spen
   assert.equal(value(), '$1.25 / $5.00');
   await read(2.5);
   assert.equal(value(), '$2.50 / $5.00', 'the next list read shows the new spend');
+  // Bug it catches (#3599, #3606): Plan spend stayed frozen at prior settled spend while a draft run ticked live.usd,
+  // banners() lacked the drafting label, and changing Planner effort while running duplicated the recorded seat in
+  // .plan-bar-run alongside the single .plan-head chip.
+  plans.sample = [{ ...PLAN, spent: 2.5, state: 'running', run: 2, draftRun: 2,
+    live: { run: 2, kind: 'chat', startedAt: '2026-12-08T05:01:00Z', alive: true, lastOutputAt: '2026-12-08T05:01:55Z', usd: 1.25 } }];
+  advance(w, 30000); await settle(); await settle();
+  assert.equal(value(), '$3.75 / $5.00', 'in-flight draft spend is added to Plan spend');
+  assert.match($(w, '.plan-bar-run').textContent, /Drafting the plan and issues.*\$1\.25 so far/);
+  assert.doesNotMatch($(w, '.plan-bar-run').textContent, /claude \/ claude-opus-5-5/, 'matching Planner seat is not repeated in banner');
+  const effort = $(w, '#plan-planner-effort');
+  effort.value = 'medium';
+  effort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.equal($(w, '.plan-head .chip-info')?.textContent, 'claude · claude-opus-5-5 · high');
+  assert.doesNotMatch($(w, '.plan-bar-run').textContent, /claude\s*[\/·]\s*claude-opus-5-5/,
+    'running banner does not repeat the recorded seat shown in .plan-head');
+  plans.sample = [{ ...PLAN, spent: 3.75, state: 'done', run: 2, draftRun: 2 }];
+  advance(w, 2000); await settle(); await settle();
+  assert.equal(value(), '$3.75 / $5.00', 'settled spend does not double-count live.usd');
   await read(null);
   assert.equal(value(), 'not priced');
 });
@@ -864,4 +887,288 @@ test('Revise plan confirms with unsent-note warning and reseat when a decision h
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${p.id}/draft`,
     body: { repo: 'sample', rev: 4, message, seat: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } }]);
   assert.equal(input().value, '', 'confirmed revise clears the revise field');
+});
+
+// Bug it catches (#3599): #plan-bar used amber warning styling for ok/bad/warn notices, had no Close dismiss button
+// for non-busy notices, and did not scroll into view when an error notice appeared off-screen.
+test('#plan-bar styles notices by tone, adds Close dismiss when idle, and scrolls off-screen errors into view', async () => {
+  const w = await page('?tab=plan', { sample: [PLAN] });
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css');
+  w.document.head.append(st);
+  const fetch = w.fetch;
+  let postReply = null;
+  w.fetch = (url, opt) => {
+    if (opt && /^api\/plans(\/|$)/.test(url) && postReply) return postReply(url, opt);
+    return fetch(url, opt);
+  };
+  let scrolls = 0;
+  let barRect = { top: -80, bottom: -32, left: 0, right: 600, width: 600, height: 48 };
+  const origRect = w.HTMLElement.prototype.getBoundingClientRect;
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.id === 'plan-bar' ? barRect : origRect.call(this);
+  };
+  w.HTMLElement.prototype.scrollIntoView = function () {
+    if (this.id === 'plan-bar') scrolls += 1;
+  };
+  // Return to 1. Brief and trigger a failed start (off-screen bad notice).
+  $(w, '#plan-back').click();
+  postReply = () => Promise.resolve({ ok: false, status: 400, text: async () => 'Planner refused the request' });
+  type(w, '#plan-brief', 'Add notice tones');
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  const badBar = $(w, '#plan-bar');
+  assert.equal(badBar.dataset.tone, 'bad');
+  assert.equal(w.getComputedStyle(badBar).backgroundColor, 'rgb(253, 230, 228)');
+  assert.equal(w.getComputedStyle(badBar).borderColor, 'rgb(168, 32, 26)');
+  assert.equal(scrolls, 1, 'off-screen error notice scrolls #plan-bar into view once');
+  const closeBtn = $(w, '#plan-note-close');
+  assert.ok(closeBtn, 'non-busy error notice shows Close dismiss button');
+  assert.equal(closeBtn.textContent, 'Close');
+  // An idle poll redraw while the same error stays open must not scroll again.
+  advance(w, 30000);
+  await settle(); await settle();
+  assert.equal(scrolls, 1, 'unchanged error notice does not re-scroll on poll');
+  // Clicking Close dismisses the notice and hides #plan-bar.
+  $(w, '#plan-note-close').click();
+  assert.equal($(w, '#plan-bar').hidden, true);
+  // Trigger a warn notice (stale armed rev on confirm): styled warn, dismissible, does not scroll.
+  $(w, `.saved-card .btn-primary`).click();
+  $(w, '#plan-back').click();
+  w.plansReply = () => reply([{ ...PLAN, planRev: 2 }])();
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  const warnBar = $(w, '#plan-bar');
+  assert.equal(warnBar.dataset.tone, 'warn');
+  assert.equal(w.getComputedStyle(warnBar).backgroundColor, 'rgb(252, 239, 214)');
+  assert.equal(w.getComputedStyle(warnBar).borderColor, 'rgb(128, 68, 0)');
+  assert.equal(scrolls, 1, 'warn notice does not trigger error scroll');
+  assert.ok($(w, '#plan-note-close'), 'warn notice is dismissible');
+  $(w, '#plan-note-close').click();
+  // Trigger a success notice (ok tone): no Close while busy (reread pending), Close appears once idle, green style, no scroll.
+  postReply = null;
+  let releaseList = null;
+  w.plansReply = () => new Promise((res) => { releaseList = res; });
+  w.fetch = (url, opt) => (opt && url === 'api/plans'
+    ? Promise.resolve({ ok: true, status: 202, text: async () => '{"plan":"fedcba987654","run":1}' })
+    : fetch(url, opt));
+  // First reread in confirm() needs to resolve, then POST runs, then finally reread() holds busy=true.
+  let listCalls = 0;
+  w.plansReply = () => {
+    listCalls += 1;
+    if (listCalls === 1) return reply([{ ...PLAN, planRev: 2 }])();
+    return new Promise((res) => { releaseList = res; });
+  };
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-note-close'), null, 'busy notice must not render Close dismiss button');
+  releaseList(reply([{ ...PLAN, id: 'fedcba987654', planRev: 1, state: 'running', run: 1 }])());
+  await settle(); await settle();
+  const okBar = $(w, '#plan-bar');
+  assert.equal(okBar.dataset.tone, 'ok');
+  assert.equal(w.getComputedStyle(okBar).backgroundColor, 'rgb(224, 243, 232)');
+  assert.equal(w.getComputedStyle(okBar).borderColor, 'rgb(21, 128, 61)');
+  assert.equal(scrolls, 1, 'ok notice does not scroll #plan-bar');
+  assert.ok($(w, '#plan-note-close'), 'idle ok notice renders Close dismiss button');
+  $(w, '#plan-note-close').click();
+  assert.equal($(w, '#plan-bar').hidden, true);
+  // On-screen error notice must not call scrollIntoView.
+  barRect = { top: 40, bottom: 90, left: 0, right: 600, width: 600, height: 50 };
+  w.plansReply = () => reply([{ ...PLAN, id: 'fedcba987654', planRev: 1, state: 'done', run: 1 }])();
+  advance(w, 2000);
+  await settle(); await settle();
+  $(w, '#plan-back').click();
+  w.fetch = (url, opt) => (opt && url === 'api/plans'
+    ? Promise.resolve({ ok: false, status: 400, text: async () => 'On-screen failure' })
+    : fetch(url, opt));
+  type(w, '#plan-brief', 'Retry while visible');
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-bar').dataset.tone, 'bad');
+  assert.equal(scrolls, 1, 'on-screen error notice does not scroll');
+});
+
+// Bug it catches (#3599): empty-brief validation gave no highlight on #plan-brief and no inline error next to
+// Start Planning ->, leaving the reason hidden in a hover title or off-screen top bar.
+test('empty-brief validation highlights #plan-brief and shows an inline error next to Start Planning ->', async () => {
+  const w = await page('?tab=plan');
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css');
+  w.document.head.append(st);
+  const brief = () => $(w, '#plan-brief');
+  const err = () => $(w, '#plan-start-error');
+  const start = () => $(w, '#plan-start');
+  // Untouched fresh brief has no error highlight yet.
+  assert.equal(brief().classList.contains('is-invalid'), false);
+  assert.equal(err().hidden, true);
+  assert.equal(err().nextElementSibling, start(), 'inline error sits directly next to Start Planning ->');
+  // Typing whitespace highlights #plan-brief and shows the inline error while keeping Start Planning disabled.
+  type(w, '#plan-brief', '   \n ');
+  assert.equal(start().disabled, true);
+  assert.equal(brief().classList.contains('is-invalid'), true);
+  assert.equal(brief().getAttribute('aria-invalid'), 'true');
+  assert.equal(w.getComputedStyle(brief()).borderColor, 'rgb(168, 32, 26)');
+  assert.equal(err().hidden, false);
+  assert.match(err().textContent, /Write a plan brief before starting/);
+  // Typing a valid brief clears the highlight and inline error immediately.
+  type(w, '#plan-brief', 'Add inline feedback');
+  assert.equal(brief().classList.contains('is-invalid'), false);
+  assert.equal(brief().getAttribute('aria-invalid'), null);
+  assert.equal(err().hidden, true);
+  assert.equal(start().disabled, false);
+  // Clearing the brief back to empty highlights #plan-brief and shows the inline error again.
+  type(w, '#plan-brief', '');
+  assert.equal(brief().classList.contains('is-invalid'), true);
+  assert.equal(err().hidden, false);
+  assert.match(err().textContent, /Write a plan brief before starting/);
+  // Blurring an untouched empty brief after a clean switch also shows the inline error.
+  $(w, '#plan-src-issue').click();
+  $(w, '#plan-src-prompt').click();
+  assert.equal(brief().classList.contains('is-invalid'), false);
+  brief().dispatchEvent(new w.Event('blur'));
+  assert.equal(brief().classList.contains('is-invalid'), true);
+  assert.equal(err().hidden, false);
+});
+
+// Bug it catches (#3608 D1): selecting an Antigravity model with an embedded effort suffix left #plan-planner-effort
+// enabled with a contradictory effort, or disabled Effort on models without a suffix, or posted a mismatched effort.
+test('Planner locks Effort with tooltip on embedded-effort models, sends valid payload, and unlocks on suffix-free models', async () => {
+  const d = full(), b = d.panels.rules.data.modelSettings.builder;
+  b.clis.antigravity = { models: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'] };
+  b.allowed.antigravity = [];
+  b.modelEfforts = {
+    'gemini-4-neon-high': ['low', 'medium', 'high'],
+    'gemini-4-neon-medium': ['low', 'medium', 'high'],
+    'gemini-3.1-pro': ['low', 'medium', 'high'],
+  };
+  const w = await page('?tab=plan', {}, d);
+  assert.equal($(w, '#plan-planner-effort').disabled, false, 'Claude model keeps Effort enabled');
+  assert.equal($(w, '#plan-planner-effort').title, '');
+  choose(w, '#plan-planner-effort', 'low');
+  choose(w, '#plan-planner-cli', 'antigravity');
+  assert.equal($(w, '#plan-planner-model').value, 'gemini-4-neon-high');
+  assert.equal($(w, '#plan-planner-effort').value, 'high', 'Effort syncs to embedded suffix instead of keeping low');
+  assert.equal($(w, '#plan-planner-effort').disabled, true, 'Effort locks when model embeds effort');
+  assert.match($(w, '#plan-planner-effort').title, /Effort \(high\) is set by the selected model/);
+  choose(w, '#plan-planner-model', 'gemini-4-neon-medium');
+  assert.equal($(w, '#plan-planner-effort').value, 'medium');
+  assert.equal($(w, '#plan-planner-effort').disabled, true);
+  assert.match($(w, '#plan-planner-effort').title, /Effort \(medium\) is set by the selected model/);
+  type(w, '#plan-brief', 'Use embedded effort model');
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => JSON.parse(JSON.stringify(p))), [{
+    url: 'api/plans',
+    body: { repo: 'sample', cli: 'antigravity', model: 'gemini-4-neon-medium', effort: 'medium', message: 'Use embedded effort model' },
+  }]);
+  // Switching to an Antigravity model without an embedded suffix unlocks Effort again.
+  $(w, '#plan-back').click();
+  choose(w, '#plan-planner-model', 'gemini-3.1-pro');
+  assert.equal($(w, '#plan-planner-effort').disabled, false, 'suffix-free model unlocks Effort');
+  assert.equal($(w, '#plan-planner-effort').title, '');
+  choose(w, '#plan-planner-effort', 'low');
+  assert.equal($(w, '#plan-planner-effort').value, 'low');
+});
+
+// Bug it catches (#3608 D2): the redundant .cli-tag pill rendered next to #plan-planner-cli, or .plan-seat-price
+// disappeared inside open plans or lacked the "Input / output price per 1M tokens" tooltip.
+test('Planner omits .cli-tag and keeps 1M pricing with tooltip visible on both All Plans and open plans', async () => {
+  const d = full(), rate = (model, input, output) => ({ model, input, output, cacheRead: input / 10 });
+  d.panels.rules.data.prices = { builtIn: [rate('claude-opus-5-5', 4, 20)], aliases: {}, names: {},
+    overrides: { 'claude-opus-5-5': { input: 5, output: 25, cacheRead: 0.5 } }, seen: [], missing: [] };
+  const w = await page('?tab=plan', { sample: [PLAN] }, d);
+  const price = () => $(w, '.inline-seat-bar .plan-seat-price');
+  // Open plan screen (dr.screen === 'work').
+  assert.equal($(w, '.inline-seat-bar .cli-tag'), null, 'no redundant .cli-tag in open plan');
+  assert.equal(price().textContent, '$5 / $25 per 1M', '1M pricing stays visible in open plan');
+  assert.equal(price().title, 'Input / output price per 1M tokens');
+  choose(w, '#plan-planner-model', 'claude-sonnet-5-5');
+  assert.equal(price().textContent, 'No price (not listed)', 'unlisted model shows No price in open plan');
+  assert.equal(price().title, 'Input / output price per 1M tokens');
+  // All Plans screen (dr.screen === 'list').
+  $(w, '#plan-back').click();
+  assert.equal($(w, '.inline-seat-bar .cli-tag'), null, 'no redundant .cli-tag on All Plans');
+  assert.equal(price().textContent, '$5 / $25 per 1M', '1M pricing stays visible on All Plans');
+  assert.equal(price().title, 'Input / output price per 1M tokens');
+});
+
+// Bug it catches (#3608 D3, E5, E6): LLM-triggering buttons across Brief, Decisions (including Draft Plan ->),
+// Draft, and Retry last turn (bar + run banner) lacked consistent .chip.chip-warn.cost-hint cues, showed stale runUsd
+// after reseating, or leaked .cost-hint onto free local actions.
+test('all paid Plan buttons render .cost-hint with runUsd or Paid run, drop stale estimates on reseat, and leave free buttons unmarked', async () => {
+  const decisions = [
+    { id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Layout', chosen: 'A', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+  ];
+  const batch = [{ at: 1, title: 'Issue 1', body: 'Details', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  const priced = { ...PLAN, planRev: 4, runUsd: 0.08, batch, batchFresh: false, decisions, decisionNames: ['D-01', 'D-02'],
+    saved: { decision: true, mockup: false, review: false, filed: false } };
+  const undrafted = { ...priced, id: '111111111111', batch: null, batchFresh: true };
+  const resumable = { ...FAILED, id: '222222222222', runUsd: 0.08 };
+  const deadRun = { ...PLAN, id: '333333333333', state: 'running', run: 2, runUsd: 0.08,
+    live: { kind: 'talk', run: 2, startedAt: '2026-12-08T05:00:00Z', alive: false } };
+  const w = await page('?tab=plan', { sample: [priced, undrafted, resumable, deadRun] });
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css');
+  w.document.head.append(st);
+  const fetch = w.fetch;
+  w.fetch = (url, opt) => (url.startsWith(`api/plans/${priced.id}/draft?`)
+    ? Promise.resolve({ ok: true, status: 200, json: async () => ({ rev: 4, markdown: '# Plan\n', mockup: null, issues: [{ title: 'Issue 1', body: 'Details' }] }) })
+    : fetch(url, opt));
+  const hint = (sel) => $(w, `${sel} .cost-hint`);
+  // 2. Decisions: Apply, + 4 More, and Send choices show ~$0.08 using shared chip/chip-warn styles; free controls have no .cost-hint.
+  for (const sel of ['#plan-apply', '#plan-more', '#plan-send-choices']) {
+    const hEl = hint(sel);
+    assert.equal(hEl?.textContent, '~$0.08', `${sel} shows estimated run cost`);
+    assert.ok(hEl.classList.contains('chip') && hEl.classList.contains('chip-warn'), `${sel} reuses .chip.chip-warn`);
+  }
+  assert.equal($(w, '#plan-more').title, 'Generate 4 more options with the planner (paid run, ~$0.08)');
+  assert.equal(w.getComputedStyle(hint('#plan-more')).whiteSpace, 'nowrap');
+  assert.equal(w.getComputedStyle(hint('#plan-more')).borderRadius, '999px');
+  for (const sel of ['#plan-clear', '#plan-dec-prev', '#plan-dec-next']) {
+    assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
+  }
+  // 3. Draft & Review: Draft/Re-draft and Revise plan show ~$0.08; free actions have no .cost-hint.
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+  for (const sel of ['#plan-rv-draft', '#plan-revise-send']) {
+    assert.equal(hint(sel)?.textContent, '~$0.08', `${sel} shows estimated run cost`);
+  }
+  for (const sel of ['#btn-open-drawer', '#plan-md-copy', '#plan-md-download', '#plan-preflight']) {
+    assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
+  }
+  // Reseating Planner effort drops the stale runUsd estimate and falls back to Paid run across Draft and Decisions.
+  choose(w, '#plan-planner-effort', 'medium');
+  for (const sel of ['#plan-rv-draft', '#plan-revise-send']) {
+    assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} drops stale runUsd after reseat`);
+  }
+  $(w, '#plan-stage-2').click();
+  for (const sel of ['#plan-apply', '#plan-more', '#plan-send-choices']) {
+    assert.equal(hint(sel)?.textContent, 'Paid run', `${sel} drops stale runUsd after reseat`);
+  }
+  assert.equal($(w, '#plan-more').title, 'Generate 4 more options with the planner (paid run)', '+ 4 More tooltip agrees with cost cue after reseat');
+  // Last decision Draft Plan -> shows ~$0.08 when ready to draft and falls back to Paid run when reseated.
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${undrafted.id}`).click();
+  $(w, '#plan-dec-2').click();
+  assert.equal(hint('#plan-dec-next')?.textContent, '~$0.08', 'Draft Plan -> shows estimated run cost');
+  choose(w, '#plan-planner-effort', 'medium');
+  assert.equal(hint('#plan-dec-next')?.textContent, 'Paid run', 'Draft Plan -> drops stale runUsd after reseat');
+  // Retry last turn in #plan-bar (resumable plan) shows ~$0.08 and keeps it after reseat because resume uses plan's seat.
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${resumable.id}`).click();
+  assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, '~$0.08', 'bar Retry last turn shows runUsd');
+  choose(w, '#plan-planner-effort', 'medium');
+  assert.equal(hint(`#plan-bar #plan-rerun-${resumable.id}`)?.textContent, '~$0.08', 'bar Retry last turn keeps plan seat runUsd');
+  // Retry last turn in .run-banner (dead running process) shows ~$0.08.
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${deadRun.id}`).click();
+  assert.equal(hint(`.plan-bar-run #plan-rerun-${deadRun.id}`)?.textContent, '~$0.08', 'run-banner Retry last turn shows runUsd');
+  // 1. Brief: Start Planning -> shows Paid run; free composer buttons have no .cost-hint.
+  $(w, '#plan-back').click();
+  assert.equal(hint('#plan-start')?.textContent, 'Paid run');
+  for (const sel of ['#plan-discard', '#btn-shot-attach', '#plan-src-issue']) {
+    assert.equal(hint(sel), null, `free control ${sel} has no .cost-hint`);
+  }
 });

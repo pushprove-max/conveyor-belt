@@ -386,3 +386,45 @@ t_splitownerorder() {
   [ -s "$a" ] && ! grep -qF -e 'Keep the publish step second' -e tok-c5 -e tok-d9 "$a" \
     || fail "splitcheck of #7 ran no jq, or gave jq the owner's decisions or a Done-when item as an argument: $(grep -F -e 'Keep the publish step second' -e tok-c5 -e tok-d9 "$a" | cut -c1-300)"
 }
+
+# Bug caught: the splitter copied full-suite certification commands (such as local-checks.sh --full or test.full)
+# onto split slices as sandbox-enforced Done-when items or allowed standalone full-suite slices.
+t_splitfullsuite() {
+  local body ans
+  body=$'Change src/a.sh and src/b.sh.\n\n## Done when\n- First behavior works\n- Second behavior works\n- Third behavior works\n- `scripts/ci/local-checks.sh --full` passes'
+  ans='{"verdict":"split","why":"two parts","slices":[{"title":"part one","doneWhen":["First behavior works"],"covers":[1]},{"title":"part two","doneWhen":["Second behavior works","Third behavior works","`scripts/ci/local-checks.sh --full` passes","`scripts/verify-all.sh` passes"],"covers":[2,3,4],"dependsOn":[1]}]}'
+  slices on "$ans" "[$(big 7 | jq -c --arg b "$body" '.body = $b')]"
+  tune '.test.full = "bash scripts/verify-all.sh"'
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
+  [ "$RC" = 1 ] || fail "splitcheck did not split #7 (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -q 'local-checks.sh --full.*Conveyor-owned' "$STUB/prompt" \
+    || fail "splitprompt did not mark full-suite item Conveyor-owned: $(cat "$STUB/prompt")"
+  jq -se 'length == 2
+    and (.[0].body | split("## Done when\n")[1] == "- First behavior works")
+    and (.[1].body | split("## Done when\n")[1] == "- Second behavior works\n- Third behavior works")
+    and (.[1].body | contains("local-checks.sh --full") | not)
+    and (.[1].body | contains("verify-all.sh") | not)' "$STUB/filed" >/dev/null \
+    || fail "splitcheck propagated full-suite commands into filed slices: $(cat "$STUB/filed")"
+  grep -qF 'D4 (`scripts/ci/local-checks.sh --full` passes): Conveyor-owned' "$STUB/comments" \
+    || fail "umbrella comment did not note D4 as Conveyor-owned: $(cat "$STUB/comments")"
+  # Standalone full-suite slice in SPLITREAD and full-suite-only slice in GROWREAD must be rejected as invalid;
+  # mixed full-suite item in GROWREAD must be stripped while real items stay.
+  printf '%s\n' '{"verdict":"split","why":"bad","slices":[{"title":"work","doneWhen":["First","Second","Third"],"covers":[1,2,3]},{"title":"cert","doneWhen":["scripts/ci/local-checks.sh --full passes"],"covers":[4],"dependsOn":[1]}]}' > "$STUB/solo"
+  printf '%s\n' '{"verdict":"split","why":"bad","core":["a.sh"],"slices":[{"title":"cert","doneWhen":["scripts/verify-all.sh passes"],"files":["b.sh"]}]}' > "$STUB/growbad"
+  printf '%s\n' '{"verdict":"split","why":"ok","core":["a.sh"],"slices":[{"title":"part","doneWhen":["b works","`scripts/verify-all.sh` passes"],"files":["b.sh"]}]}' > "$STUB/growmix"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'fc=$(fullsuitecmds) || exit 1
+    v1=$(jq -Rsc --argjson n 4 --argjson owned "[4]" --argjson fullcmds "$fc" "$SPLITREAD" "$STUB/solo") || exit 2
+    jq -e ".verdict == \"invalid\"" <<<"$v1" >/dev/null || { echo "v1=$v1"; exit 3; }
+    v2=$(jq -Rsc --argjson files "[\"a.sh\",\"b.sh\"]" --argjson fullcmds "$fc" "$GROWREAD" "$STUB/growbad") || exit 4
+    jq -e ".verdict == \"invalid\"" <<<"$v2" >/dev/null || { echo "v2=$v2"; exit 5; }
+    v3=$(jq -Rsc --argjson files "[\"a.sh\",\"b.sh\"]" --argjson fullcmds "$fc" "$GROWREAD" "$STUB/growmix") || exit 6
+    jq -e ".verdict == \"split\" and .slices[0].doneWhen == [\"b works\"]" <<<"$v3" >/dev/null || { echo "v3=$v3"; exit 7; }
+    # Bug caught: splitprompt() used to fall back to [] on a broken pack instead of surfacing packget'\''s error.
+    printf "{bad\n" > "$MAIN/.conveyor/project.json"
+    i=$(jq -c ".[0]" "$STUB/issues.json")
+    s=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$i")
+    err=$(splitprompt "$i" "$s" 2>&1) && { echo "splitprompt succeeded on broken pack: $err"; exit 8; }
+    [[ $err == *"conveyor pack:"* ]] || { echo "splitprompt missing pack error: $err"; exit 9; }'
+  [ "$RC" = 0 ] || fail "SPLITREAD/GROWREAD full-suite handling failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}

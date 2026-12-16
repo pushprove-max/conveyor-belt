@@ -16,10 +16,37 @@ vm.runInNewContext(read('app-text.js'), ctx);
 vm.runInNewContext(read('app-facts.js'), ctx);
 vm.runInNewContext(read('app-format.js'), ctx);
 
-test('an expired chat must never say Watching or offer recovery for an empty queue', () => {
-  const status = app.findingText.deliveryStatus({ monitoring: 'expired', delivery: 'missing', pendingCount: 0 });
-  assert.equal(status.label, 'Monitoring stopped');
-  assert.equal(status.recover, false);
+// Bug it catches: deliveryStatus returned a recover flag that rendered manual Copy wake and Copy terminal command
+// recovery buttons, or mislabelled an expired/disconnected chat with or without pending wakes.
+test('deliveryStatus: reports compact status labels and warn flags without a recover flag', () => {
+  const status = (d) => { const s = app.findingText.deliveryStatus(d); return s && { ...s }; };
+  assert.equal(status(null), null);
+  assert.equal(status({ monitoring: 'off', delivery: 'none', pendingCount: 2 }), null);
+  assert.deepEqual(status({ monitoring: 'running', delivery: 'armed', pendingCount: 0 }),
+    { label: 'Watching', warn: false });
+  assert.deepEqual(status({ monitoring: 'running', delivery: 'missing', pendingCount: 0 }),
+    { label: 'Watching · Chat disconnected', warn: true });
+  assert.deepEqual(status({ monitoring: 'running', delivery: 'missing', pendingCount: 1 }),
+    { label: '1 wake waiting', warn: true });
+  assert.deepEqual(status({ monitoring: 'running', delivery: 'missing', pendingCount: 2 }),
+    { label: '2 wakes waiting', warn: true });
+  assert.deepEqual(status({ monitoring: 'expired', delivery: 'missing', pendingCount: 0 }),
+    { label: 'Monitoring stopped', warn: true });
+  assert.deepEqual(status({ monitoring: 'expired', delivery: 'missing', pendingCount: 2 }),
+    { label: 'Monitoring stopped · 2 wakes saved', warn: true });
+});
+
+// Bug it catches: wakeList appended Copy wake and Copy terminal command buttons when given a truthy recover flag,
+// instead of rendering a plain read-only list of waiting wake summaries.
+test('wakeList: renders plain read-only wake items with no Copy wake or Copy terminal command buttons', () => {
+  const ul = app.findingText.wakeList(['first', 'blocked `card`', 'first'], true);
+  assert.equal(ul.tag, 'ul');
+  assert.equal(ul.cls, 'foreman-waiting');
+  assert.deepEqual(ul.kids.map((li) => li.dataset.key), ['wait:first', 'wait:blocked `card`', 'wait:first#1']);
+  const nodes = (n) => (typeof n === 'string' ? [] : [n, ...(n.kids || []).flatMap(nodes)]);
+  assert.equal(nodes(ul).some((n) => n.tag === 'button' || n.cls === 'output-acts'), false);
+  const text = (n) => (typeof n === 'string' ? n : `${n.text ?? ''}${(n.kids || []).map(text).join('')}`);
+  assert.deepEqual(ul.kids.map(text), ['first', 'blocked card', 'first']);
 });
 const sorted = (up) => app.findingText.judgeSorted({ out: [null, 'F1'] }, null, new Map([['F1', up]]), 'https://github.com/o/r').kids[1];
 

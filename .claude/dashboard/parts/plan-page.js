@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// All Plans, Decisions and the saved document share a project draft and a polling timer.
+// 1. Brief, 2. Decisions, 3. Draft & Review and 4. Preflight & File share a project draft and a polling timer.
 (() => {
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
@@ -10,6 +10,7 @@
   const CT = () => window.CT_SHELL;
   const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the workspace shows
   const inFlight = (plan) => Boolean(plan?.live);
+  const isDocStage = (stage) => stage === 'document' || stage === 'file';
   const seatWords = (s) => [s.cli, s.model, s.effort].filter((x) => typeof x === 'string' && x).join(' · ');  // a seat or plan's, in words
   const roleOf = (key = 'builder') => {
     const r = view?.d?.modelSettings?.[key];
@@ -27,11 +28,13 @@
         if (!res.ok) throw new Error(String(await res.text()).trim() || `the server answered ${res.status}`);
         const list = await res.json();
         if (!Array.isArray(list) || list.some((p) => !p || typeof p.id !== 'string' || !p.id)) throw new Error('Invalid plan list');
+        const prevList = r.list;
         r.readOnly = res.headers?.get('X-Plan-Access') !== 'write';
         r.list = list;
         r.failed = null;
         const dr = draftOf(repo);
         if (dr.wait && r.list.some((x) => x && x.id === dr.wait)) { dr.wait = null; dr.waitBrief = ''; }  // the started plan is read: no more wait
+        notifyCompleted(repo, prevList, list);
       }).catch((e) => { r.failed = (e && e.message) || String(e); })
       .finally(() => { r.at = Date.now(); });
   }
@@ -58,6 +61,13 @@
     const dest = document.documentElement.dataset.ctDest;
     return Boolean(view && view.el.isConnected && !document.hidden && !(dest && dest !== 'plan'));
   };
+  // Keep polling away from Plan while a plan, review or filing runs, on another visible tab or while hidden with Notify when done checked.
+  const watchAway = () => {
+    const dest = document.documentElement.dataset.ctDest;
+    return Boolean(view && (view.el.isConnected || (dest && dest !== 'plan'))
+      && (!document.hidden || draftOf(view.repo).notifyWhenDone)
+      && (draftOf(view.repo).filingPending || CT().planBusy(readOf(view.repo).list)));
+  };
   let paste;
   function bindPaste(handler) {
     if (paste) document.removeEventListener('paste', paste);
@@ -72,27 +82,63 @@
   }
   // The timer set again: the list of the project in view read FAST_MS after the last read ended while something of it
   // runs, else SLOW_MS after. A
-  // read in flight is not started again: its end sets the timer (load()). Out of view, the timer stops.
+  // read in flight is not started again: its end sets the timer (load()). Out of view, the timer stops unless a run is live on another visible tab.
   function tick() {
     halt();
-    if (!inView() || typeof window.fetch !== 'function') return;
+    if ((!inView() && !watchAway()) || typeof window.fetch !== 'function') return;
     const g = gen, { repo } = view, r = readOf(repo);
     const every = draftOf(repo).filingPending || CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
     ticking = true;
     timer = window.setTimeout(() => {
       if (g !== gen) return;
       timer = null;
-      if (!inView() || view.repo !== repo || Date.now() - r.at < every) return tick();
+      if ((!inView() && !watchAway()) || view.repo !== repo || Date.now() - r.at < every) return tick();
       if (!r.busy) { r.at = 0; load(repo); }
     }, Math.max(0, every - (Date.now() - r.at)));
   }
-  // Plan left, or the document hidden: the timer stops. Plan in view again: one read now, whose end sets the timer.
+  // Plan left, or the document hidden: stop unless watchAway() keeps polling. Back in view or watching away again: read now so the timer restarts.
   function seenAgain() {
     bindPaste(paste);
-    if (!inView()) return halt();
+    if (!inView() && !watchAway()) return halt();
     if (ticking) return;
     const r = readOf(view.repo);
     if (!r.busy) { r.at = 0; load(view.repo); }
+  }
+  function openCompleted(repo, item) {
+    if (!view) return;
+    if (view.repo !== repo && typeof view.choose === 'function') view.choose(repo);
+    if (document.documentElement.dataset.ctDest && document.documentElement.dataset.ctDest !== 'plan') view.ctx.setTab('plan', true);
+    if (view.repo === repo) screen('work', item.id, item.stage);
+  }
+  function toggleNotify(on) {
+    const dr = draftOf(view.repo);
+    dr.notifyWhenDone = Boolean(on);
+    if (dr.notifyWhenDone && typeof window.Notification === 'function'
+      && window.Notification.permission === 'default'
+      && typeof window.Notification.requestPermission === 'function') {
+      try { Promise.resolve(window.Notification.requestPermission()).catch(() => {}); } catch { /* silent fallback */ }
+    }
+    paint();
+  }
+  function notifyCompleted(repo, prevList, nextList) {
+    const done = CT().planCompletedRuns(prevList, nextList);
+    if (!done.length || !view) return;
+    const dr = draftOf(repo), seen = (dr.notified ||= new Set()), { ctx } = view, h = ctx.h;
+    for (const item of done) {
+      const key = `${item.id}:${item.kind}:${item.run}:${item.state}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (window.CT_OVERLAYS && typeof window.CT_OVERLAYS.toast === 'function') {
+        const label = ctx.text.fill(h('span'), item.message, '', new Set(), 'title');
+        window.CT_OVERLAYS.toast(label, item.tone, () => openCompleted(repo, item), 8000, 'Open');
+      }
+      if (dr.notifyWhenDone && typeof window.Notification === 'function' && window.Notification.permission === 'granted') {
+        try {
+          const n = new window.Notification(item.message, { body: `${repo} · ${item.title}`, tag: `plan-${item.id}-${item.kind}-${item.run}` });
+          n.onclick = () => { openCompleted(repo, item); n.close?.(); };
+        } catch { /* fall back silently to the in-Board toast */ }
+      }
+    }
   }
   document.addEventListener('visibilitychange', seenAgain);
   if (typeof window.MutationObserver === 'function') new window.MutationObserver(seenAgain).observe(document.documentElement, { attributes: true, attributeFilter: ['data-ct-dest'] });
@@ -129,12 +175,13 @@
   // Claude account, as the host has no other. Of a live run's start event read (readLog(), kept with its run) and the
   // plan list's sharedAccount (lib/planrun.sh planshared(), of the list's run), the newer run says it: the line stays
   // after a reload, and the event of a run that ended says nothing of a run started since.
-  const sharedEl = (h, dr, plan) => {
-    if (!plan) return [];
-    const ev = dr.shared && Object.prototype.hasOwnProperty.call(dr.shared, plan.id) ? dr.shared[plan.id] : null;
-    const on = ev && ev.run >= (Number.isInteger(plan.run) ? plan.run : 0) ? ev.on : plan.sharedAccount === true;
-    return on ? [h('p', 'board-from plan-shared', 'This plan spends the same Claude usage limit as the cards.')] : [];
+  const sharedOnOf = (dr, plan) => {
+    if (!plan) return false;
+    const ev = dr?.shared && Object.prototype.hasOwnProperty.call(dr.shared, plan.id) ? dr.shared[plan.id] : null;
+    return ev && ev.run >= (Number.isInteger(plan.run) ? plan.run : 0) ? Boolean(ev.on) : plan.sharedAccount === true;
   };
+  const sharedEl = (h, dr, plan) => (sharedOnOf(dr, plan)
+    ? [h('p', 'board-from plan-shared', 'This plan spends the same Claude usage limit as the cards.')] : []);
   // ---- the one bar of the page: the armed action's confirmation, the selected plan's live jobs, and the last answer ----
   const plansIn = (r) => (Array.isArray(r.list) ? r.list.filter((p) => p && typeof p === 'object' && typeof p.id === 'string') : []);
   // The plan an action is armed on, in words: a resume's or a stop's own plan, a start's newest plan.
@@ -145,18 +192,42 @@
   // The host checks both the revision and the exact run or round after the Board's last read.
   const armOn = (act, p, label, body = {}, more = {}) => armNewest(act, { ...body, rev: p.planRev }, label,
     act === 'resume' ? { ...more, retryRun: CT().planDeadRun(p) } : more);
+  function dismissNote() {
+    const dr = draftOf(view.repo);
+    if (!dr.note) return;
+    dr.note = null;
+    rebar();
+  }
+  function scrollBar(dr) {
+    const note = dr.note || null;
+    const fresh = note !== view.seenNote;
+    view.seenNote = note;
+    if (!fresh || note?.tone !== 'bad') return;
+    const box = view.el.querySelector('#plan-bar');
+    if (!box || box.hidden) return;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
+    if (window.PLAN_ACTIONS.barOffScreen(box.getBoundingClientRect(), vh)) box.scrollIntoView?.({ block: 'nearest' });
+  }
   function bar(h, ctx, dr) {
-    return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, seatWords, inFlight });
+    return window.PLAN_ACTIONS.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, screen, confirm, disarm, dismissNote, seatWords, inFlight });
   }
   // The bar drawn again in place: an edit of the brief or a field keeps its caret.
   function rebar() {
-    const old = document.getElementById('plan-bar'), { ctx, repo } = view;
-    if (old && view.el.contains(old)) old.replaceWith(bar(ctx.h, ctx, draftOf(repo)));
+    const old = document.getElementById('plan-bar'), { ctx, repo } = view, dr = draftOf(repo);
+    if (!old || !view.el.contains(old)) return;
+    old.replaceWith(bar(ctx.h, ctx, dr));
+    scrollBar(dr);
+    if (view.renderParts) {
+      view.renderParts.draft.armed = armedSnap(dr.armed);
+      view.renderParts.draft.note = noteSnap(dr.note);
+      view.renderSig = JSON.stringify(view.renderParts);
+    }
   }
   // An edit of the draft: the action armed on what it was, and the answer to the last one, go.
   function edited() {
     const dr = draftOf(view.repo);
     dr.discardConfirm = false;
+    dr.startError = '';
     if (!dr.armed && !dr.note) return;
     dr.armed = null; dr.note = null; rebar();
   }
@@ -319,10 +390,11 @@
   // Why a planner turn cannot be sent to plan p now (draft dr), else null.
   const turnCannot = (p, dr) => (!p ? 'Start or resume a plan first: a question goes to its planner.'
     : dr.live ? 'The planner is still writing its answer: wait for it, or stop it.' : null);
-  // Follow the run for account warnings and refresh the list as soon as the run ends.
+  // Follow the run for account warnings, live activity events and refresh the list as soon as the run ends.
   function follow(repo, id, n) {
     const dr = draftOf(repo);
     if (!dr.cursor) dr.cursor = {};
+    if (dr.liveEvents?.[id]?.run !== n) (dr.liveEvents ||= {})[id] = { run: n, items: [] };
     dr.live = { id, run: n, cursor: dr.cursor[id] || 0 };
     readLog(repo, dr.live);
   }
@@ -360,13 +432,14 @@
         const cleared = dr.note?.forLog === live;
         if (cleared) dr.note = null;
         const was = started(dr, live, mine);
+        const evChanged = window.PLAN_ACTIONS.keepEvents(dr, live, mine);
         const end = mine.find((e) => e.kind === 'end');
         if (end) {
           (dr.ran = dr.ran || {})[live.id] = live.run;
           return stop(end.state === 'done' ? null : `The run ended ${typeof end.state === 'string' ? end.state : 'with no answer'}${typeof end.reason === 'string' && end.reason ? `: ${end.reason}` : ''}.`);
         }
         window.setTimeout(() => readLog(repo, live), j.more ? 0 : LOG_MS);
-        if (cleared || was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo);
+        if (cleared || evChanged || was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo);
       })
       .catch((e) => {
         if (!reading()) return;
@@ -395,7 +468,7 @@
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
         dr.talk[id] = { at, messages: j.messages, failed: false };
         const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
-        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
+        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, j.messages, p, dr.reseat[p.id] || p);
       })
       .catch((e) => {
         if (dr.talk[id] !== token) return;
@@ -413,48 +486,9 @@
     const list = D.decisionsOf(p).list;
     return { D, dr, p, list, st: D.stateOf(dr, p.id), d: list.find((x) => x.id === id) || null };
   }
-  // Option o of decision id picked (its card's click, Alt+n or Option X): sent to the engine at once as `plan pick` on
-  // the planRev shown (POST api/plans/<id>/pick, PLAN_DEC.pickOf()), then the plan list read again. The card shows
-  // Saved from that list alone: the page keeps no pick of its own. A refusal (the host's rev check, a decision with no
-  // saved name) is an error line in the bar, and the card does not change. A pick the engine stored marks the review
-  // stale, and an action armed on the plan as it was goes. The page stays busy (Send choices off) until a list read
-  // started after the pick ends, so a turn never sends the choice from before it; when that read fails, the list may
-  // lack the pick and the workspace stays read-only until a read succeeds. When the list shows o
-  // chosen already, it is read again first (fresh is then the plan's id): the engine may hold a newer pick, and o is
-  // sent to that same plan if it does, never to another plan the read puts in view; a failed read sends nothing.
-  function decide(id, o, fresh, { repo, ctx } = view) {
-    const x = decOf(id, fresh, repo);
-    if ((!x || !x.d) && fresh) { say(repo, 'error', `${id}: Option ${o} was not stored: plan ${fresh} is not in the plan list now.`, fresh); redraw(repo); }
-    if (!x || !x.d) return;
-    const { dr, p, st } = x, got = x.D.pickOf(p, id, o);
-    const fail = (why) => { say(repo, 'error', `${id}: Option ${o} was not stored: ${why}`, p.id); };
-    const done = () => reread(repo).then(() => {
-      const bad = readOf(repo).failed;
-      dr.busy = false; redraw(repo);
-      return bad;
-    });
-    st.active = id;
-    if (inFlight(p)) return;
-    if (got.cannot) fail(got.cannot);
-    else if (dr.busy) fail('the Board is still sending an action: wait for its answer, then pick again.');
-    if (got.cannot || dr.busy || (got.none && fresh)) return redraw(repo);
-    dr.busy = true; dr.note = null;
-    redraw(repo);
-    if (got.none) {
-      return void done().then((bad) => {
-        if (!bad) return decide(id, o, p.id, { repo, ctx });
-        fail(`the Board could not read the plan list again to check it: ${bad}`);
-        redraw(repo);
-      });
-    }
-    ctx.post(`api/plans/${encodeURIComponent(p.id)}/pick`, Object.assign({ repo }, got.body))
-      .then((res) => res.text().then((t) => {
-        if (!res.ok) return fail(String(t || '').trim() || `the server answered ${res.status}`);
-        if (x.D.staleKind(p)) st.stale = true;
-        dr.armed = null;
-      }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
-      .finally(done);
-  }
+  const pickApi = () => ({ decOf, planOf, plansIn, inFlight, say, redraw, reread });
+  const decide = (id, o, fresh, target = view) => window.PLAN_PICKS.decide(pickApi(), id, o, fresh, target);
+  const pickRecommended = (target = view) => window.PLAN_PICKS.pickRecommended(pickApi(), target);
   // The change typed to decision id's option: marks an existing draft or review stale (the stage is drawn again to say
   // so the first time; else only the bar, so the field keeps its caret).
   function customize(id, s) {
@@ -468,17 +502,40 @@
     if (!p) return;
     arm({ ...more, act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label, body });
   }
-  // Alt+1 to Alt+8, by e.code (the same key on every layout): the option of that place picked on the decision in view,
-  // as a click of its card. Only while Plan shows Decisions, and never from a field or with an overlay open.
+  function goDecision(id) {
+    const dr = draftOf(view.repo), p = planOf(view.repo);
+    if (!p) return;
+    window.PLAN_DEC.stateOf(dr, p.id).active = id;
+    paint();
+    view.ctx.focusInto(document.getElementById('plan-question'));
+  }
+  const PLAN_KEY_FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+  const PLAN_KEY_MODAL = '#overlay-bg:not([hidden]), dialog[open]';
+  // Plan Decisions keyboard shortcuts: Alt+1 to Alt+8 pick an option by e.code (the same key on every layout), and
+  // ArrowLeft / ArrowRight step between decisions. Only while Plan shows Decisions, outside fields and open overlays/dialogs.
   document.addEventListener('keydown', (e) => {
-    const m = /^Digit([1-8])$/.exec(e.code || ''), dest = document.documentElement.dataset.ctDest;
-    if (!m || !e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented || !view || (dest && dest !== 'plan')) return;
-    if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
-    if (document.querySelector('#overlay-bg:not([hidden])')) return;
-    const b = view.el.querySelector(`.plan-decisions [data-opt="${window.PLAN_DEC.LETTERS[Number(m[1]) - 1]}"]`);
-    if (!b || !view.el.isConnected || b.closest('[hidden]')) return;
+    const dest = document.documentElement.dataset.ctDest;
+    if (!view || !view.el.isConnected || (dest && dest !== 'plan')) return;
+    const act = window.PLAN_DEC.decisionKeyAction(e);
+    if (!act) return;
+    if (e.target && e.target.closest && e.target.closest(PLAN_KEY_FIELD)) return;
+    if (document.querySelector(PLAN_KEY_MODAL)) return;
+    const decEl = view.el.querySelector('.plan-decisions');
+    if (!decEl || decEl.closest('[hidden]')) return;
+    if (act.kind === 'pick') {
+      const b = decEl.querySelector(`[data-opt="${act.option}"]`);
+      if (!b || b.closest('[hidden]')) return;
+      e.preventDefault();
+      b.click();
+      return;
+    }
+    const p = planOf(view.repo);
+    if (!p) return;
+    const D = window.PLAN_DEC, dr = draftOf(view.repo);
+    const target = D.stepDecision(D.decisionsOf(p).list, D.stateOf(dr, p.id).active, act.delta);
+    if (!target) return;
     e.preventDefault();
-    b.click();
+    goDecision(target.id);
   });
   function armDraft(p, message) {
     const { repo } = view, dr = draftOf(repo), reseat = dr.reseat[p.id];
@@ -518,7 +575,7 @@
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
     const st = window.PLAN_FILE.stateOf(dr, p.id), rev = p.planRev, before = window.PLAN_FILE.preKey(p);
-    dr.busy = true; dr.note = null;
+    dr.busy = true; dr.note = null; st.running = true;
     paint();
     return ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo, rev })
       .then((res) => res.text().then((t) => {
@@ -538,7 +595,7 @@
           dr.note = { word: res.ok ? 'not kept' : 'refused', tone: res.ok ? 'warn' : 'bad', text: `${why} Preflight said: ${text}` };
         });
       }), (e) => { st.pre = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not reach the server: ${(e && e.message) || e}` }; })
-      .finally(() => { dr.busy = false; redraw(repo); });
+      .finally(() => { st.running = false; dr.busy = false; redraw(repo); });
   }
   // Your yes to the visible change of issue at of the plan in view, kept on its wording now (text).
   function approveVisible(at, text) {
@@ -553,6 +610,10 @@
     if (role) dr.planner ??= CT().planSeatMove(role, CT().planSeatOf(role), {});
     return role && dr.planner;
   }
+  const activeSeat = (dr, plan) => {
+    const current = dr.screen === 'work' ? plan : null;
+    return current ? dr.reseat[current.id] || current : plannerSeat(dr);
+  };
   const sourceOf = (dr) => CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];  // the draft's source
   async function loadIssues() {
     const { repo } = view, dr = draftOf(repo);
@@ -578,7 +639,15 @@
   // Start Planning runs the same revision check as confirmed actions.
   function start() {
     const { repo } = view, dr = draftOf(repo), got = CT().planStartBody(dr, roleOf()), list = readOf(repo).list;
-    if (got.error) { dr.armed = null; dr.note = { word: 'not started', tone: 'bad', text: got.error }; paint(); return; }
+    if (got.error) {
+      dr.armed = null;
+      dr.startError = got.error;
+      if (dr.source !== 'issue') dr.briefTouched = true;
+      dr.note = { word: 'not started', tone: 'bad', text: got.error };
+      paint();
+      return;
+    }
+    dr.startError = '';
     const b = got.body;
     if (dr.shots.length) b.shots = dr.shots.map(({ name, src }) => ({ name, data: src.split(',')[1] }));
     dr.armed = { act: 'start', id: null, rev: CT().planRevOf(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
@@ -586,11 +655,11 @@
   }
   function screen(name, id = null, stage) {
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null });
+    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
-    const tab = dr.sections[id] === 'document' ? 'plan-document' : `plan-stage-${dr.sections[id]}`;
+    const tab = dr.sections[id] === 'document' ? 'plan-document' : dr.sections[id] === 'file' ? 'plan-file-step' : `plan-stage-${dr.sections[id]}`;
     view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : 'plan-brief'));
   }
   function reviewDrawer(h, ctx, api) {
@@ -601,6 +670,12 @@
       dr.reviewOpen = false;
       drawer.remove();
       api.workspace.querySelectorAll('.task-row.highlighted').forEach((row) => row.classList.remove('highlighted'));
+      if (view?.renderParts?.scr === 'work' && isDocStage(view.renderParts.body.stage)) {
+        if (Array.isArray(view.renderParts.rules)) view.renderParts.rules[1] = null;
+        view.renderParts.body.reviewOpen = false;
+        view.renderParts.body.reviewSeat = null;
+        view.renderSig = JSON.stringify(view.renderParts);
+      }
       ctx.focusInto(document.getElementById('btn-open-drawer'));
     };
     drawer.addEventListener('cancel', dismiss);
@@ -611,7 +686,7 @@
       role: roleOf('reviewer'), review: (body) => send(api.repo, { act: 'review', id: api.plan.id, body }) }));
     return drawer;
   }
-  function work(h, ctx, plan, r, stop) {
+  function work(h, ctx, plan, r, stop, seat) {
     const dr = draftOf(view.repo), right = h('div', 'onboard-work');
     if (!plan) {
       right.append(bar(h, ctx, dr));
@@ -619,17 +694,22 @@
     }
     const busy = dr.busy || inFlight(plan) || Boolean(r.failed || r.readOnly);
     let body;
-    if (dr.sections[plan.id] === 'document') {
+    if (isDocStage(dr.sections[plan.id])) {
       const { repo } = view;
-      const api = { plan, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
+      const api = { plan, seat, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
       const file = window.PLAN_FILE.el(h, ctx, { ...api, revise, preflight, approve: approveVisible, stop,
+        openDecision: (id) => {
+          window.PLAN_DEC.stateOf(dr, plan.id).active = id;
+          screen('work', plan.id, 2);
+          ctx.focusInto(document.getElementById('plan-question'));
+        },
         review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
         update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
         resolve: (body, label) => armOn('file', plan, label, body),
         file: async (check) => {
           if (check) {
             const latest = await preflight();
-            if (!latest || view?.repo !== repo || planOf(repo) !== latest || dr.sections[plan.id] !== 'document'
+            if (!latest || view?.repo !== repo || planOf(repo) !== latest || !isDocStage(dr.sections[plan.id])
               || latest.filing || inFlight(latest) || !window.PLAN_FILE.gate(latest, window.PLAN_FILE.stateOf(dr, plan.id)).ok) return;
           }
           armOn('file', plan, plan.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${plan.id}`);
@@ -638,17 +718,13 @@
       if (dr.reviewOpen) body.push(reviewDrawer(h, ctx, api));
     } else {
       readTalk(view.repo, plan);
-      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, busy, talk: dr.talk[plan.id]?.messages,
+      body = [window.PLAN_DEC.el(h, ctx, { plan, seat, dr, button, busy, talk: dr.talk[plan.id]?.messages,
         document: (draft) => {
           screen('work', plan.id, 'document');
           if (draft && plan.batch == null && !window.PLAN_REVIEW.draftAction(plan, busy, 0, plan.filing).why) {
             armDraft(plan);
           }
-        }, run: more, pick: decide, custom: customize, turn, paint, go: (id) => {
-          window.PLAN_DEC.stateOf(dr, plan.id).active = id;
-          paint();
-          ctx.focusInto(document.getElementById('plan-question'));
-        } })];
+        }, run: more, pick: decide, pickRecommended, custom: customize, turn, paint, go: goDecision })];
     }
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body);
     if (inFlight(plan)) window.PLAN_LIST.lockRun(right);
@@ -680,45 +756,13 @@
       if (!gate?.ok) drop(`File is no longer armed: ${gate?.why || 'No plan open.'}`);
     }
   }
-  function discardDialog(h, dr, runDiscard) {
-    const info = CT().planDraftState(dr);
-    const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
-    const heading = h('h2', null, 'Discard draft');
-    heading.id = 'plan-discard-heading';
-    dialog.setAttribute('aria-labelledby', heading.id);
-    const close = () => {
-      dr.discardConfirm = false;
-      paint();
-      view.ctx.focusQuiet(document.getElementById('plan-discard') || document.getElementById('plan-brief'));
-    };
-    dialog.addEventListener('cancel', (event) => {
-      event.preventDefault();
-      close();
-    });
-    dialog.addEventListener('click', (event) => {
-      if (event.target !== dialog) return;
-      const { left, right, top, bottom } = dialog.getBoundingClientRect();
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
-    });
-    const parts = [];
-    if (info.hasBrief || info.hasIdea) parts.push('the plan brief');
-    if (info.hasIssue) parts.push(`issue ${dr.record}`);
-    if (info.shotCount) parts.push(`${info.shotCount} screenshot${info.shotCount === 1 ? '' : 's'}`);
-    const what = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] || 'this draft';
-    const actions = h('div', 'plan-name-actions');
-    actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close),
-      button(h, 'Discard draft', 'btn btn-final', 'plan-discard-confirm', false, runDiscard));
-    head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
-    dialog.append(head, h('div', 'plan-bar plan-delete-info',
-      `Clear ${what}. Your Planner selection and loaded GitHub issues stay intact.`), actions);
-    return dialog;
-  }
   function listFormEl(h, ctx, repo, dr, r, seat) {
     const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
     header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or rename, duplicate, archive, and manage saved plans.'));
-    if (view.repos.length > 1) header.append(window.PLAN_LIST.picker(h, view, select));
+    if (view.localPicker) header.append(window.PLAN_LIST.picker(h, view, select));
     const runDiscard = () => {
       discardDraft(dr);
+      if (view) { view.renderSig = null; view.renderParts = null; }
       screen('list');
     };
     const discard = button(h, 'Discard draft', 'btn', 'plan-discard', Boolean(dr.busy || !CT().planDraftState(dr).hasDraft), () => {
@@ -733,10 +777,14 @@
     const running = plansIn(r).some(inFlight);
     form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues, bindPaste,
       blocked: !r.list || r.failed || r.readOnly, running, button, paint, edited, start, refresh: () => redraw(repo) }));
-    if (dr.discardConfirm) form.append(discardDialog(h, dr, runDiscard));
+    if (dr.discardConfirm) form.append(window.PLAN_ACTIONS.discardDialog(h, dr, runDiscard, button, paint, ctx));
     if (running) window.PLAN_LIST.lockRun(form);
     return form;
   }
+  const stopFor = (dr, r) => (p, s) => {
+    dr.armed = { act: 'stop', id: p.id, rev: CT().planRevOf(r.list, p.id), label: `Stop plan ${p.id}, ${s.what}`, body: { ...s.body, rev: p.planRev } };
+    confirm();
+  };
   function studioEl(ctx, repo, dr, r, plan) {
     const h = ctx.h;
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
@@ -754,25 +802,95 @@
     };
     const current = dr.screen === 'work' ? plan : null;
     const selected = current || (!dr.wait && window.PLAN_STATE.selected(dr, r.list));
-    const seat = current ? dr.reseat[current.id] || current : plannerSeat(dr);
+    const seat = activeSeat(dr, plan);
     const planner = plannerEl(h, ctx, dr, seat, current?.id);
     studio.append(window.PLAN_STATE.subbar(h, ctx, dr, selected, planner, button, screen), canvas);
-    const stop = (p, s) => {
-      dr.armed = { act: 'stop', id: p.id, rev: CT().planRevOf(r.list, p.id), label: `Stop plan ${p.id}, ${s.what}`, body: { ...s.body, rev: p.planRev } };
-      confirm();
-    };
-    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop }));
+    const stop = stopFor(dr, r);
+    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, toggleNotify }));
     if (dr.screen !== 'work') {
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
-      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr), work(h, ctx, plan, r, stop));
+      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop, seat));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;
   }
+  const SKIP_WORK = new Set(['live', 'spent', 'planusd']);
+  const SKIP_LIST = new Set(['live', 'spent', 'planusd', 'batch', 'mockups']);
+  const liveSnap = (live) => (live && typeof live === 'object'
+    ? [live.kind || '', live.run ?? null, Boolean(live.startedAt)] : null);
+  function planSnap(p, forList = false) {
+    if (!p || typeof p !== 'object') return null;
+    const skip = forList ? SKIP_LIST : SKIP_WORK, out = {};
+    for (const [k, v] of Object.entries(p)) if (!skip.has(k)) out[k] = v;
+    out.atCap = Boolean(CT().planAtCap(p));
+    out.live = liveSnap(p.live);
+    return out;
+  }
+  const armedSnap = (a) => (a && typeof a === 'object'
+    ? [a.act, a.id ?? null, a.rev ?? null, a.words ?? null, a.label ?? null, a.title ?? null, Boolean(a.choices), a.body ?? null] : null);
+  const noteSnap = (n) => (n && typeof n === 'object' ? [n.word ?? null, n.tone ?? null, n.text ?? null] : null);
+  function fileSnap(st, plan, now) {
+    if (!st) return null;
+    const pre = st.pre ? [st.pre.rev, st.pre.key ?? null, st.pre.ok ?? null, st.pre.text ?? null] : null;
+    const read = st.read ? [st.read.rev, st.read.frozen, Boolean(st.read.source), st.read.message || ''] : null;
+    const ms = window.PLAN_FILE?.copyMarkdownState?.(plan, st.read, st.copy, now);
+    const copy = ms ? [ms.disabled, ms.label, ms.title] : null;
+    return [pre, st.yes || null, read, copy, Boolean(st.running)];
+  }
+  const decSnap = (dec) => ({ active: dec?.active || '', pendingPick: dec?.pendingPick ? [dec.pendingPick.id, dec.pendingPick.option] : null });
+  function workSnap(dr, plan, mockup = null, now = Date.now()) {
+    const id = plan?.id, stage = id ? (dr.sections?.[id] ?? 2) : null, dec = id ? dr.dec?.[id] : null;
+    const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale) };
+    if (!id) return base;
+    if (!isDocStage(stage)) return { ...base, ...decSnap(dec) };
+    return { ...base, reviewOpen: Boolean(dr.reviewOpen), reviewSeat: dr.reviewOpen ? (dr.reviewSeats?.[id] || null) : null, file: fileSnap(dr.file?.[id], plan, now), mockup };
+  }
+  function issuesSnap(dr) {
+    if (dr.source !== 'issue' || !dr.issues) return null;
+    const rows = Array.isArray(dr.issues.rows) ? dr.issues.rows.map((x) => [x?.number, x?.title, x?.body || '',
+      Array.isArray(x?.labels) ? x.labels.map((l) => l?.name || '') : []]) : null;
+    return [Boolean(dr.issues.loading), dr.issues.error || '', rows];
+  }
+  const listFilterSnap = (ls) => [
+    ls.q || '', ls.filter || 'Active',
+    ls.edits instanceof Map ? Array.from(ls.edits, ([id, e]) => [id, e?.rev, Boolean(e?.saving)]) : [],
+  ];
+  function listSnap(dr, r, selected) {
+    const shots = Array.isArray(dr.shots) ? dr.shots.map((s) => [s?.name || '', Boolean(s?.src)]) : [];
+    const list = Array.isArray(r.list) ? r.list.map((p) => planSnap(p, true)) : null;
+    return [dr.last || null, dr.missing || null, dr.listNotice || null, dr.source || 'prompt', dr.record || '',
+      Boolean(dr.discardConfirm), issuesSnap(dr), shots, dr.shotError || '', listFilterSnap(dr.list || {}), selected?.id || null, list];
+  }
+  const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null] : null);
+  const readSnap = (r) => [Array.isArray(r.list), r.failed || null, Boolean(r.readOnly), Boolean(r.failed && r.busy)];
+  const draftSnap = (dr, current, active) => ({
+    open: dr.open || null, wait: dr.wait || null, busy: Boolean(dr.busy), armed: armedSnap(dr.armed), note: noteSnap(dr.note),
+    seat: current ? (dr.reseat?.[current.id] || null) : (dr.planner || null),
+    refusedRetry: active ? (dr.refusedRetry?.[active.id] ?? null) : null,
+  });
+  // Structural render signature: identical idle polls and live-tick/spend-only polls share the same key so paint()
+  // patches live status and spend in place instead of rebuilding .plan-studio.
+  function renderParts(state = {}) {
+    const dr = state.dr || {}, r = state.r || {}, scr = dr.screen === 'work' ? 'work' : 'list';
+    const plan = state.plan || null, selected = state.selected || null, current = scr === 'work' ? plan : null;
+    return {
+      repo: state.repo || '', repos: Array.isArray(state.repos) ? state.repos : [], localPicker: Boolean(state.localPicker), theme: state.theme || '',
+      rules: rulesSnap(state.d, dr.reviewOpen), read: readSnap(r), scr,
+      draft: draftSnap(dr, current, current || selected),
+      body: scr === 'work' ? workSnap(dr, plan, state.mockup ?? null, state.now ?? Date.now()) : listSnap(dr, r, selected),
+    };
+  }
+  const renderKey = (state = {}) => JSON.stringify(renderParts(state));
+  const selectedOf = (dr, r, plan) => (dr.screen === 'work' ? plan : null) || (!dr.wait && window.PLAN_STATE.selected(dr, r.list)) || null;
+  function partsOf(repo, dr, r, plan, selected, now) {
+    const mockup = dr.screen === 'work' && plan && isDocStage(dr.sections?.[plan.id])
+      ? (window.PLAN_FILE?.docState?.(repo, plan) ?? null) : null;
+    return renderParts({ repo, repos: view.repos, localPicker: view.localPicker, d: view.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
+  }
   // The workspace drawn again from the draft and the plan list: the focus stays on the control it was on.
   function paint() {
-    const { el, ctx, repo } = view, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo);
+    const { el, ctx, repo } = view, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo), patch = window.PLAN_PATCH;
     dropStaleArm(dr, r);
     if (dr.open && !dr.wait && (!plan || plan.deletedAt)) {
       dr.missing = dr.open;
@@ -781,39 +899,51 @@
       dr.armed = null;
     }
     view.drawnRepos = JSON.stringify(view.repos);
-    const a = document.activeElement, was = el.contains(a) ? a.id : null;
-    const caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
-    const restoreIssues = window.PLAN_FILE.hold(el);
+    view.drawnLocalPicker = view.localPicker;
+    const selected = selectedOf(dr, r, plan), now = Date.now();
+    if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
+      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r), toggleNotify });
+      scrollBar(dr);
+      return;
+    }
+    const savedFocus = patch.captureFocus(el);
+    const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el);
     bindPaste(null);
     const studio = studioEl(ctx, repo, dr, r, plan);
     const previous = el.querySelector('[data-choice]'), comparison = studio.querySelector('[data-choice]');
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
     const left = same && previous.scrollLeft;
-    el.replaceChildren(studio);
-    for (const dialog of studio.querySelectorAll('.plan-review-drawer, dialog.plan-confirm')) {
+    if (!patch.patchDecisionsInPlace(el, studio)) el.replaceChildren(studio);
+    for (const dialog of el.querySelectorAll('.plan-review-drawer, dialog.plan-confirm')) {
+      if (dialog.open) continue;
       if (dialog.showModal) dialog.showModal();
       else dialog.open = true;
     }
-    restoreIssues();
+    restoreIssues(); restoreActivity();
     if (same) comparison.scrollLeft = left;
-    restoreFocus(ctx, was, caret);
+    patch.restoreFocus(ctx, el, savedFocus);
+    scrollBar(dr);
+    const afterParts = partsOf(repo, dr, r, plan, selected, now);
+    view.renderParts = afterParts;
+    view.renderSig = JSON.stringify(afterParts);
+    view.liveSig = patch.liveSigOf(selected, dr);
   }
-  function restoreFocus(ctx, was, caret) {
-    const b = was ? document.getElementById(was) : null;
-    if (!b) return;
-    ctx.focusQuiet(b);
-    if (caret && typeof b.selectionStart === 'number' && b.value === caret[0]) b.setSelectionRange(caret[1], caret[2], caret[3]);
+  function sameView(el, repo, global, machine, d) {
+    return Boolean(view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d);
   }
   function setView(el, data, ctx, global, choice) {
-    const local = choice || (view?.global === global && view.repo);
+    const steering = Boolean(ctx.steering?.());
+    const local = steering ? null : (choice || (view?.global === global && view.repo));
     const { repos, repo, d } = CT().planProject(data, global, local);
+    const localPicker = CT().planShowLocalPicker(repos, steering);
     const host = window.DASH_APP.partData('health')?.host;
     const machine = host?.local ? 'local' : host?.name;
-    const same = view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d;
+    const same = sameView(el, repo, global, machine, d);
     if (view && !same) Object.assign(draftOf(view.repo), { armed: null, discardConfirm: false });
     const prevRepo = view ? view.repo : null;
-    const drawnRepos = same ? view.drawnRepos : null;
-    view = { el, ctx, repo, d, global, repos, machine, drawnRepos, choose: (name) => show(el, data, ctx, name) };
+    const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
+      ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
+    view = { el, ctx, repo, d, global, repos, localPicker, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
     if (prevRepo && prevRepo !== repo) window.DASH_APP.pruneStale?.();
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
@@ -823,30 +953,33 @@
     const global = ctx.project(data)?.repo;
     if (!CT() || !global) return;
     setView(el, data, ctx, global, choice);
-    const { repo, d, drawnRepos: drawn } = view;
+    const { repo, d, drawnRepos: drawn, drawnLocalPicker } = view;
     if (!d) {
       bindPaste(null);
       const why = ctx.askRules(repo, Boolean(choice));
-      el.replaceChildren(window.PLAN_LIST.picker(ctx.h, view, select),
-        ctx.state(why ? 'error' : 'loading', why ? 'Could not read plans' : 'Reading plans…', why || ''));
+      const items = [ctx.state(why ? 'error' : 'loading', why ? 'Could not read plans' : 'Reading plans…', why || '')];
+      if (view.localPicker) items.unshift(window.PLAN_LIST.picker(ctx.h, view, select));
+      el.replaceChildren(...items);
       if (why) el.append(button(ctx.h, 'Retry list', 'btn', 'plan-retry', false, () => view.choose(repo)));
       return;
     }
     load(repo);
     if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
-    if (!shows(el, repo) || JSON.stringify(view.repos) !== drawn) paint();
+    if (!shows(el, repo) || JSON.stringify(view.repos) !== drawn || view.localPicker !== drawnLocalPicker) paint();
   }
+  window.PLAN_PAGE = { renderKey };
   window.DASH_APP.watchParts?.(() => (window.DASH_APP.tab === 'plan' && view && view.repo && view.el.isConnected ? [['rules', view.repo]] : []));
   window.DASH_APP.panel({
     id: 'plan',
     title: 'Plan',
     size: 'full',
     widths: ['full'],
+    collapsible: false,
     tab: 'plan',
     // The Plan picker can select another project without changing the Board filter.
     part: 'rules',
-    // A host change invalidates pending confirmations in setView().
-    reads: ['health'],
+    // A host change invalidates pending confirmations; machine repo changes toggle the steering bar.
+    reads: ['health', 'machine'],
     rows: 'all',
     isEmpty: () => false,
     empty(el) { el.replaceChildren(); },

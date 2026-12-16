@@ -185,3 +185,66 @@ t_dwreviewholds() {
     done'
   [ "$RC" = 0 ] || fail "Judge dropped a blocker (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.review")"
 }
+
+# Full-suite certification Done-when items (local-checks.sh --full, test.full, test.wholeCommands) used to block
+# sandbox build/fix/review, while compound, targeted, shell-metachar, and ordinary unmet items must still block.
+t_dwfullsuite() {
+  setup '[]'
+  tune '.test.full = "bash scripts/verify-all.sh" | .test.wholeCommands = ["conveyor/conveyor.test.sh"]'
+  fx_wt 'echo new > page.md' page.md old
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'wt=$FXWT
+    lastreply() { cat "$1"; }
+    began() { :; }
+    ownerwait() { :; }
+    session() { echo "unexpected fix session" >&2; return 1; }
+    block() { echo "blocked: $4"; }
+    issue="{\"number\":7,\"body\":\"## Done when\\n- Update page.md\\n- \`scripts/ci/local-checks.sh --full\` passes\\n- \`scripts/verify-all.sh\` passes cleanly.\\n- \`bash conveyor/conveyor.test.sh\` passes\"}"
+    wp=$(withdrawnpart "$issue") || exit 1
+    [[ $wp == *"Conveyor-owned:"*"scripts/ci/local-checks.sh --full"*"scripts/verify-all.sh"*"conveyor/conveyor.test.sh"* ]] || { echo "wp: $wp"; exit 2; }
+    [[ $wp != *"Update page.md"* ]] || { echo "wp included D1: $wp"; exit 3; }
+    # Full-suite-only issue must not trigger mutation-off dwallgone block before build.
+    ! dwallgone "{\"number\":8,\"body\":\"## Done when\\n- scripts/ci/local-checks.sh --full passes\"}" || exit 4
+    # Builder reports D1 met, D2 not met (sandbox cannot run full suite), omits D3 and D4: precheck and dwchecked pass without fix.
+    printf "## Done when\nD1 met: page.md updated\nD2 not met: sandbox cannot run full suite\n" > "$wt.out"
+    git -C "$wt" add -A
+    [ -z "$(dwform "$wt" "$issue" "$wt.out")" ] || { echo "dwform failed: $(dwform "$wt" "$issue" "$wt.out")"; exit 5; }
+    dwchecked c7 7 "$wt" "$issue" Build build "{}" || exit 6
+    [ "$(dwopen c7)" = "[]" ] || { echo "dwopen: $(dwopen c7)"; exit 7; }
+    grep -qF "D2 met: withdrawn: Conveyor-owned full-suite check" "$wt.donewhen" || { cat "$wt.donewhen"; exit 8; }
+    # Review requires DONE-WHEN holds only for active D1, not Conveyor-owned D2..D4.
+    active=$(reviewactive "$issue") && [ "$active" = "[1]" ] || { echo "active: $active"; exit 9; }
+    REVIEW_PAUSE=0
+    review() { printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nVERDICT: GO\n" > "$1.review"; echo "{}"; }
+    reviewed "$wt" brief "" "$active" >/dev/null && [ "$(reviewverdict "$wt.review" "$active")" = GO ] || exit 10
+    review() { printf "USER-VISIBLE: no\nVERDICT: GO\n" > "$1.review"; echo "{}"; }
+    why=$(reviewed "$wt" brief "" "$active") && exit 13
+    [[ $why == *"the GO is missing DONE-WHEN: D1 holds"* ]] || { echo "why: $why"; exit 14; }
+    # Strict allowlist: targeted tests, compound clauses, non-pass predicates, metachars, and .. stay active and block when unmet.
+    strict="{\"number\":9,\"body\":\"## Done when\\n- \`scripts/ci/local-checks.sh --full\` passes and page.md has link\\n- \`scripts/ci/local-checks.sh --only lint\` passes\\n- \`scripts/ci/local-checks.sh --full\` logs timing\\n- \`bash conveyor/conveyor.test.sh dwunmet\` passes\\n- \`scripts/ci/local-checks.sh --full; echo ok\` passes\\n- \`scripts/ci/local-checks.sh --full && true\` passes\\n- \`scripts/ci/local-checks.sh --full | cat\` passes\\n- \`../scripts/ci/local-checks.sh --full\` passes\\n- Link the page\"}"
+    sactive=$(reviewactive "$strict") && [ "$sactive" = "[1,2,3,4,5,6,7,8,9]" ] || { echo "strict active: $sactive"; exit 11; }
+    # Ordinary unmet Done-when item still triggers fix and blocks when still unmet.
+    session() { printf "## Done when\nD1 not met: still missing\n" > "$1.out"; echo "{}"; }
+    ord="{\"number\":10,\"body\":\"## Done when\\n- Link the page\\n- scripts/ci/local-checks.sh --full passes\"}"
+    printf "## Done when\nD1 not met: missing link\n" > "$wt.out"
+    ! dwchecked c10 10 "$wt" "$ord" Build build "{}" || exit 12
+    # Bug caught: fullsuitecmds() and dwgoneargs() used to hide a broken pack behind [], leaving a test.full item active
+    # and blocking as "not met" with no pack diagnostic.
+    printf "{bad\n" > "$MAIN/.conveyor/project.json"
+    err=$(fullsuitecmds 2>&1) && { echo "fullsuitecmds succeeded on broken pack: $err"; exit 15; }
+    [[ $err == *"conveyor pack:"* ]] || { echo "fullsuitecmds missing pack error: $err"; exit 16; }
+    err=$(withdrawnpart "$issue" 2>&1) && { echo "withdrawnpart succeeded on broken pack: $err"; exit 17; }
+    [[ $err == *"conveyor pack:"* ]] || { echo "withdrawnpart missing pack error: $err"; exit 18; }
+    err=$(reviewactive "$issue" 2>&1) && { echo "reviewactive succeeded on broken pack: $err"; exit 19; }
+    [[ $err == *"conveyor pack:"* ]] || { echo "reviewactive missing pack error: $err"; exit 20; }
+    err=$(dwform "$wt" "$issue" "$wt.out" 2>&1) && { echo "dwform succeeded on broken pack: $err"; exit 21; }
+    [[ $err == *"conveyor pack:"* ]] || { echo "dwform missing pack error: $err"; exit 22; }
+    session() { echo "unexpected fix session on broken pack" >&2; return 1; }
+    fullonly="{\"number\":11,\"body\":\"## Done when\\n- \`scripts/verify-all.sh\` passes\"}"
+    printf "## Done when\nD1 not met: sandbox cannot run full suite\n" > "$wt.out"
+    ! dwchecked c11 11 "$wt" "$fullonly" Build build "{}" || exit 23'
+  [ "$RC" = 0 ] && grep -qF 'blocked: the Done-when check failed again after its one fix session: D1 was reported not met: still missing' "$T/$CASE/run.out" \
+    && grep -qF 'blocked: the engine could not run the Done-when check: dwgoneargs: exit 1: conveyor pack:' "$T/$CASE/run.out" \
+    && ! grep -qF 'unexpected fix session on broken pack' "$T/$CASE/run.out" \
+    || fail "full-suite Done-when handling or strict enforcement failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}

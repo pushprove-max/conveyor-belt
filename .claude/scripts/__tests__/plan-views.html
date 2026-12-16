@@ -7,7 +7,7 @@ const names = ['Start plan', 'Decisions', 'Mockup lab'];
 let open = false, stage = 1, dark = false;
 function draw() {
   const controls = [open ? '<button>Resume plan</button>' : '<button>Create plan</button>',
-    '<button>Choose option</button>', save + '<span class="chip">@2</span>'];
+    '<button>Choose option</button>', save + '<span class="chip">Issue 2</span>'];
   app.innerHTML = names.map((s, i) => '<button data-stage="' + (i + 1) + '"' + (i && !open ? ' disabled' : '') +
     '><span>' + (i + 1) + '</span><span>' + s + '</span><span>note</span></button>').join('') +
     '<h1>' + names[stage - 1] + ' stage' + (dark ? ' dark' : '') + '</h1><button id="t">Theme</button><button id="ex">Open example</button>' +
