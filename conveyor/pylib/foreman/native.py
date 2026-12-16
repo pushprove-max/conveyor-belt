@@ -26,7 +26,7 @@ def _generation():
 def begin(sid):
     now = int(time.time())
     lease = {"session": sid, "mark": _generation(), "generation": str(time.time_ns()), "activity": now,
-             "heartbeat": now, "state": "DEGRADED", "repaired": False}
+             "heartbeat": now, "state": "DEGRADED", "repaired": False, "repaired_consumer": None}
     _save("delivery.json", lease)
     return lease
 
@@ -48,7 +48,7 @@ def _activity(lease, prompt, now):
         if digest != lease.get("input"):
             if lease["state"] == "EXPIRED":
                 lease = begin(lease["session"])
-            lease.update(activity=now, input=digest, repaired=False)
+            lease.update(activity=now, input=digest, repaired=False, repaired_consumer=None)
     return lease
 
 
@@ -57,35 +57,45 @@ def _command(lease):
             f"foreman wait --session {lease['session']}")
 
 
+def _consumer_id(consumer):
+    pid, birth = consumer.get("pid"), consumer.get("started")
+    return [pid, birth] if pid is not None and birth is not None else None
+
+
 def _ack(lease, consumer, tool):
     # Only a completed command with its actual output proves delivery. A daemon launch does not.
-    if tool.get("tool_input", {}).get("command") != _command(lease):
+    tool_input = tool.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return
+    if (tool_input.get("CommandLine") or tool_input.get("command")) != _command(lease):
         return
     files = consumer.get("files")
     response = tool.get("tool_response")
     if not isinstance(response, str) or not delivery.valid(files):
         return
-    if hashlib.sha256(response.encode()).hexdigest() == consumer["output"]:
+    if hashlib.sha256(response.encode()).hexdigest() == consumer.get("output"):
         delivery.settle("native", files)
 
 
 def _settle_delivered(lease, consumer):
     """Settle a wake batch the finished daemon already printed and recorded, without re-injecting it."""
     if consumer.get("generation") != lease["generation"]:
-        return
+        return False
     files = consumer.get("files")
     output = consumer.get("output")
     if not delivery.valid(files) or not isinstance(output, str):
-        return
+        return False
     paths = [Path(common.PENDING, name) for name in files]
     if not all(not p.is_symlink() and p.is_file() for p in paths):
-        return
+        return False
     try:
         text = "".join(p.read_bytes().decode() for p in paths)
     except (OSError, UnicodeDecodeError):
-        return
+        return False
     if hashlib.sha256(text.encode()).hexdigest() == output:
         delivery.settle("native", files)
+        return True
+    return False
 
 
 def _arm(lease, drain):
@@ -105,8 +115,6 @@ def _dispatch(event, lease, consumer, arm):
         waiting = delivery.valid(files) and any(Path(common.PENDING, name).is_file() for name in files)
         print("armed" if lease["state"] == "ACTIVE" or waiting else "missing")
         return
-    if lease["state"] == "DEGRADED" and event in ("PreInvocation", "Stop"):
-        _settle_delivered(lease, consumer)
     if arm:
         _arm(lease, event == "PreInvocation")
 
@@ -126,11 +134,17 @@ def _hook(event, sid, prompt, tool=None):
         _ack(lease, consumer, tool)
     lease = _activity(lease, prompt, now)
     state = lease["state"]
-    arm = state == "DEGRADED" and (event == "PreInvocation" or event == "Stop" and not lease["repaired"])
-    if state == "ACTIVE":
+    settled = state == "DEGRADED" and event in ("PreInvocation", "Stop") and _settle_delivered(lease, consumer)
+    cid = _consumer_id(consumer)
+    if lease.get("repaired") and (
+        state == "ACTIVE" or settled or (cid is not None and cid != lease.get("repaired_consumer"))
+    ):
         lease["repaired"] = False
+        lease["repaired_consumer"] = None
+    arm = state == "DEGRADED" and (event == "PreInvocation" or event == "Stop" and not lease.get("repaired"))
     if arm and event == "Stop":
         lease["repaired"] = True
+        lease["repaired_consumer"] = cid
     if before != lease:
         _save("delivery.json", lease)
     _dispatch(event, lease, consumer, arm)
