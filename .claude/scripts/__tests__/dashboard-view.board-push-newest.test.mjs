@@ -109,7 +109,7 @@ test('Push & Checks: a release suite newer than the failed action run keeps Push
   const b = anywayIn(ctl);
   assert.ok(b, `Push anyway under the release line: ${flat(ctl)}`);
   assert.equal(b.dataset.run, '0123456789ab', 'it pushes over the action run');
-  assert.equal(anywayIn(show({ last: actionLast(), runs })), null, 'no Push anyway with nothing landed to push');
+  // Push anyway eligibility (canAnyway): dashboard-logic.board-push.test.mjs.
 });
 
 // Bug (#3062 follow-up F3): the Release link kept the steered project (no ?repo=), so under another project's red

@@ -3,7 +3,8 @@
 # /control's and POST /machine's bodies, the host file, the plugin problem notes, the commands the host runs, the
 # answers and the ruling log, and run_script.
 
-import re  # already in the namespace run_part() gives; named here so ruff finds the name the checks below use
+import os  # already in the namespace run_part() gives; named here so ruff finds the names the checks below use
+import re  # likewise
 
 
 def suite_word(x, first, extra, longest):
@@ -358,13 +359,30 @@ def test_files(action, args):
     return each if len(each) > 1 else None
 
 
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(globals()['HERE']))  # the checkout or Board install this server runs from
+
+
+def tests_title_max(root):
+    """The editor's title limit (TITLE_MAX) of root's .claude/dashboard/panels/tests.js, read there so TEST_ISSUE_TITLE
+    and PS_FILE_BODY never drift from the Tests page. Any shape other than one TITLE_MAX = <N> (1 to 9999) is a
+    ValueError naming the file and line, so the server does not start with a limit it cannot read."""
+    path = os.path.join(root, '.claude', 'dashboard', 'panels', 'tests.js')
+    with open(path, encoding='utf-8') as f:
+        found = [(i, m.group(1).strip()) for i, line in enumerate(f, 1)
+                 for m in re.finditer(r'(?<![A-Za-z0-9_$])TITLE_MAX\s*=\s*([^,;]*)', line.split('//', 1)[0])]
+    if len(found) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', found[0][1]):
+        where = f'{path}:{found[0][0]}' if len(found) == 1 else f'{path} (lines {[i for i, _ in found]})'
+        raise ValueError(f'{where}: one TITLE_MAX = <N> expected, found {[v for _, v in found]}')
+    return int(found[0][1])
+
+
 # The Auto-file guards and settings of a rule, and a value of one, as `conveyor.sh testrules` takes them (it checks each).
 RULE_GUARDS = frozenset({'perDay', 'maxOpen', 'quietDays', 'burst'})
 RULE_KEYS = frozenset({'on', 'measure', 'limit', 'runs', 'minRuns', 'days', 'minClock'})
 RULE_VALUE = re.compile(r'true|false|usual|clock|flaky|failed|[0-9]{1,6}(\.[0-9]{1,3})?')
 USD = re.compile(r'off|[1-9][0-9]{0,4}|100000')  # a dollar limit `control rules` and `machine daylimit` take: whole dollars 1 to 100000, or off
 TEST_ISSUE_BODY = 2500  # the most characters of an issue body the Tests page files: 3 bytes each still fit MAX_CONTROL_BODY
-TEST_ISSUE_TITLE = 200  # the most characters of an issue's title the Tests page files (TITLE_MAX, panels/tests.js)
+TEST_ISSUE_TITLE = tests_title_max(PLUGIN_ROOT)  # read from TITLE_MAX in .claude/dashboard/panels/tests.js
 # The most files of one Tests page action on a list of files; such a body may be TEST_FILES_MAX times MAX_CONTROL_BODY.
 TEST_FILES_MAX = 20
 MAX_TEST_LIST_BODY = TEST_FILES_MAX * MAX_CONTROL_BODY
@@ -449,7 +467,6 @@ def host_file():
         raise ValueError('conveyor/host.json is missing or not understood') from e
 
 
-PLUGIN_ROOT = os.path.dirname(os.path.dirname(HERE))  # the checkout this Board runs from
 NOTE_LINE = re.compile(r'- (?P<at>\S+) · card (?P<card>\S+) · (?P<text>.*)')  # a plugin-bugs.md note (foreman/stop.sh)
 # A note that names the issue it was filed as (foreman/stop.sh's and foreman.sh's test): it is not filed again.
 # The note's guessed cause (foreman/stop.sh's "cause not checked: <text>" part): it ends at the card, evidence or filed part, each in its own shape, a card id or "-", a path or "-" (so a cause that says ", card lookups" goes on).

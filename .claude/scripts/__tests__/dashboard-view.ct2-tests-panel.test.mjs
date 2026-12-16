@@ -118,8 +118,9 @@ test('Commit patterns: a second scan closed in the same view stays closed after 
   assert.equal(dr().open, false, 'the second scan, closed in the same view, opened again after a switch to File Explorer and back');
 });
 
-// Commit patterns with the store xs: the newest scan gives p1 and c1. The scan starts 25 hours before it ends, so
-// its start and end are on two days in every time zone: the counts are of the start, when the engine reads them.
+// Commit patterns with the store xs: the newest scan gives p1 and c1. The scan starts 24 hours, 1 minute and 40 seconds
+// (86,500,000 ms) before it ends, so its start and end are on two days in every time zone: the counts are of the start,
+// when the engine reads them.
 const closedScan = (xs) => {
   const d = snap(), pat = (id) => ({ id, tier: 'LINT', severity: 'P2', summary: `${id} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });
   d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 90000000).toISOString(), end: new Date(T0 - 3500000).toISOString(),
@@ -148,9 +149,9 @@ test('Commit patterns: a closed pattern is not in its tier, the Closed patterns 
   assert.equal(fold.querySelectorAll('input, button').length, 0, `${input}: a closed pattern's row has a checkbox or a button`);
 });
 
-// Bugs it catches: after a refresh put the proposed p1 in the store as landed and c1 as closed, the button still
-// filed p1's card checked before (File 1 selected card) though its checkbox was gone, and the drawer said the scan
-// found no pattern that comes back though it found two.
+// Bugs it catches: after a refresh put the proposed p1 in the store as landed and c1 as closed, openOf() still kept
+// landed p1 in its tier with its card checked (File 1 selected card) instead of hiding it, and once hidden the drawer
+// said the scan found no pattern that comes back though it found two.
 test('Commit patterns: a refresh that lands a pattern drops its checked card from File selected cards', async () => {
   const w = closedScan([{ id: 'p1', status: 'proposed' }, { id: 'c1', status: 'proposed' }]), d = snap();
   const pt = (n) => ({ id: n, tier: 'LINT', severity: 'P2', summary: `${n} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });

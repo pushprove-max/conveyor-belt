@@ -193,6 +193,25 @@ test('runHolds: a red run can hold a waiting landing unless each one landed afte
   assert.equal(runHolds(red, []), false, 'nothing waits');
 });
 
+// Bug it catches (#3062 follow-up F10): Push anyway eligibility lived only inside anywayButton() and was checked only
+// through a jsdom render. A failed action run with a 12-hex id is eligible when waiting landings can be in its commit,
+// a full test command is configured and no run is under way; nothing landed, unknown unpushed, a running suite, no
+// command, a bad id or another run state/kind refuses it.
+test('canAnyway: Push anyway eligibility on plain data', () => {
+  const { canAnyway } = parts['board-push']({ S: { ctx: { parse } }, num, issues: list });
+  const last = act({ id: '0123456789ab' }), land = [{ sha: 'aaa', since: at(8) }];
+  const base = { command: true, running: null };
+  assert.equal(canAnyway(last, base, land), true, 'eligible failed action run with waiting landings');
+  assert.equal(canAnyway(last, base, []), false, 'no Push anyway with nothing landed to push');
+  assert.equal(canAnyway(last, base, null), false, 'no Push anyway when unpushed is unknown');
+  assert.equal(canAnyway(last, { ...base, running: { sha: 'bbb' } }, land), false, 'no Push anyway while a run is under way');
+  assert.equal(canAnyway(last, { ...base, command: false }, land), false, 'no Push anyway with no full test command');
+  assert.equal(canAnyway({ ...last, id: 'short' }, base, land), false, 'run id must be 12 hex digits');
+  assert.equal(canAnyway({ ...last, state: 'passed' }, base, land), false, 'only a failed run offers Push anyway');
+  assert.equal(canAnyway({ ...last, kind: 'skip' }, base, land), false, 'only an action run offers Push anyway');
+  assert.equal(canAnyway(null, base, land), false, 'no action run');
+});
+
 // Bug it catches: Push & Checks drew a box for a project whose release was still drafting its notes (state running,
 // no suiteStarted yet), with no running suite line in it.
 test('pushBusy: a release counts as running once its suite started, not while it drafts', () => {

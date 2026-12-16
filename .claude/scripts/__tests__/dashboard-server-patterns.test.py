@@ -7,7 +7,6 @@ records it), and that a refused request runs nothing."""
 import importlib.util
 import json
 import os
-import re
 import shlex
 import shutil
 import tempfile
@@ -144,13 +143,35 @@ class PatternScan(unittest.TestCase):
     def test_file_limit_follows_its_sources(self):
         # Bug it catches: PS_FILE_BODY kept its own copies of the scan's card limit and the editor's title limit, so a
         # change of PSMAXCARDS (lib/patternscan.sh) or of TITLE_MAX (panels/tests.js) left the Board refusing a File
-        # press within the new limits as a 413.
-        with open(os.path.join(dh.ROOT, 'conveyor', 'lib', 'patternscan.sh'), encoding='utf-8') as f:
-            cards = re.findall(r'(?<![A-Za-z0-9_])PSMAXCARDS=([0-9]+)', f.read())
-        with open(os.path.join(dh.VIEW, 'panels', 'tests.js'), encoding='utf-8') as f:
-            title = re.findall(r'\bTITLE_MAX = ([0-9]+)', f.read())
-        self.assertEqual((dh.ds.PS_MAX_CARDS, dh.ds.TEST_ISSUE_TITLE), (int(cards[0]), int(title[0])),
-                         f'file_limit_sources: the server\'s limits are not PSMAXCARDS {cards} and TITLE_MAX {title}')
+        # press within the new limits as a 413. Checks both readers (valid and refused shapes) and that ps_file_body()
+        # actually computes PS_FILE_BODY from cards and TEST_ISSUE_TITLE rather than hardcoded literals.
+        self.assertEqual(dh.ds.PS_MAX_CARDS, dh.ds.lib_max(dh.ROOT, 'patternscan.sh', 'PSMAXCARDS'))
+        self.assertEqual(dh.ds.TEST_ISSUE_TITLE, dh.ds.tests_title_max(dh.ROOT))
+        self.assertEqual(dh.ds.PS_FILE_BODY,
+                         dh.ds.PS_MAX_CARDS * (dh.ds.TEST_ISSUE_TITLE + dh.ds.TEST_ISSUE_BODY) * 3 + dh.ds.MAX_CONTROL_BODY)
+        self.assertEqual(dh.ds.ps_file_body(None), dh.ds.MAX_TEST_LIST_BODY)
+        with tempfile.TemporaryDirectory() as d:
+            ps = os.path.join(d, 'conveyor', 'lib', 'patternscan.sh')
+            dh.write(ps, 'PSMAXCARDS=7\n')
+            self.assertEqual(dh.ds.lib_max(d, 'patternscan.sh', 'PSMAXCARDS'), 7)
+            p = os.path.join(d, '.claude', 'dashboard', 'panels', 'tests.js')
+            dh.write(p, 'const SAID_MAX = 300, TITLE_MAX = 350, BODY_MAX = 2500; // limit\n')
+            self.assertEqual(dh.ds.tests_title_max(d), 350)
+            for text, said in (('const X = 1;\n', p), ('const TITLE_MAX = 200;\nconst TITLE_MAX = 300;\n', 'lines [1, 2]'),
+                               ('const TITLE_MAX = 0;\n', f'{p}:1'), ('// ok\nconst TITLE_MAX = 100 + 100;\n', f'{p}:2'),
+                               ('const TITLE_MAX = 10000;\n', f'{p}:1')):
+                with self.subTest(text=text):
+                    dh.write(p, text)
+                    with self.assertRaises(ValueError, msg=f'tests_title_max_refuses: tests.js {text!r} was read') as e:
+                        dh.ds.tests_title_max(d)
+                    self.assertIn(said, str(e.exception))
+        old = dh.ds.TEST_ISSUE_TITLE
+        try:
+            dh.ds.TEST_ISSUE_TITLE = 350
+            self.assertEqual(dh.ds.ps_file_body(7), 7 * (350 + dh.ds.TEST_ISSUE_BODY) * 3 + dh.ds.MAX_CONTROL_BODY,
+                             'ps_file_body must read TEST_ISSUE_TITLE and cards, not hardcoded literals')
+        finally:
+            dh.ds.TEST_ISSUE_TITLE = old
 
     def test_member_refused(self):
         # Bug it catches: a member who starts a Tests seat session, files cards or dismisses a pattern; the suite plan's
@@ -282,10 +303,13 @@ class PatternScan(unittest.TestCase):
         # folder with no conveyor/lib, as the release folder is, so a load that reads paths.sh fails here.
         with tempfile.TemporaryDirectory() as d:
             scripts = os.path.join(d, '.claude', 'scripts')
+            panels = os.path.join(d, '.claude', 'dashboard', 'panels')
             os.makedirs(scripts)
+            os.makedirs(panels)
             for name in os.listdir(dh.SCRIPTS):
                 if name.startswith('dashboard_server') and name.endswith('.py'):
                     shutil.copy(os.path.join(dh.SCRIPTS, name), scripts)
+            shutil.copy(os.path.join(dh.VIEW, 'panels', 'tests.js'), panels)
             spec = importlib.util.spec_from_file_location('dashboard_server_release', os.path.join(scripts, 'dashboard_server.py'))
             rel = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(rel)
