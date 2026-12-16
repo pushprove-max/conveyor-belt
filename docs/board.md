@@ -896,7 +896,7 @@ Before you open a plan, the later steps target only an active plan: a running ac
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
-The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far and the cap. Point to **Plan spend** to see when the cap stops new paid runs.
+The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs.
 
 In **New Idea**, write a plan brief. **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
@@ -1000,6 +1000,7 @@ If the Board cannot read a decision, it tells you how many it left out.
 To start the first draft, click **Draft Plan →** on the last decision. You can also open **3. Draft & Review** and click **Draft Plan & Issues**.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
 Each of those draft and re-draft buttons asks you to confirm before it runs. The confirmation shows the Planner CLI, model, effort and plan spend against the cap. If you changed the **Planner** menus in the open plan, the draft uses that seat. If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and click **Apply** or **Send choices** in **Decisions** first to send it.
+While a draft runs, the running bar reports that the planner is drafting the plan and issues, and **Implementation Tasks** shows that the draft is running.
 The draft shows your attached screenshots, settled decisions and numbered tasks.
 Each task shows its title, any labels from `Labels:` as pills, and a summary.
 The summary uses `Benefit:`, then the first prose line under `## Cause` or `## What to build`, then any other prose line or `Guards:`.

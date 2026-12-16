@@ -331,10 +331,21 @@ test('planDraftState, discardDraft, planStartGate, and planShortTitle enforce dr
   assert.equal(CT.planShortTitle('a'.repeat(10) + '🐈'.repeat(5), 12), 'a'.repeat(10) + '🐈…');
 });
 
-test('Brief omits the cap but keeps the same unpriced text as the plan header', () => {
-  const { spendOf } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
+// Bug it catches (#3599): spendOf ignored live.usd during an in-flight planner run, or could double-count settled
+// spend once a run ended, for a mismatched run, or during a review whose live.usd already includes settled seats.
+test('Brief omits the cap, spendAmount/spendOf include live planner spend without double-counting settled spend', () => {
+  const { spendOf, spendAmount } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
   assert.equal(spendOf({ money }, { spent: 0, planusd: 5 }, ''), '$0.00');
   assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
+  assert.equal(spendOf({ money }, null), 'no plan open');
+  assert.equal(spendAmount({ spent: 0, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: 1.26 } }), 1.26);
+  assert.equal(spendOf({ money }, { spent: 0.12, planusd: 5, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: 1.26 } }), '$1.38 / $5.00');
+  assert.equal(spendAmount({ spent: 1.38, state: 'done', run: 2, live: { kind: 'chat', run: 2, usd: 1.26 } }), 1.38, 'settled run does not double-count');
+  assert.equal(spendAmount({ spent: 0.5, state: 'running', run: 2, live: { kind: 'review', run: 2, usd: 0.4 } }), 0.5, 'review live.usd already includes settled seats');
+  assert.equal(spendAmount({ spent: 0.5, state: 'running', run: 3, live: { kind: 'chat', run: 2, usd: 0.4 } }), 0.5, 'stale live run ignored');
+  assert.equal(spendAmount({ spent: 0.5, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: null } }), 0.5);
+  assert.equal(spendAmount({ spent: 0.5, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: -0.2 } }), 0.5);
+  assert.equal(spendAmount({ spent: null, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: 1.26 } }), null);
 });
 
 // Bug it catches: briefPreview crashes on missing briefs, leaves raw newlines, leaves trailing space before ellipsis,
@@ -516,12 +527,26 @@ test('planStopRound: the running review round of a plan, a turn of it live or no
   assert.equal(CT.planStopRound({ ...p, round: null }), null, 'no round');
 });
 
-test('the run bar must distinguish planner work, chat, mockup and the numbered review round', () => {
+// Bug it catches (#3599): planRunLabel lacked draft detection (leaving chat draft runs as "The planner answers the
+// chat") and planDraftInFlight must distinguish an active draft from idle, failed, chat, or same-numbered review runs.
+test('the run bar must distinguish planner work, chat, draft, mockup and the numbered review round', () => {
   assert.equal(CT.planRunLabel({ kind: 'start' }), 'The planner is working');
   assert.equal(CT.planRunLabel({ kind: 'chat' }), 'The planner answers the chat');
+  assert.equal(CT.planRunLabel({ kind: 'draft' }), 'Drafting the plan and issues');
+  assert.equal(CT.planRunLabel({ kind: 'chat', run: 2 }, { draftRun: 2 }), 'Drafting the plan and issues');
+  assert.equal(CT.planRunLabel({ kind: 'chat', run: 2 }, { draftRun: 1 }), 'The planner answers the chat');
+  assert.equal(CT.planRunLabel({ kind: 'chat' }, {}), 'The planner answers the chat', 'missing run and draftRun do not match');
+  assert.equal(CT.planRunLabel({ kind: 'review', run: 2 }, { draftRun: 2 }), 'Review round 2 is running');
+  assert.equal(CT.planRunLabel({ kind: 'mockup', run: 2 }, { draftRun: 2 }), 'The mockup is being created');
   assert.equal(CT.planRunLabel({ kind: 'mockup' }), 'The mockup is being created');
   assert.equal(CT.planRunLabel({ kind: 'review', run: 3 }), 'Review round 3 is running');
   assert.equal(CT.planRunLabel({}), 'The plan is running');
+  assert.equal(CT.planDraftInFlight({ state: 'running', run: 2, draftRun: 2, live: { kind: 'chat', run: 2 } }), true);
+  assert.equal(CT.planDraftInFlight({ state: 'running', run: 2, live: { kind: 'draft', run: 2 } }), true);
+  assert.equal(CT.planDraftInFlight({ state: 'done', run: 2, draftRun: 2 }), false);
+  assert.equal(CT.planDraftInFlight({ state: 'failed', run: 2, draftRun: 2 }), false);
+  assert.equal(CT.planDraftInFlight({ state: 'running', run: 3, draftRun: 2, live: { kind: 'chat', run: 3 } }), false);
+  assert.equal(CT.planDraftInFlight({ state: 'done', run: 2, draftRun: 2, live: { kind: 'review', run: 2 } }), false);
 });
 
 test('elapsed seconds roll over at a minute but output age stays in seconds and never goes negative', () => {

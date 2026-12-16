@@ -726,3 +726,28 @@ test('Plan uses filed mockup/attach badges on stopped filings and avoids @k in c
   assert.equal($(w2, 'dialog.plan-confirm h2').textContent, 'Match Issue 3');
   assert.equal($(w2, 'dialog.plan-confirm').getAttribute('aria-label'), 'Match Issue 3');
 });
+
+// Bug it catches (#3599): during an in-flight draft run, the running banner said "The planner answers the chat" with a
+// bare space before cli / model, Plan spend ignored live.usd, and Implementation Tasks still told the user to click a
+// disabled Draft Plan & Issues button.
+test('an in-flight draft run shows drafting status in the banner and tasks, separator before seat, and live Plan spend', async () => {
+  const drafting = { ...PLAN, batch: null, state: 'running', run: 2, draftRun: 2, spent: 0.12,
+    live: { run: 2, kind: 'chat', startedAt: '2026-12-08T05:01:00Z', alive: true, lastOutputAt: '2026-12-08T05:01:55Z', usd: 1.26 } };
+  const w = await page(drafting);
+  const banner = $(w, '.plan-bar-run').textContent;
+  assert.ok(banner.includes('Drafting the plan and issues'), 'banner reports drafting');
+  assert.ok(!banner.includes('The planner answers the chat'), 'banner does not report chat');
+  assert.ok(banner.includes('$1.26 so far · claude / claude-opus-5-5 (high)'), 'banner separates seat with ·');
+  const spend = () => [...w.document.querySelectorAll('.plan-tools .fact-measure')].find((m) => m.querySelector('.fact-label').textContent === 'Plan spend')?.querySelector('.fact-value').textContent;
+  assert.equal(spend(), '$1.38 / $5.00', 'Plan spend includes live.usd');
+  const taskMsg = $(w, '.plan-doc h2:last-of-type + p').textContent;
+  assert.match(taskMsg, /Drafting the plan and issues/);
+  assert.doesNotMatch(taskMsg, /No draft yet|Click Draft Plan & Issues/);
+  assert.equal($(w, '#plan-rv-draft').disabled, true);
+  // Once the draft finishes and spend is settled, Plan spend must not double-count a lingering live.usd.
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...PLAN, state: 'done', run: 2, draftRun: 2, spent: 1.38, batchFresh: true, live: { ...drafting.live, alive: false } }] });
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '.plan-bar-run'), null);
+  assert.equal(spend(), '$1.38 / $5.00', 'settled draft spend is not double-counted');
+});

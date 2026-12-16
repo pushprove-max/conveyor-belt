@@ -621,7 +621,14 @@
   // more often while one does. A list of another shape, or none, runs nothing.
   const planBusy = (list) => (Array.isArray(list) ? list : []).some((p) => obj(p) && (p.state === 'running'
     || (obj(p.round) && p.round.state === 'running') || (obj(p.filing) && p.filing.state === 'filing' && p.filing.running === true)));
-  function planRunLabel({ kind, run }) {
+  const planIsDraftRun = (live, plan) => Boolean(obj(live)
+    && (live.kind === 'draft'
+      || (live.kind !== 'review' && live.kind !== 'mockup' && Number.isInteger(live.run) && live.run > 0 && plan?.draftRun === live.run)));
+  const planDraftInFlight = (p) => Boolean(obj(p) && p.state === 'running'
+    && (planIsDraftRun(p.live, p) || (Number.isInteger(p.run) && p.run > 0 && p.draftRun === p.run)));
+  function planRunLabel(live, plan) {
+    const { kind, run } = obj(live) ? live : {};
+    if (planIsDraftRun(live, plan)) return 'Drafting the plan and issues';
     if (kind === 'start') return 'The planner is working';
     if (kind === 'chat') return 'The planner answers the chat';
     if (kind === 'mockup') return 'The mockup is being created';
@@ -643,5 +650,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
-    planDeadRun, planRetryOnly, planRunLabel, planRunTime, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, activeTestFile, historicalTestFile };
+    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, activeTestFile, historicalTestFile };
 })();

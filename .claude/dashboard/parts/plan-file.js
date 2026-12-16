@@ -841,7 +841,12 @@
     }
     section.append(h('h2', null, 'Settled Decisions'), decisionsEl(h, ctx, p, list.length),
       h('h2', null, 'Implementation Tasks'));
-    if (p.batch == null) section.append(fill(ctx, h('p', 'board-from'), `No draft yet. Click ${draft.label} to create the tasks.`));
+    if (p.batch == null) {
+      const msg = window.CT_SHELL.planDraftInFlight(p)
+        ? 'Drafting the plan and issues. Tasks will appear here when the draft finishes.'
+        : `No draft yet. Click ${draft.label} to create the tasks.`;
+      section.append(fill(ctx, h('p', 'board-from'), msg));
+    }
     section.append(...list.map((x) => taskRowEl(h, ctx, x)));
     return section;
   }

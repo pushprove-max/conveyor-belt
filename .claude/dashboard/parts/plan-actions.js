@@ -3,12 +3,23 @@
 (() => {
   'use strict';
   const CT = () => window.CT_SHELL;
-  // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent and planusd (its cap):
-  // "$1.25 / $5.00"; "not priced" when spent is not a number, "no plan open" with no plan in view.
+  // The settled spend of plan plus live in-flight planner spend, or null when settled spend is not priced.
+  // Review live.usd already includes blind-reviewer spend from spend.jsonl, so only an in-flight planner turn adds live.usd.
+  function spendAmount(plan) {
+    if (!Number.isFinite(plan?.spent)) return null;
+    const live = plan.live;
+    if (plan.state === 'running' && live && typeof live === 'object' && live.kind !== 'review'
+      && Number.isInteger(plan.run) && live.run === plan.run
+      && Number.isFinite(live.usd) && live.usd > 0) return plan.spent + live.usd;
+    return plan.spent;
+  }
+  // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent (with live in-flight
+  // spend) and planusd (its cap): "$1.25 / $5.00"; "not priced" when spent is not a number, "no plan open" with none.
   function spendOf(ctx, plan, sep = ' / ') {
     if (!plan) return 'no plan open';
-    if (!Number.isFinite(plan.spent)) return 'not priced';
-    return ctx.money(plan.spent) + (sep ? sep + ctx.money(plan.planusd) : '');
+    const amount = spendAmount(plan);
+    if (amount === null) return 'not priced';
+    return ctx.money(amount) + (sep ? sep + ctx.money(plan.planusd) : '');
   }
   // Plain-English tooltip for the Plan spend cap, matching CT().planAtCap(plan).
   function spendTip(ctx, plan) {
@@ -122,8 +133,8 @@
     }
     if (output) output.textContent = CT().planRunTime(ctx.now(), Date.parse(output.dateTime), true);
   }
-  function progress(h, ctx, live) {
-    const line = h('span', 'plan-bar-what', CT().planRunLabel(live));
+  function progress(h, ctx, live, plan) {
+    const line = h('span', 'plan-bar-what', CT().planRunLabel(live, plan));
     const start = ctx.parse(live.startedAt);
     if (start !== null) {
       const time = h('time');
@@ -177,9 +188,10 @@
       const row = h('div', 'run-banner plan-bar-run'), spinner = h('span', 'plan-spinner');
       spinner.setAttribute('aria-hidden', 'true');
       const live = plan.live, match = live && live.run === (live.kind === 'review' ? s.body.round : s.body.run);
-      const text = match ? progress(h, ctx, live) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`);
+      const text = match ? progress(h, ctx, live, plan) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`);
       if (match && !dr.open) text.prepend(ctx.text.fill(h('strong'), titleOf(plan), '', new Set(), 'title'), ' · ');
-      if (s.body.run) text.append(' ', [plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? ` (${plan.effort})` : '');
+      const seat = [[plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? `(${plan.effort})` : ''].filter(Boolean).join(' ');
+      if (s.body.run && seat) text.append(' · ', seat);
       row.append(spinner, text);
       const off = Boolean(dr.busy || r.failed || r.readOnly);
       const refused = dr.refusedRetry?.[plan.id];
@@ -191,5 +203,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendOf, spendTip, briefPreview };
+  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendAmount, spendOf, spendTip, briefPreview };
 })();
