@@ -516,12 +516,13 @@ t_rerunkeptempty() {
 }
 
 # Card c7's last run passed v.test.sh and q.test.sh; $TESTLINES says v.test.sh ran lines 4 to 6 of s.js (8 lines) on
-# the tree last tested. A fix of whitespace alone adds a blank line after line 1 of s.js and indents line 4, a line
-# v.test.sh ran, and the list for the run again (rerunsince()) keeps the pass of v.test.sh (codesame()); a second fix
-# then changes old line 3 (line 4 now). The list after it keeps that pass too: the second fix touched no line it ran.
+# the tree last tested. A fix of whitespace alone adds a blank line after line 1 of s.js and indents lines 3 and 4
+# (adjacent uncovered and covered lines), and the list for the run again (rerunsince()) keeps the pass of v.test.sh
+# (codesame()); a second fix then changes old line 3 (line 4 now). The list after it keeps that pass too: the second
+# fix touched no line it ran.
 # Bug it catches: the kept pass left its row on the old tree and blob while the list's tree moved on (always, or when
-# a hunk of the first fix touched one of its lines), so at the second fix linesoff() put the row off as another
-# tree's, and v.test.sh ran again for nothing.
+# a hunk of the first fix touched one of its lines), or _moved() marked both lines of the equal-count hunk (-3,2 +4,2)
+# covered (self-heals entry hf7ef64563cc8), so at the second fix v.test.sh ran again for nothing.
 t_rerunkeptlinestwice() {
   setup '[]'
   local w=$T/$CASE/cards/c7 t1 b
@@ -529,7 +530,7 @@ t_rerunkeptlinestwice() {
   cachelistsetup v.test.sh q.test.sh s.js
   b=$(git -C "$R" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
     && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
-    && printf '%s\n' 1 '' 2 3 '  4' 5 6 7 8 > "$w/s.js" && git -C "$w" add -A || fail "the first fix could not be staged"
+    && printf '%s\n' 1 '' 2 '  3' '  4' 5 6 7 8 > "$w/s.js" && git -C "$w" add -A || fail "the first fix could not be staged"
   LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
     cachelistrun 'printf "v.test.sh\ts.js\t%s\t4-6\t4-6\t%s\n" '"$b $t1"' > "$TESTLINES" || exit 1
       rerunsince "$wt" one "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'

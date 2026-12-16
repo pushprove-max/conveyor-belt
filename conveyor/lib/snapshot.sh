@@ -269,8 +269,8 @@
 #   the record of the last `heals check` (HEALSCHECK, lib/healscheck.sh; one that says running whose runner has ended
 #   says failed), null when none ran. An entry the check marked, on the list or dropped, has its check in its line;
 #   fix, the record of the last `heals fix` (HEALSFIX, lib/healsfix.sh; one that says running whose runner has ended
-#   says failed) with entries, the lines of its run's file healsfix-<run id>.jsonl, null when none ran: those two
-#   files alone. An entry a fix marked, on the list or dropped, has its fix in its line;
+#   says failed; pre-update no-op landings whose commit in main is not of that run are marked nothing: true) with
+#   entries, the lines of its run's file healsfix-<run id>.jsonl, null when none ran. An entry a fix marked, on the list or dropped, has its fix in its line;
 #   fixable, what a start of `heals fix` takes now: {ids (the entries healsfixentries() gives against main's head;
 #   null when git cannot list main's files), estimate (the pack's heals.fix.estimate, HEALSFIXEST when not set, null
 #   when it is no number)}; stepModels, the model each Self-heals step runs on when the control record's heals sets
@@ -283,7 +283,7 @@
 #   lane left as it was is told its change landed however many land after it.
 # pushedCards: every card whose commit was pushed on a day of the 7 days to today, or into the open landing pull
 #   request (its pr, or health.landingPr's carried) on any day, whenever it landed (metrics.cards
-#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: /units draws the cards of the open one as waiting), and for a card of the open one (its pr, or health.landingPr's carried) landed: its card, issue, title, step, time and sha as its entry of landed gives them, also after the day it landed. The Foreman's watcher wakes on an awaited issue's push
+#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: /units draws the cards of the open one as waiting), and for a card of the open one (its pr, or health.landingPr's carried) inPr: true (snaptail.py cuts() uses it to keep the row past PUSHKEEP). The Foreman's watcher wakes on an awaited issue's push
 #   from it (#4042), and names its commit from sha: landed holds only today's landings (metrics.cards' sha, each card's
 #   landed commit, names it while the push is in no pushed line yet). It holds the newest PUSHKEEP of them, by the push, and past them each card of the open one (so /units draws every card its header counts): the watcher looks once a minute, and reads
 #   HISTORY for an awaited issue that is in neither this list nor metrics.cards.

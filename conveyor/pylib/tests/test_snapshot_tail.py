@@ -376,6 +376,27 @@ class Heals(unittest.TestCase):
         self.assertEqual(got, [{**rec, "entries": [e1, e2]}, {**rec, "id": "../x", "entries": []}, {**rec, "id": "c0c0c0c0c0c0", "entries": []},
                                {**rec, "state": "failed", "pid": p.pid, "reason": why, "entries": [e1, e2]}, None, None])
 
+    def test_fix_old_noop_landing_marked_nothing(self):
+        """Bug caught (self-heals entry h06ec9af65e04): a pre-update (#3130) no-op heals fix landing saved landed: true
+        with main's tip SHA (such as an earlier run's commit) and no nothing flag, so the Board counted it as 1 commit
+        on main. fixpart() marks a landing whose commit in main is not of this run as nothing: true and drops its sha,
+        while keeping a real landing of this run untouched."""
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", "-b", "main", d], check=True)
+            write(os.path.join(d, "a.sh"), "# x\n")
+            subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+            msg = "Self-heals fix bbbbbbbbbbbb: comment and doc text the judge passed\n\nConveyor card c1, branch heals-fix/bbbbbbbbbbbb/judge"
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", msg], check=True)
+            sha = subprocess.check_output(["git", "-C", d, "rev-parse", "--short", "HEAD"], text=True).strip()
+            noop = {"id": "cccccccccccc", "state": "done", "landing": [{"step": "judge", "branch": "heals-fix/cccccccccccc/judge", "landed": True, "sha": sha}]}
+            real = {"id": "bbbbbbbbbbbb", "state": "done", "landing": [{"step": "judge", "branch": "heals-fix/bbbbbbbbbbbb/judge", "landed": True, "sha": sha}]}
+            write(os.path.join(d, "healsfix.json"), json.dumps(noop))
+            got_noop = heals.fixpart(F(d, main=d))
+            write(os.path.join(d, "healsfix.json"), json.dumps(real))
+            got_real = heals.fixpart(F(d, main=d))
+        self.assertEqual(got_noop["landing"], [{"step": "judge", "branch": "heals-fix/cccccccccccc/judge", "landed": True, "nothing": True}])
+        self.assertEqual(got_real["landing"], real["landing"])
+
     def test_fixable(self):
         """Bug caught: the Board's Fix comments with Haiku counted an entry `heals fix` does not take (its file is not
         on main, it is no cleanup, its finding has no comment word, a batch card holds it), or priced a run at 10 cents
@@ -502,7 +523,7 @@ FULL: dict[str, Any] = {"landed": [{"card": "a", "usd": 1.5, "estimate": True}, 
                      {"card": "b2", "issue": 8, "title": "u", "time": "2026-11-09T00:00:00Z"},
                      {"card": "b3", "issue": 0, "title": "lane", "time": "2026-11-02T00:00:00Z"},
                      {"card": "b4", "issue": 0, "title": "other", "time": "2026-11-03T00:00:00Z"}],
-        "pushedCards": [{"card": "p1", "time": "2026-11-09T00:00:00Z"}, {"card": "p2", "time": "2026-11-08T00:00:00Z", "landed": {"card": "p2"}},
+        "pushedCards": [{"card": "p1", "time": "2026-11-09T00:00:00Z"}, {"card": "p2", "time": "2026-11-08T00:00:00Z", "inPr": True},
                         {"card": "p3", "time": "2026-11-07T00:00:00Z"}],
         "metrics": {"cards": [{"card": "a", "issue": 4, "name": "n", "metrics": {"timeline": [
             {"step": "build", "time": "2026-11-09T00:00:00Z"}, {"step": "review", "time": "2026-11-10T06:00:00Z", "writes": 3, "judgeWrites": None},
@@ -561,7 +582,7 @@ class Cuts(unittest.TestCase):
                 "day": "2026-11-10", "landed": FULL["landed"], "metrics": {"cards": m["cards"], "origins": {"h24": {"o": 1}, "d7": {"o": 2}},
                                                       "blockedSpend": m["blockedSpend"], "splitOutcome": m["splitOutcome"]},
                 "cost": FULL["cost"], "declinedRest": FULL["declinedRest"], "pushedCards": FULL["pushedCards"]})
-            self.assertEqual(hs, "1789323418-696")
+            self.assertEqual(hs, "2032637978-685")
             moved = json.loads(json.dumps(FULL))
             moved["metrics"]["cards"][0]["metrics"]["waitMaxSec"] = 99
             self.assertEqual(snaptail.history(F(st), moved, io.StringIO()), hs)

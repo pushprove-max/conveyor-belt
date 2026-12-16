@@ -177,16 +177,19 @@ test('tilesOf: a hold or a release on the Board moves its issue between the coun
 });
 
 // Bug it catches: Push anyway showed beside a red run on a commit already on origin while the only landing that waited
-// landed after that run ended, which `full-test anyway` (fullowed, conveyor/lib/fulltest.sh) refuses. Bug it catches
-// too (E6): matching the run's commit to a landing's hid Push anyway beside a red run on a merge made on top of a
-// waiting landing, which fullowed accepts, as the landing is in the merge's history.
-test('runHolds: a red run can hold a waiting landing unless each one landed after the run ended', () => {
+// landed after that run started (or ended), which `full-test anyway` (fullowed, conveyor/lib/fulltest.sh) refuses
+// (self-heals entry h938c6fed2b5e). Bug it catches too (E6): matching the run's commit to a landing's hid Push anyway
+// beside a red run on a merge made on top of a waiting landing, which fullowed accepts, as the landing is in the merge's history.
+test('runHolds: a red run can hold a waiting landing unless each one landed after the run started', () => {
   const { runHolds } = parts['board-push']({ S: { ctx: { parse } }, num, issues: list });
-  const red = { kind: 'run', state: 'failed', sha: 'merge', started: at(9), time: at(10) };
-  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(11) }]), false, 'a landing after the run ended is not in its commit');
+  const red = { kind: 'run', state: 'failed', sha: 'merge', started: at(9), time: at(11) };
+  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(10) }]), false, 'a landing while the suite ran is not in its commit');
+  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(12) }]), false, 'a landing after the run ended is not in its commit');
   assert.equal(runHolds(red, [{ sha: 'land', since: at(8) }]), true, 'a landing under the merge the run tested');
-  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(11) }, { sha: 'merge', since: at(12) }]), true, 'the run\'s own commit is one');
-  assert.equal(runHolds({ ...red, time: undefined }, [{ sha: 'bbb', since: at(11) }]), true, 'a run with no end time: the engine judges');
+  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(12) }, { sha: 'merge', since: at(13) }]), true, 'the run\'s own commit is one');
+  assert.equal(runHolds({ ...red, started: null }, [{ sha: 'bbb', since: at(12) }]), false, 'without started, falls back to end time');
+  assert.equal(runHolds({ ...red, started: null }, [{ sha: 'bbb', since: at(10) }]), true, 'without started, a landing before end time may be in it');
+  assert.equal(runHolds({ ...red, started: undefined, time: undefined }, [{ sha: 'bbb', since: at(12) }]), true, 'a run with no start or end time: the engine judges');
   assert.equal(runHolds(red, []), false, 'nothing waits');
 });
 

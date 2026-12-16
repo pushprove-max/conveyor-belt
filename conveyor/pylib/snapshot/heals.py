@@ -407,13 +407,36 @@ def ranout(v):
     return v
 
 
+def _fixland(f, rid, ls):
+    """Normalize pre-update (#3130) no-op landings saved with landed: true and main's tip sha (no nothing flag):
+    when main holds that commit and its message is neither of run rid nor its branch, mark nothing: True."""
+    if not (isinstance(ls, list) and isinstance(rid, str) and re.fullmatch("[0-9a-f]{12}", rid)):
+        return ls
+    out = []
+    for x in ls:
+        if isinstance(x, dict) and x.get("landed") is True and x.get("nothing") is not True:
+            sha = x.get("sha")
+            if isinstance(sha, str) and re.fullmatch("[0-9a-f]{7,40}", sha):
+                msg = git(f, "show", "-s", "--format=%B", f"{sha}^{{commit}}")
+                br = x.get("branch")
+                if msg is not None and f"Self-heals fix {rid}:" not in msg and not (isinstance(br, str) and br and f"branch {br}" in msg):
+                    out.append({**{k: v for k, v in x.items() if k != "sha"}, "nothing": True})
+                    continue
+        out.append(x)
+    return out
+
+
 def fixpart(f):
     """healssnap's fix: the record of the last `heals fix` (healsfix.json, lib/healsfix.sh), with a running one whose
-    runner has ended said failed (ranout()), and entries: the objects of its run's file, healsfix-<id>.jsonl (none for
-    an id that is not 12 hex digits). None when there is no record or it is no object. It reads these two files alone."""
+    runner has ended said failed (ranout()), pre-update no-op landings marked nothing: true (_fixland()), and entries:
+    the objects of its run's file, healsfix-<id>.jsonl (none for an id that is not 12 hex digits). None when there is
+    no record or it is no object."""
     v = readjson(os.path.join(f.st, "healsfix.json"))
     if not isinstance(v, dict):
         return None
     i = v.get("id")
     es = stream(os.path.join(f.st, f"healsfix-{i}.jsonl")) if isinstance(i, str) and re.fullmatch("[0-9a-f]{12}", i) else []
-    return {**ranout(v), "entries": es}
+    r = ranout(v)
+    if "landing" in r:
+        r = {**r, "landing": _fixland(f, i, r["landing"])}
+    return {**r, "entries": es}

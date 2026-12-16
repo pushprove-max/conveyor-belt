@@ -470,8 +470,8 @@ class Record(unittest.TestCase):
     def test_shut_dep_held_and_pr_card_row(self):
         """#81 waits for #80, whose card the owner shut; p7 is pushed into the open landing pull request #12. Bugs
         caught: with #80 held (control hold 80), shutDeps said only `retry 80`, after which #80 stays held and #81
-        still waits; and p7's pushedCards entry carried its whole landed row (reviews, track, metrics, rollout), which
-        no reader of pushedCards reads, on every poll."""
+        still waits; and p7's pushedCards entry built a landed row and sent six fields no reader of pushedCards reads
+        (self-heals entry h7fa01c6a37e0) instead of a boolean open-PR marker."""
         runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you"),
                 snapfix.card("p7", 7, "landed", "2026-11-10T03:00:00Z", "2026-11-10T04:00:00Z", sha="abc",
                              log=[snapfix.ln("landed", "04:00:00"), snapfix.ln("pushed", "04:10:00", pr=12)])]
@@ -484,8 +484,8 @@ class Record(unittest.TestCase):
         for ctl, run in (({}, "conveyor.sh retry 80"), ({"held": [80]}, "conveyor.sh control release 80, then conveyor.sh retry 80,")):
             r = snapmain.out({**i, "control": ctl})
             self.assertEqual([x["reason"] for x in r["needsYou"]["shutDeps"]], [why.format(run)], ctl)
-        self.assertEqual([x.get("landed") for x in r["pushedCards"]],
-                         [{"card": "p7", "issue": 7, "title": "p7", "step": "landed", "time": "2026-11-10T04:00:00Z", "sha": "abc"}])
+        self.assertEqual([(x.get("card"), x.get("pr"), x.get("inPr"), "landed" in x) for x in r["pushedCards"]],
+                         [("p7", 12, True, False)])
 
     def test_shut_dep_direct_and_followup(self):
         """The Board can remove #80 from #81's Depends on line, but #82 waits for it through #79."""

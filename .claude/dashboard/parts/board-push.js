@@ -206,11 +206,11 @@
   // Whether red run x's commit can hold a landing of un (unpushed: {sha, since}), which `full-test anyway` asks
   // (fullowed, conveyor/lib/fulltest.sh: a landing in the history of that commit). The Board cannot see that history, so
   // the engine judges, and the Board leaves out only what the engine surely refuses: each landing landed after the run
-  // ended (x.time), so none is in the commit the run read. A landing that is the run's commit, or that landed before the
-  // run ended (a merge on top of it can be the commit), can be in it; a time not known counts as can.
+  // started (x.started, falling back to x.time when absent), so none can be in the commit the run checked out. A landing
+  // that is the run's commit, or that landed before that cutoff, can be in it; a time not known counts as can.
   const runHolds = (x, un) => {
-    const end = S.ctx.parse(x.time);
-    return issues(un).some((u) => isObj(u) && ((typeof x.sha === 'string' && u.sha === x.sha) || end === null || !(S.ctx.parse(u.since) > end)));
+    const at = S.ctx.parse(x.started) ?? S.ctx.parse(x.time);
+    return issues(un).some((u) => isObj(u) && ((typeof x.sha === 'string' && u.sha === x.sha) || at === null || !(S.ctx.parse(u.since) > at)));
   };
   // Push anyway, beside a red run x whose commit holds landed commits to push (runHolds) and no run under way; null when
   // it is not offered.

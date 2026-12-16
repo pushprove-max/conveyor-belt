@@ -138,3 +138,24 @@ test('Board: a late refusal for another project keeps the Undo of the project on
   assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.repo]), [['hold', 'sample'], ['hold', 'widgetshop']]);
   assert.ok(undo(), `sample's late refusal left widgetshop's Undo: ${note(w)}`);
 });
+
+// Bug it catches (self-heals entry h4e7c568e1418): holding two issues via Select in sample, waiting for "Held 2 issues",
+// and then switching to widgetshop left sample's untagged batch result above widgetshop's lists.
+test('Board: switching projects after a completed batch does not leave the previous project\'s untagged result on screen', async () => {
+  const d = two(), b = d.panels.board.data;
+  b.repos = ['sample', 'widgetshop'];
+  b.others = { widgetshop: { ...clone(b), repo: 'widgetshop', repos: undefined, others: undefined } };
+  const w = v2({ query: '?tab=overview&view=board&project=sample' }); next(w, d);
+  const p = panel(w, 'board');
+  act(p, 'select-queue').click();
+  bcard(w, 20).click();
+  bcard(w, 21).click();
+  w.reply = record({ held: [76, 20, 21] });
+  act(p, 'sel-hold').click();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.match(note(w), /Held 2 issues/, `batch did not finish in sample: ${note(w)}`);
+  showAt(w, 'widgetshop');
+  assert.equal(note(w), '', `sample's untagged batch result stayed above widgetshop's lists: ${note(w)}`);
+  showAt(w, 'sample');
+  assert.match(note(w), /Held 2 issues/, `sample's batch result did not return on switch back: ${note(w)}`);
+});

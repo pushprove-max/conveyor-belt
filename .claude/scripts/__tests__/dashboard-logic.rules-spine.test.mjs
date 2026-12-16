@@ -28,6 +28,16 @@ test('spineDraft: picked, the difference a Save sends, the total and the warning
   assert.equal(spineDraft(now, new Map([['c.test.sh', true]]), secOf).over, true, '130 s is over the limit');
 });
 
+// Bug it catches (self-heals entry h73589e885fc5): if a checked file disappears from the picker (deleted from main
+// while the picker was open, so secOf no longer holds it), Save sent `tests spine add` for the deleted file.
+test('spineDraft: drops a pending addition when the file disappears from the picker (absent from secOf)', () => {
+  const now = ['a.test.sh'];
+  assert.deepEqual(spineDraft(now, new Map([['gone.test.sh', true]]), secOf),
+    { picked: ['a.test.sh'], total: 60, over: false, args: [] }, 'deleted file alone leaves nothing to save');
+  assert.deepEqual(spineDraft(now, new Map([['gone.test.sh', true], ['c.test.sh', true]]), secOf),
+    { picked: ['a.test.sh', 'c.test.sh'], total: 80, over: false, args: ['add', 'c.test.sh'] }, 'keeps valid addition and drops missing file');
+});
+
 // Bug it catches: a test file deleted with no Optimize card keeps its row for its runs (removed false), and the picker
 // offered it, though `tests spine add` refuses a file main does not track. A row with no tracked (an older engine) stays.
 test('filesOf: the picker offers the Spine, then the files on main, not one deleted or removed', () => {

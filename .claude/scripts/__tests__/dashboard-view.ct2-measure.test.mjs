@@ -7,7 +7,7 @@
 // and the Board panel, whose length is all its rows, is never cut.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, full, iso, clone, tick, cases, pending, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, iso, clone, tick, cases, pending, T0 } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, live } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -159,6 +159,30 @@ test('at phone width an event for another tab reads no KPI box', () => {
   tick(w, 1000);
   assert.equal(w.document.getElementById('alert-strip').hidden, false, 'the note shows the strip');
   assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 2, 'a restart note over the row measures it again');
+});
+
+// Bug it catches (self-heals entry h00d506b5daf7): confirming Restart feed in Machine Pulse at phone width showed the
+// restart note above the KPI row without calling TOP.place(), leaving the Needs you dock over the KPI row until tick.
+test('at phone width confirming Restart feed measures the KPI row immediately without waiting for a tick', async () => {
+  const w = v2({ feed: true, reducedMotion: true, width: 390 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frame(w);
+  $(w, '#pill-needs').click();
+  $(w, '#pill-pulse').click();
+  const btn = w.document.querySelector('#pulse-more [data-act="pulse-restart"]');
+  assert.ok(btn, 'Machine Pulse has Restart feed');
+  let finish;
+  w.reply = new Promise((r) => { finish = r; });
+  btn.click(); // arm
+  const asked = counted(w);
+  btn.click(); // confirm
+  assert.equal(w.document.getElementById('alert-strip').hidden, false, 'confirming Restart feed shows the alert strip');
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 1, 'confirming Restart feed measures the KPI row immediately before any tick');
+  finish({ ok: true, status: 200, text: () => Promise.resolve('restarted') });
+  await settle(); await settle();
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 2, 'the restart reply updates the note and measures the KPI row again');
 });
 
 // Bug it guards: every resize fitted the head again, so a change of the window's height alone (a phone's address bar

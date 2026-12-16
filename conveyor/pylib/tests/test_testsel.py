@@ -229,9 +229,11 @@ class Readers(unittest.TestCase):
     def test_moved_lines_follow_the_hunks_and_cover_each_line_of_a_hunk_that_touches_them(self):
         # Bug caught: a row a hunk touched (a fix of whitespace alone keeps its pass) stayed of the old blob, and a
         # moved row that claimed fewer lines than the test ran would keep a pass that a later change near them breaks.
-        hs = rd.hunks("K\ts\tb\n@@ -1,0 +2 @@\n@@ -3 +4,2 @@\n@@ -6 +6,0 @@\nK\tu\tc\n!\n", "the hunks")
-        rows = [("v", "s", "b", "8-9", "-"), ("w", "s", "b", "2-3", "6"), ("x", "u", "c", "1", "1")]
-        self.assertEqual(rd.moved_lines(rows, hs), [("9-10", "-"), ("3-5", "7"), None])
+        # Bug also caught: mapping an equal-count hunk (-3,2 +4,2) 1-to-1 left out a code line that moved from old
+        # line 4 to new line 4 (when old line 3 was a comment removed and a blank added after), dropping coverage.
+        hs = rd.hunks("K\ts\tb\n@@ -1,0 +2 @@\n@@ -3 +4,2 @@\n@@ -6 +6,0 @@\nK\tu\tc\n!\nK\teq\tb\n@@ -1,0 +2 @@\n@@ -3,2 +4,2 @@\n", "the hunks")
+        rows = [("v", "s", "b", "8-9", "-"), ("w", "s", "b", "2-3", "6"), ("x", "u", "c", "1", "1"), ("y", "eq", "b", "4-6", "4-6")]
+        self.assertEqual(rd.moved_lines(rows, hs), [("9-10", "-"), ("3-5", "7"), None, ("4-7", "4-7")])
 
     def test_the_files_refuse_lines_they_do_not_know(self):
         # Catches a short or long line of the passes, the lines or the hunks read as another file's, unnamed.

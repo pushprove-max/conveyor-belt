@@ -206,14 +206,17 @@
   // repo: the project the line is about (by default the one on screen). A line about another project (an answer, a
   // refusal or a failure that came after another project was picked) does not replace the line of the project on
   // screen while that line has an Undo or a change of that project is out (busy).
-  function say(text, undo, where = S.from, repo = S.d && S.d.repo) {
-    if (S.d && repo !== S.d.repo && S.said && S.said.repo === S.d.repo && (S.said.undo || S.busy)) return;
-    S.said = { text, undo: undo || null, where, repo };
+  function drawNotes() {
     S.at.forEach(({ el }, id) => {
       const n = el.querySelector('.board-note');
       if (n) n.replaceChildren(...saidParts(id));
     });
     document.querySelectorAll('.board-foot > .board-note').forEach((n) => n.replaceChildren(...saidParts(n.dataset.where)));
+  }
+  function say(text, undo, where = S.from, repo = S.d && S.d.repo) {
+    if (S.d && repo !== S.d.repo && S.said && S.said.repo === S.d.repo && (S.said.undo || S.busy)) return;
+    S.said = { text, undo: undo || null, where, repo };
+    drawNotes();
   }
   // A change refused while another is out: its Wait keeps the Undo that line had, as nothing was undone.
   const wait = () => {
@@ -795,12 +798,14 @@
   };
   // Another project picked (render): the one shown is kept (S.kept) and the one picked takes back what was kept for it.
   const switchTo = (repo) => {
-    const k = S.kept.get(repo) || { ctl: null, ctlAt: null, floor: null, d: null };
+    const k = S.kept.get(repo) || { ctl: null, ctlAt: null, floor: null, d: null, said: null };
     S.kept.delete(repo);
-    S.kept.set(S.d.repo, { ctl: S.ctl, ctlAt: S.ctlAt, ctlHolds: S.ctlHolds, floor: S.floor, d: S.d, moved: S.moved });
+    S.kept.set(S.d.repo, { ctl: S.ctl, ctlAt: S.ctlAt, ctlHolds: S.ctlHolds, floor: S.floor, d: S.d, moved: S.moved,
+      said: S.said && S.said.repo === S.d.repo ? S.said : null });
     S.d = k.d || null; S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.ctlHolds = k.ctlHolds === true; S.floor = k.floor;
-    S.moved = k.moved || new Map();
+    S.moved = k.moved || new Map(); S.said = (S.said && S.said.repo === repo ? S.said : k.said) || null;
     S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.seats = null; S.picks.clear();
+    drawNotes();
   };
   // The first draw (no S.d yet) takes the record heard for its project before it (hear), which then stands as the
   // Board's own answer until a snapshot replaces it (render).

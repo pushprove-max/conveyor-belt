@@ -89,8 +89,13 @@
       judge: { model: m.judge, judged: ls.filter((l) => l.judge).length, usd: j }, second: { model: m.second, entries: ls.filter((l) => l.second).length, usd: s },
       perEntry: all !== null && ls.length ? all / ls.length : null };
   }
-  // The commits run rec landed on main: its landed steps, but not one with nothing to land (main held its change).
-  const commitsOf = (rec) => (Array.isArray(rec && rec.landing) ? rec.landing.map(obj) : []).filter((l) => l.landed === true && l.nothing !== true).length;
+  // The commits run rec landed on main: its landed steps, not one with nothing to land (main held its change) or a
+  // pre-update no-op record whose sha is still main's starting commit (rec.sha).
+  const commitsOf = (rec) => {
+    const base = rec && typeof rec.sha === 'string' ? rec.sha : '';
+    return (Array.isArray(rec && rec.landing) ? rec.landing.map(obj) : [])
+      .filter((l) => l.landed === true && l.nothing !== true && !(base && typeof l.sha === 'string' && l.sha.length >= 7 && base.startsWith(l.sha))).length;
+  };
   const logic = { fixable, short, estimate, chipsOf, tilesOf, costsOf, commitsOf };
 
   const STEPS = [['fixer', (m) => `1. ${short(m.fixer)} fixes`, 'One session for each file, comment and doc text only', ''],

@@ -383,7 +383,7 @@ def cuts(f, r, hs, lk):
             extra.append(x)
     r["branches"] = newest(unique_by(bs[:k] + extra, lambda x: g(x, "card")))
     ps = newest(each(r.get("pushedCards")))
-    r["pushedCards"] = ps[:pk] + [x for x in ps[pk:] if g(x, "landed") is not None]
+    r["pushedCards"] = ps[:pk] + [x for x in ps[pk:] if g(x, "inPr") is True]
     return r
 
 
