@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh" # serveeng(), nojobs()
 
 swdocs() { jq -rc "$1" "$ST/docsdrift.jsonl" 2>/dev/null; } # <jq filter>: of each line of the docs list
 swcards() { jq -c '[.cards[]? | .title]' "$ST/testactions/cards.json" 2>/dev/null || echo '[]'; } # the titles of the cards with no GitHub issue
@@ -235,4 +236,38 @@ t_sweepmultiopen() {
   fx_in 'healssweepopen area:board && echo "open 0" || echo "open 1"; healssweep'
   grep -qxF 'open 1' "$T/$CASE/run.out" && [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 3 ] && [ "$(swdocs 'select(.id == "d0000000000c1") | .batched')" != null ] \
     || fail "once both cards of the multi-card sweep landed past HEALSSWEEPGAP, healssweep did not file the new entry: $(cat "$T/$CASE/run.out") $(swcards)"
+}
+
+# Self-heals entry h70b219e76a7c. Bug it catches: in a foreground `run` with docsweeps on, when upkeep checked the docs
+# list (empty) and was still waiting on its judge while the last card added docs drift and ended, turnask() skipped
+# healssweep because upkeeps was still true; then the judge finished during the issue read and runends() broke out of
+# the loop without filing the ready sweep. Uses run() itself because the bug spans turnask() and the loop's exit.
+t_sweeprunupkeep() {
+  setup '[]'
+  loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
+  local drift; drift=$(swentry d00000000000f area:board)
+  mkfifo "$T/$CASE/upkeep.alive"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  serveeng "$SRC" 'nojobs; POLL=1 IDLE=1
+    healsrejudgeturn() { ( ev_wait judge 20 ) & }
+    healsfixedturn() { :; }; healscheck1203() { :; }; healsexpire() { :; }
+    eval "orig_$(declare -f turnupkeep)"
+    turnupkeep() { exec 7> "$T/$CASE/upkeep.alive"; orig_turnupkeep "$@"; }
+    eval "orig_$(declare -f healssweep)"
+    healssweep() { orig_healssweep "$@"; [ -e "$T/$CASE/swept1" ] || { : > "$T/$CASE/swept1"; ev_signal checked; }; }
+    eval "orig_$(declare -f asked)"
+    asked() {
+      if [ ! -e "$T/$CASE/done" ] && [ -n "${keeper:-}" ]; then
+        exec {u}< "$T/$CASE/upkeep.alive"
+        ev_wait checked 10 || :
+        printf "%s\n" '"'$drift'"' > "$DOCSDRIFT"
+        ev_signal judge
+        timeout "$(loadlimit 10 20)" cat <&"$u" > /dev/null; exec {u}<&-
+        : > "$T/$CASE/done"
+      fi
+      orig_asked "$@"
+    }
+    run 1' > "$STUB/run.out" 2>&1
+  [ "$(swcards)" = '["Docs sweep: 1 finding of area:board"]' ] \
+    || fail "foreground run whose upkeep judge ended during the last turn's issue read exited without filing the ready docs sweep: $(swcards) $(cat "$STUB/run.out")"
 }

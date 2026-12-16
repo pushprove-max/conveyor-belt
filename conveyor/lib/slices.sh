@@ -836,8 +836,9 @@ umbrellas() { # <open issues, a json list> [<done line>]
     x=$(CUT=$cur GHGATE=$([ -z "$w" ] || echo umbrellagate) gh_write issue close "$n" --comment "$m" 2>&1 >/dev/null) \
       || { echo "conveyor: #$n is $([ "$k" = parts ] && echo "a parent whose parts are all closed or landed" || echo "an umbrella whose follow-ups have all landed, are already done on main or were shut"), and it could not be closed (${x:0:300}); the next turn tries again" >&2; continue; }
     CONVEYOR_RELEASEBY=closed locked control release "$n" >/dev/null 2>&1 || :
-    # Closed: it leaves the open issues kept (ISSUES), which a turn that asks GitHub for nothing reads (turnask(), lib/run.sh).
+    # Closed: it leaves the open issues kept (ISSUES) and any turn-local NOWISSUES (turnask(), lib/run.sh), so the background sample does not count it queued.
     [ ! -s "$ISSUES" ] || { jq -c --argjson n "$n" 'map(select(.number != $n))' "$ISSUES" > "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES"; } 2>/dev/null
+    [ -z "${NOWISSUES:-}" ] || { x=$(jq -c --argjson n "$n" 'map(select(.number != $n))' <<<"$NOWISSUES" 2>/dev/null) && NOWISSUES=$x; } || :
   done < <(jq -rs --slurpfile open <(printf '%s' "$1") --rawfile off <(printf '%s' "$off") --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SPLITGROWN$PLAINSHUT"'$open[0] as $open
     # A card whose landed commit main does not hold: its landed and pushed lines are left out.
     | ($off | split("\n") - [""]) as $off | ([.[] | select(.step == "landed" and (.sha | IN($off[]))) | .card] | unique) as $offc

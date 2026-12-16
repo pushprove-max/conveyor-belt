@@ -574,7 +574,8 @@ capask() { # <issue> <worktree>
   : > "$2.capheld" && wakeloop
 }
 # In the loop's turn (turncount(), lib/run.sh): lets go of the held cards (caphold()) while the cards that work and
-# count against the cap are fewer than the cap, and takes away their .idle as it does, so a card let go counts from then.
+# count against the cap (including other active cards such as `land-branch` cards, given as <other count>) are fewer
+# than the cap, and takes away their .idle as it does, so a card let go counts from then.
 # Only a card that waits on another card at its claim (settle(), lib/claim.sh: <worktree>.idle, with its live record
 # naming that card and what it waited) is not counted here, so a card
 # that waits on a held card's files does not keep it held for ever. A card that waits at its land step for the landing

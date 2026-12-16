@@ -2869,15 +2869,16 @@ nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's
 }
 # For a turn of the running loop that asks for no pick (turnask(), lib/run.sh: the NOWMAX now cards beyond the cap run,
 # nowroom()): while <the control record> the turn read lists an issue or a card id in now (nowof()), the open issues are read with
-# no far states (openissues() with NOFAR: adopted() reads none, and each is a gh issue view of up to 30 s; the minute's
-# sample runs in the background and reads its own), and adopted under the lock with that record as seen (adopted()), so an issue of its
+# no far states (openissues() with NOFAR: adopted() reads none, and each is a gh issue view of up to 30 s; the list is
+# kept in NOWISSUES so umbrellas() and the background sample() reuse it without a second open-issues read), and adopted under the lock with that record as seen (adopted()), so an issue of its
 # now list they do not list leaves now, unless `control now` asked for it since, as does a card id no entry of TACARDS names. Only a pick did that, so an issue closed while
 # the now slots were full kept its now priority if it was opened again. A read or adopt that fails changes nothing, and
 # stderr says so.
 nowclosed() { # <control record>
   local i
   [ "$(nowof "$1")" != '[]' ] || return 0
-  i=$(NOFAR=1 openissues "$FIELDS") && lockedfor "the now list's adopt" adopt "$i" "$1" \
+  # shellcheck disable=SC2034 # NOWISSUES is read by turnask() (lib/run.sh) and updated by umbrellas() (lib/slices.sh)
+  i=$(NOFAR=1 openissues "$FIELDS") && { NOWISSUES=$i; lockedfor "the now list's adopt" adopt "$i" "$1"; } \
     || echo "conveyor: the open issues could not be read or adopted, so a closed issue of the control record's now list stays there until a later turn" >&2
 }
 # The now list of a control record (ctl() prints it whole on one line), a JSON array: [] for none, or for no record.

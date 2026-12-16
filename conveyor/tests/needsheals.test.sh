@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh" # serveeng(), nojobs()
 
 # The case's own decision ledger (decision.sh's test seam).
 nhdec() { CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" "$@"; }
@@ -162,4 +163,31 @@ t_recsbothbig() {
   awk -v u="$u" 'BEGIN { exit !(u < 2) }' || fail "recsboth used $u s of its shell's own processor time on 100 KB of records (2 s at most)"
   cmp -s <(jq -c . "$ST/cards.jsonl") <(jq -c . "$T/$CASE/cs") || fail "recsboth's card records are not the card records file's lines"
   cmp -s <(jq -c . "$ST/retried.jsonl") <(jq -c . "$T/$CASE/old") || fail "recsboth's retried lines are not the retried file's lines"
+}
+
+# Self-heals entry h6892756af742. Bug it catches: a standalone `run --only 7` wrote ask-<card> to the ledger via
+# askjob(), then when the card was shut before the next IDLE interval the run skipped the next ledger pass and exited
+# after reaping the card, leaving ask-<card> open. Uses run() itself because the closing pass runs when run() exits.
+t_runaskshut() {
+  setup "[$(issue 7 2026-01-01)]"
+  local ca=c20261101T000000-main-7 ans
+  { nhline "$ca" picked; nhline "$ca" decision '{decision: {question: "Which?", options: ["a", "b"]}}'; } > "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  serveeng "$SRC" 'nojobs; export CONVEYOR_LEDGER="'"$T/$CASE/ledger.jsonl"'"
+    IDLE=60 POLL=1; onlyreport() { :; }; turnask() { asking=""; }; ONLY="[7]"
+    eval "orig_$(declare -f turnopen)"
+    turnopen() {
+      if [ -z "${injected:-}" ]; then
+        ev_wait c7 & p7=$!; mine[$p7]="'"$ca"' 7"; runcards="'"$ca"'"; injected=1
+      elif [ "${injected:-}" = 1 ]; then
+        [ -z "$asker" ] || wait "$asker" 2>/dev/null
+        append "$(line "'"$ca"'" 7 blocked ok "{\"reason\":\"stopped by the owner\"}")" || exit 8
+        ev_signal c7; wait "$p7"; injected=2
+      fi
+      orig_turnopen
+    }
+    run' > "$STUB/run.out" 2>&1
+  ans=$(nhdec list | jq -r --arg id "ask-$ca" 'first(.[] | select(.id == $id) | .answer) // ""')
+  [ "$ans" = 'Closed: the card no longer waits on this decision' ] \
+    || fail "standalone run exited after $ca was shut within IDLE leaving ask-$ca open (answer='$ans'): $(nhdec list 2>&1) $(cat "$STUB/run.out")"
 }

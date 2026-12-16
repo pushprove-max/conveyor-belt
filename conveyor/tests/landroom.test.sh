@@ -85,3 +85,30 @@ t_landroomother() {
   grep -qx 'free: held=no others=0' "$T/$CASE/run.out" \
     || fail "after land-branch card c_lb ended, cardsbusy wake did not release c7: $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry hfffff6ddb999. Bug it catches: at cap 1 with a loop card held waiting for room after a failed landing
+# and a `land-branch` card alive in review, cardsbusy() called capfree() before counting cardsother(), and capfree()
+# counted only the loop's own cards, so it released the held loop card while the branch card already filled cap 1.
+t_capfreelandbranch() {
+  local bp
+  setup '[]'
+  ev_wait branch & bp=$! # alive process standing in for the land-branch card in review
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8; mkdir -p "$CARDS"
+    bp='"$bp"'; bs=$(p_started "$bp") || exit 8
+    append "$(line c20260101T000000-r-0 0 picked ok "{\"title\":\"branch\"}")" || exit 8
+    append "$(line c20260101T000000-r-0 0 worktree ok "{\"pid\":$bp,\"started\":\"$bs\"}")" || exit 8
+    printf "review\n" > "$CARDS/c20260101T000000-r-0.nocap"
+    : > "$CARDS/c20260101T000001-r-7.capheld"; : > "$CARDS/c20260101T000001-r-7.idle"
+    ev_wait c7 & p7=$!; declare -A mine=([$p7]="c20260101T000001-r-7 7") took=()
+    cap=1; cardsbusy wake
+    echo "with-branch: held=$([ -e "$CARDS/c20260101T000001-r-7.capheld" ] && echo yes || echo no) building=$building others=$others"
+    printf "land\n" > "$CARDS/c20260101T000000-r-0.nocap"
+    cardsbusy wake
+    echo "branch-landing: held=$([ -e "$CARDS/c20260101T000001-r-7.capheld" ] && echo yes || echo no) building=$building others=$others"
+    ev_signal c7; wait "$p7"'
+  ev_signal branch; wait "$bp" 2>/dev/null
+  grep -qx 'with-branch: held=yes building=2 others=1' "$T/$CASE/run.out" \
+    && grep -qx 'branch-landing: held=no building=1 others=0' "$T/$CASE/run.out" \
+    || fail "at cap 1 with a land-branch card in review, cardsbusy wake did not keep c7 held until the branch card left the cap: $(cat "$T/$CASE/run.out")"
+}

@@ -413,3 +413,25 @@ t_redcapta() {
   grep -qx 'rep-turn: 0 ran=check' "$T/$CASE/run.out" \
     || fail "Foreman Tests page repair card c7 did not skip capask() and land: $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry h030d77a10099. Bug it catches: when an active card waits for a queued dependency (urgent) and a
+# main-red or push fix card is also queued, turnpick() tried ONLY=$urgent first and pick() skips redpick() when ONLY is
+# set, so #9 started ahead of the push fix card both at the cap and below it.
+t_redbeforeurgent() {
+  setup "[$(issue 9 2026-01-01)]"
+  local sha=3333333333333333333333333333333333333333 sha2=4444444444444444444444444444444444444444
+  # #9 is a retried dependency that an active card waits on (urgent), so ONLY=$urgent pick retried qualifies for #9.
+  jq -cn '{card: "c20260101T000000-r-9", issue: 9, step: "blocked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "r"}' > "$ST/retried.jsonl"
+  jq -cn --arg s "$sha" --arg s2 "$sha2" '{reds: [{sha: $s, push: {check: "checks.sh", last: "failed"}, cases: [], card: null},
+    {sha: $s2, push: {check: "checks.sh", last: "failed"}, cases: [], card: null}]}' > "$ST/mainred.json"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: $1 $2"; }
+    declare -A mine=() took=() ranon=()
+    asking=1 urgent="[9]" red="'"$sha"'" redtc="" building=1 cap=1 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    turnpick; wait
+    asking=1 urgent="[9]" red="'"$sha2"'" redtc="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    turnpick; wait'
+  [ "$(st 'select(.step == "picked") | {issue, mainRed, beyond}' | jq -cs .)" \
+    = "[{\"issue\":0,\"mainRed\":\"$sha\",\"beyond\":\"main is red\"},{\"issue\":0,\"mainRed\":\"$sha2\",\"beyond\":null}]" ] \
+    || fail "with urgent=[9] and push fix cards queued, turnpick() did not pick the push fix card first at cap and below cap: $(st 'select(.step == "picked")' | jq -cs .) $(cat "$T/$CASE/run.out")"
+}

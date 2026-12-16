@@ -200,3 +200,34 @@ conveyor: restarting on the new code; 1 cards in flight carry on on def456; a st
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
     || fail "turnrestart() restart lines for 0 and 1 cards in flight did not match (rc $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entries hc90154703390 and h092f7bb40f9f. Bug it catches: cardsrun() counted every adopted card in took
+# without checking whether its process was still alive, so when an adopted card ended during turnpicks() (e.g. during
+# the same-file check) and a replacement started, turnpickstep()'s post-pick loop.json still listed and counted the
+# ended adopted card.
+t_pickedsayadopted() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 8; pickidle() { return 1; }; pickkept() { :; }; turnbroke() { :; }
+    ev_wait c9 & a=$!
+    declare -A mine=([$a]="c20260101T000000-t-9 9") took=([$a]=x)
+    PICKJQ=$STATE.pickjq started=0 building=1 running=1 others=0 othercards="" idles=0 inuse=1 rev=0 tst=0 said="" self=x now=running why="" blockrun=null bhold="" cap=2
+    turnpicks() { ev_signal c9; wait "$a"; ev_wait c10 & b=$!; mine[$b]="c20260101T000001-t-10 10"; started=$((started + 1)); building=$((building + 1)); return 0; }
+    turnpickstep; jq -c "[.building, .running, .cards]" "$SAYS"
+    ev_signal c10; wait "$b" 2>/dev/null'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = '[1,1,["c20260101T000001-t-10"]]' ] \
+    || fail "after an adopted card ended during turnpicks() and #10 started, loop.json still counted the ended adopted card: $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h2dfafcf11f39. Bug it catches: onlyreport() at the start of `run --only` called openissues() without
+# checking ghwait(), asking GitHub for open issues before $ST/ghlimit reset.
+t_ghlimitonly() {
+  setup "[$(issue 5 2026-01-01)]"
+  # shellcheck disable=SC2016 # expanded by the gh stub
+  echo 'echo list >> "$STUB/listed"' > "$STUB/list-cmd"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'jq -cn --argjson t $((EPOCHSECONDS + 3600)) "{until: (\$t | todate)}" > "$GHLIMIT"
+    ONLY="[5]" onlyreport'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/listed" ] && grep -qF "GitHub's limit for this account is used up" "$T/$CASE/run.out" \
+    || fail "onlyreport() with active ghlimit called gh issue list $(wc -l < "$STUB/listed" 2>/dev/null) times or omitted the notice: $(cat "$T/$CASE/run.out")"
+}
