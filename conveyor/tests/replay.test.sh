@@ -72,3 +72,28 @@ t_replaycases() {
     && [ "$(jq -c 'map(select(.card == "c3"))[0] | [.before, .outside]' "$T/$CASE/run.out")" = '[["- kept (declined: w) [kind: other]"],["- [P2] early-out (ruled OUTSIDE: harm: r1)"]]' ] \
     || fail "replaycases did not use judge.before for c3, time-sec for legacy c1, and judge.read for c3 outside (rc $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entries he52d5ce67f08 and h6695b425d9ff. Bug it catches: removing JUDGEINLINE=$(judgeinlined "$fs") from
+# replay() (lib/replay.sh) brings back judgediffsay()'s `.rv/staged.diff` read hint in a Claude replay even when
+# judgefindings() already inlined the whole small staged diff. Runs real replay() -> judgecall() -> judgeclaude()
+# against the shared claude stub for both an inlined diff (hint absent) and a diff over JUDGEDIFFLINES (hint present).
+t_replayinline() {
+  setup "[$(issue 5 2026-01-01)]"
+  printf '%s\n' '{"type":"result","is_error":false,"result":"F1 ACCEPT: harm: ok. Cost to every card: none","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}}' > "$STUB/claude-usage"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$SRC/lib/replay.sh" || exit 9
+    replaycases() { printf "%s\n" "{\"card\":\"c5\",\"issue\":5,\"time\":\"2026-11-01T12:00:00Z\",\"findings\":[{\"n\":1,\"finding\":\"[P2] x\",\"place\":\"inside\",\"ruling\":\"accept\"}],\"judge\":{}}"; }
+    replaywt() { git -C "$MAIN" -c core.hooksPath=/dev/null worktree add -q --detach "$2/wt" HEAD && printf "line1\nline2\n" > "$2/wt/a.txt" && git -C "$2/wt" add a.txt; }
+    ( replay judge claude-sonnet-5-5 > /dev/null ) || exit 1
+    cp "$STUB/brief" "$T/$CASE/brief.small" || exit 2
+    ( JUDGEDIFFLINES=2 replay judge claude-sonnet-5-5 > /dev/null ) || exit 3
+    cp "$STUB/brief" "$T/$CASE/brief.large" || exit 4'
+  [ "$RC" = 0 ] && [ -s "$T/$CASE/brief.small" ] && [ -s "$T/$CASE/brief.large" ] \
+    || fail "Claude replay did not finish both inline and large-diff runs (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -qF '# The staged change (git diff --cached)' "$T/$CASE/brief.small" \
+    && ! grep -qF '.rv/staged.diff' "$T/$CASE/brief.small" \
+    || fail "small inlined diff in Claude replay kept the .rv/staged.diff read hint (or missed the inlined diff): $(grep -E 'staged\.diff|The staged change' "$T/$CASE/brief.small")"
+  ! grep -qF '# The staged change (git diff --cached)' "$T/$CASE/brief.large" \
+    && grep -qF '.rv/staged.diff' "$T/$CASE/brief.large" \
+    || fail "large non-inlined diff in Claude replay lacked the .rv/staged.diff read hint: $(grep -E 'staged\.diff|The staged change' "$T/$CASE/brief.large")"
+}

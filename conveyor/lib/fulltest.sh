@@ -795,10 +795,16 @@ relfixes() { # [record]
   # the read, which says so. `relfixes record` reads it each time.
   # A fix kept as not landed whose card has a landed line (the card records or the ended list, as relfixlist() reads
   # them) is read once more: its card left the belt as it landed, and only that read writes it landed.
-  if [ -z "$rec" ] && jq -e '.waitStopped != null and (.fixesRead | type) == "number"' <<<"$r" > /dev/null && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs); then
-    printf '%s\n%s' "$ce" "$cs" | jq -se --argjson r "$r" "$RELFIXJQ"'[onbelt[] | {issue: .[0].issue, card: .[0].card}] as $b | [.[] | select(.step == "landed")] as $l
-      | any($r.fixes[]?; . as $x | .state == "open" or (.state != "landed" and any($b[], $l[]; ($x.issue != null and .issue == $x.issue) or (.card | IN(($x.ids // [])[])))))' > /dev/null
-    [ $? != 1 ] || return 0
+  if [ -z "$rec" ]; then
+    case $(jq -r 'if .waitStopped != null and (.fixesRead | type) == "number" then if any(.fixes[]?; .state == "open") then "read" elif any(.fixes[]?; .state != "landed") then "check" else "done" end else "read" end' <<<"$r") in
+      done) return 0 ;;
+      check)
+        if cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs); then
+          printf '%s\n%s' "$ce" "$cs" | jq -se --argjson r "$r" "$RELFIXJQ"'[onbelt[] | {issue: .[0].issue, card: .[0].card}] as $b | [.[] | select(.step == "landed")] as $l
+            | any($r.fixes[]?; . as $x | .state != "landed" and any($b[], $l[]; ($x.issue != null and .issue == $x.issue) or (.card | IN(($x.ids // [])[]))))' > /dev/null
+          [ $? != 1 ] || return 0
+        fi ;;
+    esac
   fi
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1
   is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) && is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")") \

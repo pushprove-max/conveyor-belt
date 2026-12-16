@@ -14,19 +14,23 @@ GHLIMIT_SECONDARY=60
 ghlimited() { [[ $1 == *'API rate limit'* || $1 == *'secondary rate limit'* ]]; } # <gh's stderr>
 # The number in header <name> (lower case) of <a `gh api -i` reply, with no CR>, the first one; nothing when not there.
 ghheader() { awk -F': *' -v h="$1" '$0 == "" { exit } tolower($1) == h && $2 ~ /^[0-9]+$/ { print $2; exit }' <<<"$2"; } # <name> <reply>
+# The Retry-After wait (positive integer seconds) from a refused gh stderr (raw headers or GH_DEBUG=api `< Retry-After: N`).
+ghretryafter() { awk -F': *' '{ sub(/\r$/, ""); sub(/^<[[:space:]]*/, ""); if (tolower($1) == "retry-after" && $2 ~ /^[0-9]+$/ && $2 + 0 > 0) a = $2 } END { if (a != "") print a }' <<<"$1"; } # <stderr>
 # The time the limit resets, as an ISO time (UTC), from one `gh api -i` call, which prints the headers of a refused
-# reply too. A Retry-After header (seconds; the secondary limit, which is the account's, refuses this call as well while
-# it holds) names the wait. Else, while the hourly limit has calls left (rateLimit.remaining, else the
-# X-RateLimit-Remaining header, above 0), the refusal was the secondary limit's, whose wait is not the hourly reset: it
-# is GHLIMIT_SECONDARY from now. Else it is the GraphQL rateLimit.resetAt, else the X-RateLimit-Reset header (seconds
-# since 1970).
-ghreset() {
-  local o b t r a
+# reply too. Optional [retry-after seconds] from the refused call that triggered this reset check is honored (taking the
+# larger when the reset query also returns Retry-After). Else, while the hourly limit has calls left (rateLimit.remaining,
+# else the X-RateLimit-Remaining header, above 0), the refusal was the secondary limit's, whose wait is not the hourly
+# reset: it is GHLIMIT_SECONDARY from now. Else it is the GraphQL rateLimit.resetAt, else the X-RateLimit-Reset header
+# (seconds since 1970).
+ghreset() { # [retry-after seconds]
+  local o b t r a=${1:-} a2
+  [[ $a =~ ^[0-9]{1,12}$ ]] && [ "$a" -gt 0 ] || a=''
   o=$(timeout 30 gh api -i graphql -f query='{rateLimit{remaining resetAt}}' 2>/dev/null < /dev/null) || :
   o=${o//$'\r'/}; b=${o#*$'\n\n'}; [ "$b" != "$o" ] || b=''
-  a=$(ghheader retry-after "$o")
+  a2=$(ghheader retry-after "$o")
+  if [[ $a2 =~ ^[0-9]{1,12}$ ]] && [ "$a2" -gt 0 ] && { [ -z "$a" ] || [ "$a2" -gt "$a" ]; }; then a=$a2; fi
   r=$(jq -er '.data.rateLimit.remaining | numbers | floor' <<<"$b" 2>/dev/null) || r=$(ghheader x-ratelimit-remaining "$o")
-  if [[ $a =~ ^[0-9]{1,12}$ ]] && [ "$a" -gt 0 ]; then t=$((EPOCHSECONDS + a))
+  if [ -n "$a" ]; then t=$((EPOCHSECONDS + a))
   elif [[ $r =~ ^[0-9]{1,12}$ ]] && [ "$r" -gt 0 ]; then t=$((EPOCHSECONDS + GHLIMIT_SECONDARY))
   else t=$(jq -er '.data.rateLimit.resetAt | strings | fromdateiso8601 | floor' <<<"$b" 2>/dev/null) || t=$(ghheader x-ratelimit-reset "$o"); fi
   [[ $t =~ ^[0-9]{1,12}$ ]] && [ "$t" -le $((EPOCHSECONDS + GHLIMIT_MAX)) ] || t=$((EPOCHSECONDS + GHLIMIT_MAX))
@@ -47,12 +51,22 @@ ghlimitput() { local f=$GHLIMIT.$BASHPID; jq -cn --arg u "$1" '{until: $u}' > "$
 # With fresh, always asked of GitHub: a slice's parent (sliceget(), lib/paths.sh) is not the issue the pick read, and the
 # list can be older than the owner's last edit of it (land-branch reads no list). Bug: a part missed a ruling saved since.
 ghissue() { # <issue> [fresh]
-  local v f rc
+  local v f rc err a
   [ "${2:-}" != fresh ] && v=$(jq -ce --argjson n "$1" 'first(.[]? | objects | select(.number == $n and (.body | type) == "string")) | {number, title, body, labels, milestone}' "$ISSUES" 2>/dev/null) \
     && { printf '%s\n' "$v"; return 0; }
+  [ -z "${GHRETRY:-}" ] || rm -f "$GHRETRY"
   f=$(mktemp) || return 1
-  v=$(gh issue view "$1" --json number,title,body,labels,milestone 2>"$f"); rc=$?
-  cat "$f" >&2; ghlimited "$(<"$f")" && rc=3; rm -f "$f"
+  # GH_DEBUG=api logs response headers (including Retry-After) on stderr; debug request/response blocks are stripped before printing.
+  v=$(GH_DEBUG=api gh issue view "$1" --json number,title,body,labels,milestone 2>"$f"); rc=$?
+  err=$(<"$f")
+  if grep -q '^\* Request took ' "$f"; then awk '/^\* Request at /{s=1;next} s && /^\* Request took /{s=0;next} !s' "$f" >&2
+  elif [ -s "$f" ]; then cat "$f" >&2; fi
+  if [ "$rc" != 0 ] && ghlimited "$err"; then
+    rc=3
+    a=$(ghretryafter "$err")
+    [ -z "$a" ] || [ -z "${GHRETRY:-}" ] || printf '%s\n' "$a" > "$GHRETRY"
+  fi
+  rm -f "$f"
   [ "$rc" = 0 ] && printf '%s\n' "$v" || return "$rc"
 }
 # Gives back card <card> of <issue>, whose brief read GitHub's limit refused (ghissue(); cardopen(), lib/card.sh), as the
@@ -61,8 +75,9 @@ ghissue() { # <issue> [fresh]
 # before it. Fails when the lines cannot be moved, the worktree left: the card then blocks as a brief not made does.
 # <refused issue>: the issue whose read was refused, when it is not <issue> (one up its follow-up chain, cardmockup(); chainbrief(), lib/session.sh).
 ghback() { # <card> <issue> <worktree> [<refused issue>]
-  local u
-  u=$(ghreset) && ghlimitput "$u" || echo "conveyor: card $1: $GHLIMIT could not be written" >&2
+  local u a=''
+  [ -z "${GHRETRY:-}" ] || [ ! -f "$GHRETRY" ] || { a=$(<"$GHRETRY"); rm -f "$GHRETRY"; }
+  u=$(ghreset "$a") && ghlimitput "$u" || echo "conveyor: card $1: $GHLIMIT could not be written" >&2
   locked moveout '.card == $c' --arg c "$1" || return 1
   clean "$3"
   echo "conveyor: card $1: GitHub's limit for this account is used up, so the issue #${4:-$2} could not be read for the brief; the card is given back to the queue, and the pick waits until $u"

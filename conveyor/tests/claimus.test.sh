@@ -165,3 +165,27 @@ t_claimbig() {
   [ "$so" -gt 131072 ] && grep -q '^conveyor: card c8-8 waits on card c7-7, which changes the same files: ' "$c/settle.out" \
     || fail "settle() did not log c8's >131,072-byte wait line ($so bytes): $(head -c 300 "$c/settle.out" 2>&1)"
 }
+
+# Self-heals entry hb95b84151f7b. Bug it catches: in claim()'s mixed away-claim branch (lib/claim.sh), a not-ready fix
+# card overlapping both an older red away claim (c1-1, waiting for main) and a newer ordinary away claim (c2-2) had its
+# red away claim marked held too if the second `.red != true` check was missing, so it waited on c1-1 instead of c2-2.
+t_claimredaway() {
+  setup '[]'; seq 20 > "$R/a.txt"; git -C "$R" commit -qam "a longer a.txt"
+  local n c=$T/$CASE/cards out; mkdir -p "$c"
+  for n in 1 2 3; do
+    git -C "$R" worktree add -q "$c/c$n-$n" -b "card-$n" main || fail "the worktree of c$n-$n"
+    echo "{\"card\":\"c$n-$n\",\"issue\":$n,\"step\":\"picked\"}" >> "$ST/cards.jsonl"
+    sed -i "1s/1/card$n/" "$c/c$n-$n/a.txt"; git -C "$c/c$n-$n" add a.txt
+  done
+  # Move main on line 1 so c3-3's staged change no longer fits main (notready=1, $n == 1).
+  sed -i '1s/1/main/' "$R/a.txt"; git -C "$R" commit -qam "move main on line 1"
+  git -C "$c/c1-1" diff --cached --binary --no-renames > "$c/c1-1.cpatch"
+  git -C "$c/c2-2" diff --cached --binary --no-renames > "$c/c2-2.cpatch"
+  echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false,\"away\":true,\"back\":false,\"red\":true}" > "$c/c1-1.claim"
+  echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false,\"away\":true,\"back\":false,\"red\":false}" > "$c/c2-2.claim"
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  fx_in 'cd "$R" || exit 3; locked claim c3-3 "$CARDS/c3-3" $$'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$(jq -r .on <<<"$out" 2>/dev/null)" = "c2-2" ] \
+    || fail "not-ready c3-3 overlapping older red away c1-1 and newer plain away c2-2 did not wait on c2-2 (exit $RC): $out"
+}

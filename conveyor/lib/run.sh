@@ -492,7 +492,7 @@ turnopen() {
   # wait for it (the new loop makes the push). due: that script while a push still runs too (turndue()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.
   new=''; turndue; [ -n "$pusher" ] || upkeeps || { [ -n "$FOLLOW" ] && [ "$SECONDS" -lt "$RESTARTGAP" ]; } || new=$due
   packturn
-  [ -n "$nopack" ] || fullreap || : # a full test run's marker whose process is gone (fullreap(), lib/fulltest.sh)
+  [ -n "$nopack" ] || { fullreap || :; relpaused || :; } # a full test or release run whose process is gone (fullreap(), lib/fulltest.sh; relpaused(), lib/pick.sh)
   # The machine hold (mainred.sh machinehold(), issue 221), at every turn: while it stands, this turn picks no card. Said when it
   # changes, as above.
   mhold=''; [ -n "$nopack" ] || mhold=$(machineheld)

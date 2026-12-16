@@ -107,6 +107,24 @@ t_relfixstoppedland() {
     || fail "a stopped record whose fix #20 landed after the stop still did not store #20 landed (exit $RC): $(cat "$run" "$T/$CASE/run.out" 2>/dev/null)"
 }
 
+# Self-heals entry h6f7394e60fae. Bug it catches: once a stopped release's fixes are all stored as landed, every idle
+# poll of relfixes() still read stdb cards and endedrecs() and ran onbelt before returning. When all fixes are already
+# landed, relfixes() must return 0 without calling endedrecs() or reading cards.
+t_relfixstoppednoarchive() {
+  setup '[]'
+  local run=$T/$CASE/cards/release/run.json
+  mkdir -p "${run%/*}" && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+    state: "failed", restarted: null, sha: "abc", reasons: [], waitStopped: "2026-11-19T11:00:00Z", fixes: [{issue: 20, state: "landed"}], fixesRead: 1}' > "$run" \
+    || fail "the fixture could not be made"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'IDLE=60
+    endedrecs() { echo ended >> "$T/$CASE/reads"; }
+    eval "real_$(declare -f stdb)"; stdb() { echo stdb >> "$T/$CASE/reads"; real_stdb "$@"; }
+    cd "$R" && relfixes'
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/reads" ] \
+    || fail "relfixes() on a stopped release with all fixes landed still read records or archive (exit $RC, reads: $(cat "$T/$CASE/reads" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 3169. Bug it catches: the record of a run did not say whether a full `release-run` or `release-run prep`
 # started it, so the restart after its fix cards could not tell an ordered release from the suite alone. A full run's
 # record has full: true; a prep run's has no full key.

@@ -93,6 +93,21 @@ t_pickturnrules() {
     || fail "with cA still ready after control rules P2=off during the plan, the turn ended empty (or gave no why): $out"
 }
 
+# Self-heals entry he8fafa0ea610. Bug it catches: pickempty() returned false on any rule change since the plan before
+# checking whether the plan had a ready candidate to reject, so a genuinely empty queue (no open issues, only waiting
+# cF) reported `none` instead of `empty` after `control rules P2=off`.
+t_pickturnrulesempty() {
+  setup '[]'
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  ppturn 'locked control rules P2=off > /dev/null; echo "rules: $?"' \
+    'eval "$(declare -f turnpick | sed "1s/^turnpick /ptturnpick /")"; turnpick() { ptturnpick; local r=$?; echo "why: ${TURNWHY:-}"; return "$r"; }'
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^rules: 0$' <<<"$out" || fail "control rules P2=off during the plan failed: $out"
+  grep -qx 'why: empty' <<<"$out" \
+    || fail "with no ready candidate in the plan and control rules P2=off during the plan, the turn did not end empty: $out"
+}
+
 # Bug it catches (#3119): the commit compared a review follow-up's split parts by their entries alone, and `retry` of
 # a part blocked twice moves its card's lines out and leaves its entry as it was, so the part was ready again and the
 # follow-up started beside it. Here part cP of #7 (card $a, blocked, given back once before) and follow-up cU of #7 are

@@ -83,10 +83,10 @@ GROWPLAN='def growplan: if type == "array" and all(.[]; type == "object" and (.f
 # again for ten times as many until the answer is short. Bug: a slice older than the newest 1000 issues was not seen.
 # Fails when they cannot be read. openissues() (lib/issues.sh) reads the open issues through it.
 ghissues() { # <state> <fields> [gh issue list arguments]
-  local l lim=1000 s=$1 f=$2; shift 2
+  local l n lim=1000 s=$1 f=$2; shift 2
   while :; do
-    l=$(gh issue list --state "$s" --limit "$lim" --json "$f" "$@") && jq -e 'arrays' <<<"$l" >/dev/null || return 1
-    [ "$(jq length <<<"$l")" -ge "$lim" ] || break; lim=$((lim * 10))
+    l=$(gh issue list --state "$s" --limit "$lim" --json "$f" "$@") && n=$(jq -e 'arrays | length' <<<"$l" 2>/dev/null) && [[ $n =~ ^[0-9]+$ ]] || return 1
+    [ "$n" -ge "$lim" ] || break; lim=$((lim * 10))
   done
   printf '%s\n' "$l"
 }

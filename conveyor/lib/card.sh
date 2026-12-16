@@ -346,6 +346,8 @@ cardissueof() { # <card> <issue> <branch or ""> <tip> [base]
 # The worktree's dependencies and the brief (sprompt), with the resume of a retried card (resumeplan()). go: ''.
 cardopen() {
   # Its issue's retried lines, read by prior() and carried(), kept in this shell (stdb, lib/records.sh).
+  # shellcheck disable=SC2034 # GHRETRY is read by ghissue() and ghback() in lib/ghlimit.sh
+  local GHRETRY=$wt.ghretry
   [ "$n" = 0 ] || stdb ask issue retried "$n" >/dev/null 2>&1 || :
   local ierr irc; issue=$(cardissueof "$c" "$n" "$br" "$tip" 2>"$wt.issueerr"); irc=$?; ierr=$(cat -- "$wt.issueerr" 2>/dev/null); rm -f -- "$wt.issueerr"; [ -z "$ierr" ] || printf '%s\n' "$ierr" >&2; [ "$irc" = 0 ] && ierr='' || { [ "$irc" != 3 ] || ! ghback "$c" "$n" "$wt" || return 0; issue=''; ierr=$(grep -E "^conveyor: #$n([: ]|\$)" <<<"$ierr" | tail -n 1 | sed 's/^conveyor: //'); } # 3: GitHub's limit refused the read: the card is given back, not blocked (ghback(), lib/ghlimit.sh)
   # With approval off, the issue's own section and conditions still bind the review (visplan).
