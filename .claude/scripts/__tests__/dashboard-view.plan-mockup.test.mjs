@@ -36,10 +36,10 @@ test('a live mockup must count up without a refresh and block conflicting action
   tick(w, 1000);
   assert.match(bar(), /1m 3s · process alive, last output 4 s ago/);
   assert.equal($(w, '#plan-stage-3, #plan-change-text, #plan-mock-create'), null);
-  const check = (selector, locked) => {
+  const check = (selector, locked, idleTitle = '') => {
     const b = $(w, selector);
     assert.equal(b.disabled, locked, selector);
-    assert.equal(b.title, locked ? 'A run of this plan is in flight' : '', selector);
+    assert.equal(b.title, locked ? 'A run of this plan is in flight' : idleTitle, selector);
   };
   const controls = (locked) => {
     for (const act of ['rename', 'copy', 'archive', 'delete']) check(`#plan-${act}-${PLAN.id}`, locked);
@@ -48,7 +48,7 @@ test('a live mockup must count up without a refresh and block conflicting action
     const brief = $(w, '#plan-brief');
     brief.value = 'Check run lock';
     brief.dispatchEvent(new w.Event('input', { bubbles: true }));
-    check('#plan-start', locked);
+    check('#plan-start', locked, 'Start Planning (Cmd+Enter or Ctrl+Enter)');
   };
   controls(true);
   // When the planner and review share a number, only the review owns this output and cost.
