@@ -658,7 +658,7 @@ publish_lock() {
 # (ledger_key). While the live feed's key is the kept one, the kept copy is printed; the page server's POST /control
 # drops the kept copy and key, so the next ask builds again. With no key (no live feed, or a record with no
 # historySum) the copy is printed while it is under HISTORY_TTL seconds old. The rest of each record is the live
-# feed's (with none running, read as a cycle reads it), the other parts those the last cycle kept. A host that gives no
+# feed's (with none running, read as a cycle reads it), and the limit part is the one the last cycle kept. A host that gives no
 # history of every record prints nothing: exit 1. The page server reads the same key and copy itself (kept_history).
 # ledger_key <conveyor.json>: each record's repo, snapshot historySum (the cksum of its history less the Metrics cards'
 # wait and run times, so any other change to an entry changes it, and the clock alone does not) and day, as one line;
@@ -680,7 +680,7 @@ history() {
   cmd=$(jq -r --arg e "$engine/conveyor/conveyor.sh" 'map("CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) history") | join(" && ") + " && echo @@end"' <<<"$recs")
   onhost "$cmd" > "$RUN/history" 2>"$RUN/err-history" \
     || { echo "dashboard: $host gave no history: $(hostwhy "$RUN/err-history" $?)" >&2; return 1; }
-  { [ -n "$live" ] || conveyor > "$RUN/conveyor.json"; } && kept_parts || return 1
+  { [ -n "$live" ] || conveyor > "$RUN/conveyor.json"; } && kept_parts limit || return 1
   jq -c --argjson recs "$recs" --rawfile h "$RUN/history" '($h | split("\n")) as $l | ($recs | length) as $n
     | if ($l | index("@@end")) != $n or (.records | type) != "array" then error("no history of every record") else . end
     | ([range(0; $n) as $i | {key: $recs[$i].repo, value: ($l[$i] | fromjson | objects)}] | from_entries) as $x
@@ -688,7 +688,7 @@ history() {
         | .cost.cards = $o.cost.cards | .cost.unpriced = $o.cost.unpriced | .declinedRest = $o.declinedRest) end)' \
     "$RUN/conveyor.json" > "$RUN/conveyor.whole" 2>"$RUN/err-history" && mv -f "$RUN/conveyor.whole" "$RUN/conveyor.json" \
     || { echo "dashboard: $host gave no history of every record" >&2; return 1; }
-  panels | jq -c '{updatedAt, panels: (.panels | {landed, metrics, cost, declined})}' > "$RUN/out" && [ -s "$RUN/out" ] \
+  panels history > "$RUN/out" && [ -s "$RUN/out" ] \
     && mv -f "$RUN/out" "$f" || return 1
   # The key of the copy now kept; none with no key, so a later live feed's key never matches a copy built without it.
   if [ -n "$key" ]; then printf '%s\n' "$key" > "$RUN/key" && mv -f "$RUN/key" "$k"; else rm -f "$k"; fi

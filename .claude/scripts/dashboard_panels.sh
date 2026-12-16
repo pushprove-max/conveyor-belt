@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard.sh, sourced by it, never run: the data contract of data.js, the jq program that cuts the page's
-# parts (PANELS_JQ), the builds of data.js (render, publish, republish) and the Health panel's reads (work, tuning, perf).
+# A part of dashboard.sh, sourced by it, never run: the data contract of data.js, the jq programs that cut the page's
+# parts (PANELS_JQ and PANELS_HISTORY_JQ), the builds of data.js (render, publish, republish) and the Health panel's reads (work, tuning, perf).
 #
 # The data contract: {updatedAt, panels}. panels holds one part per panel of the page, under the panel's id, and a
 # panel reads its own part and no other: {error, data}. error (a sentence) with data null means the part could not
@@ -212,8 +212,9 @@
 # The Foreman's watchers read panels.health.data.limit from the same file (each Foreman reads its own projects'
 # decisions from their ledgers, not panels.needs).
 
-# The page's parts from the five reads. One jq program, so every panel's part is cut from the same answers.
-PANELS_JQ='
+# Shared jq helpers and the four historical panels (landed, metrics, cost, declined), used by both PANELS_HISTORY_JQ
+# (--history) and PANELS_JQ (full builds) so their shapes and figures never diverge.
+PANELS_HISTORY_DEFS_JQ='
   def total: if length == 0 then 0 elif any(. == null) then null else add * 10000 | round / 10000 end;
   # A project'"'"'s GOs of first reviews, whole: its cost.firstGoCount, or from an older snapshot its share (to 3 places) of firstGoOf rounded whole (0.14 of 559 is 78); null with none.
   def gocount: if (.firstGoOf | type) == "number" and .firstGoOf > 0 and (.firstGo | type) == "number" then (.firstGoCount | numbers) // (.firstGo * .firstGoOf | round) else null end;
@@ -227,12 +228,9 @@ PANELS_JQ='
   # A card whose track the page draws carries the rule Skip the Test step of its own project (the snapshot'"'"'s
   # testSkip): true, false, or null when the snapshot does not say (from an older engine).
   def skips($r): . + {testSkip: ($r.snap.testSkip | if type == "boolean" then . else null end)};
-  def few($r): map(tag($r) | {repo, card, issue, title, url} + .);
   # From the first pick-up of the work of the card to its landing: totalSec of the snapshot, else the time in its card id.
   def took: (.totalSec | numbers) // (try ((.card | capture("^c(?<d>[0-9]{8}T[0-9]{6})-").d | strptime("%Y%m%dT%H%M%S") | mktime) as $s
     | ((.time | fromdate) - $s) | select(. >= 0)) catch null) // null;
-  # A card the live feed says its host gave back (retried) has no Foreman note: the retry ended it before the next snapshot comes.
-  def given($r): .card | IN($r.retried | arrays | .[] | objects | .card);
   # The weekly limit at its reset, at the pace of the last 24 hours (the limit is the machine one, so every record
   # counts): ptsPerHour is the limitPts24h of every record (snapshot metrics.projection) over the hours of the 24 to
   # $nowt in which a bucket of any record (metrics.rates.h24) is a running hour, each hour counted once; every hour
@@ -248,6 +246,109 @@ PANELS_JQ='
         | (if $at == null then null else [($at - $nowt) / 3600, 0] | max end) as $h
         | {ptsPerHour: ($p * 10000 | round / 10000), projectedPct: (if $h == null then null else [$u + $p * $h, 100] | min | . * 10 | round / 10 end),
            hoursToReset: (if $h == null then null else $h * 1000 | round / 1000 end)} end;
+  def landed_cards($R): $R // [] | map(. as $r | .snap.landed[] | tag($r) | skips($r) | . + {tookSec: took}) | sort_by(.time) | reverse;
+  def panel_landed($R; $cerr; $landed): if $R == null then {error: $cerr, data: null} else {error: null, data: {day: $R[0].snap.day, cards: $landed,
+    count: ([$R[].snap.landedCount] | if all(.[]; type == "number") then add // 0 else null end), byRepo: ($R | map({key: .repo, value: {count: (.snap.landedCount | numbers // null)}}) | from_entries)}} end;
+  # Declined: the declined list of every record (lines: the declined of its snapshot; rest: its declinedRest; none from an
+  # older snapshot), newest first; review: the time of the review a line was declined in (its Reviewed lines fold).
+  def panel_declined($R; $cerr): if $R == null then {error: $cerr, data: null} else {error: null, data: ({lines: "declined", rest: "declinedRest"} | map_values(. as $k
+       | $R | map(. as $r | .snap[$k] | arrays | .[] | objects | tag($r)
+       | {repo, repoUrl: ($r.repoUrl // null), id, time, card, issue, name: (.name // null), url, finding, by, why, built: (.built // null), dismissed: (.dismissed // null), round: (.round // null), findings: (.findings // null), review: (.review | strings // null)}) | sort_by(.time) | reverse))
+       # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries keep heal (healof).
+       # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
+       # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
+       + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), readAt: ($r.readAt // null), sorted: (.sorted // null), areas: (.areas // []),
+           days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null),
+           entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
+             from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
+           batched: (.batched | objects // {}),
+           docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], batched: {}, entries: []},
+           dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}]}]}} end;
+  def panel_cost($R; $cerr; $lim): if $R == null and $lim.limit == null then {error: "Nothing could be read. Cards: \($cerr). Usage: \($lim.error).", data: null}
+     else {error: null, data: {
+       cards: (if $R == null then null else
+         {day: $R[0].snap.day, todayUsd: ([$R[].snap.cost.today] | total), weekUsd: ([$R[].snap.cost.week] | total),
+          landedAfter: ([$R[].snap.cost.landedAfter | to_entries[]] | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries),
+          perLandedUsd: ($R | perlanded),
+          # firstGoCount: every project'"'"'s GOs of first reviews (gocount) added, the count the page'"'"'s percent is of, as a share to 3 places is not exact (125 of 1004 is 0.125); firstGo: their share of all reviewed landings, to 3 places; null with none.
+          firstGoCount: ([$R[].snap.cost | gocount | numbers] | if length == 0 then null else add end), firstGo: ([$R[].snap.cost | select(gocount != null)] | if length == 0 then null else (map(gocount) | add) / (map(.firstGoOf) | add) * 1000 | round / 1000 end),
+          firstGoOf: ([$R[].snap.cost.firstGoOf | numbers] | add // 0),
+          unpricedSteps: ([$R[].snap.cost.unpricedSteps] | add),
+          # The figures above are the dollars of the priced steps: how many steps each leaves out, and which and why
+          # (null from a snapshot from before it said so: there a figure with an unpriced step is null instead).
+          todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), weekLeftOut: ([$R[].snap.cost.weekLeftOut | numbers] | add // 0),
+          perLandedLeftOut: ([$R[].snap.cost.perLandedLeftOut | numbers] | add // 0),
+          # How many of the priced steps of each figure are priced as an estimate: the figure is then shown as one.
+          todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), weekEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0),
+          perLandedEstimate: ($R | perlandedest),
+          # The figures of each project on its own, shown in place of the sums when the page is filtered to one project.
+          byRepo: ($R | map({key: .repo, value: (.snap.cost | {todayUsd: .today, weekUsd: .week, perLandedUsd: .perLanded, landedAfter, firstGo: (.firstGo | numbers // null), firstGoCount: gocount, firstGoOf: (.firstGoOf | numbers // 0), unpricedSteps,
+            todayLeftOut: (.todayLeftOut | numbers // 0), weekLeftOut: (.weekLeftOut | numbers // 0), perLandedLeftOut: (.perLandedLeftOut | numbers // 0),
+            todayEstimate: (.todayEstimate | numbers // 0), weekEstimate: (.weekEstimate | numbers // 0), perLandedEstimate: (.perLandedEstimate | numbers // 0)})}) | from_entries),
+          unpriced: (if any($R[]; .snap.cost.unpriced | type != "array") then null
+            else [$R[] as $r | $r.snap.cost.unpriced[] | tag($r) | {repo, card, issue, url, step, time, why} + (if .name then {name} else {} end)] end),
+          # Every card with a step in the 7 days, the rows of each record in its own order (the one worked on last
+          # first); null when the snapshot of a record is from before it carried the rows.
+          perCard: (if any($R[]; .snap.cost.cards | type != "array") then null
+            else [$R[] as $r | $r.snap.cost.cards[] | tag($r) | {repo, card, issue, title, url, state, runs, todayUsd: .today, weekUsd: .week,
+              todayEstimate: (.todayEstimate | numbers // 0), weekEstimate: (.weekEstimate | numbers // 0)} + (if .name then {name} else {} end)] end),
+          # The cards of the rule Pick settings by group and builder choice, the rows of each record with its repo; null when the
+          # snapshot of a record is from before it carried them.
+          picks: (if any($R[]; .snap.cost.picks | type != "array") then null else [$R[] as $r | $r.snap.cost.picks[] | {repo: $r.repo} + .] end),
+          # Each record whose engine runs the judge replay study: its repoUrl, its last replay (null when none ran; each finding
+          # where the two differ with its issue url, link) and its judge settings, whose models the replay can be asked on.
+          replays: [$R[] as $r | select($r.snap.cost | has("replay")) | {repo: $r.repo, repoUrl: ($r.repoUrl // null), last: ($r.snap.cost.replay | if type == "object" and (.differ | type) == "array" then .differ |= map(if type == "object" then . + {url: link($r)} else . end) else . end), judge: ($r.snap.modelSettings.judge // null)}]} end),
+       cardsError: $cerr,
+       sessions: (if $lim.limit == null then null else {todayUsd: $lim.limit.today.spentUsd, todayComplete: ($lim.limit.today.complete // false), weekUsd: ($lim.limit.cost.week // null)} end),
+       sessionsError: $lim.error}} end;
+  # What Conveyor measured: the totals of each record for today, the 7 days and the 7 before them, each of the 7
+  # days and the slots of today by hour, and every card of the 7 days with its own measurements; cards null when the
+  # snapshot of a record is from before it carried them (and prev, days and slots null from one before those).
+  # rates and projection: the sums by running hour of the snapshot (metrics.rates, metrics.projection), for the
+  # sections of the panel; null from a snapshot from before them.
+  # toReset: the cards and dollars of each record to the limit reset, at its h24 rates (null where one is null).
+  def panel_metrics($R; $cerr; $lim; $at): if $R == null then {error: $cerr, data: null} else limproj($R; $lim.limit; $at | fromdate) as $lp | {error: null, data: {
+       records: [$R[] | {repo, today: (.snap.metrics.today // null), week: (.snap.metrics.week // null), prev: (.snap.metrics.prev // null),
+         days: (.snap.metrics.days // null), slots: (.snap.metrics.slots // null), reviewerRates: (.snap.reviewerRates | arrays // null),
+         guardWindows: ((.snap.metrics.guardWindows | arrays) // []),
+         rates: (.snap.metrics.rates | objects // null), projection: (.snap.metrics.projection | objects // null),
+         toReset: ((.snap.metrics.rates.h24? // null) as $h | (($h | objects | .cardsPerHour | numbers) // null) as $c
+           | (($h | objects | .usdPerHour | numbers) // null) as $d
+           | {cards: (if $lp.hoursToReset == null or $c == null then null else $c * $lp.hoursToReset | . * 100 | round / 100 end),
+              usd: (if $lp.hoursToReset == null or $d == null then null else $d * $lp.hoursToReset | . * 100 | round / 100 end)})}],
+       # limitHistory: none from a limit part read before its reset passed (a --publish before the next cycle reuses it): its readings are the week before.
+       limitProjection: $lp, limitHistory: (($lim.limit | objects | if (.resetsAt | strings | fromdate? // null) as $r | $r != null and $r <= ($at | fromdate) then [] else .history | arrays end) // null),
+       cards: (if any($R[]; .snap.metrics.cards | type != "array") then null
+         else [$R[] as $r | $r.snap.metrics.cards[] | tag($r) | {repo, card, issue, title, url, state, at, metrics} + (if .name then {name} else {} end)] end),
+       # The steps of the last 25 h of every card, past the newest cards above (snapshot metrics.steps), for the cache-write alert.
+       steps: [$R[] as $r | $r.snap.metrics.steps // [] | .[] | objects | tag($r) | {repo, card, issue, steps} + (if .name then {name} else {} end)],
+       # The 7 days side by side: each project (projects, each naming its repo) and the machine. The time to land of the machine is the median over the landed cards of every project (an issue
+       # already fixed, closed, is landed too, as in the median of each project; one closed while blocked has no time to land), never a mean of their medians; null when a record gave no cards.
+       # usd is the dollars of the priced steps, usdLeftOut the steps it leaves out (weekLeftOut of cost). blocked and firstGo (the share of first reviews passed) are those of metrics.week, runHours, cardsPerRunH and usdPerRunH those of metrics.rates.d7,
+       # perLandedUsd that of Cost (cost.perLanded; perlanded for the machine), and perLandedEstimate its steps priced as an estimate (of the landed cards alone, not the week of usdEstimate). The machine adds blocked and running hours, takes firstGo from every week'"'"'s firstReviewGo of firstReviewOf added (the cards of each project'"'"'s own share; one project'"'"'s own share where a snapshot kept from before the counts has none), and its rates from the sums, never a mean; each null where a project gave none.
+       compare: (def d7: (.snap.metrics.rates | objects | .d7 | objects) // {}; def sum: if length == 0 or any(type != "number") then null else add end; def per($u; $n; $p): if ($u | type) == "number" and ($n | type) == "number" and $n > 0 then $u / $n * $p | round / $p else null end;
+         {projects: [$R[] | .snap.metrics.week as $w | d7 as $h | {repo, landed: ($w.landed // null), blocked: ($w.blocked | numbers // null), firstGo: ($w.firstReviewPass | numbers // null), leadSec: ($w.leadSec.p50 // null), usd: .snap.cost.week,
+           usdLeftOut: (.snap.cost.weekLeftOut | numbers // 0), usdEstimate: (.snap.cost.weekEstimate | numbers // 0), runHours: ($h.runningHours | numbers // null), cardsPerRunH: ($h.cardsPerHour | numbers // null), usdPerRunH: ($h.usdPerHour | numbers // null), perLandedUsd: (.snap.cost.perLanded | numbers // null), perLandedEstimate: (.snap.cost.perLandedEstimate | numbers // 0)}],
+         machine: ({landed: ([$R[].snap.metrics.week.landed] | if any(. == null) then null else add end), blocked: ([$R[].snap.metrics.week.blocked] | sum), runHours: ([$R[] | d7.runningHours] | sum),
+             firstGo: (per([$R[].snap.metrics.week.firstReviewGo] | sum; [$R[].snap.metrics.week.firstReviewOf] | sum; 1000)
+               // ([$R[].snap.metrics.week.firstReviewPass | numbers] | if ($R | length) == 1 and length == 1 then .[0] else null end)),
+             leadSec: (if any($R[]; .snap.metrics.cards | type != "array") then null else [$R[].snap.metrics.cards[] | select(.state | IN("landed", "closed")) | .metrics.leadSec | numbers] | sort
+                 | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 | round end end), usd: ([$R[].snap.cost.week] | total), usdLeftOut: ([$R[].snap.cost.weekLeftOut | numbers] | add // 0), usdEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0), perLandedUsd: ($R | perlanded), perLandedEstimate: ($R | perlandedest)} | . + {cardsPerRunH: per([$R[] | d7.landed] | sum; .runHours; 1000), usdPerRunH: per([$R[] | d7.usd] | sum; .runHours; 10000)})})}} end;
+'
+# The four historical panels alone, for --history: reads only $conv and $lim and skips the other 11 panels.
+PANELS_HISTORY_JQ="$PANELS_HISTORY_DEFS_JQ"'
+  $conv.records as $R | $conv.error as $cerr
+  | landed_cards($R) as $landed
+  | {landed: panel_landed($R; $cerr; $landed),
+     metrics: panel_metrics($R; $cerr; $lim; $at),
+     cost: panel_cost($R; $cerr; $lim),
+     declined: panel_declined($R; $cerr)}'
+
+# The page's parts from the five reads. One jq program, so every panel's part is cut from the same answers.
+PANELS_JQ="$PANELS_HISTORY_DEFS_JQ"'
+  def few($r): map(tag($r) | {repo, card, issue, title, url} + .);
+  # A card the live feed says its host gave back (retried) has no Foreman note: the retry ended it before the next snapshot comes.
+  def given($r): .card | IN($r.retried | arrays | .[] | objects | .card);
   # The state of the machine of the records (the record list): not read (its host file does not read), paused (the
   # host file says so), running (a loop of one of them runs), else stopped.
   def mstate: ([.[].snap.health.machine | objects][0] // null) as $m
@@ -378,7 +479,7 @@ PANELS_JQ='
        prices: ($s.prices | if type == "object" then . + {missing: [$s.needsYou.prices.models | arrays | .[] | strings]} else null end), standing: ($s.standing // null), pushCheck: ($s.pushCheck | if type == "boolean" then . else null end), lintCommands: ($s.lintCommands | if type == "array" then . else null end), serena: ($s.serena | if type == "object" then . else null end), open: openOf($r), readAt: ($r.readAt // null)} + ($s // {} | with_entries(select(.key | IN("packReviews", "reviewStops"))));
   $conv.records as $R | $conv.error as $cerr
   | ($R // [] | map(. as $r | .snap.belt[] | tag($r) | skips($r))) as $belt
-  | ($R // [] | map(. as $r | .snap.landed[] | tag($r) | skips($r) | . + {tookSec: took}) | sort_by(.time) | reverse) as $landed
+  | landed_cards($R) as $landed
   # A record whose snapshot is behind its card records (recordsNewer, with recordsNow: conveyor.sh snapshot) has its
   # cards stopped for the owner from the records now, which stay current while a new snapshot takes minutes (#1101): its
   # waiting, the cards they hold stopped for the owner'"'"'s yes, and its blocked, those they hold blocked otherwise. A card
@@ -477,26 +578,11 @@ PANELS_JQ='
         behind: [$behind[] | {repo, at}], pushes: [$R[] | . as $r | .snap as $s | {repo, lastPushAt: ($r.lastPushAt // null), unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), sha: (.sha // null), since}) | few($r) end), suite: ($s.fullTest // null | if . == null then null elif .running != null then "running" else (.last.state // null) end), landingPr: ($s.health.landingPr // null | if (.number | type) == "number" then {number, url: (.url // null)} else null end), checkRun: ($s.checkRun // null | if (.done | type) == "number" and (.all | type) == "number" then {name: (.name // null), done, all, failed: (.counts.failed // 0)} else null end)}], followups: [$R[] | .snap as $s | {repo, cards: [($s.queue.cards // []) | arrays | .[] | objects | select(.cardKind == "followup") | {card, cardKind, held: (.held == true), rule: (.rule // null), waitsFor: (.waitsFor // []), release: (.release // null)}], queue: [(($s.queue.order // []) + ($s.queue.holding // [])) | arrays | .[] | objects | select(.followup == true) | {issue, followup}]}],
         byRepo: ($R | map(.repo as $p | {key: .repo, value: {cap: (.snap.health.builderCap | if type == "number" then . else null end),
           building: (first($behind[] | select(.repo == $p) | .building | numbers) // null)}}) | from_entries)}} end),
-   landed: (if $R == null then {error: $cerr, data: null} else {error: null, data: {day: $R[0].snap.day, cards: $landed,
-     count: ([$R[].snap.landedCount] | if all(.[]; type == "number") then add // 0 else null end), byRepo: ($R | map({key: .repo, value: {count: (.snap.landedCount | numbers // null)}}) | from_entries)}} end),
+   landed: panel_landed($R; $cerr; $landed),
    # Release: the main of each record as its Release panel shows it, and its whole-suite runs (release and suites of
    # the snapshot; null from a snapshot from before them), with the address of its repository for the issue links.
    release: (if $R == null then {error: $cerr, data: null} else {error: null, data: {records: ($R | map({repo, url: .repoUrl, release: (.snap.release // null), suites: (.snap.suites // null), suiteMachine: (.snap.control.suiteMachine // null), suiteMode: (.snap.control.suiteMode // null)}))}} end),
-   # Declined: the declined list of every record (lines: the declined of its snapshot; rest: its declinedRest; none from an
-   # older snapshot), newest first; review: the time of the review a line was declined in (its Reviewed lines fold).
-   declined: (if $R == null then {error: $cerr, data: null} else {error: null, data: ({lines: "declined", rest: "declinedRest"} | map_values(. as $k
-        | $R | map(. as $r | .snap[$k] | arrays | .[] | objects | tag($r)
-        | {repo, repoUrl: ($r.repoUrl // null), id, time, card, issue, name: (.name // null), url, finding, by, why, built: (.built // null), dismissed: (.dismissed // null), round: (.round // null), findings: (.findings // null), review: (.review | strings // null)}) | sort_by(.time) | reverse))
-        # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries keep heal (healof).
-        # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
-        # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
-        + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), readAt: ($r.readAt // null), sorted: (.sorted // null), areas: (.areas // []),
-            days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null),
-            entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
-              from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
-            batched: (.batched | objects // {}),
-            docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], batched: {}, entries: []},
-            dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}]}]}} end),
+   declined: panel_declined($R; $cerr),
    # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and the rows of Landed today, with step and split, so
    # the page leaves out a split umbrella with the one rule of the Board (DASH_APP.splitUmbrella, as panels/landed.js LANDING),
    # each card with what its lane, bay and details show.
@@ -541,43 +627,7 @@ PANELS_JQ='
    lanes: (if ($lanes.error // null) != null then {error: $lanes.error, data: null} else {error: null, data: {
         records: ($lanes.records | map(.repo as $repo | .fast |= (if . != null and .present then . + {landing: landing(.; $repo)} else . end))),
         cardsError: $cerr}} end),
-   cost: (if $R == null and $lim.limit == null then {error: "Nothing could be read. Cards: \($cerr). Usage: \($lim.error).", data: null}
-      else {error: null, data: {
-        cards: (if $R == null then null else
-          {day: $R[0].snap.day, todayUsd: ([$R[].snap.cost.today] | total), weekUsd: ([$R[].snap.cost.week] | total),
-           landedAfter: ([$R[].snap.cost.landedAfter | to_entries[]] | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries),
-           perLandedUsd: ($R | perlanded),
-           # firstGoCount: every project'"'"'s GOs of first reviews (gocount) added, the count the page'"'"'s percent is of, as a share to 3 places is not exact (125 of 1004 is 0.125); firstGo: their share of all reviewed landings, to 3 places; null with none.
-           firstGoCount: ([$R[].snap.cost | gocount | numbers] | if length == 0 then null else add end), firstGo: ([$R[].snap.cost | select(gocount != null)] | if length == 0 then null else (map(gocount) | add) / (map(.firstGoOf) | add) * 1000 | round / 1000 end),
-           firstGoOf: ([$R[].snap.cost.firstGoOf | numbers] | add // 0),
-           unpricedSteps: ([$R[].snap.cost.unpricedSteps] | add),
-           # The figures above are the dollars of the priced steps: how many steps each leaves out, and which and why
-           # (null from a snapshot from before it said so: there a figure with an unpriced step is null instead).
-           todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), weekLeftOut: ([$R[].snap.cost.weekLeftOut | numbers] | add // 0),
-           perLandedLeftOut: ([$R[].snap.cost.perLandedLeftOut | numbers] | add // 0),
-           # How many of the priced steps of each figure are priced as an estimate: the figure is then shown as one.
-           todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), weekEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0),
-           perLandedEstimate: ($R | perlandedest),
-           # The figures of each project on its own, shown in place of the sums when the page is filtered to one project.
-           byRepo: ($R | map({key: .repo, value: (.snap.cost | {todayUsd: .today, weekUsd: .week, perLandedUsd: .perLanded, landedAfter, firstGo: (.firstGo | numbers // null), firstGoCount: gocount, firstGoOf: (.firstGoOf | numbers // 0), unpricedSteps,
-             todayLeftOut: (.todayLeftOut | numbers // 0), weekLeftOut: (.weekLeftOut | numbers // 0), perLandedLeftOut: (.perLandedLeftOut | numbers // 0),
-             todayEstimate: (.todayEstimate | numbers // 0), weekEstimate: (.weekEstimate | numbers // 0), perLandedEstimate: (.perLandedEstimate | numbers // 0)})}) | from_entries),
-           unpriced: (if any($R[]; .snap.cost.unpriced | type != "array") then null
-             else [$R[] as $r | $r.snap.cost.unpriced[] | tag($r) | {repo, card, issue, url, step, time, why} + (if .name then {name} else {} end)] end),
-           # Every card with a step in the 7 days, the rows of each record in its own order (the one worked on last
-           # first); null when the snapshot of a record is from before it carried the rows.
-           perCard: (if any($R[]; .snap.cost.cards | type != "array") then null
-             else [$R[] as $r | $r.snap.cost.cards[] | tag($r) | {repo, card, issue, title, url, state, runs, todayUsd: .today, weekUsd: .week,
-               todayEstimate: (.todayEstimate | numbers // 0), weekEstimate: (.weekEstimate | numbers // 0)} + (if .name then {name} else {} end)] end),
-           # The cards of the rule Pick settings by group and builder choice, the rows of each record with its repo; null when the
-           # snapshot of a record is from before it carried them.
-           picks: (if any($R[]; .snap.cost.picks | type != "array") then null else [$R[] as $r | $r.snap.cost.picks[] | {repo: $r.repo} + .] end),
-           # Each record whose engine runs the judge replay study: its repoUrl, its last replay (null when none ran; each finding
-           # where the two differ with its issue url, link) and its judge settings, whose models the replay can be asked on.
-           replays: [$R[] as $r | select($r.snap.cost | has("replay")) | {repo: $r.repo, repoUrl: ($r.repoUrl // null), last: ($r.snap.cost.replay | if type == "object" and (.differ | type) == "array" then .differ |= map(if type == "object" then . + {url: link($r)} else . end) else . end), judge: ($r.snap.modelSettings.judge // null)}]} end),
-        cardsError: $cerr,
-        sessions: (if $lim.limit == null then null else {todayUsd: $lim.limit.today.spentUsd, todayComplete: ($lim.limit.today.complete // false), weekUsd: ($lim.limit.cost.week // null)} end),
-        sessionsError: $lim.error}} end),
+   cost: panel_cost($R; $cerr; $lim),
    # The Board: the loop on the main of host.json, as the control record steers it (boardOf, above).
    # Its checkRuns: the check run of each record whose pack names checks.progress, as its snapshot gives it, with its
    # repo (a record that steers nothing runs checks too, so they come when no record is steered as well); no field
@@ -622,39 +672,7 @@ PANELS_JQ='
       def benchOf: {repo, bench: (.snap.bench | objects // null), drift: (.snap.drift | objects // null), guard: ((.snap.control | objects | .guard) // null)};
       {error: null, data: (([$R[] | select(.steered)][0] | if . == null then {repo: null} else benchOf end)
           + {repos: [$R[].repo], others: ([$R[] | select(.steered | not) | {key: .repo, value: benchOf}] | from_entries)})} end),
-   # What Conveyor measured: the totals of each record for today, the 7 days and the 7 before them, each of the 7
-   # days and the slots of today by hour, and every card of the 7 days with its own measurements; cards null when the
-   # snapshot of a record is from before it carried them (and prev, days and slots null from one before those).
-   # rates and projection: the sums by running hour of the snapshot (metrics.rates, metrics.projection), for the
-   # sections of the panel; null from a snapshot from before them.
-   # toReset: the cards and dollars of each record to the limit reset, at its h24 rates (null where one is null).
-   metrics: (if $R == null then {error: $cerr, data: null} else limproj($R; $lim.limit; $at | fromdate) as $lp | {error: null, data: {
-        records: [$R[] | {repo, today: (.snap.metrics.today // null), week: (.snap.metrics.week // null), prev: (.snap.metrics.prev // null),
-          days: (.snap.metrics.days // null), slots: (.snap.metrics.slots // null), reviewerRates: (.snap.reviewerRates | arrays // null),
-          guardWindows: ((.snap.metrics.guardWindows | arrays) // []),
-          rates: (.snap.metrics.rates | objects // null), projection: (.snap.metrics.projection | objects // null),
-          toReset: ((.snap.metrics.rates.h24? // null) as $h | (($h | objects | .cardsPerHour | numbers) // null) as $c
-            | (($h | objects | .usdPerHour | numbers) // null) as $d
-            | {cards: (if $lp.hoursToReset == null or $c == null then null else $c * $lp.hoursToReset | . * 100 | round / 100 end),
-               usd: (if $lp.hoursToReset == null or $d == null then null else $d * $lp.hoursToReset | . * 100 | round / 100 end)})}],
-        # limitHistory: none from a limit part read before its reset passed (a --publish before the next cycle reuses it): its readings are the week before.
-        limitProjection: $lp, limitHistory: (($lim.limit | objects | if (.resetsAt | strings | fromdate? // null) as $r | $r != null and $r <= ($at | fromdate) then [] else .history | arrays end) // null),
-        cards: (if any($R[]; .snap.metrics.cards | type != "array") then null
-          else [$R[] as $r | $r.snap.metrics.cards[] | tag($r) | {repo, card, issue, title, url, state, at, metrics} + (if .name then {name} else {} end)] end),
-        # The steps of the last 25 h of every card, past the newest cards above (snapshot metrics.steps), for the cache-write alert.
-        steps: [$R[] as $r | $r.snap.metrics.steps // [] | .[] | objects | tag($r) | {repo, card, issue, steps} + (if .name then {name} else {} end)],
-        # The 7 days side by side: each project (projects, each naming its repo) and the machine. The time to land of the machine is the median over the landed cards of every project (an issue
-        # already fixed, closed, is landed too, as in the median of each project; one closed while blocked has no time to land), never a mean of their medians; null when a record gave no cards.
-        # usd is the dollars of the priced steps, usdLeftOut the steps it leaves out (weekLeftOut of cost). blocked and firstGo (the share of first reviews passed) are those of metrics.week, runHours, cardsPerRunH and usdPerRunH those of metrics.rates.d7,
-        # perLandedUsd that of Cost (cost.perLanded; perlanded for the machine), and perLandedEstimate its steps priced as an estimate (of the landed cards alone, not the week of usdEstimate). The machine adds blocked and running hours, takes firstGo from every week'"'"'s firstReviewGo of firstReviewOf added (the cards of each project'"'"'s own share; one project'"'"'s own share where a snapshot kept from before the counts has none), and its rates from the sums, never a mean; each null where a project gave none.
-        compare: (def d7: (.snap.metrics.rates | objects | .d7 | objects) // {}; def sum: if length == 0 or any(type != "number") then null else add end; def per($u; $n; $p): if ($u | type) == "number" and ($n | type) == "number" and $n > 0 then $u / $n * $p | round / $p else null end;
-          {projects: [$R[] | .snap.metrics.week as $w | d7 as $h | {repo, landed: ($w.landed // null), blocked: ($w.blocked | numbers // null), firstGo: ($w.firstReviewPass | numbers // null), leadSec: ($w.leadSec.p50 // null), usd: .snap.cost.week,
-            usdLeftOut: (.snap.cost.weekLeftOut | numbers // 0), usdEstimate: (.snap.cost.weekEstimate | numbers // 0), runHours: ($h.runningHours | numbers // null), cardsPerRunH: ($h.cardsPerHour | numbers // null), usdPerRunH: ($h.usdPerHour | numbers // null), perLandedUsd: (.snap.cost.perLanded | numbers // null), perLandedEstimate: (.snap.cost.perLandedEstimate | numbers // 0)}],
-          machine: ({landed: ([$R[].snap.metrics.week.landed] | if any(. == null) then null else add end), blocked: ([$R[].snap.metrics.week.blocked] | sum), runHours: ([$R[] | d7.runningHours] | sum),
-              firstGo: (per([$R[].snap.metrics.week.firstReviewGo] | sum; [$R[].snap.metrics.week.firstReviewOf] | sum; 1000)
-                // ([$R[].snap.metrics.week.firstReviewPass | numbers] | if ($R | length) == 1 and length == 1 then .[0] else null end)),
-              leadSec: (if any($R[]; .snap.metrics.cards | type != "array") then null else [$R[].snap.metrics.cards[] | select(.state | IN("landed", "closed")) | .metrics.leadSec | numbers] | sort
-                  | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 | round end end), usd: ([$R[].snap.cost.week] | total), usdLeftOut: ([$R[].snap.cost.weekLeftOut | numbers] | add // 0), usdEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0), perLandedUsd: ($R | perlanded), perLandedEstimate: ($R | perlandedest)} | . + {cardsPerRunH: per([$R[] | d7.landed] | sum; .runHours; 1000), usdPerRunH: per([$R[] | d7.usd] | sum; .runHours; 10000)})})}} end),
+   metrics: panel_metrics($R; $cerr; $lim; $at),
    # The one Conveyor of the machine over every project, each project on its own, and each Foreman. The settings of
    # the machine are those of the host file on the host, as the health of every record names them (health.machine;
    # null from a host file that sets none, and from a snapshot from before it said). A card holds a slot from its
@@ -746,12 +764,18 @@ render() {
   publish
 }
 
-# panels [limit] -- {updatedAt, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
+# panels [limit|history] -- {updatedAt, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
-# not read}), from the same jq run. It fails when the build fails or gives nothing (-e). update.json (one object, else null) is read in this jq run too: a --publish runs jq 3 times at most.
+# not read}), from the same jq run. With `history`, only the four historical panels (landed, metrics, cost, declined),
+# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes. It fails when the build fails or gives nothing (-e). update.json (one object, else null) is read in this jq run too: a --publish runs jq 3 times at most.
 # A record whose install (none: "") is not the one this Board runs from (board_install) is null: the service publishes
 # before its first --update, so a record kept from the last release, or from a checkout's Board, would name the wrong code.
 panels() {
+  if [ "${1-}" = history ]; then
+    jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --arg at "$(iso "$NOW")" \
+      '$conv[0] as $conv | $lim[0] as $lim | {updatedAt: $at, panels: ('"$PANELS_HISTORY_JQ"')}'
+    return
+  fi
   local upd two='' fnt
   [ "${1-}" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
     projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
@@ -798,11 +822,12 @@ republish() {
   publish
 }
 
-# kept_parts -- the parts the last cycle kept (limit, decisions, lanes, foremen) into $RUN; one no cycle has kept yet
+# kept_parts [part ...] -- the parts the last cycle kept (default: limit, decisions, lanes, foremen) into $RUN; one no cycle has kept yet
 # is "not read yet".
 kept_parts() {
   local k e
-  for k in limit decisions lanes foremen; do
+  [ $# -gt 0 ] || set -- limit decisions lanes foremen
+  for k in "$@"; do
     e='not read yet: the collector has just started and its first cycle is still reading'
     # One open of the part: the cycle replaces a part by a whole new file, so this reads the old or the new one whole,
     # where cp fails on the swap. A part that cannot be read at all is "not read yet", as one no cycle has kept.
