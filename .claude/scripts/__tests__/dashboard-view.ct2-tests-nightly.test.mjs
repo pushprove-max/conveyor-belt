@@ -6,7 +6,7 @@
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
 import { deliver, next, tick, settle, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
-import { v2, live, showAt } from './dashboard-view.ct2-helpers.mjs';
+import { v2, live, showAt, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
@@ -76,10 +76,11 @@ test('Diff Scan view: a Tests event takes the chip away while both Tests panels 
 test('Diff Scan view: a Tests action\'s reply after that event does not bring the nightly chip back', async () => {
   const d = TA.snap({ acts: [TA.rec()] });
   d.panels.tests.data.tests.nightlyOff = WORDS;
-  const w = live({ query: '?tab=tests&view=diffscan', reducedMotion: true }, d), p = panel(w, 'release-diffscan');
+  const w = live({ query: '?tab=tests&view=history', reducedMotion: true }, d);
   let answer;
   w.replies = { control: new Promise((r) => { answer = r; }) };
   TA.tp(w).querySelector('[data-act="stop"]').click();
+  const p = shown(w, 'release-diffscan');
   for (const id of ['tests', 'tests-settings']) panel(w, id).querySelector('.tool.collapse').click();
   w.sources[0].emit('panel', { id: 'tests', part: TA.snap({ acts: [TA.rec()] }).panels.tests, updatedAt: new Date(Date.parse(d.updatedAt) + 60000).toISOString() });
   assert.equal(p.querySelector('.tests-nightly'), null, 'Diff Scan kept the chip after a Tests event with no nightlyOff');

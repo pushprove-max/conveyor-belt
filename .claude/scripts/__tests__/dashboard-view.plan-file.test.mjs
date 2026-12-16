@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The saved document and its draft editor.
 import assert from 'node:assert/strict';
-import { deliver, settle, advance, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { deliver, settle, advance, full, cases, $, read } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -224,15 +224,64 @@ test('a refused draft shows the refusal without claiming there is no draft', asy
   assert.doesNotMatch($(w, '.plan-doc').textContent, /No draft yet/);
 });
 
-test('an outdated draft at the cap explains the disabled header action and hides filing but keeps review accessible', async () => {
+test('an outdated draft at the cap explains the disabled header action, gates review until a round exists, and hides filing', async () => {
   const w = await page({ ...PLAN, batchFresh: false, spent: PLAN.planusd });
   const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
   assert.equal(draft.textContent, 'Re-draft Plan & Issues');
   assert.ok(draft.disabled);
   assert.match($(w, '.plan-doc-head').textContent, /reached its cap/);
   assert.equal($(w, '#plan-file'), null);
-  $(w, '.plan-doc-head #btn-open-drawer').click();
-  assert.ok($(w, '.plan-review-drawer[open] .plan-review'));
+  const review = $(w, '.plan-doc-head #btn-open-drawer');
+  assert.ok(review.disabled);
+  assert.match(review.title, /Save a current draft to enable review/);
+  const prior = { ...PLAN, batchFresh: false, spent: PLAN.planusd,
+    round: { round: 1, state: 'done', key: { planRev: 3 }, seats: [], findings: [] } };
+  const w2 = await page(prior);
+  const review2 = $(w2, '.plan-doc-head #btn-open-drawer');
+  assert.equal(review2.disabled, false);
+  review2.click();
+  assert.ok($(w2, '.plan-review-drawer[open] .plan-review'));
+});
+
+// Bug it catches (#3603): Review with Another Model stayed enabled before a draft existed or while a planner run was active.
+test('Review with Another Model is disabled with a tooltip before a draft exists or while a planner run is active', async () => {
+  const noDraft = await page({ ...PLAN, batch: null, batchFresh: false });
+  const b1 = $(noDraft, '.plan-doc-head #btn-open-drawer');
+  assert.ok(b1.disabled);
+  assert.match(b1.title, /Save a current draft to enable review/);
+  const active = await page({ ...PLAN, batchFresh: true, state: 'running', live: { kind: 'draft', run: 2 } });
+  const b2 = $(active, '.plan-doc-head #btn-open-drawer');
+  assert.ok(b2.disabled);
+  assert.match(b2.title, /in flight|Wait for the run/);
+});
+
+// Bug it catches (#3603): Edit draft opened an empty modal while /draft was in flight, and claimed a change needed another review.
+test('Edit draft shows a loading indicator while fetching /draft, clears it on load or error, and states review is optional', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  let resolveDraft, rejectDraft;
+  const origFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (url === `api/plans/${ID}/draft?repo=sample`) {
+      return new Promise((res, rej) => { resolveDraft = res; rejectDraft = rej; });
+    }
+    return origFetch(url, opt);
+  };
+  $(w, '#plan-edit').click();
+  assert.match($(w, 'dialog.plan-confirm [role="status"]').textContent, /Loading saved draft/);
+  const payload = w.draftReply(`api/plans/${ID}/draft?repo=sample`);
+  resolveDraft({ ok: true, status: 200, json: async () => payload });
+  await settle();
+  assert.equal($(w, 'dialog.plan-confirm [role="status"]'), null);
+  const info = $(w, 'dialog.plan-confirm .plan-name-info').textContent;
+  assert.match(info, /Editing marks any prior review stale\. Review remains optional\. This does not run a model\./);
+  assert.doesNotMatch(info, /A change needs another review/);
+  $(w, '#plan-close').click();
+  $(w, '#plan-edit').click();
+  assert.match($(w, 'dialog.plan-confirm [role="status"]').textContent, /Loading saved draft/);
+  rejectDraft(new TypeError('Failed to fetch'));
+  await settle();
+  assert.equal($(w, 'dialog.plan-confirm [role="status"]'), null);
+  assert.match($(w, 'dialog.plan-confirm [role="alert"]').textContent, /Could not read this revision/);
 });
 
 test('saving unchanged fields through Rename and inline Edit keeps a valid Preflight', async () => {
@@ -346,4 +395,74 @@ test('Confirm refuses filing if another reviewer changes the result at the same 
   await settle(); await settle();
   assert.match($(w, '#plan-bar').textContent, /File is no longer armed/);
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${ID}/preflight`]);
+});
+
+// Bug it catches (#3602): issue cards rendered two back-to-back disclosures when filed and draft bodies matched,
+// Implementation Tasks displayed `Labels:` as the summary, `.plan-md .why-code` rendered italic, and Mockup controls
+// rendered a blank header bar when a mockup had zero interactive controls or when a plan had no UI issues/mockup.
+test('Plan deduplicates matching issue disclosures, renders label pills, styles .plan-md code upright, and handles empty mockup controls', async () => {
+  const sha = 'a'.repeat(64);
+  const labeled = 'Labels: area:board, bug\nDepends on: @1\n\nBenefit: Keeps task summaries readable.\n\n## Cause\nRaw Labels line showed up.';
+  const items = [
+    item(1, 'Deduplicate disclosures', labeled + '\n\nPlan: plan 0123456789ab', { batchMockup: 'v1', batchMockupSha: sha }),
+    item(2, 'Substituted dep', '## Cause\nNeeds #1.\nDepends on: #202\n\nPlan: plan 0123456789ab', { batchMockup: 'v1', batchMockupSha: sha }),
+  ];
+  const plan = { ...PLAN, batchFresh: true, mockups: [{ name: 'v1', sha256: sha }], batch: items };
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css') + '\n' + read('ct-panels.css');
+  w.document.head.append(st);
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [plan] });
+  w.draftReply = () => ({
+    rev: plan.planRev,
+    markdown: 'Check `.claude/scripts/__tests__/foo.test.mjs` and __init__.py and `codeSpan`.',
+    mockup: 'v1',
+    issues: [
+      { title: items[0].title, body: labeled + '\n' },
+      { title: items[1].title, body: '## Cause\nNeeds #1.\nDepends on: @1\n' },
+    ],
+  });
+  w.fetch = (url, opt) => {
+    if (url.startsWith('plan/mockup?')) {
+      return Promise.resolve({ ok: true, status: 200, headers: new w.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<div><p>Static preview only</p></div>' });
+    }
+    return origFetch(url, opt);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+
+  // 1. Issue disclosures: matching @1 shows one disclosure; differing @2 shows two with clear labels.
+  const cards = w.document.querySelectorAll('.plan-file-issue');
+  assert.deepEqual(Array.from(cards[0].querySelectorAll('details.plan-file-md > summary'), (s) => s.textContent),
+    ['Issue body (as filed)']);
+  assert.deepEqual(Array.from(cards[1].querySelectorAll('details.plan-file-md > summary'), (s) => s.textContent),
+    ['Issue body (as filed)', 'Draft source Markdown (differs from filed body)']);
+
+  // 2. Plan Markdown inline code is non-italic monospace and __init__.py stays literal; .why-code outside .plan-md stays italic.
+  const md = $(w, '#plan-document-view .plan-md');
+  assert.equal(md.querySelectorAll('strong').length, 0);
+  assert.ok(md.textContent.includes('__init__.py'));
+  const mdCode = md.querySelector('code.why-code');
+  assert.ok(mdCode);
+  assert.equal(w.getComputedStyle(mdCode).fontStyle, 'normal');
+  assert.match(w.getComputedStyle(mdCode).fontFamily, /var\(--mono\)|mono/i);
+  const outside = w.document.createElement('code');
+  outside.className = 'why-code';
+  w.document.body.append(outside);
+  assert.equal(w.getComputedStyle(outside).fontStyle, 'italic');
+  outside.remove();
+
+  // 3. Implementation Tasks row renders quiet label pills and a real summary, never `Labels:`.
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#task-1 .gh-label'), (el) => el.textContent), ['area:board', 'bug']);
+  assert.equal($(w, '#task-1 > div').textContent, 'Keeps task summaries readable.');
+
+  // 4. Mockup controls with 0 matched controls shows the quiet empty note instead of a blank header.
+  assert.match($(w, '.plan-file-controls').textContent, /No interactive controls detected in this mockup\./);
+
+  // 5. A plan with no mockup and no UI issues omits the Mockup controls disclosure.
+  const noUi = await page({ ...PLAN, batchFresh: true, mockups: [], batch: [item(1, 'Backend only', '## Cause\nNo UI.', { batchMockup: null })] });
+  assert.equal($(noUi, '[data-markdown="controls"]'), null);
 });

@@ -184,7 +184,7 @@ for (const [act, name] of [['rename', 'Duplicate suggests the renamed plan inste
       const finding = $(w, '.plan-review-drawer[open] .finding');
       assert.ok(finding, JSON.stringify(p.round));
       assert.equal(finding.querySelector('strong').textContent, 'Missing rollback');
-      assert.deepEqual(Array.from(finding.querySelectorAll('button:enabled'), el => el.textContent), ['Apply to Plan', 'Dismiss']);
+      assert.deepEqual(Array.from(finding.querySelectorAll('button:enabled'), el => el.textContent), ['Accept finding', 'Dismiss']);
       $(w, '#plan-review-close').click();
       $(w, '#plan-edit').click();
       await settle();

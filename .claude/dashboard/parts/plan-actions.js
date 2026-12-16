@@ -10,10 +10,37 @@
     if (!Number.isFinite(plan.spent)) return 'not priced';
     return ctx.money(plan.spent) + (sep ? sep + ctx.money(plan.planusd) : '');
   }
-  function el(h, ctx, plan, api) {
+  const BRIEF_PREVIEW_MAX = 140;
+  function briefPreview(text, max = BRIEF_PREVIEW_MAX, textApi = window.DASH_APP?.text) {
+    if (typeof text !== 'string') return '';
+    const clean = text.replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    const chars = Array.from(clean);
+    if (chars.length <= max) return clean;
+    const limit = Math.max(1, max - 1);
+    const cutIdx = chars.slice(0, limit).join('').length;
+    if (clean.includes('`')) {
+      for (const m of clean.matchAll(textApi.CODE)) {
+        if (m.index >= cutIdx) break;
+        if (m.index + m[0].length > cutIdx) return `${clean.slice(0, m.index).trimEnd()}…`;
+      }
+    }
+    return `${clean.slice(0, cutIdx).trimEnd()}…`;
+  }
+  function el(h, ctx, plan, api, dr) {
     const sec = h('section', 'plan-tools'), row = h('div', 'plan-head');
     sec.append(row);
     if (!plan) {
+      if (dr?.wait) {
+        const spinner = h('span', 'plan-spinner');
+        spinner.setAttribute('aria-hidden', 'true');
+        sec.classList.add('plan-starting');
+        sec.setAttribute('role', 'status');
+        row.append(spinner, h('strong', 'plan-title', 'Starting plan…'));
+        const preview = briefPreview(dr.waitBrief, BRIEF_PREVIEW_MAX, ctx.text);
+        if (preview) sec.append(ctx.text.fill(h('p', 'board-from plan-start-brief'), preview, '', new Set(), 'reason'));
+        return sec;
+      }
       row.append(h('strong', 'plan-title', 'No plan open yet'));
       return sec;
     }
@@ -103,7 +130,7 @@
       box.append(ctx.text.fill(h('strong', 'why-block'), plan.reason, '', new Set(), 'why'));
     }
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
-    if (dr.busy) box.append(ctx.chip('Working…', 'info'));
+    if (dr.busy && !(dr.wait && !plan)) box.append(ctx.chip('Working…', 'info'));
     const retry = () => button(h, 'Retry last turn', 'btn', `plan-rerun-${plan.id}`, dr.busy,
       () => armOn('resume', plan, `Run the last turn of plan ${plan.id} again`));
     if (plan && CT().planAtCap(plan)) {
@@ -138,5 +165,5 @@
       return row;
     });
   }
-  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendOf };
+  window.PLAN_ACTIONS = { banners, bar, tick, el, nameOf, titleOf, spendOf, briefPreview };
 })();

@@ -28,11 +28,12 @@ const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opu
   decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }, { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] }],
   mockups: [{ name: 'v1', sha256: SHA }], seatsMax: 6, round: ROUND, batchFresh: true,
   seatUsd: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 }, { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 }] };
-async function page(plan) {
+async function page(plan, prices) {
   const d = full();
   const { reviewer } = d.panels.rules.data.modelSettings;
   reviewer.allowed.codex.push('gpt-6.3-astra');
   reviewer.allowed.claude.push('claude-opus-5-5');
+  if (prices) d.panels.rules.data.prices = prices;
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(Array.isArray(plan) ? plan : [plan]) });
   w.planPosts = [];
@@ -191,12 +192,13 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.equal($(w, '.task-row.highlighted').id, 'task-2');
   card.dispatchEvent(new w.MouseEvent('mouseleave'));
   assert.equal($(w, '.task-row.highlighted'), null);
+  assert.match($(w, '#drawer-results').textContent, /Revise plan.*Edit draft/);
   plan.round.findings[0].disposition = { state: 'accept' };
   plan.round.stale = true;
   plan.saved.review = false;
-  assert.deepEqual(await click('Apply to Plan'), { url: base + '/decide',
+  assert.deepEqual(await click('Accept finding'), { url: base + '/decide',
     body: { repo: 'sample', round: 1, decided: 0, finding: 'F1', how: 'accept' } });
-  assert.match($(w, '.finding.applied').textContent, /Applied/);
+  assert.match($(w, '.finding.accepted').textContent, /Accepted/);
   assert.equal($(w, '.finding button'), null, 'acceptance makes the round stale');
   fresh(2);
   await click('Run Optional Review');
@@ -229,4 +231,27 @@ test('a refresh without X-Plan-Access locks review writes but leaves Close avail
   assert.ok($(w, '#btn-run-rev').disabled);
   $(w, '#plan-review-close').click();
   assert.equal($(w, '.plan-review-drawer'), null);
+});
+
+// Bug it catches (#3603): the Review drawer omitted the selected reviewer model's per-1M token pricing.
+test('the review drawer shows the selected reviewer model price per 1M tokens and updates on selection', async () => {
+  const rate = (m, i, o) => ({ model: m, input: i, output: o, cacheRead: i / 10 });
+  const prices = { builtIn: [rate('gpt-6.1-sol', 2, 8), rate('claude-opus-5-5', 5, 25)],
+    aliases: {}, names: {}, overrides: {}, seen: [], missing: [] };
+  const w = await page({ ...PLAN, round: null, saved: { ...PLAN.saved, review: false } }, prices);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const price = () => $(w, '.plan-review .plan-seat-price')?.textContent;
+  assert.equal(price(), '$2 / $8 per 1M');
+  const choose = (id, value) => {
+    const field = $(w, '#r-' + id);
+    field.value = value;
+    field.dispatchEvent(new w.Event('change'));
+  };
+  choose('cli', 'claude');
+  assert.equal(price(), '$5 / $25 per 1M');
+  choose('cli', 'codex');
+  choose('model', 'gpt-6.3-astra');
+  assert.equal(price(), 'No price (not listed)');
 });

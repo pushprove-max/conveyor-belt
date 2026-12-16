@@ -40,7 +40,7 @@
     api.paint();
   }
   function issuePane(h, ctx, api, selected, brief, count) {
-    const { dr, button, loadIssues } = api, { rows = [], loading, error } = dr.issues;
+    const { dr, button, loadIssues } = api, { rows = [], loading, error } = dr.issues || {};
     const pane = h('div', 'gh-panel'), row = h('div', 'gh-search-row'), search = h('input'), list = h('div', 'gh-list');
     pane.id = 'composer-issue-pane';
     search.type = 'search';
@@ -203,7 +203,7 @@
         dr.record = '';
         dr.source = key;
         api.edited();
-        if (key === 'issue') api.loadIssues();
+        if (key === 'issue' && !dr.issues?.rows) api.loadIssues();
         else api.paint();
       });
       tab.setAttribute('role', 'tab');
@@ -218,31 +218,35 @@
     card.dataset.stage = '1';
     card.append(composerHead(h, api));
     const issue = src[0] === 'issue';
-    const selected = issue && dr.issues.rows?.find((x) => `#${x.number}` === dr.record);
+    const selected = issue && dr.issues?.rows?.find((x) => `#${x.number}` === dr.record);
     const brief = h('textarea', 'composer-textarea');
     brief.id = issue ? 'gh-refine-note' : 'plan-brief';
-    brief.setAttribute('aria-label', issue ? 'Refinement notes' : 'What should change?');
+    brief.setAttribute('aria-label', issue ? 'Refinement notes' : 'Plan brief');
     brief.placeholder = issue ? 'Optional: what do you want to clarify, change, or refine in this GitHub issue? (⌘V pastes screenshots too)'
-      : 'What do you want to build? Write it in plain English — or press ⌘V anywhere here to paste a screenshot...';
+      : 'Write your plan brief in plain English, or press ⌘V anywhere here to paste a screenshot...';
     brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
     const count = h('small', 'board-from');
+    const foot = h('div', 'composer-foot'), summary = h('div', 'shot-hint');
+    const label = selected ? `Refine ${dr.record} →` : issue ? 'Load & Refine Issue →' : 'Start Planning →';
+    const startBtn = api.button(h, label, 'btn btn-primary', 'plan-start', false, api.start);
     const update = () => {
       const used = CT().planStartText(dr).length;
       count.hidden = !used || (issue && !dr.brief);
       count.textContent = `${used.toLocaleString('en-US')} / ${brief.maxLength.toLocaleString('en-US')} characters`;
+      const gate = CT().planStartGate(dr, { selected: Boolean(selected), blocked: api.blocked, running: api.running });
+      startBtn.disabled = gate.disabled;
+      startBtn.title = gate.title;
+      api.discard.disabled = Boolean(dr.busy || !CT().planDraftState(dr).hasDraft);
     };
-    update();
-    brief.addEventListener('input', () => { dr.brief = brief.value; update(); api.edited(); });
-    const foot = h('div', 'composer-foot'), summary = h('div', 'shot-hint');
     if (issue) card.append(issuePane(h, ctx, api, selected, brief, count));
     else card.append(brief, count);
     card.append(screenshots(h, card, api));
+    update();
+    brief.addEventListener('input', () => { dr.brief = brief.value; update(); api.edited(); });
     if (seat) summary.append(h('span', null, `Uses ${seat.cli} · ${seat.model} (${seat.effort})`));
     const n = dr.shots.length;
     if (n) summary.append(h('strong', 'shot-count', `· ${n} screenshot${n === 1 ? '' : 's'} attached`));
-    const label = selected ? `Refine ${dr.record} →` : issue ? 'Load & Refine Issue →' : 'Start Planning →';
-    foot.append(summary, api.discard, api.button(h, label, 'btn btn-primary', 'plan-start',
-      (issue && !selected) || api.blocked || dr.busy || dr.shots.some((shot) => !shot.src), api.start));
+    foot.append(summary, api.discard, startBtn);
     card.append(foot);
     return card;
   }
@@ -258,5 +262,5 @@
     const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
-  window.PLAN_START = { el, plannerEl, thumbnails };
+  window.PLAN_START = { el, plannerEl, thumbnails, seatPriceText };
 })();

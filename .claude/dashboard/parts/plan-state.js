@@ -5,18 +5,23 @@
   const drafts = new Map();
   const reads = new Map();  // repo -> {list, failed, busy, again, at}: its plan list as last read
   const fresh = { source: 'prompt', record: '', brief: '', idea: '', issueQuery: '', issues: null, planner: null };
+  const blank = Object.fromEntries(Object.entries(fresh).filter(([k]) => k !== 'issues' && k !== 'planner'));
   const draftOf = (repo) => {
-    if (!drafts.has(repo)) drafts.set(repo, { screen: 'list', sections: {}, open: null, wait: null, ...fresh, armed: null, note: null, busy: false, live: null, dec: {}, talk: {}, reseat: {} });
+    if (!drafts.has(repo)) drafts.set(repo, { screen: 'list', sections: {}, open: null, wait: null, waitBrief: '', ...fresh, armed: null, note: null, busy: false, live: null, dec: {}, talk: {}, reseat: {} });
     return drafts.get(repo);
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
-  // All Plans keeps the last selection without opening a workspace.
+  const discardDraft = (dr) => Object.assign(dr, blank, { shots: [], shotError: '', discardConfirm: false });
+  // All Plans keeps an explicit selection (active or archived) without opening a workspace; fallback selects only active plans.
   function selected(dr, list) {
-    const active = (list || []).filter((p) => !p.deletedAt);
-    return active.find((p) => p.id === dr.last) || active.find((p) => window.CT_SHELL.planBusy([p])) || active[0];
+    const live = (Array.isArray(list) ? list : []).filter((p) => p && !p.deletedAt);
+    const last = dr && dr.last ? live.find((p) => p.id === dr.last) : undefined;
+    if (last) return last;
+    const active = live.filter((p) => !p.archivedAt);
+    return active.find((p) => window.CT_SHELL.planBusy([p])) || active[0];
   }
-  function subbar(h, dr, plan, planner, button, screen) {
-    const bar = h('section', 'subbar'), inner = h('div', 'subbar-inner'), tabs = h('nav', 'subtabs');
+  function subbar(h, ctx, dr, plan, planner, button, screen) {
+    const bar = h('section', 'subbar'), inner = h('div', 'subbar-inner'), nav = h('div', 'subbar-nav'), tabs = h('nav', 'subtabs');
     tabs.setAttribute('aria-label', 'Plan views');
     const D = window.PLAN_DEC, list = plan ? D.decisionsOf(plan).list : [];
     const done = plan ? D.decidedOf(list, D.revisitOf(plan)) : 0;
@@ -33,9 +38,18 @@
     tab('plan-back', 'All Plans');
     tab('plan-stage-2', `Decisions (${done}/${list.length})`, 2);
     tab('plan-document', 'Plan', 'document');
-    inner.append(tabs, planner);
+    nav.append(tabs);
+    if (plan) {
+      const full = window.PLAN_ACTIONS.titleOf(plan);
+      const target = h('span', 'subbar-target');
+      target.id = 'plan-subbar-target';
+      target.title = full;
+      ctx.text.fill(target, window.CT_SHELL.planShortTitle(full), '', new Set(), 'title');
+      nav.append(target);
+    }
+    inner.append(nav, planner);
     bar.append(inner);
     return bar;
   }
-  window.PLAN_STATE = { selected, subbar, draftOf, readOf, fresh };
+  window.PLAN_STATE = { selected, subbar, draftOf, readOf, discardDraft };
 })();

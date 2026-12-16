@@ -150,7 +150,7 @@ t_planshotlimits() {
 # planRev went back or stood still; a relative message file was read from main, where conveyor.sh runs, not from the
 # folder the command was called in. And (issue 3222): the assistant line of the step's turn and its end event had no
 # usd, the amount the ledger has for that run, so the chat could show no cost; plan list gave no title, the first line
-# of the first message cut to 80 characters.
+# of the first message trimmed to 80 characters with `…`.
 t_planstep() {
   local id out rc rev u
   pl_setup_nohost
@@ -171,7 +171,7 @@ t_planstep() {
     || fail "the talk's assistant line of run 2 does not have usd $u: $(cat "$ST/plans/$id/messages.jsonl")"
   jq -se --argjson u "$u" 'map(select(.run == 2 and .kind == "end")) | length == 1 and .[0].usd == $u' "$ST/plans/$id/events.jsonl" > /dev/null \
     || fail "the end event of run 2 does not have usd $u: $(cat "$ST/plans/$id/events.jsonl")"
-  [ "$(loop plan list | jq -r '.[0].title')" = "$(printf 'T%.0s' {1..80})" ] || fail "plan list did not give the first line of the first message, cut to 80, as title: $(loop plan list | jq -c '.[0].title')"
+  [ "$(loop plan list | jq -r '.[0].title')" = "$(printf 'T%.0s' {1..79})…" ] || fail "plan list did not give the first line of the first message, trimmed to 80 with ellipsis, as title: $(loop plan list | jq -c '.[0].title')"
 }
 # Follow-up of 3237 (F2). Bug it catches: a step could name no seat, so the Board's /model on an open Claude plan left
 # its next turn on Claude. A step with --cli, --model and --effort runs on that seat, its start event names it, and
@@ -581,4 +581,20 @@ t_planerror() {
   [ "$(jq -r .usd "$ST/plans/spend.jsonl")" = 0 ] || fail "a run that printed nothing was not priced at 0: $(cat "$ST/plans/spend.jsonl")"
   [ "$(cd "$ST" && find . -path ./plans -prune -o -type f -print0 | sort -z | xargs -0 md5sum)" = "$before" ] \
     || fail "a planning run changed the belt's state: $(diff <(echo "$before") <(cd "$ST" && find . -path ./plans -prune -o -type f -print0 | sort -z | xargs -0 md5sum))"
+}
+# Issue 3604. Bug it catches: plantitle() hard-cut briefs mid-word without `…` and ignored drafted `# ` H1 headings.
+t_plantitle() {
+  local c p=$T/$CASE/p b='Add a copy button to the plan header so users can copy the generated link'
+  pl_bare
+  for c in "$b easily|$b easily" "$b easily now|$b…" "$b right now|$b right…" "$(printf 'X%.0s' {1..85})|$(printf 'X%.0s' {1..79})…"; do
+    printf '{"role":"user","text":"%s"}\n' "${c%|*}" > "$ST/plans/$PFID/messages.jsonl"
+    [ "$(loop plan list | jq -r '.[0].title')" = "${c#*|}" ] || fail "wrong brief title for ${c%|*}"
+  done
+  printf '## Not H1\n# Later\n' > "$p" && pf_put decision plan "$p"
+  [ "$(loop plan list | jq -r '.[0].title')" = "$(printf 'X%.0s' {1..79})…" ] || fail "non-H1 plan overrode brief"
+  printf '\n# Trim automatic plan titles on word boundaries and adopt the drafted heading cleanly now\n' > "$p" && pf_put decision plan "$p"
+  [ "$(loop plan list | jq -r '.[0].title')" = 'Trim automatic plan titles on word boundaries and adopt the drafted heading…' ] || fail "long H1 not trimmed"
+  printf 'Custom name' | loop plan rename "$PFID" --rev "$(pl_rec "$PFID" .planRev)" - || fail "rename failed"
+  printf '# Drafted heading\n' > "$p" && pf_put decision plan "$p"
+  loop plan list | jq -e '.[0] | .name == "Custom name" and .title == "Drafted heading"' >/dev/null || fail "manual name lost"
 }

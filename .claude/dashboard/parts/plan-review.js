@@ -136,11 +136,14 @@
   function draftWhy(p) {
     if (!window.CT_SHELL.planSaved(p).decision) return 'Save each decision first.';
     if (p.filing) return 'Filing has started.';
-    if (window.CT_SHELL.planBusy([p])) return 'Wait for the run to finish.';
+    if (window.CT_SHELL.planBusy([p]) || Boolean(p?.live)) return 'Wait for the run to finish.';
     return '';
   }
   function reviewWhy(p) {
     return draftWhy(p) || (p.batchFresh === true ? '' : 'Save a current draft to enable review.');
+  }
+  function reviewDrawerWhy(p) {
+    return roundOf(p).round ? '' : reviewWhy(p);
   }
   function draftAction(p, busy, count, filing) {
     const primary = !filing && (!count || p.batchFresh !== true);
@@ -174,6 +177,8 @@
     menu('cli', 'CLI', roster.clis);
     menu('model', 'Model', roster.models);
     menu('effort', 'Effort', roster.efforts);
+    const price = window.PLAN_START.seatPriceText(api.d, seat);
+    if (price) box.append(h('div', 'board-from plan-seat-price', price));
     const sent = ct.planSeatSent(seat, role, 'Reviewer', 'review');
     const blocked = reviewWhy(plan) || sent.error || (!capOf(plan) && 'No reviewer seats available.');
     box.append(api.button(h, 'Run Optional Review', 'btn btn-primary', 'btn-run-rev', api.busy || Boolean(blocked) || ct.planAtCap(plan),
@@ -225,6 +230,30 @@
     } else row.append(api.button(h, 'Open review', 'btn btn-sm', 'plan-review-open', false, api.review));
     return row;
   }
+  function findingCardEl(h, ctx, api, fill, round, why, issues, f) {
+    const card = h('div', 'finding'), top = h('div', 'plan-review-head');
+    card.dataset.finding = f.id;
+    top.append(fill(h('strong'), f.title), severityEl(h, f.severity));
+    card.append(top, fill(h('div', 'board-from'), f.detail));
+    const ids = tasksOf(f, issues);
+    const mark = (on) => ids.forEach((id) => document.getElementById(id)?.classList.toggle('highlighted', on));
+    card.addEventListener('mouseenter', () => mark(true));
+    card.addEventListener('mouseleave', () => mark(false));
+    if (f.disposition) {
+      const state = { accept: 'Accepted', decline: 'Dismissed', defer: 'Deferred' }[f.disposition.state];
+      card.classList.add(state.toLowerCase());
+      card.append(ctx.chip(state, f.disposition.state === 'accept' ? 'ok' : 'quiet'));
+    } else if (!why && round.state === 'done') {
+      const actions = h('div', 'plan-bar-row');
+      const action = (label, how, cls) => {
+        const { body } = decideOf(round, f, how, 'Dismissed in Plan');
+        return api.button(h, label, 'btn btn-sm' + cls, how + '-' + f.id, api.busy || !body, () => api.decide(body));
+      };
+      actions.append(action('Accept finding', 'accept', ' btn-primary'), action('Dismiss', 'decline', ''));
+      card.append(actions);
+    }
+    return card;
+  }
   function resultsEl(h, ctx, api, fill) {
     const { plan, dr } = api;
     const results = h('div');
@@ -244,35 +273,15 @@
     results.append(meta);
     if (round.reason || why) results.append(fill(h('div', 'why-block'), round.reason || why));
     if (left) results.append(h('div', 'board-from', 'Unread findings: ' + left));
+    if (round.state === 'done' && round.findings.length) {
+      results.append(fill(h('div', 'board-from plan-review-hint'), 'Accept finding records your decision. Update the plan with Revise plan or Edit draft before filing.'));
+    }
     const cards = h('div'), issues = window.PLAN_FILE.batchOf(plan).list;
     cards.id = 'drawer-findings';
+    cards.append(...round.findings.map((f) => findingCardEl(h, ctx, api, fill, round, why, issues, f)));
     results.append(cards);
-    for (const f of round.findings) {
-      const card = h('div', 'finding'), top = h('div', 'plan-review-head');
-      card.dataset.finding = f.id;
-      top.append(fill(h('strong'), f.title), severityEl(h, f.severity));
-      card.append(top, fill(h('div', 'board-from'), f.detail));
-      const ids = tasksOf(f, issues);
-      const mark = (on) => ids.forEach((id) => document.getElementById(id)?.classList.toggle('highlighted', on));
-      card.addEventListener('mouseenter', () => mark(true));
-      card.addEventListener('mouseleave', () => mark(false));
-      if (f.disposition) {
-        const state = { accept: 'Applied', decline: 'Dismissed', defer: 'Deferred' }[f.disposition.state];
-        card.classList.add(state.toLowerCase());
-        card.append(ctx.chip(state, f.disposition.state === 'accept' ? 'ok' : 'quiet'));
-      } else if (!why && round.state === 'done') {
-        const actions = h('div', 'plan-bar-row');
-        const action = (label, how, cls) => {
-          const { body } = decideOf(round, f, how, 'Dismissed in Plan');
-          return api.button(h, label, 'btn btn-sm' + cls, how + '-' + f.id, api.busy || !body, () => api.decide(body));
-        };
-        actions.append(action('Apply to Plan', 'accept', ' btn-primary'), action('Dismiss', 'decline', ''));
-        card.append(actions);
-      }
-      cards.append(card);
-    }
     return results;
   }
   window.PLAN_REVIEW = { capOf, roundOf, dispOf, decideOf, staleOf, linksOf, liveNames, evidence,
-    reviewerOf, tasksOf, draftWhy, reviewWhy, draftAction, summaryOf, statusEl, el };
+    reviewerOf, tasksOf, draftWhy, reviewWhy, reviewDrawerWhy, draftAction, summaryOf, statusEl, el };
 })();

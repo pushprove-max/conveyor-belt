@@ -667,7 +667,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   click('Active (3)');
   assert.equal($(w, card + ' .issue-pill').textContent, 'Refining #12');
   assert.ok($(w, '#plan-archive-cccccccccccc').disabled);
-  click('Edit', card);
+  click('Rename', card);
   assert.equal($(w, '.edit-form input').value, p.title);
   assert.equal($(w, '.edit-form textarea').value, 'Alerts');
   // A background refresh must not silently apply the open edit to a newer revision.
@@ -676,7 +676,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   assert.ok($(w, `#plan-save-${p.id}`).disabled);
   click('Cancel');
   assert.equal($(w, '.edit-form'), null);
-  click('Edit', card);
+  click('Rename', card);
   const fields = { name: 'Release', description: 'Send alerts' };
   for (const [key, value] of Object.entries(fields)) {
     const field = $(w, `#plan-${key}-${p.id}`);
@@ -702,7 +702,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   };
   await write('Save Changes', 'rename', fields, fields);
   assert.equal($(w, card + ' p').textContent, fields.description);
-  await write('Clone', 'copy', {}, { name: 'Release (Copy)' });
+  await write('Duplicate', 'copy', {}, { name: 'Release (Copy)' });
   assert.equal($(w, '#plan-title-dddddddddddd').textContent, 'Release (Copy)');
   await write('Archive', 'archive', { archivedAt: p.updated });
   await write('Undo', 'unarchive', { archivedAt: null });
@@ -731,7 +731,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
 });
 
 
-test('Saved plans sorts independently of feed order, preserves ID input and clears a zero-match search and status', async () => {
+test('Saved plans sorts independently of feed order, preserves ID input and clears a zero-match search', async () => {
   const w = await onPlan([{ ...OLDER, title: 'Alpha', updated: '2026-12-09T00:00:00Z' }, { ...PLAN, title: 'Zulu' },
     { ...PLAN, id: '111111111111', title: 'Beta', created: PLAN.updated, updated: PLAN.created },
     { ...PLAN, id: '222222222222', title: 'Hidden', deletedAt: PLAN.updated }]);
@@ -751,8 +751,12 @@ test('Saved plans sorts independently of feed order, preserves ID input and clea
   assert.deepEqual(titles(), ['Alpha']);
   $(w, '#plan-filter-Archived').click();
   assert.equal($(w, '.plan-list-status h2').textContent, 'No matching plans');
+  assert.equal($(w, '#plan-clear').textContent, 'Clear search');
   $(w, '#plan-clear').click();
   assert.equal($(w, '#plan-query').value, '');
+  assert.equal($(w, '.plan-list-status h2').textContent, 'No archived plans');
+  assert.equal($(w, '#plan-clear'), null);
+  $(w, '#plan-filter-Active').click();
   assert.deepEqual(titles(), ['Alpha', 'Zulu', 'Beta']);
 });
 

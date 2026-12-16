@@ -185,3 +185,29 @@ test('PLAN_MD.el: a fence under an item whose marker has five spaces after it is
   // An empty bullet keeps the paragraph open, so 2. cannot turn the indented example into a saved decision.
   assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, `- \n 2. Example\n${dec}`, talkTo), 'button'), []);
 });
+
+// Bug it catches (#3602): the double-underscore bold regex lacked boundary guards and scanned across __,
+// so paths like .claude/scripts/__tests__/foo.test.mjs and Python dunders like __init__.py lost their
+// underscores and rendered bold.
+test('PLAN_MD.el: double-underscore paths and Python dunders stay literal while real __bold__ still bolds', () => {
+  for (const literal of [
+    '.claude/scripts/__tests__/foo.test.mjs',
+    '__init__.py',
+    'pkg/__init__.py',
+    'obj.__init__',
+    'foo__bar__baz',
+    '__tests__/foo.test.mjs',
+    'Check __init__.py and __main__.py',
+  ]) {
+    const d = saved(literal);
+    assert.deepEqual(mdAll(d, 'strong'), [], `must not bold ${literal}`);
+    assert.deepEqual(mdAll(d, 'em'), [], `must not italicize ${literal}`);
+    assert.equal(mdText(d), literal, `must keep underscores in ${literal}`);
+  }
+  const mixed = saved('Check __init__.py and __bold__ and _italic_ text.');
+  assert.deepEqual(mdAll(mixed, 'strong'), ['bold']);
+  assert.deepEqual(mdAll(mixed, 'em'), ['italic']);
+  assert.equal(mdText(mixed), 'Check __init__.py and bold and italic text.');
+  const punct = saved('See __bold__. And (__paren__) and __snake_case__.');
+  assert.deepEqual(mdAll(punct, 'strong'), ['bold', 'paren', 'snake_case']);
+});

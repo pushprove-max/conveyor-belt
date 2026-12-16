@@ -121,7 +121,7 @@ test('Rules lanes: the lanes in order with their numbers, and a kind picked then
 // project (a Hold from the Board, not answered yet) made Order first in another project wait, though that change
 // cannot move the other project's pins.
 test('Order first in one project is sent while a change to another project is out', async () => {
-  const w = v2(), c = w.DASH_APP.control, d = full();
+  const w = v2({ query: '?tab=overview&view=issues' }), c = w.DASH_APP.control, d = full();
   d.panels.rules.data.open.issues = [20, 21].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'] }));
   deliver(w, d);
   c.sending(1, 'widgetshop');  // the Board's change to widgetshop, still out (panels/board.js send)

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cases, read, deliver, refresh, settle, full, expand, next } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { cases, read, deliver, refresh, settle, full, next } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -17,7 +17,7 @@ for (const pulse of [false, true]) {
           const file = script.getAttribute('src').slice(1);
           if (file !== 'data.js') w.eval(read(file));
         }
-      } else expand(w, 'machine');
+      } else shown(w, 'machine');
       const copied = [];
       Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async s => copied.push(s) } });
       const data = full(), summaries = ['first', 'blocked `card`'];

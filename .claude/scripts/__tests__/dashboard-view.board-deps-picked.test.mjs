@@ -10,7 +10,7 @@ const test = cases(import.meta.url);
 // Bug it catches: a renamed open issue draws the picked list anew beside the field kept, and the new list listened to
 // the field drawn with it, which the refresh threw away: what was typed after the refresh left the list as it was.
 test('the picked list under an open Depends on… follows the field kept through a refresh', () => {
-  const w = v2({}), data = full(), iss = (issue, title) => ({ issue, title, url: `${P}/${issue}`, dependsOn: [] });
+  const w = v2({ query: '?tab=overview&view=board' }), data = full(), iss = (issue, title) => ({ issue, title, url: `${P}/${issue}`, dependsOn: [] });
   data.panels.board.data.open = { count: 3, split: { queued: 3, you: 0, labelOrRule: 0, landed: 0, belt: 0 }, held: [],
     issues: [iss(20, 'Next up'), iss(21, 'Later'), iss(22, 'Last')] };
   expand(w, 'board');
@@ -32,7 +32,7 @@ test('the picked list under an open Depends on… follows the field kept through
 // Bug it catches: with the field empty, the list kept and the list drawn anew are both empty and drawn the same, so
 // the refresh kept the old list, whose paint still held the old titles: #21 typed after the rename showed its old title.
 test('the empty picked list under an open Depends on… paints the titles of the refresh', () => {
-  const w = v2({}), data = full(), iss = (issue, title) => ({ issue, title, url: `${P}/${issue}`, dependsOn: [] });
+  const w = v2({ query: '?tab=overview&view=board' }), data = full(), iss = (issue, title) => ({ issue, title, url: `${P}/${issue}`, dependsOn: [] });
   data.panels.board.data.open = { count: 2, split: { queued: 2, you: 0, labelOrRule: 0, landed: 0, belt: 0 }, held: [],
     issues: [iss(20, 'Next up'), iss(21, 'Later')] };
   expand(w, 'board');

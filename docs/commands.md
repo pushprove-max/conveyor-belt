@@ -976,8 +976,9 @@ Plans:
   mockup of the plan that the owner's last message names". Each is the whole page when it is 300,000 bytes or less,
   else a line that says it is too large to give.
 - `plan read-draft <id>` reads the saved revision, plan Markdown, issues and mockup name. In **Issues**, open
-  **Read plan Markdown** or **Issue Markdown** to see the source. The filing preview shows the footer and the issue
-  numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
+  **Issue body (as filed)** to read each issue. When the saved draft source differs from the filed body beyond
+  whitespace and the `Plan:` footer, **Draft source Markdown (differs from filed body)** shows the source. The filing
+  preview shows the footer and the issue numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
   is available. Once filing starts, you can read the frozen batch.
   Choose **Edit draft** while the draft is current and idle. **Close** and **Cancel** discard your edits.
   **Save draft** checks the plan and issues together. If a check fails, correct the text in the editor.
@@ -1066,7 +1067,8 @@ Plans:
   SHA-256 hash (`sha256`), size (`bytes`) and time (`at`). A tool call clears the preview and sets `bytes` to 0.
   A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
-  the first line of the first message you sent to the plan, 80 characters at most. If you rename the plan,
+  the leading `# ` heading of the saved plan draft, or the first line of the first message. Conveyor trims longer titles
+  on a word boundary with `…`, to 80 characters at most. If you rename the plan,
   `plan list` also returns `name`. The Board shows `name` in place of `title`. Its `ground` is the grounding
   state of the plan's runs: `running` from the start of a run until it has its read-only worktree and the plan has 1
   decision or more, then `complete`. It is `failed` when the worktree could not be made, or when a run ended and the

@@ -8,8 +8,11 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # tracer (CONVEYOR_DEPS_OUT, lib/fileeach.sh) the host's mode is not read: the read would keep the pass out of the
 # test cache, and the mode changes only how fast the cases run.
 . "$SRC/lib/portable.sh"; p_tools; [ -n "${CONVEYOR_DEPS_OUT:-}" ] || P_HOSTROOT=${CONVEYOR_TEST_HOSTROOT:-} p_hugetlb
-# AGYUSE (lib/agy.sh): the jq agyuse that watch() splices in, for the cases that take watch() alone from lib/session.sh.
+# AGYUSE (lib/agy.sh) and CODEXUSAGE (jq/codexusage.jq): the jq helpers that watch() splices in, for the cases that
+# take watch() alone from lib/session.sh.
 eval "$(grep '^AGYUSE=' "$SRC/lib/agy.sh")"
+# shellcheck disable=SC2034 # read by watch() in cases that take watch() alone from lib/session.sh
+CODEXUSAGE=$(<"$SRC/jq/codexusage.jq") || exit 1
 # CPDEFS (lib/claudelast.sh): the jq compaction tests that go before jq/sessionread.jq and jq/codexread.jq, for the
 # cases that run those files alone.
 eval "$(grep '^CPDEFS=' "$SRC/lib/claudelast.sh")"

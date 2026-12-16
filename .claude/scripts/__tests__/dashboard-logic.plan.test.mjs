@@ -80,7 +80,21 @@ test('draft and review require saved picks, but talk alone leaves review availab
   assert.ok(RV.reviewWhy({ ...p, batchFresh: false }));
   assert.ok(RV.draftWhy({ ...p, saved: { ...p.saved, decision: false } }));
   assert.ok(RV.draftWhy({ ...p, state: 'running' }));
+  assert.ok(RV.draftWhy({ ...p, live: { kind: 'draft', run: 2 } }));
   assert.ok(RV.draftWhy({ ...p, filing: {} }));
+});
+
+// Bug it catches (#3603): Review with Another Model stayed enabled before a draft existed or while a run was active,
+// or blocked access to an existing review round when the draft became stale or another run started.
+test('reviewDrawerWhy blocks opening before a fresh draft or during a run unless a prior review round exists', () => {
+  const p = { id: '0123456789ab', saved: { decision: true, filed: false, review: false, mockup: false }, batchFresh: true };
+  const round = { round: 1, state: 'done', key: { planRev: 3 }, seats: [], findings: [] };
+  assert.equal(RV.reviewDrawerWhy(p), '');
+  assert.match(RV.reviewDrawerWhy({ ...p, batch: null, batchFresh: false }), /Save a current draft/);
+  assert.match(RV.reviewDrawerWhy({ ...p, state: 'running' }), /Wait for the run to finish/);
+  assert.match(RV.reviewDrawerWhy({ ...p, live: { kind: 'draft', run: 2 } }), /Wait for the run to finish/);
+  assert.equal(RV.reviewDrawerWhy({ ...p, batch: null, batchFresh: false, round }), '');
+  assert.equal(RV.reviewDrawerWhy({ ...p, state: 'running', round }), '');
 });
 
 // Bug it catches (issue 3218): the Board compared the round's planRev, which a turn of talk alone raises, so it showed
@@ -247,24 +261,98 @@ test('a stale read, legacy batch, live run or frozen filing cannot seed an edita
   }
 });
 
+// The Board's shared text parts (parts/app-text.js, DASH_APP.text), whose CODE regex briefPreview uses.
+const textApp = { h: () => ({}), bind: (f) => f(), findingText: {}, num: (v) => typeof v === 'number', tagged: (s, lead, text) => text(s) };
+ctx.window.DASH_APP = {};
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'),
+  { window: { DASH_APP: { core: (fn) => { ctx.window.DASH_APP.text = fn(textApp).findingText; } }, sessionStorage: { getItem: () => null, setItem() {} } } });
 Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-actions.js', import.meta.url), 'utf8'), ctx);
 
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-state.js', import.meta.url), 'utf8'), ctx);
 
-test('All Plans keeps the selected plan across reordering but never targets a trashed plan', () => {
+test('All Plans keeps the selected plan across reordering, skips unopened archived plans, and never targets trash', () => {
   const { selected } = ctx.window.PLAN_STATE;
   const first = { id: 'a' }, running = { id: 'b', state: 'running' };
+  const archived = { id: 'c', archivedAt: 'today', state: 'running' };
   assert.equal(selected({}, [first, running]), running);
   assert.equal(selected({ last: 'a' }, [running, first]), first);
   assert.equal(selected({ last: 'b' }, [{ ...running, deletedAt: 'today' }, first]), first);
+  // Bug it catches (#3601 D2): 0 active plans and >=1 archived plan auto-bound Decisions/Plan tabs to an unopened archived plan.
+  assert.equal(selected({}, [archived]), undefined);
+  assert.equal(selected({ last: 'c' }, [archived]), archived, 'an explicitly opened archived plan stays selected');
+  assert.equal(selected({ last: 'c' }, [{ ...archived, deletedAt: 'today' }]), undefined);
   assert.equal(selected({}, null), undefined);
+});
+
+// Bug it catches (#3601 D1): empty Active tab with Archived or Trash plans showed "No matching plans" and a no-op Clear filters button.
+test('planEmptyState distinguishes search misses, empty Active with other statuses, empty Archived, and empty Trash', () => {
+  assert.deepEqual(plain(CT.planEmptyState({ filter: 'Active', q: '' }, { Active: 0, Archived: 0, Trash: 0 })),
+    { heading: 'No saved plans yet', body: 'Start with a plan brief above.', action: null });
+  const onlyArchived = plain(CT.planEmptyState({ filter: 'Active', q: '' }, { Active: 0, Archived: 2, Trash: 0 }));
+  assert.equal(onlyArchived.heading, 'No active plans yet');
+  assert.deepEqual(onlyArchived.action, { id: 'plan-view-archived', label: 'View Archived', kind: 'archived' });
+  const onlyTrash = plain(CT.planEmptyState({ filter: 'Active', q: '' }, { Active: 0, Archived: 0, Trash: 1 }));
+  assert.equal(onlyTrash.heading, 'No active plans yet');
+  assert.equal(onlyTrash.action, null);
+  assert.equal(CT.planEmptyState({ filter: 'Archived', q: '' }, { Active: 1, Archived: 0, Trash: 0 }).heading, 'No archived plans');
+  assert.equal(CT.planEmptyState({ filter: 'Archived', q: '' }, { Active: 1, Archived: 0, Trash: 0 }).action, null);
+  assert.equal(CT.planEmptyState({ filter: 'Trash', q: '' }, { Active: 1, Archived: 0, Trash: 0 }).heading, 'Trash is empty');
+  const searchMiss = plain(CT.planEmptyState({ filter: 'Active', q: 'missing' }, { Active: 2, Archived: 0, Trash: 0 }));
+  assert.equal(searchMiss.heading, 'No matching plans');
+  assert.deepEqual(searchMiss.action, { id: 'plan-clear', label: 'Clear search', kind: 'clear' });
+});
+
+// Bug it catches (#3601 D3, D4): Discard draft was enabled when empty and wiped dr.planner and dr.issues; Start Planning stayed enabled on blank New Idea briefs.
+test('planDraftState, discardDraft, planStartGate, and planShortTitle enforce draft guards and keep planner and issues', () => {
+  const { discardDraft } = ctx.window.PLAN_STATE;
+  assert.deepEqual(plain(CT.planDraftState({ source: 'prompt', brief: '   ', idea: '', record: '', shots: [] })),
+    { hasBrief: false, hasIdea: false, hasIssue: false, shotCount: 0, hasDraft: false, needsConfirm: false });
+  assert.equal(CT.planDraftState({ record: '#42', brief: '', shots: [] }).hasDraft, true);
+  assert.equal(CT.planDraftState({ record: '#42', brief: '', shots: [] }).needsConfirm, false);
+  assert.equal(CT.planDraftState({ brief: 'Add filter', shots: [] }).needsConfirm, true);
+  assert.equal(CT.planDraftState({ brief: '', shots: [{ name: 'a.png', src: 'data:...' }] }).needsConfirm, true);
+  const planner = { cli: 'codex', model: 'gpt-6.2-sol', effort: 'low' };
+  const issues = { loading: false, rows: [{ number: 12, title: 'Fix empty state' }] };
+  const dr = { source: 'issue', record: '#12', brief: 'Refine this', idea: 'Old idea', issueQuery: 'empty', shots: [{ name: 'a.png' }], shotError: 'err', discardConfirm: true, planner, issues };
+  discardDraft(dr);
+  assert.deepEqual(plain({ source: dr.source, record: dr.record, brief: dr.brief, idea: dr.idea, issueQuery: dr.issueQuery, shots: dr.shots, shotError: dr.shotError, discardConfirm: dr.discardConfirm }),
+    { source: 'prompt', record: '', brief: '', idea: '', issueQuery: '', shots: [], shotError: '', discardConfirm: false });
+  assert.equal(dr.planner, planner, 'discard keeps selected planner seat');
+  assert.equal(dr.issues, issues, 'discard keeps cached GitHub issues');
+  assert.equal(CT.planStartGate({ source: 'prompt', brief: '  ', shots: [] }).disabled, true);
+  assert.match(CT.planStartGate({ source: 'prompt', brief: '  ', shots: [] }).title, /plan brief/i);
+  assert.equal(CT.planStartGate({ source: 'prompt', brief: 'Build queue', shots: [] }).disabled, false);
+  assert.equal(CT.planStartGate({ source: 'prompt', brief: 'Build queue', shots: [] }, { running: true }).title, 'A run of this plan is in flight');
+  assert.equal(CT.planStartGate({ source: 'issue', record: '#12', brief: '', shots: [] }, { selected: true }).disabled, false);
+  assert.equal(CT.planStartGate({ source: 'issue', record: '', brief: '', shots: [] }, { selected: false }).disabled, true);
+  assert.equal(CT.planShortTitle('Short title', 20), 'Short title');
+  assert.equal(CT.planShortTitle('a'.repeat(10) + '🐈'.repeat(5), 12), 'a'.repeat(10) + '🐈…');
 });
 
 test('Brief omits the cap but keeps the same unpriced text as the plan header', () => {
   const { spendOf } = ctx.window.PLAN_ACTIONS, money = (n) => '$' + n.toFixed(2);
   assert.equal(spendOf({ money }, { spent: 0, planusd: 5 }, ''), '$0.00');
   assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
+});
+
+// Bug it catches: briefPreview crashes on missing briefs, leaves raw newlines, leaves trailing space before ellipsis,
+// splits surrogate pairs, or cuts inside a backtick code span so ctx.text.fill draws a stray backtick.
+test('briefPreview collapses whitespace, truncates by code points, and stops before a cut code span', () => {
+  const { briefPreview } = ctx.window.PLAN_ACTIONS;
+  assert.equal(briefPreview(null), '');
+  assert.equal(briefPreview('  \n\t '), '');
+  assert.equal(briefPreview('  First line\n\n  second line  '), 'First line second line');
+  assert.equal(briefPreview('a'.repeat(140)), 'a'.repeat(140));
+  assert.equal(briefPreview('a'.repeat(141)), 'a'.repeat(139) + '…');
+  assert.equal(briefPreview('hello world', 7), 'hello…');
+  assert.equal(briefPreview('🧰'.repeat(5), 4), '🧰🧰🧰…');
+  const lead = 'a '.repeat(62);
+  assert.equal(briefPreview(`${lead}see \`conveyor/lib/planrun.sh\` now`), `${lead}see…`);
+  assert.equal(briefPreview('Use `a` and `conveyor/lib/planrun.sh` now', 20), 'Use `a` and…');
+  assert.equal(briefPreview('Use ``a ` b`` now', 10), 'Use…');
+  assert.equal(briefPreview('`conveyor/lib/planrun.sh` now', 10), '…');
+  assert.equal(briefPreview('See `abc` more text', 10), 'See `abc`…');
 });
 
 test('the document must count open findings of every severity and never report unread findings as clean', () => {
@@ -446,4 +534,46 @@ test('planStops: a stop for the turn that runs and one for the round that runs, 
   assert.equal(CT.planStops({ ...p, run: 1000000000, round: { state: 'running', round: 1000000 } }).length, 0, 'no untargeted stop');
   assert.equal(CT.planStops({ ...p, run: 999999999, round: { state: 'running', round: 999999 } }).length, 2);
   assert.equal(CT.planStops({ ...p, state: 'done', round: { round: 3, state: 'done' } }).length, 0, 'nothing runs');
+});
+
+// Bug it catches (#3602): issueEl() showed two duplicate issue Markdown disclosures even when x.body only added
+// trailing whitespace or the `Plan:` footer appended by heldform().
+test('plan file bodyDiffers: ignores whitespace and trailing Plan footer, reports real body differences', () => {
+  const raw = 'Labels: area:board\n\n## Cause\nBroken regex.\nDepends on: @2\n';
+  assert.equal(PF.bodyDiffers(raw, raw), false);
+  assert.equal(PF.bodyDiffers('Labels: area:board  \r\n\r\n## Cause\r\nBroken regex.\r\nDepends on: @2\r\n\r\nPlan: plan 0123456789ab', raw), false);
+  assert.equal(PF.bodyDiffers(raw + '\nPlan: plan abcd', raw), false);
+  assert.equal(PF.bodyDiffers(raw.replace('@2', '#202') + '\nPlan: plan 0123456789ab', raw), true, 'dependency substitution differs');
+  assert.equal(PF.bodyDiffers('## Cause\nEdited.\n\nPlan: plan 0123456789ab', raw), true, 'changed prose differs');
+  assert.equal(PF.bodyDiffers('Plan: plan 0123456789ab', ''), false, 'footer-only filed body against empty source');
+});
+
+// Bug it catches (#3602): documentEl() picked `Labels: area:board` as the task summary instead of skipping metadata
+// headers, preferring Benefit / Cause / What to build prose, and extracting labels for quiet pills.
+test('plan file taskSummaryOf: extracts labels and skips metadata lines to pick a real summary', () => {
+  assert.deepEqual(plain(PF.taskSummaryOf('Labels: area:board, bug\nDepends on: @1\n\nBenefit: Stops duplicate disclosures.\n\n## Cause\nTwo blocks.')),
+    { summary: 'Stops duplicate disclosures.', labels: ['area:board', 'bug'] });
+  assert.deepEqual(plain(PF.taskSummaryOf('Labels: area:board\nDepends on: @1\n\n## Context\nBackground.\n\n## Cause\nRegex bolds paths.')),
+    { summary: 'Regex bolds paths.', labels: ['area:board'] });
+  assert.deepEqual(plain(PF.taskSummaryOf('Labels: area:engine\n\n## What to build\nAdd a summary helper.')),
+    { summary: 'Add a summary helper.', labels: ['area:engine'] });
+  assert.deepEqual(plain(PF.taskSummaryOf('Labels: area:board, area:board, \nDepends on: @1\nPlan: plan 0123456789ab')),
+    { summary: '', labels: ['area:board'] }, 'metadata-only body yields no Labels: summary');
+  assert.deepEqual(plain(PF.taskSummaryOf('## Cause\n```md\nLabels: fake\nBenefit: fake\n```\nReal cause.')),
+    { summary: 'Real cause.', labels: [] }, 'ignores fenced metadata');
+  assert.deepEqual(plain(PF.taskSummaryOf('')), { summary: '', labels: [] });
+  assert.deepEqual(plain(PF.taskSummaryOf(null)), { summary: '', labels: [] });
+});
+
+// Bug it catches (#3602): el() rendered the Mockup controls disclosure even on plans with no mockup, no UI issues,
+// and no mockup refusal.
+test('plan file showControls: omits Mockup controls only when a plan has no mockup, UI issue or refusal', () => {
+  const nonUi = { list: [{ at: 1, ui: false, batchMockup: null }], refused: false, missingMockup: null };
+  const ui = { list: [{ at: 1, ui: true, batchMockup: 'v1' }], refused: false, missingMockup: null };
+  const refused = { list: [], refused: true, missingMockup: null };
+  const vs = [{ name: 'v1', digest: 'a'.repeat(64) }];
+  assert.equal(PF.showControls([], nonUi), false);
+  assert.equal(PF.showControls(vs, nonUi), true, 'plan with a saved mockup still shows the map');
+  assert.equal(PF.showControls([], ui), true, 'plan with a UI issue still shows the map');
+  assert.equal(PF.showControls([], refused), true, 'refused batch still shows why');
 });
