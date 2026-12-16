@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// /units's polls (hooks/units.tsx) against a fake engine, for a poll test: each fetch, stamp and feed file is the
+// /pulse's polls (hooks/units.tsx) against a fake engine, for a poll test: each fetch, stamp and feed file is the
 // test's, and a case waits only on the event loop (flush: every promise the mod chains on the fake's answers has run).
 // Each load is its own copy of the mod, as its module state (stamps, the feed, mapRec) is the case's.
 import assert from 'node:assert/strict'
@@ -9,7 +9,7 @@ const { read } = await import('claude-code')
 
 export const ROOT = '/plugin', MAIN = '/w/bakery', FEED = '/board', FETCH = `${ROOT}/hooks/units-fetch.sh`
 export const T = Date.UTC(2026, 11, 8, 12, 0, 0)
-const SNAP = {
+export const SNAP = {
   time: new Date(T).toISOString(), day: new Date(T).toISOString().slice(0, 10), needsYou: { waiting: [], blocked: [] }, belt: [],
   queue: { next: [] }, landed: [], health: {}, cost: { today: 0, week: 0, perLanded: null, landedAfter: {}, unpricedSteps: 0 },
 }
@@ -19,14 +19,14 @@ export const PATHS = 'paths\t\t/home/u\tbakery\n'
 export const feedOf = ({ live, ssh = '', map, at, readAt, clocked }) => JSON.stringify({ host: 'box', local: !ssh, ssh, stream: { live, heardAt: null },
   records: [{ repo: 'bakery', main: MAIN, snap: { ...SNAP, ...(map ? { testMap: map } : {}), ...(at ? { snapshotAt: at } : {}) },
     ...(readAt ? { readAt: new Date(readAt).toISOString() } : {}), ...(clocked ? { clocked: true } : {}) }] })
-const flush = () => new Promise(r => setImmediate(r))
+export const flush = () => new Promise(r => setImmediate(r))
 
 // A loaded mod and its fake engine. fetch(mode): the fetch's answer to one mode (the argument list after the script), a
 // string, or null for a failed run; each call is kept in `asked`. files: path -> { text, at }.
 let loads = 0
 export const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
   const { register } = await import(`./units.tsx?helpers=${++loads}`)
-  const asked = [], clocks = []
+  const asked = [], clocks = [], toasts = [], commands = []
   const has = p => Object.hasOwn(files, p)
   const $ = {
     plugin: { root: ROOT },
@@ -49,8 +49,8 @@ export const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
         return out === null ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: out }
       },
     },
-    command: { register: async () => undefined },
-    ui: { open: async () => ({}), close: async () => undefined, log: () => undefined, toast: () => undefined, scroll: async () => undefined },
+    command: { register: async command => { commands.push(command.name) } },
+    ui: { open: async () => ({}), close: async () => undefined, log: () => undefined, toast: t => { toasts.push(t) }, scroll: async () => undefined },
   }
   files[`${MAIN}/.conveyor/project.json`] ??= { text: '{}' }
   files[FETCH] ??= { text: 'if [ "$mode" = stamp ]; then' }
@@ -63,5 +63,5 @@ export const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
   await flush()
   const every = ms => clocks.filter(c => c.ms === ms && !c.off).at(-1).fn
   const state = () => read($, { key: 'state', init: null })
-  return { asked, state, fire: async ms => { every(ms)(); await flush() } }
+  return { $, asked, toasts, files, every, state, hook, commands, fire: async ms => { every(ms)(); await flush() } }
 }

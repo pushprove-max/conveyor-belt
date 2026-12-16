@@ -10,8 +10,9 @@ const read = (f) => readFileSync(new URL(`../../dashboard/${f}`, import.meta.url
 // The six step names from their one source, app.js.
 const STEP_NAMES = JSON.parse(/const STEP_NAMES = (\[[^\]]*\]);/.exec(read('app.js'))[1].replaceAll("'", '"'));
 const app = { bind: (f) => f(), num: (v) => typeof v === 'number' && Number.isFinite(v), STEP_NAMES };
-// DASH_SPLIT: the part loaded before it (parts/app-split.js), which these rules do not use.
+// DASH_SPLIT and DASH_SENTENCE: the parts loaded before it (parts/app-split.js, parts/app-sentence.js).
 const win = { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) }, DASH_SPLIT: {} };
+vm.runInNewContext(read('parts/app-sentence.js'), win);
 vm.runInNewContext(read('parts/app-track.js'), { window: win });
 const six = (push) => ({ steps: STEP_NAMES.map((name, i) => ({ name, state: i === 5 ? push : 'done' })) });
 

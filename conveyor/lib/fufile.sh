@@ -170,10 +170,3 @@ furelease() { # <review file> [<card id>...]
   [ $# = 0 ] || { . "$HERE/lib/testcardact.sh" && out=$(testcardact release "$@" 2>&1 >/dev/null); } \
     || { unfile "$n" "$r" "${nums[@]}"; echo "follow-up cards filed, but they could not be released: ${out:0:400}"; return 1; }
 }
-# The end of followups(): what it filed, as a JSON list for the filed line (landfile(), lib/cardland.sh): each of the
-# <count> issue numbers (nums), then each follow-up card's id (cids: rules.followupissues off), as is. Bug: a
-# follow-up card was left out, so the filed line said followups: [] though one was filed.
-fulist() { # <count> <issue>... <card id>...
-  local k=$1; shift
-  jq -cn --argjson k "$k" '$ARGS.positional | (.[:$k] | map(tonumber)) + .[$k:]' --args "$@"
-}

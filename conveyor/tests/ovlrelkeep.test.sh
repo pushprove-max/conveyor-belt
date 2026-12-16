@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Engine cases: the same-file check's own Depends on line on a released issue (overlap() and relkeepout(), lib/pick.sh)
-# reads the place of the text in the issue's history (gh api graphql) before it takes the records' lock ($STATE), never
-# under it (#3201). Each case calls overlap(), the real caller, with the check's answer given by CONVEYOR_OVERLAP_CMD.
+# timeout: 300
+# Engine cases: the same-file check (overlap(), relkeepout(), lib/pick.sh) and the pick after it on released outside
+# issues: reading edit history before taking the records' lock ($STATE, #3201), keeping the owner's yes across the
+# check's own Depends on line, and re-judging when an outside issue is edited or re-released while the check runs. Each
+# case calls overlap() or turnpick(), the real callers, with the check's answer given by CONVEYOR_OVERLAP_CMD.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -67,4 +69,163 @@ t_ovlrelkeepflip() {
       lockedreal "$@"; }'
   [ -e "$STUB/flip" ] || fail "the release was not written before relkeep()'s lock: $(cat "$T/$CASE/run.out")"
   ovlkept 'with #6 released between its read of the record and the lock'
+}
+# The same-file check (overlap()) and the pick after it, as turnpick() (lib/run.sh) calls them with the same issues and
+# record: #4's card is on the belt; #5 (P0, opened by n5, released) was changed by n9 since, and #6 (P1) changes the
+# same file as #4's card (the judgement says so of #6 alone). The check judges #6, the issue the pick takes once it
+# holds #5 again, so #6 waits on #4 and nothing is picked. Bug: the check judged #5 under the record read before the
+# hold, the pick then held #5 and started #6 beside #4's card unchecked.
+t_startoutovl() {
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P0)" NONE n5),$(issue 6 2000-01-02T00:00:00Z P1)"; readopen; ctl release 5 >/dev/null
+  echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  jq -c 'map(if .number == 5 then .body = "new text" | .editor = "n9" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  printf '%s\n' 'n=$(sed -n "/^# The queued issues$/{n;p;q}" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"' \
+    'if [ "$n" = "#6" ]; then echo "#6 DEPENDS #4: conveyor/lib/pick.sh"; else echo NONE; fi' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  fx_in 'is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" && locked pick "" "" "$OVL" "$c"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6' ] && [ "$(picks)" = "4 " ] && [ "$(jq -c .held "$C")" = '[5]' ] \
+    || fail "overlap then pick (exit $RC): judged '$(cat "$STUB/judged" 2>/dev/null)', picked '$(picks)', held $(jq -c .held "$C"); $(cat "$T/$CASE/run.out")"
+}
+# The loop's turn (turnpick(), lib/run.sh, as run() calls it): #4's card on the belt, the cap 4, so three free slots;
+# cardrun() is stubbed to say what it was given, as the card's run is not under test. The turn's start is <commands>;
+# <cards being built> (1 when not given) takes slots of the cap; <urgent> (none when not given) is the issues a card on
+# the belt waits on, as a JSON array, which turnpick() picks first and again once the regular pick takes nothing.
+ovlturn() { # <commands> [<cards being built>] [<the issue a card on the belt waits on (urgent)>]
+  fx_in "$1"'; cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+    asking=1 urgent='"${3:-}"' red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
+    waits= picked=; turnpick; echo "turnpick $? waits=$waits"; wait'
+}
+# The same-file check's own Depends on line keeps the owner's yes (relkeep(), lib/pick.sh): #4's card is on the belt;
+# #6 and #8 (P0, opened by n6 and n8, released) come before #7 (P1); the dependency guard is off and #6 forced. The
+# judgement says both change the file #4's card changes, and n9 changes #8's text while the check runs; one of the three
+# judged has no dependency added, so the turn picks. Bugs: the pick holds #6 again for the engine's own line and starts
+# #7 with no same-file check (the forced #6 is no longer first); or #8, changed by n9, keeps its yes because the
+# engine's line moved its sum.
+t_startoutovldep() {
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(out "$(issue 8 2000-01-01T00:00:00Z P0)" NONE n8),$(issue 7 2000-01-02T00:00:00Z P1)"
+  readopen; ctl release 6 8 >/dev/null; ctl dep-guard off >/dev/null; ctl force 6 >/dev/null
+  echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    'jq -c "map(if .number == 8 then .body = \"n9 text\" | .editor = \"n9\" else . end)" "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
+    'printf "%s\n" "#6 DEPENDS #4: conveyor/lib/pick.sh" "#8 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  ovlturn :
+  b6=$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #8 #7 ' ] && [ "$b6" = $'body of 6\nDepends on: #4' ] \
+    || fail "the turn with three free slots (exit $RC): judged '$(cat "$STUB/judged" 2>/dev/null)', #6's body '$b6'; $(cat "$T/$CASE/run.out")"
+  grep -qx 'started 6' "$T/$CASE/run.out" && [ "$(picks)" = "4 6 " ] && [ "$(jq -c '[.held, .released["6"].sum == $s6, (.released["8"].changed | type)]' --arg s6 "$(printf '%s' "$b6" | sha256sum | cut -d' ' -f1)" "$C")" = '[[8],true,"string"]' ] \
+    || fail "after the check added Depends on: #4 to #6 and #8 (n9 changed #8 meanwhile), the pick started '$(picks)', and the record is $(cat "$C"); $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$ST/released-bodies/6.md")" = "$b6" ] && [ "$(cat "$ST/released-bodies/8.md")" = 'body of 8' ] \
+    || fail "the kept texts are not #6's with its new line and #8's as released: $(head "$ST"/released-bodies/*.md)"
+}
+# As t_startoutovldep, but #6 was released with its Depends on: #4 line already in its text, and the judgement names #6
+# alone (#7, the other issue judged, has no clash). depends() writes nothing. Bug: the check added the line a second
+# time to the issues the pick reads, so the pick held #6 again for an edit no one made and started #7.
+t_startoutovlhad() {
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0 | jq -c '.body = "body of 6\nDepends on: #4"')" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1)"
+  readopen; ctl release 6 >/dev/null; ctl dep-guard off >/dev/null; ctl force 6 >/dev/null
+  echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    'echo "#6 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  s6=$(jq -c '.released["6"].sum' "$C")
+  ovlturn :
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && grep -qx 'started 6' "$T/$CASE/run.out" && [ "$(picks)" = "4 6 " ] \
+    && [ "$(jq -c '[.held, .released["6"].sum]' "$C")" = "[[],$s6]" ] && [ "$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")" = $'body of 6\nDepends on: #4' ] \
+    || fail "the turn (exit $RC) after the check named #6, whose text has Depends on: #4 already: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
+# As t_startoutovldep, with the cards of #4 and #5 on the belt, so two free slots: the check judges #6 (P0, released,
+# forced) and #7 (P1), not #9 (P1, opened after #7). While it runs, n6 adds Depends on: #9 to #6's text; the judgement
+# names #6, so depends() writes #4 into that line. Bug: the pick read the written text, held #6 again, and started
+# unjudged #9 ahead of #7, as an issue another one waits on comes first (upnext's named).
+t_startoutovlnew() {
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1),$(issue 9 2000-01-03T00:00:00Z P1)"
+  readopen; ctl release 6 >/dev/null; ctl dep-guard off >/dev/null; ctl force 6 >/dev/null
+  printf '%s\n' '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"c1-5","issue":5,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    'jq -c "map(if .number == 6 then .body = \"body of 6\nDepends on: #9\" | .editor = \"n6\" else . end)" "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
+    'echo "#6 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  ovlturn : 2
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && grep -qx 'started 7' "$T/$CASE/run.out" && [ "$(picks)" = "4 5 7 " ] \
+    && [ "$(jq -c .held "$C")" = '[6]' ] && [ "$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")" = $'body of 6\nDepends on: #9, #4' ] \
+    || fail "the turn with two free slots (exit $RC), n6 adding Depends on: #9 to #6 while the check ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', #6's body '$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
+# As t_startoutovlnew, but after n6's edit the owner holds and releases #6 again while the check runs (`control hold 6`,
+# `control release 6`), so the yes is for the new text. Bugs: relkeep() moved the sum to the new text with the line the
+# check wrote, but the pick hashed the old text with that line and held #6 again after the owner's yes; or the turn
+# started unjudged #9, which the new text names, or #7, beside a text the check did not judge; or the urgent fallback
+# (a card on the belt waits on retried #8, which no lane takes) picks from the issues with #6's old text and holds it.
+t_startoutovlrel() {
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1),$(issue 9 2000-01-03T00:00:00Z P1)"
+  readopen; ctl release 6 >/dev/null; ctl dep-guard off >/dev/null; ctl force 6 >/dev/null
+  printf '%s\n' '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"c1-5","issue":5,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    'jq -c "map(if .number == 6 then .body = \"body of 6\nDepends on: #9\" | .editor = \"n6\" else . end)" "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
+    "bash '$SRC/conveyor.sh' control hold 6 >/dev/null 2>&1 && bash '$SRC/conveyor.sh' control release 6 >/dev/null 2>&1 || echo 'the release failed' >> \"\$STUB/judged\"" \
+    'echo "#6 DEPENDS #4: conveyor/lib/pick.sh"' > "$STUB/judge"
+  ghedits; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  ovlturn : 2 '[8]'
+  b6=$(jq -r '.[] | select(.number == 6) | .body' "$STUB/issues.json")
+  # waits=1: a `run` with no card of its own would else end at this turn (runends()), before the next turn's check.
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && [ "$b6" = $'body of 6\nDepends on: #9, #4' ] && [ "$(picks)" = "4 5 " ] \
+    && grep -qx 'turnpick 1 waits=1' "$T/$CASE/run.out" \
+    && [ "$(jq -c '[.held, .released["6"].sum == $s6, .released["6"].changed]' --arg s6 "$(printf '%s' "$b6" | sha256sum | cut -d' ' -f1)" "$C")" = '[[],true,null]' ] \
+    || fail "the turn with two free slots (exit $RC), the owner releasing n6's edit of #6 while the check ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', #6's body '$b6', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
+# As t_startoutovlrel, but the check answers NONE, and two turns run (the turn's stub cardrun() says what it starts).
+# The owner released #6 ("body of 6", at 2000-01-01); n6 sets its text to <text read> before the first turn reads it,
+# and to <text released> while that turn's check runs, and the owner holds and releases it again then (`control hold
+# 6`, `control release 6`, at <now>, empty for the real time). Each check's queued issues and texts are kept, one line a
+# check. Bugs: the check's NONE left #6's old text in the issues the pick reads, so the pick (or the urgent fallback: a
+# card on the belt waits on retried #8, which no lane takes) held #6 again after the owner's yes and started #7; or the
+# first turn started #6's released text unjudged; or set no waits, so a `run` with no card of its own ended there
+# (runends()); or the second turn judged #6's old text.
+ovlnone() { # <text read> <text released> <now> <what the two checks judged> [<the check's answer command>, echo NONE when not given]
+  startsetup
+  add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6),$(issue 7 2000-01-02T00:00:00Z P1)"
+  readopen; CONVEYOR_NOW=946684800 ctl release 6 >/dev/null
+  jq -c --arg b "$1" 'map(if .number == 6 then .body = $b | .editor = "n6" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  printf '%s' "$2" > "$STUB/text6"; printf '%s' "$3" > "$STUB/now6"
+  printf '%s\n' '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"c1-5","issue":5,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -vE "^(# |$)" | tr "\n" "|" >> "$STUB/judged"; echo >> "$STUB/judged"' \
+    '[ -e "$STUB/released" ] || { touch "$STUB/released"' \
+    '  jq -c --rawfile b "$STUB/text6" '\''map(if .number == 6 then .body = $b | .editor = "n6" else . end)'\'' "$STUB/issues.json" > "$STUB/i.j" && mv "$STUB/i.j" "$STUB/issues.json"' \
+    "  ( [ ! -s \"\$STUB/now6\" ] || export CONVEYOR_NOW=\$(cat \"\$STUB/now6\"); bash '$SRC/conveyor.sh' control hold 6 >/dev/null 2>&1 && bash '$SRC/conveyor.sh' control release 6 >/dev/null 2>&1 ) || echo 'the release failed' >> \"\$STUB/judged\"; }" \
+    "${5:-echo NONE}" > "$STUB/judge"
+  export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+    asking=1 urgent="[8]" red= building=2 cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
+    for t in 1 2; do ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turnpick $t: $? waits=$waits"; done; wait'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/judged" 2>/dev/null)" = "$4" ] && [ "$(grep -c '^started' "$T/$CASE/run.out")" = 1 ] \
+    && grep -qx 'turnpick 1: 1 waits=1' "$T/$CASE/run.out" && [ "$(picks)" = "4 5 6 " ] \
+    && [ "$(jq -c '[.held, .released["6"].sum == $s6, .released["6"].changed]' --arg s6 "$(printf '%s' "$2" | sha256sum | cut -d' ' -f1)" "$C")" = '[[],true,null]' ] \
+    || fail "two turns with two free slots (exit $RC), the check's answer '${5:-echo NONE}', #6 read as '$1' and the owner releasing '$2' (now '$3') while the first one ran: judged '$(cat "$STUB/judged" 2>/dev/null)', started '$(picks)', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
+}
+# A new text released in the same second as the first release: only its sum is new.
+t_startoutovlnone() {
+  ovlnone 'body of 6' 'new text of 6' 946684800 $'#6 title 6|body of 6|#7 title 7|body of 7|\n#6 title 6|new text of 6|#7 title 7|body of 7|'
+}
+# As t_startoutovlnone, but each check fails as at its timeout (exit 124, OVERLAP_TIMEOUT) after the owner's release.
+# Bug: overlap() returned before ovlrel(), so the pick held #6 again for its old text and started #7.
+t_startoutovltimeout() {
+  ovlnone 'body of 6' 'new text of 6' 946684800 $'#6 title 6|body of 6|#7 title 7|body of 7|\n#6 title 6|new text of 6|#7 title 7|body of 7|' 'exit 124'
+}
+# The text of the first release released again after n6's edit, which the first turn reads (and holds, so #7 alone is
+# queued): only the release's time is new.
+t_startoutovlback() {
+  ovlnone 'edited text of 6' 'body of 6' '' $'#7 title 7|body of 7|\n#6 title 6|body of 6|#7 title 7|body of 7|'
+}
+# n6's edit itself released while the first check (of #7 alone) ran: the text the pick reads is the released one
+# already. Bug: the pick started #6 in the first turn, a text no check judged.
+t_startoutovlsame() {
+  ovlnone 'edited text of 6' 'edited text of 6' '' $'#7 title 7|body of 7|\n#6 title 6|edited text of 6|#7 title 7|body of 7|'
 }

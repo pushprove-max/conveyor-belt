@@ -600,6 +600,7 @@
   // today (panels/landed.js) and an umbrella part's drawer (parts/board-drawers.js) say so, and Landed today counts every
   // other row as a landing (DASH_APP.splitUmbrella).
   const { splitUmbrella, splitNotBuilt } = window.DASH_SPLIT;
+  const { firstSentence } = window.DASH_SENTENCE;
   function failure(c) {
     const full = typeof c.reason === 'string' && c.reason.trim() ? c.reason.trim() : 'no reason recorded';
     const at = lastFailed(c.track);
@@ -660,7 +661,7 @@
   }
   // The first sentence of a text, cut at a word to 140 characters at most.
   function first(s) {
-    const m = /^[^\n]*?[.!?](?=\s|$)/.exec(s), one = (m ? m[0] : s.split('\n')[0]).trim();
+    const one = firstSentence(s);
     if (one.length <= 140) return one;
     const cut = one.slice(0, 140), sp = cut.lastIndexOf(' ');
     return `${(sp > 60 ? cut.slice(0, sp) : cut).replace(/[\s,:;]+$/, '')}…`;

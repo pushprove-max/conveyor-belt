@@ -410,7 +410,7 @@ bugproof() { # <card> <worktree> <issue json>
     fi
   else
     # Fails closed: a check that could not run proves nothing, so the card is blocked (exit 2), never passed. So is a
-    # card with no test file of its own: the worktree is where bugnamed() runs the tests its issue's Done-when names.
+    # card with no test file of its own: the worktree is where bugnamed() runs the tests its issue names.
     stop="its test files could not be run on main's code at ${sha:-a commit that could not be read}: its worktree could not be made in $BUGPREPS tries"
     printf '%s: %s\nThe check says nothing of them, so the card is blocked.\n' "${stop^}" "${out:0:600}" > "$2.unfixed"
   fi
@@ -518,11 +518,11 @@ bugnf() { # <issue json> [fails]
         [[ $f != *$'\t'* ]] && [ "$(git -C "$mwt" cat-file -t "$sha:$f" 2>/dev/null)" = blob ] && printf '%s\n' "$f"
       done)
 }
-# The part of bugproof() for a change with no test file of its own: the test files the issue's Done-when names (its
-# nf, bugnf()), when it names any, run in bugproof()'s worktree (its mwt,
-# with the whole change staged), with the fix and then without it, and the result goes in <worktree>.unfixed. It is
-# called by bugproof() alone, and reads and sets bugproof()'s own locals (nf, held, stop, rc, fx, cn) and the global
-# BUGWHY, which card() reads.
+# The part of bugproof() that runs the test files the issue names (its nf, from Done-when, `## What fails`, or the
+# title via bugnf()), when it names any, in bugproof()'s worktree (its mwt, with the whole change staged), with the fix
+# and then without it, and writes the result to <worktree>.unfixed. Called by bugproof() (when the change has no test
+# file of its own) and bugfails() (when the change's own test files proved nothing), it reads and sets bugproof()'s own
+# locals (mwt, sha, nf, f, held, stop, rc, fx, cn, nw) and the global BUGWHY, which card() reads.
 bugnamed() { # <card> <worktree> <issue json>
   local u='' p='' ftf
   if [ ${#nf[@]} = 0 ]; then

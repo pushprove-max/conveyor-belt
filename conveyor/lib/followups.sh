@@ -460,7 +460,7 @@ Kind: $ek$cost${why:+$'\n'"Why: the judge of that card's review found it real, b
     read -ra kept <<<"${gi[$g]}"
     for ((k = 0; k < ${#kept[@]}; k += FUMAX)); do fufile "$1" "$2" "$3" "$g" "$from" "${kept[@]:k:FUMAX}" || return 1; done
   done; furelease "$3" "${tcrel[@]}" || return 1
-  fulist "${#nums[@]}" "${nums[@]}" "${cids[@]}"
+  if [ -n "$nocard" ]; then jq -cn '$ARGS.positional' --args "${cids[@]}"; else jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}"; fi
 }
 
 # A finding whose Proof says it was seen in real logs or records (jq test(), case aside): harm whatever its judge

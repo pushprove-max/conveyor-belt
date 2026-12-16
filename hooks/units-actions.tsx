@@ -9,7 +9,7 @@ import { needLinesOf, noteLines } from './sources'
 import type { Need, Snap, State } from './sources'
 import type { PaneSaid } from '../types'
 
-// The /units pane's five tabs, Board, Actions, On the belt, Needs you and Landed (hooks/units.tsx draws them under the
+// The /pulse pane's five tabs, Board, Actions, On the belt, Needs you and Landed (hooks/units.tsx draws them under the
 // count band and keeps the tab), the Actions tab's presses, the Needs you tab's cards (needsEl), and the named actions you
 // bind your own keys to.
 export type Tab = 'board' | 'actions' | 'belt' | 'needs' | 'landed'
@@ -232,7 +232,7 @@ export function tabKeys(on: Parameters<Register>[0], pane: string) {
 // The named actions, with no default chord: each takes the chord its plugin setting (/config) names. Claude Code 2.1.337
 // raises `ui.key` for no chord bound in keybindings.json (a `command:` or null binding too); a chord that nothing binds and that
 // ends in a letter it raises as one key, spelled whole (`ctrl+x n`), in the terminal only, when its first key starts
-// some bound chord (ctrl+x does). open is `/units pane on`; the others press the session's own project's pane button
+// some bound chord (ctrl+x does). open is `/pulse pane on`; the others press the session's own project's pane button
 // of that actions.json id and label.
 export const NAMED = [
   { name: 'conveyor-belt:units.open', setting: 'unitsOpen' },
@@ -264,7 +264,7 @@ export const DEFAULT_CHORDS = ['ctrl+x -', 'ctrl+x 1', 'ctrl+x 2', 'ctrl+x 3', '
 const ALIAS = new Map([['control', 'ctrl'], ['opt', 'alt'], ['option', 'alt'], ['meta', 'alt'], ['command', 'cmd'], ['super', 'cmd'], ['win', 'cmd']]), MOD = /^(ctrl|alt|cmd|shift)$/
 const keyOf = (k: string) => { const p = k.split('+').map(x => ALIAS.get(x.trim()) ?? x.trim()); return [...p.filter(x => MOD.test(x)).sort(), ...p.filter(x => !MOD.test(x))].join('+') }
 const chordOf = (k: string) => k.trim().toLowerCase().split(/\s+/).map(keyOf).join(' ')
-// The keybindings.json contexts Claude Code 2.1.337 reads at the chat prompt, where a /units chord is pressed.
+// The keybindings.json contexts Claude Code 2.1.337 reads at the chat prompt, where a /pulse chord is pressed.
 const PROMPT_CONTEXTS: readonly string[] = ['Global', 'Chat']
 // Why Claude Code raises no ui.key for a chord (CHORD), '' when it raises one: the chord is bound, or no bound chord
 // starts with its first key. Bound: named by the defaults or by keybindings.json `user` in any context, with any value:
@@ -389,10 +389,10 @@ type Placed = { isPlaced?: boolean; reason?: string } | undefined
 const openText = (p: Placed) => p?.isPlaced === false ? `units: the Conveyor pane is not drawn (${p.reason ?? 'not placed'})` : ''
 const NO_PACK = 'units: this checkout has no Conveyor pack (.conveyor/project.json); nothing was done'
 
-// What a named action needs of the /units load (hooks/units.tsx). begin: the load's start, false outside a checkout
+// What a named action needs of the /pulse load (hooks/units.tsx). begin: the load's start, false outside a checkout
 // with a Conveyor pack; polled: whether a poll keeps the board fresh (the pane is on); fetch: a fetch of the board, as
-// /units starts one; board: the board read, null before the first; readAt: when the state was last read, null before
-// the first; open: `/units pane on`, answering its placement.
+// /pulse starts one; board: the board read, null before the first; readAt: when the state was last read, null before
+// the first; open: `/pulse pane on`, answering its placement.
 export type Load = { begin: () => Promise<boolean>; polled: () => boolean; fetch: () => Promise<void>; board: () => Promise<Board | null>
   readAt: () => Promise<number | null>; open: () => Promise<Placed> }
 

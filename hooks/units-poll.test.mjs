@@ -5,72 +5,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import './test-units-load.mjs'
+import { FEED, FETCH, MAIN, PATHS, ROOT, SNAP, T, feedOf, flush, load } from './units-poll.helpers.mjs'
 
-const { read } = await import('claude-code')
 const { OLD_MAP_FETCH, paneParts, tableText } = await import('./sources.ts')
 const { plain } = await import('./elements.ts')
 
-const ROOT = '/plugin', MAIN = '/w/bakery', FEED = '/board', FETCH = `${ROOT}/hooks/units-fetch.sh`
-const T = Date.UTC(2026, 11, 8, 12, 0, 0)
-const SNAP = {
-  time: new Date(T).toISOString(), day: new Date(T).toISOString().slice(0, 10), needsYou: { waiting: [], blocked: [] }, belt: [],
-  queue: { next: [] }, landed: [], health: {}, cost: { today: 0, week: 0, perLanded: null, landedAfter: {}, unpricedSteps: 0 },
-}
 const MAP1 = { state: 'running', done: 1, of: 4, started: null }
 const MAP2 = { state: 'running', done: 3, of: 4, started: null }
-// at: the record's snapshotAt, when its build began (none: a snapshot that does not say). readAt: when the Board dates
-// its begin (ms), clocked: the Board says that date is on its own clock (a current Board's ssh feed).
-const feedOf = ({ live, ssh = '', map, at, readAt, clocked }) => JSON.stringify({ host: 'box', local: !ssh, ssh, stream: { live, heardAt: null },
-  records: [{ repo: 'bakery', main: MAIN, snap: { ...SNAP, ...(map ? { testMap: map } : {}), ...(at ? { snapshotAt: at } : {}) },
-    ...(readAt ? { readAt: new Date(readAt).toISOString() } : {}), ...(clocked ? { clocked: true } : {}) }] })
-const flush = () => new Promise(r => setImmediate(r))
-const PATHS = 'paths\t\t/home/u\tbakery\n'
-
-// A loaded mod and its fake engine. fetch(mode): the fetch's answer to one mode (the argument list after the script), a
-// string, or null for a failed run; each call is kept in `asked`. files: path -> { text, at }.
-let loads = 0
-const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
-  const { register } = await import(`./units.tsx?case=${++loads}`)
-  const asked = [], clocks = [], toasts = [], commands = []
-  const has = p => Object.hasOwn(files, p)
-  const $ = {
-    plugin: { root: ROOT },
-    session: { root: async () => MAIN, id: async () => 'session-1' },
-    env: { get: async () => undefined },
-    clock: { now: async () => T, every: (ms, fn) => { const c = { ms, fn, cancel: () => { c.off = true } }; clocks.push(c); return c } },
-    fs: {
-      stat: async p => { if (!has(p)) throw new Error(`no ${p}`); return { mtimeMs: files[p].at ?? T, size: files[p].text.length } },
-      read: async p => { if (!has(p)) throw new Error(`no ${p}`); return files[p].text },
-      list: async () => [],
-    },
-    process: {
-      run: async argv => {
-        if (argv[0] === 'git') return { exitCode: 0, stdout: `${MAIN}/.git\n${MAIN}/.git\n${MAIN}\n` }
-        if (argv[1] === '-c') return argv[3] === 'units-feed' && has(`${FEED}/.named`) ? { exitCode: 0, stdout: `${FEED}\n` } : { exitCode: 4, stdout: '' }
-        assert.equal(argv[1], FETCH, `the mod ran ${JSON.stringify(argv)}`)
-        const mode = argv.slice(2).join(' ')
-        asked.push(mode)
-        const out = fetch(mode)
-        return out === null ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: out }
-      },
-    },
-    command: { register: async command => { commands.push(command.name) } },
-    ui: { open: async () => ({}), close: async () => undefined, log: () => undefined, toast: t => { toasts.push(t) }, scroll: async () => undefined },
-  }
-  files[`${MAIN}/.conveyor/project.json`] ??= { text: '{}' }
-  files[FETCH] ??= { text: 'if [ "$mode" = stamp ]; then' }
-  const hooks = []
-  const on = (event, a, b) => { hooks.push({ event, filter: b ? a : {}, fn: b ?? a }); return { catch: () => undefined } }
-  register(on, options)
-  const hook = (event, filter = {}) => hooks.find(h => h.event === event && Object.entries(filter).every(([k, v]) => h.filter[k] === v)).fn
-  // The AbovePrompt render begins the load, as a redraw does.
-  await hook('ui.render', { component: 'AbovePrompt' })($, {}, () => undefined)
-  await flush()
-  const every = ms => clocks.filter(c => c.ms === ms && !c.off).at(-1).fn
-  const state = () => read($, { key: 'state', init: null })
-  return { $, asked, toasts, files, every, state, hook, commands, fire: async ms => { every(ms)(); await flush() } }
-}
 
 test('/pulse refreshes all four card counts when the snapshot changes', async () => {
   let snap = SNAP

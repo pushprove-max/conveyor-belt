@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// What every /units view is drawn with: styled text runs, theme colours, widths in terminal cells and the few formats
+// What every /pulse view is drawn with: styled text runs, theme colours, widths in terminal cells and the few formats
 // (dollars, ages, clock times, model names) the sections share. Nothing here knows the snapshot.
 // The width rule in terminal cells (cols(), below): it sets CONVEYOR_CELLS.
 import './cells.js'
 // i: drawn inverse (a filled label). k: the run is a Button with that address (the pane's Machine details toggle).
 // p: the pane draws the run as a Progress with these props and the colour c (with no value, a spinner; with a value
-// and max, a bar); t is its text where no Progress is drawn (the /units text and a surface with no Progress).
+// and max, a bar); t is its text where no Progress is drawn (the /pulse text and a surface with no Progress).
 // desk: the run's form on the Desktop surface (onDesktop): a Progress with these props, or with null no run at all.
 // u: the terminal pane draws the run as a Link to this URL, with no label (t is the URL itself); the Desktop surface, which takes no
 // link that is not https, shows the URL as text (onDesktop). dt: the run's text on the Desktop surface, in place of t.

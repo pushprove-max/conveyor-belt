@@ -38,8 +38,9 @@
 # the Foreman's lines alone, nothing else read. map: as feed, but it ends after the testmap, maprec and maphost lines,
 # with no engine and no host line; it reads the map even when the feed carries it, and prints the maprec and maphost
 # lines only with the testmap line, so a map read that fails (the build machine not reached) prints the paths line
-# alone. /units runs the plugin's own fetch in this mode when the project's engine is older and prints no maphost line
-# (hooks/units.tsx mapOfOwn), and its three lines replace the older fetch's.
+# alone. /pulse runs the plugin's own fetch in this mode when the project's engine is older and prints no maphost line,
+# or when a fetch prints maphost but skips reading an undated feed map (hooks/units.tsx collect(), mapOfOwn), and its
+# three lines replace the earlier fetch's.
 # feed: the Board's live feed, the file named, is fresh, so the board is the
 # feed's, with the test map (the testMap of the record the maprec line names, while its stream is live, in a feed of
 # the machine the maphost line names): only the lanes, the Foreman, the engine and, when the feed does not carry it
@@ -397,7 +398,8 @@ fi
 if [ "$mode" = map ]; then
   [ -z "$tmcmd" ] || tml=$(rssh 20 "$tmcmd" | awk '/^testmap\t/ && !n++')
   # The record and its machine, printed only with the map read here: map mode reads it even when the feed carries it,
-  # as the older fetch whose lines these replace names no machine its own map was read on.
+  # both for an older fetch that names no machine its own map was read on and for one that prints maphost but skips
+  # reading an undated feed map (hooks/units.tsx collect()).
   [ -z "$mrl" ] || [ -z "$tml" ] || printf '%s\n' "$mrl"
   [ -z "$tml" ] || printf '%s\n' "$tml"
   exit 0
