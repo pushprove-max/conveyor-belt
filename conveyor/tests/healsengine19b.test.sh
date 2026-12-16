@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of the review's findings on one self-heals batch of area:engine, each by a direct call of the function
-# that had the fault: the pin of an issue whose card still files its follow-ups (adopt()), the turn's read of the open
-# issues when the minute's sample is due (nowclosed()) and a failed pick's return to now (pickedput()).
+# that had the fault: the pin of an issue whose card still files its follow-ups or whose issue closed (adopt()), the
+# turn's read of the open issues when the minute's sample is due (nowclosed()) and a failed pick's return to now (pickedput()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -25,19 +25,42 @@ t_h19bpinfiling() {
     || fail "adopt with #20 landed and closed did not keep its pin while its card filed its follow-ups, or kept it after the filed line (want [20] then []): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: on a turn that picks nothing with the minute's sample due (share), nowclosed() read the open issues
-# with no far states and kept them nowhere, so the sample read the list again and asked for other/repo#3. Here #7
-# leaves now, and the list in ISSUES, which the sample reads while it is fresh, has #6 with the far state of its
-# dependency, asked once.
+# Self-heals entry h89d25ea57606. Bug it catches: on a no-pick turn when the minute sample is due, turnask() passed
+# share to nowclosed(), which called asked() and ran farstates() (serial gh issue view lookups) in the foreground,
+# though adopted() reads no far state and sample() runs in the background. Here the cap and all 3 extra now slots are
+# full, #7 is closed in now, #6 depends on two other repositories' issues and sample() is due: #7 leaves now and no
+# far issue lookup runs in the foreground.
 t_h19bnowshare() {
-  setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 6 2026-01-01 P2))"
+  setup "$(jq -cs '.[0].body = "Depends on: other/repo#3, other/repo#4" | .' <(issue 6 2026-01-01 P2))"
   jq -c '.now = [7]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
+  for i in 1 2 3; do
+    jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
+  done
   # shellcheck disable=SC2016 # expanded in the engine's shell
-  fx_in 'nowclosed "$(ctl)" share || exit 9; jq -c "[.[] | {number, far}]" "$ISSUES"'
-  [ "$RC" = 0 ] && [ "$(jq -c .now "$ST/control.json")" = '[]' ] || fail "nowclosed did not drop the closed #7 from now (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
-  [ "$(cat "$T/$CASE/run.out")" = '[{"number":6,"far":{"other/repo#3":{"open":false}}}]' ] \
-    || fail "nowclosed with the sample due did not keep its read, with far states, in ISSUES for the sample: $(cat "$T/$CASE/run.out")"
-  [ "$(wc -l < "$STUB/far-viewed")" = 1 ] || fail "other/repo#3 was not asked for once: $(cat "$STUB/far-viewed" 2>&1)"
+  fx_in 'cd "$R" || exit 8; sample() { :; }; reading() { :; }
+    declare -A shuts=() took=() mine=([101]="c-now-1 21" [102]="c-now-2 22" [103]="c-now-3 23")
+    asking="" urgent="" building=3 others=0 cap=3 left=-1 pct="" now=running inuse=3 running=3 sampled=$((SECONDS - SAMPLE - 1)) old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    turnask; wait; echo "asking=$asking"'
+  [ "$RC" = 0 ] && grep -qx 'asking=' "$T/$CASE/run.out" && [ "$(jq -c .now "$ST/control.json")" = '[]' ] \
+    || fail "turnask with the sample due did not skip pick and drop closed #7 from now (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
+  [ ! -e "$STUB/far-viewed" ] || fail "nowclosed ran farstates() in the foreground when the sample was due: $(cat "$STUB/far-viewed")"
+}
+
+# Self-heals entry heae6ab7e7c4d. Bug it catches: adopted() kept a pin numbered above every open issue even on a fresh
+# list read after order was set, so pinning #1 and #2 and then closing #2 on GitHub without a landed card left [1,2]
+# in order forever. A pin added after <seen> was read (#9) still stays, while closed #2 (already in <seen>.order) drops,
+# and an empty fresh list drops remaining pins too.
+t_h19badoptpinclosed() {
+  setup "$(jq -cs . <(issue 1 2026-01-01 P1))"
+  jq -c '.order = [1, 2]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  fx_in 'seen=$(ctl); i=$(cat "$STUB/issues.json")
+    lockedfor "test adopt 1" adopt "$i" "$seen" || exit 9; jq -c "{closed: .order}" "$CONTROL"
+    ctlput "$(ctl)" "$(ctl | jq -c ".order = [1, 9]")" || exit 9
+    lockedfor "test adopt 2" adopt "$i" "$seen" || exit 9; jq -c "{newer: .order}" "$CONTROL"
+    seen2=$(ctl); lockedfor "test adopt 3" adopt "[]" "$seen2" || exit 9; jq -c "{empty: .order}" "$CONTROL"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'{"closed":[1]}\n{"newer":[1,9]}\n{"empty":[]}' ] \
+    || fail "adopt with <seen> did not drop closed newest pin #2, keep post-read pin #9, or clear on empty fresh list (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: pickedput() took #5 out of now and nowAt, and when its picked line could not be appended put #5 back

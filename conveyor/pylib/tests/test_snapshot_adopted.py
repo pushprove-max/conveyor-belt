@@ -274,6 +274,46 @@ class ReadStart(unittest.TestCase):
         opn, _, waits = self.refresh(now=str(self.S))
         self.assertEqual((opn[0]["readAt"], waits), ("2001-09-09T01:46:40Z", []))
 
+    def test_fresh_list_drops_newest_closed_pin(self):
+        # Self-heals entry heae6ab7e7c4d. Bug caught: adopted() kept a pin above every open issue even when the list
+        # was fresh (listnewer), so closing the newest pinned issue #2 without a landed card left [1, 2] pinned.
+        # A stale list (listnewer false after `control order 1 9`) still keeps newer pin #9.
+        c = dict(record([], []), order=[1, 2])
+        self.assertEqual(records.adopted(c, [issue(1)], "conveyor-followup", [], [], None, True, (), True)["order"], [1])
+        self.assertEqual(records.adopted(c, [], "conveyor-followup", [], [], None, True, (), True)["order"], [])
+        self.assertEqual(records.adopted(dict(record([], []), order=[1, 9]), [issue(1)], "conveyor-followup", [], [], None, True, (), False)["order"], [1, 9])
+        # Through the real caller adopt(): listnewer True drops closed #2; listnewer False keeps newly pinned #9.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        ctl = os.path.join(tmp, "control.json")
+        with open(ctl, "w", encoding="utf-8") as fh:
+            json.dump({"order": [1, 2]}, fh)
+        os.utime(ctl, (1000000000, 1000000000))  # 2001-09-09T01:46:40Z
+
+        class F:
+            st, state, code, locklimit, now = tmp, os.path.join(tmp, "cards.jsonl"), CONVEYOR, 5, "1000000002"
+            lanekinds, lanesmax, nowmax, cardidre = ["issue"], 100, 3, "^c[0-9]+$"
+
+            def path(self, name):
+                return ctl if name == "CONTROL" else os.path.join(tmp, name)
+
+            def text(self, k):
+                return "conveyor-followup"
+
+            def get(self, k):
+                return None
+
+        with mock.patch.object(records, "ask", lambda st, qs: ([],)):
+            self.assertTrue(records.adopt(F(), [issue(1, readAt="2001-09-09T01:46:41Z")], io.StringIO()))
+            with open(ctl, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["order"], [1])
+            with open(ctl, "w", encoding="utf-8") as fh:
+                json.dump({"order": [1, 9]}, fh)
+            os.utime(ctl, (1000000002, 1000000002))  # newer than readAt: stale list
+            self.assertTrue(records.adopt(F(), [issue(1, readAt="2001-09-09T01:46:41Z")], io.StringIO()))
+            with open(ctl, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["order"], [1, 9])
+
 
 if __name__ == "__main__":
     unittest.main()

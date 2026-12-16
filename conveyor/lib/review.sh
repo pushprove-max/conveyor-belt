@@ -777,6 +777,18 @@ healsnone() { # <card> <worktree>
   [ ! -s "$2.effects" ] || { jq -c --argjson f "$fs" 'select(.finding | IN($f[]) | not)' "$2.effects" > "$2.effects.new" && mv -f "$2.effects.new" "$2.effects"; } || return 1
   healsunput "$1" <(jq -cn --argjson f "$fs" '{d: ($f | map({finding: .}))}') all
 }
+# Each finding of <worktree>.review when it stands with no judge (`control judge off`, or a failed judge) that an entry
+# of the self-heals list names is seen again on <card> of <issue>, resetting its expiry date (healsseen(), lib/healslist.sh).
+healsseenreview() { # <card> <issue> <worktree>
+  local s items=()
+  { [ -s "$SELFHEALS" ] || [ -s "$HEALSDROPPED" ]; } && [ "$(verdict "$3.review")" != none ] || return 0
+  s=$(leftovers "$3.review" | jq -rR 'gsub("[[:space:]]+"; " ") | select(. != "")') || return 1
+  [ -z "$s" ] || { mapfile -t items <<<"$s"; healsseen "$1" "$2" "${items[@]}"; }
+}
+healsstood() { # <card> <issue> <worktree>: judged()'s stand-as-written cleanup and sighting
+  healsnone "$1" "$3" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2
+  healsseenreview "$1" "$2" "$3" || echo "conveyor: cannot tell the self-heals list which of the findings of $1 were seen again" >&2
+}
 # Whether the light judge (judgelight(), lib/control.sh) may judge the review beside <worktree>: none of its findings
 # is at P0 (a finding's level as counts() reads it, lib/donewhen.sh: its first [P0] to [P3] mark, P1 with none), and its staged
 # change touches no pipeline file (the pack's pipelineFiles, or a file under one: onpipeline(), lib/followups.sh).
@@ -813,7 +825,7 @@ def refused($d; $e):
 judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the ruling trees>]]]
   local wt=$3 ja before outside readat j why f back fu area r1 light stood='' je='' jr rare
   ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
-    || { healsnone "$1" "$wt" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2; printf '%s\n' "$5"; return 0; }
+    || { healsstood "$1" "$2" "$wt"; printf '%s\n' "$5"; return 0; }
   # fu: the card is a review follow-up (its issue's "Follow-up depth: N", N 1 or more); area: its issue's area label,
   # which its self-heals list entries keep; r1: this is a later review of the card, not its first (an earlier review line of the card with a verdict). With unreadable records, keep the first review protections.
   fu=$(jq -r '[.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0 | if . > 0 then "1" else "" end' <<<"${6:-null}" 2>/dev/null) || fu=''
@@ -899,8 +911,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
       outside: ($d | map(select(.outside and (.heals | not)) | del(.accept, .outside)))} + (($d | map(select(.heals) | del(.accept, .heals))) as $h | if $h == [] then {} else {selfheals: $h} end)
       + (if $s.whole then {} else {failed: "the answer of the judge does not hold exactly one line for each finding and no other, each accepted one with its reason and cost", decided: ($d | map(select(.undecided | not)) | length), raw: ($r | .[-2000:])} end)' <<<"$j")
   fi
-  # A review that stands as the reviewer wrote it: its findings keep no kind an earlier round gave them (healsnone()).
-  [ -z "$stood" ] || healsnone "$1" "$wt" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2
+  # A review that stands as the reviewer wrote it: its findings keep no kind an earlier round gave them, and reset any matching self-heals entry's expiry date (healsstood()).
+  [ -z "$stood" ] || healsstood "$1" "$2" "$wt"
   rm -f "$wt.judge" "$wt.judge.marks" "$wt.judge.said" "$wt.judge.events" "$wt.judge.err" "$wt.review.new" "$wt.outside.new" "$wt.effects.new" "$wt.judge.said.new"
   # The judge's line keeps the findings of the last fix round it was given (back: fixedbefore()'s lines, with their
   # E<n> ids), which the judge replay (lib/replay.sh) gives its judge in turn: the rounds file is not kept with the records.

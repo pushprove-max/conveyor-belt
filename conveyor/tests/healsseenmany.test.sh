@@ -86,3 +86,36 @@ t_healsmovefailnote() {
     && grep -qF 'fixes those still on a list, and an entry marked expired left the list unfixed' "$T/$CASE/run.out" \
     || fail "healsmove failed-close note or healsbrief still misstates expired entries (rc $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (E1): HEALSSAME matched a row held by the listing batch card itself (by issue number or Tests page id),
+# so a finding left unfixed by that batch card's own review merged into its held row and was dropped as fixed by
+# healsbatchgone() when the batch card landed, while another card's sighting of the held row must still reuse it.
+t_healsbatchselflist() {
+  local now ids=() id0 id1 id2 id3
+  now=$(jq -rn '"2026-12-01T00:00:00Z" | fromdateiso8601')
+  setup '[]'
+  : > "$ST/healsdropped.jsonl"
+  mkdir -p "$ST/testactions"
+  jq -cn '{cards: [{id: "tc-batch-1", card: "c-noissue"}]}' > "$ST/testactions/cards.json"
+  { jq -cn '{id: "h-a", card: "c1-7", issue: 7, repo: "main", area: "area:engine", finding: "[P2] a.sh:1 stale state", why: "w", effect: "self-heals", from: "review", batched: 100101, time: "2026-11-01T00:00:00Z"}'
+    jq -cn '{id: "h-b", card: "c1-8", issue: 8, repo: "main", area: "area:engine", finding: "[P2] b.sh:2 stale state", why: "w", effect: "self-heals", from: "review", batched: "tc-batch-1", time: "2026-11-01T00:00:00Z"}'; } > "$ST/selfheals.jsonl"
+  fx_in "export CONVEYOR_NOW=$now
+    healsadd c2-9 9 area:engine w '[P2] a.sh:1 stale state. Proof: a.sh:1' review self-heals
+    healsadd c-100101 100101 area:engine w '[P2] a.sh:1 stale state. Proof: a.sh:1' review self-heals
+    healsadd c-100101 100101 area:engine w '[P2] a.sh:1 stale state. Proof: a.sh:1' review self-heals
+    healsadd c-noissue 0 area:engine w '[P2] b.sh:2 stale state. Proof: b.sh:2' review self-heals"
+  [ "$RC" = 0 ] || fail "healsadd on batch cards failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  mapfile -t ids < "$T/$CASE/run.out"
+  id0=${ids[0]:-} id1=${ids[1]:-} id2=${ids[2]:-} id3=${ids[3]:-}
+  [ "$id0" = h-a ] && [ -n "$id1" ] && [ "$id1" != h-a ] && [ "$id2" = "$id1" ] && [ -n "$id3" ] && [ "$id3" != h-b ] \
+    || fail "held row matching failed (ids: ${ids[*]}): $(cat "$ST/selfheals.jsonl")"
+  jq -cn '{card: "c-100101", issue: 100101, step: "picked", time: "2026-11-30T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"},
+    {card: "c-100101", issue: 100101, step: "landed", time: "2026-11-30T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"},
+    {card: "c-noissue", issue: 0, step: "picked", entry: "tc-batch-1", time: "2026-11-30T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"},
+    {card: "c-noissue", issue: 0, step: "landed", time: "2026-11-30T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"}' >> "$ST/cards.jsonl"
+  fx_in "export CONVEYOR_NOW=$now; healsbatchgone \"\$SELFHEALS\""
+  [ "$RC" = 0 ] || fail "healsbatchgone failed (rc $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -cs 'map([.id, .batched, .card])' "$ST/selfheals.jsonl")" = "[[\"$id1\",null,\"c-100101\"],[\"$id3\",null,\"c-noissue\"]]" ] \
+    && [ "$(jq -cs 'map([.id, .dropped.why, .dropped.batch])' "$ST/healsdropped.jsonl")" = '[["h-a","fixed",100101],["h-b","fixed","tc-batch-1"]]' ] \
+    || fail "unbatched rows from batch cards' own reviews did not outlive healsbatchgone: open=$(cat "$ST/selfheals.jsonl") dropped=$(cat "$ST/healsdropped.jsonl")"
+}

@@ -124,7 +124,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
       | ([($ta[0][], $re[0][]) | select((.card | type) == "string" and $ec[.card] == null) | .card, (.was // [])[]]
         + [$re[0][] | select((.card | type) == "string" and $ec[.card] == null) | .sha | strings | . as $s | $r[] | select(.red == $s) | .card]
         | map(select($rs[.] != null and $have[.] == null)) | unique) as $rc
-      | {cards: (($open | map(.card)) + $rc), issues: ($open | map(.issue | select(. != 0))),
+      | {cards: (($open | map(.card)) + $rc + [$ta[0][] | select(.card == null or ((.card | type) == "string" and (($have[.card] != null and $ec[.card] == null) or ($rs[.card] != null and $have[.card] == null)))) | .id | strings] | unique), issues: ($open | map(.issue | select(. != 0))),
          retries: ($ri - ($g | map(.[0].issue)))}' "$hd/cards") \
       || { echo "conveyor: the card records could not be read; nothing filed" >&2; exit 1; }
     if jq -e '.retries != []' <<<"$busy" >/dev/null; then
@@ -302,16 +302,22 @@ healsbatchone() { # <said>
     fi
     # A docs sweep's entries also keep the sweep's area and time (swept), which healssweptnow() reads: a shut card's
     # give-back (healsfree()) and a closed issue leave it, and an entry added from another area keeps the card's area.
-    # swept also names the card (batched). A swept of another area that this sweep replaces stays in sweptwas
-    # ({<area>: {time, batched}}), so the area of a sweep shut before it landed keeps its day's limit when the Board puts
-    # the entry it gave back in another area's sweep, and that sweep's retry (healstake(), lib/followups.sh, which gives
-    # the entry that card's number back) holds that area open again (healssweepopen()).
+    # swept also names the card (batched). Each earlier swept that this sweep replaces (of the same area or another)
+    # stays in sweptwas ({<area>: {time?, batched: [...], legacy?}}), keeping every prior sweep card's id (and legacy
+    # when a pre-upgrade stamp had no batched) so retrying an older sweep of that area (healstake()) still holds it open
+    # (healssweepopen()); time stays only for areas other than the current swept.area, whose time is swept.time.
     # Each entry keeps the effect the card filed it as: a parked [cleanup] entry (cleanparked, healsbatch()) stays
     # cleanup on the list, so healssweepopen() (harmentry) sees its card. Bug: it stayed self-heals there.
     jq -c --argjson ids "$(jq -c 'map(.id)' <<<"$es")" --argjson ef "$(jq -c 'map(select(.effect != null) | {key: (.id | tostring), value: .effect}) | from_entries' <<<"$es")" \
       --arg b "$num" --arg sw "$([ "$lf" != "$DOCSDRIFT" ] || clock)" --arg a "$a" \
-      'if type == "object" and (.id | IN($ids[])) then .batched = ($b | tonumber? // $b) | ($ef[.id | tostring]) as $e | (if $e == null then . else .effect = $e end) | if $sw == "" then . else
-        (if (.swept | type) == "object" and (.swept.area // "") != $a then .sweptwas = ((.sweptwas | objects) // {}) + {(.swept.area // ""): (.swept | del(.area))} else . end)
+      'def ids: if type == "array" then . elif . == null then [] else [.] end;
+      if type == "object" and (.id | IN($ids[])) then .batched = ($b | tonumber? // $b) | ($ef[.id | tostring]) as $e | (if $e == null then . else .effect = $e end) | if $sw == "" then . else
+        (if (.swept | type) == "object" then (.swept.area // "") as $oa | ((.sweptwas | objects | .[$oa] | objects) // {}) as $p
+          | (($p.batched | ids) + (.swept.batched | ids) | unique) as $bs
+          | ($p.legacy == true or (($p | length) > 0 and $p.batched == null) or .swept.batched == null) as $leg
+          | .sweptwas = (((.sweptwas | objects) // {}) + {($oa): ((if $oa != $a and (.swept.time // $p.time) != null then {time: (.swept.time // $p.time)} else {} end)
+            + (if $bs != [] then {batched: $bs} else {} end) + (if $leg then {legacy: true} else {} end))}
+            | if .[$a] | type == "object" then .[$a] |= del(.time) else . end) else . end)
         | .swept = {area: $a, time: $sw, batched} end else . end' "$lf" > "$lf.new" \
       && mv -f "$lf.new" "$lf" || { rm -f "$lf.new"; echo "conveyor: the $kind card $num is filed, but the list could not mark its entries" >&2; exit 1; }
     echo "conveyor: filed $num with $kf finding$([ "$kf" = 1 ] || echo s) of ${a:-no area}$1"
@@ -482,9 +488,11 @@ healssweptnow() {
         (.sweptwas | objects | to_entries[] | {area: .key, time: (.value | objects | .time)})
       | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
 }
+# The area of a sweep shut before it landed keeps its day's limit and card ids in sweptwas (healsbatchone()), so a
+# retry of any earlier sweep of that area (or a pre-upgrade sweep whose stamp had no batched) still holds it open.
 # 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area, or an entry a docs sweep
-# of the area holds (swept.area: one the Board's sweep added from another area; or sweptwas.<area>.batched, the same
-# card as batched: a retried sweep of the area, which a sweep of another area shut since then had taken over), is held by (batched) is an
+# of the area holds (swept.area: one the Board's sweep added from another area; or sweptwas.<area>, whose batched list
+# names the card, or whose pre-upgrade legacy stamp matches a card claimed by no other area), is held by (batched) is an
 # issue GitHub does not say is closed and with a card in the card records or the ended list that has no landed or closed
 # line (or with no card there), or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or
 # whose card has no landed or closed line (cardall(), lib/records.sh). An answer that cannot be read counts as open, so
@@ -513,8 +521,12 @@ healssweepopen() { # <area> [<list> [self]]
     # An issue is read again each time: it can get a new card after all its cards ended (reopened, or a `land-branch`
     # card named for it). Bug: kept as ended, that open card did not hold the area, and a second card was filed.
     [[ $b =~ ^[0-9]+$ ]] || HEALSENDED[$b]=1
-  done < <(jq -r --arg a "$1" --arg h "$h" "${ha[@]}" "$HEALSHARMJQ"'objects | select(.batched != null and ((.area // "") == $a or ((.swept | objects | .area) // null) == $a
-    or ((.sweptwas | objects | .[$a] | objects | .batched) // null | tostring) == (.batched | tostring)) and ($h == "" or ($h == "harm") == harmentry)) | .batched | tostring' "$lf" 2>/dev/null | sort -u)
+  done < <(jq -r --arg a "$1" --arg h "$h" "${ha[@]}" "$HEALSHARMJQ"'def ids: if type == "array" then . elif . == null then [] else [.] end | map(tostring);
+    def known: [(.swept | objects | .batched | ids[]), (.sweptwas | objects | .[] | objects | .batched | ids[])];
+    def was($a): ((.sweptwas | objects | .[$a] | objects) // null) as $w | (.batched | tostring) as $b | known as $kn
+      | $w != null and (($b | IN(($w.batched | ids)[])) or (($w.legacy == true or $w.batched == null) and ($b | IN($kn[]) | not)));
+    objects | select(.batched != null and ((.area // "") == $a or ((.swept | objects | .area) // null) == $a
+    or was($a)) and ($h == "" or ($h == "harm") == harmentry)) | .batched | tostring' "$lf" 2>/dev/null | sort -u)
   return 1
 }
 # release-prep (commands/release-prep.sh): the docs list's open entries by area, one line ("area:board 2, no area 1"),
@@ -635,7 +647,7 @@ healsapply() { # <folder>
     why=$(jq -r --argjson n "$n" 'select(.n == $n) | .why' "$1/rulings" 2>/dev/null | head -n 1)
     if [[ $f != *[![:space:]]* ]]; then e=harm why='it holds no finding text, so it stays, as harm'
     elif [ -z "$e" ]; then e=harm why='the judge gave no line for it that could be read, so it stays, as harm'
-    elif [ "$e" = harm ]; then healsseen "$from" "$iss" "$f" || echo "conveyor: the self-heals list could not be told that issue $iss's finding was seen again" >&2; fi
+    elif [ "$e" = harm ]; then healsseen "$([ "$k" = card ] && printf '%s' "$id" || printf '%s' "$from")" "$iss" "$f" || echo "conveyor: the self-heals list could not be told that issue $iss's finding was seen again" >&2; fi
     entry='' note='' ok=true
     if [ "$e" != harm ] && [ "$k" != card ] && ! jq -e --argjson i "$iss" 'arrays | index($i) == null' <<<"$h" >/dev/null 2>&1; then
       ok=false note='it is held now, or its holds could not be read, so it stays as it is'

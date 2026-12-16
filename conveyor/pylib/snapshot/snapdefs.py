@@ -70,7 +70,7 @@ def sofar(c):
     lv = alt(c.get("live"), {})
     u = alt(g(lv, "usage"), None)
     lu = g(c, "live", "usd")
-    reading = any(s.get("step") != "test" for s in each(c.get("steps"))) or jcmp(alt(add(list(alt(u, {}).values())), 0), 0) > 0
+    reading = any(s.get("step") != "test" for s in each(alt(c.get("runSteps"), c.get("steps")))) or jcmp(alt(add(list(alt(u, {}).values())), 0), 0) > 0
     tk = g(c, "x", "tokens")
     if u is not None:
         tk = dict(alt(tk, {}))

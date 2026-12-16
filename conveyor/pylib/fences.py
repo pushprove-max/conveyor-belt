@@ -23,7 +23,7 @@ line is kept: a line in a block gets \\x01 before it and its opening fence \\x02
 is. With code a line of indented code outside a block is left out too: a line indented four columns past the text of
 the list items it is in, where no paragraph goes on (after a blank line, a heading or other indented code, or at the
 start of a list item); a line so indented just after paragraph text goes on that paragraph and is kept. The readers of
-a slice's note use it, so a note an issue pastes as code is not the issue's own. Only they use code 2, the loose read
+a slice's note and unfencedkind() (lib/followups.sh) use it, so a note or `Release fix:` line pasted as code is not the issue's own. Only they use code 2, the loose read
 of a text the reader refuses: it refuses none of the shapes below. The reader of a planner's decision blocks
 (plandecsave() of lib/planrun.sh) calls unfenced() with mark and loose, in-process. A line that starts an HTML block is kept, with the
 lines of its block (with html False all are left out, as GitHub shows no Markdown heading in them: the Chain heading

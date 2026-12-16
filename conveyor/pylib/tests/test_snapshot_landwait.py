@@ -4,6 +4,7 @@
 state folder and a cards folder (asmfix.py). Run by conveyor/unit/unit.sh when a module named below changes, or from
 the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_landwait.py."""
 # unit: conveyor/pylib/snapshot/snapbelt.py
+# unit: conveyor/pylib/snapshot/snapdefs.py
 # unit: conveyor/pylib/snapshot/assemble.py
 import importlib
 import json
@@ -73,6 +74,25 @@ class LandWait(unittest.TestCase):
         t = next(c["track"] for c in json.loads(out)["belt"] if c["card"] == SEAT)
         self.assertEqual([t["label"], t["steps"][4]["state"], t["steps"][4].get("ready")],
                          ["waiting on a card that changes the same files", "now", True], out[:800])
+
+    def test_retried_card_keeps_earlier_run_dollars_before_live_usage(self):
+        """Self-heals entry h0ab42d298c2c. Bug caught: when a retried card starts a new run before reporting live
+        usage, its own steps list is empty while runSteps holds the earlier run's finished/estimated review; sofar()
+        and beltrow()['done']['reading'] checked steps alone and hid the earlier run's dollars."""
+        old, new = "c20261110T013000-ex-5", "c20261110T020000-ex-5"
+        retried = [line(old, 5, "picked", "01:30:00", title="five"),
+                   line(old, 5, "review", "01:45:00", result="NO-GO", model="claude-opus-5-5",
+                        tokens={"claude": 2000, "codex": 0}, usage={"input": 1000, "output": 1000, "write": 0, "read": 0}),
+                   line(old, 5, "blocked", "01:46:00", result="blocked", reason="review: no-go")]
+        asm.write(os.path.join(self.st, "retried.jsonl"), "".join(x + "\n" for x in retried))
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS))
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        row = next(c for c in json.loads(out)["belt"] if c["card"] == new)
+        self.assertTrue(row["reading"], row)
+        self.assertTrue(row["done"]["reading"], row)
+        self.assertIsNotNone(row["usd"], row)
+        self.assertGreater(row["usd"], 0, row)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 
 # The clock of these cases: 2026-12-01T00:00:00Z. Every entry is dated the day before, so none expires.
@@ -85,4 +86,60 @@ t_healsbatchgonereads() {
     && [ "$(jq -cs 'map(.id | ltrimstr("h-") | tonumber % 2) | unique' "$ST/selfheals.jsonl")" = '[1]' ] \
     && [ "$(jq -s length "$ST/selfheals.jsonl")" = 100 ] \
     || fail "the entries of the 100 landed batch cards did not all leave as fixed by them, or an open one left: $(jq -c . "$ST/healsdropped.jsonl" 2>&1 | head -n 3)"
+}
+
+# Self-heals entries h4ffe8764edcb and hc8bccdd27e51. Bug it catches: HEALSSAME required .batched == null, so after
+# healstake() restored an expired entry with .batched = 100101, a repeat review on another card skipped the held row
+# and healsadd() appended a duplicate unbatched row that `heals batch` could file in a second batch card.
+t_healsretryrepeat() {
+  local out rc
+  judging '[]'; rm -f "$STUB/filed"
+  : > "$ST/selfheals.jsonl"
+  jq -cn '{id: "h-a", card: "c1-7", issue: 7, repo: "main", area: "area:engine", finding: "[P2] a.sh:1 stale state", why: "w", effect: "self-heals", from: "review", freed: [100101], time: "2026-09-01T00:00:00Z", dropped: {time: "2026-10-01T00:00:00Z", why: "expired"}}' > "$ST/healsdropped.jsonl"
+  fx_in "export CONVEYOR_NOW=$HNOW; healstake '' 100101 && healsadd c2-9 9 area:engine w '[P2] a.sh:1 stale state. Proof: a.sh:1' review self-heals"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = h-a ] \
+    && [ "$(jq -cs 'map([.id, .batched, .card, .sightings])' "$ST/selfheals.jsonl")" = '[["h-a",100101,"c1-7",1]]' ] \
+    || fail "repeat review after healstake did not reuse batched row h-a without appending a second row (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl")"
+  out=$(loop heals batch area:engine 2>&1); rc=$?
+  [ "$rc" = 2 ] && [ ! -e "$STUB/filed" ] || fail "heals batch filed a second batch card for a finding already held by 100101 (rc $rc): $out"
+}
+
+# Self-heals entry h417cbe4bfe1a. Bug it catches: with `control judge off`, judged() returned before healsseenput(),
+# so a later review with a log sighting did not reset the entry's expiry date on SELFHEALS and it expired on its old date.
+t_healslogjudgeoff() {
+  local listed='[P2] a.txt:2 a slot stays over its cap. Proof: a.txt:2' seen='[P2] a.txt:3 a slot stays over its cap. Proof: seen in the logs of card c5 at 10:02'
+  judging '[]'
+  : > "$ST/selfheals.jsonl"
+  fx_in "export CONVEYOR_NOW=$HNOW; healsadd c4 4 area:engine w '$listed' review self-heals"
+  [ "$RC" = 0 ] || fail "healsadd failed: $(cat "$T/$CASE/run.out")"
+  jq -c '.time = "2026-01-01T00:00:00Z"' "$ST/selfheals.jsonl" > "$ST/selfheals.new" && mv -f "$ST/selfheals.new" "$ST/selfheals.jsonl" || fail "could not backdate entry"
+  loop control judge off >/dev/null || fail "control judge off failed"
+  printf '%s\n' "$seen" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  JUDGEWRAP="export CONVEYOR_NOW=$HNOW" judgeone 7 "$STUB/review" fix
+  [ "$(jq -cs 'map([.time, .seen, .card, .issue])' "$ST/selfheals.jsonl")" = '[["2026-01-01T00:00:00Z","2026-12-01T00:00:00Z","c7",7]]' ] \
+    || fail "with judge off, log sighting did not reset .seen on SELFHEALS: $(cat "$ST/selfheals.jsonl")"
+}
+
+# Self-heals entry hf4fe97d91cd6. Bug it catches: healsapply() ruled a queued follow-up card harm and called healsseen
+# with the already-landed parent card instead of the queued card's TACARDS id, and healsbatch() ignored unpicked
+# TACARDS entries, so `heals batch area:engine` filed a duplicate batch card while the harm follow-up was queued.
+t_healssortqueuedbatch() {
+  local f='[P2] a.txt:1 a slow poll until the next turn. Proof: a.txt:1' out rc tcid
+  judging '[]'; rm -f "$ST/healssort.jsonl" "$STUB/filed"
+  fubody "$f" > "$T/$CASE/b1"
+  fx_in 'tcadd "" "finding 1" "$(cat "$T/$CASE/b1")" "" "Review follow-up of #3" "[\"conveyor-followup\",\"bug\",\"area:engine\"]" 3 || exit 1'
+  [ "$RC" = 0 ] || fail "queued follow-up card could not be made: $(cat "$T/$CASE/run.out")"
+  tcid=$(jq -r '.cards[0].id' "$ST/testactions/cards.json")
+  : > "$ST/selfheals.jsonl"
+  fx_in "export CONVEYOR_NOW=$HNOW; healsadd c5 5 area:engine w '$f' review self-heals"
+  [ "$RC" = 0 ] || fail "healsadd failed: $(cat "$T/$CASE/run.out")"
+  printf '%s\n' 'F1 HARM: the poll is wrong again, as before.' > "$STUB/judge.1"
+  out=$(loop heals sort 2>&1) || fail "heals sort failed: $out"
+  out=$(loop heals batch area:engine 2>&1); rc=$?
+  [ "$rc" = 2 ] && [ ! -e "$STUB/filed" ] && grep -qF '(1 wait for theirs to land or close)' <<<"$out" \
+    || fail "heals batch filed a batch card while the harm follow-up $tcid was still queued (rc $rc): $out $(cat "$ST/selfheals.jsonl")"
+  jq --arg c "$tcid" '.cards[0].card = $c' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" && mv "$ST/testactions/cards.new" "$ST/testactions/cards.json"
+  { brec "$tcid" 0 picked; brec "$tcid" 0 closed; } >> "$ST/cards.jsonl"
+  out=$(loop heals batch area:engine 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ -s "$STUB/filed" ] || fail "after follow-up $tcid closed, heals batch did not file the entry (rc $rc): $out"
 }

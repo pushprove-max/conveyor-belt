@@ -116,6 +116,39 @@ t_sweepretry() {
     || fail "with the retried area:board sweep #41 held, healssweep filed a second area:board sweep: $(swcards) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
 }
 
+# Self-heals entry h602d1b70fc9d. Bug it catches: sweptwas stored only one batched id per area and only across areas,
+# so filing and shutting two area:board sweeps A and B, then an area:engine sweep C, overwrote A with B; retrying A
+# left healssweepopen area:board blind to A and filed a second area:board sweep after 24 hours.
+t_sweepretryolder() {
+  setup '[]'
+  loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
+  { swentry d00000000000c area:engine; swentry d00000000000d area:board; } > "$ST/docsdrift.jsonl"
+  fx_in 'healsbatch area:board docs d00000000000c > /dev/null && a=$(jq -r ".cards[0].id" "$TACARDS") && healsfree "$a" 0 \
+    && healsbatch area:board docs d00000000000c > /dev/null && b=$(jq -r ".cards[1].id" "$TACARDS") && healsfree "$b" 0 \
+    && healsbatch area:engine docs d00000000000c > /dev/null && c=$(jq -r ".cards[2].id" "$TACARDS") && healsfree "$c" 0 \
+    && healstake "$a" 0 \
+    && jq -c "if .id == \"d00000000000c\" then .swept.time = (now - 90000 | todate) | if .sweptwas then .sweptwas |= with_entries(.value.time = (now - 90000 | todate)) else . end else . end" "$DOCSDRIFT" > "$DOCSDRIFT.new" && mv "$DOCSDRIFT.new" "$DOCSDRIFT" \
+    && healssweep'
+  [ "$(swcards)" = '["Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:board","Docs sweep: 1 finding of area:engine"]' ] \
+    && [ "$(swdocs 'select(.id == "d00000000000d") | .batched')" = null ] \
+    || fail "with the first retried area:board sweep open, healssweep filed a second area:board sweep: $(swcards) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h602d1b70fc9d (pre-upgrade entry). Bug it catches: a sweep stamped before the upgrade had no
+# .batched field in .swept, so once another area swept the entry and the pre-upgrade area:board sweep #41 was retried,
+# healssweepopen area:board missed #41 (while retrying area:engine's own sweep #43 must not hold area:board open).
+t_sweepretrylegacy() {
+  setup '[]'
+  loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
+  { swentry d00000000000c area:engine '{freed: [41], swept: {area: "area:board", time: (now - 90000 | todate)}}'; swentry d00000000000d area:board; } > "$ST/docsdrift.jsonl"
+  fx_in 'healsbatch area:engine docs d00000000000c > /dev/null && b=$(jq -r ".cards[0].id" "$TACARDS") && healsfree "$b" 0 && healstake "" 41 \
+    && jq -c "if .id == \"d00000000000c\" then .swept.time = (now - 90000 | todate) else . end" "$DOCSDRIFT" > "$DOCSDRIFT.new" && mv "$DOCSDRIFT.new" "$DOCSDRIFT" \
+    && healssweepopen area:board && echo "board41=open" || echo "board41=closed"
+    healsfree "" 41 && healstake "$b" 0 && { healssweepopen area:board && echo "boardEng=open" || echo "boardEng=closed"; }'
+  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'board41=open boardEng=closed ' ] \
+    || fail "legacy swept stamp without batched: want board41=open boardEng=closed, got: $(cat "$T/$CASE/run.out" "$ST/docsdrift.jsonl")"
+}
+
 # Issue 3164. Bug it catches: with the docs sweep moved to the Self-heals upkeep job, which starts at most once in
 # UPKEEPGAP seconds, a `run` whose last card added docs drift in the seconds after the last job started ended with
 # that sweep ready and not filed. Here the turn of a `run` that may end (runends()) comes just after a job started

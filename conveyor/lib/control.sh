@@ -2707,8 +2707,10 @@ adopt() { # <open issues json> [<seen: the control record read before the list w
 }
 # The record with adopt's holds added, saved nowhere: adopt saves it, and `pick --dry` reads it as the record. A
 # forced issue (`control force`) leaves forced, and a pinned one (`control order`) leaves order, once a card of it has
-# landed or it is no longer open. A pin numbered above every open issue stays: the issue may be newer than the list
-# (filed after it was read), not closed; it goes once a newer issue is open or its card has landed. A pin of an issue
+# landed or it is no longer open. With <seen>, a pin already in <seen>.order leaves order when it is not open (even
+# above every open issue or on an empty list), while a pin added after <seen> (not in <seen>.order) stays; with no
+# <seen>, a pin numbered above every open issue stays (the issue may be newer than the list) until a newer issue is open
+# or its card has landed. A pin of an issue
 # that an entry of TACARDS not picked yet follows up (its parent: a review follow-up) stays, landed or closed, as that
 # card takes its place in the order from it (testpick()); it goes once the card is picked (fuparents()). So does the pin
 # of an issue whose card still files its follow-ups (filingissues()): until they are filed, no entry names it. A card id stays
@@ -2744,7 +2746,7 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
     | if $s != null and [$s.held, $s.startSeen, $s.released] == [$c.held, $c.startSeen, $c.released]
       then (.held, .startSeen) |= map(select(IN($open[]) or . > $top)) else . end
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
-        | .order |= map(select(type == "string" or IN($fp[]) or ((IN($open[]) or . > $top) and (IN($landed[]) | not)))) else . end
+        | .order |= map(select(type == "string" or IN($fp[]) or ((IN($open[]) or (if $s != null then (IN(($s.order // [])[]) | not) else . > $top end)) and (IN($landed[]) | not)))) else . end
     | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or ($at[tostring] // 0) > $cut))
         | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end
     | if $tc == null then . else .now |= map(select(type != "string" or IN($tc[]))) end' <<<"$2"
@@ -2867,16 +2869,15 @@ nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's
 }
 # For a turn of the running loop that asks for no pick (turnask(), lib/run.sh: the NOWMAX now cards beyond the cap run,
 # nowroom()): while <the control record> the turn read lists an issue or a card id in now (nowof()), the open issues are read with
-# no far states (openissues() with NOFAR: adopted() reads none, and each is a gh issue view of up to 30 s), or, when
-# the minute's sample is due this turn (share), as a pick reads them (asked(), kept in ISSUES, so the sample reads the
-# list once), and adopted under the lock with that record as seen (adopted()), so an issue of its
+# no far states (openissues() with NOFAR: adopted() reads none, and each is a gh issue view of up to 30 s; the minute's
+# sample runs in the background and reads its own), and adopted under the lock with that record as seen (adopted()), so an issue of its
 # now list they do not list leaves now, unless `control now` asked for it since, as does a card id no entry of TACARDS names. Only a pick did that, so an issue closed while
 # the now slots were full kept its now priority if it was opened again. A read or adopt that fails changes nothing, and
 # stderr says so.
-nowclosed() { # <control record> [share]
+nowclosed() { # <control record>
   local i
   [ "$(nowof "$1")" != '[]' ] || return 0
-  { if [ "${2:-}" = share ]; then i=$(asked); else i=$(NOFAR=1 openissues "$FIELDS"); fi; } && lockedfor "the now list's adopt" adopt "$i" "$1" \
+  i=$(NOFAR=1 openissues "$FIELDS") && lockedfor "the now list's adopt" adopt "$i" "$1" \
     || echo "conveyor: the open issues could not be read or adopted, so a closed issue of the control record's now list stays there until a later turn" >&2
 }
 # The now list of a control record (ctl() prints it whole on one line), a JSON array: [] for none, or for no record.

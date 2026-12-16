@@ -342,20 +342,13 @@ rlpick() {
   if [ "$(jq --arg f "$1" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$2" 2>/dev/null)" = false ]; then echo rl; else echo hold; fi
 }
 # cardkind() (lib/cardlanes.sh) of <issue json>, its body read as the one fence reader keeps it (unfenced(),
-# lib/issueform.sh). A line the reader refuses (`line <n>: ...`: an HTML comment or block, a fence in a quote) is
-# read as an empty line and the body read again, so the rest of the body keeps its fences: a refused line only ever
-# shows more text, which at worst reads a release fix (a held follow-up, the safe side). Read by followups() for its
-# release fix card. Bug: a `Release fix:` line in a fenced example of an ordinary issue, also one with an HTML comment
-# the reader refuses, made its findings on a pipeline file held follow-ups.
+# lib/issueform.sh, with code 1, falling back to its loose read, code 2, on a refusal such as an HTML comment or block,
+# so a fence inside a multiline HTML comment never opens a fence outside it). Read by followups() for its release fix
+# card. Bug: a `Release fix:` line in a fenced example of an ordinary issue, also one after an HTML comment containing a
+# fence, made its findings on a pipeline file held follow-ups.
 unfencedkind() { # <issue json>
-  local b r n i=0 max; b=$(jq -r '.body // "" | strings' <<<"$1") || return 1
-  max=$(wc -l <<<"$b")
-  while :; do
-    if r=$(unfenced 0 "" "$b"); then break; elif [ $? != 2 ]; then return 1; fi
-    n=${r#line }; n=${n%%:*}
-    [[ $n =~ ^[1-9][0-9]*$ ]] && [ $((i += 1)) -le "$max" ] || { echo "the fence reader's refusal names no line: $r" >&2; return 1; }
-    b=$(awk -v n="$n" 'NR == n { $0 = "" } 1' <<<"$b") || return 1
-  done
+  local b r; b=$(jq -r '.body // "" | strings' <<<"$1") || return 1
+  if r=$(unfenced 0 "" "$b" 0 1); then :; elif [ $? = 2 ]; then r=$(unfenced 0 "" "$b" 0 2) || return 1; else return 1; fi
   jq -r --arg fu "${FOLLOWUP:-}" --arg b "$r" "$CARDKIND"'.body = $b | cardkind($fu)' <<<"$1"
 }
 # The parent's name in the label "Review follow-up of <parent>" of a follow-up card with no GitHub issue, for card
@@ -493,17 +486,17 @@ healways() { jq -ce '[.properties.decisions.items.anyOf[].properties.heal.enum /
 # one not of healways(), or with another effect, is dropped and the entry written without it. A sighting with a kind sets the heal it gives, or takes it off, on an entry no batch card holds (HEALSSAME again).
 # Callers: judged() (lib/review.sh, from: review, by healsput()), followups() (a finding left at a first card's last review) and healssort() (lib/heals.sh, from: sort).
 healsadd() { # <card> <issue> <area | ""> <why> <finding> <review | sort> [<kind> [<heal>]]
-  local l id e=${7:-self-heals} h=${8:-} f
+  local l id e=${7:-self-heals} h=${8:-} f b
   [[ $# -le 8 && $2 =~ ^[0-9]+$ && $1 == *[![:space:]]* && $4 == *[![:space:]]* && $5 == *[![:space:]]* && $6 =~ ^(review|sort)$ ]] \
     && jq -e --arg e "$e" 'index($e) != null or $e == "harm"' <<<"$LISTKINDS" >/dev/null || return 2
   [ -z "$h" ] || { [ "$e" = self-heals ] && healways | jq -e --arg h "$h" 'index($h) != null' >/dev/null; } || h=''; f=$(healsfile "$e")
   l=$(jq -cn --arg c "$1" --argjson n "$2" --arg a "$(areapick "$5" "$3")" --arg why "$4" --arg f "$5" --arg from "$6" --arg repo "$REPO" --arg e "$e" --arg h "$h" \
     "$HEALSONE"'
     {card: $c, issue: $n, repo: $repo, area: (if $a == "" then null else $a end), finding: ($f | one), why: ($why | one), effect: $e, from: $from} + (if $h == "" then {} else {heal: $h} end)') \
-    && id=$([ "$f" = "$DOCSDRIFT" ] && echo d || echo h)$(jq -j '.card, "\n", .finding' <<<"$l" | git hash-object --stdin | cut -c1-12) && [ ${#id} = 13 ] || return 1
+    && id=$([ "$f" = "$DOCSDRIFT" ] && echo d || echo h)$(jq -j '.card, "\n", .finding' <<<"$l" | git hash-object --stdin | cut -c1-12) && [ ${#id} = 13 ] && b=$(healsids "$1" "$2") || return 1
   ( flock 9 || exit 1
     t=$(clock) || exit 1
-    rid=$(healsagain "$f" "$id" "$l" "$t" 1); case $? in
+    rid=$(healsagain "$f" "$id" "$l" "$t" 1 "$b"); case $? in
       0) ;;
       3) rid=$id; jq -c --arg id "$id" --arg t "$t" '{id: $id, time: $t} + .' <<<"$l" >> "$f" || exit 1 ;;
       *) exit 1 ;;
