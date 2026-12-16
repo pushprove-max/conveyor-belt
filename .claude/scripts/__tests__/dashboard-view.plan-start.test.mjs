@@ -666,6 +666,11 @@ test('the workspace shows the plan in view\'s spend of its cap, and the new spen
     live: { run: 2, kind: 'chat', startedAt: '2026-12-08T05:01:00Z', alive: true, lastOutputAt: '2026-12-08T05:01:55Z', usd: 1.25 } }];
   advance(w, 30000); await settle(); await settle();
   assert.equal(value(), '$3.75 / $5.00', 'in-flight draft spend is added to Plan spend');
+  assert.match($(w, '.plan-bar-run').textContent, /Drafting the plan and issues.*\$1\.25 so far/);
+  assert.doesNotMatch($(w, '.plan-bar-run').textContent, /claude \/ claude-opus-5-5/, 'matching Planner seat is not repeated in banner');
+  const effort = $(w, '#plan-planner-effort');
+  effort.value = 'medium';
+  effort.dispatchEvent(new w.Event('change', { bubbles: true }));
   assert.match($(w, '.plan-bar-run').textContent, /Drafting the plan and issues.*\$1\.25 so far · claude \/ claude-opus-5-5 \(high\)/);
   plans.sample = [{ ...PLAN, spent: 3.75, state: 'done', run: 2, draftRun: 2 }];
   advance(w, 2000); await settle(); await settle();

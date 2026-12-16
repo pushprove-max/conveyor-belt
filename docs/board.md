@@ -489,7 +489,7 @@ foot has **Show fewer**, which shows the first rows again. A batch of cards is o
 you and Declined, **Show 5 more** adds the new rows under the rows that you see, and those rows do not change: an
 F-number explanation that you opened in Declined stays open.
 
-Every panel shows, in a fixed order and width. A panel's head collapses it. A collapsed panel still keeps its count in
+Every panel shows, in a fixed order and width. A panel's head collapses it, except on **Plan**, where the sole panel stays open. A collapsed panel still keeps its count in
 its head and in its destination up to date.
 When you open it, it shows its latest data. After the next update of the Board, a collapsed panel shows no buttons in
 its head, for example **Dismiss all** in Declined. Until that update, the buttons stay. They come back when you open
@@ -720,8 +720,8 @@ On the right of the strip:
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
 
-On a tablet (701 to 1100 pixels wide), the strip is one row. The destinations scroll sideways in their own box,
-between the name and the buttons on the right, and fade out at the right edge. **Show** gives only the project's
+On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items. On a tablet (701 to 1100 pixels wide), the strip is one row. The destinations scroll sideways in their own box,
+between the name and the buttons on the right, and fade on each edge that has hidden items. **Show** gives only the project's
 name, and **Machine Pulse** gives only the machine's state: click it for the rest. **⌘K**, **Account**,
 **Preferences**, **Open Pulse**, **Keys** and **User Guide** are in **Menu**.
 
@@ -850,7 +850,7 @@ Under 560 pixels wide, it starts under the line of tiles while that line is in v
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
-**Plan** opens on **1. Brief**, which holds the new-plan composer and the saved plans list. If you have several projects, pick one above the draft. This changes only Plan.
+**Plan** opens on **1. Brief**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, use the single-project steering bar above the panel to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
 Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id,
 description or issue number. The most recently changed plan comes first. When a search matches no plans,
 **Clear search** clears the search box. When **Active** is empty while **Archived** or **Trash** holds plans,
@@ -896,7 +896,7 @@ Before you open a plan, the later steps target only an active plan: a running ac
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
 
-The open plan shows its title, id, planner and **Plan spend**. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs.
+The open plan header stays left-aligned across **2. Decisions** and **3. Draft & Review** and shows the plan title, id, actions and **Plan spend**. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs.
 
 In **New Idea**, write a plan brief. **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.

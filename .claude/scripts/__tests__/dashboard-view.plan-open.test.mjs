@@ -1303,3 +1303,75 @@ test('Pick all Recommended saves recommended options on undecided decisions sequ
   assert.match($(w, '#plan-bar').textContent, /D-04: Option B was not stored: stale rev/);
   assert.equal($(w, '#plan-dec-1').title, 'D-01 · A', 'first saved pick stays stored');
 });
+
+// Bug it catches (#3606 D1, D2, D3): multi-project Plan showed both #steer and #plan-scope, allowed collapsing the
+// sole Plan panel into a blank page, centered .plan-head on Decisions while left-aligning on Plan, narrowed .plan-doc
+// to 820px against full-width Plan · current / Issues, repeated the Planner seat 4x, and rendered a `- ` icon inside
+// the quiet plan ID chip.
+test('Plan keeps one project switcher, prevents collapsing Plan, aligns header and document widths, and deduplicates model and ID chips', async () => {
+  const d = full();
+  d.panels.machine.data.repos = ['Workshop', 'Studio'];
+  d.panels.rules.data.repo = 'Workshop';
+  d.panels.rules.data.repos = ['Workshop', 'Studio'];
+  d.panels.rules.data.others = { Studio: { ...d.panels.rules.data, repo: 'Studio' } };
+  const batch = [{ at: 1, title: 'Task 1', body: 'Benefit: clear layout', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }];
+  const plan = { ...PLAN, title: 'Streamline Plan', batchFresh: true, batch,
+    decisions: [{ id: 'D-01', title: 'Layout', chosen: 'A', options: [{ id: 'A', name: 'One' }, { id: 'B', name: 'Two' }] }] };
+  // Stale localStorage trying to collapse Plan must be ignored so Plan never opens blank.
+  const w = v2({ query: '?tab=plan', store: { 'conveyor-board-layout-2': JSON.stringify({ tabs: { plan: { collapsed: ['plan'] } } }) } });
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(1280);
+  w.document.head.append(style);
+  w.plansReply = reply([plan]);
+  w.draftReply = () => ({ rev: plan.planRev, markdown: '# Plan\n\nBody text.', issues: [{ title: 'Task 1', body: 'Benefit: clear layout' }], mockup: null });
+  deliver(w, d);
+  await settle(); await settle();
+
+  // D1: Only #steer is visible under All projects; #plan-scope is hidden. Filtering to Workshop hides #steer and shows #plan-scope.
+  assert.equal($(w, '#steer').hidden, false, 'steering bar is visible under All projects');
+  assert.equal($(w, '#plan-scope'), null, 'local Plan project picker is omitted while steering bar is visible');
+  $(w, '#steer [data-act="steer-filter"]').click();
+  await settle(); await settle();
+  assert.equal($(w, '#steer').hidden, true, 'steering bar hides once Show filters to one project');
+  assert.ok($(w, '#plan-scope'), 'local Plan project picker appears once steering bar hides');
+
+  // D1: Plan panel cannot be collapsed.
+  const p = panel(w, 'plan');
+  const fold = p.querySelector('.tool.collapse');
+  assert.equal(p.dataset.collapsed, 'false', 'stale localStorage cannot collapse Plan');
+  assert.equal(p.querySelector(':scope > .panel-body').hidden, false);
+  assert.equal(fold.hidden, true, 'Collapse Plan button is hidden');
+  assert.equal(fold.disabled, true, 'Collapse Plan button is disabled');
+  fold.click();
+  assert.equal(p.dataset.collapsed, 'false', 'clicking disabled collapse leaves Plan open');
+
+  // Open plan -> Decisions: left-aligned header, plain ID chip without leading SVG dash, no duplicate seat chip.
+  $(w, `#plan-resume-${plan.id}`).click();
+  await settle(); await settle();
+  const idChip = $(w, '.plan-head .plan-id-chip');
+  assert.ok(idChip, 'plan ID chip renders');
+  assert.equal(idChip.textContent, plan.id);
+  assert.equal(idChip.querySelector('svg'), null, 'plan ID chip has no stray quiet dash icon');
+  assert.equal($(w, '.plan-head .chip-info'), null, 'matching Planner seat is not repeated as a header chip');
+  assert.notEqual(w.getComputedStyle($(w, '.plan-head')).justifyContent, 'center', 'Decisions header stays left-aligned');
+
+  // Reseating in the Planner bar surfaces one concise recorded-seat chip in .plan-head without duplicating .plan-credit.
+  const eff = $(w, '#plan-planner-effort');
+  eff.value = 'medium';
+  eff.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal($(w, '.plan-head .chip-info')?.textContent, 'claude · claude-opus-5-5 · high');
+
+  // Switch to Plan (3. Draft & Review): header stays left-aligned, .plan-credit omitted, and all 3 cards share 1080px max-width.
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+  assert.notEqual(w.getComputedStyle($(w, '.plan-head')).justifyContent, 'center', 'Plan header stays left-aligned');
+  assert.equal($(w, '.plan-credit'), null, 'IMPLEMENTATION PLAN omits redundant Planned with subtitle');
+  const docWidth = w.getComputedStyle($(w, '.plan-doc')).maxWidth;
+  const srcWidth = w.getComputedStyle($(w, '.plan-source')).maxWidth;
+  const issWidth = w.getComputedStyle($(w, '#plan-file-preview')).maxWidth;
+  assert.equal(docWidth, '1080px', 'IMPLEMENTATION PLAN aligns to 1080px canvas');
+  assert.equal(srcWidth, docWidth, 'Plan · current shares IMPLEMENTATION PLAN max-width');
+  assert.equal(issWidth, docWidth, 'Issues shares IMPLEMENTATION PLAN max-width');
+});

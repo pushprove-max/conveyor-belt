@@ -264,3 +264,14 @@ test('badges and subFigures: Tests badge and Explorer count include only active 
   assert.equal(CT.historicalTestFile(files[1]), false);
   assert.equal(CT.historicalTestFile(null), false);
 });
+
+// Bug it catches (#3606): #top-nav had no edge-overflow check for compact desktop viewports (~1280px) and never
+// faded the left edge when scrolled right.
+test('navOverflow reports left and right hidden edges accurately', () => {
+  assert.deepEqual(plain(CT.navOverflow(0, 500, 500)), { left: false, right: false });
+  assert.deepEqual(plain(CT.navOverflow(0, 320, 680)), { left: false, right: true });
+  assert.deepEqual(plain(CT.navOverflow(120, 320, 680)), { left: true, right: true });
+  assert.deepEqual(plain(CT.navOverflow(360, 320, 680)), { left: true, right: false });
+  assert.deepEqual(plain(CT.navOverflow(0, 0, 680)), { left: false, right: false });
+  assert.deepEqual(plain(CT.navOverflow(NaN, 320, 680)), { left: false, right: false });
+});

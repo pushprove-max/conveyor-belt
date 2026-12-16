@@ -210,6 +210,8 @@
           return CT.tileHref(u.toString(), id, tab, at && firstSub(at.dest) ? at : null);
         } catch { return was; }  // a page opened from a file
       },
+      // Whether the single-project steering bar is shown for the current view (steerFacts is the one source of this fact).
+      steering: () => Boolean(byId('steer') && steerFacts(started && destOf(cur.dest)[2] === app.tab ? cur : fromAddress())),
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
@@ -270,6 +272,12 @@
   };
   // The spoken words of a badge that does not count what needs you (the others: app-tabs.js countSaid()).
   const SAID = { live: (n) => `${n} paused`, tests: (n) => `${n} test ${n === 1 ? 'file' : 'files'} flaky or slower than usual`, telemetry: (n) => `${n} Health ${n === 1 ? 'fault' : 'faults'}` };
+  function navFade() {
+    const nav = byId('top-nav');
+    if (!nav) return;
+    const { left, right } = CT.navOverflow(nav.scrollLeft, nav.clientWidth, nav.scrollWidth);
+    app.setAttr(nav, 'data-fade', left && right ? 'both' : left ? 'left' : right ? 'right' : null);
+  }
   function drawNav() {
     const m = app.machinePart(), t = read('tests');
     const got = CT.badges({ projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
@@ -283,9 +291,14 @@
       app.setHidden(badge, !n);
       app.setAttr(b, 'aria-label', n && SAID[k] ? `${name}: ${SAID[k](n)}` : app.countSaid(name, tab, n));
     });
-    // On a tablet or a phone, the active button to the strip's middle: at the first draw, a new destination, and a draw whose badges moved it while the strip is where the Board put it (navSet); the user's own scroll stays.
+    // When the strip overflows (on a tablet, phone or compact desktop), center the active button: at the first draw, a new destination, and a draw whose badges moved it while the strip is where the Board put it (navSet); the user's own scroll stays.
     const nav = byId('top-nav'), on = byId(`nav-${cur.dest}`);
-    if (on && narrow(1100) && (navAt !== cur.dest || nav.scrollLeft === navSet)) { navAt = cur.dest; nav.scrollLeft = CT.navLeft(nav.getBoundingClientRect(), on.getBoundingClientRect(), nav.scrollLeft); navSet = nav.scrollLeft; }
+    if (on && (narrow(1100) || nav.scrollWidth > nav.clientWidth + 1) && (navAt !== cur.dest || nav.scrollLeft === navSet)) {
+      navAt = cur.dest;
+      nav.scrollLeft = CT.navLeft(nav.getBoundingClientRect(), on.getBoundingClientRect(), nav.scrollLeft);
+      navSet = nav.scrollLeft;
+    }
+    navFade();
   }
   // A tile of the KPI ribbon read as head.js reads it ({value, fmt, left, ...}), or null.
   function tileRead(key) {
@@ -416,9 +429,9 @@
   }
   // On a view with a panel that holds one project, while every project is shown: the project those panels show, picked
   // here (?repo=) apart from Show's filter, which Filter whole Board sets to it.
-  function steerFacts() {
-    const d = destOf(cur.dest), repos = app.repoNames();
-    const ones = shownPanels(cur.dest, cur.sub, idsOn(d[2])).filter((id) => app.modules.has(id) && app.holdsOne(app.modules.get(id)));
+  function steerFacts(at = cur) {
+    const d = destOf(at.dest), repos = app.repoNames();
+    const ones = shownPanels(at.dest, at.sub, idsOn(d[2])).filter((id) => app.modules.has(id) && app.holdsOne(app.modules.get(id)));
     if (app.projectOnly() || repos.length < 2 || !ones.length) return null;
     const held = app.partData(app.partOf(ones[0]));
     return { name: d[1], repos, now: CT.steered(app.param('repo'), repos, held && held.repo) };
@@ -811,9 +824,10 @@
   }
   function wire() {
     byId('top-nav').addEventListener('click', onNav);
+    byId('top-nav').addEventListener('scroll', navFade, { passive: true });
     byId('stats').addEventListener('click', onTileBefore, true);
     byId('kpi-strip').addEventListener('click', onTileAfter);
-    window.addEventListener('resize', drawScope);  // Scope's words for the width, before TOP.start's resize places it
+    window.addEventListener('resize', () => { drawScope(); navFade(); });  // Scope's words for the width, before TOP.start's resize places it
     TOP.start(app, { before: onTileBefore, after: onTileAfter, placed: tileLinks, narrow });
     document.querySelector('.ct-brand').addEventListener('click', onNav);
     byId('subribbon').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) pickSub(b.dataset.sub); });

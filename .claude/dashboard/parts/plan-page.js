@@ -540,6 +540,10 @@
     if (role) dr.planner ??= CT().planSeatMove(role, CT().planSeatOf(role), {});
     return role && dr.planner;
   }
+  const activeSeat = (dr, plan) => {
+    const current = dr.screen === 'work' ? plan : null;
+    return current ? dr.reseat[current.id] || current : plannerSeat(dr);
+  };
   const sourceOf = (dr) => CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];  // the draft's source
   async function loadIssues() {
     const { repo } = view, dr = draftOf(repo);
@@ -722,7 +726,7 @@
   function listFormEl(h, ctx, repo, dr, r, seat) {
     const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
     header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or rename, duplicate, archive, and manage saved plans.'));
-    if (view.repos.length > 1) header.append(window.PLAN_LIST.picker(h, view, select));
+    if (view.localPicker) header.append(window.PLAN_LIST.picker(h, view, select));
     const runDiscard = () => {
       discardDraft(dr);
       if (view) { view.renderSig = null; view.renderParts = null; }
@@ -765,15 +769,15 @@
     };
     const current = dr.screen === 'work' ? plan : null;
     const selected = current || (!dr.wait && window.PLAN_STATE.selected(dr, r.list));
-    const seat = current ? dr.reseat[current.id] || current : plannerSeat(dr);
+    const seat = activeSeat(dr, plan);
     const planner = plannerEl(h, ctx, dr, seat, current?.id);
     studio.append(window.PLAN_STATE.subbar(h, ctx, dr, selected, planner, button, screen), canvas);
     const stop = stopFor(dr, r);
-    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop }));
+    canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, seat }));
     if (dr.screen !== 'work') {
       canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
-      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr), work(h, ctx, plan, r, stop));
+      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;
@@ -838,7 +842,7 @@
     const dr = state.dr || {}, r = state.r || {}, scr = dr.screen === 'work' ? 'work' : 'list';
     const plan = state.plan || null, selected = state.selected || null, current = scr === 'work' ? plan : null;
     return {
-      repo: state.repo || '', repos: Array.isArray(state.repos) ? state.repos : [], theme: state.theme || '',
+      repo: state.repo || '', repos: Array.isArray(state.repos) ? state.repos : [], localPicker: Boolean(state.localPicker), theme: state.theme || '',
       rules: rulesSnap(state.d, dr.reviewOpen), read: readSnap(r), scr,
       draft: draftSnap(dr, current, current || selected),
       body: scr === 'work' ? workSnap(dr, plan, state.mockup ?? null, state.now ?? Date.now()) : listSnap(dr, r, selected),
@@ -849,7 +853,7 @@
   function partsOf(repo, dr, r, plan, selected, now) {
     const mockup = dr.screen === 'work' && plan && isDocStage(dr.sections?.[plan.id])
       ? (window.PLAN_FILE?.docState?.(repo, plan) ?? null) : null;
-    return renderParts({ repo, repos: view.repos, d: view.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
+    return renderParts({ repo, repos: view.repos, localPicker: view.localPicker, d: view.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
   }
   // The workspace drawn again from the draft and the plan list: the focus stays on the control it was on.
   function paint() {
@@ -862,9 +866,10 @@
       dr.armed = null;
     }
     view.drawnRepos = JSON.stringify(view.repos);
+    view.drawnLocalPicker = view.localPicker;
     const selected = selectedOf(dr, r, plan), now = Date.now();
     if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
-      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r) });
+      patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r), seat: activeSeat(dr, plan) });
       scrollBar(dr);
       return;
     }
@@ -894,15 +899,18 @@
     return Boolean(view && view.el === el && view.repo === repo && view.global === global && view.machine === machine && d);
   }
   function setView(el, data, ctx, global, choice) {
-    const local = choice || (view?.global === global && view.repo);
+    const steering = Boolean(ctx.steering?.());
+    const local = steering ? null : (choice || (view?.global === global && view.repo));
     const { repos, repo, d } = CT().planProject(data, global, local);
+    const localPicker = CT().planShowLocalPicker(repos, steering);
     const host = window.DASH_APP.partData('health')?.host;
     const machine = host?.local ? 'local' : host?.name;
     const same = sameView(el, repo, global, machine, d);
     if (view && !same) Object.assign(draftOf(view.repo), { armed: null, discardConfirm: false });
     const prevRepo = view ? view.repo : null;
-    const { drawnRepos, renderSig, renderParts, liveSig, seenNote } = same ? view : { drawnRepos: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
-    view = { el, ctx, repo, d, global, repos, machine, drawnRepos, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
+    const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
+      ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
+    view = { el, ctx, repo, d, global, repos, localPicker, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
     if (prevRepo && prevRepo !== repo) window.DASH_APP.pruneStale?.();
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
@@ -912,18 +920,19 @@
     const global = ctx.project(data)?.repo;
     if (!CT() || !global) return;
     setView(el, data, ctx, global, choice);
-    const { repo, d, drawnRepos: drawn } = view;
+    const { repo, d, drawnRepos: drawn, drawnLocalPicker } = view;
     if (!d) {
       bindPaste(null);
       const why = ctx.askRules(repo, Boolean(choice));
-      el.replaceChildren(window.PLAN_LIST.picker(ctx.h, view, select),
-        ctx.state(why ? 'error' : 'loading', why ? 'Could not read plans' : 'Reading plans…', why || ''));
+      const items = [ctx.state(why ? 'error' : 'loading', why ? 'Could not read plans' : 'Reading plans…', why || '')];
+      if (view.localPicker) items.unshift(window.PLAN_LIST.picker(ctx.h, view, select));
+      el.replaceChildren(...items);
       if (why) el.append(button(ctx.h, 'Retry list', 'btn', 'plan-retry', false, () => view.choose(repo)));
       return;
     }
     load(repo);
     if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
-    if (!shows(el, repo) || JSON.stringify(view.repos) !== drawn) paint();
+    if (!shows(el, repo) || JSON.stringify(view.repos) !== drawn || view.localPicker !== drawnLocalPicker) paint();
   }
   window.PLAN_PAGE = { renderKey };
   window.DASH_APP.watchParts?.(() => (window.DASH_APP.tab === 'plan' && view && view.repo && view.el.isConnected ? [['rules', view.repo]] : []));
@@ -932,11 +941,12 @@
     title: 'Plan',
     size: 'full',
     widths: ['full'],
+    collapsible: false,
     tab: 'plan',
     // The Plan picker can select another project without changing the Board filter.
     part: 'rules',
-    // A host change invalidates pending confirmations in setView().
-    reads: ['health'],
+    // A host change invalidates pending confirmations; machine repo changes toggle the steering bar.
+    reads: ['health', 'machine'],
     rows: 'all',
     isEmpty: () => false,
     empty(el) { el.replaceChildren(); },

@@ -484,7 +484,7 @@
   function planSource(h, ctx, api, read) {
     const { plan: p } = api, { source } = read;
     if (!source) return h('p', 'board-from', read.message);
-    const card = h('article', 'plan-stage'), top = h('div', 'plan-bar-row');
+    const card = h('article', 'plan-stage plan-source'), top = h('div', 'plan-bar-row');
     const frozen = p.frozen || p.filing != null, current = frozen || p.batchFresh === true;
     top.append(h('h3', 'grow', current ? 'Plan · current' : 'Plan · outdated'));
     card.append(top);
@@ -918,8 +918,6 @@
     if (p.issueNum) label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
     const { actions, review } = docActions(h, ctx, api, draft, list, g, filing, ps, refused);
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
-    const planner = [p.cli, p.model].filter(Boolean).join(' · ');
-    if (planner) title.append(fill(ctx, h('span', 'plan-credit'), `Planned with ${planner}${p.effort ? ' (' + p.effort + ')' : ''}`));
     head.append(title, actions);
     section.append(head);
     if (!draft.primary && !filing && ps.passed) {
@@ -953,7 +951,7 @@
     const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
     const read = list.length ? readSource(api, st, list.length) : null;
-    section.append(documentEl(h, ctx, api, list, g, filing, ps, refused, draft, read, st));
+    section.append(documentEl(h, ctx, api, list, g, filing, ps, refused, draft));
     if (p.batch == null && !p.filing) return section;
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
     const revChip = ctx.chip(`rev ${p.planRev}`, 'info');

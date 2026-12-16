@@ -660,14 +660,35 @@
   }
   const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
   const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (Copy)';
+  // Whether Plan renders its own project picker: only with 2+ Plan repos when the shell's single-project steering bar
+  // is not shown above the panel (ctx.steering(), backed by steerFacts() in parts/ct-shell.js).
+  const planShowLocalPicker = (repos, steering) => !steering && strs(repos).length > 1;
+  // Whether two seats (a plan's recorded seat and the Planner bar's active seat) pick the same CLI, model and effort.
+  function planSameSeat(a, b) {
+    if (!obj(a) || !obj(b)) return false;
+    const cliA = typeof a.cli === 'string' ? a.cli.trim() : '';
+    const cliB = typeof b.cli === 'string' ? b.cli.trim() : '';
+    const modA = bareModel(cliA, typeof a.model === 'string' ? a.model.trim() : '');
+    const modB = bareModel(cliB, typeof b.model === 'string' ? b.model.trim() : '');
+    const effA = typeof a.effort === 'string' ? a.effort.trim() : '';
+    const effB = typeof b.effort === 'string' ? b.effort.trim() : '';
+    return cliA === cliB && modA === modB && effA === effB;
+  }
   // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
   // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
   function navLeft(nav, btn, left) {
     if (![nav && nav.left, nav && nav.width, btn && btn.left, btn && btn.width, left].every(num)) return left;
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
+  // Which horizontal edges of #top-nav have hidden overflow to fade: {left, right}.
+  function navOverflow(scrollLeft, clientWidth, scrollWidth) {
+    if (![scrollLeft, clientWidth, scrollWidth].every(num) || clientWidth <= 0 || scrollWidth <= clientWidth + 1) {
+      return { left: false, right: false };
+    }
+    return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
+  }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
-    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName,
+    needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planRecords, planProject, planInView, planStageBadge, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();

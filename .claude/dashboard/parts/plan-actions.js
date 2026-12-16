@@ -48,7 +48,7 @@
     }
     return `${clean.slice(0, cutIdx).trimEnd()}…`;
   }
-  function el(h, ctx, plan, api, dr) {
+  function el(h, ctx, plan, api, dr, seat) {
     const sec = h('section', 'plan-tools'), row = h('div', 'plan-head');
     sec.append(row);
     if (!plan) {
@@ -65,9 +65,14 @@
       row.append(h('strong', 'plan-title', 'No plan open yet'));
       return sec;
     }
-    row.append(ctx.text.fill(h('strong', 'plan-title'), titleOf(plan), '', new Set(), 'title'), ctx.chip(plan.id, 'quiet'));
+    row.append(ctx.text.fill(h('strong', 'plan-title'), titleOf(plan), '', new Set(), 'title'), h('span', 'chip chip-quiet plan-id-chip', plan.id));
     if (plan.issueNum) row.append(h('span', 'issue-pill', `Refining #${plan.issueNum}`));
-    if (api.seatWords(plan)) row.append(ctx.chip(api.seatWords(plan), 'info'));
+    const recorded = api.seatWords(plan);
+    if (recorded && !CT().planSameSeat(plan, seat)) {
+      const seatChip = ctx.chip(recorded, 'info');
+      seatChip.title = 'Planner seat used by this plan';
+      row.append(seatChip);
+    }
     window.PLAN_LIST.actions(row, api, plan);
     const spend = ctx.text.measure('Plan spend', spendOf(ctx, plan));
     const tip = spendTip(ctx, plan);
@@ -219,7 +224,7 @@
       const text = match ? progress(h, ctx, live, plan) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`);
       if (match && !dr.open) text.prepend(ctx.text.fill(h('strong'), titleOf(plan), '', new Set(), 'title'), ' · ');
       const seat = [[plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? `(${plan.effort})` : ''].filter(Boolean).join(' ');
-      if (s.body.run && seat) text.append(' · ', seat);
+      if (s.body.run && seat && !CT().planSameSeat(plan, api.seat)) text.append(' · ', seat);
       row.append(spinner, text);
       const off = Boolean(dr.busy || r.failed || r.readOnly);
       const refused = dr.refusedRetry?.[plan.id];

@@ -696,3 +696,34 @@ test('at 390px All Open Issues scrolls in its panel, not the page', () => {
   const w = page(390, 'rules-issues');
   assert.equal(w.getComputedStyle(w.document.querySelector('#panel-rules-issues .panel-body')).overflowX, 'auto');
 });
+
+// Bug it catches (#3606 D4): at ~1280px desktop width, .ct-brand lacked right padding for its belt roller so .top-nav
+// visually clipped into it, and .top-nav gave no left/right fade when overflowing horizontally.
+test('at 1280px .ct-brand keeps roller padding separate from .top-nav and #top-nav sets overflow fade edges on scroll', () => {
+  const w = page(1280, 'belt');
+  const brand = w.document.querySelector('.ct-brand');
+  const nav = w.document.getElementById('top-nav');
+  const brandStyle = w.getComputedStyle(brand);
+  const navStyle = w.getComputedStyle(nav);
+  assert.equal(brandStyle.flexShrink, '0');
+  assert.ok(parseFloat(brandStyle.paddingRight) >= 6, `brand right padding (${brandStyle.paddingRight}) clears roller`);
+  assert.equal(navStyle.overflowX, 'auto');
+  assert.equal(navStyle.minWidth, '0px');
+  // Simulate horizontal overflow on #top-nav and verify right -> both -> left -> none fade transitions.
+  let scrollLeft = 0, clientWidth = 340, scrollWidth = 720;
+  Object.defineProperty(nav, 'scrollLeft', { configurable: true, get: () => scrollLeft, set: (v) => { scrollLeft = v; } });
+  Object.defineProperty(nav, 'clientWidth', { configurable: true, get: () => clientWidth });
+  Object.defineProperty(nav, 'scrollWidth', { configurable: true, get: () => scrollWidth });
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), 'right', 'overflow at start fades right edge only');
+  scrollLeft = 120;
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), 'both', 'scrolled middle fades both edges');
+  scrollLeft = 380;
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), 'left', 'scrolled end fades left edge only');
+  scrollWidth = 340;
+  scrollLeft = 0;
+  nav.dispatchEvent(new w.Event('scroll'));
+  assert.equal(nav.getAttribute('data-fade'), null, 'no overflow clears data-fade');
+});

@@ -1041,3 +1041,28 @@ test('plan decisions sendChoicesHelp names unreadable decisions instead of askin
   assert.match(D.sendChoicesHelp(false, 0), /Pick every decision first/);
   assert.match(D.sendChoicesHelp(true, 0), /follow-up questions before drafting/);
 });
+
+// Bug it catches (#3606): Plan duplicated the steering bar's project picker when All projects was active, and
+// repeated the active Planner seat across header, banner, and document even when the recorded seat matched.
+test('planShowLocalPicker and planSameSeat hide duplicate pickers and matching seat badges', () => {
+  assert.equal(CT.planShowLocalPicker(['a'], false), false);
+  assert.equal(CT.planShowLocalPicker(['a', 'b'], true), false,
+    'omits local picker when the shell steering bar is shown');
+  assert.equal(CT.planShowLocalPicker(['a', 'b'], false), true,
+    'shows local picker with 2+ repos when the shell steering bar is not shown');
+  assert.equal(CT.planShowLocalPicker([], false), false);
+  assert.equal(CT.planShowLocalPicker(null, false), false);
+  assert.equal(CT.planShowLocalPicker(['a', ''], false), false);
+
+  const claude = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high' };
+  assert.equal(CT.planSameSeat(claude, { ...claude }), true);
+  assert.equal(CT.planSameSeat(claude, { ...claude, effort: 'medium' }), false);
+  assert.equal(CT.planSameSeat(claude, { ...claude, model: 'claude-sonnet-5-5' }), false);
+  assert.equal(CT.planSameSeat(claude, { ...claude, cli: 'codex' }), false);
+  assert.equal(CT.planSameSeat(
+    { cli: 'opencode', model: 'opencode:deepseek/deepseek-r1', effort: 'high' },
+    { cli: 'opencode', model: 'deepseek/deepseek-r1', effort: 'high' },
+  ), true, 'normalizes opencode: model prefix when comparing seats');
+  assert.equal(CT.planSameSeat(claude, null), false);
+  assert.equal(CT.planSameSeat(null, claude), false);
+});
