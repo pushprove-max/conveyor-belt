@@ -5,7 +5,7 @@
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page, two projects).
 import assert from 'node:assert/strict';
 import { T0, deliver, settle, cases } from './dashboard-view.helpers.mjs';
-import { v2, two } from './dashboard-view.ct2-helpers.mjs';
+import { v2, two, live, snap, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const HOUR = 3600000;
@@ -95,4 +95,56 @@ test('Kind pill: switching Show through an empty project and back clears the pre
   const after = doc.querySelector('.sh-area[data-area="area:board"] button.sh-kind[data-kind="wait"]');
   assert.equal(after.getAttribute('aria-pressed'), 'false', 'pressed pill survived a switch through an empty project');
   assert.equal(doc.querySelectorAll('.sh-entries .sh-row').length, 3, 'all sample entries should show after the switch');
+});
+
+// Bug it catches (#3549): opening a non-Self-heals tab against a summary-capable server eagerly fetched tab=heals on
+// startup instead of reading healsSummary, or mixed up whole-host tab counts and project-filtered panel counts, or
+// failed to fetch heals on navigation and count locally dropped entries once loaded.
+test('Summary badge: non-Self-heals tab uses healsSummary with zero eager fetch, fetches on navigation, keeps host vs project counts', async () => {
+  const d = two();
+  delete d.panels.declined.data.heals;
+  d.panels.declined.data.healsSummary = { active: 4, byRepo: { sample: 3, widgetshop: 1 } };
+  const w = live({ query: '?tab=overview&project=widgetshop&repo=widgetshop' }, d);
+  w.partBody = (url) => (url.includes('tab=heals') ? { panels: { declined: { error: null, data: { heals: HEALS() } } } } : null);
+  await settle();
+  const badge = w.document.querySelector('#nav-selfheals .nav-badge');
+  assert.equal(badge.hidden, false, 'Self-heals badge is shown from healsSummary');
+  assert.equal(badge.textContent, '4', 'Self-heals tab badge shows whole-host active count even when filtered to widgetshop');
+  assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=heals')), [], 'no eager tab=heals fetch on non-Self-heals tab');
+  const app = coreOf(w), mod = app.modules.get('selfheals');
+  assert.equal(mod.attention(app.last.panels.declined.data), 4, 'whole-host attention reads summary active count');
+  assert.equal(mod.count(app.shownData(mod, app.last.panels.declined.data)), 1, 'project-filtered count reads widgetshop summary count');
+
+  // Navigating to Self-heals fetches tab=heals, renders widgetshop entries, and preserves whole-host vs project counts.
+  w.document.getElementById('nav-selfheals').click();
+  await settle(); await settle();
+  assert.deepEqual((w.partAsks || []).filter((u) => u.includes('tab=heals')), ['part?repo=widgetshop&tab=heals'], 'opening Self-heals fetches heals');
+  assert.equal(w.document.querySelector('#panel-selfheals .panel-count').textContent, '1', 'panel count shows widgetshop filtered count');
+  assert.equal(badge.textContent, '4', 'nav badge stays whole-host count after heals load');
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-entries .sh-row .sh-at'), (c) => c.textContent), ['src/b1.js:4']);
+
+  // Locally dropping the widgetshop entry subtracts from loaded heals rather than reading stale healsSummary.
+  w.document.querySelector('.sh-entries .sh-row .sh-open').click();
+  const drop = w.document.querySelector('.sh-detail [data-act="drop"]');
+  drop.click(); drop.click();
+  await settle(); await settle();
+  assert.equal(mod.count(app.shownData(mod, app.last.panels.declined.data)), 0, 'locally dropped entry leaves project-filtered count');
+  assert.equal(mod.attention(app.last.panels.declined.data), 3, 'locally dropped entry subtracts from whole-host loaded count');
+});
+
+// Bug it catches (#3549): removing the unconditional selfheals ask broke older servers whose cut declined snapshots
+// omit both heals and healsSummary, leaving the Self-heals badge at 0 on non-Self-heals tabs.
+test('Old-server fallback: cut snapshot without healsSummary still fetches heals on non-Self-heals tab', async () => {
+  const w = v2({ query: '?tab=overview', feed: true });
+  w.partBody = (url) => (url.includes('tab=heals') ? { panels: { declined: { error: null, data: { heals: HEALS() } } } } : null);
+  w.sources[0].readyState = 1; w.sources[0].emit('open');
+  const d = two();
+  delete d.panels.declined.data.heals;
+  delete d.panels.declined.data.healsSummary;
+  snap(w, d);
+  await settle(); await settle();
+  assert.ok((w.partAsks || []).some((u) => u.includes('tab=heals')), `older server snapshot fetches heals: ${w.partAsks}`);
+  const badge = w.document.querySelector('#nav-selfheals .nav-badge');
+  assert.equal(badge.hidden, false, 'Self-heals badge appears after fallback fetch');
+  assert.equal(badge.textContent, '4', 'Self-heals badge shows fetched whole-host count');
 });

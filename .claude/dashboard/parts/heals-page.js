@@ -106,7 +106,6 @@
       level: levelOf(e), title: titleOf(e, lead), place: placeOf(text(e)), also: lead.more, seen: num(e.sightings) || 0, time: Date.parse(e.time) || 0 };
   }
   const listsOf = (d) => list(d && d.heals).filter((x) => x && typeof x === 'object');
-  const liveOf = (d) => listsOf(d).flatMap((x) => list(x.entries).filter((e) => e && !S.gone.has(keyOf(e))));
   function model(d, now) {
     const lists = listsOf(d);
     return { lists, now, many: new Set(lists.map((x) => x.repo)).size > 1,
@@ -645,7 +644,7 @@
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   const openSheet = (list, repo, area, keys) => sheet.open(list, repo, area, keys);
-  let sheet = null, audit = null, chk = null, fix = null, help = null, docs = null;
+  let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null;
   function render(el, d, ctx) {
     S.ctx = ctx; S.el = el; S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
     // An entry moved or dropped here is hidden until a snapshot no longer lists it; then it may come back as listed again.
@@ -746,16 +745,17 @@
   // The count and the attention of the tab, read at each feed event: counted again only for another part's data or
   // another set of entries moved or dropped here (S.gone, which is small). Kept for each data object: the panel's count
   // reads the copy cut to the project Show picks (shownData, parts/app-tabs.js) and the tab's mark the whole part, so
-  // one must not put out the other's.
+  // one must not put out the other's. Before heals is loaded on a cut snapshot, reads healsSummary (parts/heals-cards.js).
   const countFor = new WeakMap();
   function healsCount(d) {
-    const gone = Array.from(S.gone).join('\n'), was = d && typeof d === 'object' ? countFor.get(d) : null;
+    if (!d || typeof d !== 'object') return 0;
+    const gone = Array.from(S.gone).join('\n'), was = countFor.get(d);
     if (was && was.gone === gone) return was.n;
-    const n = liveOf(d).length;
-    if (d && typeof d === 'object') countFor.set(d, { gone, n });
+    const n = cards.activeCount(d, S.gone, window.DASH_APP.healsSummaryCount);
+    countFor.set(d, { gone, n });
     return n;
   }
-  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
+  window.DASH_APP.part('heals-page', () => (cards = window.DASH_APP.use('heals-cards'), sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
     docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk }), {
     id: 'selfheals',
     title: 'Self-heals',

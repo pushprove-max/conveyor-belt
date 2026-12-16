@@ -144,6 +144,37 @@ class SnapshotModelNames(unittest.TestCase):
         want = {'a': {'overrides': {'m1': {'name': 'Alpha'}}, 'names': {}}, 'b': {'overrides': {'m1': {'name': 'Beta'}}, 'names': None}}
         self.assertEqual((got['others'], got.get('modelNames')), ({}, want), f'snapshot of project a: rules data {got!r}')
 
+    def test_snapshot_sends_heals_summary_and_omits_heals_list(self):
+        # Bug it catches (#3549): shown_only() stripped heals without attaching a compact active-entry summary, forcing
+        # non-Self-heals tabs to eagerly fetch GET /part?tab=heals on startup just to paint the badge.
+        heals = [
+            {'repo': 'sample', 'entries': [{'id': 'a1'}, {'id': 'a2'}],
+             'docs': {'entries': [{'id': 'd1'}]}, 'dropped': [{'id': 'x1'}]},
+            {'repo': 'widgetshop', 'entries': [{'id': 'b1'}, None]},
+            {'repo': 'emptyrepo', 'entries': []},
+        ]
+        data = {'updatedAt': '2026-12-16T00:00:00Z', 'panels': {
+            'board': {'error': None, 'data': {'repo': 'sample', 'repos': ['sample', 'widgetshop', 'emptyrepo'], 'others': {}}},
+            'declined': {'error': None, 'data': {'lines': [{'id': 'l1'}], 'rest': [], 'heals': heals}},
+        }}
+        for repo in ('sample', 'widgetshop'):
+            body = dh.ds.Events(data, {'board': 1, 'declined': 1}).event('snapshot', repo).decode()
+            got = json.loads(body.split('data: ', 1)[1])['panels']['declined']['data']
+            self.assertNotIn('heals', got, f'snapshot of {repo} must omit full heals list')
+            self.assertEqual(got['lines'], [{'id': 'l1'}])
+            self.assertEqual(got.get('healsSummary'), {'active': 3, 'byRepo': {'sample': 2, 'widgetshop': 1, 'emptyrepo': 0}},
+                             f'snapshot of {repo}: healsSummary {got!r}')
+        # Full heals list stays intact for GET /part?tab=heals.
+        part = dh.ds.part_of(data['panels'], 'sample', 'heals')
+        self.assertEqual(part['declined']['data']['heals'], heals)
+        # Empty heals list still carries a zero summary; missing heals list carries no fabricated summary.
+        empty_data = {'updatedAt': '2026-12-16T00:00:00Z', 'panels': {'declined': {'error': None, 'data': {'lines': [], 'heals': []}}}}
+        empty_got = json.loads(dh.ds.Events(empty_data, {'declined': 1}).event('snapshot', None).decode().split('data: ', 1)[1])['panels']['declined']['data']
+        self.assertEqual(empty_got, {'lines': [], 'healsSummary': {'active': 0, 'byRepo': {}}})
+        no_heals = {'updatedAt': '2026-12-16T00:00:00Z', 'panels': {'declined': {'error': None, 'data': {'lines': []}}}}
+        no_heals_got = json.loads(dh.ds.Events(no_heals, {'declined': 1}).event('snapshot', None).decode().split('data: ', 1)[1])['panels']['declined']['data']
+        self.assertNotIn('healsSummary', no_heals_got)
+
 
 class _BenchFeed(_Feed):
     """The live feed with a bench part read (bench_tag()), the same at each ask: a check of an arm moves no run."""

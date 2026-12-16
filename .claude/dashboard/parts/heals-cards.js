@@ -63,5 +63,22 @@
     const unit = !d ? null : whole ? 'day' : 'hour', ends = !d ? null : whole ? [b1, b2] : [Math.round(b1 * 24), Math.round(b2 * 24)];
     return { parts, unread, stay, unit, ends };
   }
-  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST: most(), overBy, ageParts }));
+  // Active Self-heals entry count of declined part data d: when the full heals list is loaded, counts live entries not
+  // locally removed (gone, a Set of "repo:id" keys); otherwise reads the compact healsSummary via summaryCount (0 when
+  // absent). Reads d.heals at most once so a getter sees one read per cache miss.
+  function activeCount(d, gone, summaryCount) {
+    if (!d || typeof d !== 'object') return 0;
+    const hs = d.heals;
+    if (Array.isArray(hs)) {
+      let n = 0;
+      for (const x of hs) {
+        if (!x || typeof x !== 'object' || !Array.isArray(x.entries)) continue;
+        for (const e of x.entries) if (e && (!gone || !gone.has(`${e.repo}:${e.id}`))) n += 1;
+      }
+      return n;
+    }
+    const s = typeof summaryCount === 'function' ? summaryCount(d) : null;
+    return typeof s === 'number' ? s : 0;
+  }
+  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST: most(), overBy, ageParts, activeCount }));
 })();

@@ -25,3 +25,37 @@ test('patched: runs of the old list and new rows make the new list', () => {
   assert.equal(app.patched(old.metrics.cards, { r: [[2, 2]] }), undefined, 'a run past the end of the old list');
   assert.equal(app.patched(old.metrics.cards, { a: [0, 0, []] }), undefined, 'the old splice form');
 });
+
+// Bug it catches (#3549): cut declined snapshots with healsSummary still triggered eager tab=heals fetches, or malformed
+// / absent summaries failed to trigger the old-server fallback, or byProject kept whole-host counts for a single repo.
+test('healsSummary: validates shape, decides old-server fallback, and projects per-repo counts in byProject', () => {
+  const raw = { lines: [], rest: [], healsSummary: { active: 4, byRepo: { sample: 3, widgetshop: 1 } } };
+  assert.equal(app.healsBadgeNeedsFetch(raw), false, 'valid healsSummary needs no eager heals fetch');
+  assert.equal(app.healsBadgeNeedsFetch({ lines: [], healsSummary: { active: 0, byRepo: {} } }), false, 'zero summary needs no fetch');
+  assert.equal(app.healsBadgeNeedsFetch({ lines: [], heals: [] }), false, 'loaded heals list needs no fetch');
+  for (const bad of [
+    { lines: [] },
+    { healsSummary: null },
+    { healsSummary: { active: 4 } },
+    { healsSummary: { active: -1, byRepo: {} } },
+    { healsSummary: { active: 1.5, byRepo: {} } },
+    { healsSummary: { active: '4', byRepo: {} } },
+    { healsSummary: { active: 4, byRepo: { sample: -1 } } },
+  ]) {
+    assert.equal(app.healsSummary(bad), null, `malformed or absent summary rejected: ${JSON.stringify(bad)}`);
+    assert.equal(app.healsSummaryCount(bad), null);
+    assert.equal(app.healsBadgeNeedsFetch(bad), true, `old-server fallback fetches heals for: ${JSON.stringify(bad)}`);
+  }
+  assert.equal(app.healsSummaryCount(raw), 4);
+  assert.equal(app.healsSummaryCount(raw, 'sample'), 3);
+  assert.equal(app.healsSummaryCount(raw, 'widgetshop'), 1);
+  assert.equal(app.healsSummaryCount(raw, 'other'), 0);
+  assert.equal(app.healsSummaryCount(raw, '__proto__'), 0);
+  const forWidget = app.byProject(raw, 'widgetshop', false);
+  const forMissing = app.byProject(raw, 'other', false);
+  const sortedAll = app.byProject(raw, null, true);
+  assert.equal(app.healsSummaryCount(forWidget), 1, 'project-filtered copy reads widgetshop active count');
+  assert.equal(app.healsSummaryCount(forMissing), 0, 'project missing from byRepo counts as 0, not whole-host');
+  assert.equal(app.healsSummaryCount(sortedAll), 4, 'sort without project filter keeps whole-host count');
+  assert.equal(app.healsSummaryCount(raw), 4, 'byProject does not mutate the whole-host summary');
+});

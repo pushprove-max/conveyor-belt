@@ -426,8 +426,8 @@ MAX_FOLLOWERS = 20
 SEND_GAP = 1.0
 # The parts that hold every project of the host ({repo, ..., repos, others: {repo: the same part}}, dashboard_panels.sh):
 # the snapshot event holds only the shown project's (others empty; rules adds every project's model names,
-# modelNames), and declined no Self-heals list (heals). GET /part
-# gives the rest, one project's parts of one tab at a time (PART_TABS: the tab, then the parts it gives).
+# modelNames), and declined omits the full Self-heals list (heals) in favor of its compact active summary (healsSummary).
+# GET /part gives the rest, one project's parts of one tab at a time (PART_TABS: the tab, then the parts it gives).
 PROJECT_PARTS = ('board', 'rules', 'tests', 'bench')
 PART_TABS = {'overview': ('board', 'rules'), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
 # The fields such a part has at its top for the whole host, beside the steered project's own: its project list, and
@@ -451,16 +451,35 @@ def one_project(d, repo):
     return dict(o[repo], **{k: d[k] for k in HOST_FIELDS if k in d}, others={})
 
 
+def heals_summary(heals):
+    """Compact active-entry counts of the declined part's heals list ({active, byRepo: {repo: count}}): counts each
+    project's live Self-heals entries (not docs or dropped), so cut snapshots paint the badge without fetching heals."""
+    active, by_repo = 0, {}
+    for x in heals:
+        if not isinstance(x, dict):
+            continue
+        entries = x.get('entries')
+        n = sum(1 for e in entries if isinstance(e, dict)) if isinstance(entries, list) else 0
+        active += n
+        r = x.get('repo')
+        if isinstance(r, str) and r:
+            by_repo[r] = by_repo.get(r, 0) + n
+    return {'active': active, 'byRepo': by_repo}
+
+
 def shown_only(panels, repo=None):
     """data.js's panels as the snapshot event sends them to a page that shows project repo (None: the part itself, the
     project the Board steers): each part of PROJECT_PARTS with that project's data alone (one_project; the part itself
     when it holds no such project), with every project's model names on rules (model_names), and declined with no
-    heals. Every other part, and a part not read, as it is."""
+    heals plus its compact healsSummary when heals is a list. Every other part, and a part not read, as it is."""
     out = dict(panels)
     for k in PROJECT_PARTS + ('declined',):
         d = part_data(out.get(k))
         if d is not None and k == 'declined':
-            out[k] = dict(out[k], data={x: v for x, v in d.items() if x != 'heals'})
+            cut = {x: v for x, v in d.items() if x not in ('heals', 'healsSummary')}
+            if isinstance(d.get('heals'), list):
+                cut['healsSummary'] = heals_summary(d['heals'])
+            out[k] = dict(out[k], data=cut)
         elif d is not None and 'others' in d:
             out[k] = dict(out[k], data=(repo and one_project(d, repo)) or dict(d, others={}))
             if k == 'rules':

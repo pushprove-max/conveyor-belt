@@ -94,11 +94,27 @@ test('countOf: sends docs for a Docs sheet and batch for a Self-heals sheet', ()
   assert.deepEqual(asks.map((a) => [...a[1].args]), [['docs', 'area:docs', '--count', 'd1', 'd2'], ['batch', 'area:board', '--count', 'h1']]);
 });
 
-const { ageParts } = parts['heals-cards']();
+const { ageParts, activeCount } = parts['heals-cards']();
 const HOURS = (n) => n / 24;
 // Bug it catches: with entries staying 1 day the parts ended at 1 and 2 days, so every live entry (healsexpiry() takes
 // it off at 1 day) fell in the first part, and "leaving soon" stayed empty even for an entry 20 hours old.
 test('ageParts: under 3 days the parts end at thirds of the days, in hours', () => {
   const p = ageParts([{ age: HOURS(2) }, { age: HOURS(10) }, { age: HOURS(20) }, { age: null }, { age: 0, stays: true }], 1);
   assert.deepEqual({ ...p, parts: [...p.parts], ends: [...p.ends] }, { parts: [1, 1, 1], unread: 1, stay: 1, unit: 'hour', ends: [8, 16] });
+});
+
+// Bug it catches (#3549): activeCount read healsSummary even after heals loaded (ignoring locally removed entries or an
+// empty loaded list), or read d.heals twice and broke single-read caching.
+test('activeCount: prefers loaded heals (minus gone) over healsSummary, falls back to summary before load', () => {
+  const sum = (d) => (d && d.healsSummary ? d.healsSummary.active : null);
+  assert.equal(activeCount({ healsSummary: { active: 4 } }, new Set(['sample:a1']), sum), 4, 'uses summary before heals load');
+  assert.equal(activeCount({ lines: [] }, new Set(), sum), 0, 'returns 0 with neither heals nor summary');
+  let reads = 0;
+  const loaded = {
+    healsSummary: { active: 99 },
+    get heals() { reads += 1; return [{ repo: 'sample', entries: [{ repo: 'sample', id: 'a1' }, { repo: 'sample', id: 'a2' }] }]; },
+  };
+  assert.equal(activeCount(loaded, new Set(['sample:a1']), sum), 1, 'loaded heals minus gone beats healsSummary');
+  assert.equal(reads, 1, 'reads d.heals once');
+  assert.equal(activeCount({ heals: [], healsSummary: { active: 4 } }, new Set(), sum), 0, 'empty loaded heals returns 0, not summary');
 });
