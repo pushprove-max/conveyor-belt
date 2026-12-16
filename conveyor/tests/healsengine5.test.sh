@@ -13,6 +13,7 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # cardrecline()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapwriter.sh" # writersetup(), writerkept(), hourmid()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # keptsnap(), keptread()
 
 # Bug it catches: release 1.8.0 has ended (its run left 1.8.0 in the hold file), and `release-run 1.9.0` takes the
 # release hold while a push holds its share, before relstart() writes 1.9.0 in run.json: a snapshot made once the hold
@@ -89,13 +90,10 @@ t_h5flakyreclose() {
 # refuses. It stays out until the next build.
 t_h5keptheld() {
   setup '[]'
-  local e=$((EPOCHSECONDS - 20)) t a b got
-  printf -v t '%(%Y%m%d%H%M.%S)T' "$e"
-  jq -cn '{control: {held: [51, 52]}}' > "$ST/snapshot.json" && touch -t "$t" "$ST/snapshot.json" \
-    && jq -cn '{held: [52, 60]}' > "$ST/control.json" || fail "the fixture could not be written"
-  # The build lock and the GitHub lock held: the reader's writer never replaces the kept snapshot written by hand.
-  exec {a}>>"$ST/snapshot.json.lock" {b}>>"$ST/snapgh.lock" && flock "$a" && flock "$b" || fail "the snapshot locks could not be held"
-  got=$(loop snapshot | jq -c '.control.held'); exec {a}>&- {b}>&-
+  local got
+  keptsnap '{"control": {"held": [51, 52]}}'
+  jq -cn '{held: [52, 60]}' > "$ST/control.json" || fail "the fixture could not be written"
+  got=$(keptread | jq -c '.control.held')
   [ "$got" = '[52]' ] || fail "after control release 51 and a new hold of #60, the kept snapshot's control.held: $got"
 }
 
@@ -149,7 +147,7 @@ t_h5privshut() {
 # still listed. Both snapshot locks are held: the reader's writer never replaces the kept snapshot.
 t_h5privkept() {
   setup '[]'
-  local p got now a b
+  local p got now
   fx_in 'printf "%s\n" "$PRIVSHUT"'; p=$(cat "$T/$CASE/run.out")
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   cardrecline c20261117T100000-r-1 1 picked "$now"
@@ -158,8 +156,7 @@ t_h5privkept() {
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   cardrecline c20261117T100000-r-1 1 blocked "$now" "$(jq -cn --arg r "$p: review 3 still holds it" '{reason: $r}')"
   cardrecline c20261117T100000-r-2 2 blocked "$now" '{"reason": "test: the tests failed"}'
-  exec {a}>>"$ST/snapshot.json.lock" {b}>>"$ST/snapgh.lock" && flock "$a" && flock "$b" || fail "the snapshot locks could not be held"
-  got=$(loop snapshot | jq -c '.recordsNow.blocked | map(.card)'); exec {a}>&- {b}>&-
+  got=$(keptread | jq -c '.recordsNow.blocked | map(.card)')
   [ "$got" = '["c20261117T100000-r-2"]' ] || fail "the kept snapshot's recordsNow.blocked after the blocks: $got"
 }
 

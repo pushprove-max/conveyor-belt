@@ -19,6 +19,12 @@ hcblock() {
   hcdec add "$1" "$2" 'Retry keeping the work' "conveyor engine: card blocked" \
     --options '["Retry keeping the work","Fresh retry","Leave it held"]' --reask "a new card is blocked" > /dev/null 2>&1 || fail "decision $1 could not be added"
 }
+# hcrragain <card> <issue> <this reason> [<earlier reason>]: an open review-again blocked-card decision, as needsask()
+# writes it (kept/<card>/<card>.patch and REVIEWBLOCK reasons for both this block and the one review-retry gave back).
+hcrragain() {
+  local r0=${4:-'the fix for [P2] old.sh:1 did not hold after 2 rounds'}
+  hcblock "blocked-$1" "Card $1 (#$2) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/$1/$1.patch: this block: $3; the block review-retry gave back: $r0. What should the engine do with it?"
+}
 # hcopen <id>: 0 when the decision is still open in the ledger.
 hcopen() { hcdec list | jq -e --arg id "$1" 'any(.[]; .id == $id and .answeredAt == null)' > /dev/null; }
 # The case's auto on (full), with its own ledger and ruling log.
@@ -64,7 +70,7 @@ t_hccutlater() {
 t_hcrragainseen() {
   hcauto
   local r='the fix for [P1] a.sh:3 did not hold after 2 rounds' # a reason review-retry takes (REVIEWBLOCK, lib/views.sh)
-  hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
+  hcrragain c1 5 "$r"
   hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
   hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
   hcloop auto decide > /dev/null 2>&1 || fail "auto decide failed"
@@ -78,7 +84,7 @@ t_hcrragainsep() {
   hcauto
   # A reason review-retry takes (REVIEWBLOCK, lib/views.sh), as needsask() asks RRAGAIN only on one.
   local r='the fix for [P2] x.sh:4 quotes `; the block review-retry gave back: ` in a reason did not hold after 2 rounds'
-  hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
+  hcrragain c1 5 "$r"
   hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
   hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
   hcloop auto decide > /dev/null 2>&1 || fail "auto decide failed"
@@ -139,8 +145,8 @@ t_hccutold() {
 # stop auto from retrying the next block of issue 5 for the same reason.
 t_hcbkeyquote() {
   hcauto
-  local r='F1 quotes Card c0 (#9) is blocked with its work kept: x'
-  hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
+  local r='the fix for [P1] a.sh:3 quotes Card c0 (#9) is blocked with its work kept: x did not hold after 2 rounds'
+  hcrragain c1 5 "$r"
   hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
   hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
   hcloop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide failed: $(cat "$T/$CASE/out")"

@@ -21,6 +21,13 @@ packcopy() { # <path>...
   local p
   for p in "$@"; do mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied into main"; done
 }
+# Stub df and python3 in $T/$CASE/bin: python3 fails (no host quota, share_quota), df shows room when <room test> holds.
+roomstubs() { # <room test>
+  local b=$T/$CASE/bin
+  mkdir -p "$b" && printf '%s\n' '#!/usr/bin/env bash' "a=0; { $1; } && a=99999999" \
+    "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$b/df" \
+    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3"
+}
 
 # Bug it catches: the function-name check read the case files from git's index, so a case file the change deletes but
 # has not yet staged as deleted made fnclash.sh fail with "cannot read", and the checks failed with no name defined
@@ -82,12 +89,9 @@ t_packfiletimes() {
 # wait line, with the default share and wait settings, where the three lines must come in that order.
 t_packfilecasetime() {
   local k=$T/$CASE/pk b=$T/$CASE/bin out w=$'TESTRUN wait\tconveyor/tests/zz.test.sh' s=$'TESTRUN sec\tconveyor/tests/zz.test.sh\t2.5\t1.5'
-  mkdir -p "$k/.conveyor" "$k/conveyor/tests" "$k/log" "$b" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$k/.conveyor/" \
+  mkdir -p "$k/.conveyor" "$k/conveyor/tests" "$k/log" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$k/.conveyor/" \
     && printf '%s\n' 'printf "zz.test.sh\t2.5\t1.5\n" > "$CONVEYOR_TEST_TIMES"; echo "ok zcase"' > "$k/conveyor/tests/zz.test.sh" \
-    && printf '%s\n' '#!/usr/bin/env bash' \
-      "a=0; { [ -e '$T/$CASE/room' ] || grep -qs \$'^$w\$' '$k/log/test-file.log'; } && a=99999999" \
-      "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$b/df" \
-    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3" && touch "$T/$CASE/room" \
+    && roomstubs "[ -e '$T/$CASE/room' ] || grep -qs \$'^$w\$' '$k/log/test-file.log'" && touch "$T/$CASE/room" \
     || fail "the runner's checkout or its stubs could not be made"
   out=$(cd "$k" && PATH="$b:$PATH" CONVEYOR_TEST_LOG=$k/log bash .conveyor/test-file.sh conveyor/tests/zz.test.sh 2>&1) || fail "the one-file runner failed on the case file: $out"
   [ "$(cat "$k/log/test-file.log" 2>&1)" = "$s" ] \
@@ -195,12 +199,10 @@ t_packfileshare() {
 sharefx() { # <wait> <room> <body>
   setup '[]'
   packcopy .conveyor/test-file.sh .conveyor/test-share.sh
-  mkdir -p "$T/$CASE/bin" "$R/t" "$XDG_CONFIG_HOME/conveyor" \
+  mkdir -p "$R/t" "$XDG_CONFIG_HOME/conveyor" \
     && printf '{"testTmpMB": 1, "testTmpWaitSec": %s}\n' "$1" > "$XDG_CONFIG_HOME/conveyor/host.json" \
     && printf '# timeout: 5\n%s\n' "$3" > "$R/t/s.sh" \
-    && printf '%s\n' '#!/usr/bin/env bash' "a=0; [ \"\$EPOCHSECONDS\" -lt \"\$(cat '$T/$CASE/room')\" ] || a=99999999" \
-      "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$T/$CASE/bin/df" \
-    && printf '#!/usr/bin/env bash\nexit 1\n' > "$T/$CASE/bin/python3" && chmod +x "$T/$CASE/bin/df" "$T/$CASE/bin/python3" \
+    && roomstubs "! [ \"\$EPOCHSECONDS\" -lt \"\$(cat '$T/$CASE/room')\" ]" \
     || fail "the stand-in file or the stubs could not be made"
   SHAREROOM=$2; [ "$2" != 0 ] || SHAREROOM=999999999
 }
@@ -540,10 +542,10 @@ t_packloadlive() {
   local d=$T/$CASE
   setup '[]'; mkdir -p "$d/wt" "$d/c1" "$d/c2" || fail "the run's folders could not be made"
   # shellcheck disable=SC2016 # expanded by the run's own shell
-  fx_in "(unset CONVEYOR_LOAD_FACTOR; cleanrun '$d/c1' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"'); CONVEYOR_LOAD_FACTOR=1 cleanrun '$d/c2' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"'
-    fileeach() { echo \"live=\${CONVEYOR_LOAD_LIVE-unset}\" > '$d/push'; }; pushprog() { :; }; declare -A hit=(); (unset CONVEYOR_LOAD_FACTOR; pushside '$d/wt' bash a.test.sh)"
-  [ "$(cat "$d/c1.test")" = live=1 ] && [ "$(cat "$d/c2.test")" = live= ] && [ "$(cat "$d/push")" = live= ] \
-    || fail "the clean run with no factor did not get CONVEYOR_LOAD_LIVE=1, or one with a factor or the push check got it: $(cat "$d/c1.test" "$d/c2.test" "$d/push" "$d/run.out" 2>&1)"
+  fx_in "(unset CONVEYOR_LOAD_FACTOR; cleanrun '$d/c1' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"') && CONVEYOR_LOAD_FACTOR=1 cleanrun '$d/c2' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"' && {
+    fileeach() { echo \"live=\${CONVEYOR_LOAD_LIVE-unset}\" > '$d/push'; }; pushprog() { :; }; bad=(); declare -A hit=() fat=(); (unset CONVEYOR_LOAD_FACTOR; pushside '$d/wt' bash a.test.sh); }"
+  [ "$RC" = 0 ] && [ ! -s "$d/run.out" ] && [ "$(cat "$d/c1.test")" = live=1 ] && [ "$(cat "$d/c2.test")" = live= ] && [ "$(cat "$d/push")" = live= ] \
+    || fail "the clean run with no factor did not get CONVEYOR_LOAD_LIVE=1, or one with a factor or the push check got it (exit $RC): $(cat "$d/c1.test" "$d/c2.test" "$d/push" "$d/run.out" 2>&1)"
 }
 # The run of a.test.sh and b.test.sh through a stand-in pool worker (CONVEYOR_TEST_POOLCMD), by the engine's fileeach()
 # as a card's Test step runs it (side, no slots: one worker), its output in $T/$CASE/out; then timed() on the run, as

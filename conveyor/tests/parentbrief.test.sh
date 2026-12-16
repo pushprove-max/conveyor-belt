@@ -149,19 +149,21 @@ t_parentarchivedfiled() {
 # list is a FIFO whose writer keeps it open until jq has started on it (an event barrier: a reader that holds the whole
 # list first starts jq only after the writer closes, so the writer's ceiling ends and writes "late").
 t_slicepartstream() {
-  local d=$T/$CASE g p
+  local d=$T/$CASE p w
   setup "$(jq -cs . <(issue 5 2026-01-01))"
-  # The case holds the gate open read-write from before the writer starts to after it ends, so a byte written to it
-  # is kept whoever opens it first, and no open of it blocks.
-  mkfifo "$d/ended" "$d/gate" && exec {g}<> "$d/gate" || fail "the FIFOs could not be made"
-  timeout "$(loadlimit 30)" bash -c 'exec > "$1"; printf "%s\n" "$2"; read -r -n 1 -t "$5" -u "$3" _ || echo late > "$4"' _ "$d/ended" \
-    '{"card":"c1","issue":5,"step":"split","time":"2026-11-01T00:00:00Z","result":"split","split":{"verdict":"split","filed":[6]}}' \
-    "$g" "$d/late" "$(loadlimit 10)" &
+  mkfifo "$d/ended" || fail "the ended FIFO could not be made"
+  (
+    exec {w}> "$d/ended"
+    printf '%s\n' '{"card":"c1","issue":5,"step":"split","time":"2026-11-01T00:00:00Z","result":"split","split":{"verdict":"split","filed":[6]}}' >&"$w"
+    # On timeout (a non-streaming reader), close $d/ended while keeping ev_wait's fd open so jq's ev_signal still returns.
+    ev_wait jqstarted "$(loadlimit 10)" 2>/dev/null || { echo late > "$d/late"; exec {w}>&-; ev_wait jqstarted "$(loadlimit 10)" 2>/dev/null; }
+  ) &
   p=$!
-  # The jq of slicepart() (the one that reads .filed) writes a byte to the gate as it starts.
-  fx_in 'jq() { case $* in *.filed*) printf x 1<> "'"$d"'/gate" ;; esac; command jq "$@"; }
+  # The jq of slicepart() (the one that reads .filed) signals the shared event barrier as it starts.
+  fx_in 'jq() { case $* in *.filed*) ev_signal jqstarted ;; esac; command jq "$@"; }
     READ_ENDED="'"$d"'/ended" slicepart 5 6; echo "slicepart: $?"'
-  wait "$p"; exec {g}<&-
+  [ "$(cat "$d/run.out")" = 'slicepart: 0' ] || kill "$p" 2>/dev/null
+  wait "$p" 2>/dev/null
   [ ! -e "$d/late" ] && [ "$(cat "$d/run.out")" = 'slicepart: 0' ] \
     || fail "slicepart() did not start jq on the ended list before the list ended, or did not find #6 filed by #5's split: late=$([ -e "$d/late" ] && echo yes || echo no) $(cat "$d/run.out")"
 }
