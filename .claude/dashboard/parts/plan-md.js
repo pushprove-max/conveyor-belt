@@ -51,9 +51,10 @@
   // processing instruction (<?xml ...?>): a block of its own, drawn as written.
   const HTML = /^ {0,3}(?:<\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)|<!--|<![A-Za-z]|<!\[CDATA\[|<\?)/;
   // Code span (the shared text parts' CODE, DASH_APP.text in parts/app-text.js, as its groups 1 and 2); bold (** or
-  // __); italic (* or _, an _ not inside a word); link [text](address). Made at the first draw, when app-text.js is in.
+  // __, a __ not inside a word, path or dunder filename); italic (* or _, an _ not inside a word, path, dunder or __);
+  // link [text](address). Made at the first draw, when app-text.js is in.
   let INLINE = null;
-  const inlineRe = () => INLINE || (INLINE = new RegExp(`${window.DASH_APP.text.CODE.source}|\\*\\*(\\S(?:[\\s\\S]*?\\S)?)\\*\\*|__(\\S(?:[\\s\\S]*?\\S)?)__|\\*(\\S(?:[^*]*?\\S)?)\\*|(?<!\\w)_(\\S(?:[^_]*?\\S)?)_(?!\\w)|\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)`, 'g'));
+  const inlineRe = () => INLINE || (INLINE = new RegExp(`${window.DASH_APP.text.CODE.source}|\\*\\*(\\S(?:[\\s\\S]*?\\S)?)\\*\\*|(?<![\\w/\\\\.])__(\\S(?:(?:(?!__)[\\s\\S])*?\\S)?)__(?![\\w/\\\\]|\\.\\w)|\\*(\\S(?:[^*]*?\\S)?)\\*|(?<![\\w/\\\\.])_([^\\s_](?:[^_]*?[^\\s_])?)_(?![\\w/\\\\]|\\.\\w)|\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)`, 'g'));
 
   // Text s into node: its code spans, bold, italic and links as elements, the rest as text nodes.
   function inline(h, node, s) {
@@ -77,15 +78,21 @@
   const opens = (lines, i) => FENCE.test(lines[i]) || HEAD.test(lines[i]) || RULE.test(lines[i]) || ITEM.test(lines[i]) || HTML.test(lines[i]);
   const starts = (lines, i) => opens(lines, i) || isTable(lines, i);
 
-  // The fenced block at lines[i]: [pre, the line after its closing fence (or the end, when none closes it), whether a
+  // The end of the fenced block at lines[i] (FENCE matched): [index of the closing fence or lines.length, whether a
   // fence closes it].
-  function fence(h, lines, i) {
+  function fenceEnd(lines, i) {
     const mark = FENCE.exec(lines[i])[1], close = new RegExp(`^ {0,3}${mark[0] === '`' ? '`' : '~'}{${mark.length},}[ \\t]*$`);
     let j = i + 1;
     while (j < lines.length && !close.test(lines[j])) j++;
+    return [j, j < lines.length];
+  }
+  // The fenced block at lines[i]: [pre, the line after its closing fence (or the end, when none closes it), whether a
+  // fence closes it].
+  function fence(h, lines, i) {
+    const [j, closed] = fenceEnd(lines, i);
     const pre = h('pre', 'plan-md-pre');
     pre.append(h('code', null, lines.slice(i + 1, j).join('\n')));
-    return [pre, Math.min(j + 1, lines.length), j < lines.length];
+    return [pre, Math.min(j + 1, lines.length), closed];
   }
   function table(h, lines, i) {
     const head = cells(lines[i]), t = h('table', 'cmp-table'), thead = h('thead'), tbody = h('tbody'), hr = h('tr');
@@ -371,5 +378,15 @@
     const v = MOCKUP.exec(String(s ?? '').split('\n').pop());
     return v ? Number(v[1].slice(1)) : 0;
   };
-  window.PLAN_MD = { el, mockupTurn };
+  // Non-blank trimmed lines of Markdown text outside top-level fenced code blocks, using FENCE and fenceEnd().
+  function unfencedLines(text) {
+    const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n'), out = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (FENCE.test(lines[i])) { i = fenceEnd(lines, i)[0]; continue; }
+      const line = lines[i].trim();
+      if (line) out.push(line);
+    }
+    return out;
+  }
+  window.PLAN_MD = { el, mockupTurn, unfencedLines };
 })();

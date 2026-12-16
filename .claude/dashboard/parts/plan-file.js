@@ -193,6 +193,60 @@
       .finally(api.paint);
     return read;
   }
+  const normWs = (s) => String(s || '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trimEnd()).join('\n').trim();
+  // Whether the saved draft source body differs from the filed preview body beyond whitespace and a trailing
+  // `Plan: <name> [<hex>]` footer added by heldform().
+  function bodyDiffers(filed, source) {
+    if (typeof source !== 'string') return false;
+    const f = normWs(filed), r = normWs(source);
+    if (f === r) return false;
+    return f.replace(/(?:^|\n+)Plan:[ \t]+\S+(?:[ \t]+[0-9a-f]+)?$/, '').trim() !== r;
+  }
+  const TASK_META = /^(?:Labels|Benefit|Guards|Depends on|Mockup lines|Plan|Visible change approved):/i;
+  const TASK_HEAD = /^#{1,6}[ \t]+(?:cause|what to build)[ \t]*$/i;
+  function addLabels(raw, seen, labels) {
+    for (const s of raw.split(',').map((x) => x.trim()).filter(Boolean)) {
+      if (!seen.has(s)) { seen.add(s); labels.push(s); }
+    }
+  }
+  // Non-blank trimmed lines outside top-level fenced code blocks: delegates to window.PLAN_MD.unfencedLines when
+  // parts/plan-md.js is loaded (all Board pages), and keeps a standalone fallback when plan-file.js is loaded on its own.
+  function unfencedLines(body) {
+    if (window.PLAN_MD?.unfencedLines) return window.PLAN_MD.unfencedLines(body);
+    const lines = body.replace(/\r\n?/g, '\n').split('\n'), out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[i]);
+      if (m) {
+        const close = new RegExp(`^ {0,3}${m[1][0] === '`' ? '`' : '~'}{${m[1].length},}[ \\t]*$`);
+        while (++i < lines.length && !close.test(lines[i]));
+        continue;
+      }
+      const line = lines[i].trim();
+      if (line) out.push(line);
+    }
+    return out;
+  }
+  // Extract a task's summary sentence and label pills from an issue body, skipping fenced blocks, headings and
+  // metadata headers (`Labels:`, `Depends on:`, `Plan:`, etc.). Prefers `Benefit:`, then the first prose line under
+  // `## Cause` or `## What to build`, then the first remaining prose line, then `Guards:`.
+  function taskSummaryOf(body) {
+    if (typeof body !== 'string' || !body.trim()) return { summary: '', labels: [] };
+    const labels = [], seen = new Set();
+    let benefit = '', guards = '', section = '', first = '', inTarget = false;
+    for (const line of unfencedLines(body)) {
+      if (/^#{1,6}(?:[ \t]|$)/.test(line)) { inTarget = TASK_HEAD.test(line); continue; }
+      const lm = /^Labels:[ \t]*(.*)$/i.exec(line);
+      if (lm) { addLabels(lm[1], seen, labels); continue; }
+      const bm = /^Benefit:[ \t]*(.*)$/i.exec(line);
+      if (bm) { benefit ||= bm[1].trim(); continue; }
+      const gm = /^Guards:[ \t]*(.*)$/i.exec(line);
+      if (gm) { guards ||= gm[1].trim(); continue; }
+      if (TASK_META.test(line)) continue;
+      if (inTarget) section ||= line;
+      first ||= line;
+    }
+    return { summary: benefit || section || first || guards, labels };
+  }
   function disclosure(h, label, body, key) {
     const d = h('details', 'plan-file-md');
     d.dataset.markdown = key;
@@ -338,7 +392,10 @@
         api.button(h, 'Approve wording', 'btn btn-sm', `plan-file-yes-${x.at}`, api.busy, () => api.approve(x.at, s.text)));
       card.append(v);
     }
-    card.append(disclosure(h, 'Exact Markdown body, as it is filed (a Depends on line names @k by its number once @k is filed)', x.body, x.pos));
+    card.append(disclosure(h, 'Issue body (as filed)', x.body, x.pos));
+    if (raw && bodyDiffers(x.body, raw.body)) {
+      card.append(disclosure(h, 'Draft source Markdown (differs from filed body)', raw.body, `source-${x.at}`));
+    }
     if (j?.state === 'filed' && j.ready && issueNumber(j.url) === String(j.number)) {
       const link = h('a', 'btn btn-quiet', `View #${j.number}`);
       link.href = j.url;
@@ -346,7 +403,6 @@
       link.rel = 'noopener noreferrer';
       card.append(link);
     }
-    if (raw) card.append(disclosure(h, 'Issue Markdown', raw.body, `source-${x.at}`));
     return card;
   }
   const issueNumber = (url) => /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/issues\/([1-9]\d*)$/.exec(url)?.[1];
@@ -530,6 +586,10 @@
     if (b.refused) return { why: 'The stored batch is refused, so the map shows no mockup. Run preflight to see why, such as a mockup the batch names that the plan no longer has.' };
     return mockupOf(vs, b.list);
   }
+  function showControls(vs, b) {
+    const m = mapOf(vs, b);
+    return Boolean(m.v || m.why || b.list.some((x) => x.ui));
+  }
   // The Mockup control map of plan p and its batch b (batchOf's), built like decisionsEl: a row a control line of the
   // mockup version mapOf picks, its source as readDoc reads it (once a version; api.paint draws it once
   // read). Each refusal shows through the shared text part, so a value in backticks is a code span.
@@ -545,6 +605,10 @@
     const rs = controlRows(doc.text, b.list);
     rs.bad.forEach((s) => card.append(bad(s)));
     const { rows } = rs;
+    if (rows.length === 0 && rs.bad.length === 0) {
+      card.append(h('span', 'why-line board-from', 'No interactive controls detected in this mockup.'));
+      return card;
+    }
     rows.forEach((r) => {
       const row = h('span', 'why-line plan-bar-row plan-file-ctl');
       row.dataset.line = String(r.line);
@@ -568,8 +632,13 @@
   function taskRowEl(h, ctx, x) {
     const row = h('div', 'task-row');
     row.id = 'task-' + x.at;
+    const { summary, labels } = taskSummaryOf(x.body);
     row.append(fill(ctx, h('strong'), `${x.at}. ${x.title}`));
-    const summary = x.body.split('\n').find((line) => line.trim() && !line.startsWith('#'));
+    if (labels.length) {
+      const tags = h('span', 'gh-tags');
+      labels.forEach((l) => tags.append(fill(ctx, h('span', 'gh-label'), l)));
+      row.append(tags);
+    }
     if (summary) row.append(fill(ctx, h('div'), summary));
     return row;
   }
@@ -634,12 +703,14 @@
       section.append(planSource(h, ctx, api, read));
       list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1])));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
-    const details = h('details');
-    details.dataset.markdown = 'controls';
-    details.append(h('summary', null, 'Mockup controls'), controlsEl(h, ctx, api, b));
-    box.append(details);
+    if (showControls(versionsOf(p).list, b)) {
+      const details = h('details');
+      details.dataset.markdown = 'controls';
+      details.append(h('summary', null, 'Mockup controls'), controlsEl(h, ctx, api, b));
+      box.append(details);
+    }
     section.append(box);
     return section;
   }
-  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, preKey, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
+  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, preKey, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, el };
 })();

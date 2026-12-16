@@ -976,8 +976,9 @@ Plans:
   mockup of the plan that the owner's last message names". Each is the whole page when it is 300,000 bytes or less,
   else a line that says it is too large to give.
 - `plan read-draft <id>` reads the saved revision, plan Markdown, issues and mockup name. In **Issues**, open
-  **Read plan Markdown** or **Issue Markdown** to see the source. The filing preview shows the footer and the issue
-  numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
+  **Issue body (as filed)** to read each issue. When the saved draft source differs from the filed body beyond
+  whitespace and the `Plan:` footer, **Draft source Markdown (differs from filed body)** shows the source. The filing
+  preview shows the footer and the issue numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
   is available. Once filing starts, you can read the frozen batch.
   Choose **Edit draft** while the draft is current and idle. **Close** and **Cancel** discard your edits.
   **Save draft** checks the plan and issues together. If a check fails, correct the text in the editor.

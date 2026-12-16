@@ -999,6 +999,9 @@ Once your choices are saved, **View Plan →** starts the first draft if the pla
 To draft by hand, open the **Plan** tab directly and click **Draft Plan & Issues** at the top.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
 For a manual draft, check the cost and confirm. The draft shows your attached screenshots, settled decisions and numbered tasks.
+Each task shows its title, any labels from `Labels:` as pills, and a summary.
+The summary uses `Benefit:`, then the first prose line under `## Cause` or `## What to build`, then any other prose line or `Guards:`.
+In Plan Markdown, `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code renders in upright monospace.
 The start message disappears when the run ends. If the run fails, the Board shows the error.
 **Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
 If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
@@ -1028,6 +1031,9 @@ After you change the draft, run the review again before you decide on another fi
 For one standalone issue, the Board shows **@1 · Issue**. Click **File 1 held issue**.
 For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part.
 Click **File Held Issues** for that batch.
+Each issue card has one **Issue body (as filed)** disclosure.
+A second **Draft source Markdown (differs from filed body)** disclosure appears only when the saved draft differs from the filed body beyond whitespace and the `Plan:` footer.
+**Mockup controls** appears when the plan has a mockup, UI issues or a mockup refusal. When a mockup has no interactive controls, it states that none were detected.
 
 Conveyor runs preflight unless the current plan and review have already passed.
 If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,

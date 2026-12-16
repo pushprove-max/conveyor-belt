@@ -511,3 +511,45 @@ test('planStops: a stop for the turn that runs and one for the round that runs, 
   assert.equal(CT.planStops({ ...p, run: 999999999, round: { state: 'running', round: 999999 } }).length, 2);
   assert.equal(CT.planStops({ ...p, state: 'done', round: { round: 3, state: 'done' } }).length, 0, 'nothing runs');
 });
+
+// Bug it catches (#3602): issueEl() showed two duplicate issue Markdown disclosures even when x.body only added
+// trailing whitespace or the `Plan:` footer appended by heldform().
+test('plan file bodyDiffers: ignores whitespace and trailing Plan footer, reports real body differences', () => {
+  const raw = 'Labels: area:board\n\n## Cause\nBroken regex.\nDepends on: @2\n';
+  assert.equal(PF.bodyDiffers(raw, raw), false);
+  assert.equal(PF.bodyDiffers('Labels: area:board  \r\n\r\n## Cause\r\nBroken regex.\r\nDepends on: @2\r\n\r\nPlan: plan 0123456789ab', raw), false);
+  assert.equal(PF.bodyDiffers(raw + '\nPlan: plan abcd', raw), false);
+  assert.equal(PF.bodyDiffers(raw.replace('@2', '#202') + '\nPlan: plan 0123456789ab', raw), true, 'dependency substitution differs');
+  assert.equal(PF.bodyDiffers('## Cause\nEdited.\n\nPlan: plan 0123456789ab', raw), true, 'changed prose differs');
+  assert.equal(PF.bodyDiffers('Plan: plan 0123456789ab', ''), false, 'footer-only filed body against empty source');
+});
+
+// Bug it catches (#3602): documentEl() picked `Labels: area:board` as the task summary instead of skipping metadata
+// headers, preferring Benefit / Cause / What to build prose, and extracting labels for quiet pills.
+test('plan file taskSummaryOf: extracts labels and skips metadata lines to pick a real summary', () => {
+  assert.deepEqual(plain(PF.taskSummaryOf('Labels: area:board, bug\nDepends on: @1\n\nBenefit: Stops duplicate disclosures.\n\n## Cause\nTwo blocks.')),
+    { summary: 'Stops duplicate disclosures.', labels: ['area:board', 'bug'] });
+  assert.deepEqual(plain(PF.taskSummaryOf('Labels: area:board\nDepends on: @1\n\n## Context\nBackground.\n\n## Cause\nRegex bolds paths.')),
+    { summary: 'Regex bolds paths.', labels: ['area:board'] });
+  assert.deepEqual(plain(PF.taskSummaryOf('Labels: area:engine\n\n## What to build\nAdd a summary helper.')),
+    { summary: 'Add a summary helper.', labels: ['area:engine'] });
+  assert.deepEqual(plain(PF.taskSummaryOf('Labels: area:board, area:board, \nDepends on: @1\nPlan: plan 0123456789ab')),
+    { summary: '', labels: ['area:board'] }, 'metadata-only body yields no Labels: summary');
+  assert.deepEqual(plain(PF.taskSummaryOf('## Cause\n```md\nLabels: fake\nBenefit: fake\n```\nReal cause.')),
+    { summary: 'Real cause.', labels: [] }, 'ignores fenced metadata');
+  assert.deepEqual(plain(PF.taskSummaryOf('')), { summary: '', labels: [] });
+  assert.deepEqual(plain(PF.taskSummaryOf(null)), { summary: '', labels: [] });
+});
+
+// Bug it catches (#3602): el() rendered the Mockup controls disclosure even on plans with no mockup, no UI issues,
+// and no mockup refusal.
+test('plan file showControls: omits Mockup controls only when a plan has no mockup, UI issue or refusal', () => {
+  const nonUi = { list: [{ at: 1, ui: false, batchMockup: null }], refused: false, missingMockup: null };
+  const ui = { list: [{ at: 1, ui: true, batchMockup: 'v1' }], refused: false, missingMockup: null };
+  const refused = { list: [], refused: true, missingMockup: null };
+  const vs = [{ name: 'v1', digest: 'a'.repeat(64) }];
+  assert.equal(PF.showControls([], nonUi), false);
+  assert.equal(PF.showControls(vs, nonUi), true, 'plan with a saved mockup still shows the map');
+  assert.equal(PF.showControls([], ui), true, 'plan with a UI issue still shows the map');
+  assert.equal(PF.showControls([], refused), true, 'refused batch still shows why');
+});

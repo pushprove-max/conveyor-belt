@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The saved document and its draft editor.
 import assert from 'node:assert/strict';
-import { deliver, settle, advance, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { deliver, settle, advance, full, cases, $, read } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -395,4 +395,74 @@ test('Confirm refuses filing if another reviewer changes the result at the same 
   await settle(); await settle();
   assert.match($(w, '#plan-bar').textContent, /File is no longer armed/);
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${ID}/preflight`]);
+});
+
+// Bug it catches (#3602): issue cards rendered two back-to-back disclosures when filed and draft bodies matched,
+// Implementation Tasks displayed `Labels:` as the summary, `.plan-md .why-code` rendered italic, and Mockup controls
+// rendered a blank header bar when a mockup had zero interactive controls or when a plan had no UI issues/mockup.
+test('Plan deduplicates matching issue disclosures, renders label pills, styles .plan-md code upright, and handles empty mockup controls', async () => {
+  const sha = 'a'.repeat(64);
+  const labeled = 'Labels: area:board, bug\nDepends on: @1\n\nBenefit: Keeps task summaries readable.\n\n## Cause\nRaw Labels line showed up.';
+  const items = [
+    item(1, 'Deduplicate disclosures', labeled + '\n\nPlan: plan 0123456789ab', { batchMockup: 'v1', batchMockupSha: sha }),
+    item(2, 'Substituted dep', '## Cause\nNeeds #1.\nDepends on: #202\n\nPlan: plan 0123456789ab', { batchMockup: 'v1', batchMockupSha: sha }),
+  ];
+  const plan = { ...PLAN, batchFresh: true, mockups: [{ name: 'v1', sha256: sha }], batch: items };
+  const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
+  const st = w.document.createElement('style');
+  st.textContent = read('ct-base.css') + '\n' + read('ct-panels.css');
+  w.document.head.append(st);
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [plan] });
+  w.draftReply = () => ({
+    rev: plan.planRev,
+    markdown: 'Check `.claude/scripts/__tests__/foo.test.mjs` and __init__.py and `codeSpan`.',
+    mockup: 'v1',
+    issues: [
+      { title: items[0].title, body: labeled + '\n' },
+      { title: items[1].title, body: '## Cause\nNeeds #1.\nDepends on: @1\n' },
+    ],
+  });
+  w.fetch = (url, opt) => {
+    if (url.startsWith('plan/mockup?')) {
+      return Promise.resolve({ ok: true, status: 200, headers: new w.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<div><p>Static preview only</p></div>' });
+    }
+    return origFetch(url, opt);
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '.saved-card .btn-primary').click();
+  $(w, '#plan-document').click();
+  await settle(); await settle();
+
+  // 1. Issue disclosures: matching @1 shows one disclosure; differing @2 shows two with clear labels.
+  const cards = w.document.querySelectorAll('.plan-file-issue');
+  assert.deepEqual(Array.from(cards[0].querySelectorAll('details.plan-file-md > summary'), (s) => s.textContent),
+    ['Issue body (as filed)']);
+  assert.deepEqual(Array.from(cards[1].querySelectorAll('details.plan-file-md > summary'), (s) => s.textContent),
+    ['Issue body (as filed)', 'Draft source Markdown (differs from filed body)']);
+
+  // 2. Plan Markdown inline code is non-italic monospace and __init__.py stays literal; .why-code outside .plan-md stays italic.
+  const md = $(w, '#plan-document-view .plan-md');
+  assert.equal(md.querySelectorAll('strong').length, 0);
+  assert.ok(md.textContent.includes('__init__.py'));
+  const mdCode = md.querySelector('code.why-code');
+  assert.ok(mdCode);
+  assert.equal(w.getComputedStyle(mdCode).fontStyle, 'normal');
+  assert.match(w.getComputedStyle(mdCode).fontFamily, /var\(--mono\)|mono/i);
+  const outside = w.document.createElement('code');
+  outside.className = 'why-code';
+  w.document.body.append(outside);
+  assert.equal(w.getComputedStyle(outside).fontStyle, 'italic');
+  outside.remove();
+
+  // 3. Implementation Tasks row renders quiet label pills and a real summary, never `Labels:`.
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#task-1 .gh-label'), (el) => el.textContent), ['area:board', 'bug']);
+  assert.equal($(w, '#task-1 > div').textContent, 'Keeps task summaries readable.');
+
+  // 4. Mockup controls with 0 matched controls shows the quiet empty note instead of a blank header.
+  assert.match($(w, '.plan-file-controls').textContent, /No interactive controls detected in this mockup\./);
+
+  // 5. A plan with no mockup and no UI issues omits the Mockup controls disclosure.
+  const noUi = await page({ ...PLAN, batchFresh: true, mockups: [], batch: [item(1, 'Backend only', '## Cause\nNo UI.', { batchMockup: null })] });
+  assert.equal($(noUi, '[data-markdown="controls"]'), null);
 });
