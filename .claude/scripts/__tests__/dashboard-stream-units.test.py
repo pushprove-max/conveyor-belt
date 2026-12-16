@@ -4,10 +4,13 @@
 Bug it catches: each pushedCards row kept its whole landed line (about 35 KB), and the list keeps every card of an
 open landing pull request, so the units feed of a project that merges at a release grew past the size cap of /units
 (4.2 MB) and the pane refused it. /units reads only card and pr of a row (prCardsOf(), hooks/sources.ts)."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -113,6 +116,69 @@ class StreamDoc(unittest.TestCase):
         doc = f.doc()
         self.assertIs(doc["stream"]["live"], False)
         self.assertEqual([(r["repo"], r.get("live")) for r in doc["records"]], [("bakery", True), ("oven", False)])
+
+    def test_a_clean_tick_refreshes_heartbeat_and_idle_files_without_rewriting_stream_json(self):
+        # Bug it catches: write(whole=False) short-circuited `whole and not self._write(whole=whole)` when owed was
+        # False, so unchanged ticks skipped refreshing stream-alive.json, idle.json and units-feed.json.
+        with tempfile.TemporaryDirectory() as out:
+            f = ds.Feed(out, "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+            now = time.time()
+            f.recs[0].update(up=True, snap={"health": {"loop": True}}, heardAt=now - 20)
+            f.content = now
+            f.write(whole=True)
+            stream_path = os.path.join(out, "stream.json")
+            with open(stream_path, "w") as fp:
+                fp.write('{"kept":true}')
+            f.recs[0]["heardAt"] = now
+            f.content = now - ds.IDLE_AFTER - 5
+            f.write(whole=False)
+            with open(stream_path) as fp:
+                self.assertEqual(fp.read(), '{"kept":true}', "a clean tick rewrote stream.json")
+            with open(os.path.join(out, ds.ALIVE)) as fp:
+                self.assertEqual(json.load(fp), {"heardAt": ds.iso(now), "host": "host"})
+            with open(os.path.join(out, ds.IDLE)) as fp:
+                self.assertTrue(json.load(fp)["idle"], "a clean tick did not refresh idle.json")
+            with open(os.path.join(out, "units-feed.json")) as fp:
+                self.assertEqual(json.load(fp)["stream"]["heardAt"], ds.iso(now))
+            self.assertFalse(f.owed)
+            self.assertFalse(f.dirty.is_set() or f.urgent.is_set(), "a clean tick asked for a data.js build")
+
+    def test_a_failed_whole_write_sets_owed_and_retries_on_the_next_tick(self):
+        # Bug it catches: a failed whole write must mark owed and retry stream.json (plus wake the publisher) on the
+        # next tick, while a failed non-whole tick must not mark owed or cause redundant whole writes.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "feed")
+            f = ds.Feed(out, "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+            now = time.time()
+            f.recs[0].update(up=True, snap={"health": {"loop": True}}, heardAt=now)
+            with contextlib.redirect_stderr(io.StringIO()):
+                f.write(whole=True)
+            self.assertTrue(f.owed, "a failed whole write did not mark owed")
+            self.assertFalse(f.dirty.is_set() or f.urgent.is_set())
+            # Still failing on the next tick keeps owed set without waking the publisher.
+            with contextlib.redirect_stderr(io.StringIO()):
+                f.write(whole=False)
+            self.assertTrue(f.owed, "a still-failing retry cleared owed")
+            self.assertFalse(f.dirty.is_set() or f.urgent.is_set())
+            # Once the output folder exists, the next tick retries the whole write and wakes the publisher.
+            os.mkdir(out)
+            f.write(whole=False)
+            self.assertFalse(f.owed, "a succeeded retry left owed set")
+            self.assertTrue(f.dirty.is_set() and f.urgent.is_set(), "a succeeded retry did not wake the publisher")
+            stream_path = os.path.join(out, "stream.json")
+            with open(stream_path) as fp:
+                self.assertEqual(json.load(fp)["records"][0]["snap"], {"health": {"loop": True}})
+            # A later clean tick does not rewrite stream.json, and a failed clean tick does not mark owed.
+            f.dirty.clear()
+            f.urgent.clear()
+            os.remove(stream_path)
+            f.write(whole=False)
+            self.assertFalse(os.path.exists(stream_path), "a clean tick after retry rewrote stream.json")
+            self.assertFalse(f.dirty.is_set() or f.urgent.is_set())
+            f.out = os.path.join(tmp, "gone")
+            with contextlib.redirect_stderr(io.StringIO()):
+                f.write(whole=False)
+            self.assertFalse(f.owed, "a failed non-whole tick marked owed")
 
 
 if __name__ == "__main__":

@@ -667,8 +667,9 @@ class Feed:
                 return
             owed = self.owed
             whole = whole or owed
-            self.owed = whole and not self._write(whole=whole)
-        if owed and not self.owed:
+            ok = self._write(whole=whole)
+            self.owed = whole and not ok
+        if owed and ok:
             self.urgent.set()
             self.dirty.set()
 
