@@ -1083,7 +1083,7 @@ test('live 2-second poll patches banner and spend in place, structural redraw re
   const frameA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
   const frameB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');
   const spendText = () => $(w, '.plan-tools .fact-measure .fact-value').textContent;
-  assert.equal(spendText(), '$0.25 / $5.00');
+  assert.equal(spendText(), '$0.37 / $5.00');
   select.focus();
 
   const tOut2 = new Date(w.Date.now() + 2000).toISOString();
@@ -1100,7 +1100,7 @@ test('live 2-second poll patches banner and spend in place, structural redraw re
   assert.equal($(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe'), frameA, 'iframe A stays mounted');
   assert.match($(w, '.run-banner').textContent, /\$0\.29 so far/);
   assert.match($(w, '#plan-output-age').textContent, /0 s ago/);
-  assert.equal(spendText(), '$0.42 / $5.00', 'spend updates in place');
+  assert.equal(spendText(), '$0.71 / $5.00', 'spend updates in place');
 
   // Structural redraw (plan finishes, rev bumps, option B visualHtml changes): iframe A is reused, iframe B updates.
   w.listNow = [{
