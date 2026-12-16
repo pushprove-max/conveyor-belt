@@ -11,7 +11,9 @@ import json
 import os
 import tempfile
 import time
+import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("dashboard_stream", os.path.join(HERE, "..", "dashboard_stream.py"))
@@ -179,6 +181,151 @@ class StreamDoc(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 f.write(whole=False)
             self.assertFalse(f.owed, "a failed non-whole tick marked owed")
+
+    def test_merged_overlays_cards_without_mutating_base_snapshot_or_copying_unmodified_panels(self):
+        # Bug it catches: merged() deep-copied the entire snapshot on every overlay update, and copying only top-level
+        # dicts without isolating modified cards, track and files mutates the base snapshot or leaks overlay edits.
+        base = {
+            "health": {"loop": True},
+            "landed": [{"card": "old1"}],
+            "pushedCards": [{"card": "old1", "pr": 12}],
+            "belt": [
+                {"card": "c-landed", "landed": True, "live": {"turns": 1}},
+                {
+                    "card": "c-active",
+                    "landed": False,
+                    "tokens": {"claude": 10, "codex": 0},
+                    "usd": 0.1,
+                    "live": {"turns": 1, "action": "Read"},
+                    "track": {"stage": "test", "files": {"run": 1, "of": 3, "failed": ["a.test.sh"]}},
+                },
+                {"card": "c-ended", "landed": False, "live": {"turns": 4}},
+                {
+                    "card": "c-no-files",
+                    "landed": False,
+                    "live": {"turns": 2},
+                    "track": {"stage": "build", "files": {"run": 0, "of": 2, "failed": []}},
+                },
+            ],
+        }
+        overlay = {
+            "c-active": {
+                "tokens": {"claude": 25, "codex": 0},
+                "usd": 0.25,
+                "usdKnown": 0.25,
+                "notPriced": 0,
+                "reading": True,
+                "atEnd": True,
+                "live": {"turns": 3, "action": "Edit"},
+                "files": {"run": 2, "of": 3, "failed": ["b.test.sh"]},
+            },
+            "c-no-files": {
+                "tokens": {"claude": 5, "codex": 0},
+                "usd": 0.05,
+                "usdKnown": 0.05,
+                "notPriced": 0,
+                "reading": True,
+                "atEnd": False,
+                "live": {"turns": 3, "action": "Bash"},
+                "files": None,
+            },
+        }
+        rec = {"snap": base, "overlay": overlay, "keptAt": None, "loopNow": None}
+        out = ds.Feed.merged(rec)
+        # Publication order and unmodified panel/card identity stay intact without deep-copying.
+        self.assertEqual([c["card"] for c in out["belt"]], ["c-landed", "c-active", "c-ended", "c-no-files"])
+        self.assertIs(out["health"], base["health"], "unmodified panel health was deep-copied")
+        self.assertIs(out["landed"], base["landed"], "unmodified panel landed was deep-copied")
+        self.assertIs(out["pushedCards"], base["pushedCards"], "unmodified panel pushedCards was deep-copied")
+        self.assertIs(out["belt"][0], base["belt"][0], "landed belt card was unnecessarily copied")
+        # Overlaid fields and nested track.files are updated, and ended cards clear live.
+        self.assertEqual(out["belt"][1]["track"]["files"], {"run": 2, "of": 3, "failed": ["b.test.sh"]})
+        self.assertIs(out["belt"][1]["atEnd"], True)
+        self.assertEqual(out["belt"][1]["usd"], 0.25)
+        self.assertIsNone(out["belt"][2]["live"])
+        # Mutating returned track and files containers does not mutate base snapshot or overlay.
+        out["belt"][1]["track"]["stage"] = "mutated"
+        out["belt"][1]["track"]["files"]["run"] = 99
+        out["belt"][1]["track"]["files"]["failed"].append("mutated.test.sh")
+        out["belt"][3]["track"]["files"]["run"] = 77
+        self.assertEqual(base["belt"][1]["track"], {"stage": "test", "files": {"run": 1, "of": 3, "failed": ["a.test.sh"]}})
+        self.assertEqual(base["belt"][1]["live"], {"turns": 1, "action": "Read"})
+        self.assertEqual(base["belt"][2]["live"], {"turns": 4})
+        self.assertEqual(base["belt"][3]["track"], {"stage": "build", "files": {"run": 0, "of": 2, "failed": []}})
+        self.assertEqual(overlay["c-active"]["files"], {"run": 2, "of": 3, "failed": ["b.test.sh"]})
+        # Combined with keptAt + loopNow, base snapshot and unmodified panels still stay unmutated and uncopied.
+        rec["keptAt"] = 1_700_000_000
+        rec["loopNow"] = {"loop": False, "building": 0, "waitingCount": 1}
+        out2 = ds.Feed.merged(rec)
+        self.assertEqual(out2["health"], {"loop": False, "building": 0, "waitingCount": 1})
+        self.assertEqual(base["health"], {"loop": True})
+        self.assertIs(out2["landed"], base["landed"])
+
+    def test_read_handles_partial_lines_multiline_chunks_and_buffer_bounds(self):
+        # Bug it catches: read() concatenated immutable bytes chunks and re-split the whole tail with no line cap,
+        # risking quadratic allocations on partial/multi-line chunks and unbounded memory on a line without a newline.
+        f = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+        rec = f.recs[0]
+        proc = types.SimpleNamespace(stdout=types.SimpleNamespace(fileno=lambda: 7), stdin=object())
+
+        def run_chunks(chunks):
+            events, answers = [], []
+            it = iter(chunks)
+            with mock.patch.object(ds.select, "select", return_value=([7], [], [])), \
+                 mock.patch.object(ds.os, "read", side_effect=lambda _fd, _n: next(it, b"")), \
+                 mock.patch.object(f, "take", side_effect=lambda _r, ev: (events.append(ev), ev.get("type") == "snapshot")[1]), \
+                 mock.patch.object(f, "answer", side_effect=lambda _r, _s: answers.append(True)):
+                got, quiet = f.read(rec, proc)
+            return got, quiet, events, answers
+
+        # Multi-line chunk, partial-line carry across chunks, and a newline arriving in its own chunk.
+        got, quiet, events, answers = run_chunks([
+            b'{"type":"hello"}\n{"type":"beat"}\n{"type":"sna',
+            b'pshot","snap":{"id":',
+            b'1}}\n{"type":"clock","at":12',
+            b'3}',
+            b'\n',
+            b'',
+        ])
+        self.assertEqual((got, quiet), (True, False))
+        self.assertEqual(events, [
+            {"type": "hello"},
+            {"type": "beat"},
+            {"type": "snapshot", "snap": {"id": 1}},
+            {"type": "clock", "at": 123},
+        ])
+        self.assertEqual(len(answers), 2)
+
+        # Bounded buffer: a burst of small valid lines over BUF_MAX and an exact-limit line pass; oversized lines are
+        # dropped through their newline so their tails are never parsed as separate events, and later lines still arrive.
+        exact = b'{"type":"beat","p":"' + b'a' * 26 + b'"}'
+        self.assertEqual(len(exact), 48)
+        err = io.StringIO()
+        with mock.patch.object(ds, "BUF_MAX", 48), contextlib.redirect_stderr(err):
+            got2, quiet2, events2, _ = run_chunks([
+                b'{"type":"beat"}\n' * 4,
+                exact + b'\n',
+                b'{"type":"big","x":"' + b'a' * 20,
+                b'b' * 20,
+                b'c' * 20,
+                b'{"type":"error"}\n{"type":"beat","ok":1}\n',
+                b'{"type":"big","x":"' + b'z' * 40 + b'"}\n{"type":"beat","ok":2}\n',
+                b'{"type":"big","x":"' + b'm' * 10,
+                b'n' * 30 + b'"}\n{"type":"beat","ok":3}\n',
+                b'',
+            ])
+        self.assertEqual((got2, quiet2), (False, False))
+        self.assertEqual(events2, [
+            {"type": "beat"},
+            {"type": "beat"},
+            {"type": "beat"},
+            {"type": "beat"},
+            {"type": "beat", "p": "a" * 26},
+            {"type": "beat", "ok": 1},
+            {"type": "beat", "ok": 2},
+            {"type": "beat", "ok": 3},
+        ])
+        self.assertEqual(len(err.getvalue().strip().splitlines()), 3, "each oversized line logs once when dropped")
 
 
 if __name__ == "__main__":

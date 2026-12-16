@@ -41,7 +41,6 @@ cut to what /units draws, written as often as the alive file, as /units takes it
 Test seams: CONVEYOR_STREAM_DEAD, CONVEYOR_STREAM_TICK and CONVEYOR_STREAM_BACKOFF (the first wait, s).
 """
 import calendar
-import copy
 import datetime
 import glob
 import json
@@ -65,6 +64,7 @@ ALIVE = 'stream-alive.json'  # the feed's heartbeat, beside stream.json: {heardA
 ALIVE_MAX = 200  # bytes the alive file stays under: a host name that would make it longer is cut
 IDLE = 'idle.json'  # the idle flag, beside the alive file: {idle, since} (idle_doc); dashboard.sh's cycle slows by it
 IDLE_AFTER = 300.0  # s with no content line, on a live stream, after which the feed says idle
+BUF_MAX = 64 << 20  # max bytes buffered for one stream line before it is dropped until the next newline
 OPEN = set()  # the ssh of every stream open now: each in a group of its own, so each is ended with this process
 
 
@@ -353,6 +353,37 @@ def put(out, d, whole=True, idle=None):
     return True
 
 
+def drain_lines(chunk, buf, drop, limit):
+    """Splits chunk into complete lines using mutable partial-line buffer buf (capped at limit bytes).
+    Returns (lines, drop): complete lines up to limit bytes and whether an oversized line is still being discarded."""
+    lines, pos, view = [], 0, memoryview(chunk)
+    while pos < len(chunk):
+        nl = chunk.find(b'\n', pos)
+        if drop:
+            if nl < 0:
+                return lines, True
+            drop, pos = False, nl + 1
+            continue
+        if nl < 0:
+            if len(buf) + len(chunk) - pos > limit:
+                buf.clear()
+                sys.stderr.write(f'dashboard_stream: dropped line over {limit} bytes\n')
+                return lines, True
+            buf.extend(view[pos:])
+            return lines, False
+        if len(buf) + (nl - pos) > limit:
+            buf.clear()
+            sys.stderr.write(f'dashboard_stream: dropped line over {limit} bytes\n')
+        elif buf:
+            buf.extend(view[pos:nl])
+            lines.append(bytes(buf))
+            buf.clear()
+        else:
+            lines.append(chunk[pos:nl])
+        pos = nl + 1
+    return lines, drop
+
+
 class Feed:
     def __init__(self, out, dash, main, host, hmain, recs, target, engine=None):
         self.out, self.dash, self.main, self.host, self.hmain, self.target = out, dash, main, host, hmain, target
@@ -423,7 +454,7 @@ class Feed:
 
     def read(self, rec, p):
         """Reads lines until the stream ends or goes quiet for DEAD seconds: (a snapshot came, it went quiet)."""
-        got, buf, fd = False, b'', p.stdout.fileno()
+        got, buf, drop, fd = False, bytearray(), False, p.stdout.fileno()
         last = time.monotonic()
         while True:
             ready, _, _ = select.select([fd], [], [], max(0.0, last + DEAD - time.monotonic()))
@@ -433,16 +464,17 @@ class Feed:
             if not chunk:
                 return got, False
             last = time.monotonic()
-            buf += chunk
-            while b'\n' in buf:
-                line, buf = buf.split(b'\n', 1)
+            lines, drop = drain_lines(chunk, buf, drop, BUF_MAX)
+            for line in lines:
                 try:
                     ev = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(ev, dict) and self.take(rec, ev):
+                if not isinstance(ev, dict):
+                    continue
+                if self.take(rec, ev):
                     got = True
-                if isinstance(ev, dict) and ev.get('type') in ('hello', 'clock'):
+                if ev.get('type') in ('hello', 'clock'):
                     self.answer(rec, p.stdin)
 
     def answer(self, rec, stdin):
@@ -619,21 +651,33 @@ class Feed:
         # line ends that, and its snapshot's own counts stand again.
         if rec.get('keptAt') is not None and rec.get('loopNow') is not None:
             snap = with_loop_now(snap, rec['loopNow'])
-        if rec['overlay'] is None:
+        overlay = rec['overlay']
+        if overlay is None:
             return snap
-        snap = copy.deepcopy(snap)
-        for b in snap.get('belt') or []:
+        belt = snap.get('belt')
+        if not isinstance(belt, list) or not belt:
+            return snap
+        out_belt, changed = [], False
+        for b in belt:
             if not isinstance(b, dict) or b.get('landed'):
+                out_belt.append(b)
                 continue
-            o = rec['overlay'].get(b.get('card'))
-            if o is None:
-                b['live'] = None  # its step ended after the snapshot; the next snapshot has the step's line
+            changed = True
+            o = overlay.get(b.get('card'))
+            if not isinstance(o, dict):
+                out_belt.append(dict(b, live=None))  # its step ended after the snapshot; the next snapshot has the step's line
                 continue
-            b.update(tokens=o.get('tokens'), usd=o.get('usd'), usdKnown=o.get('usdKnown'), notPriced=o.get('notPriced'), reading=o.get('reading'),
-                     atEnd=o.get('atEnd') is True, live=o.get('live'))
-            if isinstance(o.get('files'), dict) and isinstance(b.get('track'), dict):
-                b['track']['files'] = o['files']
-        return snap
+            nb = dict(b, tokens=o.get('tokens'), usd=o.get('usd'), usdKnown=o.get('usdKnown'), notPriced=o.get('notPriced'),
+                      reading=o.get('reading'), atEnd=o.get('atEnd') is True, live=o.get('live'))
+            if isinstance(b.get('track'), dict):
+                files = o.get('files') if isinstance(o.get('files'), dict) else b['track'].get('files')
+                if isinstance(files, dict):
+                    files = {k: list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v for k, v in files.items()}
+                    nb['track'] = dict(b['track'], files=files)
+                else:
+                    nb['track'] = dict(b['track'])
+            out_belt.append(nb)
+        return dict(snap, belt=out_belt) if changed else snap
 
     def doc(self):
         with self.lock:
