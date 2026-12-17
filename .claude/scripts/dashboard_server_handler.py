@@ -121,7 +121,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             HTTP code and text of the answer, None)."""
             g = globals()
             sp = g['subprocess']
-            argv = g['host_argv'](target, script)  # the pages part's, run in this namespace
+            argv = g['host_argv'](target, script)  # the ssh part's, run in this namespace
             try:
                 # (run_script and control_timeout come from other parts, run in this namespace: globals() names them
                 # where a linter reads this file alone.)

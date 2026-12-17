@@ -911,5 +911,8 @@ def run_script(args, timeout, env=None, stdin=None):
                 # A grandchild in its own process group (like GNU timeout) can still hold stdout/stderr open: keep what
                 # was drained so far without blocking until that grandchild's own limit ends.
                 e.output, e.stderr = _pipe_text(d.output), _pipe_text(d.stderr)
+            globals()['ssh_mux_clear'](args, probe=True, env=env)
             raise
+    if p.returncode == 255:
+        globals()['ssh_mux_clear'](args, probe=False, env=env)
     return sp.CompletedProcess(args, p.returncode, out, err)

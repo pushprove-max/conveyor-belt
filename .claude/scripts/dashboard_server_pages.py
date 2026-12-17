@@ -147,14 +147,6 @@ def bench_keeps(body):
     return isinstance(got, dict) and 'arms' not in got
 
 
-def host_argv(target, script):
-    """The command that runs script on the Conveyor host: by bash here on one machine (no target), else over ssh to
-    target (conveyor_host())."""
-    if target is None:
-        return ['bash', '-c', script]
-    return ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', target, 'bash -c ' + globals()['shlex'].quote(script)]
-
-
 def notes_script(engine, main, version, save):
     """The host's command for GET (save False) or POST /release-notes of version (X.Y.Z, checked before) for the record
     whose checkout is main, run by the Conveyor of the checkout engine (conveyor_host()). The notes are the one file
@@ -817,7 +809,7 @@ class Pages:
         why = [f"conveyor/host.json has no record {r}, so {host} still has the note" for r in repos or ['of this note'] if r not in records]
         for record in dict.fromkeys(records[r] for r in repos if r in records) if target else ():  # one run a checkout
             try:  # an empty stdin, so ssh reads nothing of this server's own
-                run = g['run_script'](host_argv(target, g['control_script']('foreman', ['note-drop', line], engine, None, record)), g['control_timeout']('foreman'), stdin='')
+                run = g['run_script'](g['host_argv'](target, g['control_script']('foreman', ['note-drop', line], engine, None, record)), g['control_timeout']('foreman'), stdin='')
             except (g['subprocess'].SubprocessError, OSError) as e:  # a timeout: it may have run, and the next would wait as long
                 return '; '.join(why + [f'{host} may still have the note: {getattr(e, "strerror", None) or e}'])
             why += [f'{host} still has the note: ' + ('it did not answer' if run.returncode == 255 else (run.stderr.strip().splitlines() or [f'exit {run.returncode}'])[-1])] if run.returncode else []
@@ -834,7 +826,7 @@ class Pages:
             return (409, f'conveyor/host.json has no record {repo}; nothing read or saved'), None
         script = notes_script(engine, records[repo], version, text is not None)
         try:  # a read gets an empty stdin, so ssh reads nothing of this server's own
-            run = globals()['run_script'](host_argv(target, script), globals()['NOTES_LIMIT'], stdin='' if text is None else text)
+            run = globals()['run_script'](globals()['host_argv'](target, script), globals()['NOTES_LIMIT'], stdin='' if text is None else text)
         except globals()['subprocess'].TimeoutExpired:
             return (504, f'{host} did not finish in time; the notes may or may not have been saved'), None
         except OSError as e:

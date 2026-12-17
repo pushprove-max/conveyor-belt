@@ -711,7 +711,7 @@ class Plans:
         """The host's run of script (host_argv(), run_script(), bounded by limit): the run, or None when the reply has
         been sent (504 when it did not end in time, 502 when ssh did not reach the host, 404 for no such plan, 409 with
         the host's reason, each line of its error output, for any other refusal)."""
-        g = globals()  # host_argv and run_script: the pages and control parts'
+        g = globals()  # host_argv and run_script: the ssh and control parts'
         argv = g['host_argv'](target, script)
         try:
             run = g['run_script'](argv, limit, **({} if stdin is None else {'stdin': stdin}))

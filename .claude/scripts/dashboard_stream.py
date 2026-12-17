@@ -417,7 +417,8 @@ class Feed:
             # Over ssh the host's clock comes first (CLOCK), read after each answer of the feed on the stream's stdin
             # (answer()); a new stream reads it again. On one machine stdin is empty.
             argv = ['bash', '-c', cmd] if self.target is None else [
-                'ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4', self.target, CLOCK + cmd]
+                'ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
+                '-o', 'ControlMaster=no', '-o', 'ControlPath=none', self.target, CLOCK + cmd]
             with self.lock:
                 rec.update(asked=None, asks=0, clocks=0, trip=None, ahead=None)
             try:

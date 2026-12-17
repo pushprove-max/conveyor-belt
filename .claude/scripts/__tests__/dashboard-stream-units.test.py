@@ -362,6 +362,34 @@ class StreamDoc(unittest.TestCase):
         ])
         self.assertEqual(len(err.getvalue().strip().splitlines()), 3, "each oversized line logs once when dropped")
 
+    def test_follow_keeps_remote_watch_ssh_explicitly_non_multiplexed(self):
+        # Bug it catches: dashboard_stream.py watch streams omitted ControlMaster=no/ControlPath=none, allowing user
+        # SSH multiplexing config to share a mux socket whose reset disrupts the long-lived SSE feed.
+        class _Stop(Exception):
+            pass
+
+        seen = []
+
+        def fake_popen(argv, **_kw):
+            seen.append(argv)
+            raise _Stop()
+
+        remote = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/srv/main", [("sample", "/srv/main")], "user@buildhost")
+        with mock.patch.object(ds.subprocess, "Popen", side_effect=fake_popen), self.assertRaises(_Stop):
+            remote.follow(remote.recs[0])
+        local = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/srv/main", [("sample", "/srv/main")], None)
+        with mock.patch.object(ds.subprocess, "Popen", side_effect=fake_popen), self.assertRaises(_Stop):
+            local.follow(local.recs[0])
+
+        r_argv, l_argv = seen
+        r_opts = [r_argv[i + 1] for i in range(1, len(r_argv) - 2) if r_argv[i] == "-o"]
+        self.assertEqual(r_argv[0], "ssh")
+        for want in ("BatchMode=yes", "ConnectTimeout=5", "ServerAliveInterval=15", "ServerAliveCountMax=4",
+                     "ControlMaster=no", "ControlPath=none"):
+            self.assertIn(want, r_opts)
+        self.assertEqual(r_argv[-2], "user@buildhost")
+        self.assertEqual(l_argv[:2], ["bash", "-c"])
+
 
 if __name__ == "__main__":
     unittest.main()

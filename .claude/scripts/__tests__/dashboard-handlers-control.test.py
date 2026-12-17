@@ -2,6 +2,9 @@
 import json
 import os
 import shutil
+import stat
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -112,6 +115,192 @@ class ForemanControls(unittest.TestCase):
                 self.assertEqual(h.ctl(h.act(*request), jar).status, 400)
         self.assertFalse(h.lines(folder / 'ssh-calls'))
         self.assertEqual(len(h.lines(log)), len(rows))
+
+
+def _opt_pairs(argv):
+    return [argv[i + 1] for i in range(1, len(argv) - 2) if argv[i] == '-o']
+
+
+class HostSshMux(unittest.TestCase):
+    def _short_dir(self, prefix):
+        d = os.path.realpath(tempfile.mkdtemp(prefix=prefix, dir='/tmp'))
+        self.addCleanup(shutil.rmtree, d, True)
+        return d
+
+    def test_host_argv_enables_controlmaster_keepalives_and_0700_dir(self):
+        # Bug it catches: host_argv() spawned cold ssh without ControlMaster/ControlPersist or ServerAlive keepalives,
+        # created the socket folder world-accessible under umask 000, or altered local bash -c execution.
+        base = self._short_dir('dm-')
+        cache = os.path.join(base, 'c')
+        old_umask = os.umask(0)
+        try:
+            with patch.dict(os.environ, {'XDG_CACHE_HOME': cache}):
+                argv = h.ds.host_argv('user@buildhost', "echo 'hi'")
+                local = h.ds.host_argv(None, "echo 'hi'")
+        finally:
+            os.umask(old_umask)
+        sockd = os.path.join(cache, 'conveyor', 'board-ssh')
+        opts = _opt_pairs(argv)
+        self.assertEqual(argv[0], 'ssh')
+        for want in ('BatchMode=yes', 'ConnectTimeout=5', 'ServerAliveInterval=15', 'ServerAliveCountMax=3',
+                     'ControlMaster=auto', 'ControlPersist=60', f'ControlPath={sockd}/%C'):
+            self.assertIn(want, opts)
+        self.assertEqual(argv[-2:], ['user@buildhost', "bash -c 'echo '\"'\"'hi'\"'\"''"])
+        self.assertEqual(local, ['bash', '-c', "echo 'hi'"])
+        st = os.lstat(sockd)
+        self.assertTrue(stat.S_ISDIR(st.st_mode))
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
+        self.assertEqual(st.st_uid, os.getuid())
+
+    def test_ssh_mux_dir_rejects_unsafe_paths_and_falls_back_cleanly(self):
+        # Bug it catches: unsafe XDG_CACHE_HOME values (bad chars, '..', >45 bytes, symlinks, files, foreign owner)
+        # broke ssh ControlPath parsing, overflowed the 104-byte Unix socket limit, or failed instead of falling back.
+        base = self._short_dir('df-')
+        fb_root = os.path.join(base, 'f')
+        os.mkdir(fb_root)
+        fb_sockd = os.path.join(fb_root, f'conveyor-board-ssh-{os.getuid()}')
+
+        # Exact length boundary: 45-byte socket dir accepted, 46-byte rejected to fallback.
+        suffix = '/conveyor/board-ssh'
+        fit = os.path.join(base, 'a' * (45 - len(base) - 1 - len(suffix)))
+        over = fit + 'x'
+        self.assertEqual(len(fit + suffix), 45)
+        self.assertEqual(len(over + suffix), 46)
+        with patch.object(h.ds, 'SSH_MUX_FALLBACK', fb_root):
+            with patch.dict(os.environ, {'XDG_CACHE_HOME': fit}):
+                self.assertEqual(h.ds.ssh_mux_dir(), fit + suffix)
+            # An existing 0755 dir owned by this user is tightened to 0700.
+            os.chmod(fit + suffix, 0o755)
+            with patch.dict(os.environ, {'XDG_CACHE_HOME': fit}):
+                self.assertEqual(h.ds.ssh_mux_dir(), fit + suffix)
+            self.assertEqual(stat.S_IMODE(os.lstat(fit + suffix).st_mode), 0o700)
+
+            sym_cache = os.path.join(base, 's')
+            os.makedirs(os.path.join(sym_cache, 'conveyor'))
+            os.symlink(fb_root, os.path.join(sym_cache, 'conveyor', 'board-ssh'))
+
+            file_cache = os.path.join(base, 'r')
+            os.makedirs(os.path.join(file_cache, 'conveyor'))
+            Path(file_cache, 'conveyor', 'board-ssh').write_text('not a dir')
+
+            for bad in ('rel/cache', os.path.join(base, 'a b'), os.path.join(base, 'a%b'),
+                        os.path.join(base, 'a$b'), os.path.join(base, 'a', '..', 'b'),
+                        over, sym_cache, file_cache):
+                with self.subTest(bad=bad), patch.dict(os.environ, {'XDG_CACHE_HOME': bad}):
+                    self.assertEqual(h.ds.ssh_mux_dir(), fb_sockd)
+
+            # A directory owned by another user must be rejected.
+            other_cache = os.path.join(base, 'o')
+            other_sockd = os.path.join(other_cache, 'conveyor', 'board-ssh')
+            os.makedirs(other_sockd, mode=0o700)
+            real_fstat = os.fstat
+
+            def fake_fstat(fd):
+                st = real_fstat(fd)
+                if os.path.samestat(st, os.stat(other_sockd)):
+                    return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, os.getuid() + 1,
+                                           st.st_gid, st.st_size, st.st_atime, st.st_mtime, st.st_ctime))
+                return st
+
+            with patch.dict(os.environ, {'XDG_CACHE_HOME': other_cache}), patch.object(h.ds.os, 'fstat', fake_fstat):
+                self.assertEqual(h.ds.ssh_mux_dir(), fb_sockd)
+
+            # When fallback is also unavailable (a symlink), host_argv() falls back to plain ssh with keepalives.
+            shutil.rmtree(fb_sockd)
+            os.symlink(os.path.join(base, 'elsewhere'), fb_sockd)
+            with patch.dict(os.environ, {'XDG_CACHE_HOME': sym_cache}):
+                self.assertIsNone(h.ds.ssh_mux_dir())
+                plain = h.ds.host_argv('user@buildhost', 'echo ok')
+            opts = _opt_pairs(plain)
+            self.assertIn('ServerAliveInterval=15', opts)
+            self.assertIn('ServerAliveCountMax=3', opts)
+            self.assertFalse(any(o.startswith(('ControlMaster=', 'ControlPersist=', 'ControlPath=')) for o in opts))
+
+    def test_stale_master_teardown_on_255_and_timeout_without_replaying_mutations(self):
+        # Bug it catches: a broken or wedged ControlMaster kept failing/hanging calls, replayed a mutating POST /control
+        # on transport error, or tore down a healthy shared master on a slow-command timeout.
+        h.fresh()
+        h.control_setup()
+        _, jar = h.login()
+        base = self._short_dir('ds-')
+        cache = os.path.join(base, 'c')
+        sockd = os.path.join(cache, 'conveyor', 'board-ssh')
+        mux_log = os.path.join(base, 'mux.log')
+        # stub: simulates OpenSSH ControlPath socket states (none, stale, live, broken, hung, slow) for -O check/-O exit.
+        ssh_mux_stub = f'''#!/usr/bin/env bash
+cp=''; op=''; keep=0
+while :; do
+  case ${{1-}} in
+    -o) case $2 in ControlPath=*) cp=${{2#*=}} ;; ControlMaster=auto|ControlPersist=60) keep=$((keep + 1)) ;; esac; shift 2 ;;
+    -O) op=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+tgt=$1; cmd=${{2-}}
+sk=${{cp//%C/sock}}
+st=none; [ -z "$sk" ] || [ ! -e "$sk" ] || st=$(cat "$sk")
+case $op in
+  check) echo "check:$st" >> {mux_log!r}; [ "$st" = live ] || [ "$st" = hung ] || [ "$st" = slow ]; exit ;;
+  exit) echo "exit:$st" >> {mux_log!r}; rm -f "$sk"; exit 0 ;;
+esac
+if [ "$cmd" = true ]; then
+  echo "probe:$st" >> {mux_log!r}
+  [ "$st" = live ] || [ "$st" = slow ]
+  exit
+fi
+echo "call:$st" >> {mux_log!r}
+case $st in
+  broken) exit 255 ;;
+  hung|slow) exec sleep 5 ;;  # watchdog: real timeout kill to test TimeoutExpired master probe
+  *) [ -z "$sk" ] || [ "$keep" != 2 ] || echo live > "$sk" ;;
+esac
+sh -c "$cmd"
+'''
+        h.write(os.path.join(h.BIN, 'ssh'), ssh_mux_stub, 0o755)
+        with patch.dict(os.environ, {'XDG_CACHE_HOME': cache}):
+            os.makedirs(sockd, mode=0o700)
+            sk = Path(sockd, 'sock')
+
+            # 1. Broken master (exit 255): POST /control returns 502, NEVER replays mutation, evicts master via -O exit.
+            sk.write_text('broken')
+            Path(mux_log).write_text('')
+            h.fresh_control()
+            reply = h.ctl(h.act('pause'), jar)
+            self.assertEqual(reply.status, 502, reply)
+            self.assertEqual(h.lines(mux_log), ['call:broken', 'exit:broken'])
+            self.assertFalse(sk.exists(), 'broken master socket must be evicted')
+            self.assertEqual(h.calls(), '', 'mutating control must never be replayed after transport error')
+
+            # Next call opens a fresh master cleanly and succeeds.
+            Path(mux_log).write_text('')
+            reply = h.ctl(h.act('pause'), jar)
+            self.assertEqual(reply.status, 200, reply)
+            self.assertEqual(h.lines(mux_log), ['call:none'])
+            self.assertEqual(sk.read_text().strip(), 'live')
+
+            # 2. Dead/stale socket (no ssh behind it): ControlMaster=auto connects anew.
+            sk.write_text('stale')
+            Path(mux_log).write_text('')
+            reply = h.ctl(h.act('pause'), jar)
+            self.assertEqual(reply.status, 200, reply)
+            self.assertEqual(h.lines(mux_log), ['call:stale'])
+            self.assertEqual(sk.read_text().strip(), 'live')
+
+            # 3. Timeout with wedged master: -O check succeeds, true probe fails -> -O exit evicts master, no replay.
+            sk.write_text('hung')
+            Path(mux_log).write_text('')
+            with self.assertRaises(subprocess.TimeoutExpired):
+                h.ds.run_script(h.ds.host_argv('user@buildhost', 'echo hi'), 0.2)
+            self.assertEqual(h.lines(mux_log), ['call:hung', 'check:hung', 'probe:hung', 'exit:hung'])
+            self.assertFalse(sk.exists(), 'wedged master must be evicted after timeout + failed probe')
+
+            # 4. Timeout with healthy shared master: -O check and true probe succeed -> master stays intact (no -O exit).
+            sk.write_text('slow')
+            Path(mux_log).write_text('')
+            with self.assertRaises(subprocess.TimeoutExpired):
+                h.ds.run_script(h.ds.host_argv('user@buildhost', 'echo hi'), 0.2)
+            self.assertEqual(h.lines(mux_log), ['call:slow', 'check:slow', 'probe:slow'])
+            self.assertEqual(sk.read_text().strip(), 'slow', 'healthy shared master must not be evicted on slow command')
 
 
 if __name__ == '__main__':
