@@ -2001,6 +2001,21 @@ more. `dropStale` names open entries whose file is gone, whose quoted line is go
 file and line as a newer entry (`keptId`). `escalationRadar` counts the entries moved up to harm by area, file and
 kind. `clusters` groups the open entries by kind, with sample ids.
 
+**The SSOT drift dossier.** `python3 conveyor/tools/ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>] [--max-groups <n>] [--max-bytes <n>] [--out <file>]`
+prints a deterministic JSON dossier of SSOT drift candidates at one commit, or writes it to `<file>` with `--out`. It
+reads only tracked regular source files from git blobs at `--sha` (default `HEAD`) in `--repo` (default `.`), never
+working-tree edits or untracked files. `--area <path>` limits the scan to one relative path in the checkout, and
+`--project <name>` sets the project name in candidate ids (default: the checkout's folder name). The scanner detects
+three kinds of drift: structurally similar helpers across files (`duplicate-helper`), repeated or diverged constants,
+enums and union types across production files (`diverged-contract`), and direct raw-primitive calls that bypass a local
+wrapper module (`wrapper-bypass`, optionally confirmed with `ast-grep`). Each group carries a stable `id` and `pairIds`
+built from project, kind, normalized key and sorted paths and symbols, so dismissals survive line shifts while a third
+copy adds a new pair id. Candidates rank diverged copies and production files first, capped at `--max-groups` (1 to 40,
+default 40) and `--max-bytes` (256 to 131072, default 128 KiB). `scannedFiles` counts only the files the detectors read,
+`skipped` counts each skipped bucket (`symlinks`, `nonRegular`, `vendored`, `generated`, `binary`, `tooLarge`,
+`nonSource`, `fixtures`, `parseErrors`), and `candidateGroupsTotal`, `includedGroups`, `truncated` and
+`truncationReason` report any cut.
+
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
 report files, from the repository root (no `path`: the command's own output). After each test run, Conveyor reads
