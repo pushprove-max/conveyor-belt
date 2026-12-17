@@ -25,11 +25,12 @@
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
   them be built again.
-  When Conveyor reads the open issues and an issue is closed, its number leaves the held list. A
-  number above every open issue stays: that issue can be newer than the list. If you hold or release an issue after
-  Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
-  comes back held, if Conveyor read the open issues while it was closed. If Conveyor did not read them in that time,
-  an issue you released stays released. Release a held issue again to build it. A release of an issue that Split
+  When Conveyor reads the open issues and an issue is closed, its number leaves the held list when an open issue has a
+  higher number. A number above every open issue stays: that issue can be newer than the list. If you hold or release an
+  issue after Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
+  comes back held if Conveyor read the open issues while it was closed, another open issue had a higher number, and no
+  hold or release ran after that read started. Otherwise, an issue you released stays released. Release a held issue
+  again to build it. A release of an issue that Split
   large issues cut into part cards keeps the issue held as their umbrella, and releases each part that the issue's
   hold held, with one line for each part. A part held for another reason (a wait on another part, a hold of its
   own, or a wait for your yes to a visible change) stays held, and its line says why. When you hold an issue with a
@@ -312,12 +313,14 @@
     new and all P2 or P3 does not end the reviews: the card gets a fix round and another review. A clean review
     (`GO`) always ends them. The default is 1. A value over the `reviewsmax` in force is refused with
     `control rules: reviewsmin <n> is more than reviewsmax <m>`, and a `reviewsmax` under the `reviewsmin` in force
-    is refused the same way. The pack check refuses a `review.minReviews` over `review.maxReviews`. If a pack change
-    puts `review.maxReviews` under the `reviewsmin` of this command, the reviews use that `review.maxReviews` as the
-    least too. The other rules stay as you set them.
+    is refused the same way. The pack check refuses a `review.minReviews` over `review.maxReviews`. When this command
+    does not set `reviewsmax` and a pack change puts `review.maxReviews` under `reviewsmin`, the reviews use that
+    `review.maxReviews` as the least too. The other rules stay as you set them.
   - `minorstop=on|off`: whether a review whose findings are all new and all P2 or P3 ends the reviews once the card
-    has had `reviewsmin` reviews. On, the default, the card lands and files them as follow-ups. Off, it gets a fix round and another review, until
-    `reviewsmax`.
+    has had `reviewsmin` reviews. On, the default, the card lands and files each `harm` finding as a follow-up
+    (non-harm findings go to their list). When no other stop applies (such as `reviewsmax`), a review with a `harm` P2
+    still gets one fix round per card while the build session is warm. Off, the card gets a fix round and another
+    review, until `reviewsmax`.
 
   The Board sets the three rules in the **Reviews** part of the Rules tab's **Models & AI** group, and a preset can
   hold them ([The Rules panel](board.md#the-rules-panel)). The last row of that part, **Why the last 50 cards stopped
@@ -325,9 +328,10 @@
   each reason: a clean review (`go`), minor findings (`new-p2`), the `reviewsmax` limit (`max-reviews`), a repeat
   finding (`repeat`), and a conflict or test fix (`rebased`, `test-fix`, `lint-fix` or `land`).
 
-  With the three defaults, a card gets 3 reviews at most, plus the extra reviews after a fix of a privacy hit or of a
-  P0 or P1 on a last review. The first review whose findings are all new and all P2 or P3 ends them, unless it has a
-  `harm` P2 and the card has not yet had its one fix round in the warm build session
+  With the three defaults, a card gets 3 reviews at most. Extra reviews can still follow a fix of a privacy hit, of a
+  P0 or P1 on a last review, or of lint findings at the landing gate. The first review whose findings are all new and
+  all P2 or P3 ends the reviews. When no other stop applies (such as `reviewsmax`), a review with a `harm` P2 still
+  gets one fix round per card while the build session is warm
   ([When the fix loop ends](cards.md#when-the-fix-loop-ends)).
 
 ## Every command `conveyor.sh` takes
@@ -437,8 +441,9 @@ Cards:
   `control heals check.first|check.second <model> [<effort>]` sets the model of the first or second reader of
   `heals check`. Choose a model that the pack's `models.allowed` lists for the reviewer on claude, codex, opencode or antigravity. A model
   the pack does not allow, or an effort that its CLI does not take, is refused with the reason, and nothing changes.
-  An OpenCode model is checked by one OpenCode run first, as an OpenCode builder seat is, and an effort or model
-  OpenCode refuses is not saved. With no effort, Claude and Codex run at medium, OpenCode runs with no variant
+  When `opencode` is on PATH, an OpenCode model set with an effort, or with no effort when the host's OpenCode list
+  does not include it, runs one OpenCode check first, as an OpenCode builder seat does. An effort or model that
+  OpenCode refuses is not saved. A listed model with no effort, or a host without `opencode` on PATH, runs no check. With no effort, Claude and Codex run at medium, OpenCode runs with no variant
   and Antigravity uses the model's own effort. `control heals check.first
   default` takes the setting off, and the reader runs on its default model again.
   `control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets the model of a step of `heals fix` in the
@@ -448,8 +453,10 @@ Cards:
   model when the pack sets none. On the Board, the **Self-heals** rows of the Rules tab (**Models & AI**) send
   `control heals` for each of the five steps ([Board](board.md)).
   `control model|reviewer|judge|tests|fix|test-fix <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
-  An OpenCode builder, fix or test-fix seat set with an effort is checked by one OpenCode run first, and an effort or
-  model OpenCode refuses is not saved ([OpenCode builder](../conveyor/README.md#opencode-builder)).
+  When `opencode` is on PATH, an OpenCode builder, fix or test-fix seat set with an effort, or with no effort when the
+  host's OpenCode list does not include the model, runs one OpenCode check first. An effort or model that OpenCode
+  refuses is not saved. A listed model with no effort runs no check
+  ([OpenCode builder](../conveyor/README.md#opencode-builder)).
   With no effort, `agy` uses its default for the model. An antigravity build runs `agy -p` in the card's worktree.
   A review and its judge run there too. A `testaction judge` or `testaction explain` runs in a copy of main. A
   `control card <issue> pick` call or a split check runs in a scratch folder. A build ends at the pack's
@@ -496,11 +503,13 @@ Tests:
   result: `pass`, `findings: <n>`, `skipped: missing <tool>`, `execution error: <why>` or `no files`. A command that
   has files to check, but whose trigger file main added after the commit of the worktree and the worktree does not
   have, is `skipped: missing <file>` with the rest of the reason that [Lint](configuration.md#lint) gives. Then it
-  lists the findings on the lines that the change added or changed, and every finding of a command with
-  `ratchet: false`. These make it exit 1. A finding with a `complexity` code on such a line is listed under "the gate decides these" and does
-  not change the exit code. Findings on other lines are only counted. In a card's worktree, a finding that the card's
-  lint gate found on its change also makes it exit 1, on any line, while it is still there. It exits 2 when a command
-  ends in an execution error and no finding made it exit 1.
+  lists the findings that fail the check and make it exit 1: findings on lines that the change added or changed (except
+  unreported `complexity` findings of a command without `ratchet: false`), every finding of a command with
+  `ratchet: false`, and, in a card's worktree, any finding on any line that the card's lint gate reported on the change
+  and that is still there. A finding with a `complexity` code on a changed line of a command without `ratchet: false`
+  that the gate did not report is listed under "The gate decides these" and does not change the exit code. Other
+  findings on lines the change did not touch are only counted. It exits 2 when a command ends in an execution error and
+  no finding made it exit 1.
 - `precheck [<issue> <reply file>]` runs, in the worktree it is called in, what the engine checks after a build or fix
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
@@ -830,8 +839,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   The id is the dropped entry's. When its card is blocked, the command gives it back, as `retry <card>` does. When
   its card has no record any more, the command files a new card from the entry's finding, as `heals harm` does,
   and the dropped entry then names the new card. When the card is in flight, queued, landed or closed, the command
-  files nothing, says why and exits 2, so a second run right after the first files no second card. A card whose
-  issue is closed on GitHub counts as closed, even when the card blocked before the issue was closed.
+  files nothing, says why and exits 2, so a second run right after the first files no second card. A blocked card, or
+  an issue with no card record, counts as closed when its issue is closed on GitHub. A card that is in flight or landed
+  keeps that state without reading GitHub.
 - `heals drop <id>...` takes entries off the self-heals list now. Each is kept with the dropped entries, and comes
   back when a review finds it again.
 - `heals sort` sorts the queued follow-up cards and the open finding issues: `harm` stays, `docs drift` goes to the
@@ -907,8 +917,11 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   step, the command exits 2 and names it. One run at a time, and none while a `heals check`
   runs: a second start exits 2. A run of more than 600 entries exits 2. Four sessions run at once, and a session ends
   after 25 minutes. `healsfix.json` in the state folder gives main's commit, the state, the progress of each step, the
-  dollars so far and each landing; `healsfix-<run id>.jsonl` gives a line for each entry of the run: the result of
-  each step, its model and dollars, and the comment lines before and after.
+  dollars so far, each landing and, once results are written, `counts` (`judgeLanded`, `secondLanded`, `staleDropped`
+  and `open`). `judgeLanded` and `secondLanded` count entries whose step landed a commit (entries where main already
+  held the change are not counted). `open` counts every entry that stays open, including entries whose own commit
+  landed when the other landing failed, so those entries count in both. `healsfix-<run id>.jsonl` gives a line for
+  each entry of the run: the result of each step, its model and dollars, and the comment lines before and after.
 - `heals fix stop` stops the fix that runs. It lands what passed so far and leaves the other entries open. When no fix
   runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 
@@ -1422,8 +1435,9 @@ GitHub and releases:
   line's text changes. The file keeps the newest 500 dismissals. A file that cannot be read dismisses nothing, and
   the scan says so. The scan also lists every warning it left out as `dismissedItems`.
   `release-scan keep <pattern id> <file> <line> [--sha <commit>] [--base <tag>]` takes a dismissal back, so the next
-  scan gives the warning again. Each exits 2 and writes nothing when the last scan holds no such warning: for `keep`,
-  none that it gave or left out at that line ([Releases](releases.md)). Each also exits 2 and writes nothing when
+  scan gives the warning again. Each exits 2 and writes nothing when the last scan holds no such warning, whether one
+  it gave or one it left out at that line ([Releases](releases.md)). `keep` also exits 2 when no dismissal is stored
+  for that line. Each also exits 2 and writes nothing when
   `--sha` names a commit other than the last scan's, or `--base` a tag other than the one it scanned from, as the
   Board's controls send the scan they show. `dismiss` also exits 2 when
   the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last

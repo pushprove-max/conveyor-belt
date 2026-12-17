@@ -9,11 +9,11 @@ the change, run `conveyor.sh control`. A refused action prints nothing on stdout
 on the values in `conveyor/lib/control-defaults.json`; a record keeps each value it sets.
 
 `conveyor.sh control hold <issue>...` puts issues on the held list of the record. When Conveyor reads the open issues
-and an issue is closed, its number leaves the held list. A number above every open issue stays: that issue can be newer
-than the list. If you hold or release an issue after Conveyor started that read, no number leaves until the next read.
-A closed issue that is opened again comes back held, if Conveyor read the open issues while it was
-closed. If Conveyor did not read them in that time, an issue you released stays released. Release a held issue again
-to build it.
+and an issue is closed, its number leaves the held list when an open issue has a higher number. A number above every
+open issue stays: that issue can be newer than the list. If you hold or release an issue after Conveyor started that
+read, no number leaves until the next read. A closed issue that is opened again comes back held if Conveyor read the
+open issues while it was closed, another open issue had a higher number, and no hold or release ran after that read
+started. Otherwise, an issue you released stays released. Release a held issue again to build it.
 
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds

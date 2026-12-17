@@ -1307,10 +1307,10 @@ conveyor.sh foreman --cli antigravity</code></pre>
     <p>The review-and-fix loop ends at the first matching condition:</p>
     <ul>
       <li><code>go</code>: the review returns <code>GO</code>.</li>
-      <li><code>new-p2</code>: every open finding is new and is P2 or P3, with no P0, P1 or repeated finding, while below the follow-up depth cap. Conveyor skips the fix round, lands the card, and files each finding as a follow-up or list entry.</li>
-      <li><code>repeat</code>: a finding returns after its fix and every P0/P1 returned, or a <code>harm</code> P0/P1 returned.</li>
-      <li><code>max-reviews</code>: the card reached three reviews plus any allowed final extra round.</li>
+      <li><code>max-reviews</code>: the card reached <strong>Most reviews per card</strong> (three by default) plus any allowed final extra round.</li>
       <li><code>rebased</code>, <code>test-fix</code>, <code>lint-fix</code>, or <code>land</code>: single verification reviews after conflict resolution, test fixes, landing-gate lint fixes, or kept-review landings.</li>
+      <li><code>repeat</code>: a finding returns after its fix and every P0/P1 returned, or a <code>harm</code> P0/P1 returned.</li>
+      <li><code>new-p2</code>: while <strong>Minor findings end the reviews</strong> is On and the card has reached <strong>Least reviews per card</strong>, every open finding is new and is P2 or P3 (aside from <code>docs drift</code>), with no P0, P1 or repeated finding, while below the follow-up depth cap. Conveyor skips the fix round, lands the card, and files each finding as a follow-up or list entry. When none of the earlier conditions ends the loop, a review with a <code>harm</code> P2 still gets one fix round per card while the build session is warm.</li>
     </ul>
 
     <p>No review finding blocks a card at its last review, except a privacy hit in the card's own change, which shuts the card with its work kept. Every open <code>harm</code> finding becomes a follow-up card when the card lands, and every non-harm finding goes to the self-heals list or docs list.</p>

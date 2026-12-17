@@ -1760,8 +1760,10 @@ one control, and the value in force is the selected part.
        review. A clean review always ends the reviews. The default is 1. A value over **Most reviews per card** is
        not saved, and the engine's reason shows under the row.
      - **Minor findings end the reviews** (`minorstop`): On, once the card has had **Least reviews per card**, a
-       review that finds only P2 or P3 problems ends the reviews, and each finding becomes a follow-up card. Off, the card fixes them and gets another review, up to
-       the most reviews. The default is On.
+       review whose findings are all new and all P2 or P3 ends the reviews, and each `harm` finding becomes a follow-up
+       card (non-harm findings go to their list). When no other stop applies (such as **Most reviews per card**), a
+       review with a `harm` P2 still gets one fix round per card while the build session is warm. Off, the card fixes
+       them and gets another review, up to the most reviews. The default is On.
      - **Why the last 50 cards stopped reviewing**: a chip for each reason, with the count of this project's last 50
        cards that ended their reviews for it: **Clean review**, **Minor findings**, **Limit of <n> reached** (n is
        the most reviews in force), **Repeat finding**, and **Conflict or test fix** (a rebase, a test fix, a lint fix

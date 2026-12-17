@@ -2059,7 +2059,7 @@ control() { # [action [arguments]]
       fi
       f='if $v[0] == "off" then .filing = null else .filing //= $n end' ;;
     # release: one released is not held again by adopted(), whatever the setting or who opened it, unless a turn saw
-    # it closed (startSeen then drops it) and it is reopened. The owner's
+    # it closed while an open issue had a higher number (with no hold or release since that read started, so startSeen drops it) and it is reopened. The owner's
     # release (the command line, the Board's Queue) dates each issue the record held in released (foreman status: "you
     # released it <time>"), and each issue named when CONVEYOR_UNLABELED is set: the Board's "Remove the label and
     # queue it" took the label that held it off first, so the record need not have held it. The engine's own
@@ -2730,8 +2730,8 @@ movedundo() { # <issue> <entry>
 # yes), a collaborator's (startCollaborator says where it starts: ownstart, lib/paths.sh) or startSeen already has
 # it (held once, or released), which it then joins. So an issue opened while the
 # setting is Held is held from its first sight, even when the setting is Queue again by then; one released, before
-# its first sight or after, is not held again while it stays open (a turn that sees it closed drops it from startSeen,
-# and a reopened one is held again: adopted()); and one opened before the switch keeps its place. Whatever the
+# its first sight or after, is not held again while it stays open (a turn that sees it closed while an open issue has a
+# higher number, with no hold or release since that read started, drops it from startSeen, so a reopened one is held again: adopted()); and one opened before the switch keeps its place. Whatever the
 # setting, an open issue opened while the filing hooks' mark is set (filing, `control filing`), a follow-up too, one
 # opened by someone outside the project (its authorAssociation known, and openedby's role outside), and, while
 # startCollaborator is held, one opened by a collaborator (role collaborator) join held and startSeen the same way,
