@@ -327,7 +327,6 @@ t_pushlive() {
     'echo "1/3 passed"; echo "  a.test ok"' "echo 1 > $(printf %q "$p2")" 'read -r -t 120 -u "$g" _' 'exec {n}<&- {g}<&-' > "$R/.git/hooks/pre-push"
   printf 'if [ "$*" = "issue view 7 --json state" ]; then exec {v}<> %q; echo 1 > %q; read -r -t 20 -u "$v" _; exec {v}<&-; fi\n' "$vgo" "$vat" > "$STUB/view-cmd"
   echo CLOSED > "$STUB/state.7"
-  tune '.tunables.closeWait = 100' # the fixture's 0 would not wait for GitHub to close the issue, below
   loopstdb push-now > /dev/null || fail "push-now did not start"
   ev_wait p1 || fail "the hook did not reach its first line: $(cat "$ST/pushnow.log" "$ST/pushing" 2>&1)"
   pl=$(jq -r .log "$ST/pushing")

@@ -63,7 +63,7 @@ t_fullpushnotrun() {
   setup "[$(issue 7 2026-01-01)]"
   ftflakynotrun; ftland; A=$(ftmain)
   # The real command: the judge and the push decision run in the background run that `loop full-test push` starts
-  # (lib/fulltest.sh), and only its line of the record shows its end (ftended).
+  # (lib/fulltest.sh); ftended blocks on fulltest.jsonl.lock until it finishes and writes its record line.
   loop full-test push > /dev/null || fail "push landed did not start"; ftended 1
   [ "$(ftl '[.state, [.cases[] | [.case, .verdict]]]')" = '["failed",[["flaky.test: flips","flaky"]]]' ] && [ "$(ftorigin)" != "$A" ] \
     || fail "a Push landed run with skip.test not run and its only failed case flaky pushed main, or is not failed: origin $(ftorigin), main $A, $(cat "$ST/fulltest.jsonl" "$ST/fulltest.jsonl.log" 2>&1)"

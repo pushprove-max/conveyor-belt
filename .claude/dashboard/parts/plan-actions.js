@@ -178,7 +178,7 @@
     const row = h('div', 'plan-bar-row');
     row.setAttribute('role', dr.note.tone === 'bad' ? 'alert' : 'status');
     row.append(ctx.chip(dr.note.word, dr.note.tone), ctx.text.fill(h('span', 'plan-bar-what'), dr.note.text, '', new Set(), 'why'));
-    if (barDismissible(dr) && typeof api.dismissNote === 'function') {
+    if (barDismissible(dr)) {
       const close = api.button(h, 'Close', 'btn btn-xs btn-quiet', 'plan-note-close', false, api.dismissNote);
       close.setAttribute('aria-label', 'Close notice');
       row.append(close);
@@ -309,18 +309,15 @@
     const live = plan.live;
     const text = match ? progress(h, ctx, live, plan) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`);
     if (match && !dr.open) text.prepend(ctx.text.fill(h('strong'), titleOf(plan), '', new Set(), 'title'), ' · ');
-    const seat = [[plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? `(${plan.effort})` : ''].filter(Boolean).join(' ');
-    if (s.body.run && seat) text.append(' · ', seat);
     const summary = match && s.body.run ? CT().planActivitySummary(live) : '';
     if (summary) text.append(' · ', ctx.text.fill(h('span', 'plan-activity-inline'), summary, '', new Set(), 'why'));
     return text;
   }
-  function bannerAction(h, plan, dr, r, s, api) {
+  function bannerAction(h, ctx, plan, dr, r, s, api) {
     const off = Boolean(dr.busy || r.failed || r.readOnly);
     const refused = dr.refusedRetry?.[plan.id];
     const actBtn = dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, refused ? { id: plan.id, run: refused } : null)
-      ? api.button(h, 'Retry last turn', 'btn', 'plan-rerun-' + plan.id, off,
-        () => api.armOn('resume', plan, 'Run the last turn of plan ' + plan.id + ' again'))
+      ? retryButton(h, ctx, plan, off, api)
       : api.button(h, 'Stop', 'btn btn-sm', s.id, off, () => api.stop(plan, s));
     actBtn.setAttribute('aria-description', s.what + ' of ' + plan.id);
     return actBtn;
@@ -331,22 +328,7 @@
       spinner.setAttribute('aria-hidden', 'true');
       const live = plan.live, match = live && live.run === (live.kind === 'review' ? s.body.round : s.body.run);
       const text = bannerText(h, ctx, plan, dr, s, match);
-      const seat = [[plan.cli, plan.model].filter(Boolean).join(' / '), plan.effort ? `(${plan.effort})` : ''].filter(Boolean).join(' ');
-      if (s.body.run && seat) {
-        const nodes = [...text.childNodes];
-        const idx = nodes.findIndex((n) => n.nodeType === 3 && (n.nodeValue === seat || n.nodeValue === ` · ${seat}`));
-        if (idx >= 0) {
-          if (nodes[idx].nodeValue === seat && idx > 0 && nodes[idx - 1].nodeType === 3 && nodes[idx - 1].nodeValue === ' · ') nodes[idx - 1].remove();
-          nodes[idx].remove();
-        }
-      }
-      const off = Boolean(dr.busy || r.failed || r.readOnly);
-      let actBtn = bannerAction(h, plan, dr, r, s, api);
-      if (actBtn.id === 'plan-rerun-' + plan.id) {
-        actBtn = retryButton(h, ctx, plan, off, api);
-        actBtn.setAttribute('aria-description', s.what + ' of ' + plan.id);
-      }
-      row.append(spinner, text, actBtn);
+      row.append(spinner, text, bannerAction(h, ctx, plan, dr, r, s, api));
       if (match && typeof api.toggleNotify === 'function') row.append(notifyToggleEl(h, dr, s, api));
       if (match && s.body.run) row.append(activityEl(h, ctx, plan, live, dr));
       return row;

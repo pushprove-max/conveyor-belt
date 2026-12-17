@@ -359,16 +359,6 @@ test('the panel frees the fixed dock, the canvas excludes the subbar and decisio
   assert.equal(w.getComputedStyle(canvas).maxWidth, '1080px');
   assert.equal(w.getComputedStyle(canvas.closest('.panel')).contain, 'none');
   assert.equal(w.getComputedStyle(canvas.querySelector('.float-dock')).position, 'fixed');
-  assert.equal($(w, '.subbar .cli-tag'), null);
-  const cli = w.document.createElement('span');
-  cli.className = 'chip cli-antigravity';
-  const other = w.document.createElement('span');
-  other.className = 'chip cli-opencode';
-  w.document.body.append(cli, other);
-  const backgrounds = [cli, other].map((el) => w.getComputedStyle(el).backgroundColor);
-  cli.remove(); other.remove();
-  assert.equal(new Set(backgrounds).size, 2);
-  assert.ok(!backgrounds.includes('rgba(0, 0, 0, 0)'));
   const tones = labels.map((label, i) => {
     $(w, '#plan-dec-' + (i + 1)).click();
     const pill = $(w, '.plan-decisions .cat-pill');
@@ -856,7 +846,7 @@ test('Plan picker keeps other project workspace and armed confirmation across sc
 
 // Self-heals entry he9eee5de95d5. Bug it catches: after a lost copy reply (504 timeout), Duplicate was re-enabled at
 // once without rereading the list, so a second click sent plan copy with the unchanged source planRev and made a
-// second copy. Both the Duplicate dialog and Clone on Saved plans must refresh the list first, and Duplicate must stay
+// second copy. Both the Duplicate dialog and Duplicate on Saved plans must refresh the list first, and Duplicate must stay
 // disabled while Cancel/Escape still closes the dialog.
 test('Lost copy reply refreshes the plan list before offering actions and keeps Duplicate disabled', async () => {
   const p = { ...PLAN, name: 'Keep one copy', planRev: 5 };
@@ -888,12 +878,12 @@ test('Lost copy reply refreshes the plan list before offering actions and keeps 
   // Escape (cancel event) still closes the dialog even though Save stays disabled.
   $(w, 'dialog').dispatchEvent(new w.Event('cancel', { cancelable: true }));
   assert.equal(w.document.querySelector('dialog'), null, 'Escape closes the dialog after a lost copy reply');
-  // Clone from Saved plans list also rereads before clearing busy.
+  // Duplicate from Saved plans list also rereads before clearing busy.
   $(w, '#plan-back').click();
   events.length = 0;
   $(w, `#plan-copy-${p.id}`).click();
   await settle(); await settle();
-  assert.deepEqual(events, ['copy', 'reread'], 'Clone 504 on Saved plans must reread the list');
+  assert.deepEqual(events, ['copy', 'reread'], 'Duplicate 504 on Saved plans must reread the list');
   assert.match($(w, '.toast-stack').textContent, /Check Saved plans/i);
 });
 

@@ -1212,3 +1212,15 @@ test('PLAN_START.paidActionHint and PLAN_DEC.moreText: price planner runs from r
     assert.equal(paidActionHint(moneyCtx, p, s), 'Paid run');
   }
 });
+
+// Bug it catches (review E4 of #3600): the render key read only data-theme, missing OS prefers-color-scheme under the
+// default "system" theme (no data-theme attribute), so preview iframes kept the old color-scheme after an OS switch.
+test('PLAN_DEC.previewTheme: resolves explicit data-theme and system prefers-color-scheme identically for preview and renderKey', () => {
+  const { previewTheme } = rvCtx.window.PLAN_DEC;
+  const mm = (dark) => (q) => ({ matches: dark && q === '(prefers-color-scheme: dark)' });
+  assert.equal(previewTheme({ dataset: {} }, mm(false)), 'light', 'system theme follows light OS');
+  assert.equal(previewTheme({ dataset: {} }, mm(true)), 'dark', 'system theme follows dark OS');
+  assert.equal(previewTheme({ dataset: { theme: 'light' } }, mm(true)), 'light', 'explicit light overrides dark OS');
+  assert.equal(previewTheme({ dataset: { theme: 'dark' } }, mm(false)), 'dark', 'explicit dark overrides light OS');
+  assert.equal(previewTheme({ dataset: {} }, null), 'light', 'missing matchMedia defaults to light');
+});
