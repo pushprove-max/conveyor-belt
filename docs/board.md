@@ -76,8 +76,11 @@ devices, click **Account** in the top strip and add an admin with **Add user** i
 sets their password from a one-time link. **Account & Security** lists your trusted devices. Each device shows its
 name and its id, so two devices with the same name do not look the same. A device with no name shows only its id. The
 device you use now has the **This device** mark, so you do not revoke it by mistake. Text in backticks in a device
-name shows as code, as on the Board. If another user logs in in a different tab, Account does not make a change for
-the user that it still shows. It shows "another user is logged in now: open Account again". A change from a page that
+name shows as code, as on the Board. If another user logs in in a different tab, Account refuses any change for
+the user that it still shows. It shows "another user is logged in now: open Account again". When a member logs in and
+you submit an admin user-management change from a stale admin tab, it shows "only an admin manages users" instead.
+When **No login on this device** takes over and you submit a personal account change from a stale tab, it shows "this
+device has no password, authenticator or devices: it needs no login". A change from a page that
 was open before an update of the Board shows "this page is out of date: reload it". The Board has no separate account
 page: a request for `account.html` gets no page. The Board
 runs as a user service and prints the address to open. `conveyor.sh doctor` also names the address, or says that the
@@ -628,8 +631,10 @@ using it when a field has the cursor, a field has text that you typed (also on a
 has an edit (also when you cleared the text), a button or a question
 waits for you to confirm (a button in a collapsed panel does not count), or a request has no answer yet. The read of **Open at start** is the one request that does
 not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
-**Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
-field, or when you go to another browser tab. Click **Reload** to load the new version at once when nothing is lost.
+**Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for
+example when you clear a text field (other than the release notes box) and move focus off it, or when you go to another
+browser tab. For the release notes box, clearing the text keeps waiting until you click **Save and check** or
+**Cancel** (or go to another browser tab). Click **Reload** to load the new version at once when nothing is lost.
 When the Mockup lab shows a text that the browser tab could not store, the page does not load the new version by
 itself, also when you go to another browser tab. A click on **Reload** then says that a reload loses those texts,
 and a second click loads the new version.
@@ -700,7 +705,7 @@ own part of the Tests panel: **File Explorer** shows the figures and the table o
 [Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
 view of the edits shows Test edits by cards, Removed by Optimize, Deleted from main and Recent actions. **Suite Reset** shows the
 [Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
-[Diff Scan](#diff-scan) panel. The address keeps the destination and its view, so a reload or a link opens the same view.
+[Diff Scan](#diff-scan) panel, and **Test Settings & Auto-file** shows the Test settings panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
 On the right of the strip:
 
@@ -722,7 +727,8 @@ On the right of the strip:
   authenticator codes** also ends a setup that is under way, and the setup goes off the page. An admin also has **Users (Admin)** and **No login on this
   device**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
   **Reset password** or the **Revoke** of one of their devices, needs a second click. A new setup link shows under
-  **Add user** and under its user until the user sets a password with it, or until a newer link for that user replaces it. The last admin has no **Make
+  **Add user** and under its user until the user sets a password with it, a newer link for that user replaces it, or
+  Account reads a different signed-in account (including a recreated account with the same name). The last admin has no **Make
   member** and no **Remove**. The first click that turns **No login on this device** off puts the switch back on and
   shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
@@ -1282,7 +1288,7 @@ The Board records each successful action in the ruling log.
   waits for your yes shows the screenshots that your project's own run made of its change, above **Approve**. The
   Board shows only the screenshots made from the change that you approve. A screenshot made before a later change to
   the card does not show. When the pack also takes Before screenshots, each Before image shows on the left of its
-  After image. A line above them gives the base commit that the Before images show. This commit can be older than
+  After image, or above it when the screen is too narrow for both side by side. A line above them gives the base commit that the Before images show. This commit can be older than
   main is now. A Before image with no base commit does not show. Your project's run can also make its own Before
   and After pairs: name the files `<name>.before.<ext>` and `<name>.after.<ext>`, or put them in the folders
   `before/` and `after/` with the same name. The Board shows each pair as one item with its name, Before first.
@@ -1948,8 +1954,10 @@ Queue column also shows each pinned card ID at its place in the pinned order, wi
 started or landed does not show there. The Queue count includes the pinned card IDs, and shows "N of M" when the
 filter hides some. **Move up** and **Move down** move it past the pinned issue or card ID next to it. A pinned issue that
 waits on another issue shows after the issues that are not pinned. When you sort the columns, the issues keep the
-sort and have no **Move up**, **Move down** or drag: choose **Column order** to move them. A card you drag from Held
-onto the sorted Queue is queued, but it gets no place in the order. The pinned card IDs show
+sort and have no **Move up**, **Move down** or drag: choose **Column order** to move them. When you drag a card that
+only you hold from Held onto the sorted Queue, the Board queues it without setting a new place in the order, and any
+pin it already has stays. A card held by a label, a split, a rule or another hold stays in Held, and the Board says
+why. The pinned card IDs show
 first and move only past each other. The pin of an issue goes when its card lands or the issue closes. It stays while
 that card files its review follow-ups, and while a follow-up card with no GitHub issue waits: that card gets the
 issue's place in the order.
@@ -2356,6 +2364,10 @@ released** in place of **Held by you**. This is so whoever opened it: you, the F
 collaborator. **Queue** or `conveyor.sh control release <issue>` releases it, and the next pick can take it.
 An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
 your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
+When Conveyor reads the open issues and a held issue is closed, it leaves the held list (a number above every open
+issue stays, as it can be newer than the list). When a closed issue is reopened, it comes back in **Held (not built)**
+if Conveyor read the open issues while it was closed. If Conveyor did not read them in that time, an issue you already
+released stays released. Use **Queue** or `conveyor.sh control release <issue>` to release a reopened issue again.
 
 A card that Conveyor held again after an edit shows the warning chip **Changed by @login after your yes: read it again
 to build it** in the Held column and a **Show the change** button. The button shows the text at your release (**At
@@ -2938,10 +2950,15 @@ issue number, as a link, and the issue title.
 
 ## Tests page
 
-The Tests tab shows, from top to bottom: the Test map with the Suite speed box beside it, the Commit patterns box, the
-figures, the table of active tracked test files, Test edits by cards, Removed by Optimize, Deleted from main, and Recent actions. The settings of the
-tests are in the Test settings panel, after the Tests panel on the same tab. The Diff Scan panel comes after Test
-settings.
+The Tests tab splits into seven views in its ribbon:
+
+- **File Explorer**: the figures and the table of active tracked test files.
+- **Commit Patterns**: the Commit patterns box.
+- **Diff Scan**: the [Diff Scan](#diff-scan) panel.
+- **Test Map & Suite Speed**: the Test map with the Suite speed box beside it.
+- The view of the edits: Test edits by cards, Removed by Optimize, Deleted from main, and Recent actions.
+- **Suite Reset**: the [Suite reset](#suite-reset) view.
+- **Test Settings & Auto-file**: the Test settings panel.
 
 The Test map part shows the state of the [test map](configuration.md#the-test-map). A made map shows how many source
 files and test files it maps, how many commits it is behind main, when it was made and how long its run took. It
@@ -3470,8 +3487,8 @@ Conveyor reads shell test files and JavaScript and TypeScript test files. A file
 edits shows every edit. Weakened edits on many cards show a pattern: tests that were made weaker to get green. The
 Timeline of an open row lists the edits of its own file.
 
-A file that an Optimize deleted, or merged into another file, is not in the table. "Removed by Optimize", below the
-table, shows it with the measures Its last run and Its median, its issue ("No issue" for a card with no GitHub issue),
+A file that an Optimize deleted, or merged into another file, is not in the table. "Removed by Optimize", in the view
+of the edits, shows it with the measures Its last run and Its median, its issue ("No issue" for a card with no GitHub issue),
 the measures Fix and Landed, and the measure Its cases are now in, with the test files that now have its cases, as code. For a
 deleted file,
 these are the test files that the review of its card named.
@@ -3529,7 +3546,7 @@ test that still covers each case of the file. Each file of an action on many fil
 its own answer. At most 3 test actions run at once. The others wait as queued and start in the order asked. Stop
 takes a queued one off before it starts.
 
-The Test settings panel, on the Tests tab after the Tests panel, has five sections. Each section says once where its
+The Test settings panel, in the **Test Settings & Auto-file** view of the Tests tab, has five sections. Each section says once where its
 settings are saved:
 
 - **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
@@ -3605,7 +3622,7 @@ test files", and no tiles and no plan. Run the whole suite, or wait for the next
 
 ### Diff Scan
 
-The Diff Scan panel, on the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
+The Diff Scan panel, in the **Diff Scan** view of the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
 started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
 kind, its pattern, its severity, its file and line, and what it found. The Severity column shows only when a warning
