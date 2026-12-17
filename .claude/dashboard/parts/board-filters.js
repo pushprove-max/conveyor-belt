@@ -57,7 +57,7 @@
     t.type = 'search'; t.placeholder = 'Filter: #, title'; t.dataset.filter = 'text'; t.setAttribute('aria-label', 'Filter every column by number or title');
     const was = S.ctx.kept('filter', 'board');
     if (typeof was === 'string') { S.filter.text = was; t.value = was; }
-    t.addEventListener('input', () => { S.filter.text = t.value; S.ctx.keep('filter', 'board', t.value); draw(); });
+    t.addEventListener('input', () => { S.filter.text = t.value; S.ctx.keep('filter', 'board', t.value); draw(PART); });
     S.text = t;
     return t;
   }
@@ -114,10 +114,15 @@
   }
   // Every list of cards before the filter: Held and Queue, and the cards being built, in review, that need the owner
   // or landed today, which no column draws but a parent's parts and a split's slices read (parts/board-push.js).
+  // Memoized by (S.d, lanes()) so every cards() helper reuses one unshaped view per draw pass.
+  let rawCache = null;
   function unshaped() {
     const l = lanes();
+    if (rawCache && rawCache.d === S.d && rawCache.l === l) return rawCache.out;
     const queue = l.queue === null ? null : l.queue.map((x, i) => Object.assign({}, x, { next: i + 1 })).concat(l.waits);
-    return Object.assign({ held: l.held, queue }, ownCols(S.d));
+    const out = Object.assign({ held: l.held, queue }, ownCols(S.d));
+    rawCache = { d: S.d, l, out };
+    return out;
   }
   // The cards of Board part d that no column draws: building, in review, that need the owner and landed today (the
   // part of the project steered, or another project's, for its card's own lines: parts/board-cards.js).

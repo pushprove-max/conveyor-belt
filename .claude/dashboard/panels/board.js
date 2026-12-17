@@ -119,7 +119,7 @@
   // under several parts, and it is shown once. One a control answer moved between Held and Queue since the snapshot
   // came to its column when the host answered that move (S.moved; none when not known), even one moved back: not when
   // the snapshot saw it in a column, nor when a later answer moved another card.
-  function lanes({ d, ctl: c, ctlAt, moved } = S) {
+  function lanesOf({ d, ctl: c, ctlAt, moved }) {
     if (!d.queue || !d.held) return { held: d.held ? d.held.map((x) => Object.assign({ reasons: [{ kind: 'you' }] }, x)) : null, queue: d.queue || null, waits: [] };
     const by = new Map();
     issues(d.open && d.open.held).concat(d.held, d.queue, issues(d.waits), issues(d.skipped)).forEach((x) => by.set(x.issue, Object.assign({}, by.get(x.issue), x)));
@@ -143,6 +143,16 @@
     const movedAt = (x) => (moved.has(x.issue) ? moved.get(x.issue) : c && (x.reasons.length > 0) !== (reasonsOf(x, own).length > 0) ? at : undefined);
     const came = (x) => { const t = movedAt(x); return t === undefined ? x : Object.assign({}, x, { since: t }); };
     return { held: all.filter((x) => x.reasons.length).map(came), queue: pinned.concat(queue.filter((x) => !order.includes(x.issue))).map(came), waits };
+  }
+  // Memoized by the inputs that affect S's lanes so cards() helpers and filter typing share one classification.
+  let movedVer = 0, lanesCache = null;
+  function lanes(state = S) {
+    if (state !== S) return lanesOf(state);
+    const { d, ctl: c, ctlAt, moved } = S;
+    if (lanesCache && lanesCache.d === d && lanesCache.ctl === c && lanesCache.ctlAt === ctlAt && lanesCache.moved === moved && lanesCache.movedVer === movedVer) return lanesCache.out;
+    const out = lanesOf(S);
+    lanesCache = { d, ctl: c, ctlAt, moved, movedVer, out };
+    return out;
   }
   // A pinned card id (`control order`) names a card with no GitHub issue, so it is in no lane: the Queue shows it as its
   // id, as text, while that card is queued and the filter keeps it (pinLive). In Column order the Queue leads with its ready pinned issues (lanes(); a pinned issue that waits comes
@@ -192,8 +202,11 @@
   // The place and the page's ctx of one of the tab's panels (PANELS), once the page has drawn it.
   const elOf = (id) => (S.at.has(id) ? S.at.get(id).el : null);
   const cx = (id) => (S.at.has(id) ? S.at.get(id).ctx : S.ctx);
-  // Each of the tab's panels works its length out again: rows came or went (a group opened, a card moved).
-  const relength = () => S.at.forEach((p) => p.ctx.relength());
+  // Each of the tab's panels (or only the one panel redrawn) works its length out again: rows came or went (a group opened, a card moved).
+  const relength = (only) => {
+    if (only) { const p = S.at.get(only); if (p) p.ctx.relength(); return; }
+    S.at.forEach((p) => p.ctx.relength());
+  };
   // The board's line: what was asked or done, with Undo after a change easily undone (undo sends its opposite). Each of
   // the tab's panels has its own (in Board, over the columns): the line shows in the panel the action came from (where,
   // by default S.from: the panel last clicked, typed or dropped in), so a panel folded away never holds what another
@@ -300,7 +313,9 @@
     const was = inHeld();
     state.ctl = rec; state.ctlAt = ms; state.ctlHolds = holds === true;
     const now = inHeld(), when = ms ? new Date(ms).toISOString() : null;
-    new Set([...was, ...now]).forEach((n) => { if (was.has(n) !== now.has(n)) state.moved.set(n, when); });
+    let changed = false;
+    new Set([...was, ...now]).forEach((n) => { if (was.has(n) !== now.has(n)) { state.moved.set(n, when); changed = true; } });
+    if (changed) movedVer += 1;
   }
   // One the Rules panel was answered with is drawn as the Board's own for the project shown; one for another project is kept for it (S.kept) until it is picked again (render). The line's Undo stays: an Undo of a change to the pins works out what it sends from the newest pins when it is clicked (pinsBack).
   const keepFor = (repo, rec, ms, holds) => {
@@ -673,7 +688,7 @@
   // render (rendered) does not work the lengths out: the page runs arrange() after it draws a part, which cuts every
   // panel once; relength() here would measure each panel's rows a second time.
   function draw(only, rendered) {
-    const fit = () => { if (!rendered) relength(); };
+    const fit = () => { if (!rendered) relength(only); };
     if (!S.d || S.ctx.picking()) return;  // No S.d: no Board panel drawn yet (Health's push buttons, healthPair, arm and send all the same). Show at every project: the page shows the project choice, a timer or a reply draws no project over it
     const h = S.ctx.h, motion = S.ctx.motion(), drawnIds = [], at = (id) => {
       const p = !only || only === id ? S.at.get(id) : null;
@@ -869,7 +884,7 @@
     // such a read, with the old mode, does not bring that mode back (#1865). A pin keeps the mode, so only the record's
     // readAt keeps a pin from such a read. Any other answer (a Hold, a Queue, an order) gives way to the first snapshot
     // begun at or after it, whatever mode either says: a pause or resume made on the build machine meanwhile shows at once.
-    if (S.ctl && answerGone(d, read)) { if (S.ctlAt !== null) S.floor = S.ctlAt; S.ctl = null; S.ctlAt = null; S.moved.clear(); S.unlabeled.clear(); }
+    if (S.ctl && answerGone(d, read)) { if (S.ctlAt !== null) S.floor = S.ctlAt; S.ctl = null; S.ctlAt = null; S.moved.clear(); movedVer += 1; S.unlabeled.clear(); }
     S.d = d; S.turned = false;
     return { same: false, turned: false };
   }

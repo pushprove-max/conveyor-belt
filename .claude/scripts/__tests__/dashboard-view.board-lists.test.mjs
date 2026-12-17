@@ -3,7 +3,7 @@
 // drag onto the Queue under a sort, the parents' rows on Umbrellas after a count was pressed, and the lanes of a check
 // run. Shared setup: dashboard-view.helpers.mjs (full(): the page's data) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { cases, full, queueCards, next, settle, bcard, column, inCol, dragTo, clone, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
+import { cases, boot, html, panel, deliver, full, queueCards, next, settle, bcard, column, inCol, dragTo, clone, OPEN, P, T0, iso } from './dashboard-view.helpers.mjs';
 import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -90,4 +90,137 @@ test('Board: Select keeps a held issue\'s open comparison, with no button', () =
   assert.equal(bcard(w, 76).querySelector('[data-act="show-change"]'), null, 'and draws no button on the bare card');
   // Bug it catches: the comparison's Copy buttons came into Select, where a press on the row checks the issue.
   assert.equal(bcard(w, 76).querySelector('.rules-change button'), null, 'the bare comparison has no Copy button');
+});
+
+// Bug it catches: cards() recomputed lanes()/unshaped() across followups(), split(), countLine(), parents(), raw,
+// sliceList(), and selDrawn() on every draw pass, and a memoized lanes() that forgot to invalidate on heard()'s
+// S.moved updates would keep an issue's old since timestamp after hold -> release on the same snapshot.
+test('Board: cards() computes lanes() once per draw pass and invalidates on control moves', async () => {
+  const d = queueCards(full(), ['first']), data = d.panels.board.data;
+  const open = clone(OPEN);
+  open.held[0].umbrella = [21, 22];
+  open.umbrellas = [{ issue: 40, title: 'The parent', url: `${P}/40`, parts: ['#21', '#22'], closed: [], all: 2, done: 0 }];
+  open.issues = [
+    { issue: 20, title: 'First', url: `${P}/20`, countIn: 'queued' },
+    { issue: 21, title: 'Second', url: `${P}/21`, countIn: 'queued' },
+    { issue: 22, title: 'Third', url: `${P}/22`, countIn: 'queued' },
+    { issue: 63, title: 'Building one', url: `${P}/63`, countIn: 'belt' },
+  ];
+  open.split.belt = 1;
+  data.open = open;
+  // Non-enumerable getters skip bareOf()'s JSON serialization so only lanes() reads skipped and only ownCols() reads waiting.
+  let lanesRuns = 0, ownColsRuns = 0;
+  const skipped = data.skipped, waiting = data.waiting;
+  delete data.skipped;
+  delete data.waiting;
+  Object.defineProperty(data, 'skipped', { configurable: true, enumerable: false, get() { lanesRuns += 1; return skipped; } });
+  Object.defineProperty(data, 'waiting', { configurable: true, enumerable: false, get() { ownColsRuns += 1; return waiting; } });
+
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  const board = shown(w, 'board');
+  assert.ok(board.querySelector('.board-slices'), 'sliceList() ran on the held umbrella card');
+  assert.ok(board.querySelector('.board-parent[data-issue="40"]'), 'parents() ran on the open umbrella');
+  assert.equal(lanesRuns, 1, 'initial cards() draw computes lanes() once across all helpers');
+  assert.equal(ownColsRuns, 2, 'unshaped() runs once during cards() (plus once in footChanged())');
+
+  // count:belt exercises countLine()'s belt list and Queue filter typing redraws PART; both reuse cached lanes()/unshaped().
+  board.querySelector('[data-filter="count:belt"]').click();
+  assert.ok(board.querySelector('.board-count-belt'), 'countLine() drew the belt list');
+  board.querySelector('[data-act="count-all"]').click();
+  const input = board.querySelector('[data-filter="text"]');
+  input.value = '20';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(inCol(w, 'queue'), [20]);
+  input.value = '';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(lanesRuns, 1, 'count:belt and Queue filter typing reuse memoized lanes()');
+  assert.equal(ownColsRuns, 2, 'count:belt and Queue filter typing reuse memoized unshaped()');
+
+  // Control moves (hold -> hold -> release -> release) must invalidate lanes() on both S.ctl and S.moved mutations so
+  // #20 gets its later Release timestamp rather than keeping its earlier Hold timestamp.
+  const replyCtl = (held, ms) => ({
+    ok: true, status: 200,
+    headers: new w.Headers({ 'X-Answered-At': String(ms / 1000) }),
+    text: () => Promise.resolve(JSON.stringify({ mode: 'run', held, order: [] })),
+  });
+  w.reply = replyCtl([76, 20], T0 + 60000);
+  bcard(w, 20).querySelector('[data-act="hold"]').click();
+  await settle();
+  assert.ok(inCol(w, 'held').includes(20), '#20 moved to Held after control reply');
+  w.reply = replyCtl([76, 20, 21], T0 + 120000);
+  bcard(w, 21).querySelector('[data-act="hold"]').click();
+  await settle();
+  w.reply = replyCtl([76, 20], T0 + 150000);
+  bcard(w, 21).querySelector('[data-act="release"]').click();
+  await settle();
+  w.reply = replyCtl([76], T0 + 180000);
+  bcard(w, 20).querySelector('[data-act="release"]').click();
+  await settle();
+  assert.ok(lanesRuns > 1, 'control moves invalidated memoized lanes()');
+  const sort = board.querySelector('select[data-act="bsort"]');
+  sort.value = 'time';
+  sort.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.deepEqual(inCol(w, 'queue'), [21, 20, 22], 'Time-in-column sort reflects updated S.moved since timestamps (#21 at +150s before #20 at +180s, then undated #22)');
+});
+
+// Bug it catches: Queue filter input in parts/board-filters.js called full draw() instead of draw(PART), redrawing
+// board-loop and board-push on every keystroke; scoping to draw(PART) must also keep lock() on text parts and busy controls.
+test('Board: Queue filter input redraws only PART and preserves lock() on text and busy controls', async () => {
+  const d = full(), data = d.panels.board.data;
+  data.queue[1].title = '[P1] src/cache.js:12 Fix stale lane cache';
+  const w = boot({ doc: html, list: ['board'], open: ['board-loop', 'board-push', 'board'], reducedMotion: true });
+  deliver(w, d);
+  const loopBody = panel(w, 'board-loop').querySelector('.panel-body');
+  const pushBody = panel(w, 'board-push').querySelector('.panel-body');
+  const boardBody = panel(w, 'board').querySelector('.panel-body');
+  assert.ok(loopBody.querySelector('.board-top') && pushBody.querySelector('.board-pushes') && boardBody.querySelector('.board'), 'all three Board panels are drawn');
+
+  // Narrow first so #21 leaves the DOM, then spy on visits to board-loop and board-push.
+  const input = boardBody.querySelector('[data-filter="text"]');
+  const type = (text) => { input.value = text; input.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  input.focus();
+  type('20');
+  assert.deepEqual(inCol(w, 'queue'), [20]);
+
+  let loopVisits = 0, pushVisits = 0, boardVisits = 0;
+  const spy = (el, sel, bump) => {
+    const orig = el.querySelector.bind(el);
+    el.querySelector = (s) => { if (s === sel) bump(); return orig(s); };
+  };
+  spy(loopBody, '.board-top', () => { loopVisits += 1; });
+  spy(pushBody, '.board-pushes', () => { pushVisits += 1; });
+  spy(boardBody, '.board', () => { boardVisits += 1; });
+
+  // Typing while idle redraws only PART and keeps focus in the filter box.
+  type('22');
+  assert.equal(loopVisits, 0, 'Queue filter input does not redraw board-loop');
+  assert.equal(pushVisits, 0, 'Queue filter input does not redraw board-push');
+  assert.ok(boardVisits > 0, 'Queue filter input redraws PART (board)');
+  assert.deepEqual(inCol(w, 'queue'), [22]);
+  assert.equal(w.document.activeElement, input, 'focus stays on the Queue filter input');
+
+  // Start an in-flight control request so S.busy is true, then type to reveal #21 with a finding title.
+  let finish;
+  w.reply = new Promise((resolve) => { finish = resolve; });
+  loopBody.querySelector('[data-act="pause"]').click();
+  loopVisits = pushVisits = boardVisits = 0;
+  input.focus();
+  type('21');
+  assert.equal(loopVisits, 0, 'busy Queue filter input does not redraw board-loop');
+  assert.equal(pushVisits, 0, 'busy Queue filter input does not redraw board-push');
+  assert.ok(boardVisits > 0, 'busy Queue filter input redraws PART (board)');
+  assert.deepEqual(inCol(w, 'queue'), [21]);
+  const card21 = bcard(w, 21);
+  assert.equal(card21.querySelector('.board-title .chip')?.textContent, 'P1', 'lock() still applies ctx.textParts to newly matched cards');
+  assert.doesNotMatch(card21.querySelector('.board-title').textContent, /\[P1\]/, 'raw [P1] marker was replaced by textParts');
+  const holdBtn = card21.querySelector('[data-act="hold"]');
+  assert.equal(holdBtn.disabled, true, 'lock() still disables card buttons while S.busy is true');
+  assert.equal(holdBtn.hasAttribute('data-busy'), true, 'busy button carries data-busy so completion re-enables it');
+  assert.equal(w.document.activeElement, input, 'focus stays on the Queue filter input while busy');
+
+  // Finishing the in-flight request re-enables #21's busy-disabled button.
+  finish({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ mode: 'pause', held: [76], order: [] })) });
+  await settle();
+  assert.equal(bcard(w, 21).querySelector('[data-act="hold"]').disabled, false, 'card button re-enables after in-flight control finishes');
 });
